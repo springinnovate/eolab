@@ -41,7 +41,11 @@ export class TemporalScrubber {
         this.events = new AbortController();
         const options = {signal: this.events.signal};
         this.picker = new TimelineDatePicker(c, time => this.#select(time), options.signal);
-        this.range = new TimelineRange(root, c, actions, options.signal, () => { this.pause(); this.picker.close(); });
+        this.range = new TimelineRange(root, c, actions, options.signal, () => {
+            this.pause();
+            this.picker.close();
+            this.#render();
+        });
         c.layer.addEventListener("change", () => {
             this.preferredLayerKey = c.layer.value;
             this.#chooseLayer();
@@ -300,7 +304,16 @@ export class TemporalScrubber {
         c.jump.disabled = !axis;
         c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;
         c.time.disabled = !axis || (axis.count < 2 && t.time === axis.time(0));
-        this.actions.showPin?.("observation", !this.range.active && ready && drawn && !failed && !this.playing && !this.preview ? {
+        if (!this.range.active) {
+            const hint = this.playing ? "Pause to save the date shown on the map." :
+                this.preview !== null ? "Release to show this date on the map." :
+                "Keep a copy of this view with your other layers for this session.";
+            if (c.saveHint.textContent !== hint) c.saveHint.textContent = hint;
+        }
+        const detail = this.range.active ? "The copy keeps this time range." :
+            `The copy stays at ${[date, clock].filter(Boolean).join(" ")}.`;
+        if (c.savedDetail.textContent !== detail) c.savedDetail.textContent = detail;
+        this.actions.showPin?.("observation", !this.range.active && ready && drawn && !failed && !this.playing && this.preview === null ? {
             key: this.layer.key, name: t.name, detail: [[date, clock].filter(Boolean).join(" "), t.variableLabel].join(" · "),
             source: {collectionId: t.collectionId, itemId: t.itemId, variable: t.variable, time: t.time},
         } : null);

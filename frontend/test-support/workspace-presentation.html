@@ -53,7 +53,7 @@
       if (!condition) throw new Error(message);
     }
 
-    /** Check playback, changing the statistic while loading and pinning a summary before it finishes.
+    /** Check timeline navigation and saving an observation or a range that is still calculating.
      * @param {RasterPins} pins Authoring controls shared with the heat map.
      * @returns {Promise<void>} Completion after the map has laid out each state.
      * @throws {Error} If controls move, become unreachable or fail to update the requested range.
@@ -111,10 +111,16 @@
         const loading = root.getBoundingClientRect();
         const playTop = play.getBoundingClientRect().top;
         const pinDate = root.querySelector("#pin-observation");
-        check(pinDate.disabled, "A date must not be pinned before its observation draws");
+        check(pinDate.disabled, "Wait until an observation draws before offering to save it");
         timeline.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time: dates[0]}]]));
         const drawn = root.getBoundingClientRect();
-        check(!pinDate.disabled && isReachable(pinDate), "Pin date must be available for the displayed observation");
+        const jump = root.querySelector("[data-timeline=jump]");
+        const saveBox = pinDate.getBoundingClientRect(), dateBox = jump.getBoundingClientRect();
+        check(!pinDate.disabled && isReachable(pinDate) && pinDate.innerText.trim() === "Save to Map layers" &&
+          saveBox.left >= dateBox.right && saveBox.top < dateBox.bottom && saveBox.bottom > dateBox.top &&
+          root.scrollWidth <= root.clientWidth &&
+          document.getElementById(pinDate.getAttribute("aria-describedby")).innerText.includes("for this session"),
+          "Save to Map layers must be available beside the drawn date with a session explanation");
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
         root.querySelector("[data-timeline=jump]").click();
@@ -145,7 +151,9 @@
         view.value = "range";
         view.dispatchEvent(new Event("change"));
         const pin = root.querySelector("#pin-summary");
-        check(!pin.hidden && !pin.disabled && isReachable(pin), "Pin summary must be available before calculation starts");
+        check(!pin.hidden && !pin.disabled && isReachable(pin) && pin.innerText.trim() === "Save to Map layers" &&
+          !isReachable(pinDate) && root.querySelector("[data-timeline=summaryTitle]").innerText.includes("Sum"),
+          "Save to Map layers must be available for the selected range before calculation starts");
         await settleLayout();
         const feedback = root.querySelector("[data-timeline=feedback]");
         check(requests.length === 1 && feedback.innerText.includes("Reading cached tiles") &&
@@ -167,7 +175,7 @@
         view.value = "range";
         view.dispatchEvent(new Event("change"));
         pin.click();
-        check(pin.disabled && pin.innerText.trim() === "Preparing layer…" && isReachable(pin) &&
+        check(pin.disabled && pin.innerText.trim() === "Saving…" && isReachable(pin) &&
           root.scrollWidth <= root.clientWidth && document.querySelector("#preparing-pins").textContent.includes("Rainfall"),
           "A pending summary should fit in the timeline and identify the layer in Map layers");
         view.value = "single";
@@ -1322,6 +1330,10 @@
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
+      const visitor = new RasterPins({doc: document, authoring: false});
+      visitor.offer("observation", {name: "Rainfall", detail: "2 Jan 2000"});
+      check(["pin-observation", "pin-summary", "timeline-save-help"].every(id => document.getElementById(id).hidden),
+        "Visitors must not see the timeline save controls");
       const pins = new RasterPins({
         doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
         record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),

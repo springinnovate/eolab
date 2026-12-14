@@ -63,7 +63,6 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} [filterStatus] Actionable filter result summary.
  * @property {{label:string,description:string}|null} [roleBadge] Analysis role supplied by the owner.
  * @property {string} [typeLabel] Owner-supplied type or origin label.
- * @property {string} [removeLabel] Menu text when the layer owner uses a more specific action than Remove from map.
  * @property {string} [attribution] Shared-layer provenance.
  * @property {{id:string,label:string,actionLabel?:string}} [group] Owner-supplied grouping and optional composed action; headers follow contiguous drawing order.
  * @property {boolean} [collaborativeDrawing] Whether a layer link invites people to contribute polygons.
@@ -876,8 +875,7 @@ export class MapLayerStackView {
             const removeFromMap = () => layer.requestRemoval ? layer.requestRemoval(remove) : remove();
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
-            const removeLabel = layer.removeLabel ?? "Remove from map";
-            const menuRemove = this.#button(removeLabel, `${removeLabel}: ${accessibleName}`, layer.key,
+            const menuRemove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
                 "menu-remove", removeFromMap, focusTargets);
             menuRemove.classList.add("layer-remove-action");
             details.panel.append(menuRemove);

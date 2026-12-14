@@ -79,27 +79,28 @@
         </div>
         <section id="temporal-scrubber" class="temporal-scrubber" data-map-panel data-pixel-picker-obstacle="bottom" aria-label="Map timeline" hidden>
           <div class="timeline-heading">
-            <label class="timeline-layer">
-              <span class="timeline-caption">Layer</span>
-              <select data-timeline="layer"></select>
-            </label>
-            <label class="timeline-view" data-timeline="viewField"><span class="timeline-caption">Map view</span>
-              <select data-timeline="view"><option value="single">Observation</option><option data-timeline="rangeOption" value="range">Time range</option></select>
-            </label>
-            <label class="timeline-first range-only"><span class="timeline-caption" data-timeline="startCaption">Start (UTC)</span><input data-timeline="start" type="date"></label>
-            <label class="timeline-last range-only"><span class="timeline-caption" data-timeline="endCaption">End (UTC)</span><input data-timeline="end" type="date"></label>
-            <div class="timeline-date-field">
-              <span class="timeline-caption">On map</span>
-              <button type="button" class="timeline-jump" data-timeline="jump" aria-label="Jump to date" aria-expanded="false" aria-controls="timeline-date-picker">
-                <span class="timeline-date"><strong data-timeline="onDate">Loading…</strong><span data-timeline="onHour"></span></span>
-                <span aria-hidden="true" class="timeline-caret">▾</span>
-              </button>
-            </div>
+            <button type="button" class="timeline-jump" data-timeline="jump" aria-label="Jump to date" aria-expanded="false" aria-controls="timeline-date-picker">
+              <span class="timeline-date"><strong data-timeline="onDate">Loading…</strong><span data-timeline="onHour"></span></span>
+              <span aria-hidden="true" class="timeline-caret">▾</span>
+            </button>
+            <strong class="timeline-summary-title range-only" data-timeline="summaryTitle"></strong>
+            <button type="button" id="pin-observation" class="pin-view" aria-describedby="timeline-save-help" hidden>
+              <svg class="map-panel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/><path d="m5 12 4 4L19 6"/></svg>
+              <span>Save to Map layers</span>
+            </button>
+            <button type="button" id="pin-summary" class="pin-view range-only" aria-describedby="timeline-save-help" hidden>
+              <svg class="map-panel-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/><path d="m5 12 4 4L19 6"/></svg>
+              <span>Save to Map layers</span>
+            </button>
             <button type="button" data-timeline="close" class="timeline-close">
               <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
               <span>Hide timeline</span>
             </button>
           </div>
+          <p id="timeline-save-help" role="status" hidden>
+            <span data-timeline="saveHint"></span>
+            <span class="timeline-saved">Turn on the new layer in <button type="button" id="reveal-timeline-layer">Map layers</button>. <span data-timeline="savedDetail"></span></span>
+          </p>
           <div data-timeline="picker" class="timeline-picker" id="timeline-date-picker" role="group" aria-label="Jump to date" hidden>
             <p class="timeline-count"><span data-timeline="counter"></span></p>
             <div class="timeline-picker-fields">
@@ -129,31 +130,37 @@
             <div class="timeline-ticks" data-timeline="ticks"></div>
             <span class="timeline-sr" id="timeline-scrub-description">Drag to preview a date. Release to show it on the map. The arrow keys follow the selected step.</span>
           </div>
-          <div class="timeline-transport" role="group" aria-label="Playback">
-            <button type="button" data-timeline="back" aria-label="Previous time step" title="Previous time step">‹</button>
-            <button type="button" data-timeline="play" class="timeline-primary timeline-play" aria-label="Play" title="Play"><span data-timeline="playGlyph" aria-hidden="true">▶︎</span></button>
-            <button type="button" data-timeline="forward" aria-label="Next time step" title="Next time step">›</button>
-          </div>
-          <label class="timeline-stride"><span class="timeline-caption">Step</span><select data-timeline="stride" aria-describedby="timeline-step-description"><option value="all">Every observation</option><option value="day">Every day</option><option value="month">Every month</option><option value="year">Every year</option></select></label>
-          <label class="timeline-speed"><span class="timeline-caption">Speed</span><select data-timeline="speed"><option value="1" selected>1 frame/s</option><option value="2">2 frames/s</option><option value="4">4 frames/s</option></select></label>
-          <span class="timeline-sr" id="timeline-step-description">Day, month, and year steps show the first available observation in each UTC period.</span>
-          <div class="timeline-status pin-footer"><p data-timeline="status" role="status"></p><button type="button" id="pin-observation" class="pin-view" title="Keep this view in Map layers for this session" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 4-7-7 4-1 5-4zM9 15l-6 6"/></svg><span>Pin date</span></button></div>
-          <div class="timeline-range-editor range-only">
-            <div class="timeline-range-selection">
-              <div class="timeline-rail" data-timeline="rangeRail">
-                <div class="timeline-track" aria-hidden="true"><span class="timeline-selection-fill"></span></div>
-                <input type="range" step="any" data-timeline="firstGrip" aria-label="First observation in range">
-                <input type="range" step="any" data-timeline="lastGrip" aria-label="Last observation in range">
-              </div>
-              <div class="timeline-range-limits timeline-caption"><span data-timeline="firstLimit"></span><span data-timeline="lastLimit"></span></div>
+          <div class="timeline-range-selection range-only">
+            <div class="timeline-rail" data-timeline="rangeRail">
+              <div class="timeline-track" aria-hidden="true"><span class="timeline-selection-fill"></span></div>
+              <input type="range" step="any" data-timeline="firstGrip" aria-label="First observation in range">
+              <input type="range" step="any" data-timeline="lastGrip" aria-label="Last observation in range">
             </div>
-            <label class="timeline-statistic"><span class="timeline-caption">Statistic per pixel</span>
+            <div class="timeline-range-limits timeline-caption"><span data-timeline="firstLimit"></span><span data-timeline="lastLimit"></span></div>
+          </div>
+          <div class="timeline-controls">
+            <div class="timeline-transport" role="group" aria-label="Playback">
+              <button type="button" data-timeline="back" aria-label="Previous time step" title="Previous time step">‹</button>
+              <button type="button" data-timeline="play" class="timeline-primary timeline-play" aria-label="Play" title="Play"><span data-timeline="playGlyph" aria-hidden="true">▶︎</span></button>
+              <button type="button" data-timeline="forward" aria-label="Next time step" title="Next time step">›</button>
+            </div>
+            <label class="timeline-layer"><span class="timeline-caption">Layer</span><select data-timeline="layer"></select></label>
+            <label class="timeline-view" data-timeline="viewField"><span class="timeline-caption">Map view</span>
+              <select data-timeline="view"><option value="single">Observation</option><option data-timeline="rangeOption" value="range">Time range</option></select>
+            </label>
+            <label class="timeline-stride"><span class="timeline-caption">Step</span><select data-timeline="stride" aria-describedby="timeline-step-description"><option value="all">Every observation</option><option value="day">Every day</option><option value="month">Every month</option><option value="year">Every year</option></select></label>
+            <label class="timeline-speed"><span class="timeline-caption">Speed</span><select data-timeline="speed"><option value="1" selected>1 frame/s</option><option value="2">2 frames/s</option><option value="4">4 frames/s</option></select></label>
+            <span class="timeline-sr" id="timeline-step-description">Day, month, and year steps show the first available observation in each UTC period.</span>
+            <label class="timeline-first range-only"><span class="timeline-caption" data-timeline="startCaption">Start (UTC)</span><input data-timeline="start" type="date"></label>
+            <label class="timeline-last range-only"><span class="timeline-caption" data-timeline="endCaption">End (UTC)</span><input data-timeline="end" type="date"></label>
+            <label class="timeline-statistic range-only"><span class="timeline-caption">Statistic per pixel</span>
               <select data-timeline="metric"><option value="sum">Sum</option><option value="mean">Mean</option><option value="min">Minimum</option><option value="max">Maximum</option></select>
             </label>
           </div>
+          <p class="timeline-status" data-timeline="status" role="status"></p>
           <div class="timeline-range-feedback" data-timeline="feedback" role="status" hidden>
             <div><strong data-timeline="rangeState"></strong> <span data-timeline="rangePlan"></span></div>
-            <div class="timeline-range-actions"><button type="button" id="pin-summary" class="pin-view" title="Keep this view in Map layers for this session" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 4-7-7 4-1 5-4zM9 15l-6 6"/></svg><span>Pin summary</span></button><button type="button" data-timeline="retryRange" hidden>Retry range</button></div>
+            <button type="button" data-timeline="retryRange" hidden>Retry range</button>
             <div class="timeline-range-detail"><progress data-timeline="progress" aria-label="Calculation progress" hidden></progress><span data-timeline="rangeDetail"></span></div>
           </div>
         </section>

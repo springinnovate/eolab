@@ -153,9 +153,73 @@ test("range edits count available observations and automatically display the lat
     assert.equal(requests.at(-1).metric, "max");
 });
 
-test("an early pin finishes its own summary once, even when the next statistic draws first", async t => {
+/** Record the hidden layers, messages and reveal requests made by the timeline's save controls.
+ * @return {Object} Connected raster controls and the effects of each save.
+ */
+function timelineSaveControls() {
+    const doc = new FakeRasterControlDocument(), added = [], notices = [], revealed = [];
+    for (const kind of ["observation", "summary", "heat"]) {
+        const label = doc.createElement("span");
+        label.textContent = "Save to Map layers";
+        doc.querySelector("#pin-" + kind).append(label);
+    }
+    const pins = new RasterPins({doc, authoring: true, changed() {}, reveal: key => revealed.push(key),
+        notify: (message, error) => notices.push({message, error}),
+        record: () => ({entry: {opacity: 0.55}, adapter: {exportSavedState: () => ({palette: "blue"})}}),
+        display: async (raster, lifecycle, presentation) => {
+            added.push({raster, presentation, lifecycle});
+            return {entry: {key: presentation.key}};
+        }});
+    return {doc, pins, added, notices, revealed};
+}
+
+test("saving a paused observation keeps its date and reveals only the matching hidden layer", async t => {
+    const {doc, pins, added, revealed} = timelineSaveControls();
+    const button = doc.querySelector("#pin-observation"), label = button.querySelector("span");
+    const stored = Promise.withResolvers(), writes = [];
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        writes.push(JSON.parse(options.body));
+        return stored.promise;
+    });
+    const {widget, controls, layer, drawn} = fixture({showPin: pins.offer.bind(pins)});
+    t.after(() => widget.destroy());
+    assert.equal(button.disabled, true);
+    drawn(jan[0]);
+    controls.play.click();
+    assert.equal(button.disabled, true);
+    assert.match(controls.saveHint.textContent, /Pause to save/);
+    controls.play.click();
+    assert.equal(button.disabled, false);
+    button.click();
+    button.click();
+    assert.equal(label.textContent, "Saving…");
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].source.time, jan[0]);
+    const next = {...layer, timeline: {...layer.timeline, time: jan[1]}};
+    widget.setLayers([next]);
+    assert.equal(button.disabled, true);
+    drawn(jan[1]);
+    assert.equal(button.disabled, false);
+    stored.resolve(Response.json({pinId: "b".repeat(32), metadata: {...writes[0], grid: {}}}));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(label.textContent, "Save to Map layers");
+    assert.equal(added[0].raster.label, "2 Jan 2000 01:00 UTC · Rain · Weather");
+    assert.equal(added[0].presentation.visible, false);
+    widget.setLayers([layer]);
+    drawn(jan[0]);
+    assert.equal(label.textContent, "Saved");
+    assert.equal(button.disabled, true);
+    assert.match(controls.savedDetail.textContent, /2 Jan 2000 01:00 UTC/);
+    doc.querySelector("#reveal-timeline-layer").click();
+    assert.deepEqual(revealed, [added[0].presentation.key]);
+    added[0].lifecycle.removed();
+    assert.equal(button.disabled, false);
+    assert.equal(label.textContent, "Save to Map layers");
+});
+
+test("an early save finishes its own summary once, even when the next statistic draws first", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
-    const requests = [], shown = [], added = [], writes = [], notices = [];
+    const requests = [], shown = [], writes = [];
     const stored = Promise.withResolvers();
     t.mock.method(globalThis, "fetch", async (url, options) => {
         const body = JSON.parse(options.body);
@@ -164,20 +228,9 @@ test("an early pin finishes its own summary once, even when the next statistic d
         await stored.promise;
         return Response.json({pinId: String(writes.length).repeat(32), shared: false, metadata: {...body, grid: {}}});
     });
-    const doc = new FakeRasterControlDocument();
-    for (const kind of ["observation", "summary", "heat"]) {
-        const label = doc.createElement("span");
-        label.textContent = "Pin " + kind;
-        doc.querySelector("#pin-" + kind).append(label);
-    }
+    const {doc, pins, added, notices, revealed} = timelineSaveControls();
     const button = doc.querySelector("#pin-summary"), label = button.querySelector("span");
     const preparing = doc.querySelector("#preparing-pins");
-    const pins = new RasterPins({doc, authoring: true, changed() {}, notify: (message, error) => notices.push({message, error}),
-        record: () => ({entry: {opacity: 0.55}, adapter: {exportSavedState: () => ({palette: "blue"})}}),
-        display: async (raster, lifecycle, presentation) => {
-            added.push({raster, presentation});
-            return {entry: {key: presentation.key}};
-        }});
     const {widget, controls, layer} = fixture({
         showPin: pins.offer.bind(pins), canCalculateRange: () => true,
         calculateRange: (request, report, signal) => new Promise((resolve, reject) => {
@@ -190,9 +243,11 @@ test("an early pin finishes its own summary once, even when the next statistic d
     layer.timeline.axis.rangeCache = {width: 10, height: 10};
     widget.setLayers([layer]);
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
-    assert.ok(!button.hidden && !button.disabled, "Pin summary is available immediately");
+    assert.ok(!button.hidden && !button.disabled, "Saving is available as soon as the range is valid");
     button.click();
-    assert.equal(label.textContent, "Preparing layer…");
+    assert.equal(label.textContent, "Saving…");
+    assert.equal(controls.summaryTitle.textContent, "Sum, 2020–2022");
+    assert.match(controls.saveHint.textContent, /while it calculates/);
     assert.equal(button.disabled, true);
     assert.match(preparing.children[0].textContent, /Sum, 2020–2022/);
     button.click();
@@ -201,7 +256,8 @@ test("an early pin finishes its own summary once, even when the next statistic d
     assert.deepEqual([writes, added], [[], []]);
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(button.disabled, false);
-    assert.equal(label.textContent, "Pin summary");
+    assert.equal(label.textContent, "Save to Map layers");
+    assert.equal(controls.summaryTitle.textContent, "Mean value, 2020–2022");
     assert.equal(requests[0].signal.aborted, false);
     t.mock.timers.tick(210);
     requests[1].resolve({job: {jobId: "later"}, file: {artifactId: "mean"}});
@@ -219,21 +275,26 @@ test("an early pin finishes its own summary once, even when the next statistic d
     assert.equal(added[0].presentation.visible, false);
     assert.equal(added[0].presentation.opacity, 0.55);
     assert.equal(added[0].presentation.appearance.palette, "blue");
-    assert.equal(label.textContent, "Pin summary");
+    assert.equal(label.textContent, "Save to Map layers");
     button.click();
     await new Promise(resolve => setImmediate(resolve));
-    assert.match(notices.at(-1).message, /Could not pin Mean value, 2020–2022.*Try again/);
+    assert.match(notices.at(-1).message, /Could not save Mean value, 2020–2022.*Try again/);
     assert.equal(notices.at(-1).error, true);
     assert.equal(preparing.children.length, 0);
     assert.equal(button.disabled, false);
     button.click();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(requests.length, 2, "Pinning a calculated summary reuses its file");
+    assert.equal(requests.length, 2, "Saving a calculated summary reuses its file");
     assert.equal(writes[1][1].source.artifactId, "mean");
     assert.deepEqual(writes[2], writes[1]);
     assert.equal(added[1].raster.label, "Mean value, 2020–2022 · Weather");
-    assert.equal(label.textContent, "Pinned");
+    assert.equal(label.textContent, "Saved");
     assert.equal(button.disabled, true);
+    doc.querySelector("#reveal-timeline-layer").click();
+    assert.deepEqual(revealed, [added[1].presentation.key]);
+    added[1].lifecycle.removed();
+    assert.equal(label.textContent, "Save to Map layers");
+    assert.equal(button.disabled, false);
 });
 
 test("range navigation follows the latest edits, stops stale areas and keeps one live raster", async t => {
@@ -460,13 +521,18 @@ test("the drawn interval keeps its inclusive start while the next month loads", 
 
 test("a held drag previews the nearest actual time across months and commits only on release", t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
-    const {controls, widget, layer, calls, drawn, root} = fixture();
+    let offered;
+    const {controls, widget, layer, calls, drawn, root} = fixture({
+        showPin: (kind, selection) => { if (kind === "observation") offered = selection; },
+    });
     t.after(() => widget.destroy()); drawn(jan[0]);
+    assert.equal(offered.source.time, jan[0]);
     assert.equal(controls.time.min, Date.parse(jan[0]));
     assert.equal(controls.time.max, Date.parse(may.at(-1)));
-    for (const time of [jan[1], "2000-05-03T11:55:00Z"]) {
+    for (const time of [jan[1], jan[0], "2000-05-03T11:55:00Z"]) {
         controls.time.valueAsNumber = Date.parse(time); controls.time.dispatchEvent(new Event("input"));
         t.mock.timers.tick(500);
+        assert.equal(offered, null, "Saving is unavailable during a preview, including at the first observation");
     }
     assert.equal(controls.bubbleDate.textContent, "3 May 2000 · 12:00 UTC");
     assert.equal(controls.time.getAttribute("aria-valuetext"), controls.bubbleDate.textContent);
@@ -485,6 +551,7 @@ test("a held drag previews the nearest actual time across months and commits onl
     widget.setMapStatus({phase: "loading"}, new Map());
     assert.equal(controls.onDate.textContent, "Loading…");
     drawn(may[1]); assert.equal(controls.onDate.textContent, "3 May 2000");
+    assert.equal(offered.source.time, may[1]);
     widget.setLayers([{...changed, visible: false}]); assert.equal(root.hidden, true);
     const reference = {...layer, key: "reference"};
     widget.setLayers([reference, {...changed, visible: false}]);

@@ -13,7 +13,7 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
     const doc = new FakeRasterControlDocument(), notices = [];
     for (const kind of ["observation", "summary", "heat"]) {
         const label = doc.createElement("span");
-        label.textContent = kind === "heat" ? "Save to Map layers" : "Pin " + kind;
+        label.textContent = "Save to Map layers";
         doc.querySelector("#pin-" + kind).append(label);
     }
     const button = doc.querySelector("#pin-heat"), label = button.querySelector("span");

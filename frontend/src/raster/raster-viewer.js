@@ -2458,7 +2458,7 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Pinned · This session"|"Saved · This session",removeLabel?:"Unpin layer",
+         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Saved · This session",
          * sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
@@ -2497,13 +2497,7 @@ export function initializeRasterViewer(
                 group: record.state.item.group,
                 capabilities: record.state.item.capabilities ?? {pixels: true, statistics: true, calculations: true, modelInput: true}};
             if (source.kind === "pinnedRaster") {
-                const pin = record.state.item.pin;
-                if (pin.shared) metadata.typeLabel = "Raster";
-                else if (pin.metadata.kind === "heat") metadata.typeLabel = "Saved · This session";
-                else {
-                    metadata.typeLabel = "Pinned · This session";
-                    metadata.removeLabel = "Unpin layer";
-                }
+                metadata.typeLabel = record.state.item.pin.shared ? "Raster" : "Saved · This session";
             }
             let presentationStyle = record.state.rasterStyle;
             if (record.state.appearanceMode === "categorical") {
