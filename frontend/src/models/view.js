@@ -49,6 +49,15 @@ function rasterChoicesForField(sources, selected) {
     return [...sources, {...selected, available: false}];
 }
 
+/** Identify an uploaded mask even when its name is no longer available to this browser.
+ * @param {Object} source Uploaded raster in the saved invocation.
+ * @param {Map<string,string>} [names] Current browser-owned mask names.
+ * @return {string} File name or a short file reference for a missing name.
+ */
+function savedMaskName(source, names) {
+    return names?.get(source.uploadId) ?? `Mask ending in ${source.uploadId.slice(-8)} (name unavailable)`;
+}
+
 /** Describe a saved raster using its Catalog identity, private upload origin or completed-run label.
  * @param {Object} source Catalog, uploaded raster or owned run-file reference.
  * @param {Object[]} runs Loaded run statuses and artifact manifests.
@@ -697,7 +706,8 @@ export class ModelsView {
         r.expiry.textContent = job ? "Clearing this browser’s cookies removes your access." +
             (job.expiresAt ? ` ${sameExpiry ? "Results and inputs" : "Results"} expire ${new Date(job.expiresAt).toLocaleString()}.` : "") +
             (job.metadataExpiresAt && !sameExpiry ? ` Inputs expire ${new Date(job.metadataExpiresAt).toLocaleString()}.` : "") : "";
-        if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels)) {
+        if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels || r.maskNames !== state.maskNames)) {
+            r.maskNames = state.maskNames;
             r.invocation = invocation; r.datasetLabels = state.habitatDatasetLabels;
             const list = this.element("dl");
             const integration = this.getSetupIntegration(invocation.model.definition);
@@ -736,12 +746,15 @@ export class ModelsView {
                     }
                     for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {
                         for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
-                            this.element("dd", describeModelRaster(row.source, state.runs)));
+                            this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state.runs)));
                     }
                     continue;
                 }
                 const handler = getModelInputHandler(input);
-                const description = handler ? handler.describe(value, input, {describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames}) :
+                const description = handler ? handler.describe(value, input, {
+                    describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
+                    describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state.runs),
+                }) :
                     input.type === "optional_raster" ? value ? describeModelRaster(value, state.runs) : "None" :
                     input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state.runs)} · valid finite non-zero cells` :
                         describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
@@ -751,7 +764,9 @@ export class ModelsView {
                         input.type === "temporal_interval" ? describeTemporalInterval(value) :
                             input.type === "temporal_reduction" ? describeTemporalReduction(value) :
                                 input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);
-                list.append(this.element("dt", input.label), this.element("dd", description));
+                const raster = value?.kind === "raster" ? value.source : value;
+                const label = raster?.kind === "uploadedRaster" ? `${input.label} · ${savedMaskName(raster, state.maskNames)}` : input.label;
+                list.append(this.element("dt", label), this.element("dd", description));
             }
             for (const [name, parameter] of Object.entries(invocation.model.definition.parameters)) {
                 const value = invocation.parameters[name];

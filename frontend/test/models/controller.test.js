@@ -314,6 +314,39 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(h.submitted.length, 0);
 });
 
+test("saved formulas distinguish reversed bindings and masks no longer on the map", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const first = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d"};
+    const second = {kind: "uploadedRaster", uploadId: "a2bdc2b7-dcc1-420a-b9b1-ed9db35e7881"};
+    const dataset = {collectionId: "canopy", itemId: "canopy-2020"};
+    const definition = {...model, parameters: {}, inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
+        mask: {type: "optional_raster", label: "Output mask"}}};
+    const saved = {model: {...definition, definition}, parameters: {}, inputs: {
+        calculation: {expression: "b - a", grid: {kind: "match", alias: "a"}, layers: [
+            {alias: "a", source: dataset, resampling: "nearest"}, {alias: "b", source: first, resampling: "mean"}]},
+        mask: second}};
+    const h = fixture({readModelInvocation: async () => structuredClone(saved)}, view, {
+        listUploads: async () => ({uploads: [{...first, kind: "raster", id: first.uploadId, name: "Wetlands"},
+            {...second, kind: "raster", id: second.uploadId, name: "Forests"}]}),
+    });
+    t.after(() => h.controller.destroy());
+    const summary = async () => {
+        await h.controller.showRun(job().jobId);
+        await new Promise(resolve => setImmediate(resolve));
+        return view.run.inputsBody.children[0].children.map(node => node.textContent).join(" ");
+    };
+    const original = await summary();
+    assert.match(original, /b - a.*Match the grid of a.*a = canopy \/ canopy-2020.*b = Wetlands.*Output mask.*Forests/);
+    assert.ok(!original.includes(first.uploadId));
+    const [a, b] = saved.inputs.calculation.layers;
+    [a.source, b.source] = [b.source, a.source];
+    assert.match(await summary(), /a = Wetlands.*b = canopy \/ canopy-2020/);
+    h.controller.listUploads = async () => { throw new Error("Unavailable"); };
+    const missing = await summary();
+    assert.match(missing, /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/);
+    assert.ok(!missing.includes("Wetlands"));
+});
+
 test("Raster calculator keeps formula aliases and captures the chosen output grid", async t => {
     const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
         outputs: {raster: {source: "calculate.raster", role: "result", presentation: "map"}},
@@ -396,7 +429,8 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const saved = structuredClone(h.submitted[0].inputs.calculation);
     saved.layers[0].resampling = "overview";
     const handler = getModelInputHandler(calculator.inputs.calculation);
-    assert.match(handler.describe(saved), /a \(Raster pyramid\)/);
+    const description = handler.describe(saved, calculator.inputs.calculation, {describeRaster: source => source.itemId});
+    assert.match(description, /a = population \(Raster pyramid\)/);
     const restored = handler.createDraft(calculator.inputs.calculation, h.context);
     handler.restore(restored, saved);
     editor.render(restored);

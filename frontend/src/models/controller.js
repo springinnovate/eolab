@@ -74,17 +74,18 @@ export class ModelsController {
      * @param {(job:Object)=>void} [dependencies.onRunChange] Notify composition of authoritative run availability and expiry.
      * @param {(jobId:string)=>Object[]} [dependencies.captureRunLayers] Capture display state through composition before deletion.
      * @param {(layers:Object[],isCurrent:()=>boolean)=>Promise<void>} [dependencies.restoreRunLayers] Restore captured displays through their existing owners.
+     * @param {()=>Promise<{uploads:{id:string,kind:string,name:string,created_at:string}[]}>} [dependencies.listUploads] Browser-owned upload metadata for naming saved raster masks.
      * @param {Object} [dependencies.clock=globalThis] Timeout scheduler for deletion notices.
      * @param {()=>string} [dependencies.newId] Generate draft and request identities.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve the installed setup adapter.
      */
-    constructor({api, jobs, view, getContext, getCatalogItem, addAreaToMap, loadTemporalTimes, prepareVector, bindVectorInputs, editVectorFilter, closeVectorFilter, applyMapFilter, storage = null, onOpen, onClose,
+    constructor({api, jobs, view, getContext, listUploads, getCatalogItem, addAreaToMap, loadTemporalTimes, prepareVector, bindVectorInputs, editVectorFilter, closeVectorFilter, applyMapFilter, storage = null, onOpen, onClose,
         showOutput = async () => {}, outputState = () => ({}), onRunChange = () => {}, onPageLocation = () => {},
         captureRunLayers = () => [], restoreRunLayers = async () => {}, clock = globalThis,
         allowedModelIds = null, recoveryScope = "",
         newId = () => globalThis.crypto.randomUUID().replaceAll("-", ""), getSetupIntegration = getModelSetupIntegration}) {
         Object.assign(this, {api, jobs, view, getContext, prepareVector, bindVectorInputs, editVectorFilter, closeVectorFilter, applyMapFilter, storage, onOpen, onClose, newId});
-        Object.assign(this, {getCatalogItem, addAreaToMap, loadTemporalTimes});
+        Object.assign(this, {getCatalogItem, listUploads, addAreaToMap, loadTemporalTimes});
         this.getSetupIntegration = getSetupIntegration;
         this.allowedModelIds = allowedModelIds === null ? null : new Set(allowedModelIds);
         this.recoveryScope = recoveryScope;
@@ -1131,10 +1132,48 @@ export class ModelsController {
             const invocation = await savedInputsRequest;
             if (revision !== this.revision || this.destroyed) return;
             if (invocation.readError) this.state.invocationError = invocation.readError;
-            else this.state.invocation = invocation;
+            else {
+                this.state.invocation = invocation;
+                this.state.maskNames = new Map();
+                void this.loadRunMaskNames(invocation, revision);
+            }
         } catch (error) { if (revision === this.revision) this.state.invocationError = `This run is unavailable: ${error.message}`; }
         this.render();
         void this.loadRunDatasetLabels(revision);
+    }
+
+    /** Label private raster masks without delaying the saved inputs or changing a duplicate run.
+     * @param {Object} invocation Saved request and its path-free sources.
+     * @param {number} revision Navigation revision that opened this run.
+     * @return {Promise<void>} Completion after names render or this view is superseded.
+     */
+    async loadRunMaskNames(invocation, revision) {
+        if (!this.listUploads) return;
+        const ids = new Set();
+        for (const value of Object.values(invocation.inputs)) {
+            const rows = [value, ...(value?.layers ?? []), ...(value?.predictors ?? []), ...(value?.responses ?? [])];
+            for (const row of rows) {
+                const source = row?.source ?? row;
+                if (source?.kind === "uploadedRaster") ids.add(source.uploadId);
+            }
+        }
+        if (!ids.size) return;
+        try {
+            const {uploads} = await this.listUploads();
+            if (revision !== this.revision || this.destroyed) return;
+            const masks = uploads.filter(file => file.kind === "raster");
+            const names = new Map();
+            for (const file of masks) {
+                if (!ids.has(file.id)) continue;
+                const repeated = masks.some(other => other.id !== file.id && other.name === file.name);
+                names.set(file.id, repeated ? `${file.name} · uploaded ${new Date(file.created_at).toLocaleString()}` : file.name);
+            }
+            this.state.maskNames = names;
+        } catch {
+            // The run and its saved inputs remain available after an upload expires.
+            return;
+        }
+        this.render();
     }
 
     /** Add optional display names after the saved run's exact inputs are visible.
