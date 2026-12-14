@@ -87,7 +87,8 @@ function boxStatisticLabel(label, statistic, method) {
     return label === statistic ? description[0].toUpperCase() + description.slice(1) : `${label} (${description})`;
 }
 
-/** Use the source unit for a native pixel or the built-in mean when the scalar result omits it.
+/** Restore known preset units when Processing returns a scalar without a unit.
+ * Keep percentages independent of the band and leave custom expressions unlabelled.
  * @param {{expression:string,preview?:string|Object}} formula Selected statistic and optional built-in preset.
  * @param {string|null|undefined} rowUnit Unit returned by Processing.
  * @param {string|null|undefined} sourceUnit Native raster band or temporal variable unit.
@@ -95,8 +96,11 @@ function boxStatisticLabel(label, statistic, method) {
  */
 function statisticUnit(formula, rowUnit, sourceUnit) {
     if (rowUnit) return rowUnit;
-    const usesSourceUnit = formula.preview === "mean" || formula.expression.trim() === SERIES_STATISTICS.pixel.expression;
-    return usesSourceUnit ? sourceUnit ?? "" : "";
+    const preset = samplingBoxFormula(formula.preview);
+    if (preset) return preset.unit ?? sourceUnit ?? "";
+    const expression = formula.expression.trim();
+    const native = [SERIES_STATISTICS.pixel, SERIES_STATISTICS.min, SERIES_STATISTICS.max];
+    return native.some(item => item.expression === expression) ? sourceUnit ?? "" : "";
 }
 
 /** Resolve the displayed scalar, its calculation method, and its owning job.

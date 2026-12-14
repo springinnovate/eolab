@@ -251,8 +251,30 @@ export function renderOrdinalSeriesChart({
             height += extraHeight;
         }
     }
-    const plotWidth = width - margin.left - margin.right;
     const plotHeight = height - margin.top - margin.bottom;
+    const y = (yScale === "log" ? scaleLog() : scaleLinear())
+        .domain(yBounds ?? (yScale === "log"
+            ? [Math.max(Number.MIN_VALUE, 10 ** minimum), Math.min(Number.MAX_VALUE, 10 ** maximum)]
+            : [minimum, maximum]))
+        .range([margin.top + plotHeight, margin.top]);
+    if (!isFiniteChartDomain(y.domain())) return null;
+    [minimum, maximum] = y.domain().map(value => yScale === "log" ? Math.log10(value) : value);
+    // Generate log ticks in exponent space so subnormal or maximum finite
+    // values never overflow the library's decimal tick-step calculation.
+    const yTicks = yScale === "log" ? scaleLinear([minimum, maximum]).ticks(yTickCount)
+        .map(value => Math.min(Number.MAX_VALUE, Math.max(Number.MIN_VALUE, 10 ** value))) : y.ticks(yTickCount);
+    // Increase precision only if compact labels would merge distinct readings.
+    let formatYTick = formatSeriesNumber;
+    const distinctTicks = new Set(yTicks).size;
+    for (let digits = 7; digits <= 17 && new Set(yTicks.map(formatYTick)).size < distinctTicks; digits++) {
+        formatYTick = new Intl.NumberFormat("en", {maximumSignificantDigits: digits}).format;
+    }
+    if (formatYTick !== formatSeriesNumber) {
+        const longest = max(yTicks, value => formatYTick(value).length);
+        const labelWidth = longest * (axisFontSize ?? 10) * 0.6 + (topYTitle ? 12 : 34);
+        margin.left = Math.max(margin.left, Math.min(width / 2, Math.ceil(labelWidth)));
+    }
+    const plotWidth = width - margin.left - margin.right;
     const sortedX = chartType === "bar" && xScale === "numeric" ? [...new Set(numericX)].sort((a, b) => a - b) : [];
     let spacing = sortedX.length > 1 ? Infinity : 1;
     for (let index = 1; index < sortedX.length; index++) {
@@ -272,13 +294,6 @@ export function renderOrdinalSeriesChart({
             occurrenceCounts.set(value, occurrence + 1);
             return occurrence;
         }) : [];
-    const y = (yScale === "log" ? scaleLog() : scaleLinear())
-        .domain(yBounds ?? (yScale === "log"
-            ? [Math.max(Number.MIN_VALUE, 10 ** minimum), Math.min(Number.MAX_VALUE, 10 ** maximum)]
-            : [minimum, maximum]))
-        .range([margin.top + plotHeight, margin.top]);
-    if (!isFiniteChartDomain(y.domain())) return null;
-    [minimum, maximum] = y.domain().map(value => yScale === "log" ? Math.log10(value) : value);
     const baselineValue = Math.max(y.domain()[0], Math.min(0, y.domain()[1]));
     const barBaseline = y(baselineValue);
     chart.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -297,10 +312,6 @@ export function renderOrdinalSeriesChart({
         }
         ticks.sort((a, b) => horizontal(a) - horizontal(b));
     }
-    // Generate log ticks in exponent space so subnormal or maximum finite
-    // values never overflow the library's decimal tick-step calculation.
-    const yTicks = yScale === "log" ? scaleLinear([minimum, maximum]).ticks(yTickCount)
-        .map(value => Math.min(Number.MAX_VALUE, Math.max(Number.MIN_VALUE, 10 ** value))) : y.ticks(yTickCount);
     const yTitles = topYTitle ? yTitleLines.map((text, line) => ({
         text, x: yTitleLines.length > 1 ? 4 : margin.left, y: (line + 1) * lineHeight, anchor: "start",
         tooltip: yAxisLabelTooltip,
@@ -309,7 +320,7 @@ export function renderOrdinalSeriesChart({
     drawChartAxes(documentContext, chart, {left: margin.left, top: margin.top, width: plotWidth, height: plotHeight},
         {scale: horizontal, values: [...new Set(ticks)], rotation: horizontalTicks ? 0 : -35,
             edgeLabels: horizontalTicks, format: formatXTick},
-        {scale: y, values: yTicks, format: formatSeriesNumber}, [
+        {scale: y, values: yTicks, format: formatYTick}, [
             {text: xAxisLabel, x: margin.left + plotWidth / 2, y: height - 8},
             ...yTitles,
         ], axisFontSize);

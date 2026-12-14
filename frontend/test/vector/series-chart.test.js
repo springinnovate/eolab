@@ -42,6 +42,20 @@ test("ordinal observations span the chart even when labels repeat", () => {
   assert.deepEqual(positions, [72, 364, 656]);
 });
 
+test("distinct tick positions remain distinguishable on a narrow numeric range", () => {
+  const documentContext = new FakeRasterControlDocument();
+  const chart = documentContext.querySelector("#vector-time-series-chart");
+  renderOrdinalSeriesChart({documentContext, chart, chartType:"scatter",
+    points:[1000000,1000001,1000002].map((yValue,i) => ({xLabel:String(i),yValue})),
+    xAxisLabel:"Feature", yAxisLabel:"Value", ariaLabel:"Readings",
+    pointAccessibleLabel:point => point.xLabel, pointTooltip:point => point.xLabel});
+  const labels = chart.querySelector(".series-chart-y-axis").querySelectorAll(".tick")
+    .map(tick => tick.querySelector("text").textContent);
+  assert.ok(labels.length >= 3);
+  assert.equal(new Set(labels).size, labels.length);
+  assert.ok(labels.includes("1,000,001"));
+});
+
 test("compact plots reserve axis space for the displayed tick labels", () => {
   const axisPositions = [];
   for (const [label, fitXAxisLabels] of [["01", false], ["01", true], ["Long observation label", true]]) {

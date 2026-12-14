@@ -186,6 +186,18 @@ test("retry is available only for failed work, not ordinary pending inputs", () 
     assert.equal(calculate.hidden, true, "running work is controlled by Cancel");
 });
 
+test("an exact pixel retains its reported digits in Summary and Table", () => {
+    const h = controlsFixture();
+    h.state.area.areaChoice = "point";
+    h.state.rows = h.state.statistics[0].rows = [{label:"Raster A", statisticLabel:"Pixel value",
+        state:"value", value:1000001, rawValue:"1000001", unit:"people"}];
+    h.draw();
+    assert.equal(h.document.querySelector("#raster-series-method").textContent, "Exact");
+    assert.equal(h.document.querySelector("#raster-series-number").textContent.replaceAll(",", ""), "1000001");
+    h.view.valuesButton.click();
+    assert.equal(h.view.table.children[0].children[2].textContent, "1000001 people");
+});
+
 test("one raster leads with its statistic and Values retains full precision for every formula", () => {
     const h = controlsFixture();
     h.state.rows = [{label:"Raster A",statisticLabel:"Pixel value",state:"value",value:3,rawValue:"3"},
