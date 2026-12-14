@@ -1236,6 +1236,8 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         boundary: Mounted source directory and mock STAC transport used by that worker.
         era5_archive: A real temporal archive with more than one admitted observation.
     """
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
     client, worker, _ = model_boundary
     root = era5_archive.parent
     transform = rasterio.transform.from_origin(-0.375, 0.125, 0.25, 0.25)
@@ -1361,6 +1363,13 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
     body["inputs"]["area"]["selectedBounds"]["east"] = 1.125
     formula = "sum_available((r0>=12.5),(r1>=10.22),(r2>=12.02))"
     body["inputs"]["calculation"]["expression"] = formula
+    # Allow analysis of the primary raster while protecting original downloads.
+    protected = boundary[4].state.additional_raster_items[static_sources[1]["itemId"]]
+    protected["properties"]["title"] = "Flood"
+    file_rule = FolderRule(
+        view="public", analyze="public", downloads="disabled"
+    ).model_dump(mode="json")
+    protected["assets"]["data"][RULES_KEY] = [file_rule]
     body["requestId"] = uuid4().hex
     run = submit(client, body)
     assert client.portal.call(worker.run_once)
@@ -1387,6 +1396,118 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
     unavailable = post_model_run(client, body)
     assert unavailable.status_code == 422
     assert unavailable.json()["detail"]["code"] == "source_unavailable"
+
+    # Losing the right to analyze a primary file blocks even a completed count.
+    file_rule["analyze"] = "disabled"
+    denied = client.get(base)
+    assert denied.status_code == 403
+    assert denied.json()["detail"] == {
+        "code": "catalog_permission_denied",
+        "message": "Flood · Analysis is disabled for this dataset.",
+    }
+    assert client.get(ready["result"]["url"]).status_code == 403
+
+
+def test_heat_map_permissions_follow_the_calculation_and_its_parent(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Allow count edits with a key while keeping original values protected.
+
+    Args:
+        model_boundary: Model routes, worker and disposable job storage.
+        boundary: Catalog record and mounted raster used by the worker.
+    """
+    from unittest.mock import Mock
+
+    from app_support import mounted_geotiff_item
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+    from eolab_app.catalog_keys import SESSION_COOKIE
+    from eolab_app.routes.catalog_permissions import CatalogPermissionMiddleware
+
+    _, worker, service = model_boundary
+    _, _, source, _, catalog = boundary
+    item = mounted_geotiff_item(source.as_uri())
+    item["properties"]["title"] = "Land (solution A)"
+    item["properties"][RULES_KEY] = [
+        FolderRule(groups=("land",), downloads="disabled").model_dump(mode="json")
+    ]
+    catalog.state.additional_raster_items[SOURCE["itemId"]] = item
+    keys = Mock()
+    keys.active_groups.return_value = frozenset({"land"})
+    app = FastAPI()
+    app.add_middleware(CatalogPermissionMiddleware, keys=keys)
+    app.include_router(create_processing_router(service))
+    with TestClient(app, base_url="https://testserver") as client:
+        client.cookies.set(SESSION_COOKIE, "a" * 43)
+        layer = {"alias": "r0", "source": SOURCE, "resampling": "overview"}
+        calculation = {
+            "layers": [layer],
+            "expression": "(r0>=-1)",
+            "grid": {"kind": "custom", "crs": "EPSG:3857", "pixelSize": [5000, 5000]},
+        }
+        body = model_request(
+            client,
+            "raster-calculator",
+            label="Heat map",
+            inputs={
+                "calculation": calculation,
+                "area": {"kind": "selectedArea", "selectedBounds": AREA},
+            },
+        )
+        parent = submit(client, body)
+        assert client.portal.call(worker.run_once)
+        status = client.get(f"/api/processing/jobs/{parent['jobId']}").json()
+        assert status["status"] == "ready", status
+        result = next(f for f in status["artifacts"]["files"] if f["role"] == "result")
+
+        # A label and a temporary run must never authorize unmodified pixels.
+        edited = {**layer, "alias": "r1"}
+        first = {**layer, "resampling": "nearest"}
+        previous = {
+            "kind": "runArtifact",
+            "jobId": parent["jobId"],
+            "artifactId": result["artifactId"],
+        }
+        prior_count = {**first, "source": previous}
+        update = "sum_available(r0,(r1<=5000)-(r1>=-1))"
+        for layers, expression in (
+            ([layer], "r0"),
+            ([layer, edited], "sum_available(r0>=1,r1)"),
+            ([first, edited], update),
+            ([prior_count, edited], "sum_available(r0,r1-(r1>=-1))"),
+        ):
+            calculation["layers"] = layers
+            calculation["expression"] = expression
+            rejected = post_model_run(
+                client, {**body, "requestId": uuid4().hex, "viewOnly": True}
+            )
+            assert rejected.status_code == 403, rejected.text
+            assert rejected.json()["detail"] == {
+                "code": "catalog_permission_denied",
+                "message": "Land (solution A) · Downloads are disabled for this dataset.",
+            }
+
+        calculation["layers"] = [prior_count, edited]
+        calculation["expression"] = update
+        child = submit(client, {**body, "requestId": uuid4().hex})
+        assert client.portal.call(worker.run_once)
+        url = f"/api/processing/jobs/{child['jobId']}"
+        ready = client.get(url).json()
+        assert ready["status"] == "ready", ready
+        with (
+            rasterio.MemoryFile(client.get(ready["result"]["url"]).content) as memory,
+            memory.open() as raster,
+        ):
+            x, y = project_coordinates(4326, 3857, [0.5, 0.5], [9.8, 9.2])
+            numpy.testing.assert_array_equal(
+                [cell[0] for cell in raster.sample(zip(x, y))], [1, 0]
+            )
+        keys.active_groups.return_value = frozenset()
+        denied = client.get(url)
+        assert denied.status_code == 403
+        assert denied.json()["detail"]["message"] == (
+            "Land (solution A) · An access key is required for analysis."
+        )
 
 
 @pytest.mark.parametrize("dependency", ["pyflwdir", "numba", "llvmlite"])

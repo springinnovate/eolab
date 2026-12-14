@@ -194,6 +194,8 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
             original coordinates or pixel values. The name "provenance" identifies the run record.
         exported_input_kind: Inputs whose values or geometry are reproduced by the
             operation's sole result and therefore require download access at admission.
+        is_derived_raster: Check whether a bound request produces only derived
+            values and can use analysis access for its direct raster inputs.
         configured_vectors: Catalog layers specified by the recipe and read directly by the worker.
         retired_outputs: Files that older queued recipes requested and the worker no longer produces.
         execution_profile: Server resource policy required by compatible recipes.
@@ -303,6 +305,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     additional_outputs: tuple[OperationOutput, ...] = ()
     original_output_sources: tuple[tuple[str, str], ...] = ()
     exported_input_kind: Literal["raster", "vector"] | None = None
+    is_derived_raster: Callable[[Request], bool] | None = None
     configured_vectors: Callable[[Request], tuple[CatalogVectorRequest, ...]] | None = (
         None
     )
@@ -373,6 +376,7 @@ OPERATIONS = MappingProxyType(
             ](
                 id=RASTER_CALCULATOR_OPERATION,
                 exported_input_kind="raster",
+                is_derived_raster=calculator.counts_map_matches,
                 inputs=(
                     ("calculation", RASTER_FORMULA_INPUT),
                     ("area", "explicit_area"),

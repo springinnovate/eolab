@@ -145,8 +145,10 @@ async def require_catalog_use(
         True if a guarded source participated, so the response can be kept private.
 
     Raises:
-        CatalogPermissionDenied: If policy, credentials or the action cannot grant access.
+        CatalogPermissionDenied: If access is denied. For analysis and downloads,
+            tell the requester whether the use is disabled or needs an access key.
     """
+
     request = current_catalog_request.get()
     worker = current_worker_catalog.get()
     use = action or (worker[0] if worker else request.action if request else None)
@@ -197,6 +199,16 @@ async def require_catalog_use(
             grant_asset = None
         if await _allows_catalog_action(item, use, rules, grant_asset):
             return True
+        if use == "analyze":
+            if any(rule.analyze == "disabled" for rule in rules):
+                raise CatalogPermissionDenied("Analysis is disabled for this dataset.")
+            raise CatalogPermissionDenied("An access key is required for analysis.")
+        if use == "downloads":
+            if any(rule.downloads == "disabled" for rule in rules):
+                raise CatalogPermissionDenied(
+                    "Downloads are disabled for this dataset."
+                )
+            raise CatalogPermissionDenied("An access key is required for downloads.")
     raise CatalogPermissionDenied(
         "Your current access does not allow this use of the dataset."
     )

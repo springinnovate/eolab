@@ -242,7 +242,8 @@ export class HeatMapView {
         this.timingInterval = start === null ? null : setInterval(update, 1000);
     }
 
-    /** Update progress and both mode bars, and show every layer in map order when the cutoff panel is open.
+    /** Show progress or an error in both mode bars and list layers in map order in the open cutoff panel.
+     * Errors use the timing line so the map keeps its height when a long dataset name wraps.
      * @param {import("./heat-map-controller.js").HeatMapController} state Current cutoffs, map mode and displayed result. @return {void} */
     render(state) {
         this.state = state;
@@ -258,12 +259,13 @@ export class HeatMapView {
             bar.hidden = !state.active;
             editButton.hidden = state.panel;
             count.textContent = summary;
+            status.classList.toggle("is-error", state.error);
             if (status.textContent !== message) {
                 status.textContent = message;
                 status.title = message;
             }
         }
-        this.showUpdateTime(state.updateStartedAt, state.shown ? state.lastUpdateMs : null);
+        this.showUpdateTime(state.updateStartedAt, state.shown && !state.error ? state.lastUpdateMs : null);
         by("heat-error").hidden = !state.error;
         if (state.error) by("heat-error").textContent = state.message;
         by("heat-retry").hidden = !state.error;

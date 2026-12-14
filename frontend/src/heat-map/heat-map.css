@@ -8,6 +8,7 @@ body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-h
 .heat-mode-bar .map-filter-summary, .heat-mode-feedback { font-size: var(--font-size-support); }
 .heat-mode-feedback { flex: 1 1 175px; min-width: 0; text-align: end; color: var(--text-2); }
 .heat-mode-status, .heat-mode-timing { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.heat-mode-status.is-error { white-space: normal; overflow-wrap: anywhere; max-height: 2lh; overflow: auto; }
 .heat-mode-bar .map-filter-actions { margin-inline-start: auto; flex-shrink: 0; }
 #heat-map-progress:not([hidden]) {
   position: absolute; z-index: 800; inset: 0 var(--inspection-space) var(--map-bottom-clearance, 0px) var(--map-controls-left, 0px);
