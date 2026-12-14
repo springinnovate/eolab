@@ -110,6 +110,7 @@ for (const response of ["no", ""]) {
         const first = openTab(data);
         first.workspace.map.write("current");
         first.question.close(response);
+        assert.match(first.find("#workspace-result").textContent, /Personal drawings .*reopen/i);
         assert.equal(first.toggle.checked, false);
         const next = openTab(data);
         assert.equal(next.workspace.map.write("new"), false);
@@ -133,6 +134,7 @@ test("withdrawal stops pending writes in both tabs before the storage event arri
     assert.equal(first.workspace.map.read(), "saved");
     first.change(false);
     assert.match(first.find("#workspace-effect").textContent, /Saved copy removed/);
+    assert.match(first.find("#workspace-effect").textContent, /Personal drawings .*reopen/i);
     assert.equal(first.workspace.map.write("delayed"), false);
     assert.equal(second.workspace.map.write("other tab"), false);
     second.browser.dispatchEvent(Object.assign(new Event("storage"), {key: "decision"}));

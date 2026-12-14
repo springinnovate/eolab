@@ -273,7 +273,7 @@ export class MapLayerStackView {
         this.dataRemoval.hidden = !latest;
         if (latest) {
             this.dataRemoval.querySelector("span").textContent = latest.error ?? (latest === restoring
-                ? `Restoring ${latest.snapshot.label}…` : `Removed ${latest.snapshot.label}`);
+                ? `Restoring ${latest.snapshot.label}…` : `Removed ${latest.snapshot.label} · Undo within 4 seconds`);
             this.dataUndo.setAttribute("aria-label", `Undo removal of ${latest.snapshot.label}`);
             this.dataUndo.setAttribute("aria-disabled", String(restoring !== null));
         }
@@ -345,7 +345,7 @@ export class MapLayerStackView {
         name.textContent = name.title = label;
         const status = this.documentContext.createElement("span");
         status.className = "map-layer-kind";
-        status.textContent = "Removed from map";
+        status.textContent = "Removed from map · Undo within 4 seconds";
         const error = this.documentContext.createElement("p");
         error.className = "raster-layer-error";
         error.setAttribute("role", "alert");

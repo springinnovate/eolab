@@ -101,11 +101,12 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
             success = forgetWorkspace();
         }
         const error = success ? "" : "This browser couldn’t update your saved workspace. Check your site storage settings.";
-        renderChoice(error || (!remember && !fromPrompt ? "Saved copy removed. Your open map is unchanged." : ""));
+        const drawings = "Personal drawings left on the map will reopen in this browser.";
+        renderChoice(error || (!remember && !fromPrompt ? "Saved copy removed. Your open map is unchanged. " + drawings : ""));
         if (fromPrompt) {
             showNotice(error || (remember
                 ? "Your workspace will reopen next time you use this browser."
-                : "Your workspace won’t reopen on your next visit."));
+                : "Workspace saving is off. " + drawings));
         }
     }
 

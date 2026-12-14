@@ -1951,7 +1951,7 @@ test("Undo removal replaces the final layer and reports busy and retry states", 
   const button = actionControl(card, "undo-removal");
   assert.equal(subtreeText(button), "Undo");
   assert.equal(button.getAttribute("aria-label"), "Undo removal of Field notes");
-  assert.equal(card.querySelector(".map-layer-kind").textContent, "Removed from map");
+  assert.equal(card.querySelector(".map-layer-kind").textContent, "Removed from map · Undo within 4 seconds");
   view.showRemovals([removal], removal);
   assert.equal(button.disabled, true);
   assert.equal(subtreeText(button), "Restoring…");
@@ -2024,7 +2024,7 @@ test("Add data Undo follows the latest removal even when a same-named view sorts
   view.showRemovals([latest, first], null, latest);
   view.render([], null);
   assert.equal(notice.hidden, false);
-  assert.equal(notice.querySelector("span").textContent, "Removed " + top.label);
+  assert.equal(notice.querySelector("span").textContent, "Removed " + top.label + " · Undo within 4 seconds");
   assert.equal(undo.getAttribute("aria-label"), "Undo removal of " + top.label);
   undo.focus();
   undo.dispatchEvent(new Event("click"));
