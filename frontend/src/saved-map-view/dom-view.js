@@ -1,12 +1,12 @@
 /** DOM presentation and browser-link interaction for portable saved maps. */
 import { suggestMapLinkName } from "./api-client.js";
 import { reviewMapSharing, unlockSharedMap } from "./sharing-dialogs.js";
-import { VISITOR_CONTROLS_VERSION, visitorControlChoices, visitorInitialPanels } from "../visitor-controls.js";
+import { VISITOR_CONTROLS_VERSION, resolveVisitorControls, visitorInitialPanels } from "../visitor-controls.js";
 
 /** @typedef {ReadonlyArray<{id:string,title:string}>} PublisherModels */
 
 /**
- * Read checked visitor choices including the stored values under a disabled parent.
+ * Save each partial group as enabled so visitors can use its checked items.
  * @param {HTMLFieldSetElement} fields Visitor controls in one form.
  * @return {import("../visitor-controls.js").VisitorControls} Choices to send with the map document.
  */
@@ -14,7 +14,7 @@ function readVisitorControls(fields) {
     return {
         version: VISITOR_CONTROLS_VERSION,
         choices: Object.fromEntries([...fields.querySelectorAll("input[data-visitor-control]")]
-            .map(input => [input.dataset.visitorControl, input.checked])),
+            .map(input => [input.dataset.visitorControl, input.checked || input.indeterminate])),
         initialPanels: Object.fromEntries([...fields.querySelectorAll("input[data-visitor-panel-open]")]
             .map(input => [input.dataset.visitorPanelOpen, input.checked])),
         modelIds: [...fields.querySelectorAll("input[data-visitor-model-id]")]
@@ -23,25 +23,43 @@ function readVisitorControls(fields) {
 }
 
 /**
- * Enable child inputs only while their parent and panel are available, retaining their values.
+ * Apply a publisher's checkbox change and show how many individual options are on in each group.
  * @param {HTMLFieldSetElement} fields Visitor controls in one form.
+ * @param {HTMLInputElement} [changed] Checkbox the publisher toggled. Omit when loading choices.
  * @return {void}
  */
-function updateVisitorChoiceInputs(fields) {
-    fields.querySelector("[data-visitor-inspection-children]").disabled =
-        !fields.querySelector('[data-visitor-control="inspectAndSelect"]').checked;
-    fields.querySelector("[data-visitor-workspace-children]").disabled =
-        !fields.querySelector('[data-visitor-control="workspacePanels"]').checked;
+function updateVisitorChoiceInputs(fields, changed) {
     const runModels = fields.querySelector('[data-visitor-control="runModels"]');
-    fields.querySelector("[data-visitor-model-children]").disabled = !runModels.checked;
-    runModels.setCustomValidity(runModels.checked ? fields.dataset.modelListRequirement ?? "" : "");
-    for (const input of fields.querySelectorAll("input[data-visitor-panel-open]")) {
-        input.disabled = !fields.querySelector(`[data-visitor-control="${input.dataset.visitorPanelOpen}"]`).checked;
+    if (changed?.dataset.visitorGroup !== undefined) {
+        for (const input of changed.closest("fieldset").querySelectorAll("input")) {
+            if (!input.disabled) input.checked = changed.checked;
+            if (input === runModels) fields.dataset.selectNewModels = String(changed.checked);
+        }
     }
+    for (const opening of fields.querySelectorAll("input[data-visitor-panel-open]")) {
+        const panel = fields.querySelector(`[data-visitor-control="${opening.dataset.visitorPanelOpen}"]`);
+        if (opening === changed && opening.checked) panel.checked = true;
+        if (!panel.checked) opening.checked = false;
+    }
+
+    // Before discovery, the Data tools switch itself lets the publisher opt out.
+    const hasModels = fields.querySelectorAll("input[data-visitor-model-id]").length > 0;
+    for (const group of fields.querySelectorAll("input[data-visitor-group]")) {
+        const items = [...group.closest("fieldset").querySelectorAll("input")].filter(input =>
+            input.dataset.visitorGroup === undefined || (input === runModels && !hasModels && !input.disabled));
+        const count = items.filter(input => input.checked).length;
+        group.checked = count > 0 && count === items.length;
+        group.indeterminate = count > 0 && !group.checked;
+        group.nextElementSibling.textContent = count === 0 ? "Off" : group.checked ? "All on" : `${count} of ${items.length} on`;
+        if (group.dataset.visitorGroup === "all") {
+            fields.querySelector("[data-visitor-summary]").textContent = `${count} of ${items.length} visitor options on.`;
+        }
+    }
+    runModels.setCustomValidity(runModels.checked ? fields.dataset.modelListRequirement ?? "" : "");
 }
 
 /**
- * Show the model choices without resetting edits to the rest of the form.
+ * List saved and installed tools, preserving checkbox edits made while the list loaded.
  * @param {HTMLFieldSetElement} fields Visitor controls in one form.
  * @param {import("../visitor-controls.js").VisitorControls|undefined} settings Saved visitor settings.
  * @param {PublisherModels|null|undefined} models Installed recipes, undefined while loading, or null on failure.
@@ -49,16 +67,19 @@ function updateVisitorChoiceInputs(fields) {
  */
 function showModelChoices(fields, settings, models) {
     const titles = new Map((models ?? []).map(model => [model.id, model.title]));
-    const selected = new Set(settings === undefined ? titles.keys() : settings.modelIds);
+    const runModels = fields.querySelector('[data-visitor-control="runModels"]');
+    const checkedById = models === undefined
+        ? new Map((settings?.modelIds ?? []).map(id => [id, runModels.checked]))
+        : new Map([...fields.querySelectorAll("input[data-visitor-model-id]")]
+            .map(input => [input.dataset.visitorModelId, input.checked]));
     const list = fields.querySelector("[data-visitor-model-list]");
     list.replaceChildren();
-    for (const id of new Set([...titles.keys(), ...selected])) {
+    for (const id of new Set([...titles.keys(), ...checkedById.keys()])) {
         const label = fields.ownerDocument.createElement("label");
         const input = fields.ownerDocument.createElement("input");
         input.type = "checkbox";
         input.dataset.visitorModelId = id;
-        input.checked = selected.has(id);
-        input.disabled = models === undefined;
+        input.checked = checkedById.get(id) ?? (fields.dataset.selectNewModels === "true");
         label.append(input, titles.get(id) ?? id);
         if (models && !titles.has(id)) label.append(" (unavailable on this site)");
         list.append(label);
@@ -71,13 +92,14 @@ function showModelChoices(fields, settings, models) {
         message = settings === undefined
             ? "Couldn’t load the tool list. Turn off Data tools to publish without them."
             : "Couldn’t load the tool list. Showing saved choices.";
-    } else if ([...selected].some(id => !titles.has(id))) {
+    } else if ([...checkedById.keys()].some(id => !titles.has(id))) {
         message = "Selected tools will become available to visitors when they return.";
     } else if (titles.size === 0) {
         message = "No data tools available.";
     }
     status.textContent = message;
     status.hidden = !message;
+    runModels.disabled = models != null && titles.size === 0 && checkedById.size === 0;
     fields.dataset.modelListRequirement = models == null && settings === undefined ? message : "";
     updateVisitorChoiceInputs(fields);
 }
@@ -202,7 +224,7 @@ export class SavedMapViewDomView {
                 onPublish({ ...this.#selectedLayers("#publish-map-layers"), title: this.publishTitle.value, subtitle: this.publishSubtitle.value,
                     slug: this.publishSlug.value, visitorControls: readVisitorControls(this.publishVisitorControls) });
             },
-            visitorChoice: event => updateVisitorChoiceInputs(event.currentTarget),
+            visitorChoice: event => updateVisitorChoiceInputs(event.currentTarget, event.target),
             title: () => {
                 if (!this.slugEdited) this.publishSlug.value = suggestMapLinkName(this.publishTitle.value);
                 this.updatePublicationPreview();
@@ -242,8 +264,8 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Initialize the current author form immediately. Late discovery replies belong to the
-     * form that requested them, including when a save or reopen starts a fresh form.
+     * Start new publications fully checked and show effective visitor access when editing.
+     * Ignore tool lists returned after another form has opened.
      * @param {HTMLFieldSetElement} fields Visitor controls in the publish dialog or saved-map editor.
      * @param {import("../visitor-controls.js").VisitorControls|undefined} settings Saved visitor settings.
      * @param {Promise<PublisherModels|null>} modelRequest Setup recipes for this site, or null on failure.
@@ -251,14 +273,16 @@ export class SavedMapViewDomView {
      */
     async #showVisitorChoices(fields, settings, modelRequest) {
         const revision = ++this.#authorFormRevision;
-        const choices = visitorControlChoices(settings);
+        const publishing = fields === this.publishVisitorControls;
+        const choices = resolveVisitorControls(settings);
         for (const input of fields.querySelectorAll("input[data-visitor-control]")) {
-            input.checked = choices[input.dataset.visitorControl];
+            input.checked = publishing || choices[input.dataset.visitorControl];
         }
         const initialPanels = visitorInitialPanels(settings);
         for (const input of fields.querySelectorAll("input[data-visitor-panel-open]")) {
-            input.checked = initialPanels[input.dataset.visitorPanelOpen];
+            input.checked = publishing || initialPanels[input.dataset.visitorPanelOpen];
         }
+        fields.dataset.selectNewModels = String(settings === undefined);
         showModelChoices(fields, settings, undefined);
         const models = await modelRequest;
         if (revision === this.#authorFormRevision) showModelChoices(fields, settings, models);

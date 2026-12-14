@@ -49,8 +49,8 @@ export const VISITOR_CONTROL_PARENTS = Object.freeze({
 });
 
 /**
- * Return the choices to show in the publishing form, including checked children of a disabled parent.
- * New forms and unconfigured maps offer every choice except Catalog. Both upload types
+ * Return stored visitor choices before applying parent controls.
+ * Unconfigured maps offer every choice except Catalog. Both upload types
  * default on for existing maps too. Other omitted choices in an explicit profile are off.
  * @param {Readonly<VisitorControls>} [settings] Validated choices from one saved map.
  * @return {Readonly<VisitorControlChoices>} Stored choices expanded for the current viewer.
