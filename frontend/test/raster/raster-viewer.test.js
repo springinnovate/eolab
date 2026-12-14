@@ -1421,6 +1421,49 @@ test("views sharing one Catalog Item keep separate styles and histogram categori
     h.destroy();
 });
 
+test("manual raster stops reach WMS, the composite, legend and saved style together", async () => {
+    const h = visibleLayerFixture();
+    try {
+        await h.viewer.show(createRasterItem("multiple-stops"));
+        await flushPromises();
+        const record = h.mapLayers.retainedRecords[0];
+        h.viewer.openStyle(record.entry.key);
+        const interiorStops = [
+            {value: 0, color: "#abcdef", opacity: 0.25},
+            {value: 1.5, color: "#ffaabb", opacity: 1},
+        ];
+        const valueOverride = {value: -1, color: "#112233", opacity: 0};
+        const rangeOverrides = [{minimum: 12, maximum: null, color: "#ff00ff", opacity: 0.5}];
+        const style = {minimum: -5, maximum: 20, minimumColor: "#000000", maximumColor: "#ffffff",
+            minimumOpacity: 0.5, maximumOpacity: 1, interiorStops, valueOverride, rangeOverrides};
+        const expected = {mode: "continuous", stops: [
+            {value: -5, color: "#000000", opacity: 0.5}, ...interiorStops,
+            {value: 20, color: "#ffffff", opacity: 1},
+        ], valueOverride, rangeOverrides};
+        h.controlsView.style = style;
+        h.controlsView.handlers.onStyleInput(true);
+        h.controlsView.handlers.onStyleChange();
+        const descriptor = record.adapter.renderDescriptor(record);
+        assert.deepEqual(descriptor.styleDefinition, expected);
+        assert.equal(Object.hasOwn(descriptor, "styleEnvironment"), false);
+        assert.deepEqual(JSON.parse(record.state.layer.wmsParams.raster_style), expected);
+        assert.equal(Object.hasOwn(record.state.layer.wmsParams, "env"), false);
+        const saved = record.adapter.exportSavedState(record);
+        assert.deepEqual(saved.continuous.definition, style);
+        const legend = record.adapter.snapshot(record).legend;
+        assert.match(legend.gradient, /#abcdef40 20%/);
+        assert.deepEqual(legend.labels, ["-5", "20"]);
+        h.controlsView.handlers.onResetStyle();
+        assert.equal(Object.hasOwn(record.state.layer.wmsParams, "raster_style"), false);
+        assert.match(record.state.layer.wmsParams.env, /;med:/);
+        record.adapter.applySavedState(record, saved);
+        assert.deepEqual(record.adapter.renderDescriptor(record), descriptor);
+        assert.deepEqual(JSON.parse(record.state.layer.wmsParams.raster_style), expected);
+    } finally {
+        h.destroy();
+    }
+});
+
 test("categorical editor commits exact tables to both rendering boundaries and preserves both modes", async () => {
     const h = visibleLayerFixture();
     await h.viewer.show(createRasterItem("categorical-modes"));

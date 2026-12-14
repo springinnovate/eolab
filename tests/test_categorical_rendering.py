@@ -1,4 +1,4 @@
-"""Exercise categorical appearances through real authorization/HTTP boundaries."""
+"""Exercise structured raster appearances through real authorization/HTTP boundaries."""
 
 import json
 from urllib.parse import parse_qs
@@ -295,6 +295,87 @@ def test_composite_category_isolated_by_plan_and_matches_direct_appearance(
     assert ElementTree.tostring(appearances[0]) == ElementTree.tostring(appearances[2])
     assert ElementTree.tostring(appearances[0]) != ElementTree.tostring(appearances[1])
     assert all(form["interpolations"] == ["nearest neighbor"] for form in forms)
+
+
+@pytest.mark.parametrize("count", [2, 4, 300])
+def test_continuous_stops_reach_direct_and_composite_maps(
+    rendering_client: tuple[TestClient, list[httpx2.Request]], count: int
+) -> None:
+    """Keep every stop, normal resampling and the same override order on both routes.
+
+    Args:
+        rendering_client: Real routes with a capturing upstream boundary.
+        count: Two endpoints, a short custom gradient or more than 256 stops.
+    """
+    client, requests = rendering_client
+    stops = [
+        {"value": i * i - 0.25, "color": f"#{i:06x}", "opacity": i / count}
+        for i in range(count)
+    ]
+    style = {
+        "mode": "continuous",
+        "stops": stops,
+        "valueOverride": {"value": 0, "color": "#888888", "opacity": 0},
+        "rangeOverrides": [
+            {"minimum": None, "maximum": 1, "color": "#abcdef", "opacity": 0.5},
+            {"minimum": 0, "maximum": None, "color": "#ff00ff", "opacity": 1},
+        ],
+    }
+    direct = client.post(
+        "/geoserver/eolab/wms",
+        data=tile_query("eolab:continuous")
+        | {"raster_style": json.dumps(style), "tiled": "true", "tilesorigin": "0,0"},
+    )
+    assert direct.status_code == 200, direct.text
+    response = client.post(
+        "/api/map-rendering/plans",
+        json={
+            "layers": [
+                {
+                    "layerName": "eolab:continuous",
+                    "styleName": "dynamic-raster",
+                    "styleDefinition": style,
+                    "opacity": 0.375,
+                }
+            ]
+        },
+    )
+    assert response.status_code == 200, response.text
+    composite = client.get(response.json()["wmsUrl"], params=tile_query("composite"))
+    assert composite.status_code == 200
+    assert len(requests) == 2
+    assert all(request.method == "POST" for request in requests)
+    form = parse_qs(requests[0].content.decode(), keep_blank_values=True)
+    assert not {"interpolations", "raster_style", "tiled", "tilesorigin"} & form.keys()
+    assert requests[1].headers["content-type"] == "application/xml"
+    for document, opacity in [(form["sld_body"][0], 1), (requests[1].content, 0.375)]:
+        root = ElementTree.fromstring(document)
+        assert [float(el.text) for el in root.findall(".//{*}Opacity")] == [opacity] * 2
+        ramp, rules = root.findall(".//{*}ColorMap")
+        assert ramp.get("type") == "ramp"
+        # GeoTools divides its color table across every interval. The default
+        # table loses intermediate shades on long ramps and rejects >256 stops.
+        if count > 3:
+            assert ramp.get("extended") == "true"
+        assert [
+            {
+                "value": float(entry.attrib["quantity"]),
+                "color": entry.attrib["color"],
+                "opacity": float(entry.attrib["opacity"]),
+            }
+            for entry in ramp
+        ] == stops
+        assert rules.get("type") == "values"
+        assert [(entry.get("quantity"), entry.get("color")) for entry in rules] == [
+            ("2", "#abcdef"),
+            ("3", "#ff00ff"),
+        ]
+        assert [el.text for el in root.findall(".//{*}Literal")] == [
+            "gradient",
+            "0.0,0.0|,1.0|0.0,",
+            "ranges",
+            "0.0,0.0|,1.0|0.0,",
+        ]
 
 
 def test_mixed_composite_preserves_default_resampling_and_layer_order(

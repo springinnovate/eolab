@@ -138,6 +138,8 @@ Choose **Save to Map layers** beside **Heat map** to keep a copy for this sessio
 
 **Histograms and percentile stretches.** Set the map’s color scale from pixels in a sampling box or selected polygons. In the lower Amazon, biomass averages 173 t/ha, with two distinct peaks near 0 and 280 t/ha.
 
+In **Style raster**, click the gradient to add a color stop. Drag a marker to move it, or choose a value under **Color stops** to edit its value, color and opacity. **Add before** and **Add after** can extend the scale past either end. **Reset style** restores the three starting stops.
+
 ![A 200 × 200 km sampling box spans the river and surrounding forest. The histogram shows the 2021 ESA Biomass CCI measurements inside it.](docs/images/eolab-amazon-biomass.jpg)
 
 **Bivariate maps and joint histograms.** Choose a raster for each axis. Larger squares show more common combinations of biomass and human footprint. Matching colors show where they occur in Sabah, Malaysia.

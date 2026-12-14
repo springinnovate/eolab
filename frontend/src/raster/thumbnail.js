@@ -1,5 +1,5 @@
 /** Small, styled WMS previews for the rasters in a map publication. */
-import {buildCategoricalRasterStyleParameter} from "./wms.js";
+import {rasterWmsParameters} from "./wms.js";
 
 /** Render the visible area, falling back to the raster extent when it is off screen.
  * @param {string} endpoint Same-origin WMS proxy.
@@ -8,6 +8,7 @@ import {buildCategoricalRasterStyleParameter} from "./wms.js";
  * @param {Object} crs Leaflet web Mercator coordinate system.
  * @param {number[]} extent Published geographic bounds.
  * @return {string} GetMap URL with the original palette and no credentials.
+ * @throws {Error} If the captured style cannot be sent to WMS.
  */
 export function rasterThumbnailUrl(endpoint, layer, bounds, crs, extent) {
     let [west, south, east, north] = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
@@ -19,7 +20,6 @@ export function rasterThumbnailUrl(endpoint, layer, bounds, crs, extent) {
     const query = new URLSearchParams({service: "WMS", request: "GetMap", version: "1.3.0", crs: "EPSG:3857",
         bbox: [sw.x, sw.y, ne.x, ne.y].join(","), width: "165", height: "111", format: "image/png",
         transparent: "true", layers: layer.layerName, styles: layer.styleName,
-        ...(layer.styleDefinition ? {raster_style: buildCategoricalRasterStyleParameter(layer.styleDefinition)}
-            : {env: layer.styleEnvironment})});
+        ...rasterWmsParameters(layer)});
     return endpoint + (endpoint.includes("?") ? "&" : "?") + query;
 }

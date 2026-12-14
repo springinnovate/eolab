@@ -1,6 +1,6 @@
 /** Layer-local raster appearance shared by saved maps and style copy/paste. */
 import { normalizeCategoricalRasterStyle } from "./categorical-style.js";
-import { RASTER_COLOR_PALETTES, validateRasterStyle } from "./style.js";
+import { MAX_CONTINUOUS_RASTER_STYLE_BYTES, RASTER_COLOR_PALETTES, validateRasterStyle } from "./style.js";
 
 /**
  * Both committed style configurations and the mode selected for one raster.
@@ -16,8 +16,7 @@ import { RASTER_COLOR_PALETTES, validateRasterStyle } from "./style.js";
  */
 
 const CONTINUOUS_STYLE_FIELDS = Object.freeze([
-    "minimum", "midpoint", "maximum", "minimumColor", "midpointColor",
-    "maximumColor", "minimumOpacity", "midpointOpacity", "maximumOpacity"
+    "minimum", "maximum", "minimumColor", "maximumColor", "minimumOpacity", "maximumOpacity"
 ]);
 
 /**
@@ -42,14 +41,17 @@ function validateAppearanceFields(candidate, fields, label) {
 }
 
 /**
- * Validate and copy a complete retained continuous style.
+ * Validate and copy a continuous style for the layer clipboard or a saved map.
+ * Each complete style definition must fit in 64 KiB of UTF-8 JSON.
  *
  * @param {unknown} candidate Untrusted complete ramp state.
  * @return {Readonly<import("./style.js").RasterStyle>} Independent frozen ramp.
  * @throws {Error} If any field, threshold, color, or opacity is invalid.
  */
 function normalizeContinuousDefinition(candidate) {
+    const variable = candidate && Object.hasOwn(candidate, "interiorStops");
     const fields = [...CONTINUOUS_STYLE_FIELDS,
+        ...(variable ? ["interiorStops"] : ["midpoint", "midpointColor", "midpointOpacity"]),
         ...["valueOverride", "rangeOverrides"].filter(key => candidate && Object.hasOwn(candidate, key))];
     const record = validateAppearanceFields(candidate, fields, "Saved raster style");
     const definition = { ...record };
@@ -57,16 +59,23 @@ function normalizeContinuousDefinition(candidate) {
         const override = validateAppearanceFields(record.valueOverride, ["value", "color", "opacity"], "Single-value style");
         definition.valueOverride = Object.freeze({ ...override });
     }
-    if (["minimum", "midpoint", "maximum"].some(stop =>
-        typeof definition[`${stop}Color`] !== "string" ||
-        !Number.isFinite(definition[`${stop}Opacity`]))) {
+    const named = variable ? ["minimum", "maximum"] : ["minimum", "midpoint", "maximum"];
+    if (named.some(stop => definition[stop + "Opacity"] === undefined)) {
         throw new TypeError("Saved raster colors and opacities are invalid.");
     }
     validateRasterStyle(definition);
+    if (variable) {
+        definition.interiorStops = Object.freeze(definition.interiorStops.map(stop => Object.freeze({
+            ...validateAppearanceFields(stop, ["value", "color", "opacity"], "Color stop"),
+        })));
+    }
     if (definition.rangeOverrides) {
         definition.rangeOverrides = Object.freeze(definition.rangeOverrides.map(range => Object.freeze({
             ...validateAppearanceFields(range, ["minimum", "maximum", "color", "opacity"], "Raster range"),
         })));
+    }
+    if (variable && new TextEncoder().encode(JSON.stringify(definition)).byteLength > MAX_CONTINUOUS_RASTER_STYLE_BYTES) {
+        throw new Error("The raster style exceeds 64 KiB. Remove some color stops.");
     }
     return Object.freeze(definition);
 }

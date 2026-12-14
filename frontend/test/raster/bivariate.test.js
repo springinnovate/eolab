@@ -141,3 +141,11 @@ test("bivariate mode requires exactly two roles and swaps deterministically", ()
   mode.leave();
   assert.equal(mode.active, false);
 });
+
+test("paired colors use a numeric center for custom stop counts and respect explicit 2D ranges", () => {
+  const range = {minimum: -2, maximum: 12, interiorStops: []};
+  const axes = getBivariateAxisStyles("orangeBlue", range, {...range, midpoint: 1});
+  assert.equal(axes.xStyle.midpoint, 5);
+  assert.equal(axes.yStyle.midpoint, 1);
+  assert.equal(Object.hasOwn(axes.xStyle, "interiorStops"), false);
+});

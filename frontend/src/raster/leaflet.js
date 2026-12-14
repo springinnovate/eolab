@@ -56,7 +56,7 @@ export function rasterSampleBoundsToLeaflet(bounds) {
  * @param {string} wmsUrl Browser-facing GeoServer WMS endpoint.
  * @param {{bbox: number[], layerName: string}} publishedRaster Published
  * GeoServer layer identity and WGS 84 bounds.
- * @param {string} styleEnvironment Validated dynamic-style WMS environment.
+ * @param {{env:string}|{raster_style:string}} styleParameters Active ramp or category table.
  * @param {() => void} onTileError Reports the layer's first tile failure.
  * @return {Object} Leaflet-compatible WMS layer.
  */
@@ -64,14 +64,14 @@ export function createRasterWmsLayer(
     leaflet,
     wmsUrl,
     publishedRaster,
-    styleEnvironment,
+    styleParameters,
     onTileError
 ) {
     const [west, south, east, north] = publishedRaster.bbox;
     const rasterLayer = leaflet.tileLayer.wms(wmsUrl, {
         layers: publishedRaster.layerName,
         styles: "dynamic-raster",
-        env: styleEnvironment,
+        ...styleParameters,
         format: "image/png",
         transparent: true,
         tiled: true,

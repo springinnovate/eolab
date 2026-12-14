@@ -2186,41 +2186,33 @@
                             <button id="reverse-raster-colors" class="secondary-button" type="button">Reverse colors</button>
                           </div>
                           <div class="raster-scale">
-                            <div class="raster-legend" id="raster-legend" role="img"></div>
+                            <div class="raster-stop-track">
+                              <div class="raster-legend" id="raster-legend" role="img"></div>
+                              <div id="raster-stop-markers" role="group" aria-label="Move color stops"></div>
+                            </div>
                             <div class="raster-legend-labels" aria-hidden="true">
                               <span id="raster-legend-minimum"></span>
                               <span id="raster-legend-midpoint"></span>
                               <span id="raster-legend-maximum"></span>
                             </div>
                           </div>
+                          <p class="raster-stop-help" id="raster-stop-help">Click the gradient to add a stop. Drag a marker or use the arrow keys to move it.</p>
                           <ul id="raster-override-legend" class="map-layer-legend-list" hidden></ul>
-                          <details class="raster-style-exact-controls" open>
-                            <summary>Color stops</summary>
-                            <table class="raster-stop-table" aria-label="Color stops">
-                              <thead>
-                                <tr><th scope="col">Stop</th><th scope="col">Value</th><th scope="col">Color</th><th scope="col">Opacity %</th></tr>
-                              </thead>
-                              <tbody>
-                                <tr>
-                                  <th scope="row"><label for="raster-minimum">Minimum</label></th>
-                                  <td><input id="raster-minimum" type="number" step="any" aria-label="Minimum value" aria-describedby="raster-style-error" /></td>
-                                  <td><input id="raster-minimum-color" type="color" aria-label="Minimum color" aria-describedby="raster-style-error" /></td>
-                                  <td><input id="raster-minimum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Minimum color opacity (%)" aria-describedby="raster-style-error" /></td>
-                                </tr>
-                                <tr>
-                                  <th scope="row"><label for="raster-midpoint">Midpoint</label></th>
-                                  <td><input id="raster-midpoint" type="number" step="any" aria-label="Midpoint value" aria-describedby="raster-style-error" /></td>
-                                  <td><input id="raster-midpoint-color" type="color" aria-label="Midpoint color" aria-describedby="raster-style-error" /></td>
-                                  <td><input id="raster-midpoint-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Midpoint color opacity (%)" aria-describedby="raster-style-error" /></td>
-                                </tr>
-                                <tr>
-                                  <th scope="row"><label for="raster-maximum">Maximum</label></th>
-                                  <td><input id="raster-maximum" type="number" step="any" aria-label="Maximum value" aria-describedby="raster-style-error" /></td>
-                                  <td><input id="raster-maximum-color" type="color" aria-label="Maximum color" aria-describedby="raster-style-error" /></td>
-                                  <td><input id="raster-maximum-opacity" type="number" min="0" max="100" step="1" value="100" aria-label="Maximum color opacity (%)" aria-describedby="raster-style-error" /></td>
-                                </tr>
-                              </tbody>
-                            </table>
+                          <details class="raster-style-exact-controls" id="raster-stop-editor" open>
+                            <summary>Color stops <span id="raster-stop-count"></span></summary>
+                            <div id="raster-stop-choices" role="group" aria-label="Choose a color stop"></div>
+                            <div class="raster-stop-fields" role="group" aria-label="Selected color stop">
+                              <label>Value<input id="raster-stop-value" type="number" step="any" aria-describedby="raster-style-error" /></label>
+                              <label>Color<input id="raster-stop-color" type="color" aria-describedby="raster-style-error" /></label>
+                              <label>Opacity %<input id="raster-stop-opacity" type="number" min="0" max="100" step="any" aria-describedby="raster-style-error" /></label>
+                              <button type="button" id="remove-raster-stop" class="sheet-action" aria-label="Remove selected color stop" title="Remove selected color stop">
+                                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg>
+                              </button>
+                            </div>
+                            <div class="raster-stop-actions">
+                              <button type="button" class="secondary-button" id="add-raster-stop-before">+ Add before</button>
+                              <button type="button" class="secondary-button" id="add-raster-stop-after">+ Add after</button>
+                            </div>
                           </details>
                           <p class="raster-style-error" id="raster-style-error" role="status"></p>
                           <section class="raster-color-rules" aria-labelledby="raster-color-rules-heading">

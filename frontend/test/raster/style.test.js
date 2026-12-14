@@ -7,9 +7,11 @@ import {
   DEFAULT_RASTER_STYLE,
   deriveInitialRasterStyleFromStatistics,
   deriveRasterStyleFromStatistics,
+  getRasterStops,
   getRasterStyleColor,
   getRasterStyleOpacity,
   validateRasterStyle,
+  withRasterStops,
 } from "../../src/raster/style.js";
 import { DEFAULT_RASTER_PERCENTILES } from "../../src/raster/statistics.js";
 import {
@@ -212,4 +214,61 @@ test("tied stops paint endpoints or three exact classes with their own opacity",
   assert.match(buildRasterLegend({...flat, rangeOverrides}).gradient, /#00ff0080 33.333% 66.667%/);
   const zero = {...flat, rangeOverrides, valueOverride: {value: 0, color: "#123456", opacity: 0}};
   assert.match(buildRasterLegend(zero).gradient, /#12345600 33.333% 66.667%/);
+});
+
+const CUSTOM_STOPS = [
+  {value: -10, color: "#000000", opacity: 0},
+  {value: 0, color: "#ff0000", opacity: 0.25},
+  {value: 30, color: "#0000ff", opacity: 0.75},
+  {value: 90, color: "#ffffff", opacity: 1},
+];
+
+test("edited stops drive colors, opacity and the gradient at actual values", () => {
+  const rules = {valueOverride: {value: 12, color: "#555555", opacity: 1},
+    rangeOverrides: [{minimum: 3, maximum: 8, color: "#ffffff", opacity: 0}]};
+  const style = validateRasterStyle(withRasterStops({...DEFAULT_RASTER_STYLE, ...rules}, CUSTOM_STOPS));
+  assert.deepEqual(getRasterStops(style), CUSTOM_STOPS);
+  assert.equal(Object.hasOwn(style, "midpoint"), false);
+  assert.deepEqual([-11, -5, 0, 15, 30, 60, 100].map(value => getRasterStyleColor(style, value)),
+    ["#000000", "#800000", "#ff0000", "#800080", "#0000ff", "#8080ff", "#ffffff"]);
+  assert.deepEqual([-11, -5, 0, 15, 30, 60, 100].map(value => getRasterStyleOpacity(style, value)),
+    [0, 0.125, 0.25, 0.5, 0.75, 0.875, 1]);
+  const legend = buildRasterLegend(style);
+  assert.deepEqual(legend.valueLabels, ["-10", null, "90"]);
+  assert.match(legend.gradient, /#ff000040 10%/);
+  assert.match(legend.gradient, /#0000ffbf 40%/);
+  assert.match(legend.description, /0 at #ff0000, 30 at #0000ff/);
+  assert.deepEqual(legend.overrides.map(entry => entry.color), ["#555555", "#ffffff"]);
+  const recolored = getRasterStops(applyRasterColorPalette(style, "grayscale"));
+  assert.deepEqual(recolored.map(stop => stop.color), ["#000000", "#555555", "#aaaaaa", "#ffffff"]);
+  assert.deepEqual(recolored.map(({value, opacity}) => [value, opacity]), CUSTOM_STOPS.map(({value, opacity}) => [value, opacity]));
+  const two = withRasterStops(style, [CUSTOM_STOPS[0], CUSTOM_STOPS.at(-1)]);
+  assert.equal(getRasterStyleColor(two, 40), "#808080");
+  assert.equal(getRasterStyleOpacity(two, 40), 0.5);
+  assert.deepEqual(two.interiorStops, []);
+  assert.deepEqual(withRasterStops(two, getRasterStops(DEFAULT_RASTER_STYLE)), {...DEFAULT_RASTER_STYLE, ...rules});
+});
+
+test("a large list keeps every stop and rejects invalid interior values", () => {
+  const points = Array.from({length: 300}, (_, value) => ({value, color: value === 257 ? "#fedcba" : "#010203", opacity: 1}));
+  const style = validateRasterStyle(withRasterStops(DEFAULT_RASTER_STYLE, points));
+  assert.equal(getRasterStyleColor(style, 257), "#fedcba");
+  assert.deepEqual(getRasterStops(style), points);
+  for (const patch of [{value: 0}, {value: 2}, {value: NaN}, {value: Infinity}, {color: "blue"}, {opacity: -1}, {opacity: 2}]) {
+    const interiorStops = [{...points[1], ...patch}, points[2]];
+    assert.throws(() => validateRasterStyle({...style, interiorStops}));
+  }
+});
+
+test("percentile matching redistributes the existing colors without dropping manual stops", () => {
+  const style = withRasterStops(DEFAULT_RASTER_STYLE, CUSTOM_STOPS);
+  const rescaled = deriveRasterStyleFromStatistics(style, RASTER_STATISTICS);
+  const stops = getRasterStops(rescaled);
+  assert.deepEqual(stops.map(stop => [stop.color, stop.opacity]),
+    CUSTOM_STOPS.map(stop => [stop.color, stop.opacity]));
+  assert.deepEqual(stops.map(stop => +stop.value.toFixed(3)), [-4, 0.667, 8.667, 20]);
+  assert.deepEqual(deriveRasterStyleFromStatistics(rescaled, RASTER_STATISTICS), rescaled);
+  const constant = {...RASTER_STATISTICS, sampleMinimum: 5, sampleMaximum: 5};
+  assert.throws(() => deriveRasterStyleFromStatistics(style, constant), /different percentiles/);
+  assert.deepEqual(getRasterStops(style), CUSTOM_STOPS);
 });
