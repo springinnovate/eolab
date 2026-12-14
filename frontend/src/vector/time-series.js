@@ -483,6 +483,7 @@ export class VectorTimeSeriesController {
         if (showPlot) {
             this.values.clear();
             this.plots.render({plots:page.plots, observations:this.observations, xScale:page.xScale,
+                rangeCount:page.rows.length,
                 xLabel:xField === null ? "Feature order" : this.display.fieldLabel(xField),
                 connected:this.wantConnected, descending:direction === "descending", width:this.plotPanel.width || undefined,
                 labelFeature:(_observation, index) => this.labels[index], ...this.display});

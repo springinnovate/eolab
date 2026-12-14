@@ -157,6 +157,15 @@ test("large selections retain every sorted page, searchable exact row and its or
   controller.setSample({state:"ready",message:"Ready",observations:rows});
   assert.equal(range.value, "0");
   assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length, 1000);
+
+  const sparse = rows.map((row, i) => ({...row, properties: {...row.properties, score: i < 1000 ? null : i}}));
+  controller.setSample({state:"ready",message:"Ready",observations:sparse});
+  setComparisonY(doc, "score");
+  assert.match(displayedText(compareCard(doc)), /No features in this range.*plot all features/i);
+  range.value = "all";
+  range.dispatchEvent(new Event("change"));
+  assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length, 2);
+  assert.doesNotMatch(displayedText(compareCard(doc)), /No features in this range/);
   controller.destroy();
 });
 
