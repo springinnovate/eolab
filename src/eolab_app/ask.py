@@ -66,25 +66,26 @@ Compare totals. One footprint cannot show change.
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
-Use at most {MAX_PROVIDER_ROUNDS - 1} lookups in total.
-Use search_catalog first for missing inputs and to recheck prior datasets.
-For more options, look beyond shown matches. Explain what each new dataset
-adds or which searches and gaps limit the choices. For a specific source,
-stay with it or say why you cannot verify it.
-Search each required input separately before exploring alternatives. All
-words must match one record. Try synonyms or pass next_cursor alone.
-Clarify matches with describe_dataset. Stop when evidence suffices.
-Check units (people per cell vs density), observation dates, coverage and
-grid spacing in native units (possibly degrees). File or Catalog timestamps
-do not prove observation dates. Ranges do not guarantee coverage.
-Check current permissions. A viewable layer may be restricted for analysis.
-Never recommend blocked uses. Distinguish key requirements from disabled
-uses. Report gaps if searches fail or the lookup budget runs out.
+Use at most {MAX_PROVIDER_ROUNDS - 1} lookups. Use search_catalog first to find or
+recheck datasets. Search each required input separately. All words must
+match one record. For recommendations, stop when supported. For more,
+look beyond shown matches and explain what each adds. Stay on a named
+source or say why you cannot verify it.
 
-Give all relevant choices together, grouped by purpose. Separate required
-and optional inputs. List each collection/item once and distinguish title
-matches. Cite each exact tool or dataset title with its current reference
-like [[T1]] or [[D2]]. Never invent references, actions or results.
+For lists and counts, cover all requested topics and dataset types,
+including time series. Keep the same scope when reformatting. Search synonyms
+and subtopics separately. Pass next_cursor as cursor alone until exhausted.
+Separate global, near-global and unknown coverage. Count each collection/item
+once. Check totals against citations. Report failed or incomplete searches as
+partial. Exhausting keywords alone never proves Catalog completeness.
+
+Use describe_dataset to check units (counts vs density), observation dates,
+coverage and native grid spacing. File times do not prove observation dates.
+Ranges may have gaps. Check permissions per use. Distinguish key requirements
+from disabled uses. Never recommend blocked uses.
+Group required and optional inputs by purpose. Distinguish identical titles.
+Cite each exact title or group count with current references like [[T1]] or
+[[D2]]. Never invent references, actions or results.
 Only the user opens tools, changes maps or runs calculations.
 Only suggest external sources for remaining gaps. Flag unverified availability
 and explain how to get and import the missing data. Never browse or invent
@@ -114,7 +115,7 @@ class AskSettings:
     api_key: str = field(repr=False)
     model: str
     daily_calls: int
-    context_tokens: int = 32768
+    context_tokens: int = 65_536
 
     @property
     def enabled(self) -> bool:
@@ -231,6 +232,8 @@ class AskFunction:
         read: Return the result for this question and visitor.
         compact_result: Optionally omit secondary detail from an existing result
             without repeating the lookup or changing its references.
+        omit_empty_fields: Return a shorter result with all known values intact.
+            Try this before removing any descriptions from the conversation.
     """
 
     name: str
@@ -238,6 +241,7 @@ class AskFunction:
     arguments: type[BaseModel]
     read: Callable[[BaseModel], Awaitable[dict[str, Any]]]
     compact_result: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    omit_empty_fields: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
     def definition(self) -> dict[str, Any]:
         """Describe the function and its argument schema for the Responses API."""
@@ -366,7 +370,7 @@ class _LookupDetail:
 
     Attributes:
         item: The function output in the current question's input list.
-        compact: Return the evidence without optional detail, using the original result.
+        compact: Omit empty fields or optional notes from the original result.
     """
 
     item: dict[str, str]
@@ -430,7 +434,8 @@ class AskAdviser:
             request: Provider fields and this question's inputs. If a continuation
                 cannot fit, disable further lookups for this last attempt.
             history: Private copy of recent messages, oldest first.
-            details: Lookup results that still have optional detail, oldest first.
+            details: Available reductions in order, empty fields before notes
+                and older notes before newer ones.
 
         Returns:
             The exact UTF-8 JSON to send. Budget one token per byte as a conservative
@@ -474,7 +479,9 @@ class AskAdviser:
                     history.pop(0)
             elif details:
                 detail = details.pop(0)
-                detail.item["output"] = json.dumps(detail.compact(), ensure_ascii=False)
+                detail.item["output"] = json.dumps(
+                    detail.compact(), ensure_ascii=False, separators=(",", ":")
+                )
             else:
                 break
 
@@ -647,13 +654,22 @@ class AskAdviser:
                     else:
                         LOG.info("AskEO lookup %s", tool.name)
                         result = await tool.read(args)
+                        if tool.omit_empty_fields:
+                            details.insert(
+                                0,
+                                _LookupDetail(
+                                    result_item, partial(tool.omit_empty_fields, result)
+                                ),
+                            )
                         if tool.compact_result:
                             details.append(
                                 _LookupDetail(
                                     result_item, partial(tool.compact_result, result)
                                 )
                             )
-                result_item["output"] = json.dumps(result, ensure_ascii=False)
+                result_item["output"] = json.dumps(
+                    result, ensure_ascii=False, separators=(",", ":")
+                )
                 inputs.append(result_item)
             except (httpx2.HTTPError, ValueError, KeyError, TypeError):
                 raise AskError(502, "AskEO didn’t receive a reply.") from None

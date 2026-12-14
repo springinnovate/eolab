@@ -87,7 +87,7 @@ def test_configuration_endpoint_reads_environment(
     monkeypatch.delenv("EOLAB_ASK_KEY_CALLS_PER_MINUTE", raising=False)
     monkeypatch.delenv("EOLAB_ASK_KEY_DAILY_CALLS", raising=False)
     defaults = load_settings(version_file_path)
-    assert defaults.ask_context_tokens == 32768
+    assert defaults.ask_context_tokens == 65_536
     assert defaults.ask_daily_calls == 10_000
     assert defaults.ask_key_calls_per_minute == 16
     assert defaults.ask_key_daily_calls == 32

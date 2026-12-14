@@ -256,7 +256,7 @@ class Settings:
     jobs_max_timeout_seconds: float = 300
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = ""
-    ask_context_tokens: int = 32768
+    ask_context_tokens: int = 65_536
     ask_daily_calls: int = 10_000
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
