@@ -12,6 +12,9 @@ test("AskEO opens with guidance and separate controls for sending and resizing",
     const launcher = markup.match(/<button id="open-ask-eolab"[\s\S]*?<\/button>/)?.[0];
     assert.match(launcher, /<strong>AskEO<\/strong>/);
     assert.match(markup, /id="ask-eolab-heading">AskEO<\/span>/);
+    const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-move"[\s\S]*?<\/header>/)?.[0];
+    assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-minimize"/);
+    assert.match(markup, /id="ask-unlock"[^>]*>Enter access key<\/button>/);
     const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.ok(greeting?.trim());
     assert.doesNotMatch(greeting, /<button\b/);
@@ -22,7 +25,7 @@ test("AskEO opens with guidance and separate controls for sending and resizing",
     assert.match(markup, /<button id="ask-resize" type="button"[^>]*aria-label="Resize AskEO with the arrow keys"/);
 });
 
-/** Exercise the real key form and panel against deterministic same-origin replies.
+/** Exercise the key form, answer copying and map actions against deterministic same-origin replies.
  * @param {import("node:test").TestContext} context Restore the session transport after the test.
  * @return {Promise<void>}
  */
@@ -64,6 +67,7 @@ async function exerciseConversation(context) {
     panel.setActive(true);
     await nextEvent();
     assert.ok(get("ask-form").hidden);
+    assert.equal(get("ask-manage-keys").hidden, true);
     assert.equal(get("ask-status").textContent, "AskEO requires an access key.");
     get("ask-unlock").click();
     await nextEvent();
@@ -129,6 +133,14 @@ async function exerciseConversation(context) {
     }
     await nextEvent();
     assert.deepEqual(opened, [ref,tool,model]);
+    const copied = [];
+    doc.defaultView.navigator = {clipboard:{writeText: async text => copied.push(text)}};
+    const copy = reply.querySelector("button");
+    assert.equal(copy.getAttribute("aria-label"), "Copy answer 1");
+    copy.click();
+    await nextEvent();
+    assert.deepEqual(copied, ["Rainfall <b>mm</b> [1]\n\n[1] Rainfall\n[2] Inspect a point\n[3] Raster calculator"]);
+    assert.equal(reply.querySelector("span").textContent, "Copied");
     panel.setActive(false); panel.setActive(true); await nextEvent();
     exhausted = true;
     get("ask-question").value = "How about next year?";
@@ -152,6 +164,31 @@ async function exerciseConversation(context) {
 }
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
+
+test("a disabled site or failed access check offers neither key entry nor management", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const responses = [
+        Response.json({enabled:true,authorized:true}),
+        new Response(null,{status:503}),
+        Response.json({enabled:false,authorized:false}),
+    ];
+    const panel = initializeAskPanel(doc, {request:async () => responses.shift()});
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    assert.equal(get("ask-manage-keys").hidden, false);
+    await panel.refreshAccess();
+    assert.equal(get("ask-manage-keys").hidden, true);
+    assert.equal(get("ask-unlock").hidden, true);
+    assert.equal(get("ask-retry").hidden, false);
+    get("ask-retry").click();
+    await nextEvent();
+    assert.equal(get("ask-status").textContent, "AskEO is not enabled on this site.");
+    assert.equal(get("ask-manage-keys").hidden, true);
+    assert.equal(get("ask-unlock").hidden, true);
+    assert.equal(get("ask-retry").hidden, true);
+});
 
 test("Ask remembers only recent dataset positions and drops a late answer on map replacement", async () => {
     const doc = new FakeRasterControlDocument();
@@ -244,6 +281,18 @@ test("same-title datasets keep their answer numbers on each accessible action", 
         await nextEvent();
         glacierRows.push(transcript.children.at(-1).children[2]);
     }
+    const copied = [];
+    doc.defaultView.navigator = {clipboard:{writeText:async text => copied.push(text)}};
+    const first = answer.querySelector("button");
+    const last = transcript.children.at(-1).querySelector("button");
+    assert.equal(last.getAttribute("aria-label"), "Copy answer 3");
+    last.click();
+    first.click();
+    await nextEvent();
+    assert.deepEqual(copied, [
+        "Glacier area [1]\n\n[1] Glacier area",
+        "May [1] and June [2]\n\n[1] Rainfall\n[2] Rainfall",
+    ]);
     for (const state of ["add", "adding", "reveal", "on-map"]) {
         action = state;
         panel.refreshDatasets();
@@ -310,15 +359,26 @@ test("show formatted text before the final reply and keep interrupted turns out 
     get("ask-question").value = "What is **biomass**?";
     ask.dispatchEvent(new Event("submit", {cancelable:true}));
     await nextEvent();
+    const transcript = get("ask-transcript");
+    assert.equal(get("ask-progress").textContent, "Waiting for an answer…");
+    assert.equal(transcript.querySelector(".ask-waiting").children.length, 3);
+    assert.equal(transcript.querySelector("button"), null);
     const bytes = new TextEncoder().encode('{"type":"delta","text":"See **café**"}\n');
     const cut = bytes.indexOf(0xc3) + 1;
     writer.enqueue(bytes.slice(0,cut));
     writer.enqueue(bytes.slice(cut));
     await nextEvent();
-    const transcript = get("ask-transcript");
     assert.equal(transcript.querySelector("strong")?.textContent, "café");
+    assert.equal(transcript.querySelector(".ask-waiting"), null);
+    assert.equal(get("ask-progress").textContent, "");
+    assert.equal(transcript.querySelector("button"), null);
     assert.equal(transcript.children[0].querySelector("p").textContent, "What is **biomass**?");
-    writer.enqueue(new TextEncoder().encode('{"type":"reset"}\n{"type":"delta","text":"**Results**"}\n'));
+    writer.enqueue(new TextEncoder().encode('{"type":"reset"}\n'));
+    await nextEvent();
+    assert.equal(transcript.querySelector("strong"), null);
+    assert.equal(transcript.querySelector(".ask-waiting").children.length, 3);
+    assert.equal(get("ask-progress").textContent, "Waiting for an answer…");
+    writer.enqueue(new TextEncoder().encode('{"type":"delta","text":"**Results**"}\n'));
     await nextEvent();
     assert.equal(transcript.querySelector("strong").textContent, "Results");
     writer.close();
@@ -342,6 +402,8 @@ test("show formatted text before the final reply and keep interrupted turns out 
     writer.close();
     await nextEvent();
     assert.equal(transcript.querySelector("strong").textContent, "again");
+    assert.equal(transcript.querySelector(".ask-waiting"), null);
+    assert.equal(transcript.querySelector("button").getAttribute("aria-label"), "Copy answer 1");
     get("ask-question").value = "One more question";
     ask.dispatchEvent(new Event("submit", {cancelable:true}));
     await nextEvent();
@@ -350,10 +412,46 @@ test("show formatted text before the final reply and keep interrupted turns out 
     await nextEvent();
     assert.equal(get("ask-status").textContent,"Enter your key.");
     assert.equal(get("ask-unlock").hidden,false);
+    assert.equal(get("ask-manage-keys").hidden,true);
     assert.equal(ask.hidden,true);
     assert.equal(get("ask-index").textContent,"Answer 1 of 1");
     assert.equal(transcript.children.length,2);
     panel.destroy();
+});
+
+test("a blocked clipboard offers the selected answer and never restores a forgotten conversation", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const late = Promise.withResolvers();
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({}),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"**Storm** rainfall [1]",references:[
+                {kind:"browser", id:"point", title:"Inspect point"},
+            ]}) + "\n"),
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which tool?";
+    get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    const copy = get("ask-transcript").querySelector("button");
+    copy.click();
+    await nextEvent();
+    const dialog = get("ask-copy-dialog");
+    const field = get("ask-copy-text");
+    assert.ok(dialog.open);
+    assert.equal(field.selectedText, "Storm rainfall [1]\n\n[1] Inspect point");
+    dialog.close();
+    assert.equal(field.value, "");
+    doc.defaultView.navigator = {clipboard:{writeText: () => late.promise}};
+    copy.click();
+    panel.clearConversation();
+    late.reject(new Error("Permission denied"));
+    await nextEvent();
+    assert.equal(dialog.open, false);
+    assert.equal(field.value, "");
 });
 
 test("Ask explains a folder-only grant and accepts another key without losing folder access", async context => {
@@ -392,10 +490,11 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     await nextEvent();
     assert.equal(get("catalog-key-dialog").open, false);
     assert.equal(doc.activeElement, get("ask-question"));
-    assert.equal(get("ask-unlock").hidden, false);
-    assert.equal(get("ask-unlock").textContent, "Manage access keys");
-    get("ask-unlock").click();
+    assert.equal(get("ask-unlock").hidden, true);
+    assert.equal(get("ask-manage-keys").hidden, false);
+    get("ask-manage-keys").click();
     await nextEvent();
+    assert.equal(get("catalog-key-title").textContent, "AskEO access");
     assert.equal(get("catalog-key-forget").hidden, false);
     get("catalog-key-close").click();
     get("catalog-key-open").click();

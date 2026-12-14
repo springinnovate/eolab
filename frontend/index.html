@@ -1855,6 +1855,12 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
             <span id="ask-eolab-heading">AskEO</span>
           </button>
+          <button type="button" id="ask-manage-keys" aria-label="Manage access keys" title="Manage access keys" aria-haspopup="dialog" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24">
+              <path d="m10 2-.6 2.5-2 .9L5.2 4 2.8 8l2 1.8v4.4l-2 1.8 2.4 4 2.2-1.4 2 .9L10 22h4l.6-2.5 2-.9 2.2 1.4 2.4-4-2-1.8V9.8l2-1.8-2.4-4-2.2 1.4-2-.9L14 2z"/>
+              <circle cx="12" cy="12" r="3.5"/>
+            </svg>
+          </button>
           <button type="button" id="ask-minimize" aria-label="Minimize AskEO" title="Minimize">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
           </button>
@@ -1891,8 +1897,9 @@
         </div>
         <footer>
           <p id="ask-context" role="status"></p>
+          <div id="ask-progress" class="visually-hidden" role="status"></div>
           <p id="ask-status" role="status"></p>
-          <button id="ask-unlock" type="button" class="secondary-button" hidden>Enter access key</button>
+          <button id="ask-unlock" type="button" class="secondary-button" aria-haspopup="dialog" hidden>Enter access key</button>
           <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
           <form id="ask-form" hidden>
             <label for="ask-question">Your question</label>
@@ -2577,6 +2584,14 @@
         <button id="raster-download-prepare" class="primary-button" type="button">Prepare GeoTIFF</button>
       </footer>
     </section>
+    <dialog id="ask-copy-dialog" aria-labelledby="ask-copy-title">
+      <form method="dialog">
+        <h2 id="ask-copy-title">Copy answer</h2>
+        <label for="ask-copy-text">Automatic copying is unavailable. Use your device’s Copy command on the selected text.</label>
+        <textarea id="ask-copy-text" rows="7" readonly autofocus></textarea>
+        <button type="submit" class="secondary-button">Close</button>
+      </form>
+    </dialog>
     <dialog id="catalog-key-dialog" aria-labelledby="catalog-key-title">
       <form id="catalog-key-form">
         <h2 id="catalog-key-title">Catalog access</h2>
