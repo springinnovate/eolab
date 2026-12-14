@@ -1185,6 +1185,9 @@ test("More shares the chosen catalog view, temporal observation or drawing and o
     button.dispatchEvent(new Event("click"));
   }
   assert.deepEqual(shared, layers.slice(0, 4).map(layer => layer.key));
+  assert.match(actionControl(view.list.children[3], "share").getAttribute("aria-description") ?? "", /creating browser/);
+  view.render([{...layers[3], collaborativeDrawing: true}], null);
+  assert.match(actionControl(view.list.children[0], "share").getAttribute("aria-description"), /hidden.*join.*own polygons/);
 });
 
 test("Download opens the requested raster view from its own More actions", () => {

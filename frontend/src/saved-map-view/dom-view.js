@@ -550,15 +550,18 @@ export class SavedMapViewDomView {
 
     /** Copy the link to a layer and present a selectable URL for manual sharing.
      * @param {string} id Validated same-site layer link identifier.
+     * @param {"collaborative"|"personal"|null} [drawing=null] Editing rights for a drawing link, or null for other layers.
      * @return {Promise<void>} Completion after showing the clipboard result.
      */
-    async showLayerLink(id) {
+    async showLayerLink(id, drawing = null) {
         const url = new URL("/", this.location.href);
         url.searchParams.set("addLayer", id);
         const {copied} = await this.copyUrl(url.href);
+        const rights = drawing ? " Anyone with the link can read all saved polygons, including hidden ones. " +
+            (drawing === "collaborative" ? "They can join and edit their own polygons." : "Only the creating browser can edit this drawing.") : "";
         this.#showSelectableLink(url.href, "Layer link",
-            copied ? "Link copied. Opening it adds this layer to the recipient’s map."
-                : "Copy this link to share the layer. Opening it adds the layer to the recipient’s map.");
+            (copied ? "Link copied." : "Copy this link to share the layer.") +
+            " Opening it adds this layer to the recipient’s map." + rights);
     }
 
     /**
