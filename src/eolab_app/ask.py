@@ -66,26 +66,27 @@ Compare totals. One footprint cannot show change.
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
-Use at most {MAX_PROVIDER_ROUNDS - 1} lookups. Use search_catalog first to find or
-recheck datasets. Search each required input separately. All words must
-match one record. For recommendations, stop when supported. For more,
-look beyond shown matches and explain what each adds. Stay on a named
-source or say why you cannot verify it.
+Use up to {MAX_PROVIDER_ROUNDS - 1} lookups. Use search_catalog to find or recheck data.
+Search each required input separately. All words per query must match.
+For more choices look beyond shown matches. Explain what each adds.
+Stay on a named source or say why you cannot verify it.
 
-For lists and counts, cover all requested topics and dataset types,
-including time series. Keep the same scope when reformatting. Search synonyms
-and subtopics separately. Pass next_cursor as cursor alone until exhausted.
-Separate global, near-global and unknown coverage. Count each collection/item
-once. Check totals against citations. Report failed or incomplete searches as
-partial. Exhausting keywords alone never proves Catalog completeness.
+For lists and counts set group_by. Omit query for all records. Include
+time series. Try synonyms as alternatives. Preserve scope on follow-ups.
+Use inventory totals directly. State filters, omissions and unclassified
+counts. Never add overlapping risk or category groups. World bounds alone
+cannot prove global coverage. Separate global, near-global and unknown.
+Examples are a sample. For lists also search without group_by and follow
+next_cursor as cursor alone. Count each collection/item once. Flag partial
+searches. Keywords alone cannot prove completeness.
 
 Use describe_dataset to check units (counts vs density), observation dates,
 coverage and native grid spacing. File times do not prove observation dates.
 Ranges may have gaps. Check permissions per use. Distinguish key requirements
 from disabled uses. Never recommend blocked uses.
 Group required and optional inputs by purpose. Distinguish identical titles.
-Cite each exact title or group count with current references like [[T1]] or
-[[D2]]. Never invent references, actions or results.
+Cite exact titles with current references like [[T1]] or [[D2]].
+Never invent references, actions or results.
 Only the user opens tools, changes maps or runs calculations.
 Only suggest external sources for remaining gaps. Flag unverified availability
 and explain how to get and import the missing data. Never browse or invent
@@ -212,6 +213,10 @@ class AskAnswer(BaseModel):
     references: list[AskReference] = Field(default_factory=list)
 
 
+LookupFits = Callable[[dict[str, Any]], bool]
+LookupReduction = Callable[[dict[str, Any], LookupFits], dict[str, Any]]
+
+
 class AskError(Exception):
     """Carry a safe error message and HTTP status for an unsuccessful adviser turn."""
 
@@ -230,26 +235,36 @@ class AskFunction:
         description: Explain when the provider should request this lookup.
         arguments: Accepted JSON argument schema.
         read: Return the result for this question and visitor.
-        compact_result: Optionally omit secondary detail from an existing result
-            without repeating the lookup or changing its references.
-        omit_empty_fields: Return a shorter result with all known values intact.
-            Try this before removing any descriptions from the conversation.
+        compact_result: Reduce a result without repeating the lookup. The
+            second argument tests a candidate against the current byte budget.
+        trim_preview: Try reducing examples or empty fields with the same
+            budget check before removing descriptions or group counts.
     """
 
     name: str
     description: str
     arguments: type[BaseModel]
     read: Callable[[BaseModel], Awaitable[dict[str, Any]]]
-    compact_result: Callable[[dict[str, Any]], dict[str, Any]] | None = None
-    omit_empty_fields: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    compact_result: LookupReduction | None = None
+    trim_preview: LookupReduction | None = None
 
     def definition(self) -> dict[str, Any]:
-        """Describe the function and its argument schema for the Responses API."""
+        """Provide the lookup schema without redundant display headings.
+
+        Returns:
+            The provider tool description and argument constraints. Omit
+            generated titles and class documentation to make room for results.
+        """
+        parameters = self.arguments.model_json_schema()
+        parameters.pop("title", None)
+        parameters.pop("description", None)
+        for field_schema in parameters["properties"].values():
+            field_schema.pop("title", None)
         return {
             "type": "function",
             "name": self.name,
             "description": self.description,
-            "parameters": self.arguments.model_json_schema(),
+            "parameters": parameters,
             "strict": False,
         }
 
@@ -370,11 +385,42 @@ class _LookupDetail:
 
     Attributes:
         item: The function output in the current question's input list.
-        compact: Omit empty fields or optional notes from the original result.
+        compact: Omit optional fields, examples or details from the original result.
     """
 
     item: dict[str, str]
-    compact: Callable[[], dict[str, Any]]
+    compact: Callable[[LookupFits], dict[str, Any]]
+
+    def reduce_output(self, excess_bytes: int) -> None:
+        """Shorten this lookup in place before the adviser measures the request again.
+
+        Args:
+            excess_bytes: How much the entire encoded request exceeds its limit.
+                The output is itself a JSON string inside that request.
+
+        Raises:
+            ValueError: A candidate cannot be encoded as JSON.
+        """
+        available = (
+            len(json.dumps(self.item["output"], ensure_ascii=False).encode())
+            - excess_bytes
+        )
+
+        def fits(candidate: dict[str, Any]) -> bool:
+            """Check the space needed for a proposed result including JSON escapes.
+
+            Args:
+                candidate: Evidence to send in place of the current tool output.
+
+            Returns:
+                Whether the candidate leaves room for the rest of this request.
+            """
+            output = json.dumps(candidate, ensure_ascii=False, separators=(",", ":"))
+            return len(json.dumps(output, ensure_ascii=False).encode()) <= available
+
+        self.item["output"] = json.dumps(
+            self.compact(fits), ensure_ascii=False, separators=(",", ":")
+        )
 
 
 def _final_answer_inputs(
@@ -434,8 +480,8 @@ class AskAdviser:
             request: Provider fields and this question's inputs. If a continuation
                 cannot fit, disable further lookups for this last attempt.
             history: Private copy of recent messages, oldest first.
-            details: Available reductions in order, empty fields before notes
-                and older notes before newer ones.
+            details: Trim previews before notes and grouped counts, with
+                older detailed results reduced before newer ones.
 
         Returns:
             The exact UTF-8 JSON to send. Budget one token per byte as a conservative
@@ -478,10 +524,7 @@ class AskAdviser:
                 while history and history[0]["role"] == "assistant":
                     history.pop(0)
             elif details:
-                detail = details.pop(0)
-                detail.item["output"] = json.dumps(
-                    detail.compact(), ensure_ascii=False, separators=(",", ":")
-                )
+                details.pop(0).reduce_output(len(body) - limit)
             else:
                 break
 
@@ -654,11 +697,11 @@ class AskAdviser:
                     else:
                         LOG.info("AskEO lookup %s", tool.name)
                         result = await tool.read(args)
-                        if tool.omit_empty_fields:
+                        if tool.trim_preview:
                             details.insert(
                                 0,
                                 _LookupDetail(
-                                    result_item, partial(tool.omit_empty_fields, result)
+                                    result_item, partial(tool.trim_preview, result)
                                 ),
                             )
                         if tool.compact_result:

@@ -209,6 +209,179 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize(
+    ("context_tokens", "many_labels"),
+    [(12_000, False), (65_536, False), (12_000, True)],
+)
+def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> None:
+    """Return grouped totals for more than seven pages with two provider calls.
+
+    Args:
+        context_tokens: Minimum or default site budget for the full conversation.
+        many_labels: Make more group names than the model request can fit.
+    """
+    calls: list[str | None] = []
+    pages: list[dict[str, Any]] = []
+    records = [
+        {
+            "collection": "eolab-mounted-geotiffs",
+            "id": str(i),
+            "properties": {
+                "title": "Flood depth",
+                "eolab:metadata": {"risks": ["Flood", "FLOOD"]},
+            },
+        }
+        for i in range(260)
+    ]
+    if many_labels:
+        for index, record in enumerate(records):
+            record["properties"]["eolab:metadata"]["risks"].append(
+                f"Local hazard {index}"
+            )
+    records.extend(
+        [
+            records[0],
+            {
+                "collection": "eolab-temporal-datasets",
+                "id": "0",
+                "properties": {"title": "Flood depth"},
+                "assets": {"data": {"eolab:metadata": {"risks": ["Flood", "Heat"]}}},
+            },
+            {
+                "collection": "eolab-mounted-vectors",
+                "id": "locations",
+                "properties": {"title": "Stations"},
+            },
+        ]
+    )
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        """Serve an estimated count and let the provider use only returned evidence.
+
+        Args:
+            request: A Catalog page or a model request from this conversation.
+
+        Returns:
+            A STAC response, a request for counts or the visitor's cited answer.
+        """
+        body = json.loads(request.content)
+        if request.url.host == "catalog":
+            assert request.url.path == "/search"
+            pages.append(body)
+            start = int(body.get("token", 0))
+            end = start + min(32, body["limit"])
+            links = (
+                [{"rel": "next", "href": f"https://unused/search?token={end}"}]
+                if end < len(records)
+                else []
+            )
+            return httpx2.Response(
+                200,
+                json={
+                    "features": records[start:end],
+                    "links": links,
+                    "numberMatched": 900,
+                },
+            )
+        assert len(request.content) + body["max_output_tokens"] + 1024 <= context_tokens
+        if len(calls) == 1:
+            assert "group_by" in body["instructions"]
+            output = {
+                "type": "function_call",
+                "name": "search_catalog",
+                "arguments": '{"group_by":"risk"}',
+                "call_id": "inventory",
+            }
+        else:
+            result = json.loads(body["input"][-1]["output"])
+            assert result.get("total") == 262, result
+            assert result["unclassified"] == 1
+            assert len(result["examples"]) + result["omitted_matches"] == 262
+            if many_labels:
+                assert result["groups"].get("flood") == 261, result
+                assert 0 < result["omitted_groups"] < 262
+                assert len(result["groups"]) + result["omitted_groups"] == 262
+                assert not result["examples"]
+                text = f"{result['total']} datasets. Some risk groups omitted."
+            else:
+                assert result["groups"] == {"flood": 261, "heat": 1}
+                assert result["multiple_groups"] == 1
+                assert result["omitted_groups"] == 0
+                assert any(
+                    "heat" in example["groups"] for example in result["examples"]
+                )
+                example = result["examples"][0]
+                text = (
+                    f"{result['total']} datasets. Flood {result['groups']['flood']}, "
+                    f"heat {result['groups']['heat']}, unclassified {result['unclassified']}. "
+                    f"Groups overlap. Example [[{example['reference']}]]."
+                )
+            output = {
+                "type": "message",
+                "content": [{"type": "output_text", "text": text}],
+            }
+        return httpx2.Response(
+            200,
+            content=provider_event(
+                "response.completed",
+                response={"status": "completed", "output": [output]},
+            ),
+        )
+
+    async def exercise() -> None:
+        """Send a browser question through the route and check the final citation."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(transport)
+        ) as client:
+            app = FastAPI()
+            app.include_router(
+                create_ask_router(
+                    AskAdviser(
+                        AskSettings("test", "test", 2, context_tokens),
+                        client,
+                        calls.append,
+                    ),
+                    CatalogKeyStore(),
+                    lambda workspace: AskDiscovery(
+                        workspace,
+                        client,
+                        "http://catalog",
+                        AsyncMock(),
+                        UPLOAD_POLICY,
+                        context_tokens=context_tokens,
+                    ),
+                )
+            )
+            with TestClient(app, base_url="https://example.test") as browser:
+                response = browser.post(
+                    "/api/ask/messages",
+                    headers={"X-EOLab-Ask": "1"},
+                    json={
+                        "question": "Count all datasets by risk.",
+                        "workspace": {"run_models": False},
+                    },
+                )
+                assert response.status_code == 200
+                reply = response.json()
+                if many_labels:
+                    assert reply["answer"] == "262 datasets. Some risk groups omitted."
+                    assert not reply["references"]
+                else:
+                    assert reply["answer"] == (
+                        "262 datasets. Flood 261, heat 1, unclassified 1. Groups overlap. Example [1]."
+                    )
+                    (source,) = reply["references"]
+                    assert (source["collection"], source["id"]) == (
+                        "eolab-mounted-geotiffs",
+                        "0",
+                    )
+        assert len(calls) == 2
+        assert len(pages) == 9
+        assert all("filter" not in page for page in pages)
+
+    asyncio.run(exercise())
+
+
 def test_dataset_followups() -> None:
     """Match browser citations to new search results before suggesting or revisiting data."""
     reservations: list[str | None] = []
