@@ -975,7 +975,7 @@
       const open = () => by("open-heat-map").click();
       const view = new HeatMapView({doc: document, open,
         edit: (action, value, key) => heat.edit(action, value, key),
-        leave: () => { heat.exit(); inspection.showToolActions("#open-heat-map"); },
+        leave: () => { heat.exit(); inspection.closeHeatMapPage(); },
         loadWindow: async () => RASTER_STATISTICS.histogram});
       const heat = new HeatMapController({view, onModeChange: active => {
           layout.setDataPanelLocked(active);
@@ -1157,6 +1157,11 @@
         check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
           "Exiting from the bottom bar must restore the data controls");
         check(mapOverlay.content === "none", "The ordinary map must remain in color on exit");
+        const runsAtExit = submissions;
+        inspection.returnFromDirectory();
+        await settleLayout();
+        check(bars.every(bar => bar.hidden) && !workbench.inert && submissions === runsAtExit,
+          "Opening Ask EOLab after exit must leave the data controls unlocked without restarting the heat map");
         by("toggle-catalog-workspace").click();
         check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
         by("toggle-map-layers").click();

@@ -1151,7 +1151,7 @@ async function initializeCatalog(
         leave: () => {
             const minimized = mapInspection.minimized;
             heatMap.exit();
-            mapInspection.showToolActions("#open-heat-map");
+            mapInspection.closeHeatMapPage();
             if (minimized) document.querySelector("#toggle-map-inspection-dock").click();
         },
         open: () => { document.querySelector("#open-heat-map").click(); document.querySelector("#heat-overall").focus(); },

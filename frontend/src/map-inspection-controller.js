@@ -264,6 +264,16 @@ export class MapInspectionController {
         (target || this.homeHeading).focus();
     }
 
+    /** Return to the tool chooser on explicit exit and forget every visit to the closed cutoff editor.
+     * @return {void}
+     */
+    closeHeatMapPage() {
+        this.#history = this.#history.filter(visit => visit.name !== "heat-map");
+        // Leaving an open editor for the chooser would otherwise record a fresh visit.
+        if (this.activeTool === "heat-map") this.activeTool = "home";
+        this.showToolActions("#open-heat-map");
+    }
+
     /** Restore the previous tool when a directory command opens outside the panel.
      * Leave the directory visible if there is no previous task.
      * @returns {void}
