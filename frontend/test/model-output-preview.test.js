@@ -302,13 +302,20 @@ test("separate runs can show the same file identifier without sharing appearance
 test("Undo checks the server again and retains style without copying preview bytes", async () => {
     const h = fixture(); await h.owner.show(h.run, h.file);
     const [state] = h.owner.layers.values(), record = h.records.get(state.key);
+    h.owner.applyAppearance(state.key, {...state.appearance, fillColor: "#112233"});
     const local = record.adapter.copyLayerForUndo();
+    assert.deepEqual(local, {kind: "model-output-preview", jobId: h.run.jobId, artifactId: h.file.artifactId,
+        appearance: record.adapter.exportSavedState()});
     assert.equal(JSON.stringify(local).includes("values"), false);
     h.owner.removeLayer(state.key);
     await h.owner.restore({key: state.key, local, visible: false, opacity: 0.4}, () => true);
     assert.equal(h.calls.reads, 2); assert.equal(h.records.get(state.key).entry.visible, false);
     assert.equal(h.records.get(state.key).entry.opacity, 0.4);
-    h.owner.removeLayer(state.key); h.run.artifacts.files = [];
+    assert.equal(h.records.get(state.key).adapter.exportSavedState().definition.fillColor, "#112233");
+    h.owner.removeLayer(state.key);
+    await assert.rejects(h.owner.restore({local: {...local, appearance: {kind: "raster"}}}, () => true), /no longer available/);
+    assert.equal(h.calls.reads, 2, "a raster view must never open a GeoJSON preview");
+    h.run.artifacts.files = [];
     await assert.rejects(h.owner.restore({local}, () => true), /no longer available/);
 });
 

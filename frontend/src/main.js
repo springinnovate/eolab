@@ -2206,7 +2206,7 @@ async function initializeCatalog(
             },
             zoom: appGlobalConfiguration.initialView.zoom,
         },
-        /** Reset Ask context and clear replaceable map views as a saved map opens.
+        /** Clear previous views, including run results, before restoring the saved map in order.
          * @param {()=>boolean} isCurrent Whether this map restoration is still active.
          * @return {Promise<void>} Completion after current-view cleanup, or supersession.
          */
@@ -2218,7 +2218,9 @@ async function initializeCatalog(
             if (!isCurrent()) return;
             clearCatalogSelection();
             for (const layer of mapLayerController.snapshots()) {
-                if (["uploadedRaster", "pinnedRaster"].includes(layer.source?.kind)) mapLayerController.removeKey(layer.key);
+                if (outputLayers.ownsLayer(layer.key) || ["uploadedRaster", "pinnedRaster"].includes(layer.source?.kind)) {
+                    mapLayerController.removeKey(layer.key);
+                }
             }
             for (const record of mapLayerController.retainedRecords) {
                 if (record.adapter === vectorMapLayerAdapter && record.entry.item === null) {
@@ -2251,16 +2253,23 @@ async function initializeCatalog(
         thumbnail: record => record.publication?.layerName
             ? rasterThumbnailUrl(appGlobalConfiguration.wmsUrl, record.adapter.renderDescriptor(record),
                 leafletMap.getBounds(), leafletMap.options.crs, record.publication.bbox) : null,
+        /** Save the same run reference and appearance used to reopen a removed result.
+         * @param {Object} record Retained map layer.
+         * @return {Object|null} Result settings without file contents, or null for other sources.
+         * @throws {Error} If the layer adapter cannot capture its appearance.
+         */
         exportArtifact: record => {
-            if (record.adapter !== vectorMapLayerAdapter) return null;
-            const source = record.adapter.describeSource(record);
-            if (source.source.kind !== "runArtifact") return null;
-            const {jobId, artifactId} = source.source;
-            return {runArtifact: {jobId, artifactId, layerName: source.selection.layerName},
-                visible: record.entry.visible, opacity: record.entry.opacity,
-                customName: record.entry.customName ?? [...record.entry.label].slice(0, 160).join(""),
-                style: record.adapter.exportSavedState(record), filter: record.adapter.exportFilterState(record),
-                calculatedFields: record.adapter.exportCalculatedFields(record)};
+            const {entry, adapter} = record;
+            if (!outputLayers.ownsLayer(entry.key)) return null;
+            const {jobId, artifactId, layerName, appearance, filter, calculatedFields} = adapter.copyLayerForUndo(record);
+            // Published GeoPackage references keep their label even without access to the run.
+            const customName = entry.customName ?? (layerName ? [...entry.label].slice(0, 160).join("") : null);
+            return {
+                runArtifact: {jobId, artifactId, ...(layerName ? {layerName} : {})},
+                visible: entry.visible, opacity: entry.opacity, style: appearance,
+                ...(customName ? {customName} : {}),
+                ...(layerName ? {filter, calculatedFields: calculatedFields ?? []} : {}),
+            };
         },
         restoreArtifact: async (layer, isCurrent) => {
             const key = `local:view:${globalThis.crypto.randomUUID()}`;

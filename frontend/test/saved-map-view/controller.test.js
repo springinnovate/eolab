@@ -322,6 +322,27 @@ test("calculated fields restore before dependent styles and filters and unavaila
   assert.deepEqual(copied.layers, saved.layers);
 });
 
+test("missing raster and GeoJSON results stay in the personal workspace and out of publication", async () => {
+  const view = createView(), timers = createTimers(), publication = createNamedMapFixture();
+  const saved = emptySavedMap(0, 0, 2);
+  const layers = [{kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null},
+    {kind: "vector", definition: {fillColor: "#123456"}}].map((style, index) => ({
+      runArtifact: {jobId: "a".repeat(32), artifactId: String(index).repeat(32)}, visible: true, opacity: 1, style,
+    }));
+  const storage = createStorage(JSON.stringify({...saved, layers}));
+  const controller = createController({...publication.author, ...timers, view, storage,
+    viewerVersion: "1", viewerOrigin: saved.viewer.origin, viewport: {snapshot: () => saved.viewport, restore() {}},
+    mapLayers: {retainedRecords: [], commitStaged() {}}, catalogVisualization: {clear() {}},
+    restoreArtifact: async () => { throw new Error("Result expired"); }});
+  await controller.restoreStartupView();
+  assert.equal(view.unavailableCount, 2);
+  assert.match(view.result.details.join(" "), /Result expired/);
+  timers.runOnly();
+  assert.deepEqual(JSON.parse(storage.read()).layers, layers);
+  assert.deepEqual((await publication.publish(controller)).layers, []);
+});
+
 test("live unavailable results retain only identities and definitions in the next saved view", async () => {
   const saved = emptySavedMap(0, 0, 2), view = createView();
   const fields = [{version: 1, name: "Scaled", expression: "'score' * 2", numericText: false}];

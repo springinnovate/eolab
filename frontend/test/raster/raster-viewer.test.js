@@ -27,6 +27,8 @@ import { applyRasterColorPalette, buildRasterLegend, DEFAULT_RASTER_STYLE, deriv
 import { buildRasterStyleEnvironment } from "../../src/raster/wms.js";
 import { normalizeCategoricalRasterStyle } from "../../src/raster/categorical-style.js";
 import { createSavedMapView, parseSavedMapView, serializeSavedMapView } from "../../src/saved-map-view/model.js";
+import { SavedMapViewController } from "../../src/saved-map-view/controller.js";
+import { createNamedMapFixture } from "../../test-support/named-map.js";
 import {
     EXACT_RASTER_STATISTICS,
     MOUNTED_GEOTIFF_ITEM,
@@ -6277,6 +6279,30 @@ function resultLayerFixture(dependencies = {}) {
     return {...h, owner, api, run, file, destroy() {owner.destroy(); h.destroy();}};
 }
 
+/** Connect the application's result callbacks to a personal map and an in-memory publication API.
+ * @param {Object} h Real map, raster viewer and result owner.
+ * @param {Object} storage Browser storage shared across page loads.
+ * @return {Object} Workspace controller, autosave timer and publication fixture.
+ */
+function resultWorkspace(h, storage) {
+    const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
+    const composition = main.slice(main.indexOf("        beforeRestore: async"), main.indexOf("        restoreTemporal: async"));
+    const callbacks = new Function("mapLayerController", "outputLayers", "rasterVisualization", "vectorMapLayerAdapter",
+        "annotations", "annotationsReady", "askPanel", "pointInspection", "clearCatalogSelection", "pins", "restoreSavedUpload",
+        `return ({${composition}});`)(h.mapLayers, h.owner, h.viewer, {}, {prepareDrawingMapRestore() {}}, null,
+        null, {clear() {}}, () => {}, {layers: new Map()}, null);
+    const clock = createManualClock(), publication = createNamedMapFixture();
+    const initialViewport = {center: {latitude: 22, longitude: 78}, zoom: 6};
+    const controller = new SavedMapViewController({...callbacks, ...publication.author, storage, initialViewport,
+        viewerVersion: "1", viewerOrigin: "https://viewer.example", viewport: {snapshot: () => initialViewport, restore() {}},
+        setTimer: clock.setTimeout, clearTimer: clock.clearTimeout, mapLayers: h.mapLayers,
+        catalogVisualization: {clear: () => h.mapLayers.clear({preserveLocal: true})},
+        view: {bind() {}, unbind() {}, setBusy() {}, setResetUndoAvailable() {}, setUnavailableLayerCount() {},
+            showResults() {}, showPublicationForm() {}, setPublicationBusy() {}, showPublishedMap() {},
+            showError: error => assert.fail(error), showPublicationError: message => assert.fail(message)}});
+    return {controller, clock, publication};
+}
+
 test("result views share an artifact while style, visibility, name, order and Undo remain independent", async () => {
     const h = resultLayerFixture();
     await h.owner.show(h.run, h.file);
@@ -6309,6 +6335,48 @@ test("result views share an artifact while style, visibility, name, order and Un
     assert.equal(exportAnnotation(original), null);
     assert.equal(exportAnnotation(copy), null);
     assert.equal(h.viewer.exportTemporal(copy), null);
+
+    h.mapLayers.setLegendIncluded(copyKey, false);
+    let remembered = null;
+    const storage = {read: () => remembered, write: value => { remembered = value; return true; }, clear: () => { remembered = null; return true; }};
+    const first = resultWorkspace(h, storage);
+    first.controller.scheduleRemember();
+    first.clock.flush();
+    const saved = parseSavedMapView(storage.read());
+    assert.equal(saved.layers.length, 2, "both result views must survive workspace autosave");
+    const reference = {jobId: h.run.jobId, artifactId: h.file.artifactId};
+    assert.deepEqual(saved.layers.map(layer => layer.runArtifact), [reference, reference]);
+    assert.deepEqual(saved.layers.map(layer => layer.style), [copyStyle, originalStyle]);
+    assert.throws(() => first.controller.exportLayer(copyKey), /available layer/);
+    assert.deepEqual((await first.publication.publish(first.controller)).layers, []);
+    first.controller.destroy();
+
+    const next = resultLayerFixture();
+    const checks = [];
+    next.api.getJob = async id => { checks.push(id); return next.run; };
+    const reopened = resultWorkspace(next, storage);
+    await reopened.controller.restoreStartupView();
+    assert.ok(checks.includes(h.run.jobId));
+    const [comparison, source] = next.mapLayers.retainedRecords;
+    assert.equal(comparison.entry.label, "Comparison");
+    assert.equal(comparison.entry.visible, false);
+    assert.equal(comparison.entry.opacity, 0.4);
+    assert.equal(comparison.entry.legendIncluded, false);
+    assert.ok(comparison.state.layer.wmsParams.raster_style);
+    assert.equal(comparison.state.layer.wmsParams.raster_style, copy.state.layer.wmsParams.raster_style);
+    assert.equal(source.entry.label, h.file.displayName);
+    assert.equal(source.entry.visible, true);
+    assert.deepEqual(source.adapter.exportSavedState(source), originalStyle);
+    await reopened.controller.resetView();
+    assert.equal(next.mapLayers.retainedRecords.length, 0);
+    await reopened.controller.undoReset();
+    assert.deepEqual(parseSavedMapView(storage.read()).layers, saved.layers);
+    next.mapLayers.removeKey(next.mapLayers.retainedRecords[0].entry.key);
+    reopened.controller.scheduleRemember();
+    reopened.clock.flush();
+    assert.deepEqual(parseSavedMapView(storage.read()).layers, [saved.layers[1]]);
+    reopened.controller.destroy();
+    next.destroy();
 
     h.mapLayers.removeWithUndo(copyKey);
     assert.equal(h.owner.state(h.run.jobId, h.file.artifactId, h.file).onMap, true);
