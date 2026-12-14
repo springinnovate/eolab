@@ -58,7 +58,7 @@ SUITES = (
 # selections available to the changed-file selector without installing pytest.
 EXTRA_TESTS = (
     "test_catalog_access_keys.py::test_redeem_replace_and_revoke_across_browsers",
-    "test_ask_conversation.py::test_shared_allowance_and_revocation",
+    "test_ask_conversation.py",
     "test_processing_database_safety.py",
     "test_processing_upload_retention.py",
     "test_model_definitions.py::test_installed_summary_matches_approved_example_and_round_trips",
