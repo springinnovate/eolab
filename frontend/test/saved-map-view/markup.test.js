@@ -12,7 +12,7 @@ test("saved map controls expose share, reset, undo, and open dialog", async () =
   assert.match(footer, /id="reset-map-view"[^>]*>.*?Reset map.*?Undo reset.*?<\/button>/s);
   assert.match(footer, /id="open-publish-map"[^>]*aria-haspopup="dialog"[^>]*>.*?Publish map\s*<\/button>/s);
   assert.deepEqual([...footer.matchAll(/<button\s+id="([^"]+)"/g)].map(match => match[1]),
-    ["reset-map-view", "open-publish-map", "toggle-operational-status"]);
+    ["open-publish-map", "reset-map-view", "toggle-operational-status"]);
   assert.doesNotMatch(markup, /id="(?:save|open)-map-view"/);
   assert.doesNotMatch(markup, /id="open-map-view-file"/);
   assert.match(markup, /<dialog[^>]*id="saved-map-view-dialog"/s);
