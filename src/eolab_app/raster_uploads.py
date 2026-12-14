@@ -2,7 +2,6 @@
 
 from datetime import datetime, timezone
 from pathlib import Path
-import sys
 from typing import Literal
 from uuid import uuid4
 
@@ -13,6 +12,7 @@ import rasterio
 from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
     ProcessResultWriter,
+    limit_child_address_space,
     run_bounded_process,
 )
 from eolab_app.raster.geographic_bounds import (
@@ -72,10 +72,7 @@ def inspect_raster_mask(
         maximum_block_bytes: Maximum native data and validity block allocation.
     """
     try:
-        if sys.platform == "linux":
-            import resource
-
-            resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, 2 * 1024**3))
+        limit_child_address_space(2 * 1024**3)
         with rasterio.Env(GDAL_PAM_ENABLED="NO", GDAL_CACHEMAX=32 * 1024**2):
             with rasterio.open(path, driver="GTiff") as dataset:
                 if dataset.count != 1 or dataset.dtypes[0] != "uint8":
@@ -167,7 +164,7 @@ class RasterUploadStore:
     async def inspect_and_publish(
         self, pending: PendingUpload, name: str
     ) -> RasterUpload:
-        """Validate a staged GeoTIFF in a shared worker slot and publish the original.
+        """Check the TIFF signature before scheduling mask validation and publication.
 
         Args:
             pending: Closed original inside its active upload storage staging context.
@@ -178,9 +175,13 @@ class RasterUploadStore:
 
         Raises:
             UploadError: If the scheduler is unavailable or the GeoTIFF fails inspection.
-            OSError: If the original cannot be published.
+            OSError: If the original cannot be read or published.
             asyncio.CancelledError: After stopping the native inspector.
         """
+        # The two byte orders of classic TIFF (42) and BigTIFF (43).
+        signature = await finish_upload_disk_operation(lambda: pending.read_header(4))
+        if signature not in {b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+"}:
+            raise UploadError(422, "Choose a GeoTIFF file for the reference mask.")
         try:
             async with self.inspection_slots.acquire("raster.mask-inspection", None):
                 metadata = await run_bounded_process(

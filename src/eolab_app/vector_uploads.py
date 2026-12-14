@@ -7,21 +7,26 @@ retains hard links separately until its accepted calculations stop.
 """
 
 import asyncio
+from codecs import BOM_UTF8
 from collections.abc import AsyncIterable, AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, closing
 from datetime import datetime, timezone
 import hashlib
 import logging
 from pathlib import Path
+import re
+import sqlite3
 from typing import Literal
 from uuid import UUID, uuid4
 
 import fiona
+import ijson
 from pydantic import BaseModel, ValidationError
 
 from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
     ProcessResultWriter,
+    limit_child_address_space,
     run_bounded_process,
 )
 from eolab_app.upload_storage import (
@@ -44,6 +49,15 @@ from eolab_app.vector_field_values import (
 from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 LOGGER = logging.getLogger(__name__)
+MAX_GEOJSON_DEPTH = 64
+# SQLite normalizes CREATE VIRTUAL TABLE but keeps the identifier's quoting.
+# Match the module immediately after that identifier, never text inside it.
+_RTREE_TABLE = re.compile(
+    r"""CREATE\s+VIRTUAL\s+TABLE\s+
+        (?:"(?:[^"]|"")*" | '(?:[^']|'')*' | `(?:[^`]|``)*` | \[[^\]]+\] | \w+)
+        \s+USING\s+rtree\s*\(""",
+    re.VERBOSE | re.IGNORECASE | re.ASCII,
+)
 
 
 class VectorUploadError(Exception):
@@ -75,10 +89,45 @@ class VectorUpload(UploadLayer, UploadRecord):
     kind: Literal["vector"] = "vector"
 
 
+def _require_geojson_document(path: Path) -> None:
+    """Require one complete JSON object before GDAL interprets its polygons.
+
+    Args:
+        path: Private staged GeoJSON, read as a stream in the conversion child.
+
+    Raises:
+        VectorUploadError: For non-object, malformed or excessively nested JSON.
+        OSError: If the staged file cannot be read.
+    """
+    try:
+        with path.open("rb") as source:
+            if source.peek(len(BOM_UTF8)).startswith(BOM_UTF8):
+                source.read(len(BOM_UTF8))
+            events = ijson.basic_parse(source, use_float=True)
+            if next(events)[0] != "start_map":
+                raise VectorUploadError(422, "Choose a file with one GeoJSON object.")
+            depth = 1
+            for event, _ in events:
+                if event in ("start_map", "start_array"):
+                    depth += 1
+                    if depth > MAX_GEOJSON_DEPTH:
+                        raise VectorUploadError(
+                            422,
+                            "This GeoJSON has too many nested objects or lists. "
+                            "Simplify its fields and upload it again.",
+                        )
+                elif event in ("end_map", "end_array"):
+                    depth -= 1
+    except (ijson.JSONError, UnicodeDecodeError, OverflowError, StopIteration) as error:
+        raise VectorUploadError(
+            422, "Choose a file containing one complete GeoJSON document."
+        ) from error
+
+
 def convert_geojson(
     result: ProcessResultWriter, pending: PendingUpload, limit: int
 ) -> None:
-    """Replace staged GeoJSON with a GeoPackage for the ordinary upload readers.
+    """Validate one GeoJSON document and convert its polygons to a GeoPackage.
 
     Args:
         result: Pipe receiving updated staging metadata or a (status, message)
@@ -91,6 +140,8 @@ def convert_geojson(
 
     converted = pending.directory / "converted.gpkg"
     try:
+        limit_child_address_space(2 * 1024**3)
+        _require_geojson_document(pending.source_path)
         with (
             gdal.ExceptionMgr(),
             ogr.ExceptionMgr(),
@@ -161,6 +212,8 @@ def convert_geojson(
         result.put(pending)
     except VectorUploadError as error:
         result.put((error.status, str(error)))
+    except MemoryError:
+        result.put((422, "Choose a smaller GeoJSON file or simplify its polygons."))
     except (RuntimeError, ValueError, OSError) as error:
         if "disk is full" in str(error).lower():
             result.put((413, "The converted GeoJSON exceeds the upload file limit."))
@@ -168,8 +221,72 @@ def convert_geojson(
             result.put((422, "The file could not be read as polygon GeoJSON."))
 
 
-def inspect_geopackage(result: ProcessResultWriter, path: Path) -> None:
-    """Return an upload's layer metadata and private string inventory for admission.
+def _validate_geopackage_database(path: Path, size_bytes: int) -> None:
+    """Check an uploaded database before exposing its schema to GIS readers.
+
+    Views and generated columns can evaluate expressions during a read. Only
+    R-tree spatial indexes may use virtual tables. Ordinary index maintenance
+    triggers are inert on the read-only connection.
+
+    Args:
+        path: Closed GeoPackage in private staging.
+        size_bytes: Bytes received from the browser, including any trailing data.
+
+    Raises:
+        VectorUploadError: If the file contains extra data or unsupported schema.
+        sqlite3.Error: If SQLite cannot read the database.
+    """
+    with closing(
+        sqlite3.connect(f"{path.as_uri()}?mode=ro&immutable=1", uri=True)
+    ) as db:
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_DEFENSIVE, True)
+        db.setconfig(sqlite3.SQLITE_DBCONFIG_TRUSTED_SCHEMA, False)
+        page_size = db.execute("PRAGMA page_size").fetchone()[0]
+        page_count = db.execute("PRAGMA page_count").fetchone()[0]
+        if page_size * page_count != size_bytes:
+            raise VectorUploadError(
+                422,
+                "The GeoPackage size is incorrect. Export the layer and upload it again.",
+            )
+        for _, name, kind, *_ in db.execute("PRAGMA main.table_list"):
+            if kind == "view":
+                raise VectorUploadError(
+                    422,
+                    "This GeoPackage contains a view. Export the polygons as a new layer.",
+                )
+            if kind == "virtual":
+                (definition,) = db.execute(
+                    "SELECT sql FROM main.sqlite_schema WHERE type='table' AND name=?",
+                    (name,),
+                ).fetchone()
+                if not _RTREE_TABLE.match(definition):
+                    raise VectorUploadError(
+                        422,
+                        "This GeoPackage contains an unsupported virtual table. "
+                        "Export just the polygon layer and upload it again.",
+                    )
+            if (
+                kind == "table"
+                and db.execute(
+                    "SELECT 1 FROM pragma_table_xinfo(?, 'main') WHERE hidden IN (2, 3) LIMIT 1",
+                    (name,),
+                ).fetchone()
+            ):
+                raise VectorUploadError(
+                    422,
+                    "This GeoPackage contains calculated fields. "
+                    "Save the field values in a new layer and upload it again.",
+                )
+        if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+            raise VectorUploadError(
+                422, "The GeoPackage is damaged. Export the layer and upload it again."
+            )
+
+
+def inspect_geopackage(
+    result: ProcessResultWriter, path: Path, uploaded_size: int | None
+) -> None:
+    """Check uploaded SQLite content and return polygon metadata and field choices.
 
     Args:
         result: Pipe receiving a pair of layer metadata and serialized string
@@ -177,9 +294,14 @@ def inspect_geopackage(result: ProcessResultWriter, path: Path) -> None:
         path: Server-created staging file, never a client-supplied path. Its
             inventory retains up to 255 choices per field; the source is never
             rewritten. The upload owner budgets metadata before publication.
+        uploaded_size: Original GeoPackage byte count, or None when EOLab wrote
+            the database during GeoJSON conversion or a polygon edit.
     """
 
     try:
+        limit_child_address_space(2 * 1024**3)
+        if uploaded_size is not None:
+            _validate_geopackage_database(path, uploaded_size)
         with fiona.open(path, enabled_drivers=["GPKG"]) as dataset:
             if len(fiona.listlayers(path)) != 1:
                 raise VectorUploadError(
@@ -206,7 +328,9 @@ def inspect_geopackage(result: ProcessResultWriter, path: Path) -> None:
         serialized_inventory = INVENTORY_ADAPTER.dump_json(inventory)
     except VectorUploadError as error:
         result.put(str(error))
-    except (fiona.errors.FionaError, RuntimeError, ValueError, OSError):
+    except MemoryError:
+        result.put("Choose a smaller GeoPackage or simplify its polygons.")
+    except (fiona.errors.FionaError, sqlite3.Error, RuntimeError, ValueError, OSError):
         result.put("The file could not be read as a GeoPackage.")
     else:
         result.put((metadata, serialized_inventory))
@@ -296,8 +420,8 @@ class VectorUploadStore:
             slots: Shared worker capacity. A native revision writer keeps its claim
                 through output inspection. Incoming byte streams claim after staging.
             identifier: Optional server-assigned ID for a retriable admission.
-            source_format: Incoming format. GeoJSON is converted before the
-                existing GeoPackage inspection and publication steps.
+            source_format: Format of incoming browser bytes. GeoJSON requires
+                conversion. The server's edit writer produces a GeoPackage directly.
 
         Returns:
             Published metadata whose size describes the stored GeoPackage.
@@ -334,7 +458,7 @@ class VectorUploadStore:
 
                 async with self.stage(owner, write_revision) as pending:
                     pending, metadata, inventory = await self._inspect_staged(
-                        pending, source_format
+                        pending, "revision"
                     )
                     await worker.aclose()
                     return await self._publish_inspected_upload(
@@ -354,7 +478,7 @@ class VectorUploadStore:
         identifier: UUID | None = None,
         source_format: Literal["geopackage", "geojson"] = "geopackage",
     ) -> VectorUpload:
-        """Convert and inspect the staged polygons under one claim, then publish them.
+        """Screen incoming polygons before scheduling their inspection and publication.
 
         Args:
             pending: Closed original inside the caller's live stage() context.
@@ -367,11 +491,29 @@ class VectorUploadStore:
             The private record for the published GeoPackage and its field inventory.
 
         Raises:
-            VectorUploadError: If scheduling fails or native conversion or inspection
-                fails or exceeds its 60-second deadline.
+            VectorUploadError: If the header is invalid, scheduling fails or native
+                conversion or inspection fails or exceeds its 60-second deadline.
+            OSError: If reading the staged header or writing the upload fails.
             UploadError: If publication exceeds a storage quota.
             asyncio.CancelledError: After any active native child or publication stops.
         """
+        header = await finish_upload_disk_operation(lambda: pending.read_header(72))
+        if source_format == "geopackage":
+            # GeoPackage's SQLite application ID occupies bytes 68 through 71.
+            if not header.startswith(b"SQLite format 3\x00") or header[68:72] not in {
+                b"GPKG",
+                b"GP10",
+                b"GP11",
+            }:
+                raise VectorUploadError(
+                    422, "Choose a GeoPackage file containing one polygon layer."
+                )
+        else:
+            # A longer run of whitespace can precede the object in a valid file.
+            prefix = header.removeprefix(BOM_UTF8).lstrip(b" \t\r\n")
+            only_whitespace_so_far = not prefix and len(header) < pending.size_bytes
+            if not only_whitespace_so_far and not prefix.startswith(b"{"):
+                raise VectorUploadError(422, "Choose a file with one GeoJSON object.")
         try:
             async with slots.acquire("vector.upload-inspection.v1", None):
                 pending, metadata, inventory = await self._inspect_staged(
@@ -388,13 +530,13 @@ class VectorUploadStore:
     async def _inspect_staged(
         self,
         pending: PendingUpload,
-        source_format: Literal["geopackage", "geojson"],
+        source_format: Literal["geopackage", "geojson", "revision"],
     ) -> tuple[PendingUpload, UploadLayer, bytes]:
         """Prepare the staged GeoPackage and read its fields in the caller's worker slot.
 
         Args:
             pending: Closed file inside an active private upload stage.
-            source_format: Format written to staging. GeoJSON requires conversion.
+            source_format: Browser file format or a server-written polygon revision.
 
         Returns:
             The final staged file, its layer metadata and encoded field values.
@@ -414,8 +556,11 @@ class VectorUploadStore:
                 if isinstance(converted, tuple):
                     raise VectorUploadError(*converted)
                 pending = converted
+            uploaded_size = (
+                pending.size_bytes if source_format == "geopackage" else None
+            )
             inspected = await run_bounded_process(
-                inspect_geopackage, (pending.source_path,), 60
+                inspect_geopackage, (pending.source_path, uploaded_size), 60
             )
             if isinstance(inspected, str):
                 raise VectorUploadError(422, inspected)
