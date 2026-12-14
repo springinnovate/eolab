@@ -4,6 +4,7 @@ import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
 import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
+import {redeemCatalogKey} from "../src/catalog-access-client.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
 test("Ask opens with guidance and separate controls for sending and resizing", async () => {
@@ -37,6 +38,7 @@ async function exerciseConversation(context) {
     });
     const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall"};
     const tool = {kind:"browser",id:"point",title:"Inspect a point"};
+    const model = {kind:"model",id:"raster-calculator",version:"1.0.0",title:"Raster calculator"};
     const workspace = {layers:["Rainfall"],area:null,catalog:true,histogram:true,inspect_point:true,run_models:true,model_ids:null};
     const panel = initializeAskPanel(doc, {
         workspace: () => workspace,
@@ -53,7 +55,7 @@ async function exerciseConversation(context) {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:hasKey});
             submitted.push(JSON.parse(options.body));
             if (exhausted) return Response.json({detail:"Today's allowance is used."},{status:429});
-            return new Response(JSON.stringify({type:"done",answer:"Rainfall <b>mm</b> [1]",references:[ref,tool]}) + "\n");
+            return new Response(JSON.stringify({type:"done",answer:"Rainfall <b>mm</b> [1]",references:[ref,tool,model]}) + "\n");
         },
     });
     panel.setActive(true);
@@ -75,11 +77,16 @@ async function exerciseConversation(context) {
     await nextEvent();
     assert.deepEqual(submitted[0],{question:"Find rainfall.",history:[],workspace});
     const reply = get("ask-transcript").children[1];
-    assert.equal(reply.querySelector("p").textContent,"Rainfall <b>mm</b> [1]");
-    assert.equal(reply.querySelector("p").children.length,0);
-    const controls = reply.children[2].querySelectorAll("button");
-    assert.deepEqual(controls.map(button => button.textContent), ["Add to map", "View in Catalog"]);
-    const [map, catalog] = controls;
+    const paragraph = reply.querySelector("p");
+    assert.equal(paragraph.querySelector("b"), null);
+    assert.equal(paragraph.querySelector("sup")?.textContent, "[1]");
+    assert.equal(paragraph.children.map(child => child.textContent).join(""), "Rainfall <b>mm</b> [1]");
+    const rows = reply.children.slice(2);
+    assert.deepEqual(rows.map(row => row.firstElementChild?.textContent), ["[1]", "[2]", "[3]"]);
+    const [catalog, map] = rows[0].querySelectorAll("button");
+    assert.equal(catalog.textContent, "Rainfall");
+    assert.equal(catalog.getAttribute("aria-label"), "View in Catalog — Rainfall");
+    assert.equal(map.textContent, "Add to map");
     assert.match(map.getAttribute("aria-label"), /Rainfall/);
     map.click();
     map.click();
@@ -103,15 +110,28 @@ async function exerciseConversation(context) {
     assert.equal(map.textContent, "On map");
     map.click();
     assert.equal(mapActions.length, 2);
-    reply.children[3].click();
+    action = null;
+    panel.refreshDatasets();
+    assert.ok(map.hidden);
+    assert.ok(!catalog.hidden);
+    for (const [row, reference] of [[rows[1], tool], [rows[2], model]]) {
+        const buttons = row.querySelectorAll("button");
+        assert.equal(buttons.length, 1);
+        assert.equal(buttons[0].getAttribute("aria-label"), "Open " + reference.title);
+        assert.deepEqual(buttons[0].children.map(child => child.textContent), [reference.title, "Open"]);
+        buttons[0].click();
+    }
     await nextEvent();
-    assert.deepEqual(opened, [ref,tool]);
+    assert.deepEqual(opened, [ref,tool,model]);
     panel.setActive(false); panel.setActive(true); await nextEvent();
     exhausted = true;
     get("ask-question").value = "How about next year?";
     get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
-    assert.equal(submitted[1].history.length,2);
+    assert.deepEqual(submitted[1].history, [
+        {role:"user",text:"Find rainfall."},
+        {role:"assistant",text:"Rainfall <b>mm</b> [1]",datasets:[{collection:"water",id:"rain-17",position:1}]},
+    ]);
     assert.equal(get("ask-status").textContent,"Today's allowance is used.");
     assert.equal(get("ask-question").value,"How about next year?");
     assert.equal(get("ask-transcript").children.length,2);
@@ -126,6 +146,122 @@ async function exerciseConversation(context) {
 }
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
+
+test("Ask remembers only recent dataset positions and drops a late answer on map replacement", async () => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const submissions = [];
+    const references = [
+        {kind:"browser",id:"point",title:"Inspect a point"},
+        ...Array.from({length:9}, (_, index) => ({
+            kind:"dataset",collection:"census",id:String(2010 + index),title:"Population",
+        })),
+    ];
+    let finish;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}),
+        datasetAction: () => "add",
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            const body = JSON.parse(options.body);
+            submissions.push(body);
+            if (body.question === "Delayed") await new Promise(resolve => { finish = resolve; });
+            return new Response(JSON.stringify({type:"done",answer:"Population",references}) + "\n");
+        },
+    });
+    panel.setActive(true);
+    await nextEvent();
+    /** Send a question and let the panel process any immediate response.
+     * @param {string} text Text entered in the Ask form.
+     * @returns {Promise<void>}
+     */
+    async function send(text) {
+        get("ask-question").value = text;
+        get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+        await nextEvent();
+    }
+    for (let i = 1; i <= 7; i++) await send("Question " + i);
+    await send("Delayed");
+    const {history} = submissions.at(-1);
+    assert.equal(history.length, 12);
+    assert.equal(history[0].text, "Question 2");
+    assert.deepEqual(history.at(-1).datasets, Array.from({length:8}, (_, index) => ({
+        collection:"census",id:String(2010 + index),position:index + 2,
+    })));
+    panel.resetContext();
+    finish();
+    await nextEvent();
+    assert.equal(get("ask-transcript").children.length, 14);
+    assert.match(get("ask-context").textContent, /map changed.*name the dataset again/i);
+    panel.setActive(false);
+    panel.setActive(true);
+    await nextEvent();
+    assert.match(get("ask-context").textContent, /map changed/i);
+    await send("What other data would help?");
+    assert.deepEqual(submissions.at(-1).history, []);
+    assert.equal(get("ask-context").textContent, "");
+    panel.destroy();
+});
+
+test("same-title datasets keep their answer numbers on each accessible action", async () => {
+    const doc = new FakeRasterControlDocument();
+    const references = ["may", "june"].map(id => ({kind:"dataset", collection:"rain", id, title:"Rainfall"}));
+    let action = "add";
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}), datasetAction: () => action,
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"May [1] and June [2]",references}) + "\n"),
+    });
+    panel.setActive(true);
+    await nextEvent();
+    doc.querySelector("#ask-question").value = "Compare rainfall.";
+    doc.querySelector("#ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    const answer = doc.querySelector("#ask-transcript").children[1];
+    for (const state of ["add", "adding", "reveal", "on-map"]) {
+        action = state;
+        panel.refreshDatasets();
+        for (const number of [1, 2]) {
+            const buttons = answer.children[number + 1].querySelectorAll("button");
+            assert.equal(buttons.length, 2);
+            for (const button of buttons) {
+                assert.ok(button.getAttribute("aria-label").includes(`Rainfall [${number}]`));
+            }
+        }
+    }
+    panel.destroy();
+});
+
+test("Ask keeps a question ready to retry after gateway, network and invalid stream replies", async () => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let reply;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}),
+        unlock: async () => {},
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) : reply(),
+    });
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Where is the river?";
+    for (reply of [
+        () => new Response("<html>Bad gateway</html>", {status:502}),
+        () => new Response(null, {status:504}),
+        () => { throw new TypeError("Failed to fetch"); },
+        () => new Response("not JSON\n"),
+        () => new Response(""),
+    ]) {
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const message = get("ask-status").textContent;
+        assert.match(message, /try (sending .*|)again/i);
+        assert.doesNotMatch(message, /JSON|fetch|token|html/i);
+        assert.equal(get("ask-question").value, "Where is the river?");
+        assert.equal(get("ask-send").disabled, false);
+        assert.equal(get("ask-transcript").children.length, 0);
+    }
+    panel.destroy();
+});
 
 test("show formatted text before the final reply and keep interrupted turns out of history", async () => {
     const doc = new FakeRasterControlDocument();
@@ -234,6 +370,38 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     await nextEvent();
     assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLab/);
     panel.destroy();
+});
+
+test("Catalog confirms the redeemed permission, even with an unrelated grant already active", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let access = {groups:[],ask_enabled:false};
+    let group = "basins";
+    context.mock.method(globalThis, "fetch", async url =>
+        Response.json(url.endsWith("/permissions") ? access : {group}));
+    const open = initializeCatalogKeyForm(doc, async () => null);
+    await open();
+    for (const [accepted, groups, ask, saved] of [
+        ["basins", [], false, false],
+        ["basins", ["forests"], true, false],
+        [null, ["basins"], false, false],
+        [null, [], true, true],
+        ["basins", ["basins"], false, true],
+    ]) {
+        group = accepted;
+        access = {groups,ask_enabled:ask};
+        const result = await redeemCatalogKey("Inline key");
+        if (saved) assert.equal(result.warning, null);
+        else assert.match(result.warning, /cookies.*again/i);
+        assert.deepEqual(result.access, access);
+        get("catalog-key-value").value = "Example key";
+        get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const message = get("catalog-key-status").textContent;
+        assert.match(message, saved ? /Access saved/ : /cookies.*again/i);
+        assert.equal(get("catalog-key-value").value, "");
+        assert.equal(get("catalog-key-forget").hidden, !groups.length && !ask);
+    }
 });
 
 test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", async context => {

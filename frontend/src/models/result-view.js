@@ -80,30 +80,35 @@ export function describeAreaStatistic(statistic) {
     return AREA_STATISTIC_LABELS.get(statistic) ?? statistic;
 }
 
-/** Name a saved time-series calculation without displaying a generated column ID.
- * @param {{label:string,expression:string}} calculation Saved column name and formula.
- * @return {string} Custom name, preset label or the original expression.
+/** Preserve named raster columns and replace generated statistic IDs with readable labels.
+ * @param {{label:string,expression:string}[]} calculations Saved columns in formula order.
+ * @param {string} modelId Recipe that supplied the columns.
+ * @return {{label:string,expression:string}[]} Display names paired with their original formulas.
  */
-export function describeSeriesCalculation({label, expression}) {
-    if (!/^stat-\d+$/.test(label)) return describeAreaStatistic(label);
-    const preset = /^\s*(\w+)\s*\(\s*a\s*\)\s*$/.exec(expression)?.[1];
-    if (preset === "pixelValue") return "Pixel value";
-    return AREA_STATISTIC_LABELS.get(preset) ?? expression;
+export function describeSeriesCalculations(calculations, modelId) {
+    // Raster statistics assigns a stat-N ID to every column in an automatically submitted series.
+    const generated = calculations.every(({label}) => /^stat-[1-9]\d*$/.test(label));
+    if (!generated && modelId === "temporal-raster-stack") return calculations;
+    return calculations.map(({label, expression}) => {
+        if (!generated) return {label: describeAreaStatistic(label), expression};
+        const preset = /^\s*(\w+)\s*\(\s*a\s*\)\s*$/.exec(expression)?.[1];
+        return {label: preset === "pixelValue" ? "Pixel value" : AREA_STATISTIC_LABELS.get(preset) ?? expression, expression};
+    });
 }
 
 /** Build a time-series summary for the downloadable CSV without loading its rows.
  * @param {Object} result Time-series output with its saved calculations and coverage.
  * @param {(tag:string,text?:string,className?:string)=>HTMLElement} element Owning view's DOM element factory.
+ * @param {string} modelId Recipe that supplied the calculation labels.
  * @return {HTMLElement[]} Summary card naming the calculations performed for each observation.
  */
-function timeSeriesCards(result, element) {
+function timeSeriesCards(result, element, modelId) {
     const card = element("article", "", "models-result");
     const coverage = result.temporalCoverage;
     card.append(element("strong", result.label), element("span", result.filename, "models-name"));
-    for (const calculation of result.calculations) {
-        const name = describeSeriesCalculation(calculation);
+    for (const {label: name, expression} of describeSeriesCalculations(result.calculations, modelId)) {
         card.append(element("span", `Statistic: ${name}`));
-        if (name !== calculation.expression) card.append(element("code", calculation.expression));
+        if (name !== expression) card.append(element("code", expression));
     }
     if (coverage.unit) card.append(element("span", `Units: ${coverage.unit}`));
     card.append(
@@ -139,14 +144,15 @@ const RESULT_VIEWS = new Map([
  * @param {Object|null} manifest Available file inventory, or null while files are unavailable.
  * @param {(tag:string,text?:string,className?:string)=>HTMLElement} element Owning view's DOM element factory.
  * @param {(artifactId:string)=>void} showOutput Request display of one file.
- * @param {boolean} [listResultMaps=false] List each additional result GeoTIFF below the primary card.
+ * @param {string} [modelId] Recipe ID identifying named calculations and additional habitat result maps.
  * @return {Array<{artifactId:string,label:string,button:HTMLButtonElement,error:HTMLElement}>} Stable file controls for map-state updates.
  * @throws {TypeError} If an internal caller bypasses output-type validation.
  */
-export function renderModelResult(root, result, manifest, element, showOutput, listResultMaps = false) {
+export function renderModelResult(root, result, manifest, element, showOutput, modelId = "") {
+    const listResultMaps = modelId === "habitat-condition";
     const view = RESULT_VIEWS.get(result.kind);
     if (!view) throw new TypeError("Unsupported model output type.");
-    const cards = view.cards(result, element);
+    const cards = view.cards(result, element, modelId);
     if (listResultMaps && result.name === "reference_similarity") {
         cards[0].append(element("p", "Scores range from 0 to 1. Higher scores indicate a closer match between observed and predicted values.", "models-help"));
     }

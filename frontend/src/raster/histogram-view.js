@@ -18,6 +18,17 @@ const HISTOGRAM_CHART_WIDTH = 640;
 const HISTOGRAM_PLOT_HEIGHT = 116;
 const chartObservers = new WeakMap();
 
+/** Distinguish rare values from empty bins and almost-full bins from full coverage.
+ * @param {number} percent Share of valid sampled pixels in one bin, from 0 to 100.
+ * @return {string} Percentage for the tooltip and accessible name.
+ */
+function formatBinShare(percent) {
+    const rounded = percent.toFixed(2);
+    if (percent > 0 && rounded === "0.00") return "<0.01%";
+    if (percent < 100 && rounded === "100.00") return ">99.99%";
+    return rounded + "%";
+}
+
 /**
  * Draw candidate style thresholds above the plot.
  *
@@ -140,6 +151,7 @@ function drawRasterHistogramChart(
     }
     for (const [binIndex, count] of counts.entries()) {
         const samplePercent = count / statistics.validSampleCount * 100;
+        const share = formatBinShare(samplePercent);
         const interval = scales.xAxis.interval(edges[binIndex], edges[binIndex + 1]);
         if (interval === null) continue;
         const barHeight = Math.max(0, Math.min(1, scales.yAxis.position(samplePercent))) * plot.height;
@@ -167,15 +179,15 @@ function drawRasterHistogramChart(
             ? formatRasterValue(integerBinLabel(statistics.histogram, binIndex), valueUnit)
             : formatHistogramBinRange(edges[binIndex], edges[binIndex + 1], valueUnit, scales.offset);
         const binDescription = integerBinWidth
-            ? `${rangeLabel}, ${count.toLocaleString()} pixels, ${samplePercent.toFixed(2)}% of the valid sample.` :
+            ? `${rangeLabel}, ${count.toLocaleString()} pixels, ${share} of the valid sample.` :
             `Bin midpoint ${formatRasterValue(binMidpoint, valueUnit)}; ` +
-            `${samplePercent.toFixed(2)}% of the valid sample ` +
+            `${share} of the valid sample ` +
             `(${count.toLocaleString()} pixels). Value range ` +
             `${formatRasterValue(edges[binIndex], valueUnit)} to ` +
             `${formatRasterValue(edges[binIndex + 1], valueUnit)}.`;
         bar.setAttribute("aria-label", binDescription);
         chart.append(bar);
-        bars.push({ binIndex, bar, center: x + barWidth / 2, rangeLabel });
+        bars.push({ binIndex, bar, center: x + barWidth / 2, rangeLabel, share });
     }
     const {padding, targets} = annotations ? drawHistogramStatisticMarkers(chart, plot, scales.xAxis.position, annotations)
         : {padding:0, targets:[]};
@@ -193,7 +205,7 @@ function drawRasterHistogramChart(
     let activeBar = null;
     const inspectionState = {focused: null, hovered: null};
     /** Show one bin's exact counts through the shared chart inspection contract.
-     * @param {{binIndex:number,bar:SVGRectElement,center:number,rangeLabel:string}|null} inspection Inspected bin, or dismissal.
+     * @param {{binIndex:number,bar:SVGRectElement,center:number,rangeLabel:string,share:string}|null} inspection Inspected bin, or dismissal.
      * @return {void}
      */
     const inspectBin = inspection => {
@@ -201,10 +213,10 @@ function drawRasterHistogramChart(
         activeBar = inspection?.bar ?? null;
         if (!inspection) { tooltip.hide(); return; }
         activeBar.classList.add("is-hovered");
-        const {binIndex, center, rangeLabel} = inspection;
+        const {binIndex, center, rangeLabel, share} = inspection;
         const count = counts[binIndex];
         tooltip.show(rangeLabel + "\n" +
-            `${count.toLocaleString()} pixels · ${(count / statistics.validSampleCount * 100).toFixed(2)}% of sample`, center);
+            `${count.toLocaleString()} pixels · ${share} of sample`, center);
     };
     for (const inspection of bars) {
         bindChartInspection(inspection.bar, inspection, inspectBin, inspectionState);

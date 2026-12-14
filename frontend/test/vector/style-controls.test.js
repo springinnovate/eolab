@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as nextTurn } from "node:timers/promises";
 
+import { createVectorMapLayerAdapter } from "../../src/vector/map-layer-adapter.js";
 import { VectorStyleControls } from "../../src/vector/style-controls.js";
 import { MapLayerStyleEditor } from "../../src/map-layers/style-editor.js";
 import { classifyVectorNumbers, summarizeVectorCategories } from "../../src/vector/api.js";
@@ -246,6 +247,40 @@ test("restored imported categories do not require discovery and survive mode cha
     assert.deepEqual(fixture.applied.at(-1).categorical, style.categorical);
     fixture.controls.destroy();
 });
+
+for (const [mode, colors] of [
+    ["categorical", { field: "name", limit: 20, otherColor: null, missingColor: null,
+        rules: [{ value: { kind: "string", value: "Z" }, label: null, color: "#123456", opacity: 1 }] }],
+    ["graduated", { field: "value", method: "quantile", classCount: 3, palette: "blues", missingColor: null,
+        rules: [{ minimum: null, maximum: 0, color: "#123456" }, { minimum: 0, maximum: null, color: "#fedcba" }] }],
+]) {
+    for (const rules of [colors.rules, []]) {
+        test(`editing fill opacity preserves ${mode} rules (count ${rules.length})`, async () => {
+            const fixture = styleFixture();
+            const settings = { ...colors, rules };
+            const style = { ...csvPolygonStyle(), [mode]: settings };
+            const item = { properties: { "eolab:vector_style": style } };
+            const adapter = createVectorMapLayerAdapter({ onTileError() {} });
+            const state = adapter.createState({ item, publication: { style } });
+            fixture.controls.show({ ...fixture.target("polygon", style), ...adapter.describeStyle({ state }) });
+            await nextTurn();
+            fixture.controls.fillOpacity.value = "60";
+            fixture.controls.fillOpacity.dispatchEvent(new Event("input"));
+            await settleStyle(fixture);
+            assert.equal(fixture.applied[0].fillOpacity, 0.6);
+            assert.deepEqual(fixture.applied[0][mode], settings);
+            if (mode === "graduated" && rules.length) {
+                assert.equal(fixture.controls.graduatedPalette.value, "custom");
+                fixture.controls.graduatedPalette.value = "viridis";
+                fixture.controls.graduatedPalette.dispatchEvent(new Event("change"));
+                await settleStyle(fixture);
+                assert.deepEqual(fixture.applied.at(-1).graduated.rules.map(rule => rule.color),
+                    ["#440154", "#fde725"]);
+            }
+            fixture.controls.destroy();
+        });
+    }
+}
 
 test("an imported table supersedes a late category discovery without changing its values", async () => {
     const fixture = styleFixture(); const target = fixture.target("polygon", csvPolygonStyle());
@@ -576,6 +611,36 @@ test("saved labels reveal settings while unavailable label fields retain useful 
     assert.equal(fixture.applied.length, 0);
     fixture.controls.destroy();
 });
+
+for (const otherColor of [null, "#33aa33"]) {
+    test(`an opacity edit preserves the catalog Other color (${otherColor}) for discovered categories`, async () => {
+        const fixture = styleFixture();
+        const defaults = { field: "name", limit: 1, otherColor, missingColor: null };
+        const rules = [{ value: { kind: "string", value: "A" }, color: "#123456", label: null, opacity: 1 }];
+        const style = { ...csvPolygonStyle(), categorical: { ...defaults, rules } };
+        const item = { properties: { "eolab:vector_style": { ...style, categorical: defaults } } };
+        const adapter = createVectorMapLayerAdapter({ onTileError() {} });
+        const state = adapter.createState({ item, publication: { style } });
+        const { controls } = fixture;
+        controls.show({ ...fixture.target("polygon", style), ...adapter.describeStyle({ state }) });
+        await nextTurn();
+        controls.fillOpacity.value = "60";
+        controls.fillOpacity.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(fixture.applied[0].fillOpacity, 0.6);
+        assert.deepEqual(fixture.applied[0].categorical, style.categorical);
+        assert.match(controls.categoryStatus.textContent, otherColor ? /use Other/ : /Other values are hidden/);
+        if (otherColor === null) {
+            const show = controls.categoryList.children.at(-1);
+            assert.equal(show.textContent, "Show Other values");
+            show.dispatchEvent(new Event("click"));
+            await settleStyle(fixture);
+            assert.equal(fixture.applied.at(-1).categorical.otherColor, "#9ca3af");
+            assert.match(controls.categoryStatus.textContent, /use Other/);
+        }
+        controls.destroy();
+    });
+}
 
 test("vector category controls preserve colors as the bounded limit changes", async () => {
     const fixture = styleFixture();

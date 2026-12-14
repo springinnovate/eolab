@@ -12,7 +12,7 @@ test("saved map controls expose share, reset, undo, and open dialog", async () =
   assert.match(footer, /id="reset-map-view"[^>]*>.*?Reset map.*?Undo reset.*?<\/button>/s);
   assert.match(footer, /id="open-publish-map"[^>]*aria-haspopup="dialog"[^>]*>.*?Publish map\s*<\/button>/s);
   assert.deepEqual([...footer.matchAll(/<button\s+id="([^"]+)"/g)].map(match => match[1]),
-    ["reset-map-view", "open-publish-map", "toggle-operational-status"]);
+    ["open-publish-map", "reset-map-view", "toggle-operational-status"]);
   assert.doesNotMatch(markup, /id="(?:save|open)-map-view"/);
   assert.doesNotMatch(markup, /id="open-map-view-file"/);
   assert.match(markup, /<dialog[^>]*id="saved-map-view-dialog"/s);
@@ -23,6 +23,9 @@ test("saved map controls expose share, reset, undo, and open dialog", async () =
 
 test("map publishers can tell who gets dataset access and which link to share", async () => {
   const markup = await readFile(markupUrl, "utf8");
+  const controls = markup.split('id="visitor-control-options"')[1].split("</template>")[0];
+  assert.match(controls, /Raster statistics.*Vector layer statistics.*View runs/s);
+  assert.match(controls, /Workspace panels.*Ask EOLab.*key/s);
   const publish = markup.split('id="publish-map-form"')[1].split("</form>")[0];
   assert.match(publish, /personal drawing.*creating browser|browser.*created.*personal drawing/i);
   assert.match(publish, /collaborative.*join.*own polygons/i);

@@ -87,7 +87,7 @@ export class ScenarioView {
         this.openScenarioId = scenario?.id;
         this.roster.hidden = !scenario;
         this.current.textContent = scenario ? scenario.name + (selected ? "" : " · Select a parcel here or on the map.") : "";
-        const labels = new Map(tool?.interventions.map(item => [item.id, item.label]) ?? []);
+        const labels = new Map(tool?.interventions.map(item => [item.id, `Intervention “${item.label}”`]) ?? []);
         const parcelLabel = row => [row.properties?.name, row.id.value, labels.get(assignments.get(row.id.value)?.interventionId) ?? "Unassigned"].filter(Boolean).join(" · ");
         this.options(this.parcels, page.rows.map(row => ({value:row.id.value,label:parcelLabel(row)})), selected?.id.value ?? "");
         this.parcels.disabled = blocked || !page.rows.length;
@@ -99,7 +99,10 @@ export class ScenarioView {
         this.assigned.disabled = this.locate.disabled = blocked || !assignments.size;
         this.editor.hidden = !selected;
         this.selection.textContent = selected ? `Parcel ${selected.id.value}${excluded.has(selected.id.value) ? " · Outside current filter" : ""}` : "";
-        this.options(this.choice, [{value:"",label:"Unassigned"}, ...(tool?.interventions ?? []).map(item => ({value:item.id,label:item.label}))], state.choice ?? "");
+        const assigned = selected && assignments.has(selected.id.value);
+        this.options(this.choice, [{value:"",label:assigned ? "Clear intervention" : "No intervention"},
+            ...(tool?.interventions ?? []).map(item => ({value:item.id,label:`Assign “${item.label}”`}))], state.choice ?? "");
+        this.save.textContent = dirty && state.choice === null ? "Clear intervention" : "Save intervention";
         this.choice.disabled = blocked;
         this.save.disabled = this.discard.disabled = blocked || !dirty;
         this.error.textContent = state.error; this.error.hidden = !state.error;

@@ -20,25 +20,25 @@ export function counterclockwisePolygonRing(ring) {
  */
 export function polygonValidationMessage(vertices) {
     if (vertices.length < 3 || new Set(vertices.map(point => JSON.stringify(point))).size < 3) {
-        return "Invalid polygon: must have at least 3 vertices.";
+        return "A polygon needs at least 3 points in different locations.";
     }
     if (vertices.some(point => !Array.isArray(point) || point.length !== 2 ||
         !point.every(Number.isFinite) || Math.abs(point[0]) > 180 || Math.abs(point[1]) > 85.05112878)) {
-        return "Invalid polygon: keep vertices inside the map bounds.";
+        return "Keep all points inside the map bounds.";
     }
     if (new Set(vertices.map(point => JSON.stringify(point))).size !== vertices.length) {
-        return "Invalid polygon: two vertices occupy the same position.";
+        return "Two points have the same position. Move or delete one.";
     }
     for (let i = 0; i < vertices.length; i += 1) {
         const a = vertices[i], b = vertices[(i + 1) % vertices.length];
         const previous = vertices[(i + vertices.length - 1) % vertices.length];
         const cross = (previous[0] - a[0]) * (b[1] - a[1]) - (previous[1] - a[1]) * (b[0] - a[0]);
         const dot = (previous[0] - a[0]) * (b[0] - a[0]) + (previous[1] - a[1]) * (b[1] - a[1]);
-        if (cross === 0 && dot > 0) return "Invalid polygon: adjacent edges overlap. Move or delete a vertex.";
+        if (cross === 0 && dot > 0) return "Two adjacent edges overlap. Move or delete a point.";
         for (let j = i + 1; j < vertices.length; j += 1) {
             if (j === i + 1 || (i === 0 && j === vertices.length - 1)) continue;
             if (segmentsIntersect(a, b, vertices[j], vertices[(j + 1) % vertices.length])) {
-                return "Invalid polygon: edges cross or touch. Move or delete a vertex.";
+                return "Two edges cross or touch. Move or delete a point.";
             }
         }
     }
@@ -46,7 +46,7 @@ export function polygonValidationMessage(vertices) {
         const next = vertices[(i + 1) % vertices.length];
         return sum + point[0] * next[1] - next[0] * point[1];
     }, 0);
-    return Math.abs(area) < 1e-12 ? "Invalid polygon: vertices must enclose an area." : null;
+    return Math.abs(area) < 1e-12 ? "Move a point so the edges enclose an area." : null;
 }
 
 /**

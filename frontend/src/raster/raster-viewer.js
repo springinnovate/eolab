@@ -11,7 +11,7 @@ import { rasterSourceKey, rasterSourceReference } from "../raster-source.js";
 import { publishRasterSource } from "./api.js";
 import { ObservationAxis } from "./observation-axis.js";
 import { loadTemporalTimes } from "./temporal-api.js";
-import { observationDate, observationPeriod } from "../observation-period.js";
+import { observationDate, observationDisplayPeriod, observationPeriod, observationVariableLabel } from "../observation-period.js";
 import { getTemporalNameParts } from "./temporal-layer-name.js";
 import { TemporalControlsView } from "./temporal-controls-view.js";
 import {
@@ -63,6 +63,7 @@ import {
     normalizeRasterPairedSamplingArea,
     WHOLE_RASTER_OVERLAP_SAMPLING_AREA,
 } from "./paired-statistics.js";
+import { initialRasterColors } from "./initial-palette.js";
 import {
     applyRasterColorPalette,
     DEFAULT_RASTER_PALETTE_NAME,
@@ -172,7 +173,7 @@ function canRetryRasterStatistics(error) {
  * @property {string} name Dataset title or custom layer name.
  * @property {string} variableLabel Human-readable name of the selected variable.
  * @property {string} variable Catalog variable identifier.
- * @property {string} [period] Operator-declared period for observation labels.
+ * @property {string} [period] Observation label convention, including interval ends without a declared precision.
  * @property {string} [intervalStart] Inclusive start of the selected raster, retained while browsing another month.
  * @property {Object<string,string>} [intervalStarts] Inclusive starts of explicit ranges by selection key.
  * @property {string} time Selected UTC observation, including an unavailable saved selection.
@@ -554,20 +555,20 @@ export function initializeRasterViewer(
      * Create interaction state shared by catalog and private raster layers.
      *
      * @param {Object} entry Pure stack entry.
+     * @param {Object} item Original catalog item or local raster descriptor.
      * @param {Object} publishedRaster Display metadata, including original geographic bounds.
      * @return {Object} Per-layer state restored on activation.
      */
-    function createLayerSession(entry, publishedRaster) {
+    function createLayerSession(entry, item, publishedRaster) {
         return {
             key: entry.key,
-            item: entry.item,
+            item,
             label: entry.label,
             publishedRaster,
             appearanceMode: "continuous",
             categoricalStyle: null,
             hasSavedAppearance: false,
-            rasterStyle: { ...DEFAULT_RASTER_STYLE },
-            paletteName: DEFAULT_RASTER_PALETTE_NAME,
+            ...initialRasterColors(item),
             rasterStyleWasEdited: false,
             histogramPercentiles: { ...DEFAULT_RASTER_PERCENTILES, rescale: false },
             stylePercentiles: null,
@@ -597,8 +598,7 @@ export function initializeRasterViewer(
             item,
             label: getRasterDisplayName(item),
             hasSavedAppearance: false,
-            rasterStyle: { ...DEFAULT_RASTER_STYLE },
-            paletteName: DEFAULT_RASTER_PALETTE_NAME,
+            ...initialRasterColors(item),
             rasterStyleWasEdited: false,
             histogramPercentiles: { ...DEFAULT_RASTER_PERCENTILES, rescale: false },
             stylePercentiles: null,
@@ -769,7 +769,7 @@ export function initializeRasterViewer(
             label: liveSession?.label ?? getRasterDisplayName(item),
             appearanceMode: liveSession?.appearanceMode ?? "continuous",
             rasterStyle: {
-                ...(styleSource?.rasterStyle ?? DEFAULT_RASTER_STYLE),
+                ...(styleSource?.rasterStyle ?? initialRasterColors(item).rasterStyle),
             },
             rasterRangeResolved:
                 preserveExistingRange || liveSessionRangeResolved,
@@ -2336,8 +2336,7 @@ export function initializeRasterViewer(
             if (analysisSession !== null) {
                 refreshActiveSessionPresentation();
             }
-            const session = createLayerSession(entry, publication ?? {bbox: item.bbox});
-            session.item = item;
+            const session = createLayerSession(entry, item, publication ?? {bbox: item.bbox});
             session.lifecycle = source?.lifecycle ?? null;
             session.temporal = source?.temporal ?? null;
             if (source?.appearance) {
@@ -2409,6 +2408,7 @@ export function initializeRasterViewer(
             }
             const source = rasterSourceReference(record.state.item);
             const selection = record.state.temporal?.selection;
+            const variable = record.state.temporal?.item.properties["cube:variables"][selection.variable];
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
                 ...(source.kind === "pinnedRaster" ? {typeLabel: record.state.item.pin.shared ? "Raster" : "Pinned · This session"} : {}),
@@ -2422,8 +2422,8 @@ export function initializeRasterViewer(
                     timeline: selection.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.entry.sourceName,
                         collectionId: record.state.temporal.item.collection, itemId: record.state.temporal.item.id,
-                        variableLabel: record.state.temporal.item.properties["cube:variables"][selection.variable]?.description ?? selection.variable,
-                        period: record.state.temporal.item.properties["eolab:time_labels"],
+                        variableLabel: observationVariableLabel(variable, selection.variable),
+                        period: observationDisplayPeriod(record.state.temporal.item.properties["eolab:time_labels"], variable),
                         intervalStart: record.state.item.intervalStart,
                         intervalStarts: record.state.temporal.intervalStarts,
                         axis: record.state.temporal.axis, navigationRevision: record.state.temporal.navigationRevision,
@@ -3415,22 +3415,21 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Populate controls with the editing target's initial colors and range.
-     * Uses whole-raster percentiles or defaults. Does not commit the style to
-     * its renderer.
+     * Restore the source's recommended palette and whole-raster range in the editor.
+     * The caller commits changes to the map.
      *
      * @return {void}
      */
     function resetRasterStyle() {
         const session = editingSession();
-        const style = session?.analysis.wholeRasterStatistics == null
-                ? { ...DEFAULT_RASTER_STYLE }
-                : deriveRasterStyleFromStatistics(
-                    DEFAULT_RASTER_STYLE, session.analysis.wholeRasterStatistics
-                );
-        controlsView.setStyle({
-            ...style, minimumOpacity: 1, midpointOpacity: 1, maximumOpacity: 1
-        }, DEFAULT_RASTER_PALETTE_NAME);
+        if (!session) {
+            controlsView.setStyle({...DEFAULT_RASTER_STYLE}, DEFAULT_RASTER_PALETTE_NAME);
+            return;
+        }
+        const {rasterStyle, paletteName} = initialRasterColors(session.item);
+        const statistics = session.analysis.wholeRasterStatistics;
+        controlsView.setStyle(statistics == null ? rasterStyle :
+            deriveRasterStyleFromStatistics(rasterStyle, statistics), paletteName);
     }
 
     /**
@@ -4825,7 +4824,7 @@ export function initializeRasterViewer(
         return record;
     }
 
-    /** Describe a temporal layer using its Catalog dataset until an observation is selected.
+    /** Describe a temporal layer with its variable's measurement and units, even before selecting a date.
      * @param {Object} item Catalog temporal Item.
      * @param {{variable:string,time?:string}} selection Variable and optional exact observation time.
      * @param {boolean} available Whether this observation remains admitted.
@@ -4844,7 +4843,9 @@ export function initializeRasterViewer(
             nameParts,
             label: nameParts.sourceName + nameParts.nameSuffix,
             bbox: item.bbox,
-            assets: {data: {"raster:bands": [{unit: variable?.unit}]}},
+            assets: {data: {"raster:bands": [{
+                unit: variable?.unit, description: variable?.description ?? selection.variable,
+            }]}},
             capabilities: {pixels: available, statistics: available, calculations: available, modelInput: false},
         };
     }
@@ -4857,13 +4858,15 @@ export function initializeRasterViewer(
     function renderTemporalControls(record) {
         const temporal = record.state.temporal;
         const pending = temporal.pendingMonthChoice;
+        const variables = temporal.item.properties["cube:variables"];
+        const variable = pending?.variable ?? temporal.selection.variable;
         temporal.controls.render({
-            variables: Object.entries(temporal.item.properties["cube:variables"]).map(([id, value]) => ({id, label: value.description ?? id, units: value.unit})),
-            variable: pending?.variable ?? temporal.selection.variable,
+            variables: Object.entries(variables).map(([id, value]) => ({id, label: observationVariableLabel(value, id), units: value.unit})),
+            variable,
             month: temporal.month,
             time: pending ? null : temporal.selection.time,
             months: temporal.months,
-            period: temporal.item.properties["eolab:time_labels"],
+            period: observationDisplayPeriod(temporal.item.properties["eolab:time_labels"], variables[variable]),
             intervalStarts: temporal.intervalStarts,
             times: temporal.times, loading: temporal.loading, error: temporal.error,
         });
@@ -4871,7 +4874,8 @@ export function initializeRasterViewer(
 
     /** Set the cube row's source and discard analysis from the previous raster.
      * An admitted observation becomes the exact target for subsequent retries.
-     * Keeps the row, area and drawing order. A change of units ends the pair and resets its appearance.
+     * A change of units ends the pair and resets its appearance. With compatible
+     * units, only unedited colors follow a new variable. Dates keep their colors.
      * @param {Object} record Retained temporal raster.
      * @param {{variable:string,time?:string}} selection Variable alone before the first date is known, otherwise an exact observation.
      * @param {boolean} available Whether numerical readers may use the selection.
@@ -4896,22 +4900,25 @@ export function initializeRasterViewer(
         inspectedPointSamples.clear();
         cursorSamplesController.clear();
         const oldAnalysis = session.analysis;
+        const observation = temporalRaster(temporal.item, selection, available, temporal.intervalStarts, range?.label);
         if (unitsChanged) {
             session.appearanceMode = "continuous";
             session.categoricalStyle = null;
-            session.rasterStyle = {...DEFAULT_RASTER_STYLE};
+            Object.assign(session, initialRasterColors(observation));
             session.stylePercentiles = null;
-            session.paletteName = DEFAULT_RASTER_PALETTE_NAME;
             session.rasterStyleWasEdited = false;
             session.hasSavedAppearance = false;
             temporal.preserveRange = false;
-        } else if (oldAnalysis.wholeRasterStatisticsState === "ready") {
-            temporal.preserveRange = true;
+        } else {
+            if (selection.variable !== temporal.selection.variable && !session.rasterStyleWasEdited &&
+                !session.hasSavedAppearance && session.appearanceMode === "continuous") {
+                Object.assign(session, initialRasterColors(observation, session.rasterStyle));
+            }
+            if (oldAnalysis.wholeRasterStatisticsState === "ready") temporal.preserveRange = true;
         }
         temporal.unit = unit;
         temporal.selection = {...selection};
         if (available) temporal.pendingMonthChoice = undefined;
-        const observation = temporalRaster(temporal.item, selection, available, temporal.intervalStarts, range?.label);
         const leavingRange = temporal.range && !range;
         if (range && !temporal.range) temporal.observationPublication = record.publication;
         temporal.range = range ? {id: range.raster.source.jobId, label: range.label} : null;

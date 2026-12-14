@@ -4,8 +4,12 @@ import asyncio
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from time import perf_counter
 
 import httpx2
+
+from eolab_app.rendering.ports import RenderQueueSnapshot
 
 
 class RenderQueueUnavailableError(Exception):
@@ -78,15 +82,44 @@ class GeoServerRenderQueue:
         self._wait_seconds = wait_seconds
         self._execution_seconds = execution_seconds
         self._waiting: set[asyncio.Task[object]] = set()
-        self._running: set[asyncio.Task[httpx2.Response]] = set()
+        self._running: dict[asyncio.Task[httpx2.Response], float | None] = {}
+        self._started_at = datetime.now(timezone.utc)
+        self._dropped = 0
+        self._latest_render_seconds: float | None = None
+        self._latest_finished_at: float | None = None
         self._shared: dict[str, _SharedRender] = {}
         self._closed = False
+
+    def snapshot(self) -> RenderQueueSnapshot:
+        """Read aggregate occupancy and dispatch times on the queue's event loop.
+
+        Returns:
+            Current distinct work and elapsed seconds, excluding queue wait.
+        """
+        now = perf_counter()
+        return RenderQueueSnapshot(
+            started_at=self._started_at,
+            observed_at=datetime.now(timezone.utc),
+            running=len(self._running),
+            waiting=len(self._waiting),
+            capacity=self._capacity,
+            dropped=self._dropped,
+            latest_render_seconds=self._latest_render_seconds,
+            latest_age_seconds=(
+                None if self._latest_finished_at is None else now - self._latest_finished_at
+            ),
+            longest_running_seconds=max(
+                (now - start for start in self._running.values() if start is not None),
+                default=None,
+            ),
+        )
 
     async def run(
         self,
         request: Callable[[], Awaitable[httpx2.Response]],
         *,
         request_key: str | None = None,
+        is_map: bool = True,
     ) -> httpx2.Response:
         """Share an outstanding matching render or queue a new GeoServer request.
 
@@ -96,6 +129,7 @@ class GeoServerRenderQueue:
                 including representation-affecting parameters and headers.
                 None gives this caller its own operation. Completed results
                 are not cached. Each caller must authorize before joining.
+            is_map: Time map images separately from feature inspections.
 
         Returns:
             Completed upstream response, including non-success responses.
@@ -109,10 +143,12 @@ class GeoServerRenderQueue:
         if self._closed:
             raise RenderQueueUnavailableError("Map rendering is shutting down")
         if request_key is None:
-            return await self._wait_and_render(request)
+            return await self._wait_and_render(request, None, is_map)
         work = self._shared.get(request_key)
         if work is None or work.task.done():
-            task = asyncio.create_task(self._wait_and_render(request, request_key))
+            task = asyncio.create_task(
+                self._wait_and_render(request, request_key, is_map)
+            )
             work = _SharedRender(task)
             self._shared[request_key] = work
             task.add_done_callback(
@@ -152,13 +188,15 @@ class GeoServerRenderQueue:
     async def _wait_and_render(
         self,
         request: Callable[[], Awaitable[httpx2.Response]],
-        request_key: str | None = None,
+        request_key: str | None,
+        is_map: bool,
     ) -> httpx2.Response:
         """Acquire one slot and retain it until the upstream operation finishes.
 
         Args:
             request: Deferred authorized GeoServer request.
             request_key: Shared-work identity, or None for independent work.
+            is_map: Whether this dispatch contributes to map image timings.
 
         Returns:
             Completed upstream response, including error responses.
@@ -172,6 +210,7 @@ class GeoServerRenderQueue:
         if self._closed:
             raise RenderQueueUnavailableError("Map rendering is shutting down")
         if self._slots.locked() and len(self._waiting) >= self._capacity:
+            self._dropped += 1
             raise RenderQueueUnavailableError(
                 "Map rendering is busy; try again shortly"
             )
@@ -184,6 +223,7 @@ class GeoServerRenderQueue:
                 async with asyncio.timeout(self._wait_seconds):
                     await self._slots.acquire()
             except TimeoutError as error:
+                self._dropped += 1
                 raise RenderQueueUnavailableError(
                     "Map rendering waited too long for capacity; try again"
                 ) from error
@@ -192,7 +232,7 @@ class GeoServerRenderQueue:
         if request_key is not None:
             self._shared[request_key].started = True
         operation = asyncio.create_task(self._send_request(request))
-        self._running.add(operation)
+        self._running[operation] = perf_counter() if is_map else None
         operation.add_done_callback(self._finish_request)
         return await asyncio.shield(operation)
 
@@ -230,7 +270,10 @@ class GeoServerRenderQueue:
         Returns:
             None after releasing capacity for the next FIFO waiter.
         """
-        self._running.discard(operation)
+        started_at = self._running.pop(operation)
+        if started_at is not None and not operation.cancelled():
+            self._latest_finished_at = perf_counter()
+            self._latest_render_seconds = self._latest_finished_at - started_at
         self._slots.release()
         if not operation.cancelled():
             operation.exception()
@@ -244,7 +287,7 @@ class GeoServerRenderQueue:
         self._closed = True
         tasks = tuple(
             self._waiting
-            | self._running
+            | self._running.keys()
             | {work.task for work in self._shared.values()}
         )
         for task in tasks:

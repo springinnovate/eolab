@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {initializeAskWindow} from "../src/ask-window.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 import {createFakeResizeObservers} from "../test-support/raster/fakes.js";
 
-test("Ask floats beside tools, keeps its position and leaves the map panels open", () => {
+test("Ask floats beside tools, keeps its position and leaves the map panels open", async () => {
     const doc = new FakeRasterControlDocument();
     const {ResizeObserver, instances} = createFakeResizeObservers();
     const view = Object.assign(new EventTarget(), {innerWidth:1280, innerHeight:800, ResizeObserver});
@@ -14,7 +15,17 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     const header = doc.createElement("header");
     header.offsetHeight = 44;
     header.append(get("ask-move"), get("ask-close"), get("ask-minimize"), get("ask-restore"));
-    panel.append(header, get("ask-question"), get("ask-resize"));
+    panel.append(header, get("ask-question"));
+    const handles = new Map();
+    const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
+    for (const [, tag, edges] of markup.matchAll(/<(span|button)\b[^>]*data-ask-resize="([^"]+)"/g)) {
+        const handle = tag === "button" ? get("ask-resize") : doc.querySelector(`[data-ask-resize="${edges}"]`);
+        handle.tabIndex = tag === "button" ? 0 : -1;
+        handle.setAttribute("data-ask-resize", edges);
+        handle.setPointerCapture = () => {};
+        handles.set(edges, handle);
+        panel.append(handle);
+    }
     const leftPanel = get("control-panel"), dock = get("map-inspection");
     dock.showPopover();
     dock.getBoundingClientRect = () => ({left:840, width:424, top:16});
@@ -28,12 +39,40 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     assert.deepEqual(changes, ["restore task", true]);
     assert.equal(panel.matches(":popover-open"), true);
     assert.equal(launcher.getAttribute("aria-expanded"), "true");
-    assert.ok(parseInt(panel.style.left) > 386 && parseInt(panel.style.left) + parseInt(panel.style.width) < 840);
+    const x = parseInt(panel.style.left), y = parseInt(panel.style.top);
+    const right = x + parseInt(panel.style.width), bottom = y + parseInt(panel.style.height);
+    assert.ok(x > 386 && right < 840);
+
+    const pointer = {isPrimary:true, pointerId:1, button:0, clientX:470, clientY:250};
+    // Each drag starts from the same rectangle. Only the named edges should move.
+    for (const [edges, dx, dy, expected] of [
+        ["top", 20, 30, [x, y + 30, right, bottom]],
+        ["bottom", 20, 30, [x, y, right, bottom + 30]],
+        ["left", 20, 30, [x + 20, y, right, bottom]],
+        ["right", 20, 30, [x, y, right + 20, bottom]],
+        ["top left", 20, 30, [x + 20, y + 30, right, bottom]],
+        ["top right", 20, 30, [x, y + 30, right + 20, bottom]],
+        ["bottom left", 20, 30, [x + 20, y, right, bottom + 30]],
+        ["bottom right", 20, 30, [x, y, right + 20, bottom + 30]],
+        ["top left", 500, 500, [right - 290, bottom - 315, right, bottom]],
+        ["top left", -500, -500, [6, 6, right, bottom]],
+        ["bottom right", 500, 500, [x, y, view.innerWidth - 6, view.innerHeight - 6]],
+    ]) {
+        const handle = handles.get(edges);
+        assert.ok(handle, edges);
+        handle.dispatchEvent(Object.assign(new Event("pointerdown"), pointer));
+        handle.dispatchEvent(Object.assign(new Event("pointermove"), {
+            ...pointer, clientX:pointer.clientX + dx, clientY:pointer.clientY + dy,
+        }));
+        const left = parseInt(panel.style.left), top = parseInt(panel.style.top);
+        assert.deepEqual([left, top, left + parseInt(panel.style.width), top + parseInt(panel.style.height)], expected, edges);
+        handle.dispatchEvent(Object.assign(new Event("pointermove"), pointer));
+        handle.dispatchEvent(new Event("lostpointercapture"));
+    }
 
     const move = get("ask-move");
     const captured = [];
     move.setPointerCapture = id => captured.push(id);
-    const pointer = {isPrimary:true, pointerId:1, button:0, clientX:470, clientY:250};
     move.dispatchEvent(Object.assign(new Event("pointerdown"), pointer));
     move.dispatchEvent(Object.assign(new Event("pointermove"), {...pointer, clientX:40, clientY:10}));
     move.dispatchEvent(new Event("lostpointercapture"));

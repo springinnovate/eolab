@@ -23,7 +23,7 @@ import { RasterSamplingAreaControlsView } from "../../src/raster/sampling-area-c
 import { MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM } from "../../src/raster/geometry.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { BivariateRasterControlsView } from "../../src/raster/bivariate-controls-view.js";
-import { buildRasterLegend, DEFAULT_RASTER_STYLE, deriveRasterStyleFromStatistics } from "../../src/raster/style.js";
+import { applyRasterColorPalette, buildRasterLegend, DEFAULT_RASTER_STYLE, deriveRasterStyleFromStatistics } from "../../src/raster/style.js";
 import { buildRasterStyleEnvironment } from "../../src/raster/wms.js";
 import { normalizeCategoricalRasterStyle } from "../../src/raster/categorical-style.js";
 import { createSavedMapView, parseSavedMapView, serializeSavedMapView } from "../../src/saved-map-view/model.js";
@@ -1226,6 +1226,32 @@ test("style category changes preserve map scope and never display unmatched cach
     h.destroy();
 });
 
+test("the sidecar palette reaches the first map tiles, legend and Reset style", async () => {
+    const statistics = createDeferred();
+    const h = visibleLayerFixture(() => statistics.promise);
+    try {
+        const item = createRasterItem("rainfall");
+        item.properties = {"eolab:metadata": {title: "Rainfall", annotations: {raster_palette: "dry-wet"}}};
+        await h.viewer.show(item);
+        const [record] = h.mapLayers.retainedRecords;
+        const initial = applyRasterColorPalette(DEFAULT_RASTER_STYLE, "dry-wet");
+        assert.equal(record.state.layer.wmsParams.env, buildRasterStyleEnvironment(initial));
+        h.viewer.openStyle(record.entry.key);
+        assert.equal(h.controlsView.paletteName, "dry-wet");
+        h.controlsView.setPaletteName("plum");
+        h.controlsView.handlers.onPaletteChange();
+        const sample = createLayerStatistics(item);
+        statistics.resolve(sample);
+        await flushPromises();
+        assert.equal(record.state.paletteName, "plum", "late statistics keep the manual choice");
+        h.controlsView.handlers.onResetStyle();
+        const reset = deriveRasterStyleFromStatistics(initial, sample);
+        assert.equal(h.controlsView.paletteName, "dry-wet");
+        assert.equal(record.state.layer.wmsParams.env, buildRasterStyleEnvironment(reset));
+        assert.equal(record.adapter.snapshot(record).legend.gradient, buildRasterLegend(reset).gradient);
+    } finally { h.destroy(); }
+});
+
 test("raster adapter exports and reapplies only validated portable appearance", async () => {
     const statistics = createDeferred();
     const h = visibleLayerFixture(() => statistics.promise);
@@ -1237,7 +1263,7 @@ test("raster adapter exports and reapplies only validated portable appearance", 
     assert.equal(exported.appearanceVersion, 1);
     assert.equal(exported.mode, "continuous");
     assert.deepEqual(exported.continuous.definition, record.state.rasterStyle);
-    assert.equal(exported.continuous.paletteName, "blue-yellow-red");
+    assert.equal(exported.continuous.paletteName, "viridis");
     assert.equal(exported.categorical, null);
     assert.equal(
         record.adapter.checkSavedStateCompatibility(record, exported),
@@ -1823,7 +1849,8 @@ test("Reverse colors commits only the editing view and survives percentile edits
         h.viewer.selectWholeRaster();
         await flushPromises();
         h.viewer.openStyle(key);
-        const before = { ...appearance.readStyle(), minimumOpacity: 0.25, midpointOpacity: 0.5, maximumOpacity: 0.75,
+        const before = { ...applyRasterColorPalette(appearance.readStyle(), "blue-yellow-red"),
+            minimumOpacity: 0.25, midpointOpacity: 0.5, maximumOpacity: 0.75,
             rangeOverrides: [{minimum: -5.5, maximum: 1, color: "#ff00ff", opacity: 0.375}] };
         appearance.setStyle(before, "blue-yellow-red");
         h.controlsView.handlers.onStyleInput(false);
@@ -2294,11 +2321,11 @@ test('visible raster histograms follow order, skip vectors and never follow the 
     assert.deepEqual(h.controlsView.layerHistograms.map(s => s.label), ['first.tif', 'second.tif']);
     h.mapLayers.setVisible(firstKey, false);
     assert.deepEqual(h.controlsView.layerHistograms.map(s => s.label), ['second.tif']);
-    h.controlsView.paletteName = 'viridis';
+    h.controlsView.paletteName = 'plum';
     h.controlsView.handlers.onPaletteChange();
     assert.equal(h.mapLayers.getRecord(firstKey).entry.visible, false);
-    assert.equal(h.mapLayers.getRecord(firstKey).state.paletteName, 'viridis');
-    assert.equal(h.mapLayers.getRecord(secondKey).state.paletteName, 'blue-yellow-red');
+    assert.equal(h.mapLayers.getRecord(firstKey).state.paletteName, 'plum');
+    assert.equal(h.mapLayers.getRecord(secondKey).state.paletteName, 'viridis');
     const vector = { collection: 'vectors', id: 'volcanoes' };
     await h.mapLayers.show(vector, {
         label: () => 'volcanoes.gpkg', publish: async () => ({}), createState: () => ({}),
@@ -4067,6 +4094,7 @@ test("WMS activation adopts the existing renderer-neutral analysis session", asy
 
     await viewer.show(MOUNTED_GEOTIFF_ITEM);
 
+    assert.match(wmsLayers[0].wmsParams.env, /cmin:#ffffcc;cmed:#fd8d3c;cmax:#800026/);
     assert.equal(statisticsRequests, 1);
     assert.equal(wmsLayers.length, 1);
     assert.equal(viewer.isDisplayed, true);
@@ -6631,6 +6659,19 @@ test("monthly snapshots and means use their covered month, including the year be
     mean.properties["cube:variables"].temperature["eolab:time_support"] = "mean_rate";
     const row = await h.viewer.showTemporal(mean, {variable: "temperature", time});
     assert.equal(row.entry.label, "Weather · Temperature (mean value, December 2021)");
+    const extremes = temporalItem();
+    extremes.properties["cube:variables"] = {
+        high: {description: "Temperature", unit: "K", "eolab:time_support": "maximum"},
+        low: {description: "Temperature", unit: "K", "eolab:time_support": "minimum"},
+    };
+    const high = await h.viewer.showTemporal(extremes, {variable: "high", time});
+    assert.match(high.entry.label, /Temperature.*maximum.*period ending 1 Jan 2022, 00:00 UTC/i);
+    const choices = h.temporalViews.at(-1).state.variables;
+    assert.match(choices[0].label, /maximum/i);
+    assert.match(choices[1].label, /minimum/i);
+    extremes.properties["eolab:time_labels"] = "calendar_month";
+    const low = await h.viewer.showTemporal(extremes, {variable: "low", time});
+    assert.match(low.entry.label, /Temperature.*minimum.*December 2021/i);
 });
 
 test("temporal time changes retain the row and style while late publication cannot replace the new frame", async () => {
@@ -6739,17 +6780,45 @@ test("independent temporal views preserve explicit saved selections and reset ra
         assert.equal(first.state.item.source.variable, "rain");
         assert.equal(fixture.controlsView.bivariateMode.active, false);
         assert.deepEqual(first.adapter.snapshot(first).legend.labels, [0, 50, 100]);
-        assert.equal(first.adapter.renderDescriptor(first).styleEnvironment, buildRasterStyleEnvironment(DEFAULT_RASTER_STYLE));
+        const rainStyle = applyRasterColorPalette(DEFAULT_RASTER_STYLE, "blues");
+        assert.equal(first.adapter.renderDescriptor(first).styleEnvironment, buildRasterStyleEnvironment(rainStyle));
         assert.equal(first.state.rasterStyleWasEdited, false);
         const suggestedRange = {minimum: 1147, midpoint: 1151, maximum: 1155};
         rainfall.resolve({...createLayerStatistics(first.state.item), suggestedRange, percentiles: {p05: 1147, p50: 1151, p95: 1155}});
         await flushPromises();
         assert.deepEqual(first.adapter.snapshot(first).legend.labels, [1147, 1151, 1155]);
         assert.equal(first.adapter.renderDescriptor(first).styleEnvironment,
-            buildRasterStyleEnvironment({...DEFAULT_RASTER_STYLE, ...suggestedRange}));
+            buildRasterStyleEnvironment({...rainStyle, ...suggestedRange}));
         assert.equal(second.state.item.source.variable, "temperature");
         assert.equal(first.state.item.capabilities.calculations, true);
     } finally {fixture.destroy();}
+});
+
+test("compatible timeline variables share the range and retain manual colors across variables and dates", async () => {
+    const fixture = temporalFixture();
+    try {
+        const item = temporalItem();
+        item.properties["cube:variables"] = {
+            water: {description: "Flood depth", unit: "m"},
+            land: {description: "Elevation", unit: "m"},
+        };
+        const record = await fixture.viewer.showTemporal(item);
+        await flushPromises();
+        const {handlers} = fixture.temporalViews[0];
+        assert.equal(record.state.paletteName, "blues");
+        const range = record.adapter.snapshot(record).legend.labels;
+        await handlers.onVariableChange("land");
+        assert.equal(record.state.paletteName, "terrain");
+        assert.deepEqual(record.adapter.snapshot(record).legend.labels, range);
+        fixture.viewer.openStyle(record.entry.key);
+        fixture.controlsView.setPaletteName("plum");
+        fixture.controlsView.handlers.onPaletteChange();
+        await handlers.onVariableChange("water");
+        await handlers.onTimeChange("2020-01-01T02:00:00Z");
+        assert.equal(record.state.paletteName, "plum");
+        fixture.controlsView.handlers.onResetStyle();
+        assert.equal(record.state.paletteName, "blues");
+    } finally { fixture.destroy(); }
 });
 
 test("timeline selections reuse the row, consume only admitted prepared times and browse actual month boundaries", async () => {

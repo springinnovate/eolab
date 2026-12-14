@@ -118,7 +118,7 @@ test("unsupported geometries identify the failing feature and reason", () => {
         [{ type: "GeometryCollection", geometries: [] }, /GeometryCollection/],
         [{ type: "Polygon", coordinates: [feature().geometry.coordinates[0], feature().geometry.coordinates[0]] }, /holes/],
         [{ type: "Polygon", coordinates: [] }, /exterior ring/],
-        [{ type: "Polygon", coordinates: [[]] }, /at least 3 vertices/],
+        [{ type: "Polygon", coordinates: [[]] }, /at least 3 points/],
         [{ type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [1, 1]]] }, /not closed/],
         [{ type: "Polygon", coordinates: [[[0, 0, 1], [2, 0], [1, 2], [0, 0, 1]]] }, /Altitude/],
         [{ type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 90], [0, 0]]] }, /map bounds/],
@@ -171,7 +171,7 @@ test("model refuses imports during edits or beyond capacity without mutating exi
     const imported = parseAnnotationGeoJSON(JSON.stringify(collection()));
     const layer = annotations.importLayer(imported);
     annotations.beginPolygon(layer.id);
-    assert.throws(() => annotations.importLayer(imported), /Save or cancel/);
+    assert.throws(() => annotations.importLayer(imported), /Finish or cancel/);
     annotations.cancelPolygon();
     while (annotations.layers.length < MAX_ANNOTATION_LAYERS) annotations.createLayer();
     const before = annotations.document();
@@ -183,7 +183,7 @@ test("model refuses imports during edits or beyond capacity without mutating exi
     existing.polygons = Array.from({ length: MAX_POLYGONS_PER_LAYER }, (_, i) => ({ ...polygon, id: `old-${i}`, note: "a".repeat(10000) }));
     const large = { name: "Another", polygons: existing.polygons.map(({ id, ...polygon }) => polygon) };
     assert.throws(() => full.importLayer(large), {
-        message: "Import would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.",
+        message: "Import would exceed the 8 MiB polygon storage limit. Download a personal drawing, then delete its device copy in Drawing layers.",
     });
     assert.equal(full.layers.length, 1);
 });

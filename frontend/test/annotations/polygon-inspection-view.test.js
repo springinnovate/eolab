@@ -39,7 +39,7 @@ test("details preserve plain text, provide only owner actions and allow choosing
     assert.equal(controls.inspection.hidden, true);
 });
 
-test("polygon rows show plain text with only combined Edit polygon and Delete actions", () => {
+test("polygon rows identify the polygon for both Edit polygon and Delete polygon", () => {
     const actions = [];
     const controls = Object.create(AnnotationLayerControls.prototype);
     controls.document = { createElement: tag => Object.assign(new Element(tag), { dataset: {}, classList: { add() {} } }) };
@@ -51,7 +51,8 @@ test("polygon rows show plain text with only combined Edit polygon and Delete ac
     assert.equal(row.children[0].textContent, polygon.name);
     assert.equal(row.children[1].textContent, polygon.note);
     const buttons = row.children[2].children;
-    assert.deepEqual(buttons.map(button => button.textContent), ["Edit polygon", "Delete"]);
+    assert.deepEqual(buttons.map(button => button.textContent), ["Edit polygon", "Delete polygon"]);
+    assert.deepEqual(buttons.map(button => button.ariaLabel), ["Edit polygon: <b>River</b>", "Delete polygon: <b>River</b>"]);
     assert.equal(buttons[0].title, "Edit shape, name and notes");
     buttons[0].dispatchEvent(new Event("click"));
     buttons[1].dispatchEvent(new Event("click"));

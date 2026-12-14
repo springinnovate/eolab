@@ -1,4 +1,4 @@
--- Restore administrator-prepared areas after the Resilience licensing move.
+-- Restore administrator-prepared areas after licensed datasets moved to new folders.
 -- Other installations may still use the original locations. Apply each pair
 -- only where the catalog has retired the old item and admitted its replacement.
 DO $repair$

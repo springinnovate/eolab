@@ -1,26 +1,35 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AnnotationMapEditor } from "../../src/annotations/map-editor.js";
+import { AnnotationMapEditor, drawingArea } from "../../src/annotations/map-editor.js";
 import { AnnotationModel } from "../../src/annotations/model.js";
+
+test("area in hectares uses the same small region for either direction around a polygon", () => {
+    const ring = [[0, 0], [0, .01], [.01, .01], [.01, 0]];
+    assert.equal(drawingArea(ring), drawingArea(ring.toReversed()));
+    assert.match(drawingArea(ring), /^≈ 123[.,]6 ha$/);
+    assert.equal(drawingArea(ring.slice(0, 2)), "");
+});
 
 test("one editor forwards private text changes and explicit Save/Cancel intents", () => {
     const document = new EventTarget();
     document.defaultView = new EventTarget();
     document.createElement = tag => Object.assign(new EventTarget(), {
-        tag, children: [], hidden: false,
+        tag, children: [], hidden: false, style: {},
         setAttribute() {}, append(...children) { this.children.push(...children); },
         focus() { document.activeElement = this; }, select() { this.selected = true; },
     });
+    document.createElementNS = (_, tag) => document.createElement(tag);
     const mapElement = document.createElement("div");
     mapElement.ownerDocument = document;
     const map = { getContainer: () => mapElement, on() {} };
     const leaflet = { layerGroup: () => ({}), DomEvent: { disableClickPropagation() {}, disableScrollPropagation() {} } };
     const calls = [];
     const editor = new AnnotationMapEditor({ leaflet, map, labelLayout: { register() {} },
-        onAdd() {}, onInsert() {}, onMove() {}, onDelete() {}, onCloseOutline() {},
-        onSave: another => calls.push(["save", another]), onCancel: () => calls.push(["cancel"]),
+        onAdd() {}, onInsert() {}, onMove() {}, onDelete() {}, onUndoClose() {}, onCommitText() {},
+        onSave: () => calls.push(["save"]), onCancel: () => calls.push(["cancel"]),
         onTextChange: (...text) => calls.push(["draft", ...text]),
     });
+    assert.equal(editor.strip.children.some(child => child.tag === "details"), false);
     editor.draft = { polygon: { name: "Polygon 1", note: "" } };
     editor.focusTextField("name");
     assert.equal(document.activeElement, editor.polygonName);
@@ -30,17 +39,45 @@ test("one editor forwards private text changes and explicit Save/Cancel intents"
     editor.polygonName.value = "Corridor"; editor.polygonNote.value = "Keep connected";
     editor.polygonNote.dispatchEvent(new Event("input"));
     assert.deepEqual(calls, [["draft", "Corridor", "Keep connected"]]);
-    editor.saveAndDraw.dispatchEvent(new Event("click"));
+    assert.equal(editor.save.textContent, "Save changes");
     editor.save.dispatchEvent(new Event("click"));
     const escape = new Event("keydown", { cancelable: true });
     escape.key = "Escape"; document.dispatchEvent(escape);
     const enter = new Event("keydown", { cancelable: true }); enter.key = "Enter"; enter.ctrlKey = true;
     editor.strip.dispatchEvent(enter);
-    assert.deepEqual(calls.slice(1), [["save", true], ["save", false], ["cancel"], ["save", false]]);
+    assert.deepEqual(calls.slice(1), [["save"], ["cancel"], ["save"]]);
     assert.equal(enter.defaultPrevented, true);
     assert.equal(escape.defaultPrevented, true);
     editor.focusTextField("note");
     assert.equal(document.activeElement, editor.polygonNote);
+
+    mapElement.classList = {toggle() {}, remove() {}};
+    editor.labelLayout.schedule = () => {};
+    editor.drawing = {addTo() {}, clearLayers() {}};
+    editor.style = {color: "#00876c"};
+    const outline = {isNew: true, polygon: {name: "Park", note: "", vertices: [[0, 0], [1, 0], [0, 1]]}};
+    editor.options = {personal: true};
+    editor.renderStrip(outline, false);
+    assert.equal(editor.disclosure.hidden, true);
+    editor.options = {linked: true};
+    editor.renderStrip(outline, false);
+    assert.equal(editor.save.textContent, "Close polygon");
+    assert.equal(editor.disclosure.hidden, false);
+    assert.match(editor.disclosure.textContent, /anyone with the link.*close/i);
+    editor.renderStrip({...outline, isNew: false}, false);
+    assert.match(editor.disclosure.textContent, /anyone with the link.*saved changes/i);
+    editor.renderStrip({...outline, isNew: false, review: true}, false);
+    assert.match(editor.disclosure.textContent, /anyone with the link.*name and notes/i);
+    editor.options = {shared: true, canPickPolygon: true};
+    editor.renderStrip(outline, false);
+    assert.equal(editor.save.textContent, "Close and share");
+    assert.match(editor.disclosure.textContent, /everyone in this layer/i);
+    editor.renderStrip({isNew: true, polygon: {vertices: []}}, false);
+    assert.match(editor.instruction.textContent, /one of your polygons.*elsewhere/);
+    editor.renderStrip = () => {};
+    editor.draft = {isNew: true, polygon: {vertices: []}};
+    editor.render({isNew: false, polygon: {name: "Saved", vertices: []}});
+    assert.ok(document.activeElement === mapElement, "selecting geometry on the map leaves the keyboard closed");
 });
 
 /**

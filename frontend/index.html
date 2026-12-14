@@ -26,6 +26,26 @@
       <p id="map-startup-message" role="status">Loading map settings…</p>
       <button id="retry-map-startup" class="secondary-button" type="button" hidden>Reload map</button>
     </section>
+    <dialog id="application-update" class="saved-map-view-dialog" role="alertdialog" closedby="none"
+      aria-labelledby="application-update-heading" aria-describedby="application-update-reason">
+      <h2 id="application-update-heading">Reload EOLab to continue</h2>
+      <p id="application-update-reason">The server is now running version <bdi></bdi>.<br>
+        This tab is still using the previous version. Reloading discards unsaved changes, including planning tool drafts.</p>
+      <div class="saved-map-view-dialog-actions">
+        <button type="button">
+          <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>
+          </svg>
+          Reload
+        </button>
+      </div>
+    </dialog>
+    <div id="application-reloaded" popover="manual" role="status" aria-atomic="true">
+      <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>
+      </svg>
+      <span>EOLab reloaded to version <bdi></bdi></span>
+    </div>
     <template id="heat-mode-controls">
       <div class="map-filter-information"><strong class="map-filter-layer">Heat map mode</strong>
         <span class="map-filter-summary"></span></div>
@@ -236,6 +256,7 @@
               <div popover="auto" id="data-source-options" role="group" aria-label="Data sources">
                 <button type="button" value="catalog" aria-current="true" autofocus>Catalog</button>
                 <button type="button" value="uploads">Your uploads</button>
+                <button type="button" value="drawings">Drawing layers</button>
                 <button type="button" value="shared">Shared layers</button>
               </div>
             </div>
@@ -253,6 +274,12 @@
             <section class="data-source-pane" id="source-uploads" aria-label="Your uploads" hidden>
               <input class="source-search" type="search" id="find-upload" aria-label="Find an upload" placeholder="Find an upload…">
               <button class="secondary-button" id="upload-polygons" type="button">Upload a file</button>
+            </section>
+            <section class="data-source-pane" id="source-drawings" aria-label="Drawing layers" hidden>
+              <input class="source-search" type="search" id="find-drawing" aria-label="Find a drawing layer" placeholder="Find a drawing layer…">
+              <button class="secondary-button" id="draw-private-polygon" type="button" disabled>New drawing layer</button>
+              <p class="drawing-source-status" role="status"></p>
+              <div id="drawing-layer-list"></div>
             </section>
             <section class="data-source-pane" id="source-shared" aria-label="Shared layers" hidden>
               <input class="source-search" type="search" id="find-shared-layer" aria-label="Find a shared layer" placeholder="Find a shared layer…">
@@ -463,7 +490,7 @@
                     </section>
                     <div id="preparing-pins" class="map-layer-action-status" role="status"></div>
                     <p class="map-layers-empty-state">
-                      Your map has no layers. Choose Add data or draw a polygon.
+                      Your map has no layers. Choose Add data to get started.
                     </p>
                     <div
                       class="raster-layer-stack"
@@ -481,23 +508,20 @@
                         tabindex="-1"
                       ></p>
                     </div>
-                    <div class="map-layer-source-actions" role="group" aria-label="Add or manage your layers">
-                      <button class="sheet-action" id="draw-private-polygon" type="button" aria-controls="new-drawing-layer" aria-expanded="false" disabled>
-                        <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854zM15 5l3 3"/></svg>
-                        New drawing layer
-                      </button>
-                      <form id="new-drawing-layer" hidden>
-                        <label>Layer name <input name="layerName" required maxlength="160" placeholder="e.g. Field sites"></label>
-                        <button type="submit">Create drawing layer</button>
-                        <button type="button" class="sheet-action" data-cancel>Cancel</button>
-                      </form>
-                    </div>
                     </div>
           </section>
         </div>
 
         <footer class="panel-footer">
-          <button id="reset-map-view" type="button" title="Restore the starting layers and map view">
+          <p id="reset-drawing-notice" role="status" hidden>
+            Choose <strong>Undo reset</strong> to keep all personal drawings, including those off the map.
+            Adding a layer or leaving this page deletes them from this device.
+          </p>
+          <button id="open-publish-map" type="button" aria-haspopup="dialog" aria-controls="publish-map-dialog">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M12 2v13M7 7l5-5 5 5"/></svg>
+            Publish map
+          </button>
+          <button id="reset-map-view" type="button" title="Reset the map and clear all personal drawings, including those off the map">
             <span id="reset-map-label">
               <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.8-6.5L3 8m0-6v6h6"/></svg>
               Reset map
@@ -506,10 +530,6 @@
               <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 14-6-6 6-6M3 8h12a6 6 0 0 1 0 12h-3"/></svg>
               Undo reset
             </span>
-          </button>
-          <button id="open-publish-map" type="button" aria-haspopup="dialog" aria-controls="publish-map-dialog">
-            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M12 2v13M7 7l5-5 5 5"/></svg>
-            Publish map
           </button>
           <button id="toggle-operational-status" type="button"
             aria-label="Catalog &amp; rendering"
@@ -540,6 +560,7 @@
           aria-live="polite"
           aria-atomic="true"
         ></p>
+        <p class="operational-status-notice" id="rendering-notice" aria-hidden="true" hidden></p>
         <div
           class="workspace-region-body operational-status-body"
           id="eomap-operational-status-body"
@@ -596,8 +617,15 @@
         <details class="system-state rendering-diagnostics" id="rendering-diagnostics">
           <summary>
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="rendering-state-text">Rendering: Checking</span>
-            <span class="status-count" id="rendering-failure-count" title="Recent failed map requests"></span>
+            <span class="rendering-reading">
+              <span id="rendering-state-text" class="rendering-cause">Checking rendering status…</span>
+              <span class="rendering-numbers" hidden>
+                <span id="rendering-slots"><b id="running-count"></b> rendering</span>
+                <span id="rendering-ready" hidden>Rendering ready</span>
+                <span><b id="waiting-count"></b> queued</span>
+                <span class="heap-reading">Heap <b id="heap-percent"></b><span class="heap-track" aria-hidden="true"><span class="heap-fill"></span></span></span>
+              </span>
+            </span>
           </summary>
           <div
             class="system-state-details-body rendering-diagnostics-body"
@@ -605,7 +633,20 @@
             aria-label="GeoServer rendering metrics"
             tabindex="0"
           >
-            <dl class="rendering-diagnostics-grid">
+            <p id="rendering-no-reading" hidden></p>
+            <dl class="rendering-diagnostics-grid" hidden>
+              <div>
+                <dt>EOLab queue</dt>
+                <dd id="queue-detail"></dd>
+              </div>
+              <div>
+                <dt>Latest render</dt>
+                <dd id="latest-render"></dd>
+              </div>
+              <div>
+                <dt>Dropped since last check</dt>
+                <dd id="dropped-count"></dd>
+              </div>
               <div>
                 <dt>WMS GetMap requests</dt>
                 <dd id="rendering-requests">—</dd>
@@ -619,7 +660,7 @@
                 <dd id="rendering-failures">—</dd>
               </div>
             </dl>
-            <details class="rendering-resources"><summary>Server resources</summary>
+            <details class="rendering-resources" hidden><summary>Server resources</summary>
             <dl class="rendering-diagnostics-grid">
               <div>
                 <dt>Java heap</dt>
@@ -647,7 +688,10 @@
               <span id="rendering-observed-verb">Sampled</span>
               <time id="rendering-observed-at"></time>
             </p>
-            <div class="app-version">EOLab <span id="app-version"></span></div>
+            <div class="app-version">
+              <span>EOLab <span id="app-version"></span></span>
+              <button type="button" class="cookies-link" id="version-cookie-info" aria-haspopup="dialog" aria-controls="cookie-info">How we use cookies</button>
+            </div>
           </div>
         </details>
         </div>
@@ -827,19 +871,17 @@
           <section class="task-section" aria-labelledby="inspect-map-heading">
             <div class="sampler-heading">
               <h3 id="inspect-map-heading">Inspect the map</h3>
-              <button id="sampler-pan" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" title="Pan map" aria-controls="map">
-                <span class="pan-compact">Pan</span><kbd>Esc</kbd> <span class="pan-full">to pan</span>
-              </button>
+              <button id="sampler-pan" class="summary-text-button" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" aria-controls="map">Pan map</button>
             </div>
             <div class="task-list">
               <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel" aria-keyshortcuts="1">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><span class="sampler-label"><strong>Inspect point</strong><kbd aria-hidden="true">1</kbd></span><small id="point-tool-description">Click to read pixel values and find features at that location.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small id="point-tool-description">Click to read pixel values and find features at that location.</small></span>
               </button>
               <button id="task-inspect-histogram" class="task-row workspace-tool-action" type="button" data-task-mode="box" aria-keyshortcuts="2">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><span class="panel-open" id="histogram-open" hidden>Open</span><kbd aria-hidden="true">2</kbd></span><small>Sample around a clicked location or inside selected polygons.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg><span><span class="sampler-label"><strong>Raster histogram</strong><span class="panel-open" id="histogram-open" hidden>Open</span></span><small>Sample around a clicked location or inside selected polygons.</small></span>
               </button>
               <button id="task-lasso-features" class="task-row workspace-tool-action" type="button" data-task-mode="lasso" aria-keyshortcuts="3">
-                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><span class="sampler-label"><strong>Lasso features</strong><kbd aria-hidden="true">3</kbd></span><small>Draw around features in one vector layer.</small></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg><span><strong>Lasso features</strong><small>Draw around features in one vector layer.</small></span>
               </button>
               <button id="open-heat-map" class="task-row workspace-tool-action" type="button" aria-controls="heat-map-page" hidden>
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg><span><strong>Heat map</strong><small>See how many rasters meet their cutoffs at each location.</small></span>
@@ -876,7 +918,7 @@
         <div class="workspace-tool-actions-group">
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Find a place</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
-          <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Panel fading</button>
+          <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
         </div>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
@@ -915,29 +957,37 @@
           <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
           <section id="settings-panel" role="region" aria-labelledby="settings-heading" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
-              <h2 id="settings-heading">Panel fading</h2>
-              <button id="close-settings" class="open-view-close" type="button" aria-label="Close Panel fading">×</button>
+              <h2 id="settings-heading">Settings</h2>
+              <button id="close-settings" class="open-view-close" type="button" aria-label="Close Settings">×</button>
             </header>
+            <div id="workspace-choice" hidden>
+              <label class="panel-fade-toggle">
+                <input id="remember-workspace" type="checkbox" aria-describedby="workspace-help workspace-effect">
+                Remember your workspace
+              </label>
+              <p id="workspace-help">Save your map view, layers, styles and panel settings in this browser and restore them on your next visit.</p>
+              <p id="workspace-effect" role="status"></p>
+            </div>
             <label class="panel-fade-toggle"><input id="enable-panel-fading" type="checkbox">Fade panels when idle</label>
             <fieldset id="panel-fade-options">
               <legend class="visually-hidden">Panel fading</legend>
               <div class="panel-fade-setting">
-                <label id="enter-delay-label" for="panel-enter-delay">Delay before appearing<span class="visually-hidden"> (milliseconds)</span></label>
+                <label id="enter-delay-label" for="panel-enter-delay">Fade-in delay<span class="visually-hidden"> (milliseconds)</span></label>
                 <input type="range" max="1000" aria-labelledby="enter-delay-label">
                 <input id="panel-enter-delay" type="number" min="0" required><span aria-hidden="true">ms</span>
               </div>
               <div class="panel-fade-setting">
-                <label id="fade-in-label" for="panel-fade-in">Fade in<span class="visually-hidden"> (milliseconds)</span></label>
+                <label id="fade-in-label" for="panel-fade-in">Fade-in time<span class="visually-hidden"> (milliseconds)</span></label>
                 <input type="range" max="1000" aria-labelledby="fade-in-label">
                 <input id="panel-fade-in" type="number" min="0" required><span aria-hidden="true">ms</span>
               </div>
               <div class="panel-fade-setting">
-                <label id="exit-delay-label" for="panel-exit-delay">Delay before fading<span class="visually-hidden"> (milliseconds)</span></label>
+                <label id="exit-delay-label" for="panel-exit-delay">Fade-out delay<span class="visually-hidden"> (milliseconds)</span></label>
                 <input type="range" max="2000" aria-labelledby="exit-delay-label">
                 <input id="panel-exit-delay" type="number" min="0" required><span aria-hidden="true">ms</span>
               </div>
               <div class="panel-fade-setting">
-                <label id="fade-out-label" for="panel-fade-out">Fade out<span class="visually-hidden"> (milliseconds)</span></label>
+                <label id="fade-out-label" for="panel-fade-out">Fade-out time<span class="visually-hidden"> (milliseconds)</span></label>
                 <input type="range" max="1500" aria-labelledby="fade-out-label">
                 <input id="panel-fade-out" type="number" min="0" required><span aria-hidden="true">ms</span>
               </div>
@@ -1118,14 +1168,12 @@
               <button class="secondary-button" id="undo-annotation-delete" type="button" hidden>Undo deletion</button>
               <button class="secondary-button" id="retry-annotation-save" type="button" hidden>Retry saving</button>
             </div>
-            <p id="annotation-save-status" role="status" aria-live="polite">Opening local polygons…</p>
+            <p id="annotation-save-status" role="status" aria-live="polite">Opening saved polygons…</p>
             <p id="annotation-file-status" role="status" aria-live="polite"></p>
-            <p id="annotation-panel-empty">Choose a local or shared polygon layer in Map layers to edit its polygons, names and notes.</p>
+            <p id="annotation-panel-empty">In Map layers, open More actions for a drawing layer and choose View polygons.</p>
             <label id="annotation-panel-layer-field" class="annotation-field" hidden><span>Layer</span><select id="annotation-panel-layer"></select></label>
             <div id="annotation-panel-content"></div>
-            <details class="annotation-help"><summary>Help</summary>
-              <p>This browser saves local drawings on this device. Analysis can send polygon shapes to the server. Data tools can also send hidden polygons, names and notes. Running a tool does not share your drawing with others. Anyone with the link can read all its saved polygons, including those hidden by a filter. Choose Invite contributors to let others add their own polygons. On a shared drawing, Copy join code copies the invitation. Choose Download on the layer card to keep a GeoJSON copy.</p>
-            </details>
+            <p class="annotation-data-notice">Data tools can send hidden polygons, names and notes to the server without sharing your drawing with others.</p>
           </section>
           <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" data-map-shortcuts hidden>
             <div class="sampler-heading">
@@ -1642,7 +1690,6 @@
                 <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
                   viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
                   role="group" tabindex="-1" hidden></svg>
-                <div id="raster-bivariate-count-key"></div>
               </div>
               <div class="paired-zoom-actions" id="raster-bivariate-limits"></div>
               <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
@@ -1822,21 +1869,29 @@
           </button>
         </div>
         <footer>
+          <p id="ask-context" role="status"></p>
           <p id="ask-status" role="status"></p>
           <button id="ask-unlock" type="button" class="secondary-button" hidden>Enter access key</button>
           <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
           <form id="ask-form" hidden>
             <label for="ask-question">Your question</label>
-            <textarea id="ask-question" rows="2" maxlength="4000" placeholder="Enter your question…" required></textarea>
+            <textarea id="ask-question" aria-describedby="ask-context" rows="2" maxlength="4000" placeholder="Enter your question…" required></textarea>
             <button id="ask-send" type="submit" class="secondary-button" aria-label="Send question" title="Send question">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
             </button>
             <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
           </form>
-          <button id="ask-resize" type="button" aria-label="Resize Ask EOLab with the arrow keys" title="Drag to resize or use the arrow keys">
-            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
-          </button>
         </footer>
+        <span data-ask-resize="top" aria-hidden="true"></span>
+        <span data-ask-resize="bottom" aria-hidden="true"></span>
+        <span data-ask-resize="left" aria-hidden="true"></span>
+        <span data-ask-resize="right" aria-hidden="true"></span>
+        <span data-ask-resize="top left" aria-hidden="true"></span>
+        <span data-ask-resize="top right" aria-hidden="true"></span>
+        <span data-ask-resize="bottom left" aria-hidden="true"></span>
+        <button id="ask-resize" type="button" data-ask-resize="bottom right" aria-label="Resize Ask EOLab with the arrow keys" title="Drag any edge or corner to resize, or use the arrow keys">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
+        </button>
       </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">
@@ -2008,6 +2063,7 @@
               <label for="vector-graduated-palette">
                 <span>Palette</span>
                 <select id="vector-graduated-palette">
+                  <option value="custom" disabled hidden>Custom colors</option>
                   <option value="blue-yellow-red" selected>Blue–yellow–red</option>
                   <option value="blues">Blues</option>
                   <option value="viridis">Viridis</option>
@@ -2220,6 +2276,10 @@
     </section>
 
     </main>
+    <div id="workspace-outcome" popover="manual">
+      <p role="status" id="workspace-result"></p>
+      <button type="button" class="workspace-tool-action" id="review-workspace-choice" aria-controls="settings-panel">Settings</button>
+    </div>
     <section class="heat-mode-bar" aria-label="Heat map mode below the map" hidden></section>
 
     <dialog id="models-clear-dialog" class="models-clear-dialog" aria-labelledby="models-clear-title" aria-describedby="models-clear-warning models-clear-progress">
@@ -2262,6 +2322,46 @@
     </dialog>
 
     <dialog id="shared-layer-details" class="saved-map-view-dialog shared-layer-details" aria-labelledby="catalog-inspector-heading"></dialog>
+
+    <dialog class="saved-map-view-dialog" id="workspace-question" aria-labelledby="workspace-heading" aria-describedby="workspace-summary workspace-privacy workspace-location">
+      <form method="dialog">
+        <h2 id="workspace-heading">Remember your workspace?</h2>
+        <p id="workspace-summary">EOLab can save your map view, layers, styles and panel settings in this browser and restore them on your next visit.</p>
+        <p id="workspace-privacy">Anyone using this browser profile can reopen it.</p>
+        <p id="workspace-location">Change this anytime under <strong>Settings</strong> in the tools panel.</p>
+        <div class="saved-map-view-dialog-actions">
+          <button type="button" class="cookies-link" id="prompt-cookie-info" aria-haspopup="dialog" aria-controls="cookie-info">How we use cookies</button>
+          <button value="no" class="secondary-button" autofocus>No thanks</button>
+          <button value="yes" class="secondary-button">Remember workspace</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="saved-map-view-dialog" id="cookie-info" aria-labelledby="cookie-heading">
+      <form method="dialog">
+        <h2 id="cookie-heading">How we use cookies</h2>
+        <section>
+          <h3>Access to your work</h3>
+          <p>Opening a map sets two cookies. One identifies your browser for uploads, drawings and planning scenarios. It lasts a year. The other identifies your private model runs and lasts at least seven days. EOLab renews both when you return.</p>
+        </section>
+        <section>
+          <h3>Access keys and passwords</h3>
+          <p>A cookie remembers Catalog or Ask access for a year after your last visit, unless your key expires or is revoked. For password-protected maps, a cookie keeps the map unlocked for this browser session.</p>
+        </section>
+        <section>
+          <h3>Your workspace</h3>
+          <p>If you turn on <strong>Remember your workspace</strong>, EOLab saves your map view, layers, styles and panel settings in this browser. Turn it off in Settings to remove the saved copy. Your open map stays as it is.</p>
+        </section>
+        <section>
+          <h3>Before you clear site data</h3>
+          <p>Download anything you want to keep. Clearing cookies can remove access to private uploads and runs. Clearing all site data can also delete drawings saved only in this browser.</p>
+        </section>
+        <div class="saved-map-view-dialog-actions">
+          <button type="button" class="secondary-button" id="cookie-settings">Workspace settings</button>
+          <button class="secondary-button" autofocus>Close</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog
       class="saved-map-view-dialog"
@@ -2338,11 +2438,12 @@
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
-        <p>Visitors get this view and its styles, including hidden layers.</p>
+        <p>Visitors get the included layers and their styles, even when hidden.</p>
         <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
-        <p>Only the browser that created a personal drawing can edit it. Visitors see its latest saved polygons, including those hidden by filters.</p>
+        <p>Visitors see the latest saved polygons in linked drawings, including those hidden by filters. Only the browser that created a personal drawing can edit it.</p>
         <p>On collaborative layers, visitors can join and edit their own polygons.</p>
         <fieldset id="publish-map-fields">
+          <p id="publish-map-excluded-drawings" class="models-help" hidden></p>
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
           <label>Map URL ending<input id="publish-map-slug" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" spellcheck="false" aria-describedby="publish-map-preview"></label>
@@ -2373,6 +2474,8 @@
     </dialog>
     <template id="visitor-control-options">
       <legend class="visually-hidden">Visitor access</legend>
+      <p>Visitors can always open Raster statistics, Vector layer statistics and View runs.
+        Turning on any option under Workspace panels also shows Ask EOLab. Asking a question requires a key with Ask access.</p>
       <label class="visitor-all">
         <input type="checkbox" data-visitor-group="all"> Visitor panels and tools
         <span class="visitor-count" aria-hidden="true"></span>

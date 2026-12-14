@@ -25,6 +25,7 @@ import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION 
  */
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { watchApplicationVersion } from "./application-version.js";
 import {
     buildCatalogItemDetails,
     CatalogResultStream,
@@ -64,6 +65,7 @@ import { initializeCatalogPaneControls, initializeDataSources } from "./catalog-
 import { createCatalogResultView } from "./catalog-result-view.js";
 import { EomapLayoutController } from "./eomap-layout-controller.js";
 import { bindPanelFadeSettings } from "./panel-fade-settings.js";
+import { bindWorkspaceMemory } from "./workspace-memory.js";
 import { MapInspectionController } from "./map-inspection-controller.js";
 import {
     applyCatalogSystemState,
@@ -343,14 +345,13 @@ function applyMapHeading(title, subtitle) {
 }
 
 /**
- * Bind the rendering diagnostics disclosure and visibility-aware poller.
+ * Bind diagnostics to the outer panel and page visibility.
  *
- * @return {void}
+ * @return {(loading:boolean)=>void} Update polling when map loading changes.
  */
 function initializeRenderingDiagnostics() {
-    const disclosureElement = document.querySelector(
-        "#rendering-diagnostics"
-    );
+    const panel = document.querySelector("#eomap-operational-status-body");
+    const disclosure = document.querySelector("#rendering-diagnostics");
     const stateTextElement = document.querySelector("#rendering-state-text");
     const stateAnnouncementElement = document.querySelector(
         "#rendering-state-announcement"
@@ -363,7 +364,18 @@ function initializeRenderingDiagnostics() {
         "#rendering-observed-at"
     );
     const diagnosticsElements = {
-        disclosure: disclosureElement,
+        region: document.querySelector("#eomap-operational-status-region"),
+        notice: document.querySelector("#rendering-notice"),
+        numbers: disclosure.querySelector(".rendering-numbers"),
+        grid: disclosure.querySelector(".rendering-diagnostics-grid"),
+        resources: disclosure.querySelector(".rendering-resources"),
+        noReading: disclosure.querySelector("#rendering-no-reading"),
+        ready: disclosure.querySelector("#rendering-ready"),
+        slots: disclosure.querySelector("#rendering-slots"),
+        running: disclosure.querySelector("#running-count"),
+        waiting: disclosure.querySelector("#waiting-count"),
+        heapPercent: disclosure.querySelector("#heap-percent"),
+        heapFill: disclosure.querySelector(".heap-fill"),
         stateText: stateTextElement,
         stateAnnouncement: stateAnnouncementElement,
         observed: observedElement,
@@ -377,7 +389,9 @@ function initializeRenderingDiagnostics() {
                 "#rendering-latest-get-map"
             ),
             failures: document.querySelector("#rendering-failures"),
-            failureCount: document.querySelector("#rendering-failure-count"),
+            queue: disclosure.querySelector("#queue-detail"),
+            latest: disclosure.querySelector("#latest-render"),
+            dropped: disclosure.querySelector("#dropped-count"),
             garbageCollection: document.querySelector(
                 "#rendering-garbage-collection"
             ),
@@ -388,10 +402,10 @@ function initializeRenderingDiagnostics() {
 
     const poller = new RenderingDiagnosticsPoller(
         loadRenderingDiagnostics,
-        (diagnostics) => {
+        (diagnostics, dropped) => {
             applyRenderingDiagnosticsViewModel(
                 diagnosticsElements,
-                buildRenderingDiagnosticsViewModel(diagnostics)
+                buildRenderingDiagnosticsViewModel(diagnostics, dropped)
             );
         },
         () => {
@@ -402,21 +416,28 @@ function initializeRenderingDiagnostics() {
         }
     );
 
+    let loading = false;
     /**
-     * Match polling frequency to page visibility and disclosure state.
+     * Match polling frequency to page visibility, map activity and panel state.
      *
      * @return {void}
      */
     function synchronizePollingMode() {
         poller.setMode({
             pageVisible: document.visibilityState === "visible",
-            expanded: disclosureElement.open
+            expanded: !panel.hidden,
+            loading
         });
     }
 
-    disclosureElement.addEventListener("toggle", synchronizePollingMode);
+    new MutationObserver(synchronizePollingMode).observe(panel, { attributeFilter: ["hidden"] });
     document.addEventListener("visibilitychange", synchronizePollingMode);
     synchronizePollingMode();
+    return active => {
+        if (loading === active) return;
+        loading = active;
+        synchronizePollingMode();
+    };
 }
 
 /**
@@ -718,6 +739,7 @@ function renderCatalogItemInspector(
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @param {L.Map} leafletMap The initialized Leaflet map.
+ * @param {import("./workspace-memory.js").WorkspaceStore|null} mapStorage Optional personal map storage.
  * @param {(viewer: import("./raster/raster-viewer.js").RasterViewer) => void}
  * [onRasterViewerReady=() => {}] Receives the raster public boundary before
  * asynchronous catalog loading begins.
@@ -731,12 +753,14 @@ function renderCatalogItemInspector(
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
  * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
+ * @param {(loading:boolean)=>void} [onMapLoadingChange] Report viewport activity to the page.
  * @return {Promise<Function>} Function that reloads the active catalog search.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
 async function initializeCatalog(
     appGlobalConfiguration,
     leafletMap,
+    mapStorage,
     onRasterViewerReady = () => {},
     catalogPaneControls,
     mapInspection,
@@ -744,7 +768,8 @@ async function initializeCatalog(
     onCatalogWorkspaceRequested = () => {},
     onLayoutChange = () => {},
     onWorkspaceOptionsChange = () => {},
-    onDataPanelLockChange = () => {}
+    onDataPanelLockChange = () => {},
+    onMapLoadingChange = () => {}
 ) {
     if (
         typeof onRenderingWorkspaceRequested !== "function" ||
@@ -1040,6 +1065,7 @@ async function initializeCatalog(
      */
     function presentMapStatus(status, displayed) {
         mapRenderStatus.update(status);
+        onMapLoadingChange(["preparing", "loading", "retrying"].includes(status.phase));
         const observations = new Map();
         for (const [key, frame] of displayed) {
             if (frame.observation) observations.set(key, frame.outsideViewport
@@ -1656,6 +1682,7 @@ async function initializeCatalog(
         onCatalogWorkspaceRequested();
         if (name === "catalog") catalogPaneControls.showResults();
         if (name === "uploads") void uploadsDialog.loadUploads();
+        if (name === "drawings") annotations.showDrawingLayers();
         if (name === "shared") void annotationSessions.showYourLayers();
     });
     uploadsDialog = new UploadsDialog({
@@ -1676,7 +1703,7 @@ async function initializeCatalog(
         removeFromMap: id => mapLayerController.removeWithUndo(getUploadedLayerKeys(id)[0]),
         onDeleted: removeDeletedUpload,
     });
-    dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, shared: !isSharedViewer});
+    dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, drawings: !isSharedViewer, shared: !isSharedViewer});
     if (!isSharedViewer) void uploadsDialog.refreshUsage();
     /** List every retained polygon view with an identity independent of its name and visibility.
      * @param {boolean} [withCounts=false] Include the human-readable counts shown by the polygon picker.
@@ -2118,7 +2145,7 @@ async function initializeCatalog(
         catalogItems: catalogItemClient,
         viewerVersion: appGlobalConfiguration.appVersion,
         viewerOrigin: globalThis.location.origin,
-        storage: isSharedViewer || editableMapSlug !== null ? null : new SavedMapViewLocalStorage(),
+        storage: mapStorage,
         restoreSharedMap: isSharedViewer,
         publicationApi: new SavedMapApiClient(undefined, privateMapEdit?.token),
         namedMapSlug,
@@ -2142,7 +2169,7 @@ async function initializeCatalog(
             timeline.setLayers(mapLayerController.snapshots());
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
-            dataSources.setAvailableSources({catalog, uploads, shared: false});
+            dataSources.setAvailableSources({catalog, uploads, drawings: false, shared: false});
             uploadsDialog.setAvailability(visitorAvailability);
             if (uploads) void uploadsDialog.refreshUsage();
             const initialPanels = visitorInitialPanels(settings);
@@ -2168,11 +2195,12 @@ async function initializeCatalog(
             },
             zoom: appGlobalConfiguration.initialView.zoom,
         },
-        /** Clear replaceable map views after their source owners finish startup.
+        /** Reset Ask context and clear replaceable map views as a saved map opens.
          * @param {()=>boolean} isCurrent Whether this map restoration is still active.
          * @return {Promise<void>} Completion after current-view cleanup, or supersession.
          */
         beforeRestore: async isCurrent => {
+            askPanel?.resetContext();
             pointInspection.clear();
             await annotationsReady;
             await annotations.prepareDrawingMapRestore(isCurrent);
@@ -2251,6 +2279,16 @@ async function initializeCatalog(
             return id && isCurrent() ? annotations.restoreMapAppearance(id, layer) : null;
         },
         exportDrawing: record => annotations?.exportDrawingLayer(record.entry.key) ?? null,
+        deviceDrawingNames: () => annotations.deviceDrawingNames(),
+        /** Wait for the device library so reset includes drawings already off the map.
+         * @param {()=>boolean} isCurrent Whether this map still owns the reset.
+         * @return {Promise<import("./saved-map-view/controller.js").DrawingReset|null>} Private Undo actions, if needed.
+         * @throws {Error} If a drawing cannot be captured.
+         */
+        resetPersonalDrawings: async isCurrent => {
+            await annotationsReady;
+            return isCurrent() ? annotations.resetPersonalDrawings() : null;
+        },
         stageDrawing: (layer, isCurrent) => annotations.stageDrawingLayer(layer, isCurrent),
     });
     if (!isSharedViewer) {
@@ -2667,7 +2705,7 @@ async function initializeCatalog(
             leaflet: L,
             map: leafletMap,
             mapLayers: mapLayerController,
-            onLayerCreated: key => mapLayerStackView.revealLayer(key, true),
+            onRevealLayer: key => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(key); },
             onShare: id => annotationSessions.shareLayer(id),
             onColor: (id, color) => annotationSessions.setContributorColor(id, color),
             onRenameContributor: id => annotationSessions.editContributorName(id),
@@ -2723,7 +2761,7 @@ async function initializeCatalog(
                         url.searchParams.delete("addLayer");
                         globalThis.history.replaceState(globalThis.history.state, "", url);
                     } else {
-                        mapLayerStackView.setStatus("The layer is open. Keep the link to reopen it because this browser could not save your map.");
+                        mapLayerStackView.setStatus("The layer is open. Keep the link to reopen it if your workspace isn’t saved.");
                     }
                 }
             }
@@ -2916,7 +2954,9 @@ async function initializeCatalog(
                 onDetails: selectCatalogItem,
                 onMapAction: item => catalogMapActions.toggle(item),
                 onUnlock: async (block, requestedItem) => {
-                    await redeemCatalogKey(block);
+                    const {warning} = await redeemCatalogKey(block);
+                    if (warning) throw new Error(warning);
+                    void askPanel.refreshAccess();
                     await refreshCatalogAccess(requestedItem);
                 },
                 onStyle: item => catalogMapActions.style(item),
@@ -3202,9 +3242,10 @@ async function initializeCatalog(
                 return;
             }
             const mode = ref.kind === "browser" && {point:"pixel","histogram-placement":"box"}[ref.id];
-            if (mode && mapInteractionTools.isModeAvailable(mode)) {
-                mapInteractionTools.requestMode(mode);
-                return;
+            if (mode && mapInteractionTools.requestMode(mode)) return;
+            if (mode && mapLayerEditing) {
+                const editingTarget = drawingEditing ? "the drawing" : "the layer";
+                throw new Error(`Finish editing ${editingTarget} before opening ${ref.title}.`);
             }
             throw new Error("This recommendation is unavailable on this map.");
         },
@@ -3462,7 +3503,8 @@ async function initializeScanner(refreshCatalog) {
 }
 
 /**
- * Open the map after loading its settings. Offer a page reload if the request fails.
+ * Open the map and watch for server updates after loading its settings.
+ * Offer a page reload if the settings request fails.
  * Following another private edit link reloads its credentials and saved draft
  * together, discarding unsaved changes as ordinary page navigation does.
  *
@@ -3477,7 +3519,6 @@ async function startApplication() {
         { detailsDialog: isSharedViewer ? document.querySelector("#shared-layer-details") : null,
             mapLayersPane: document.querySelector("#eomap-map-layers-region") }
     );
-    document.querySelector(".map-layer-source-actions").hidden = isSharedViewer;
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
         document.querySelector("#open-publish-map").hidden = true;
@@ -3505,9 +3546,15 @@ async function startApplication() {
     applyAppGlobalConfiguration(appGlobalConfiguration);
     document.querySelector("#map-startup").hidden = true;
     document.querySelector("#app").hidden = false;
-    bindPanelFadeSettings(document.querySelector("#app"),
-        new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"));
-    if (!isSharedViewer) initializeRenderingDiagnostics();
+    const workspace = bindWorkspaceMemory(document, isSharedViewer || editableMapSlug !== null ? null : {
+        decision: new SavedMapViewLocalStorage(undefined, "eolab.remember-workspace.v1"),
+        map: new SavedMapViewLocalStorage(),
+        panels: new SavedMapViewLocalStorage(undefined, "eolab.workspace-panels.v1"),
+        fading: new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"),
+        placeSearch: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
+    }, () => mapInspection.showSettings());
+    bindPanelFadeSettings(document.querySelector("#app"), workspace?.fading ?? new SavedMapViewLocalStorage(null));
+    const onMapLoadingChange = isSharedViewer ? undefined : initializeRenderingDiagnostics();
     const leafletMap = initializeMap(appGlobalConfiguration);
     layoutController = new EomapLayoutController({
         documentContext: document,
@@ -3516,9 +3563,7 @@ async function startApplication() {
         allowAddData: !isSharedViewer,
         allowMapContents: !isSharedViewer,
         allowOperationalStatus: !isSharedViewer,
-        workspaceStorage: isSharedViewer || editableMapSlug !== null
-            ? null
-            : new SavedMapViewLocalStorage(undefined, "eolab.workspace-panels.v1"),
+        workspaceStorage: workspace?.panels ?? null,
     });
     const mapInspection = new MapInspectionController({
         onLayoutChange: layout => layoutController.setInspectionLayout(layout),
@@ -3528,16 +3573,19 @@ async function startApplication() {
             panel: document.querySelector("#map-place-search"),
             toggleButton: document.querySelector("#toggle-place-search"),
             apiKey: appGlobalConfiguration.placeSearch.apiKey,
-            storage: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
+            storage: workspace?.placeSearch ?? new SavedMapViewLocalStorage(null),
             toMapBounds: getSingleWorldMapBounds,
             onRestoreRequested: () => mapInspection.showToolActions("#toggle-place-search"),
         });
     }
     layoutController.registerPanelActivitySource(document.querySelector("#map-inspection"),
         listener => mapInspection.subscribeClickResultActivity(listener));
+    // Show any reload confirmation above the map panels already in the browser's top layer.
+    watchApplicationVersion(appGlobalConfiguration.appVersion, browserSessionStorage());
     const refreshCatalog = await initializeCatalog(
         appGlobalConfiguration,
         leafletMap,
+        workspace?.map ?? null,
         () => {},
         catalogPaneControls,
         mapInspection,
@@ -3545,7 +3593,8 @@ async function startApplication() {
         () => layoutController.showWorkspace("catalog"),
         () => layoutController.notifyLayoutChange(),
         options => layoutController.setWorkspaceOptions(options),
-        locked => layoutController.setDataPanelLocked(locked)
+        locked => layoutController.setDataPanelLocked(locked),
+        onMapLoadingChange
     );
     if (!isSharedViewer) await initializeScanner(refreshCatalog);
 }

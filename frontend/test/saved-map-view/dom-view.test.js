@@ -62,6 +62,7 @@ function viewFixture(privateEditor = false) {
   const selectors = new Map([
     ["#open-publish-map", element()],
     ["#reset-map-view", element()],
+    ["#reset-drawing-notice", element()],
     ["#reset-map-label", element()],
     ["#undo-reset-label", element()],
     ["#show-unavailable-map-layers", element()],
@@ -81,7 +82,7 @@ function viewFixture(privateEditor = false) {
     "delete", "delete-dialog", "delete-target", "deleted"]) {
     selectors.set(`#published-map-${name}`, element());
   }
-  for (const name of ["dialog", "form", "fields", "title", "subtitle", "slug", "preview", "status",
+  for (const name of ["dialog", "form", "fields", "title", "subtitle", "slug", "preview", "status", "excluded-drawings",
     "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
     selectors.set(`#publish-map-${name}`, element());
   }
@@ -157,7 +158,13 @@ test("a publisher can clear all visitor options, enable only Lasso, then select 
   const {view, elements} = viewFixture();
   let saved;
   view.bind({onPublish: fields => { saved = fields.visitorControls; }});
+  const warning = elements.get("#publish-map-excluded-drawings");
+  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([]), [], ["North", "<Park>"]);
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /North.*<Park>.*Share layer link/);
   await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([{id: "clip", title: "Clip"}]));
+  assert.equal(warning.hidden, true);
+  assert.equal(warning.textContent, "");
   const controls = elements.get("#publish-map-visitor-controls");
   const all = controls.querySelector('[data-visitor-group="all"]');
   const inspect = controls.querySelector('[data-visitor-control="inspectAndSelect"]');
@@ -602,12 +609,14 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   const publish = elements.get("#open-publish-map");
   publish.click();
   reset.click();
-  view.setResetUndoAvailable(true);
+  view.setResetUndoAvailable(true, true);
+  assert.equal(elements.get("#reset-drawing-notice").hidden, false);
   assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "true");
   assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "false");
   assert.match(reset.title, /before adding a layer/);
   reset.click();
   view.setResetUndoAvailable(false);
+  assert.equal(elements.get("#reset-drawing-notice").hidden, true);
   assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "false");
   assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "true");
   assert.deepEqual(actions, ["publish", "map action", "map action"]);

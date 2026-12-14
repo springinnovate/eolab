@@ -93,6 +93,7 @@ test("same view in both roles saves once, keeps intervention IDs and reads live 
     assert.equal(saved.layers.length, 1); assert.equal(saved.aoiLayerId, saved.parcelLayerId);
     assert.deepEqual(saved.layers[0].definition, f.definitions.get("view-a"));
     assert.deepEqual(saved.interventions, [{id: interventionId, label: "Native reforestation"}]);
+    assert.match(f.view.state.message, /saved.*link.*latest/i);
     assert.equal(JSON.stringify(saved).includes("view-a"), false); assert.equal(f.view.state.dirty, false);
     f.controller.openFilter("aoi"); f.controller.openFilter("parcels"); assert.deepEqual(f.filters, ["view-a", "view-a"]);
 });

@@ -338,7 +338,27 @@
       }
     }
 
-    /** Enable and tune idle panel fading, then check the saved controls and the panels' final opacity.
+    /** Check the configured timing and rendered midpoint before finishing a panel fade.
+     * @param {HTMLElement} panel Visible workspace surface.
+     * @param {number} delay Expected wait in milliseconds.
+     * @param {number} duration Expected fade time in milliseconds.
+     * @param {string} target Expected final opacity.
+     * @returns {void}
+     * @throws {Error} If the panel jumps to the target or ignores the selected timing.
+     */
+    function checkFadeTransition(panel, delay, duration, target) {
+      const fade = panel.getAnimations().find(animation => animation.transitionProperty === "opacity");
+      check(fade !== undefined, `${panel.id} did not start fading to ${target}`);
+      const timing = fade.effect.getTiming();
+      check(timing.delay === delay && timing.duration === duration,
+        `${panel.id} used a ${timing.delay} ms delay and ${timing.duration} ms fade instead of ${delay} and ${duration} ms`);
+      fade.currentTime = delay + duration / 2;
+      const halfway = Number(getComputedStyle(panel).opacity);
+      check(halfway > 0.4 && halfway < 1, `${panel.id} skipped the fade to ${target}`);
+      checkPanelOpacity(panel, target);
+    }
+
+    /** Enable and tune idle panel fading, then check the controls, transitions and saved settings.
      * @returns {void}
      * @throws {Error} If a control, saved value, rendered opacity, or keyboard destination is wrong.
      */
@@ -366,6 +386,7 @@
       }
       try {
         const menu = document.querySelector("#workspace-tool-actions");
+        panel.querySelector("#workspace-choice").hidden = false;
         const command = directoryButton("open-settings");
         check([...menu.querySelectorAll("button")].at(-1) === command, "Settings is not the last Tools command");
         command.click();
@@ -373,16 +394,38 @@
           "Settings did not open in the dock with keyboard focus");
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults, "Unexpected fade defaults");
         toggle.click();
+        const map = document.querySelector("#map");
+        const pointer = {bubbles: true, pointerType: "mouse", pointerId: 28};
+        const sidebar = document.querySelector("#control-panel");
+        const panels = [sidebar, document.querySelector("#map-inspection")];
+        edit(enterDelay, 80); edit(fadeIn, 400); edit(exitDelay, 180); edit(fadeOut, 600);
+        map.dispatchEvent(new PointerEvent("pointermove", pointer));
+        panel.dispatchEvent(new PointerEvent("pointerover", pointer));
+        for (const surface of panels) checkPanelOpacity(surface, "1");
+        panel.dispatchEvent(new PointerEvent("pointerout", {...pointer, relatedTarget: map}));
+        for (const surface of panels) checkFadeTransition(surface, 180, 600, "0.4");
+        panel.dispatchEvent(new PointerEvent("pointerover", pointer));
+        for (const surface of panels) checkFadeTransition(surface, 80, 400, "1");
+
+        for (const field of fields) {
+          field.scrollIntoView({block: "start"});
+          const label = field.labels[0].getBoundingClientRect();
+          const input = field.getBoundingClientRect();
+          check(label.bottom > input.top && label.top < input.bottom, `${field.id} label takes an extra row`);
+          check(isReachable(field), `The Settings heading covers ${field.id}`);
+        }
+        check(panel.scrollWidth <= panel.clientWidth, "Fade settings overflow the panel");
+        const restore = panel.querySelector("#restore-panel-fade-defaults");
+        restore.scrollIntoView({block: "nearest"});
+        check(isReachable(restore) && panel.getBoundingClientRect().bottom - restore.getBoundingClientRect().bottom < 24,
+          "Settings leaves unused space below the controls");
+
         edit(enterDelay, 0); edit(fadeIn, 0); edit(exitDelay, 3123); edit(fadeOut, 0);
         const slider = opacity.parentElement.querySelector('input[type="range"]');
         edit(slider, 63);
         check(opacity.value === "63" && exitDelay.parentElement.querySelector('input[type="range"]').value === "3123",
           "The slider and exact inputs disagree");
-        const map = document.querySelector("#map");
-        const pointer = {bubbles: true, pointerType: "mouse", pointerId: 28};
-        map.dispatchEvent(new PointerEvent("pointermove", pointer));
         panel.dispatchEvent(new PointerEvent("pointerout", {...pointer, relatedTarget: map}));
-        const sidebar = document.querySelector("#control-panel");
         check(getComputedStyle(sidebar).transitionDelay.split(", ").includes("3.123s"), "The map ignored the new exit delay");
         toggle.click();
         check(panel.querySelector("#panel-fade-options input:enabled") === null, "Turning fading off left a fade control enabled");
@@ -397,7 +440,7 @@
         opacity.dispatchEvent(new Event("blur"));
         check(opacity.value === "63", "An invalid edit replaced the last valid opacity");
         checkPanelOpacity(sidebar, "0.63");
-        panel.querySelector("#restore-panel-fade-defaults").click();
+        restore.click();
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults && storage.read() === null,
           "Restoring defaults left a custom preference");
         directoryButton("close-settings").click();
@@ -405,6 +448,7 @@
           document.querySelector("#map-inspection").dataset.activeTool === "histogram",
           "Closing Settings did not restore the histogram and focus the chooser");
       } finally {
+        panel.querySelector("#workspace-choice").hidden = true;
         unbind();
         storage.clear();
       }
@@ -1353,7 +1397,7 @@
         layout.showWorkspace("catalog");
         if (source === "catalog") catalog.showResults();
       });
-      dataSources.setAvailableSources({catalog: true, uploads: true, shared: true});
+      dataSources.setAvailableSources({catalog: true, uploads: true, drawings: true, shared: true});
       await checkHeatMapWorkspace(layout, inspection);
       if (heatMapOnly) {
         inspection.destroy();
@@ -1377,9 +1421,31 @@
         "Search suggestions cover the Add data bar");
       search.value = "flood";
       search.dispatchEvent(new Event("input", {bubbles: true}));
-      const pickerLeft = picker.getBoundingClientRect().left;
+      const initialTargets = [addData, picker].map(button => button.getBoundingClientRect());
+      /** Check the centered labels and both click targets as the source name changes.
+       * @returns {void}
+       * @throws {Error} If the controls separate, shift away from a click or lose the active fill.
+       */
+      function checkSourceLayout() {
+        const shortcut = addData.getBoundingClientRect();
+        const menuButton = picker.getBoundingClientRect();
+        const leadingSpace = addData.querySelector("svg").getBoundingClientRect().left - shortcut.left;
+        const trailingSpace = menuButton.right - picker.querySelector("svg").getBoundingClientRect().right;
+        check(Math.abs(leadingSpace - trailingSpace) < 1, "Add data and the source must be centered together");
+        check(sourceName.getBoundingClientRect().left - menuButton.left <= 9, "The source name is too far from its divider");
+        const fill = getComputedStyle(addData).backgroundColor;
+        check(fill === getComputedStyle(picker).backgroundColor && fill !== getComputedStyle(mapLayers).backgroundColor,
+          "The selected background must include both Add data and the source");
+        for (const [index, button] of [addData, picker].entries()) {
+          const {left, top, width, height} = initialTargets[index];
+          check(button.contains(document.elementFromPoint(left + width / 2, top + height / 2)),
+            "Switching sources moved a button away from its original click point");
+        }
+      }
+      checkSourceLayout();
       for (const [source, name, field] of [
         ["uploads", "Your uploads", "find-upload"], ["shared", "Shared layers", "find-shared-layer"],
+        ["drawings", "Drawing layers", "find-drawing"],
       ]) {
         mapLayers.click();
         picker.click();
@@ -1388,7 +1454,7 @@
         choice.click();
         check(!catalogPane.hidden && document.activeElement.id === field && sourceName.textContent === name,
           `Choosing ${name} must open and focus its search`);
-        check(Math.abs(picker.getBoundingClientRect().left - pickerLeft) < 1, "Switching sources moved the picker");
+        checkSourceLayout();
         picker.focus();
         picker.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
         check(document.activeElement === choice, "Opening the picker must focus the current source");
@@ -1471,6 +1537,7 @@
         disclosure.scrollIntoView({block: "center"});
         check(isReachable(disclosure), "A short information page must scroll past Back to its dataset details");
         await checkHistogramControlVisibility(inspection);
+        checkFadeSettings();
         return;
       }
       checkLayerStyleCompanion(inspection, layerView, layers, mapContents);

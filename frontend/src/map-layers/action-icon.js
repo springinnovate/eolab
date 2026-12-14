@@ -10,6 +10,7 @@ const ACTION_ICON_PATHS = {
     share: "M8 11l8-5m-8 7 8 5M3 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm13-8a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm0 15a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z",
     info: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18ZM12 11v6m0-10v.2",
     filter: "M3 4h18l-7 9v6l-4 2v-8Z",
+    "view-polygons": "M3 5h18v14H3ZM3 10h18M3 15h18M9 5v14",
     "edit-field-display": "M4 5h16M4 12h16M4 19h16M8 3v4m8 3v4m-7 3v4",
     download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
     "add-view": "M8 8h13v13H8ZM16 8V3H3v13h5",

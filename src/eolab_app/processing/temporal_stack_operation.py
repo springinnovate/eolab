@@ -228,7 +228,8 @@ def describe_stack_result(
 
     Returns:
         Time-series metadata with a common native unit only when every formula
-        reads a pixel or takes the mean. Mixed formulas keep their units in the CSV.
+        reads a pixel or takes the mean, minimum or maximum. Mixed formulas
+        keep their units in the CSV.
     """
     policy = cast(dict[str, Any], numerical_policy)
     calculations = policy["metrics"]["calculations"]

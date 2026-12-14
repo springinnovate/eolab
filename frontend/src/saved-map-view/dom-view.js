@@ -131,6 +131,8 @@ export class SavedMapViewDomView {
         this.clipboard = clipboard;
         this.openPublishButton = documentContext.querySelector("#open-publish-map");
         this.resetButton = documentContext.querySelector("#reset-map-view");
+        this.resetTitle = this.resetButton.title;
+        this.resetDrawingNotice = documentContext.querySelector("#reset-drawing-notice");
         this.resetLabel = documentContext.querySelector("#reset-map-label");
         this.undoLabel = documentContext.querySelector("#undo-reset-label");
         this.unavailableButton = documentContext.querySelector("#show-unavailable-map-layers");
@@ -156,6 +158,7 @@ export class SavedMapViewDomView {
         this.publishDialog = documentContext.querySelector("#publish-map-dialog");
         this.publishForm = documentContext.querySelector("#publish-map-form");
         this.publishFields = documentContext.querySelector("#publish-map-fields");
+        this.excludedDrawings = documentContext.querySelector("#publish-map-excluded-drawings");
         this.publishTitle = documentContext.querySelector("#publish-map-title");
         this.publishSubtitle = documentContext.querySelector("#publish-map-subtitle");
         this.publishSlug = documentContext.querySelector("#publish-map-slug");
@@ -356,9 +359,16 @@ export class SavedMapViewDomView {
      * @param {{title:string,subtitle:string}} defaults Initial map labels.
      * @param {Promise<PublisherModels|null>} modelRequest Model discovery for the publication.
      * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
+     * @param {string[]} [excludedDrawings] Names of drawings that will stay on this device.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(defaults, modelRequest, choices = []) {
+    showPublicationForm(defaults, modelRequest, choices = [], excludedDrawings = []) {
+        this.excludedDrawings.hidden = !excludedDrawings.length;
+        this.excludedDrawings.textContent = excludedDrawings.length
+            ? excludedDrawings.map(name => `“${name}”`).join(", ") +
+              (excludedDrawings.length === 1 ? " stays" : " stay") + " on this device and " +
+              "won’t appear on the published map. To include a drawing, cancel and choose Share layer link in Map layers before publishing."
+            : "";
         this.#showLayerChoices("#publish-map-layers", choices);
         this.publishTitle.value = defaults.title;
         this.publishSubtitle.value = defaults.subtitle;
@@ -523,16 +533,18 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Switch the footer button between resetting the map and restoring it.
+     * Switch the footer action and explain when personal drawings will be deleted.
      * @param {boolean} available Whether the previous map can still be restored.
+     * @param {boolean} [hasDrawings=false] Whether Undo reset also restores personal drawings.
      * @return {void}
      */
-    setResetUndoAvailable(available) {
+    setResetUndoAvailable(available, hasDrawings = false) {
+        this.resetDrawingNotice.hidden = !hasDrawings;
         this.resetLabel.setAttribute("aria-hidden", String(available));
         this.undoLabel.setAttribute("aria-hidden", String(!available));
         this.resetButton.title = available
             ? "Restore the previous map before adding a layer or reloading."
-            : "Restore the starting layers and map view";
+            : this.resetTitle;
     }
 
     /** Keep unavailable saved layers reachable after a restore warning is dismissed.

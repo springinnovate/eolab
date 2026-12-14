@@ -63,6 +63,8 @@ test("real shell controls expose linked role filters and preserve intervention i
     const document = new SummaryControlDocument(), view = new PlanningView(document), events = [];
     view.bind({onOpen: () => events.push("open"), onClose: () => events.push("close"), onFilter: role => events.push(role), onIntervention: (...values) => events.push(values), onSave: () => events.push("save")});
     const state = editorState(); view.render(state, new Map());
+    const guidance = view.form.children.map(child => child.textContent).join(" ");
+    assert.match(guidance, /link.*browser.*scenarios.*private/i);
     assert.equal(view.title.value, state.draft.title); assert.equal(view.aoi.value, "custom"); assert.equal(view.parcels.value, "custom");
     assert.equal(view.aoiSummary.textContent, "Region is north"); assert.equal(view.parcelSummary.textContent, "Region is north");
     view.openButton.dispatchEvent(new Event("click")); view.aoiFilter.dispatchEvent(new Event("click")); view.parcelFilter.dispatchEvent(new Event("click"));
@@ -115,6 +117,28 @@ test("drawn parcels show automatic IDs and restore Catalog ID controls when the 
     view.render(state, new Map());
     assert.equal(view.idField.disabled, false); assert.equal(view.checkIds.hidden, false);
     assert.match(view.idHelp.textContent, /original text or integer field/);
+});
+
+test("parcel choices distinguish clearing from a saved intervention named Unassigned", () => {
+    const owner = new PlanningView(new SummaryControlDocument());
+    const view = owner.addScenarioView(() => {});
+    const selected = {id:{value:"47"}, properties:{name:"Meadow"}};
+    const scenario = {id:"mine",name:"Spring"};
+    const state = {tool:{title:"Management",interventions:[{id:"keep",label:"Unassigned"}]},
+        scenario,scenarios:[scenario],page:{offset:0,rows:[selected],nextOffset:null},selected,
+        assignments:new Map(),excluded:new Set(),busy:false,saving:false,message:"",error:"",choice:null};
+    view.render(state, false);
+    const cleared = view.parcels.children[0].textContent;
+    assert.match(view.choice.children[0].textContent, /no intervention|clear/i);
+    assert.match(view.choice.children[1].textContent, /assign.*Unassigned/i);
+    state.assignments.set("47", {parcelId:selected.id,interventionId:"keep"});
+    state.choice = "keep";
+    view.render(state, false);
+    assert.notEqual(view.parcels.children[0].textContent, cleared);
+    for (const list of [view.parcels, view.assigned]) assert.match(list.children[0].textContent, /intervention.*Unassigned/i);
+    state.choice = null;
+    view.render(state, true);
+    assert.match(view.save.textContent, /clear/i);
 });
 
 test("an unavailable drawn reference keeps an actionable label without a Catalog identity", () => {

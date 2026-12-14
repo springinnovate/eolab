@@ -26,11 +26,23 @@ from pydantic import (
 )
 import yaml
 
+from eolab_app.feature_style import (
+    VECTOR_CATEGORY_MAXIMUM_LIMIT,
+    VECTOR_NUMERIC_MAXIMUM_CLASS_COUNT,
+    VectorCategoricalStyle,
+    VectorCategoryRule,
+    VectorGraduatedRule,
+    VectorGraduatedStyle,
+    VectorStyle,
+    is_numeric_field,
+)
+
 DESCRIPTOR_SCHEMA = "eolab/item/v1"
 DESCRIPTOR_SUFFIX = ".eolab.yaml"
 CURATED_METADATA_KEY = "eolab:metadata"
 ASSET_ACCESS_KEY = "eolab:access"
 FIELD_FORMATS_KEY = "eolab:field_formats"
+VECTOR_STYLE_KEY = "eolab:vector_style"
 DESCRIPTOR_ID_KEY = "eolab:descriptor_id"
 TIME_BASIS_KEY = "eolab:time_basis"
 NONSPATIAL_COLLECTION_ID = "eolab-described-nonspatial"
@@ -188,16 +200,17 @@ class Publication(ContractModel):
 
 
 class CuratedMetadata(ContractModel):
-    """Carry the same public annotation envelope on an Item or one Asset.
+    """Describe the public metadata for a catalog item or one of its assets.
 
-    Lists retain source order; absent lists/maps become empty. Optional values
-    remain null or absent. ``annotations`` preserves JSON scalar, array, object
-    and null values, including zero and false. Authors must exclude private
-    locations/secrets from these deliberately public values. Category, risk,
-    status and study IDs are exact author-supplied labels for search; they are
-    not restricted to the resilience workbook's vocabulary. ``doi`` and
-    ``citation`` describe the dataset/resource itself, separately from related
-    papers in ``publications``.
+    Authors choose the categories, risks, statuses and study IDs used in
+    searches. EOLab preserves each label as supplied. ``doi`` and
+    ``citation`` describe the dataset or resource. Related papers have
+    separate entries in ``publications``.
+
+    Lists retain source order. Missing lists and mappings default to empty
+    collections. Other optional values can be null or absent. ``annotations``
+    preserves all JSON values, including zero, false and null. Keep private
+    paths and secrets out of public metadata.
     """
 
     version: Literal[1] = 1
@@ -338,6 +351,95 @@ TemporalMetadata = Annotated[
 ]
 
 
+class CatalogCategories(VectorCategoricalStyle):
+    """Omit rules to discover categories, or supply an exact list including colors."""
+
+    rules: tuple[VectorCategoryRule, ...] = Field(
+        default_factory=tuple, max_length=VECTOR_CATEGORY_MAXIMUM_LIMIT
+    )
+
+
+class CatalogRanges(VectorGraduatedStyle):
+    """Omit rules to classify the field, or supply contiguous ranges with colors."""
+
+    rules: tuple[VectorGraduatedRule, ...] = Field(
+        default_factory=tuple, max_length=VECTOR_NUMERIC_MAXIMUM_CLASS_COUNT
+    )
+
+    @model_validator(mode="after")
+    def require_internal_breaks(self) -> Self:
+        """Require a numeric boundary between each pair of authored ranges.
+
+        Returns:
+            The ranges with an open end only at the outside of the list.
+
+        Raises:
+            ValueError: If two adjacent ranges both omit their shared boundary.
+        """
+        if any(rule.maximum is None for rule in self.rules[:-1]):
+            raise ValueError("Specify a maximum and matching minimum between ranges")
+        return self
+
+
+class CatalogVectorStyle(VectorStyle):
+    """Set a new layer's symbol, optional labels, colors and whole-layer opacity.
+
+    Use either categorical or graduated for field-based colors. An explicit
+    empty rules list keeps only the configured fallback colors.
+    """
+
+    opacity: float = Field(default=1, ge=0, le=1, strict=True)
+    categorical: CatalogCategories | None = None
+    graduated: CatalogRanges | None = None
+
+    def public_style_for_layer(
+        self, geometry_type: str, fields: dict[str, str]
+    ) -> dict[str, Any]:
+        """Return the public default style for one compatible source layer.
+
+        Args:
+            geometry_type: Primary geometry type from the source table.
+            fields: Exact attribute names and types, excluding geometry.
+
+        Returns:
+            Normalized public settings. Only omitted rules request discovery.
+
+        Raises:
+            ValueError: If the geometry or fields cannot support the style or
+                an integer category would lose precision in the browser.
+        """
+        geometry = {"point": "Point", "line": "LineString", "polygon": "Polygon"}[
+            self.geometry_kind
+        ]
+        types = set(geometry_type.split(" | ")) - {"null"}
+        if not types or not types <= {geometry, f"Multi{geometry}"}:
+            raise ValueError(
+                f"A {self.geometry_kind} style does not match {geometry_type} geometry."
+            )
+        self.validate_label_and_category_fields(fields)
+        if self.graduated and not is_numeric_field(
+            fields.get(self.graduated.field, "")
+        ):
+            raise ValueError(
+                f"Choose a numeric field instead of {self.graduated.field!r}."
+            )
+        if self.categorical and any(
+            isinstance(rule.value.value, int) and abs(rule.value.value) > 2**53 - 1
+            for rule in self.categorical.rules
+        ):
+            raise ValueError(
+                "Use an integer category between -9007199254740991 and 9007199254740991."
+            )
+        public = self.model_dump(mode="json", by_alias=True)
+        for key, colors in (
+            ("categorical", self.categorical),
+            ("graduated", self.graduated),
+        ):
+            if colors is not None and "rules" not in colors.model_fields_set:
+                del public[key]["rules"]
+        return public
+
+
 class ItemOverride(ContractModel):
     """Override one container layer/member without duplicating common metadata.
 
@@ -347,12 +449,14 @@ class ItemOverride(ContractModel):
     Assets merge by key as complete replacements; the primary Asset cannot be
     replaced. Common supporting Assets remain unless their key is replaced.
     field_display_asset selects the CSV for this layer; explicit null clears a
-    common declaration.
+    common declaration. A vector_style replaces the whole inherited style,
+    and null restores automatic styling.
     """
 
     metadata: CuratedMetadata = Field(default_factory=CuratedMetadata)
     assets: dict[Identifier, Asset] = Field(default_factory=dict)
     field_display_asset: Identifier | None = None
+    vector_style: CatalogVectorStyle | None = None
 
 
 class CatalogDescriptor(ContractModel):
@@ -371,6 +475,7 @@ class CatalogDescriptor(ContractModel):
     for zipped Shapefiles, and ``data`` for other supported spatial formats.
     Nonspatial Asset keys are author-defined. Vector field_display_asset names
     a local text/csv asset with Feature inspector defaults for new map views.
+    Optional vector_style sets the initial appearance of a new vector layer.
     """
 
     schema_version: Literal["eolab/item/v1"] = Field(alias="schema")
@@ -378,6 +483,7 @@ class CatalogDescriptor(ContractModel):
     kind: Literal["raster", "vector", "nonspatial"]
     primary_asset: Identifier
     field_display_asset: Identifier | None = None
+    vector_style: CatalogVectorStyle | None = None
     assets: Annotated[dict[Identifier, Asset], Field(min_length=1)]
     metadata: CuratedMetadata
     source: SpatialSource | None = None
@@ -393,9 +499,11 @@ class CatalogDescriptor(ContractModel):
 
         Raises:
             ValueError: If the primary Asset is absent, Item title is missing,
-                source and kind disagree, field-display assets are invalid, or
+                source and kind disagree, vector settings are invalid, or
                 required temporal metadata is absent.
         """
+        if self.kind != "vector" and "vector_style" in self.model_fields_set:
+            raise ValueError("Use vector_style only on vector descriptors")
         if self.field_display_asset is not None:
             self.field_display_csv()
         if self.primary_asset not in self.assets:
@@ -456,6 +564,22 @@ class CatalogDescriptor(ContractModel):
                 ):
                     raise ValueError("An Item override cannot clear its title")
         return self
+
+    def vector_style_for(
+        self, selector: str | None = None
+    ) -> CatalogVectorStyle | None:
+        """Return the initial style for a layer, respecting an explicit null override.
+
+        Args:
+            selector: Exact layer or archive member, or None for a single source.
+
+        Returns:
+            The layer override or common style, or None for automatic coloring.
+        """
+        override = self.item_overrides.get(selector) if selector is not None else None
+        if override is not None and "vector_style" in override.model_fields_set:
+            return override.vector_style
+        return self.vector_style
 
     def field_display_csv(self, selector: str | None = None) -> LocalAsset | None:
         """Return the effective CSV declaration for one logical vector layer.

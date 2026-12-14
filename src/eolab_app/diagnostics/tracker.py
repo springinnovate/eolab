@@ -20,7 +20,6 @@ class GetMapSnapshot:
     latest_seconds: float | None
     recent_failures: int
     recent_window_size: int
-    latest_failed: bool
 
 
 @dataclass
@@ -87,7 +86,4 @@ class GetMapRequestTracker:
             latest_seconds=self._latest_seconds,
             recent_failures=recent_window_size - sum(self._recent_successes),
             recent_window_size=recent_window_size,
-            latest_failed=(
-                bool(self._recent_successes) and not self._recent_successes[-1]
-            ),
         )

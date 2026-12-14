@@ -46,6 +46,14 @@ test("collapsed rows distinguish estimated percentiles from entered values and m
     HeatMapView.prototype.showRow({...row, stats: {...stats, sampleMaximum: 1,
         histogram: {integerBinWidth: 1, counts: [3, 2], edges: [-0.5, 0.5, 1.5]}}}, card, {overall: 90});
     assert.doesNotMatch(status.textContent, /estimated/i);
+    const rain = {...row, valueUnit: "mm", stats: {
+        validSampleCount: 3, sampleMinimum: 10000, sampleMaximum: 10002, percentiles: {p50: 10001},
+        histogram: {integerBinWidth: 1, counts: [1, 1, 1], edges: [9999.5, 10000.5, 10001.5, 10002.5]},
+    }};
+    for (const [overall, expected] of [[0, "10,000"], [50, "10,001"], [100, "10,002"]]) {
+        HeatMapView.prototype.showRow(rain, card, {overall});
+        assert.ok(status.textContent.endsWith("≥ " + expected + " mm"), status.textContent);
+    }
     HeatMapView.prototype.showRow({...row, included: false, stats: null}, card, {overall: 90});
     assert.match(status.textContent, /Excluded.*Waiting for histogram/);
     assert.doesNotMatch(status.textContent, /estimated/);

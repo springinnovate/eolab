@@ -5,7 +5,7 @@ import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
-import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculation } from "./result-view.js";
+import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculations } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
@@ -700,13 +700,13 @@ export class ModelsView {
             }
             r.inputMap?.renderResult(invocation, result.inputMaps, state.runInputMaps);
         }
-        const listResultMaps = job?.model.id === "habitat-condition";
-        const signature = JSON.stringify([available, result, job?.artifacts, listResultMaps]);
+        const modelId = job?.model.id;
+        const signature = JSON.stringify([available, result, job?.artifacts, modelId]);
         if (r.resultSignature !== signature) {
             r.resultSignature = signature; r.result.replaceChildren();
             r.fileActions = [];
             if (available && result) r.fileActions = renderModelResult(r.result, result,
-                job.artifacts?.availability === "available" ? job.artifacts : null, this.element.bind(this), this.handlers.onShowOutput, listResultMaps);
+                job.artifacts?.availability === "available" ? job.artifacts : null, this.element.bind(this), this.handlers.onShowOutput, modelId);
         }
         updateModelFileActions(r.fileActions, state.outputPreviews);
         r.expiry.hidden = job?.status === "deleted";
@@ -737,10 +737,9 @@ export class ModelsView {
                 if (input.type === "temporal_stack_metrics") {
                     if (point) list.append(this.element("dt", "Clicked pixel"),
                         this.element("dd", `latitude ${point.latitude}°, longitude ${point.longitude}°`));
-                    for (const calculation of value.calculations) {
-                        const label = describeSeriesCalculation(calculation);
-                        list.append(this.element("dt", "Statistic"), this.element("dd", label === calculation.expression
-                            ? label : `${label} · ${calculation.expression}`));
+                    for (const {label, expression} of describeSeriesCalculations(value.calculations, invocation.model.id)) {
+                        list.append(this.element("dt", "Statistic"), this.element("dd", label === expression
+                            ? label : `${label} · ${expression}`));
                     }
                     continue;
                 }

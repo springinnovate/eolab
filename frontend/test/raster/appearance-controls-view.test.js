@@ -132,6 +132,18 @@ test("palette choices preview the current stops, including edited colors and opa
     view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 25}, "blue-yellow-red");
     assert.equal(viridis.style.getPropertyValue("--palette-preview"),
         "linear-gradient(90deg, #440154 0%, #21918c 25%, #fde725 100%)");
+    for (const [name, label, low, middle, high] of [
+        ["dry-wet", "Dry–wet", "#914612", "#f7f2df", "#006d71"],
+        ["blues", "Blues", "#dceff9", "#50a6d4", "#073a78"],
+        ["greens", "Greens", "#eef5c6", "#77ba64", "#00553f"],
+        ["plum", "Plum", "#f3eaf7", "#b17ac3", "#501762"],
+        ["rust-indigo", "Rust–indigo", "#b74315", "#f5f3ee", "#504198"],
+    ]) {
+        const option = view.palette.children.find(choice => choice.value === name);
+        assert.equal(option?.textContent, label);
+        assert.equal(option.style.getPropertyValue("--palette-preview"),
+            `linear-gradient(90deg, ${low} 0%, ${middle} 25%, ${high} 100%)`);
+    }
     assert.equal(view.palette.style.getPropertyValue("--palette-preview"),
         "linear-gradient(90deg, #2b83ba 0%, #ffffbf 25%, #d7191c 100%)");
 

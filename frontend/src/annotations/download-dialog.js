@@ -13,7 +13,7 @@ export class AnnotationDownloadDialog {
         this.dialog.setAttribute("aria-labelledby", "annotation-download-heading");
         const heading = document.createElement("h2");
         heading.id = "annotation-download-heading";
-        heading.textContent = "Download polygons";
+        heading.textContent = "Download";
         this.description = document.createElement("p");
         const form = document.createElement("form");
         const label = document.createElement("label");
@@ -83,7 +83,7 @@ export class AnnotationDownloadDialog {
      */
     choose(defaultFilename, layerName) {
         this.result = null;
-        this.description.textContent = `Download all saved polygons from “${layerName}”, including hidden ones. Unfinished edits are excluded.`;
+        this.description.textContent = `The GeoJSON file includes all saved polygons in “${layerName}”, even those hidden by a filter. It excludes unfinished edits.`;
         this.input.value = defaultFilename;
         this.input.removeAttribute("aria-invalid");
         this.error.textContent = "";
