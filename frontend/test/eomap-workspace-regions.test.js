@@ -175,6 +175,8 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
 
     assert.match(catalogRegion.source, /id="catalog-results-pane"/);
     assert.match(catalogRegion.source, /id="catalog-search"/);
+    assert.match(catalogRegion.source, /id="catalog-search-label">Search catalog</);
+    assert.match(catalogRegion.source, /id="catalog-search"[^>]*aria-labelledby="catalog-search-label"/);
     assert.match(catalogRegion.source, /id="catalog-item-inspector"/);
     assert.match(catalogInspector.source, /id="toggle-catalog-layer"/);
     assert.match(catalogInspector.source, />\s*Add to map\s*</);
@@ -561,6 +563,7 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.ok(heatMap.source.includes("<small>See how many rasters meet their cutoffs at each location.</small>"));
     const shortcut = requireElementRange("sampler-pan");
     assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
+    assert.doesNotMatch(shortcut.source, /aria-label=/);
     assert.match(shortcut.source, /data-task-mode="pan"/);
     assert.equal(countMarkupId("task-pan-map"), 0);
     const planning = requireElementRange("open-planning");

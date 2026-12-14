@@ -722,7 +722,7 @@ test("active filter strips show full layer names and status beside explicit edit
   view.render([layer], layer.key);
   const filter = actionControl(documentContext.querySelector("#raster-layer-list").children[0], "filter");
   assert.equal(filter.classList.contains("has-active-filter"), true);
-  assert.match(filter.getAttribute("aria-label"), /^Edit active filter for /);
+  assert.match(filter.getAttribute("aria-label"), /^Filter .*edit active filter/);
   const slot = documentContext.querySelector("#map-filter-indicators");
   assert.equal(slot.hidden, false);
   assert.equal(slot.children.length, 1);
@@ -1348,6 +1348,7 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   const trigger = actionControl(row, "legend"), panel = elementsByClass(row, "map-layer-legend")[0];
   const details = elementsByClass(row, "map-layer-details")[0];
   assert.equal(trigger.textContent, "Legend");
+  assert.match(trigger.getAttribute("aria-label"), /^Legend for /);
   assert.ok(details.contains(trigger));
   assert.ok(details.contains(panel));
   assert.equal(trigger.getAttribute("aria-expanded"), "false");

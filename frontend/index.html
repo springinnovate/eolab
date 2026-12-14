@@ -401,7 +401,7 @@
                 <div class="catalog-pane-body catalog-browser-body" id="catalog-results-body">
                   <div class="catalog-search-toolbar">
                     <label class="catalog-search" for="catalog-search">
-                      <span class="visually-hidden">Search catalog</span>
+                      <span class="visually-hidden" id="catalog-search-label">Search catalog</span>
                       <input
                         id="catalog-search"
                         type="search"
@@ -412,6 +412,7 @@
                         aria-controls="catalog-search-suggestion-list"
                         aria-haspopup="listbox"
                         aria-expanded="false"
+                        aria-labelledby="catalog-search-label"
                         aria-describedby="catalog-search-help catalog-search-error"
                       />
                       <small class="visually-hidden" id="catalog-search-help">
@@ -860,8 +861,8 @@
           <section class="task-section" aria-labelledby="inspect-map-heading">
             <div class="sampler-heading">
               <h3 id="inspect-map-heading">Inspect the map</h3>
-              <button id="sampler-pan" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" aria-label="Pan map" title="Pan map" aria-controls="map">
-                <span class="pan-compact">Pan</span><kbd>Esc</kbd><span class="pan-full">to pan</span>
+              <button id="sampler-pan" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" title="Pan map" aria-controls="map">
+                <span class="pan-compact">Pan</span><kbd>Esc</kbd> <span class="pan-full">to pan</span>
               </button>
             </div>
             <div class="task-list">

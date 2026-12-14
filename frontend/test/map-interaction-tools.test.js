@@ -43,7 +43,7 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         const button = new Control();
         button.id = markup.match(/id="([^"]+)"/)[1];
         button.setAttribute('aria-keyshortcuts', markup.match(/aria-keyshortcuts="([^"]+)"/)[1]);
-        button.textContent = markup.match(/aria-label="([^"]+)"/)?.[1] ?? contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? contents.trim();
+        button.textContent = markup.match(/aria-label="([^"]+)"/)?.[1] ?? contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? markup.match(/title="([^"]+)"/)?.[1] ?? contents.trim();
         button.dataset.taskMode = mode;
         modeButtons.push(button);
     }
