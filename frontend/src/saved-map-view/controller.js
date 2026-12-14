@@ -163,7 +163,8 @@ export class SavedMapViewController {
         this.rememberTimer = null;
         this.rememberPending = false;
         this.keepUnsupportedMap = false;
-        this.undoView = null;
+        /** @type {{view:Object, retained:WeakSet<object>}|null} Prior view and local layers left on the map by reset. */
+        this.resetUndo = null;
         this.destroyed = false;
         this.initialView = initialViewport === null
             ? null
@@ -177,34 +178,14 @@ export class SavedMapViewController {
                 layers: [],
             });
         this.view.bind({
-            onCopy: () => void (this.allowPublishing ? this.openPublicationDialog() : this.copyMapLink()),
+            onOpenPublication: () => { if (this.allowPublishing) void this.openPublicationDialog(); },
             onPublish: fields => void this.publishMap(fields),
-            onReset: () => void this.resetView(),
-            onUndo: () => void this.undoReset(),
+            onResetOrUndo: () => void (this.resetUndo === null ? this.resetView() : this.undoReset()),
             onSavePublishedMap: fields => void this.savePublishedMapChanges(fields),
             onDeletePublishedMap: () => void this.deletePublishedMap(),
             onShowUnavailableLayers: () => this.showUnavailableLayers(),
             onRemoveUnavailableLayer: index => this.removeUnavailableLayer(index),
         });
-    }
-
-    /**
-     * Copy the original published map URL so recipients see the author’s starting view.
-     *
-     * @return {Promise<void>} Completion after copy or fallback presentation.
-     */
-    async copyMapLink() {
-        if (this.busy || this.destroyed || this.namedMapSlug === null) return;
-        this.#setBusy(true);
-        try {
-            const result = await this.view.copyNamedMapLink(this.namedMapSlug);
-            if (result.copied) this.view.showCopied();
-            else this.view.showCopyFallback(result.url);
-        } catch (error) {
-            this.view.showError(asError(error), "copy");
-        } finally {
-            this.#setBusy(false);
-        }
     }
 
     /**
@@ -454,18 +435,24 @@ export class SavedMapViewController {
     }
 
     /**
-     * Coalesce persistence after a composition-owned layer or viewport change.
+     * Remember map changes and retire reset undo when a new layer joins the map.
      *
-     * The current complete view is validated immediately before storage. A
-     * newer change or restore invalidates any older scheduled snapshot.
+     * A reset can leave local layers in place. Only a new retained layer ends undo,
+     * so panning, browsing and failed additions leave the previous map recoverable.
+     * Recheck after a restore finishes, before scheduling the next storage write.
      *
      * @return {void}
      */
     scheduleRemember() {
-        if (this.destroyed || this.storage === null) return;
+        if (this.destroyed) return;
         if (this.busy) {
             this.rememberPending = true;
             return;
+        }
+        const undo = this.resetUndo;
+        if (undo && this.mapLayers.retainedRecords.some(record => !undo.retained.has(record))) {
+            this.resetUndo = null;
+            this.view.setResetUndoAvailable(false);
         }
         this.#queueRemember();
     }
@@ -520,6 +507,7 @@ export class SavedMapViewController {
 
     /**
      * Restore the opening shared map, or reset the authoring map with one-step undo.
+     * The previous authoring view is available in this tab until a layer is added.
      *
      * @return {Promise<void>} Completion after the atomic restore transaction.
      */
@@ -540,10 +528,10 @@ export class SavedMapViewController {
                 restoreGeneration
             );
             if (report === null) return;
-            this.undoView = previousView;
+            this.resetUndo = { view: previousView, retained: new WeakSet(this.mapLayers.retainedRecords) };
             this.keepUnsupportedMap = false;
+            this.view.setResetUndoAvailable(true);
             this.storage?.write(serializeSavedMapView(this.initialView));
-            this.view.showUndoReset();
             this.rememberPending = true;
         } catch (error) {
             this.view.showError(asError(error), "reset");
@@ -560,22 +548,22 @@ export class SavedMapViewController {
      * @return {Promise<void>} Completion after the atomic restore transaction.
      */
     async undoReset() {
-        if (this.busy || this.destroyed || this.undoView === null) return;
+        if (this.busy || this.destroyed || this.resetUndo === null) return;
         this.#cancelScheduledRemember();
-        const savedMapView = this.undoView;
+        const savedMapView = this.resetUndo.view;
         const restoreGeneration = this.restoreGeneration + 1;
         this.restoreGeneration = restoreGeneration;
         this.#setBusy(true);
         try {
             const report = await this.#restore(savedMapView, restoreGeneration);
             if (report === null) return;
-            this.undoView = null;
+            this.resetUndo = null;
             try {
                 this.storage?.write(serializeSavedMapView(savedMapView));
             } catch {
                 // A live map can exceed the save limit and still be restored by undo.
             }
-            this.view.hideUndoReset();
+            this.view.setResetUndoAvailable(false);
             if (report.loaded !== report.total || report.details.length > 0) this.view.showResults(report);
             this.rememberPending = true;
         } catch (error) {
@@ -1141,7 +1129,7 @@ export class SavedMapViewController {
         this.view.setBusy(busy);
         if (!busy && this.rememberPending) {
             this.rememberPending = false;
-            this.#queueRemember();
+            this.scheduleRemember();
         }
     }
 

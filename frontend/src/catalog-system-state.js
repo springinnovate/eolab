@@ -15,6 +15,7 @@ const CATALOG_STATE_CLASSES = ["is-connected", "is-warning"];
  * @typedef {Object} CatalogSystemStateElements
  * @property {HTMLElement} disclosure Catalog details element.
  * @property {HTMLElement} stateText Visible Catalog summary label.
+ * @property {HTMLElement} datasetCount Number of matching datasets beside the label.
  * @property {HTMLElement} stateAnnouncement Polite live-status region outside
  * the details; visually hidden except when displaying a warning.
  */
@@ -23,27 +24,31 @@ const CATALOG_STATE_CLASSES = ["is-connected", "is-warning"];
  * Applies one Catalog connection state to its disclosure and live region.
  *
  * @param {CatalogSystemStateElements} elements Catalog state elements.
- * @param {string} statusText Complete visible and announced Catalog label.
+ * @param {string} statusText Visible Catalog connection state.
  * @param {string|null} [stateClass=null] Optional visual state class.
+ * @param {string} [datasetCount=""] Formatted dataset count for a successful search.
  * @return {void}
  */
 export function applyCatalogSystemState(
     elements,
     statusText,
-    stateClass = null
+    stateClass = null,
+    datasetCount = ""
 ) {
-    const previousStatusText = elements.stateText.textContent;
+    const changed = elements.stateText.textContent !== statusText ||
+        elements.datasetCount.textContent !== datasetCount;
     elements.disclosure.classList.remove(...CATALOG_STATE_CLASSES);
     if (stateClass !== null) {
         elements.disclosure.classList.add(stateClass);
     }
     elements.stateText.textContent = statusText;
+    elements.datasetCount.textContent = datasetCount;
     elements.stateAnnouncement.classList.toggle(
         "visually-hidden",
         stateClass !== "is-warning"
     );
-    if (previousStatusText !== statusText) {
-        elements.stateAnnouncement.textContent = statusText;
+    if (changed) {
+        elements.stateAnnouncement.textContent = datasetCount ? `${statusText} · ${datasetCount}` : statusText;
     }
 }
 

@@ -117,9 +117,6 @@ export class SavedMapViewDomView {
      * @param {{href:string}} [browserContext.locationContext] Current location.
      * @param {{writeText:(value:string)=>Promise<void>}} [browserContext.clipboard]
      * Clipboard writer, when browser permissions permit it.
-     * @param {(handler:()=>void,delay:number)=>unknown} [browserContext.setTimer]
-     * Timer used to restore the copy-button label.
-     * @param {(timer:unknown)=>void} [browserContext.clearTimer] Timer clearer.
      */
     constructor(
         documentContext = globalThis.document,
@@ -127,24 +124,15 @@ export class SavedMapViewDomView {
             privateEditor = false,
             locationContext = globalThis.location,
             clipboard = globalThis.navigator?.clipboard,
-            setTimer = (handler, delay) =>
-                globalThis.setTimeout(handler, delay),
-            clearTimer = (timer) => globalThis.clearTimeout(timer),
         } = {}
     ) {
         this.document = documentContext;
         this.location = locationContext;
         this.clipboard = clipboard;
-        this.setTimer = setTimer;
-        this.clearTimer = clearTimer;
-        this.copyButton = documentContext.querySelector("#copy-map-link");
-        this.copyButtonLabel = documentContext.querySelector(
-            "#copy-map-link-label"
-        );
+        this.openPublishButton = documentContext.querySelector("#open-publish-map");
         this.resetButton = documentContext.querySelector("#reset-map-view");
-        this.undoButton = documentContext.querySelector(
-            "#undo-reset-map-view"
-        );
+        this.resetLabel = documentContext.querySelector("#reset-map-label");
+        this.undoLabel = documentContext.querySelector("#undo-reset-label");
         this.unavailableButton = documentContext.querySelector("#show-unavailable-map-layers");
         this.unavailableLabel = documentContext.querySelector("#unavailable-map-layers-label");
         this.dialog = documentContext.querySelector("#saved-map-view-dialog");
@@ -164,7 +152,6 @@ export class SavedMapViewDomView {
             "#cancel-open-map-view"
         );
         this.handlers = null;
-        this.copiedTimer = null;
         this.blockCancel = (event) => event.preventDefault();
         this.publishDialog = documentContext.querySelector("#publish-map-dialog");
         this.publishForm = documentContext.querySelector("#publish-map-form");
@@ -198,9 +185,8 @@ export class SavedMapViewDomView {
      * Connect complete-view actions to controller-owned orchestration.
      *
      * @param {Object} handlers Saved-map action callbacks.
-     * @param {()=>void} handlers.onCopy Copy the current shared map link.
-     * @param {()=>void} handlers.onReset Restore the configured initial view.
-     * @param {()=>void} handlers.onUndo Restore the pre-reset view.
+     * @param {()=>void} handlers.onOpenPublication Review the current map for publication.
+     * @param {()=>void} handlers.onResetOrUndo Reset the map or restore the last reset.
      * @param {(fields:Object)=>void} handlers.onPublish Save the captured map under the entered name.
      * @param {(fields:Object)=>void} [handlers.onSavePublishedMap] Save editor changes at the existing URL.
      * @param {()=>void} [handlers.onDeletePublishedMap] Delete the published map after confirmation.
@@ -208,12 +194,11 @@ export class SavedMapViewDomView {
      * @param {(index:number)=>void} handlers.onRemoveUnavailableLayer Discard one retained view's saved settings, without deleting its source.
      * @return {void}
      */
-    bind({ onCopy, onReset, onUndo, onPublish, onSavePublishedMap, onDeletePublishedMap, onShowUnavailableLayers, onRemoveUnavailableLayer }) {
+    bind({ onOpenPublication, onResetOrUndo, onPublish, onSavePublishedMap, onDeletePublishedMap, onShowUnavailableLayers, onRemoveUnavailableLayer }) {
         this.unbind();
         this.handlers = {
-            copy: () => onCopy(),
-            reset: () => onReset(),
-            undo: () => onUndo(),
+            openPublication: onOpenPublication,
+            resetOrUndo: onResetOrUndo,
             showUnavailable: () => onShowUnavailableLayers(),
             removeUnavailable: index => onRemoveUnavailableLayer(index),
             askToDelete: () => {
@@ -260,9 +245,8 @@ export class SavedMapViewDomView {
                 this.publishStatus.textContent = result.copied ? `${label} copied.` : "Copy the selected link.";
             },
         };
-        this.copyButton.addEventListener("click", this.handlers.copy);
-        this.resetButton.addEventListener("click", this.handlers.reset);
-        this.undoButton.addEventListener("click", this.handlers.undo);
+        this.openPublishButton.addEventListener("click", this.handlers.openPublication);
+        this.resetButton.addEventListener("click", this.handlers.resetOrUndo);
         this.unavailableButton.addEventListener("click", this.handlers.showUnavailable);
         this.publishForm.addEventListener("submit", this.handlers.publish);
         this.publishTitle.addEventListener("input", this.handlers.title);
@@ -535,16 +519,17 @@ export class SavedMapViewDomView {
         this.publishUrl.select();
     }
 
-    /** Expose the one-step undo action after a completed reset. @return {void} */
-    showUndoReset() {
-        this.resetButton.hidden = true;
-        this.undoButton.hidden = false;
-    }
-
-    /** Remove the undo action once it is used or superseded. @return {void} */
-    hideUndoReset() {
-        this.resetButton.hidden = false;
-        this.undoButton.hidden = true;
+    /**
+     * Switch the footer button between resetting the map and restoring it.
+     * @param {boolean} available Whether the previous map can still be restored.
+     * @return {void}
+     */
+    setResetUndoAvailable(available) {
+        this.resetLabel.setAttribute("aria-hidden", String(available));
+        this.undoLabel.setAttribute("aria-hidden", String(!available));
+        this.resetButton.title = available
+            ? "Restore the previous map before adding a layer or reloading."
+            : "Restore the starting layers and map view";
     }
 
     /** Keep unavailable saved layers reachable after a restore warning is dismissed.
@@ -596,15 +581,6 @@ export class SavedMapViewDomView {
         this.cancelButton.focus();
     }
 
-    /**
-     * Copy the original named map, excluding private presentation changes and fragments.
-     * @param {string} slug Named map's URL name.
-     * @return {Promise<{copied:boolean,url:string}>} Copy result and canonical URL.
-     */
-    async copyNamedMapLink(slug) {
-        return this.copyUrl(new URL(`/maps/${encodeURIComponent(slug)}`, this.location.href).href);
-    }
-
     /** Copy the link to a layer and present a selectable URL for manual sharing.
      * @param {string} id Validated same-site layer link identifier.
      * @param {"collaborative"|"personal"|null} [drawing=null] Editing rights for a drawing link, or null for other layers.
@@ -636,30 +612,6 @@ export class SavedMapViewDomView {
         } catch {
             return { copied: false, url };
         }
-    }
-
-    /**
-     * Temporarily acknowledge a successful clipboard write on the action itself.
-     *
-     * @return {void}
-     */
-    showCopied() {
-        if (this.copiedTimer !== null) this.clearTimer(this.copiedTimer);
-        this.copyButtonLabel.textContent = "Map link copied";
-        this.copiedTimer = this.setTimer(() => {
-            this.copyButtonLabel.textContent = "Copy map link";
-            this.copiedTimer = null;
-        }, 2200);
-    }
-
-    /**
-     * Present a selectable link when automatic clipboard access is unavailable.
-     *
-     * @param {string} url Complete share URL.
-     * @return {void}
-     */
-    showCopyFallback(url) {
-        this.#showSelectableLink(url, "Copy map link", "Your browser could not copy automatically. Copy this link:");
     }
 
     /** Present a share URL with a task-specific label and keyboard selection.
@@ -740,7 +692,7 @@ export class SavedMapViewDomView {
      * Present a link creation or validation error without changing map state.
      *
      * @param {Error} error User-facing failure.
-     * @param {"copy"|"publish"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
+     * @param {"publish"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
      * @return {void}
      */
     showError(error, operation) {
@@ -748,7 +700,6 @@ export class SavedMapViewDomView {
         const titles = {
             shareLayer: "Layer link could not be created",
             openLayer: "Shared layer could not be added",
-            copy: "Map link could not be created",
             publish: "Couldn’t open Publish map",
             open: "Shared map view could not be opened",
             reset: "Map view could not be reset",
@@ -766,23 +717,21 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Enable or disable the entry action during bounded async work.
+     * Disable map actions while the current operation is in progress.
      *
-     * @param {boolean} busy Whether a copy or open action is running.
+     * @param {boolean} busy Whether the map is busy.
      * @return {void}
      */
     setBusy(busy) {
-        this.copyButton.disabled = busy;
+        this.openPublishButton.disabled = busy;
         this.resetButton.disabled = busy;
-        this.undoButton.disabled = busy;
         this.unavailableButton.disabled = busy;
-        this.copyButton.setAttribute("aria-busy", String(busy));
+        this.openPublishButton.setAttribute("aria-busy", String(busy));
         this.resetButton.setAttribute("aria-busy", String(busy));
-        this.undoButton.setAttribute("aria-busy", String(busy));
     }
 
     /**
-     * Detach every registered user event and pending presentation timer.
+     * Detach the saved-map controls and invalidate pending visitor choices.
      *
      * @return {void}
      */
@@ -790,9 +739,8 @@ export class SavedMapViewDomView {
         this.#authorFormRevision += 1;
         this.#setCancelBlocked(false);
         if (this.handlers !== null) {
-            this.copyButton.removeEventListener("click", this.handlers.copy);
-            this.resetButton.removeEventListener("click", this.handlers.reset);
-            this.undoButton.removeEventListener("click", this.handlers.undo);
+            this.openPublishButton.removeEventListener("click", this.handlers.openPublication);
+            this.resetButton.removeEventListener("click", this.handlers.resetOrUndo);
             this.unavailableButton.removeEventListener("click", this.handlers.showUnavailable);
             this.publishForm.removeEventListener("submit", this.handlers.publish);
             this.publishTitle.removeEventListener("input", this.handlers.title);
@@ -810,11 +758,6 @@ export class SavedMapViewDomView {
                 this.deleteDialog.removeEventListener("close", this.handlers.confirmDelete);
             }
             this.handlers = null;
-        }
-        if (this.copiedTimer !== null) {
-            this.clearTimer(this.copiedTimer);
-            this.copiedTimer = null;
-            this.copyButtonLabel.textContent = "Copy map link";
         }
     }
 
