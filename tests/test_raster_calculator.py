@@ -118,6 +118,19 @@ def test_pixel_thresholds_produce_numeric_masks(
     )
 
 
+def test_full_heat_map_batch_counts_only_available_samples() -> None:
+    """Fit 48 signed cutoffs in one formula and keep a valid zero distinct from NoData."""
+    samples = {
+        f"r{i}": np.array([-5.0, -5.0 if i % 2 else np.nan, -6.0, np.nan])
+        for i in range(48)
+    }
+    terms = ",".join(f"({name}>=-5)" for name in samples)
+    root = compile_pixel_expression(f"sum_available({terms})", frozenset(samples))
+    np.testing.assert_array_equal(
+        evaluate_pixel_expression(root, samples, {}), [48, 24, 0, np.nan]
+    )
+
+
 @pytest.mark.parametrize(
     "expression",
     [
@@ -385,7 +398,9 @@ def test_calculator_reuses_global_map_blocks_on_pan(
             "EPSG:3857",
         )
         context.rasters["b"] = AuthorizedRaster(second, None, "first")
-        later = observation.model_copy(update={"time": observation.time.replace(hour=1)})
+        later = observation.model_copy(
+            update={"time": observation.time.replace(hour=1)}
+        )
         layers.append(RasterFormulaLayer(alias="b", source=later, resampling="nearest"))
         expression = "sum_available((a>=2),(b<=2))"
     calculation = RasterFormulaInput(
