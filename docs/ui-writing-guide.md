@@ -227,6 +227,9 @@ Use **Summary** for the main result, **Table** for the underlying rows and
   choose observations by their period end times, use **First period end (UTC)**
   and **Last period end (UTC)**. Explain that each period covers the time
   from its start up to, but excluding, its end.
+- Use **Save to Map layers** beside the date or time range. Explain that
+  the copy lasts for this session and starts hidden. After saving, link
+  **Map layers** to the copy so people can turn it on.
 - Use the precision the data supports. Include units on axes, table headings
   and inputs. Write **12 mm**, **3.5 km**, **42 ha**, **80%** and
   **95th percentile**. Match the unit to the quantity, such as runoff depth
