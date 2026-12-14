@@ -709,13 +709,15 @@ test("named URLs take precedence over private state and restore the published ba
 });
 
 test("missing named maps never fall back to private maps", async () => {
-  const view = createView(), storage = createStorage("private");
-  const controller = createController({ view, storage, restoreSharedMap: true, namedMapSlug: "missing",
+  const view = createView(), storage = createStorage("private"), visitorStorage = createStorage("additions");
+  const controller = createController({ view, storage, visitorStorage, restoreSharedMap: true, namedMapSlug: "missing",
     publicationApi: { async get() { throw new Error("Saved map not found."); } },
   });
   await controller.restoreStartupView();
   assert.match(view.error.message, /not found/);
   assert.equal(storage.reads, 0);
+  assert.equal(visitorStorage.reads, 0);
+  assert.equal(visitorStorage.serialized, "additions");
   assert.equal(view.errorOperation, "open");
 });
 
@@ -848,15 +850,17 @@ for (const foreign of [false, true]) {
 }
 
 test("shared viewer restores its starting presentation and never reads or writes author autosave", async () => {
-  const view = createView(), storage = createStorage("private map"), applied = [];
+  const view = createView(), storage = createStorage("private map"), visitorStorage = createStorage(), applied = [];
   const saved = emptySavedMap(10, 20, 6);
   const layer = { catalogItem: { collection: "vectors", id: "included" },
     visible: true, opacity: 0.6, style: { kind: "vector", definition: { color: "red" } },
     filter: { enabled: true, match: "all", rules: [] } };
   let position;
   const records = [];
-  const publication = createNamedMapFixture({ ...saved, layers: [layer] });
-  const controller = createController({ ...publication.viewer, view, storage,
+  const visitorControls = {version: 1, choices: {workspacePanels: true, catalog: true}};
+  const publication = createNamedMapFixture({ ...saved, layers: [layer], visitorControls });
+  const controller = createController({ ...publication.viewer, view, storage, visitorStorage,
+    setTimer: setImmediate, clearTimer: clearImmediate,
     viewport: { snapshot: () => position, restore: value => { position = value; } },
     mapLayers: { retainedRecords: records, commitStaged: staged => records.push(...staged.map(item => item.record)),
       setLegendIncluded(key, value) { records.find(record => record.entry.key === key).entry.legendIncluded = value; } },
@@ -866,6 +870,7 @@ test("shared viewer restores its starting presentation and never reads or writes
       stage: async (item, presentation) => ({ record: { entry: { item, ...presentation }, adapter: {
         applySavedState: (_record, style) => applied.push(style),
         applyFilterState: (_record, filter) => applied.push(filter),
+        exportSavedState: () => layer.style,
       } } }),
     }, viewerVersion: "0.6.0", viewerOrigin: "https://viewer.example",
   });
@@ -874,14 +879,98 @@ test("shared viewer restores its starting presentation and never reads or writes
   records[0].entry.visible = false;
   position = emptySavedMap(0, 0, 2).viewport;
   controller.scheduleRemember();
+  await flushAsyncWork();
+  assert.equal(visitorStorage.clears, 0, "an untouched tab must not clear additions made in another tab");
   await controller.resetView();
   assert.deepEqual(position, saved.viewport);
   assert.equal(records[0].entry.visible, true);
   assert.equal(records[0].entry.opacity, 0.6);
   assert.deepEqual(applied, [layer.style, layer.filter, layer.style, layer.filter]);
   assert.equal(view.undoVisible, false);
+  assert.equal(visitorStorage.writes.length, 0, "opening and moving a shared map must not prompt for storage");
+  records.unshift({entry: {...records[0].entry, key: "added", item: {collection: "vectors", id: "roads"},
+    customName: "My roads", opacity: 0.35}, adapter: records[0].adapter});
+  controller.scheduleRemember();
+  await flushAsyncWork();
+  publication.record.view = {...publication.record.view, layers: [{...layer, opacity: 0.8}]};
+  await controller.restoreStartupView();
+  assert.deepEqual(records.map(({entry}) => [entry.item.id, entry.opacity]), [["roads", 0.35], ["included", 0.8]]);
+  assert.equal(records[0].entry.customName, "My roads");
+  assert.deepEqual(JSON.parse(visitorStorage.read()).layers.map(row => row.catalogItem.id), ["roads"]);
+  records[0].entry.visible = false;
+  controller.scheduleRemember();
+  controller.flushVisitorLayers();
+  await controller.restoreStartupView();
+  assert.deepEqual(records.map(record => record.entry.visible), [false, true], "a quick reload keeps just the visitor's change");
+  controller.scheduleRemember();
+  await controller.resetView();
+  await flushAsyncWork();
+  assert.deepEqual(records.map(record => record.entry.item.id), ["included"]);
+  assert.equal(visitorStorage.read(), null);
+  assert.equal(publication.record.revision, 1);
   assert.deepEqual([storage.reads, storage.writes.length, storage.clears], [0, 0, 0]);
   assert.equal(storage.serialized, "private map");
+});
+
+test("the current publication controls which private layers reach their source owners", async () => {
+  const saved = emptySavedMap(10, 20, 6);
+  const polygon = {uploadId: "11111111-1111-4111-8111-111111111111", visible: true, opacity: 0.8,
+    style: {kind: "vector", definition: {}}};
+  const mask = {...polygon, uploadId: "22222222-2222-4222-8222-222222222222",
+    style: {kind: "raster", appearanceVersion: 1, mode: "continuous",
+      continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null}};
+  const catalog = {catalogItem: {collection: "survey", id: "roads"}, visible: true, opacity: 1, style: polygon.style};
+  const added = {...saved, layers: [polygon, mask, catalog],
+    visitorControls: {version: 1, choices: {workspacePanels: true, catalog: true}}};
+  for (const [choices, expected] of [
+    [{workspacePanels: true, polygonUploads: false}, [mask.uploadId]],
+    [{workspacePanels: true, rasterUploads: false}, [polygon.uploadId]],
+    [{workspacePanels: true, catalog: true, polygonUploads: false, rasterUploads: false}, ["roads"]],
+    [{workspacePanels: false, catalog: true, rasterUploads: true, polygonUploads: true}, []],
+  ]) {
+    const view = createView(), requests = [], visitorStorage = createStorage(serializeSavedMapView(added));
+    const publication = createNamedMapFixture({...saved, visitorControls: {version: 1, choices}});
+    const controller = createController({...publication.viewer, view, visitorStorage,
+      viewerVersion: "1", viewerOrigin: saved.viewer.origin, viewport: {restore() {}},
+      mapLayers: {retainedRecords: [], commitStaged() {}}, catalogVisualization: {clear() {}},
+      catalogItems: {async get(item) { requests.push(item.id); throw new Error("Access denied"); }},
+      restoreUpload: async layer => { requests.push(layer.uploadId); throw new Error("Upload expired"); },
+    });
+    await controller.restoreStartupView();
+    assert.deepEqual(requests, expected);
+    assert.equal(view.result.loaded, 0);
+    assert.equal(view.result.total, expected.length);
+    if (expected.length) assert.match(view.result.details.join(" "), /Upload expired|Access denied/);
+    controller.scheduleRemember();
+    controller.flushVisitorLayers();
+    const retained = JSON.parse(visitorStorage.read())?.layers ?? [];
+    assert.deepEqual(retained.map(layer => layer.uploadId ?? layer.catalogItem.id), expected);
+    controller.destroy();
+  }
+});
+
+test("broken visitor storage cannot replace the current map or bypass its password", async () => {
+  const saved = emptySavedMap(10, 20, 6);
+  const view = createView(), visitorStorage = createStorage("broken JSON"), positions = [];
+  let unlocked = false;
+  view.unlockSharedMap = async () => unlocked;
+  const controller = createController({view, visitorStorage, restoreSharedMap: true, namedMapSlug: "survey",
+    viewerOrigin: saved.viewer.origin, viewerVersion: "1", viewport: {restore: position => positions.push(position)},
+    publicationApi: {get: async () => {
+      if (!unlocked) throw Object.assign(new Error("Locked"), {status: 401});
+      return {view: saved, title: "Survey", subtitle: ""};
+    }},
+    catalogVisualization: {clear() {}}, mapLayers: {retainedRecords: [], commitStaged() {}},
+  });
+  await controller.restoreStartupView();
+  assert.equal(visitorStorage.reads, 0);
+  assert.deepEqual(positions, []);
+  assert.match(view.error.message, /password/);
+  unlocked = true;
+  await controller.restoreStartupView();
+  assert.deepEqual(positions, [saved.viewport]);
+  assert.equal(visitorStorage.clears, 1);
+  controller.destroy();
 });
 
 test("a shared viewer without a map name leaves the private map untouched", async () => {

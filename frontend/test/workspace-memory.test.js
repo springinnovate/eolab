@@ -13,14 +13,17 @@ import { bindWorkspaceMemory } from "../src/workspace-memory.js";
  * Connect the real storage adapters to one tab's controls and a shared browser profile.
  * @param {Map<string,string>} data Values shared by tabs and subsequent visits.
  * @param {string} [blockedKey] Simulate a write denied by the browser.
- * @return {{workspace:import("../src/workspace-memory.js").WorkspaceStores, reads:string[],
+ * @param {string} [slug] Shared map name, or omit to open the personal workspace.
+ * @return {{workspace:ReturnType<typeof bindWorkspaceMemory>, reads:string[],
  *   browser:EventTarget & {navigator:{userActivation:{hasBeenActive:boolean}}},
  *   find:(selector:string)=>WorkspaceControl|null, opened:string[], question:WorkspaceControl,
  *   toggle:WorkspaceControl, change:(enabled:boolean)=>void}} Bound stores and controls for this tab.
  */
-function openTab(data, blockedKey) {
+function openTab(data, blockedKey, slug) {
     const reads = [];
     const storage = {
+        get length() { return data.size; },
+        key: index => [...data.keys()][index] ?? null,
         getItem: key => { reads.push(key); return data.get(key) ?? null; },
         setItem: (key, value) => {
             if (key === blockedKey) throw new Error("Quota exceeded");
@@ -56,6 +59,8 @@ function openTab(data, blockedKey) {
     });
     const stores = Object.fromEntries(["map", "panels", "fading", "placeSearch", "decision"].map(
         key => [key, new SavedMapViewLocalStorage(storage, key)]));
+    stores.visitorMap = slug ? SavedMapViewLocalStorage.visitorLayers(slug, storage) : null;
+    stores.clearVisitorMaps = () => SavedMapViewLocalStorage.clearVisitorLayers(storage);
     const opened = [];
     const workspace = bindWorkspaceMemory({querySelector: find, defaultView: browser}, stores, () => opened.push("settings"));
     const toggle = find("#remember-workspace");
@@ -125,6 +130,40 @@ for (const response of ["no", ""]) {
         assert.equal(data.get("map"), "new");
     });
 }
+
+test("one workspace choice keeps each shared link separate from other links and the personal map", () => {
+    const data = new Map([["runs", "recovery"]]);
+    const first = openTab(data, undefined, "survey");
+    assert.deepEqual(Object.keys(first.workspace), ["map"]);
+    assert.equal(first.workspace.map.read(), null);
+    assert.equal(first.question.open, false);
+    assert.equal(first.workspace.map.write("roads"), false);
+    assert.equal(first.question.open, true);
+    assert.match(first.find("#workspace-summary").textContent, /each shared map/);
+    assert.equal(data.size, 1);
+    first.question.close("yes");
+    const personal = openTab(data);
+    assert.equal(personal.toggle.checked, true);
+    assert.equal(personal.workspace.map.read(), null);
+    personal.workspace.map.write("personal map");
+    personal.workspace.panels.write("personal layout");
+    const other = openTab(data, undefined, "rain");
+    assert.equal(other.workspace.map.read(), null);
+    assert.ok(other.workspace.map.write("rainfall"));
+    assert.equal(other.question.open, false);
+    const next = openTab(data, undefined, "survey");
+    assert.equal(next.workspace.map.read(), "roads");
+    next.workspace.map.clear();
+    assert.equal(openTab(data, undefined, "survey").workspace.map.read(), null);
+    assert.equal(other.workspace.map.read(), "rainfall");
+    assert.equal(personal.workspace.map.read(), "personal map");
+    assert.equal(personal.workspace.panels.read(), "personal layout");
+    next.workspace.map.write("rivers");
+    personal.change(false);
+    assert.equal(next.workspace.map.write("pending save"), false);
+    assert.deepEqual(Object.fromEntries(data), {decision: "no", runs: "recovery"});
+    assert.equal(openTab(data, undefined, "rain").workspace.map.read(), null);
+});
 
 test("withdrawal stops pending writes in both tabs before the storage event arrives", () => {
     const data = new Map([["decision", "yes"], ["map", "saved"], ["panels", "layers"], ["fading", "on"],

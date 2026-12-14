@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { editableMapSlugFromPath, privateMapEditFromLocation } from "../src/saved-map-view/api-client.js";
+import { editableMapSlugFromPath, namedMapSlugFromPath, privateMapEditFromLocation } from "../src/saved-map-view/api-client.js";
+import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
 
 /**
  * Run the actual composition startup with feature boundaries replaced by observers.
@@ -42,6 +43,7 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
     const dependencies = {
         document: {querySelector: element},
         isSharedViewer: sharedViewer,
+        namedMapSlug: namedMapSlugFromPath(location.pathname),
         editableMapSlug: privateMapEdit?.slug ?? editableMapSlugFromPath(location.pathname),
         privateMapEdit,
         window: browser,
@@ -74,10 +76,11 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
          * @return {Object|null} The supplied stores for the remaining startup steps.
          */
         bindWorkspaceMemory: (page, stores) => {
-            calls.push({personalWorkspace: stores !== null});
+            calls.push({personalWorkspace: stores !== null && !stores.visitorMap});
+            if (stores?.visitorMap) calls.push({visitorMap: stores.visitorMap.key});
             return stores;
         },
-        SavedMapViewLocalStorage: class {},
+        SavedMapViewLocalStorage,
         MapInspectionController: class {
             /** Replay initial activity. @param {(active:boolean)=>void} listener Layout listener.
              * @return {()=>void} Disconnect the test source.
@@ -183,5 +186,7 @@ for (const [path, sharedViewer, reloads] of [
         release();
         await running;
         assert.equal(calls.find(call => "personalWorkspace" in call).personalWorkspace, path === "/");
+        assert.equal(calls.find(call => "visitorMap" in call)?.visitorMap,
+            path === "/maps/survey" ? SavedMapViewLocalStorage.visitorLayers("survey").key : undefined);
     });
 }
