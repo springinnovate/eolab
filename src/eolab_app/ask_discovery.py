@@ -496,11 +496,11 @@ class AskDiscovery:
             return {"error": "This dataset is no longer available."}
         return self._describe_match(await public_catalog_result(item), summary=False)
 
-    async def tool_inventory(self) -> list[dict[str, str]]:
-        """Refresh this question's tool references from the map and installed recipes.
+    async def tool_inventory(self) -> dict[str, dict[str, str]]:
+        """Index available map tools and installed recipes by their citation keys.
 
         Returns:
-            Reference, setup title and applicable version for each available tool.
+            Each key maps to the setup title and applicable recipe version.
             A refresh retires references for versions no longer offered.
         """
         available: dict[str, dict[str, Any]] = {}
@@ -563,10 +563,10 @@ class AskDiscovery:
         for key in self.tool_details.keys() - available.keys():
             del self.references[key]
         self.tool_details = available
-        return [
-            {"reference": key, **_selected_fields(details, ("title", "version"))}
+        return {
+            key: _selected_fields(details, ("title", "version"))
             for key, details in self.tool_details.items()
-        ]
+        }
 
     async def tool(self, args: DescribeReference) -> dict[str, Any]:
         """Describe an available setup and how to interpret its results.

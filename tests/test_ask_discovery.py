@@ -316,13 +316,12 @@ def test_complementary_inputs_in_one_answer() -> None:
             assert context["role"] == "user"
             assert json.loads(
                 context["content"].removeprefix("Map context for this question: ")
-            )["tools"] == [
-                {
+            )["tools"] == {
+                "T1": {
                     "title": "Map downstream areas and summarize raster values",
-                    "reference": "T1",
                     "version": "5.0.0",
                 }
-            ]
+            }
         if len(results) < len(calls):
             name, args = calls[len(results)]
             output = {
@@ -419,7 +418,7 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             full = AskDiscovery(AskWorkspace(), client, "http://catalog", library)
             inventory = await full.tool_inventory()
             assert inventory == await full.tool_inventory()
-            citations = " ".join(f"[[{row['reference']}]]" for row in inventory)
+            citations = " ".join(f"[[{key}]]" for key in inventory)
             refs = full.cited_answer(AskAnswer(answer=citations)).references
             assert {ref.id for ref in refs if ref.kind == "browser"} == {
                 "point",
@@ -430,7 +429,7 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 for model in models
                 if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
             }
-            assert all("guidance" not in row for row in inventory)
+            assert all("guidance" not in row for row in inventory.values())
             restricted = AskDiscovery(
                 AskWorkspace(
                     catalog=False,
@@ -442,12 +441,11 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 "http://catalog",
                 library,
             )
-            (row,) = await restricted.tool_inventory()
-            key = row["reference"]
+            offered = await restricted.tool_inventory()
+            (key,) = offered
             args = DescribeReference(reference=key)
             details = await restricted.tool(args)
-            assert row == {
-                "reference": key,
+            assert offered[key] == {
                 "title": details["title"],
                 "version": details["version"],
             }
@@ -463,13 +461,11 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             assert action.version == details["version"]
             original = next(model for model in models if model["id"] == action.id)
             library.return_value = {"models": [{**original, "version": "99.0.0"}]}
-            (new,) = await restricted.tool_inventory()
-            assert new["reference"] != key
+            (new_key,) = await restricted.tool_inventory()
+            assert new_key != key
             assert "error" in await restricted.tool(args)
             assert not restricted.cited_answer(reply).references
-            updated = await restricted.tool(
-                DescribeReference(reference=new["reference"])
-            )
+            updated = await restricted.tool(DescribeReference(reference=new_key))
             assert "guidance" not in updated
 
     asyncio.run(exercise())
@@ -510,8 +506,8 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
                 )
                 tools = await discovery.tool_inventory()
                 assert "0, 0, 2, 6" not in json.dumps(tools)
-                histogram = next(t for t in tools if t["title"] == "Raster histogram")
-                key = histogram["reference"]
+                by_title = {tool["title"]: key for key, tool in tools.items()}
+                key = by_title["Raster histogram"]
                 details = await discovery.tool(DescribeReference(reference=key))
                 guidance = details["guidance"]
                 assert "Sampling box" in guidance and "Selected polygons" in guidance
@@ -524,11 +520,8 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
                 reply = discovery.cited_answer(AskAnswer(answer=f"Try [[{key}]]."))
                 assert [ref.id for ref in reply.references] == ["histogram-placement"]
                 if enabled:
-                    calculator = next(
-                        t for t in tools if t["title"] == "Raster calculator"
-                    )
                     setup = await discovery.tool(
-                        DescribeReference(reference=calculator["reference"])
+                        DescribeReference(reference=by_title["Raster calculator"])
                     )
                     assert (
                         "a > 100" in setup["guidance"]
@@ -651,7 +644,7 @@ def test_stale_results_map_choices_and_pagination() -> None:
                 installed_tools,
             )
             assert {f.name for f in hidden.functions()} == {"describe_tool"}
-            assert await hidden.tool_inventory() == []
+            assert await hidden.tool_inventory() == {}
             assert "error" in await hidden.tool(DescribeReference(reference="T1"))
             assert not hidden.cited_answer(AskAnswer(answer="Try [[T1]].")).references
             discovery = AskDiscovery(

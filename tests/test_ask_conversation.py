@@ -166,7 +166,7 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
                 async for update in adviser.stream_answer(
                     question,
                     "browser-secret",
-                    AsyncMock(return_value=[]),
+                    AsyncMock(return_value={}),
                     (AskFunction("metadata", "Read units.", NoArguments, read),),
                 )
             ]
@@ -249,7 +249,11 @@ def test_request_size_boundary() -> None:
                 path = "/api/ask/messages"
                 data: dict[str, Any] = {
                     "question": "Find rainfall",
-                    "workspace": {"layers": ['雨 "mm"']},
+                    "workspace": {
+                        "layers": ['雨 "mm"', "Restoration sites", "Flood depth (m)"],
+                        "area": "Visible map area (west, south, east, north) "
+                        "-121.70, 30.80, -115.32, 36.90",
+                    },
                 }
                 first = browser.post(path, json=data)
                 assert first.status_code == 200
@@ -259,7 +263,8 @@ def test_request_size_boundary() -> None:
                 assert question["content"] == data["question"]
                 workspace = provider_map_context(context)
                 assert workspace["layers"] == data["workspace"]["layers"]
-                tools = workspace["tools"]
+                assert workspace["area"] == data["workspace"]["area"]
+                tools = workspace["tools"].values()
                 assert {t["title"] for t in tools if "version" not in t} == {
                     "Raster histogram",
                     "Inspect point",
@@ -271,8 +276,7 @@ def test_request_size_boundary() -> None:
                     for model in models
                     if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
                 }
-                assert all(t.keys() <= {"reference", "title", "version"} for t in tools)
-                assert len({t["reference"] for t in tools}) == len(tools)
+                assert all(t.keys() <= {"title", "version"} for t in tools)
                 assert "list_tools" not in requests[0].decode()
                 library.assert_awaited_once()
                 limit = settings.context_tokens - 2500 - 1024
@@ -310,7 +314,7 @@ def test_request_size_boundary() -> None:
                 assert disabled.status_code == 200
                 assert disabled.json()["references"] == []
                 hidden = json.loads(requests[-1])["input"][-2]
-                assert provider_map_context(hidden)["tools"] == []
+                assert provider_map_context(hidden)["tools"] == {}
                 library.assert_not_awaited()
                 assert len(requests) == len(reservations) == 4
 
@@ -471,10 +475,7 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             """
             inputs = json.loads(request.content)["input"]
             context = provider_map_context(inputs[0])
-            assert context["tools"][0] == {
-                "title": "Raster histogram",
-                "reference": "T1",
-            }
+            assert context["tools"]["T1"] == {"title": "Raster histogram"}
             if not responses:
                 assert "0, 0, 2, 6" not in request.content.decode()
             else:
@@ -918,7 +919,7 @@ def test_cancel_while_reserving(ask_store: CatalogKeyStore) -> None:
                 updates = adviser.stream_answer(
                     AskQuestion(question="Which tool?"),
                     browser,
-                    AsyncMock(return_value=[]),
+                    AsyncMock(return_value={}),
                 )
                 task = asyncio.create_task(anext(updates))
                 await asyncio.wait_for(started.wait(), 3)

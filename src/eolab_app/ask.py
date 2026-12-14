@@ -66,8 +66,8 @@ footprint per run as Analysis area and sum(a) as Statistic formula. Compare
 the totals for estimated exposure. One footprint alone cannot show change.
 
 Verify the recommendations
-Choose only from the tools in the map context for this question. Use the
-chosen reference with describe_tool to check inputs, settings and outputs
+Choose only from this question's map tools. Each key under tools is a
+reference. Use it with describe_tool to check inputs, settings and outputs
 before giving steps. If no tool fits, explain what is missing.
 
 Use at most {MAX_PROVIDER_ROUNDS - 1} lookups across tools and datasets.
@@ -426,7 +426,7 @@ class AskAdviser:
         self,
         question: AskQuestion,
         session: str | None,
-        load_tool_inventory: Callable[[], Awaitable[list[dict[str, str]]]],
+        load_tool_inventory: Callable[[], Awaitable[dict[str, dict[str, str]]]],
         functions: tuple[AskFunction, ...] = (),
     ) -> AsyncGenerator[str | None | AskAnswer, None]:
         """Stream a reply using the current map's tools and optional lookups.
