@@ -75,8 +75,10 @@
           <section id="map-place-search" class="map-place-search" popover="manual" aria-labelledby="map-place-search-heading" hidden>
             <header>
               <h2 id="map-place-search-heading">Find a place</h2>
-              <button class="map-panel-toggle map-panel-collapse" type="button"
-                aria-label="Hide place search" title="Hide place search"><span aria-hidden="true">×</span></button>
+              <button class="map-panel-collapse" type="button">
+                <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
+                <span>Hide search</span>
+              </button>
             </header>
             <form role="search" aria-labelledby="map-place-search-heading">
               <label class="visually-hidden" for="map-place-query">Place name or street address</label>
