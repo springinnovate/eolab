@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import sqlite3
 from typing import Any
 from zipfile import ZipFile
 
@@ -129,7 +130,15 @@ def test_admission_caps_distinct_choices_and_reports_omitted_values(
     if unique_count == 257:
         # Sorting before capping would displace one of the first 255 choices.
         values[-1] = "earlier alphabetically"
-    write_text_layer(source, "GPKG", [None, *values, *values[:10], None])
+    rows = [None, *values, *values[:10], None]
+    if unique_count == 256:
+        # Leave the last retained choice and the first omitted one in a later
+        # Arrow batch. A gap in feature IDs selects GDAL's asynchronous reader.
+        rows[255:255] = ["deleted", *(["value 0000"] * 8192)]
+    write_text_layer(source, "GPKG", rows)
+    if unique_count == 256:
+        with sqlite3.connect(source) as database:
+            database.execute('DELETE FROM "values" WHERE label = ?', ("deleted",))
     result = build_dataset_metadata(tmp_path, DatasetCandidate(source, "geopackage"))
     assert result.error is None
     inventory = result.items[0]["properties"][VECTOR_FIELD_VALUES_KEY]

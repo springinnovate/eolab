@@ -47,7 +47,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/processing-dependencies.tar
-          key: processing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tests/processing-dependencies.Dockerfile', 'deployment/application-*-requirements.txt', 'deployment/build-beneficiaries.py', 'deployment/beneficiaries-source.json', 'deployment/build-pyflwdir.py') }}
+          key: processing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tests/processing-dependencies.Dockerfile', 'deployment/application-*-requirements.txt', 'deployment/install-gdal.sh', 'deployment/build-beneficiaries.py', 'deployment/beneficiaries-source.json', 'deployment/build-pyflwdir.py') }}
       - name: Load or build the pinned test dependencies
         if: steps.changes.outputs.processing == 'true'
         shell: bash

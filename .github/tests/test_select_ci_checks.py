@@ -68,6 +68,10 @@ class PathSelectionTests(unittest.TestCase):
                 FULL_PROCESSING | {"reproducibility"},
             ),
             (
+                "deployment/install-gdal.sh",
+                FULL_PROCESSING | {"reproducibility"},
+            ),
+            (
                 "deployment/build-beneficiaries.py",
                 FULL_PROCESSING | {"reproducibility"},
             ),

@@ -1,2 +1,2 @@
-# Reviewed source archive; built against Debian trixie GDAL in Dockerfile.app.
-GDAL==3.10.3 --hash=sha256:b5550650daeeae8e41091581d9aea7d75a9f15b0ebbeb8c96e37458fa02264cd
+# Build the reviewed Python bindings against the matching prebuilt Debian GDAL.
+GDAL==3.11.4 --hash=sha256:c28cd5ffda3df98555e21083d922762b0a095d8f10292e2ec60ee0d55651d74a

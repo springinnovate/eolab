@@ -334,6 +334,8 @@ def _write_warped_vrt(
     """Create a lazy GDAL warp with exact coordinates and source validity.
 
     Use one dataset-aware transformer for every source and resampling method.
+    Warp the selected input level as supplied. Only the calculator's explicit
+    overview mode should substitute pyramid values for original samples.
     GDAL handles geographic longitude wrapping, rotated grids and alpha masks.
     Sample the interior of periodic views when estimating source windows:
     sampling only their perimeter can miss valid pixels near longitude cuts.
@@ -343,8 +345,9 @@ def _write_warped_vrt(
     probes and cell footprints have continuous neighbors across the seam.
     If the output envelope's midpoint is in a projection gap, retain the
     periodic source's own center; a valid multipart area need not include it.
-    GDAL skips automatic centering for sources wider
-    than one period, so set its native CENTER_LONG option in the serialized warp.
+    When the first and last column centers share a longitude, center the
+    transformer on the source to preserve the western sample and its mask.
+    Set CENTER_LONG in the serialized warp for both forms of centering.
     Convert non-degree geographic coordinates to degrees in a virtual source
     because the native longitude-centering operation requires those units.
     Preserve both coordinate systems, including their prime meridian units,
@@ -409,6 +412,7 @@ def _write_warped_vrt(
                 yRes=-grid.transform.e,
                 dstSRS=target_wkt,
                 resampleAlg=int(resampling),
+                overviewLevel="NONE",
                 srcAlpha=True,
                 srcNodata=np.nan,
                 dstNodata=np.nan,
@@ -427,6 +431,7 @@ def _write_warped_vrt(
                 node = reprojection.find(tag)
                 if node is not None:
                     node.text = wkt
+            longitude = None
             if center_periodic_longitudes:
                 center_x, center_y = grid.transform * (grid.width / 2, grid.height / 2)
                 longitude, _ = Transformer.from_crs(
@@ -439,6 +444,18 @@ def _write_warped_vrt(
                         source.width / 2,
                         source.height / 2,
                     )
+            elif (
+                source.crs.is_geographic
+                and source.transform.d == 0
+                and isclose(
+                    abs(source.transform.a) * (source.width - 1) * to_degrees,
+                    360,
+                    rel_tol=0,
+                    abs_tol=abs(source.transform.a) * to_degrees * 1e-6,
+                )
+            ):
+                longitude, _ = source.transform * (source.width / 2, source.height / 2)
+            if longitude is not None:
                 options = reprojection.find("Options")
                 if options is None:
                     options = ElementTree.SubElement(reprojection, "Options")
