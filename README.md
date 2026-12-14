@@ -39,6 +39,8 @@ Search an EOLab catalog by keyword, place name, author or DOI. Filter rasters, v
 
 Run environmental models in **Data tools**. Pick a study area from the catalog, upload a boundary or draw a polygon. Use the resulting rasters for map algebra or zonal statistics, or download them as GeoTIFFs.
 
+Some example models include…
+
 - **Storm runoff.** Compare existing land cover with a forest scenario in a study area or upstream of a selected outlet.
 - **Downstream population.** Trace flow paths from a site and sum the population within a buffer along those paths.
 - **Ecosystem condition.** Train a random forest or XGBoost model on reference sites. Map the difference between observed and expected conditions at 500 m resolution.
