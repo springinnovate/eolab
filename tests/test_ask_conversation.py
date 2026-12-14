@@ -671,6 +671,8 @@ def test_shared_allowance_and_revocation(
         try:
             allowance.reserve(browsers[index % len(browsers)])
         except AskError as error:
+            if site_limit == 0 and error.status == 429:
+                assert "paused" in str(error) and "midnight" not in str(error)
             return error.status
         return 200
 
