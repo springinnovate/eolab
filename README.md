@@ -157,6 +157,8 @@ For the [Nairobi runoff comparison](#modeling-platform), the agent recommends Hy
   <a href="docs/images/eolab-ask-nairobi-tools.png"><img src="docs/images/eolab-ask-nairobi-tools.png" width="405" alt="Ask EOLab explains how to interpret the runoff difference and offers buttons to add HydroBASINS or open either runoff tool."></a>
 </p>
 
+You can also ask who can open a file in **Your uploads** or what a shared map reveals. Ask EOLab sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
+
 ## Deploy EOLab
 
 We use [Coolify](https://coolify.io/docs/applications/builds/docker-compose) to run [Docker Compose](docker-compose.yml) and [Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) for DNS. Fill in the brackets and paste this prompt into an AI assistant with access to the repository.
