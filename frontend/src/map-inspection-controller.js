@@ -1100,7 +1100,7 @@ export class MapInspectionController {
         this.#renderResultNavigation();
         this.retainedTasks.hidden = count === 0;
         this.panelCount.textContent = String(count);
-        this.panelButton.setAttribute("aria-label", `Open panels, ${count}`);
+        this.panelButton.setAttribute("aria-label", `Panels ${count}`);
         if (!count || this.minimized || active !== this.reportedActiveTool) this.#showPanelList(false);
         if (active !== this.reportedActiveTool) {
             this.#setClickResultActivity(false);

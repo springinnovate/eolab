@@ -534,6 +534,7 @@ test("Open views lists only opened work and restores the original layer editor",
     h.controller.showHistogram();
     h.controller.showHistogram();
     assert.equal(count.textContent, "2", "Reopening the histogram keeps a single panel");
+    assert.equal(toggle.getAttribute("aria-label"), "Panels 2");
     assert.equal(h.doc.querySelector("#histogram-open").hidden, false);
     assert.equal(popup.hidden, true);
     toggle.click();

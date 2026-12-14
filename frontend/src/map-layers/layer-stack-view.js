@@ -758,7 +758,7 @@ export class MapLayerStackView {
                 layer.key, "source-info", () => this.handlers?.onSourceInfo(layer.key), focusTargets));
         }
         if (canRename) {
-            layerActions.append(this.#button("Rename layer", `Rename ${accessibleName}`, layer.key, "menu-rename",
+            layerActions.append(this.#button("Rename layer", `Rename layer: ${accessibleName}`, layer.key, "menu-rename",
                 () => this.#openRenameEditor(layer), focusTargets, "rename"));
             if (layer.customName) {
                 layerActions.append(this.#button("Restore original name", `Restore original name: ${layer.sourceName}`,
@@ -771,7 +771,7 @@ export class MapLayerStackView {
         }
         const legend = this.#buildLegend(layer, focusTargets, stylePreview);
         const filter = layer.canFilter ? this.#button(
-            "Filter", `${layer.filterActive ? "Edit active filter for" : "Filter"} ${accessibleName}`,
+            "Filter", `Filter ${accessibleName}${layer.filterActive ? ", edit active filter" : ""}`,
             layer.key, "filter", () => this.handlers?.onFilter?.(layer.key), focusTargets,
         ) : null;
         if (filter) {
@@ -843,7 +843,7 @@ export class MapLayerStackView {
         }
         layerActions.append(
             ...(layer.capabilities?.calculations ? [this.#button(
-                "Statistics", "Calculate statistics for " + accessibleName, layer.key,
+                "Statistics", "Statistics for " + accessibleName, layer.key,
                 "calculate", () => this.handlers?.onCalculate?.(layer.key), focusTargets,
             )] : []),
             ...(legend ? [legend.trigger] : []),
@@ -1574,7 +1574,7 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         panel.setAttribute("aria-label", `Legend for ${layer.label}`);
         const trigger = this.#button(
-            "Legend", `Show legend for ${layer.label}`, layer.key, "legend",
+            "Legend", `Legend for ${layer.label}`, layer.key, "legend",
             () => this.#toggleLegend(layer.key, true), focusTargets,
         );
         trigger.classList.add("map-layer-legend-trigger");
