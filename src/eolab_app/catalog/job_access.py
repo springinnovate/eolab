@@ -110,8 +110,10 @@ async def check_catalog_inputs(
         Exact permissions checked, including the primary files used to read each original dataset.
 
     Raises:
-        CatalogPermissionDenied: An item was withdrawn or its current policy denies use.
+        CatalogInputUnavailable: A required dataset or file was withdrawn.
+        CatalogPermissionDenied: Access was denied for the named dataset.
     """
+
     items: dict[CatalogIdentity, dict[str, Any]] = {}
     checked: dict[CatalogUse, None] = {}
     for use in inputs:
@@ -135,6 +137,11 @@ async def check_catalog_inputs(
                 use if key == use.asset else use.model_copy(update={"asset": key})
             )
             if required not in checked:
-                await require_catalog_use(items[identity], required.action, key)
+                try:
+                    await require_catalog_use(items[identity], required.action, key)
+                except CatalogPermissionDenied as error:
+                    properties = items[identity].get("properties") or {}
+                    title = properties.get("title") or use.item
+                    raise CatalogPermissionDenied(f"{title} · {error}") from error
                 checked[required] = None
     return tuple(checked)

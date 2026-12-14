@@ -10,7 +10,7 @@ from pathlib import PurePath
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 import httpx2
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.catalog.data_permissions import CatalogPermissionDenied, CatalogSubject
 from eolab_jobs_protocol.catalog import CATALOG_USES, CatalogUse
@@ -612,6 +612,7 @@ class ProcessingService:
         rasters: tuple[RasterAnalysisSourceReference | TemporalIntervalSelection, ...],
         selections: dict[str, ModelVectorSelection],
         *,
+        calculation: BaseModel | None = None,
         configured_vectors: tuple[CatalogVectorRequest, ...] = (),
     ) -> tuple[CatalogUse, ...]:
         """Authorize direct datasets and inherit permissions from selected private run files.
@@ -621,6 +622,7 @@ class ProcessingService:
             operation: Installed operation whose outputs will be shared.
             rasters: All primary and additional raster inputs.
             selections: Vector inputs and selections referenced by spatial predicates.
+            calculation: Bound operation request for assessing raster export rights.
             configured_vectors: Catalog layers fixed by the installed operation.
 
         Returns:
@@ -633,6 +635,7 @@ class ProcessingService:
             operation,
             rasters,
             selections.values(),
+            calculation=calculation,
             configured_vectors=configured_vectors,
         )
         uses = dict.fromkeys(await self._require_catalog_inputs(direct, admission=True))
@@ -1182,6 +1185,7 @@ class ProcessingService:
             operation.id,
             raster_sources,
             selections,
+            calculation=calculation,
             configured_vectors=(
                 operation.configured_vectors(calculation)
                 if operation.configured_vectors
