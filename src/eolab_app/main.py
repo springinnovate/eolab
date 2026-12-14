@@ -1057,6 +1057,7 @@ def create_app(
         client=catalog_client,
         catalog_url=app_global_configuration.catalog_internal_url,
         list_models=processing_service.list_models,
+        context_tokens=ask_settings.context_tokens,
         upload_policy=AskUploadPolicy(
             lifetime_days=UPLOAD_LIFETIME.days,
             polygon_file_bytes=min(

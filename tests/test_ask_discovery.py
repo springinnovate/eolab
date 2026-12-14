@@ -195,12 +195,16 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(transport)
         ) as client:
+            settings = AskSettings("test", "test", 10, context_tokens=32768)
             discovery = AskDiscovery(
-                workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
+                workspace,
+                client,
+                "http://catalog",
+                installed_tools,
+                UPLOAD_POLICY,
+                context_tokens=settings.context_tokens,
             )
-            adviser = AskAdviser(
-                AskSettings("test", "test", 10), client, lambda _: None
-            )
+            adviser = AskAdviser(settings, client, lambda _: None)
             (reply,) = [
                 update
                 async for update in adviser.stream_answer(
@@ -418,6 +422,120 @@ def test_complementary_inputs_in_one_answer() -> None:
     asyncio.run(exercise())
 
 
+def test_catalog_inventory_with_late_match() -> None:
+    """Cite every year of flood data with its measurement and coverage intact."""
+    records = [
+        {
+            "collection": "eolab-mounted-geotiffs",
+            "id": f"flood-{year}",
+            "bbox": [-180, -90, 180, 90],
+            "properties": {
+                "title": f"Peak annual flooded area in {year}",
+                "description": "Global river floods, including protected catchments.",
+                "datetime": f"{year}-01-01T00:00:00Z",
+                "eolab:time_basis": "observation",
+                "proj:epsg": 4326,
+                "proj:transform": [0.25, 0, -180, 0, -0.25, 90],
+            },
+            "assets": {"data": {"raster:bands": [{"unit": "%"}]}},
+        }
+        for year in range(1964, 2021)
+    ]
+    settings = AskSettings("test", "test", 8)
+    calls: list[str | None] = []
+    page_sizes: list[int] = []
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        """Follow cursors and cite only matches retained in the last model request.
+
+        Args:
+            request: Outbound Catalog or provider request from Ask.
+
+        Returns:
+            One page, a request for another page or the references still in view.
+        """
+        body = json.loads(request.content)
+        if request.url.host == "catalog":
+            page_sizes.append(body["limit"])
+            start = int(body.get("token", 0))
+            end = start + body["limit"]
+            links = (
+                [{"rel": "next", "body": {"token": str(end)}}]
+                if end < len(records)
+                else []
+            )
+            return httpx2.Response(
+                200, json={"features": records[start:end], "links": links}
+            )
+
+        assert (
+            len(request.content) + body["max_output_tokens"] + 1024
+            <= settings.context_tokens
+        )
+        assert "Count each collection/item" in body["instructions"]
+        assert "near-global" in body["instructions"]
+        pages = [
+            json.loads(item["output"])
+            for item in body["input"]
+            if item.get("type") == "function_call_output"
+        ]
+        cursor = pages[-1]["next_cursor"] if pages else None
+        if body["tool_choice"] != "none" and (not pages or cursor):
+            args = {"cursor": cursor} if cursor else {"query": "flood"}
+            output = {
+                "type": "function_call",
+                "name": "search_catalog",
+                "arguments": json.dumps(args),
+                "call_id": str(len(calls)),
+            }
+        else:
+            refs = [
+                f"[[{match['reference']}]]"
+                for page in pages
+                for match in page["matches"]
+                if match.get("description") and match["bands"][0]["unit"] == "%"
+            ]
+            output = {
+                "type": "message",
+                "content": [
+                    {"type": "output_text", "text": "Floods " + " ".join(refs)}
+                ],
+            }
+        event = {
+            "type": "response.completed",
+            "response": {"status": "completed", "output": [output]},
+        }
+        return httpx2.Response(200, content=f"data: {json.dumps(event)}\n\n")
+
+    async def exercise() -> None:
+        """Check every cited source on a map offering the full tool inventory."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(transport)
+        ) as client:
+            workspace = AskWorkspace()
+            discovery = AskDiscovery(
+                workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
+            )
+            adviser = AskAdviser(settings, client, calls.append)
+            question = AskQuestion(
+                question="List all global flood datasets.", workspace=workspace
+            )
+            (reply,) = [
+                update
+                async for update in adviser.stream_answer(
+                    question, None, discovery.tool_inventory, discovery.functions()
+                )
+            ]
+            answer = discovery.cited_answer(reply)
+            assert [ref.id for ref in answer.references] == [
+                row["id"] for row in records
+            ]
+            assert page_sizes == [32, 32]
+            assert len(calls) == 3
+
+    asyncio.run(exercise())
+
+
 def test_tool_inventory_and_actions_follow_installed_versions() -> None:
     """Offer only launchable tools, keeping setup and examples out of the inventory."""
 
@@ -625,7 +743,7 @@ def test_dataset_refresh_after_access_revocation() -> None:
 
 
 def test_stale_results_map_choices_and_pagination() -> None:
-    """Keep stale references invalid even after another result takes their place."""
+    """Keep small-budget pages and invalidate stale references after replacement."""
     item = {
         "id": "sample",
         "collection": "water",
@@ -643,6 +761,7 @@ def test_stale_results_map_choices_and_pagination() -> None:
         """
         if req.method == "GET":
             return httpx2.Response(404)
+        assert json.loads(req.content)["limit"] == 8
         if "river" in req.content.decode():
             return httpx2.Response(200, json={"features": [{**item, "id": "river"}]})
         if json.loads(req.content).get("token") == "next:two":
@@ -682,7 +801,12 @@ def test_stale_results_map_choices_and_pagination() -> None:
             assert "error" in await hidden.tool(DescribeReference(reference="T1"))
             assert not hidden.cited_answer(AskAnswer(answer="Try [[T1]].")).references
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                installed_tools,
+                UPLOAD_POLICY,
+                context_tokens=32768,
             )
             first = await discovery.search(SearchDatasets(query="water"))
             match = first["matches"][0]

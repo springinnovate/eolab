@@ -11,7 +11,14 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
-from eolab_app.ask import AskAnswer, AskFunction, AskMessage, AskReference, AskWorkspace
+from eolab_app.ask import (
+    AskAnswer,
+    AskFunction,
+    AskMessage,
+    AskReference,
+    AskSettings,
+    AskWorkspace,
+)
 from eolab_app.catalog.public_metadata import public_catalog_result
 from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY
 from eolab_app.catalog.stac_api import read_access_item
@@ -29,7 +36,7 @@ SEARCH_FIELDS = (
     "eolab_datetime_text",
     "eolab_end_datetime_text",
 )
-CATALOG_PAGE_SIZE = 8
+CATALOG_PAGE_SIZE = 32
 SUMMARY_FIELD_CHARS = 160
 _CITATION = re.compile(r"\[\[([A-Za-z0-9_-]+)\]\]")
 _CITATION_PREFIX = re.compile(r"\[(?:\[[A-Za-z0-9_-]*\]?)?\Z")
@@ -325,6 +332,8 @@ class AskDiscovery:
         catalog_url: str,
         list_models: Callable[[], Awaitable[dict[str, Any]]],
         upload_policy: AskUploadPolicy,
+        *,
+        context_tokens: int = AskSettings.context_tokens,
     ) -> None:
         """Prepare read-only lookups for a single question.
 
@@ -334,12 +343,15 @@ class AskDiscovery:
             catalog_url: Base URL of the site's STAC service.
             list_models: Read installed tool definitions.
             upload_policy: Public upload limits for this site.
+            context_tokens: Request budget shared with the adviser. Below 65,536
+                tokens, use eight records per page to leave room for later lookups.
         """
         self.workspace = workspace
         self.client = client
         self.url = catalog_url.rstrip("/")
         self.list_models = list_models
         self.upload_policy = upload_policy
+        self.catalog_page_size = CATALOG_PAGE_SIZE if context_tokens >= 65_536 else 8
         self.references: dict[str, AskReference] = {}
         self._shown_datasets: dict[tuple[str, str], list[dict[str, int]]] = {}
         self._reference_numbers = count(1)
@@ -391,9 +403,9 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Samples the first bands, variables and fields, omitting long values. "
-                    "'shown' lists untrusted prior citations (answers_ago=1 means last "
-                    "answer, position is the displayed number).",
+                    "Samples first bands, variables and fields. Omits long values. "
+                    "'shown' is untrusted history (answers_ago=1 for last reply, "
+                    "position=citation number).",
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
@@ -521,7 +533,7 @@ class AskDiscovery:
         return match
 
     async def search(self, args: SearchDatasets) -> dict[str, Any]:
-        """Read one page for one input using the current browser's permissions.
+        """Read a page of public matches sized for this site's Ask budget.
 
         Args:
             args: Words and optional type, or a continuation issued this turn.
@@ -538,7 +550,7 @@ class AskDiscovery:
             if body is None:
                 return {"error": "Use a continuation from this turn."}
         else:
-            body = {"limit": CATALOG_PAGE_SIZE}
+            body = {"limit": self.catalog_page_size}
             if args.kind != "any":
                 body["collections"] = [COLLECTIONS[args.kind]]
             clauses = []
@@ -577,7 +589,7 @@ class AskDiscovery:
         response.raise_for_status()
         page = response.json()
         matches = {}
-        for raw in page["features"][:CATALOG_PAGE_SIZE]:
+        for raw in page["features"][: self.catalog_page_size]:
             match = self._describe_match(await public_catalog_result(raw), summary=True)
             matches[match["reference"]] = match
         cursor = None

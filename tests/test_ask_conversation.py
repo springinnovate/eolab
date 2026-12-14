@@ -148,7 +148,9 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
             transport=httpx2.MockTransport(provider)
         ) as client:
             adviser = AskAdviser(
-                AskSettings("server-secret", "test", 10), client, reservations.append
+                AskSettings("server-secret", "test", 10, context_tokens=32768),
+                client,
+                reservations.append,
             )
             recent = [{"role": "user", "text": "Find rainfall."}]
             older = []
@@ -898,7 +900,11 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             app = FastAPI()
             app.include_router(
                 create_ask_router(
-                    AskAdviser(AskSettings("secret", "test", 2), client, reserve),
+                    AskAdviser(
+                        AskSettings("secret", "test", 2, context_tokens=32768),
+                        client,
+                        reserve,
+                    ),
                     store or CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
                         workspace,
@@ -906,6 +912,7 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                         "http://catalog",
                         lambda: pytest.fail("model discovery disabled"),
                         UPLOAD_POLICY,
+                        context_tokens=32768,
                     ),
                 )
             )
