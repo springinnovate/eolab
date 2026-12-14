@@ -176,6 +176,8 @@ class Settings:
         openai_api_key: Server-only credential for the Ask EOLab provider.
         openai_model: Model available to the deployment for Ask questions.
         ask_daily_calls: Maximum provider calls funded by the site per UTC day.
+        ask_key_calls_per_minute: Maximum provider calls per key in any 60 seconds.
+        ask_key_daily_calls: Maximum provider calls per key per UTC day.
         processing_data_path: Persistent private clip volume shared with the worker.
         vector_upload_data_path: Persistent private vector and raster upload directory.
         vector_upload_max_bytes: Optional stricter maximum bytes per GeoPackage;
@@ -253,7 +255,9 @@ class Settings:
     jobs_max_timeout_seconds: float = 300
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = ""
-    ask_daily_calls: int = 100
+    ask_daily_calls: int = 10_000
+    ask_key_calls_per_minute: int = 16
+    ask_key_daily_calls: int = 32
 
     def __post_init__(self) -> None:
         """Validate the application settings contract.
@@ -295,6 +299,10 @@ class Settings:
             )
         if self.ask_daily_calls < 0:
             raise ValueError("EOLAB_ASK_DAILY_CALLS must be at least zero")
+        if self.ask_key_calls_per_minute < 1:
+            raise ValueError("EOLAB_ASK_KEY_CALLS_PER_MINUTE must be positive")
+        if self.ask_key_daily_calls < 1:
+            raise ValueError("EOLAB_ASK_KEY_DAILY_CALLS must be positive")
         if self.jobs_scheduler_token and (
             self.jobs_scheduler_token == self.jobs_token
             or not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", self.jobs_scheduler_token)
@@ -583,7 +591,17 @@ def load_settings(
         admin_password=os.environ.get("ADMIN_PASSWORD", ""),
         openai_api_key=os.environ.get("EOLAB_OPENAI_API_KEY", "").strip(),
         openai_model=os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
-        ask_daily_calls=int(os.environ.get("EOLAB_ASK_DAILY_CALLS", "100")),
+        ask_daily_calls=int(
+            os.environ.get("EOLAB_ASK_DAILY_CALLS", Settings.ask_daily_calls)
+        ),
+        ask_key_calls_per_minute=int(
+            os.environ.get(
+                "EOLAB_ASK_KEY_CALLS_PER_MINUTE", Settings.ask_key_calls_per_minute
+            )
+        ),
+        ask_key_daily_calls=int(
+            os.environ.get("EOLAB_ASK_KEY_DAILY_CALLS", Settings.ask_key_daily_calls)
+        ),
         app_title=os.environ["APP_TITLE"].strip(),
         app_subtitle=os.environ.get("APP_SUBTITLE", "").strip(),
         app_version=version_file_path.read_text(encoding="utf-8").strip(),

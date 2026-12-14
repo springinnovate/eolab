@@ -186,9 +186,13 @@
           <div class="published-map-editor-actions">
             <button id="published-map-save" type="submit" disabled>Save changes for everyone</button>
             <a id="published-map-cancel" href="/admin-eolab">Cancel</a>
+            <button id="published-map-delete" type="button" class="secondary-button is-danger" aria-haspopup="dialog" hidden>Delete map</button>
           </div>
-          <p id="published-map-edit-status" role="status" aria-live="polite">Loading published map…</p>
+          <p id="published-map-edit-status" role="status" aria-live="polite" tabindex="-1">Loading published map…</p>
         </form>
+        <p id="published-map-deleted" role="status" tabindex="-1" hidden>
+          Map deleted. Only a site administrator can restore it. <a href="/">Open EOLab</a>
+        </p>
         <header class="map-panel-header panel-header" id="app-header">
           <div class="panel-identity">
             <h1 id="app-title">EOLab</h1>
@@ -1634,7 +1638,20 @@
                 <p class="raster-bivariate-status" id="raster-bivariate-status" role="status"></p>
               </section>
             </div>
-            <div id="histogram-result-controls"></div>
+            <div id="histogram-result-controls">
+              <div id="raster-bivariate-axes" role="group" aria-label="Rasters to compare" hidden>
+                <div class="raster-bivariate-palette-controls">
+                  <label for="raster-bivariate-x">X axis<span class="visually-hidden"> (horizontal)</span></label>
+                  <select id="raster-bivariate-x"></select>
+                  <label for="raster-bivariate-y">Y axis<span class="visually-hidden"> (vertical)</span></label>
+                  <select id="raster-bivariate-y"></select>
+                </div>
+                <div class="paired-zoom-actions">
+                  <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
+                  <div class="paired-zoom-actions" id="raster-bivariate-zoom"></div>
+                </div>
+              </div>
+            </div>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
               <p class="raster-histogram-empty" id="raster-histogram-empty">
@@ -1647,16 +1664,16 @@
               data-eomap-region="raster-interpretation"
               aria-labelledby="raster-bivariate-statistics-heading" hidden>
               <div class="raster-histogram-heading">
-                <h3 id="raster-bivariate-statistics-heading">Paired raster histogram</h3>
+                <h3 class="visually-hidden" id="raster-bivariate-statistics-heading">Paired raster histogram</h3>
                 <button class="secondary-button" id="retry-raster-paired-statistics"
                   type="button" hidden>Retry</button>
-                <div class="paired-zoom-actions" id="raster-bivariate-zoom"></div>
               </div>
               <div class="paired-histogram-frame">
                 <div id="raster-bivariate-sliders"></div>
                 <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
                   viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
                   role="group" tabindex="-1" hidden></svg>
+                <div id="raster-bivariate-count-key"></div>
               </div>
               <div class="paired-zoom-actions" id="raster-bivariate-limits"></div>
               <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
@@ -1666,7 +1683,6 @@
                       <span>Color combination</span>
                       <select id="raster-bivariate-palette"></select>
                     </label>
-                    <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
                   </div>
 
                   <fieldset class="raster-percentile-controls raster-bivariate-range">
@@ -1735,9 +1751,6 @@
                 <div><dt>Horizontal</dt><dd id="raster-bivariate-statistics-x-label"></dd></div>
                 <div><dt>Vertical</dt><dd id="raster-bivariate-statistics-y-label"></dd></div>
               </dl>
-              <p class="raster-bivariate-density-legend">
-                Larger, brighter squares contain more paired pixels.
-              </p>
               <output class="raster-bivariate-histogram-summary"
                 id="raster-bivariate-histogram-summary" aria-live="polite"></output>
             </section>
@@ -2320,6 +2333,16 @@
       </form>
     </dialog>
 
+    <dialog id="published-map-delete-dialog" class="saved-map-view-dialog" aria-labelledby="published-map-delete-heading" aria-describedby="published-map-delete-warning">
+      <form method="dialog">
+        <h2 id="published-map-delete-heading">Delete <span id="published-map-delete-target"></span>?</h2>
+        <p id="published-map-delete-warning">The shared map link and private edit link will stop working. Shared drawings will stay intact. Only a site administrator can restore the map.</p>
+        <div class="saved-map-view-dialog-actions">
+          <button type="submit" value="cancel" class="secondary-button" autofocus>Cancel</button>
+          <button type="submit" value="delete" class="secondary-button is-danger">Delete map</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading" aria-describedby="shared-map-blocker-reasons">
       <form>
         <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
@@ -2372,7 +2395,7 @@
             <button id="publish-map-copy" type="button" class="secondary-button">Copy shared map link</button>
           </div>
           <label>Private edit link<input id="publish-map-edit-link" readonly spellcheck="false" aria-describedby="publish-map-edit-help"></label>
-          <p id="publish-map-edit-help">Save this link somewhere private. Anyone with it can edit this map.</p>
+          <p id="publish-map-edit-help">Save this link somewhere private. Anyone with it can edit or delete this map.</p>
           <div class="saved-map-view-dialog-actions">
             <a id="publish-map-open-editor" target="_blank" rel="noopener">Open map editor</a>
             <button id="publish-map-copy-editor" type="button" class="secondary-button">Copy private edit link</button>

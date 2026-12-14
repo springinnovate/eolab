@@ -75,12 +75,28 @@ def test_configuration_endpoint_reads_environment(
     monkeypatch: pytest.MonkeyPatch,
     version_file_path: Path,
 ) -> None:
-    """Expose the deployment environment through the public configuration."""
+    """Check Ask defaults and overrides while keeping server settings private.
+
+    Args:
+        configured_environment: Complete baseline environment fixture.
+        monkeypatch: Isolates deployment settings for this test.
+        version_file_path: Version file for the test application.
+    """
+    monkeypatch.delenv("EOLAB_ASK_DAILY_CALLS", raising=False)
+    monkeypatch.delenv("EOLAB_ASK_KEY_CALLS_PER_MINUTE", raising=False)
+    monkeypatch.delenv("EOLAB_ASK_KEY_DAILY_CALLS", raising=False)
+    defaults = load_settings(version_file_path)
+    assert defaults.ask_daily_calls == 10_000
+    assert defaults.ask_key_calls_per_minute == 16
+    assert defaults.ask_key_daily_calls == 32
+
     monkeypatch.setenv("APP_TITLE", "WWF EOLab")
     monkeypatch.setenv("CATALOG_URL", "https://catalog.example.test")
     monkeypatch.setenv("EOLAB_OPENAI_API_KEY", "test-only-provider-credential")
     monkeypatch.setenv("EOLAB_OPENAI_MODEL", "test-model")
     monkeypatch.setenv("EOLAB_ASK_DAILY_CALLS", "12")
+    monkeypatch.setenv("EOLAB_ASK_KEY_CALLS_PER_MINUTE", "3")
+    monkeypatch.setenv("EOLAB_ASK_KEY_DAILY_CALLS", "9")
 
     client = TestClient(create_app(version_file_path))
     response = client.get("/api/config")
@@ -111,6 +127,8 @@ def test_configuration_endpoint_reads_environment(
     ) == (32, 134217728)
     assert "valid-admin-password" not in repr(settings)
     assert settings.ask_daily_calls == 12
+    assert settings.ask_key_calls_per_minute == 3
+    assert settings.ask_key_daily_calls == 9
     assert "test-only-provider-credential" not in repr(settings)
     assert client.get("/api/ask/status").json() == {"enabled": True, "authorized": False}
     assert "http://geoserver:8080" not in response.text
@@ -1299,6 +1317,8 @@ def test_load_settings_rejects_blank_version(
         ("RASTER_STATISTICS_MAX_WAITERS", "1.5"),
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "invalid"),
         ("EOLAB_ASK_DAILY_CALLS", "1.5"),
+        ("EOLAB_ASK_KEY_CALLS_PER_MINUTE", "1.5"),
+        ("EOLAB_ASK_KEY_DAILY_CALLS", "1.5"),
     ),
 )
 def test_load_settings_rejects_malformed_number(
@@ -1391,6 +1411,8 @@ def test_load_settings_rejects_invalid_scan_path_lists(
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "nan"),
         ("RASTER_STATISTICS_QUEUE_WAIT_SECONDS", "inf"),
         ("EOLAB_ASK_DAILY_CALLS", "-1"),
+        ("EOLAB_ASK_KEY_CALLS_PER_MINUTE", "0"),
+        ("EOLAB_ASK_KEY_DAILY_CALLS", "0"),
     ),
 )
 def test_load_settings_rejects_out_of_range_number(

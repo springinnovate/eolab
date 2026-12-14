@@ -403,8 +403,14 @@ function createFakeControlsView() {
         setUnivariateHistogramVisible(isVisible) {
             this.univariateHistogramVisible = isVisible;
         },
-        setBivariateAvailability(canEnter, guidance, hasPair) {
-            this.bivariateAvailability = { canEnter, guidance, hasPair };
+        /** Capture the layers, axis assignments and comparison hint shown to the user.
+         * @param {{key:string,label:string,unit:string,categorical:boolean}[]} choices Layers in map order.
+         * @param {string[]} keys X and Y keys, or no keys when unavailable.
+         * @param {string} guidance Help for the comparison checkbox.
+         * @return {void}
+         */
+        setBivariateAvailability(choices, keys, guidance) {
+            this.bivariateAvailability = { canEnter: keys.length === 2, guidance, hasPair: choices.length >= 2, choices, keys };
         },
         readBivariatePercentiles(axis) {
             return this.bivariatePercentiles?.[axis] ?? { lower: 5, middle: 50, upper: 95, rescale: false };
@@ -860,6 +866,12 @@ test("inspection summaries describe bounded raster participation and asynchronou
     assert.equal(snapshots.at(-1).source, "Top 2 of 17 visible rasters");
     assert.match(snapshots.at(-1).scope, /2D/);
     assert.equal(h.controlsView.layerHistograms.length, 2);
+    const last = h.mapLayers.retainedRecords.at(-1).entry;
+    h.controlsView.handlers.onBivariateAxisChange("y", last.key);
+    await flushPromises();
+    assert.equal(h.controlsView.pairedPresentation.yLabel, last.label);
+    assert.ok(h.controlsView.layerHistograms.some(card => card.key === last.key));
+    assert.equal(snapshots.at(-1).source, "2 of 17 visible rasters");
     h.controlsView.handlers.onBivariateModeChange("overlay");
     await flushPromises();
     assert.equal(h.controlsView.layerHistograms.length, 16);
@@ -2692,7 +2704,7 @@ test('2D click requests both axes even when neither published extent contains th
     h.destroy();
 });
 
-test('active 2D analysis follows the top raster pair and exposes X Y badges', async () => {
+test('2D keeps the chosen axes on reorder and updates samples, colors and badges on selection', async () => {
     const pairedRequests = [];
     const pointRequests = [];
     const renderingSelections = [];
@@ -2760,9 +2772,18 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
     assert.equal(pointRequests.length, 2);
     assert.deepEqual(h.controlsView.pairedHighlight, {xValue: 4, yValue: 9});
 
+    const readsBeforeReorder = pairedRequests.length;
+    h.mapLayers.reorder(bottom.key, 0);
+    await flushPromises();
+    assert.equal(h.controlsView.activeLayer.label, bottom.label);
+    assert.deepEqual(h.controlsView.bivariateAvailability.keys, [middle.key, top.key]);
     h.mapLayers.reorder(bottom.key, 1);
     await flushPromises();
     assert.equal(h.controlsView.bivariateMode.active, true);
+    assert.equal(pairedRequests.length, readsBeforeReorder,
+        'Reordering the map must not change a valid comparison');
+    h.controlsView.handlers.onBivariateAxisChange('x', bottom.key);
+    await flushPromises();
     assert.deepEqual(
         h.mapLayers.snapshots().map((layer) => [
             layer.item.id.replace(/^geotiff-/, ''),
@@ -2771,6 +2792,10 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
         [['top', 'Y'], ['bottom', 'X'], ['middle', null]],
     );
     assert.deepEqual(pairedRequests.at(-1), ['bottom', 'top']);
+    h.viewer.exploreAt({lng: -74, lat: 41});
+    await flushPromises();
+    assert.deepEqual(pointRequests.slice(-2), ['geotiff-bottom', 'geotiff-top']);
+    assert.deepEqual(h.controlsView.pairedHighlight, {xValue: 4, yValue: 9});
     assert.deepEqual(
         new Set(renderingSelections.at(-1)),
         new Set([top.key, bottom.key]),
@@ -2789,9 +2814,9 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
             layer.item.id.replace(/^geotiff-/, ''),
             layer.roleBadge?.label ?? null,
         ]),
-        [['top', null], ['bottom', 'Y'], ['middle', 'X']],
+        [['top', null], ['bottom', 'X'], ['middle', 'Y']],
     );
-    assert.deepEqual(pairedRequests.at(-1), ['middle', 'bottom']);
+    assert.deepEqual(pairedRequests.at(-1), ['bottom', 'middle']);
     assert.deepEqual(
         new Set(renderingSelections.at(-1)),
         new Set([middle.key, bottom.key]),
@@ -2803,6 +2828,35 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
     assert.ok(h.mapLayers.snapshots().every((layer) => layer.roleBadge === null));
     assert.equal(h.mapLayers.getLeafletLayer(bottom.key).opacity, 0.4);
     h.destroy();
+});
+
+test("late results cannot replace a new pair after a menu choice or categorical change", async t => {
+    const pending = createDeferred();
+    let firstSignal;
+    const h = visibleLayerFixture(undefined, {
+        loadPairedStatistics: async (_x, _y, _area, signal) => {
+            if (firstSignal) return pairedStatistics();
+            firstSignal = signal;
+            return pending.promise;
+        },
+    });
+    t.after(() => h.destroy());
+    for (const name of ["low", "middle", "high"]) await h.viewer.show(createRasterItem(name));
+    const [high, middle, low] = h.mapLayers.retainedRecords;
+    h.controlsView.handlers.onBivariateModeChange("bivariate");
+    await flushPromises();
+    h.controlsView.handlers.onBivariateAxisChange("y", low.entry.key);
+    await flushPromises();
+    assert.equal(firstSignal.aborted, true);
+    pending.resolve({...pairedStatistics(), pairedSampleCount: 99});
+    await flushPromises();
+    assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
+    assert.equal(h.controlsView.pairedPresentation.yLabel, low.entry.label);
+    high.adapter.applySavedState(high, {...high.adapter.exportSavedState(high),
+        mode: "categorical", categorical: categoricalAppearance()});
+    await flushPromises();
+    assert.deepEqual(h.controlsView.bivariateAvailability.keys, [middle.entry.key, low.entry.key]);
+    assert.equal(h.controlsView.pairedPresentation.xLabel, middle.entry.label);
 });
 
 test('visible policy keeps 2D explicit and restores ordinary opacity when a pair is hidden', async () => {
@@ -3039,6 +3093,11 @@ test('a vector AOI drives both histogram modes and invalidation cannot fall back
     }
     h.controlsView.handlers.onBivariateModeChange('bivariate');await flushPromises();
     assert.deepEqual(pairedAreas.at(-1).catalogSelection, aoi.selection);
+    const beforeChange = pairedAreas.length;
+    h.controlsView.handlers.onBivariateAxisChange("y", h.mapLayers.snapshots().at(-1).key);
+    await flushPromises();
+    assert.equal(pairedAreas.length, beforeChange + 1);
+    assert.deepEqual(pairedAreas.at(-1).catalogSelection, aoi.selection);
     assert.deepEqual(h.viewer.getSelectedArea().catalogSelection, aoi.selection);
     h.viewer.exploreAt({lng:-74,lat:41}); await flushPromises();
     assert.deepEqual(h.viewer.getSelectedArea().catalogSelection, aoi.selection);
@@ -3149,6 +3208,7 @@ test("published styles survive histogram, palette, category and paired actions w
         Promise.resolve(createLayerStatistics(item)), {clock}, {styleEditingEnabled: false,
         onBivariateRenderingChange: keys => renderingSelections.push(keys)});
     try {
+        await h.viewer.show(createRasterItem("third"));
         await h.viewer.show(createRasterItem("first"));
         await h.viewer.show(createRasterItem("second"));
         await flushPromises();
@@ -3176,14 +3236,17 @@ test("published styles survive histogram, palette, category and paired actions w
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
         assert.equal(h.viewer.openStyle(y.entry.key), false);
         actions.onBivariatePaletteChange("different");
-        actions.onBivariateSwapAxes();
+        await actions.onBivariateSwapAxes();
+        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge?.label), ["Y", "X", undefined]);
+        actions.onBivariateAxisChange("x", h.mapLayers.snapshots()[2].key);
+        await flushPromises();
         h.controlsView.bivariatePercentiles.x = {lower: 25, middle: 50, upper: 75, rescale: true};
         actions.onBivariatePercentileInput("x");
         clock.flush();
         assert.equal(Number(h.controlsView.bivariateRanges.x.values.lower), 8, "The 25th percentile is still available");
         assert.equal(h.controlsView.bivariateRanges.x.settings.rescale, false);
         assert.deepEqual(renderingSelections, []);
-        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge.label), ["X", "Y"]);
+        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge?.label), ["Y", undefined, "X"]);
         assert.equal(layer.parameters.env, ordinary);
         assert.equal(layer.opacity, 0.35);
         assert.equal(h.mapLayers.snapshots()[0].effectiveOpacity, 0.35);
@@ -3199,12 +3262,14 @@ test("published styles survive histogram, palette, category and paired actions w
 
 test("placing the first square in 2D reads just that box for the visible pair", async () => {
     const pairedAreas = [];
+    const pairs = [];
     const ordinaryAreas = [];
-    const h = visibleLayerFixture(async (item, area) => {
+    const h = visibleLayerFixture(async (item, area, _signal, _fetch, codes) => {
         ordinaryAreas.push({id: item.id, area});
-        return createLayerStatistics(item, area);
+        return createCategoryStatistics(item, area, codes);
     }, {
-        loadPairedStatistics: async (_x, _y, area) => {
+        loadPairedStatistics: async (x, y, area) => {
+            pairs.push([x.id, y.id]);
             pairedAreas.push(area);
             return pairedStatistics();
         },
@@ -3214,7 +3279,20 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         assert.equal(h.controlsView.bivariateAvailability.hasPair, false);
         await h.viewer.show(createRasterItem("second"));
         assert.equal(h.controlsView.bivariateAvailability.hasPair, true);
+        await h.viewer.show(createRasterItem("third"));
+        await h.viewer.show(createRasterItem("categories"));
+        const [category, third, second, first] = h.mapLayers.snapshots();
+        editCategoricalAppearance(h, category.key);
+        assert.equal(h.controlsView.bivariateAvailability.canEnter, true,
+            "A categorical layer above continuous rasters must not block 2D");
+        assert.deepEqual(h.controlsView.bivariateAvailability.keys, [third.key, second.key]);
         h.controlsView.compareNextBox = true;
+        await h.controlsView.handlers.onBivariateSwapAxes();
+        assert.deepEqual(h.controlsView.bivariateAvailability.keys, [second.key, third.key]);
+        await h.controlsView.handlers.onBivariateSwapAxes();
+        h.controlsView.handlers.onBivariateAxisChange("x", first.key);
+        h.controlsView.handlers.onBivariateAxisChange("y", category.key);
+        h.controlsView.handlers.onBivariateAxisChange("y", first.key);
         h.viewer.setSamplingBoxPointerEnabled(true, {explicit: true});
         assert.deepEqual(pairedAreas, []);
         h.viewer.exploreAt({lng: 4, lat: 2}, {histogram: true});
@@ -3224,6 +3302,7 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         assert.equal(area.kind, "samplingBox");
         assert.deepEqual(area.samplingBox.center, {longitude: 4, latitude: 2});
         assert.deepEqual(pairedAreas, [area]);
+        assert.deepEqual(pairs, [["geotiff-first", "geotiff-second"]]);
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
         assert.equal(ordinaryAreas.some(read => read.area.kind === "samplingBox"), false);
         h.viewer.exploreAt({lng: 8, lat: 3}, {histogram: true});
@@ -3235,9 +3314,13 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         h.controlsView.handlers.onBivariateModeChange("overlay");
         await flushPromises();
         const boxReads = ordinaryAreas.filter(read => read.area.kind === "samplingBox");
-        assert.deepEqual(boxReads.map(read => read.id).sort(), ["geotiff-first", "geotiff-second"]);
+        assert.deepEqual(boxReads.map(read => read.id).sort(),
+            ["geotiff-categories", "geotiff-first", "geotiff-second", "geotiff-third"]);
         for (const read of boxReads) assert.deepEqual(read.area, latest);
-        for (const card of h.controlsView.layerHistograms) assert.deepEqual(card.statistics.samplingBox, latest.samplingBox);
+        for (const card of h.controlsView.layerHistograms) {
+            if (card.key === category.key) assert.ok(card.categorical);
+            else assert.deepEqual(card.statistics.samplingBox, latest.samplingBox);
+        }
         assert.deepEqual(h.viewer.getSelectedArea(), latest);
         assert.doesNotMatch(h.controlsView.sampleWindowStatus, /paired/i);
     } finally { h.destroy(); }
@@ -3315,7 +3398,7 @@ test("selecting 2D opens paired analysis without a map interaction", async () =>
     assert.equal(pixelRequests.length, 0);
     assert.match(
         controlsView.bivariateAvailability.guidance,
-        /X and Y use combined colors at full opacity/
+        /The map combines their colors at full opacity/
     );
     assert.equal(controlsView.appearanceEnabled, false);
     assert.equal(controlsView.univariateHistogramVisible, false);

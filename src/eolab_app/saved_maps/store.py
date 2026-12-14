@@ -561,8 +561,34 @@ class SavedMapStore:
                 slug, row["revision"], changed_layers, applied, upgrades_format
             )
 
+    def delete_edited_map(self, slug: str, *, edit_token: str, revision: int) -> None:
+        """Hide the active map only if its private edit link and revision still match.
+
+        Args:
+            slug: Published map's fixed URL name.
+            edit_token: Private edit credential for this map.
+            revision: Revision the editor confirmed for deletion.
+
+        Raises:
+            SavedMapError: If the link is invalid, the map changed, or storage fails.
+        """
+        with self.transaction() as cursor:
+            cursor.execute(
+                "SELECT revision FROM saved_maps.maps WHERE slug=%s "
+                "AND edit_token_digest=%s AND deleted_at IS NULL FOR UPDATE",
+                (slug, _map_edit_token_digest(edit_token)),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise SavedMapError(403, INVALID_MAP_EDIT_LINK)
+            if row["revision"] != revision:
+                raise SavedMapError(
+                    409, "This map changed. Reload to review it before deleting it."
+                )
+            self._set_locked_map_deleted(cursor, slug, deleted=True)
+
     def set_map_deleted(self, slug: str, *, deleted: bool) -> None:
-        """Hide or restore a published map while retaining its URL and configuration.
+        """Hide or restore a published map for a site administrator.
 
         Actual state changes advance the revision so an older editor cannot save
         over a restored map. Repeated requests for the same state do nothing.
@@ -586,10 +612,23 @@ class SavedMapStore:
                 raise SavedMapError(404, "Saved map not found.")
             if (row["deleted_at"] is not None) == deleted:
                 return
-            cursor.execute(
-                "UPDATE saved_maps.maps SET deleted_at=CASE WHEN %s THEN clock_timestamp() ELSE NULL END, revision=revision+1 WHERE slug=%s",
-                (deleted, slug),
-            )
+            self._set_locked_map_deleted(cursor, slug, deleted=deleted)
+
+    def _set_locked_map_deleted(
+        self, cursor: psycopg.Cursor[dict[str, Any]], slug: str, *, deleted: bool
+    ) -> None:
+        """Change the locked map's availability and invalidate older drafts and sessions.
+
+        Args:
+            cursor: Transaction holding the row lock for the authorized change.
+            slug: URL name to reserve with the saved configuration.
+            deleted: True to hide the map, False to restore it.
+        """
+        cursor.execute(
+            "UPDATE saved_maps.maps SET deleted_at=CASE WHEN %s THEN clock_timestamp() "
+            "ELSE NULL END, revision=revision+1 WHERE slug=%s",
+            (deleted, slug),
+        )
 
     def update_saved_map(
         self,
