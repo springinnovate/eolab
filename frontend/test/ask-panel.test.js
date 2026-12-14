@@ -192,8 +192,43 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     finish();
     await nextEvent();
     assert.equal(get("ask-transcript").children.length, 14);
+    assert.match(get("ask-context").textContent, /map changed.*name the dataset again/i);
+    panel.setActive(false);
+    panel.setActive(true);
+    await nextEvent();
+    assert.match(get("ask-context").textContent, /map changed/i);
     await send("What other data would help?");
     assert.deepEqual(submissions.at(-1).history, []);
+    assert.equal(get("ask-context").textContent, "");
+    panel.destroy();
+});
+
+test("same-title datasets keep their answer numbers on each accessible action", async () => {
+    const doc = new FakeRasterControlDocument();
+    const references = ["may", "june"].map(id => ({kind:"dataset", collection:"rain", id, title:"Rainfall"}));
+    let action = "add";
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}), datasetAction: () => action,
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"May [1] and June [2]",references}) + "\n"),
+    });
+    panel.setActive(true);
+    await nextEvent();
+    doc.querySelector("#ask-question").value = "Compare rainfall.";
+    doc.querySelector("#ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    const answer = doc.querySelector("#ask-transcript").children[1];
+    for (const state of ["add", "adding", "reveal", "on-map"]) {
+        action = state;
+        panel.refreshDatasets();
+        for (const number of [1, 2]) {
+            const buttons = answer.children[number + 1].querySelectorAll("button");
+            assert.equal(buttons.length, 2);
+            for (const button of buttons) {
+                assert.ok(button.getAttribute("aria-label").includes(`Rainfall [${number}]`));
+            }
+        }
+    }
     panel.destroy();
 });
 
