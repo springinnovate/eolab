@@ -128,14 +128,8 @@ export class AnnotationMapEditor {
         const actions = this.row("annotation-drawing-actions");
         this.save = this.button("Save changes", onSave);
         this.cancel = this.button("Cancel", onCancel);
-        this.help = this.document.createElement("details");
-        const summary = this.document.createElement("summary");
-        summary.textContent = "Drawing help";
-        const text = this.document.createElement("p");
-        text.textContent = "Click to add points. Drag a point to reshape the polygon or drag inside to move it. Click an edge to insert a point. Right-click a point to remove it. Drag outside to pan. Use Tab to reach a point, the arrow keys to move it, Insert to add a point and Delete to remove it. Press Enter on the first point to close and save a new polygon. Escape cancels an unfinished outline.";
-        this.help.append(summary, text);
         actions.append(this.instruction, this.save, this.cancel);
-        this.strip.append(header, this.disclosure, this.fields, this.noteField, this.error, this.problem, actions, this.help);
+        this.strip.append(header, this.disclosure, this.fields, this.noteField, this.error, this.problem, actions);
         this.strip.addEventListener("keydown", event => {
             if (event.key.startsWith("Arrow")) event.stopPropagation();
             if (event.key !== "Enter" || event.isComposing) return;
@@ -183,6 +177,7 @@ export class AnnotationMapEditor {
                 onHistory(event.shiftKey);
             }
             if (event.key === "Escape") {
+                if (event.target.closest?.("input, textarea") && !this.strip.contains(event.target)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 onCancel();
@@ -283,7 +278,7 @@ export class AnnotationMapEditor {
      */
     renderStrip(draft, changed) {
         const {isNew, polygon, review = false} = draft;
-        const {personal, shared, canRedo} = this.options;
+        const {personal, shared, canRedo, canPickPolygon} = this.options;
         const n = polygon.vertices.length;
         const action = shared ? "Close and share" : "Close polygon";
         this.heading.textContent = this.layerName;
@@ -295,7 +290,6 @@ export class AnnotationMapEditor {
         if (changed) {
             this.showSaveStatus(review ? "Saving…" : "", "");
             this.showNotes(!isNew && !!polygon.note);
-            this.help.open = false;
         }
         if (changed || this.document.activeElement !== this.polygonName) this.polygonName.value = polygon.name;
         if (changed || this.document.activeElement !== this.polygonNote) this.polygonNote.value = polygon.note;
@@ -314,7 +308,9 @@ export class AnnotationMapEditor {
         this.cancel.textContent = review ? "Done drawing" : "Cancel";
         const click = this.leaflet.Browser?.mobile ? "Tap" : "Click";
         this.instruction.textContent = review ? `${click} the map to start another polygon.` :
-            !isNew ? "Drag points to reshape." : !n ? `${click} the map to start a polygon.` :
+            !isNew ? "Drag points to reshape the polygon." :
+            !n && canPickPolygon ? `${click} a polygon to edit it or an empty spot to draw.` :
+            !n ? `${click} the map to start a polygon.` :
                 n === 1 ? "Add at least two more points." : n === 2 ? "Add at least one more point." :
                     `${click} the first point to close.`;
     }
@@ -326,7 +322,7 @@ export class AnnotationMapEditor {
      * @param {import("./model.js").AnnotationStyle|null} [style=this.style] Draft fill color and label appearance; the editing border remains distinct.
      * @param {string} [layerName=this.layerName] Destination layer's display name.
      * @param {string|null} [contributor=this.contributor] Contributor name or null for imported metadata.
-     * @param {{shared:boolean,personal:boolean,canRedo:boolean}} [options=this.options] Drawing permissions and point history.
+     * @param {{shared:boolean,personal:boolean,canRedo:boolean,canPickPolygon:boolean}} [options=this.options] Drawing permissions and point history.
      * @return {void}
      */
     render(draft, message = "", style = this.style, layerName = this.layerName, contributor = this.contributor, options = this.options) {
@@ -398,8 +394,8 @@ export class AnnotationMapEditor {
             }
         }
         vertices.forEach((point, index) => this.addVertexMarker(point, index));
-        if (changed && !draft.isNew) this.focusTextField("name");
-        if (changed && draft.isNew) this.map.getContainer().focus({preventScroll: true});
+        if (entering && !draft.isNew) this.focusTextField("name");
+        else if (changed) this.map.getContainer().focus({preventScroll: true});
     }
 
     /**

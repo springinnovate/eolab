@@ -294,7 +294,7 @@ test("ordinary drawings remain local until explicitly linked; linking includes f
     assert.equal(h.server.record.collection.name, "Original drawing");
     assert.equal(h.saved.at(-1).layers[0].drawingSource.pending, false);
     h.controller.model.beginPolygon(h.layer.id);
-    await assert.rejects(h.controller.ensureDrawingSource(h.key), /unfinished polygon/);
+    await assert.rejects(h.controller.ensureDrawingSource(h.key), /Finish or cancel the polygon/);
 });
 
 test("edits made during a failed source request remain in the persisted local document", async () => {

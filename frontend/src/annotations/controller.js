@@ -26,6 +26,15 @@ function getSavedPolygonBounds(leaflet, polygons) {
     return bounds;
 }
 
+/** Describe the layer label and the name that Map layers can restore.
+ * @param {import("./model.js").AnnotationLayer} layer Personal drawing or retained view.
+ * @return {{label:string,sourceName:string,customName:string|null}} Map layer names.
+ */
+function drawingLayerNames(layer) {
+    const sourceName = layer.originalName ?? layer.drawingSource?.sourceName ?? layer.name;
+    return {label: layer.name, sourceName, customName: layer.name === sourceName ? null : layer.name};
+}
+
 /** Own local and linked drawing views, isolated polygon drafts and serialized saves. */
 export class AnnotationController {
     /**
@@ -228,7 +237,7 @@ export class AnnotationController {
         void this.save();
     }
 
-    /** Change a personal layer name without altering polygon or contributor names.
+    /** Rename a personal drawing from the device list or map editor using the map’s name controls when attached.
      * @param {string} id Personal layer identifier.
      * @param {string} name Layer name from the limited text field.
      * @return {void}
@@ -236,10 +245,29 @@ export class AnnotationController {
      */
     renameDrawing(id, name) {
         const layer = this.model.layer(id);
-        if (!this.isPersonalDrawing(layer) || !name.trim() || layer.name === name.trim()) return;
-        layer.name = name.trim();
-        if (this.layers.has(id)) this.refreshLayer(id);
-        if ((this.model.draft ?? this.review)?.layerId === id) this.renderEditor();
+        const label = name.trim();
+        if (!this.isPersonalDrawing(layer) || !label || layer.name === label) return;
+        if (this.layers.has(id)) this.mapLayers.renameLayer(`local:annotation:${id}`, label === layer.originalName ? null : label);
+        else this.applyDrawingName(layer, label);
+    }
+
+    /** Keep the saved label, polygon list and active drawing in sync with a rename or restore.
+     * @param {import("./model.js").AnnotationLayer} layer Drawing on this device.
+     * @param {string} label Display name from Map layers or the device list.
+     * @return {void}
+     */
+    applyDrawingName(layer, label) {
+        if (!layer.drawingSource) {
+            layer.originalName ??= layer.name;
+            if (label === layer.originalName) delete layer.originalName;
+        }
+        layer.name = label;
+        if (this.layers.has(layer.id)) {
+            this.panel.renameLayer(`local:annotation:${layer.id}`, label);
+            this.controls.get(layer.id).refreshCommandLabels();
+            if ((this.model.draft ?? this.review)?.layerId === layer.id) this.renderEditor();
+            this.refreshInspection();
+        }
         void this.save();
     }
 
@@ -311,7 +339,8 @@ export class AnnotationController {
         const existing = this.model.layers.find(layer => layer.id === localId);
         const layer = existing ?? this.model.importLayer({ ...imported, name });
         if (existing && replacePolygons) layer.polygons = imported.polygons;
-        layer.name = name;
+        if (layer.originalName) layer.originalName = name;
+        else layer.name = name;
         this.sharedLayerIds.add(layer.id);
         if (!this.layers.has(layer.id)) this.attachLayer(layer);
         else this.refreshLayer(layer.id);
@@ -377,8 +406,13 @@ export class AnnotationController {
         const layer = this.model.layers.find(candidate => candidate.id === id);
         if (!layer) return false;
         const previous = this.shared.get(id);
-        const renamed = data.name && data.name !== layer.name;
-        if (renamed) layer.name = data.name;
+        const joining = !previous && !this.sharedLayerIds.has(id);
+        const renamed = !!data.name && (data.name !== (layer.originalName ?? layer.name) || (joining && !!layer.originalName));
+        if (renamed) {
+            if (joining) delete layer.originalName;
+            if (layer.originalName) layer.originalName = data.name;
+            else layer.name = data.name;
+        }
         const signature = JSON.stringify(data.collections);
         const changed = signature !== previous?.signature;
         const polygons = changed ? data.collections.flatMap(collection => {
@@ -506,7 +540,7 @@ export class AnnotationController {
         const controls = new AnnotationLayerControls(this.document, layer, {
             open: () => this.openControls(key, "info"),
             filter: () => this.onFilter(key),
-            add: () => this.beginPolygon(layer.id),
+            editGeometry: () => this.beginPolygon(layer.id),
             share: () => this.onShare(layer.id),
             color: color => this.onColor(layer.id, color),
             renameContributor: () => this.onRenameContributor(layer.id),
@@ -514,9 +548,9 @@ export class AnnotationController {
             exportGeoJSON: () => void this.exportGeoJSONFile(layer.id),
             edit: (id, field) => this.beginPolygon(layer.id, id, field),
             removePolygon: id => this.perform(() => this.deletePolygon(layer.id, id)),
-            change: (rebuild = true) => this.perform(() => {
+            change: () => this.perform(() => {
                 validateAnnotationStyle(layer.style);
-                this.refreshLayer(layer.id, rebuild);
+                this.refreshLayer(layer.id);
                 this.save();
             }),
             opacity: opacity => this.mapLayers.setOpacity(key, opacity),
@@ -543,7 +577,7 @@ export class AnnotationController {
                 typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
                 legend: this.layerLegend(layer),
                 requestRemoval: remove => this.isPersonalDrawing(layer) ? remove() : controls.requestRemoval(remove),
-                canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions,
+                canFilter: true, detailsControl: controls.viewPolygons, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)
                     ? `${matchingAnnotationPolygons(this.displayLayer(layer)).length} of ${this.displayLayer(layer).polygons.length} polygons match` : null }),
@@ -572,6 +606,7 @@ export class AnnotationController {
                 this.refreshLayer(layer.id);
                 this.save();
             },
+            nameChanged: (_record, label) => this.applyDrawingName(layer, label),
             visibilityChanged: (_record, visible) => {
                 layer.visible = visible;
                 this.refreshInspection();
@@ -607,7 +642,8 @@ export class AnnotationController {
             },
         };
         if (layer.drawingSource) controls.setDrawingSource(layer.drawingSource.canEdit);
-        return {source: {key, label: layer.name, isCustom: true, visible: layer.visible, opacity: layer.opacity}, adapter};
+        return {source: {key, ...drawingLayerNames(layer),
+            isCustom: true, visible: layer.visible, opacity: layer.opacity}, adapter};
     }
 
     /** Describe the layer's polygon colors for the neutral Map layers legend.
@@ -784,7 +820,7 @@ export class AnnotationController {
     }
 
     /**
-     * Edit a polygon shape, name and notes in one draft; saved polygons stay unchanged until Save.
+     * Start a new outline or edit a saved polygon’s shape, name and notes together.
      * @param {string} layerId Annotation layer identifier.
      * @param {string|null} [polygonId=null] Existing polygon or new drawing.
      * @param {"name"|"note"|null} [field=null] Focus the requested text field; otherwise focus Name on entry.
@@ -871,8 +907,10 @@ export class AnnotationController {
         const layer = draft ? this.model.layer(draft.layerId) : null;
         const sharing = this.shared.get(layer?.id);
         const contributor = sharing?.contributors?.find(person => person.own)?.name;
+        const canPickPolygon = !!draft?.isNew && !draft.polygon.vertices.length && layer.visible && layer.opacity > 0
+            && matchingAnnotationPolygons(layer).length > 0;
         this.editor.render(draft, message, layer?.style ?? null, layer?.name ?? "", contributor ?? null,
-            {shared: !!sharing, personal: !!layer && this.isPersonalDrawing(layer), canRedo: !!this.redoPoints.length});
+            {shared: !!sharing, personal: !!layer && this.isPersonalDrawing(layer), canRedo: !!this.redoPoints.length, canPickPolygon});
     }
 
     /** Check permission again when the user commits or reopens a polygon.
@@ -905,7 +943,8 @@ export class AnnotationController {
         void this.save().then(() => onFinish?.(this.deviceSaveError ? null : `local:annotation:${layerId}`));
     }
 
-    /** Use the next click as point one, even when a text field still has focus.
+    /** Pick a saved polygon when entering Edit geometry, or add a point to a new outline.
+     * After closing a polygon the next click always starts another, including inside an existing polygon.
      * @param {number[]} point Longitude and latitude.
      * @return {void}
      * @throws {Error} If the layer is unavailable, read-only or at its limit.
@@ -917,6 +956,21 @@ export class AnnotationController {
             this.commitReviewText();
             this.model.beginPolygon(layerId);
             this.review = null;
+        } else if (this.model.draft?.isNew && !this.model.draft.polygon.vertices.length) {
+            const {layerId} = this.model.draft;
+            const layer = this.model.layer(layerId);
+            if (layer.polygons.length) {
+                this.requireDrawingAccess(layerId);
+                const hits = this.layers.get(layerId).polygonsAt({lng: point[0], lat: point[1]});
+                const saved = hits.find(hit => layer.polygons.some(polygon => polygon.id === hit.id));
+                if (saved) {
+                    this.model.cancelPolygon();
+                    this.model.beginPolygon(layerId, saved.id);
+                    this.redoPoints = [];
+                    this.updateEditor();
+                    return;
+                }
+            }
         }
         this.model.addVertex(point);
         this.redoPoints = [];
@@ -1013,8 +1067,12 @@ export class AnnotationController {
     refreshLayer(id, rebuild = true, focusPolygon = null) {
         const layer = this.model.layer(id);
         const record = this.mapLayers.getRecord(`local:annotation:${id}`);
-        const labelChanged = record.entry.label !== layer.name;
-        record.entry.label = layer.name;
+        const names = drawingLayerNames(layer);
+        const labelChanged = record.entry.label !== names.label || record.entry.sourceName !== names.sourceName;
+        if (labelChanged) {
+            Object.assign(record.entry, names);
+            this.controls.get(id).refreshCommandLabels();
+        }
         this.panel.renameLayer(`local:annotation:${id}`, layer.name);
         this.layers.get(id).refresh();
         if (rebuild) this.controls.get(id).refresh(focusPolygon);
@@ -1261,7 +1319,7 @@ export class AnnotationController {
         const layer = this.model.layers.find(candidate => `local:annotation:${candidate.id}` === key);
         if (!layer || !this.layers.has(layer.id) || this.shared.has(layer.id)) throw new Error("Choose an available local drawing.");
         if (!this.sourceApi) throw new Error("Saving reusable drawings is unavailable.");
-        if (this.model.draft?.layerId === layer.id) throw new Error("Save or cancel the unfinished polygon before using this drawing.");
+        if (this.model.draft?.layerId === layer.id) throw new Error("Finish or cancel the polygon before using this drawing.");
         if (!layer.drawingSource) {
             let pending = this.creatingDrawingSources.get(layer.id);
             if (!pending) {
@@ -1273,7 +1331,7 @@ export class AnnotationController {
         }
         await this.save();
         if (!this.model.layers.includes(layer) || !this.layers.has(layer.id)) throw new Error("This drawing was removed. Choose an available drawing before saving.");
-        if (this.model.draft?.layerId === layer.id) throw new Error("Save or cancel the unfinished polygon before using this drawing.");
+        if (this.model.draft?.layerId === layer.id) throw new Error("Finish or cancel the polygon before using this drawing.");
         this.requireSavedDrawing(layer);
         return layer.drawingSource.id;
     }
@@ -1285,7 +1343,7 @@ export class AnnotationController {
      */
     async createDrawingSource(layer) {
         await this.saveForSharing();
-        if (this.model.draft?.layerId === layer.id) throw new Error("Save or cancel the unfinished polygon before using this drawing.");
+        if (this.model.draft?.layerId === layer.id) throw new Error("Finish or cancel the polygon before using this drawing.");
         const collection = exportDrawingCollection(layer);
         const record = await this.sourceApi.create(layer.id, collection);
         const restored = readDrawingView(record, layer.id);
@@ -1343,10 +1401,10 @@ export class AnnotationController {
         if (!this.loaded) throw new Error("Wait for your saved drawings to open.");
         if (this.savePromise) await this.savePromise;
         const peers = this.model.layers.filter(layer => layer.drawingSource?.id === definition.drawingLayerId);
-        if (peers.some(layer => this.drawingHasLocalChanges(layer))) throw new Error("This drawing has local changes. Save or cancel its unfinished polygon; if saving conflicts, download your polygons before removing this view and reopening the saved drawing.");
+        if (peers.some(layer => this.drawingHasLocalChanges(layer))) throw new Error("This drawing has local changes. Finish or cancel the polygon. If your changes conflict, download a copy before you remove and reopen the drawing.");
         const record = await this.sourceApi.get(definition.drawingLayerId);
         if (!isCurrent()) return null;
-        if (this.model.layers.some(layer => layer.drawingSource?.id === record.id && this.drawingHasLocalChanges(layer))) throw new Error("This drawing has local changes. Save or cancel its unfinished polygon; if saving conflicts, download your polygons before removing this view and reopening the saved drawing.");
+        if (this.model.layers.some(layer => layer.drawingSource?.id === record.id && this.drawingHasLocalChanges(layer))) throw new Error("This drawing has local changes. Finish or cancel the polygon. If your changes conflict, download a copy before you remove and reopen the drawing.");
         const layer = readDrawingView(record, this.model.newId(), {
             name: definition.customName, visible: definition.visible, opacity: definition.opacity, style: definition.appearance,
         });
@@ -1356,7 +1414,7 @@ export class AnnotationController {
         const register = adapter.added, discard = adapter.discardStaged;
         adapter.added = () => {
             if (this.model.layers.some(peer => peer.drawingSource?.id === record.id && this.drawingHasLocalChanges(peer))) {
-                throw new Error("This drawing has local changes. Save or cancel its unfinished polygon before reopening it.");
+                throw new Error("This drawing has local changes. Finish or cancel the polygon before reopening this drawing.");
             }
             this.model.checkLayerAddition(layer, true);
             this.acceptDrawingSource(record);
@@ -1530,7 +1588,7 @@ export class AnnotationController {
                             failedSources.add(layer.drawingSource.id);
                             if (this.model.layers.some(candidate => candidate.id === layer.id)) this.drawingSaveErrors.set(layer.id, error.status === 409
                                 ? "this drawing changed in another tab. Download your local polygons before removing this view and reopening the saved drawing."
-                                : `Could not save changes to the saved drawing: ${error.message} Retry saving; your local polygons are preserved on this device.`);
+                                : `Could not save changes to the saved drawing: ${error.message} Your polygons are on this device. Choose Retry saving.`);
                         }
                     }
                 }

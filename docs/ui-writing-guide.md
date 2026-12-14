@@ -52,7 +52,7 @@ when the format helps identify it.
 
 | Word | Use it when | Example |
 | --- | --- | --- |
-| Download | The person gets a file, including one the browser creates on the spot. | **Download raster**, **Download polygons**, **Download CSV** |
+| Download | The person gets a file, including one the browser creates on the spot. | **Download**, **Download GeoTIFF**, **Download CSV** |
 | Prepare | EOLab starts making a file that will be available later. | **Prepare GeoTIFF** |
 | Export | The task is to create data in a specific format, in EOLab or another application. | **Export area statistics over time (CSV)** |
 | Save | An edit becomes part of a drawing, scenario or map. Name the audience when it matters. | **Save changes for everyone** |
@@ -77,7 +77,7 @@ use **Change area** to choose a smaller area.
 **Apply to this layer**. Give people **Discard preview** while they can still
 leave the layer unchanged.
 
-**Downloading a vector layer**
+**Downloading a GeoPackage layer**
 
 Use **Download** in the layer’s **More actions** menu. Use **Download whole
 layer** when a filter is active. Both save one GeoPackage with all the
@@ -309,17 +309,21 @@ Use **Deleted** after removal.
 ## Drawings and sharing
 
 - Start a personal layer with **New drawing layer** in **Add data** under
-  **Drawing layers**. Use **Add polygon** to resume drawing. Distinguish
-  **Layer name**, **Polygon name** and **Your name**.
+  **Drawing layers**. Change the label in **Map layers** with **Rename layer**
+  or **Restore original name**. Keep **Layer name**, **Polygon name** and
+  **Your name** distinct.
+- **Edit geometry** starts a new polygon or lets the person select a saved
+  polygon to reshape. **View polygons** opens the list of saved polygons.
 - Use **Close polygon** for a new outline and **Close and share** for a
   contribution. Explain who can see it before the person closes it.
   **Done drawing** leaves the tool. **Save changes** applies edits to
   an existing polygon.
 - **Remove from map** keeps personal drawings **on this device**.
   Use **Delete drawing layer** for deleting the saved copy and offer
-  **Download polygons** before deletion.
-- **Download polygons** gives the person a GeoJSON file with all saved
-  polygons, including those hidden by a filter.
+  **Download** before deletion.
+- Use **Download** for a drawing layer, even when a filter is active.
+  Explain in the dialog that the GeoJSON file includes all saved polygons,
+  including those hidden by a filter.
 - Explain what **Share layer link** allows. For a personal drawing, anyone
   with the link can read all saved polygons, including hidden ones. The
   browser that created the drawing keeps editing rights.
@@ -345,9 +349,9 @@ Use **Enter access key** to open the form and **Use key** to submit it.
 Spell out the full effect of **Forget all access keys in this browser**.
 
 Use **Your uploads** for files the person has supplied. Explain who can see
-the data, where it is stored and when it expires. In **Edit geometry**,
-each time someone chooses **Save changes**, EOLab stores a new private copy
-of the whole layer on the server for seven days. Only the uploading browser
+the data, where it is stored and when it expires. For a GeoPackage layer,
+each time someone chooses **Save changes** in **Edit geometry**, EOLab
+stores a new private copy of the whole layer on the server for seven days. Only the uploading browser
 can access it. Name the object being removed, whether it is a map layer,
 an upload or a field.
 

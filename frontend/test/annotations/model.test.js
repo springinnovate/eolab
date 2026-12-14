@@ -34,7 +34,7 @@ test("unfinished and cancelled edits never replace persisted polygons", () => {
     assert.deepEqual(annotations.document(), original);
     annotations.beginPolygon(layer.id);
     annotations.addVertex([0, 0]);
-    assert.throws(() => annotations.savePolygon(), /at least 3 vertices/);
+    assert.throws(() => annotations.savePolygon(), /at least 3 points/);
     assert.deepEqual(annotations.document(), original);
     assert.ok(annotations.draft);
 });
@@ -86,7 +86,7 @@ test("first-vertex deletion of an unfinished drawing can be undone", () => {
 
 test("invalid polygons explain too few vertices, crossings, duplicate and empty geometry", () => {
     for (const vertices of [[], [[0,0]], [[0,0],[1,1]]]) assert.match(polygonValidationMessage(vertices), /at least 3/);
-    assert.match(polygonValidationMessage([[0,0],[2,2],[0,2],[2,0]]), /edges cross/);
+    assert.match(polygonValidationMessage([[0,0],[2,2],[0,2],[2,0]]), /edges cross.*Move or delete a point/);
     assert.match(polygonValidationMessage([[0,0],[1,0],[2,0]]), /enclose an area|overlap/);
     assert.match(polygonValidationMessage([[0,0],[2,0],[2,2],[0,0]]), /same position/);
     assert.match(polygonValidationMessage([[0,0],[200,0],[0,2]]), /map bounds/);
@@ -146,6 +146,9 @@ test("stored identities, appearance and drawing limits are validated", () => {
     invalid.layers[0].polygons[0].id = layer.id;
     assert.throws(() => readAnnotationLayers(invalid), /identifiers/);
     invalid.layers[0].polygons[0].id = "polygon";
+    invalid.layers[0].originalName = " ";
+    assert.throws(() => readAnnotationLayers(invalid), /empty or too long/);
+    invalid.layers[0].originalName = "Wetlands";
     invalid.layers[0].style.fillOpacity = 5;
     assert.throws(() => readAnnotationLayers(invalid), /style/);
     invalid.layers[0].style.fillOpacity = 0.25;
@@ -157,7 +160,7 @@ test("stored identities, appearance and drawing limits are validated", () => {
     annotations.beginPolygon(layer.id);
     annotations.draft.polygon.vertices = Array.from({length: MAX_POLYGON_VERTICES}, () => [0, 0]);
     assert.throws(() => annotations.addVertex([0, 0]), /at most/);
-    assert.throws(() => annotations.beginPolygon(layer.id), /Save or cancel/);
+    assert.throws(() => annotations.beginPolygon(layer.id), /Finish or cancel/);
 });
 
 test("stored polygons keep one label preference and their note text", () => {
@@ -228,7 +231,7 @@ test("invalid saves and Cancel preserve all committed polygon fields", () => {
     annotations.beginPolygon(layer.id, polygon.id);
     annotations.updateDraftText("Draft", "Not sent");
     annotations.draft.polygon.vertices = [[0, 0], [1, 1]];
-    assert.throws(() => annotations.savePolygon(), /3 vertices/);
+    assert.throws(() => annotations.savePolygon(), /3 points/);
     assert.deepEqual(annotations.document(), saved);
     assert.throws(() => annotations.updateDraftText("x".repeat(161), "note"), /too long/);
     assert.equal(annotations.draft.polygon.name, "Draft");

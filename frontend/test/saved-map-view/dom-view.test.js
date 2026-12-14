@@ -341,6 +341,8 @@ test("sharing review names every blocker beside the action and clears them on th
     ["#shared-map-blockers", doc.createElement("div")],
     ["#shared-map-blocker-reasons", doc.createElement("ul")],
     ["[data-restricted]", doc.createElement("div")],
+    ["[data-remove-password]", doc.createElement("p")],
+    ["#shared-map-review-heading", doc.createElement("h2")],
     ["[data-password-label]", doc.createElement("label")],
     ['button[type="submit"]', doc.createElement("button")],
     ["[data-cancel]", doc.createElement("button")],
@@ -358,7 +360,7 @@ test("sharing review names every blocker beside the action and clears them on th
   const reasons = controls.get("#shared-map-blocker-reasons");
   const fields = controls.get("[data-restricted]");
   const submit = controls.get('button[type="submit"]');
-  const blocked = view.reviewMapSharing(review, false);
+  const blocked = view.reviewMapSharing(review, false, false);
   assert.deepEqual(reasons.children.map(item => item.textContent), [
     "Routes — Sharing is turned off.", "Wetlands — Enter a sharing key.",
   ]);
@@ -372,7 +374,7 @@ test("sharing review names every blocker beside the action and clears them on th
   controls.get("[data-cancel]").onclick();
   assert.equal(await blocked, null);
 
-  const allowed = view.reviewMapSharing({ ...review, datasets: [eligible] }, false);
+  const allowed = view.reviewMapSharing({ ...review, datasets: [eligible] }, false, false);
   assert.equal(notice.hidden, true);
   assert.equal(reasons.children.length, 0);
   assert.equal(submit.disabled, false);
@@ -383,6 +385,26 @@ test("sharing review names every blocker beside the action and clears them on th
   password.value = "test map password";
   form.onsubmit({ preventDefault() {} });
   assert.deepEqual(await allowed, { confirmed: true, review_id: "review", password: "test map password" });
+
+  const publicReview = {datasets: [], password_required: false, review_id: "public"};
+  const warning = controls.get("[data-remove-password]");
+  const removal = view.reviewMapSharing(publicReview, true, true);
+  assert.equal(warning.hidden, false);
+  assert.equal(submit.textContent, "Remove password and save");
+  assert.equal(fields.hidden, true);
+  assert.equal(password.required, false);
+  form.onsubmit({preventDefault() {}});
+  assert.deepEqual(await removal, {confirmed: true, review_id: "public", remove_password: true});
+
+  for (const protectedMap of [false, true]) {
+    const edit = view.reviewMapSharing({...review, datasets: [eligible]}, true, protectedMap);
+    assert.equal(warning.hidden, true);
+    assert.equal(password.required, !protectedMap);
+    assert.equal(controls.get("[data-password-label]").textContent.includes("leave blank"), protectedMap);
+    assert.equal(submit.textContent, "Save map");
+    controls.get("[data-cancel]").onclick();
+    assert.equal(await edit, null);
+  }
 });
 
 test("publication dialog shows separate public and private links after a successful save", async () => {

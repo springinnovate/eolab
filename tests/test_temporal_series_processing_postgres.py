@@ -348,7 +348,7 @@ def test_stack_publishes_named_formulas_in_one_owned_job(
         "10.333333333333334",
     ]
     assert {row["value_type"] for row in rows[2::3]} == {"float"}
-    assert {row["unit"] for row in rows} == {""}
+    assert [row["unit"] for row in rows] == ["K", "K", ""] * 3
     assert {row["variable"] for row in rows} == {TEMPERATURE}
     assert [json.loads(row["aggregates"])[0]["validPixels"] for row in rows[::3]] == [
         2,
@@ -413,6 +413,8 @@ def test_point_only_stack_does_not_authorize_an_unused_vector_area(
     ready = client.get(f"/api/processing/jobs/{job['jobId']}").json()
     assert ready["status"] == "ready", ready
     rows = list(csv.DictReader(StringIO(client.get(ready["result"]["url"]).text)))
+    assert ready["result"]["temporalCoverage"]["unit"] == "K"
+    assert {row["unit"] for row in rows} == {"K"}
     assert [row["value"] for row in rows] == ["10.0", "", "30.0"]
     assert [row["state"] for row in rows] == ["ok", "no_valid_data", "ok"]
     if attached:

@@ -10,7 +10,7 @@ export class RasterDownloadSheet {
     constructor({document, map, list, scrollContainer, getButton}) {
         Object.assign(this, {document, map, list, scrollContainer, getButton});
         this.window = document.defaultView;
-        this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "new", "polygon-choice", "polygon-layer"]
+        this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "new", "polygon-choice", "polygon-layer", "polygon-label"]
             .map(name => [name, document.getElementById(`raster-download-${name}`)]));
         this.radios = [...this.elements.areas.querySelectorAll("input")];
         this.key = null;
@@ -133,6 +133,9 @@ export class RasterDownloadSheet {
         e.source.textContent = draft.source.label;
         const working = job && ACTIVE_JOB_STATES.has(job.status);
         e.areas.hidden = !!draft.jobId || !!pending;
+        const choices = draft.polygonChoices ?? [];
+        const polygon = choices.find(item => item.key === draft.polygonKey);
+        e["polygon-label"].textContent = (polygon ?? choices[0])?.scope === "layer" ? "All matching polygons" : "Selected polygons";
         for (const radio of this.radios) {
             const area = draft.areas[radio.value];
             radio.checked = radio.value === draft.choice;
@@ -140,13 +143,11 @@ export class RasterDownloadSheet {
             const detail = radio.parentElement.querySelector("small");
             if (radio.value === "box") detail.textContent = area ? describeClipArea(area, {detailsOnly: true}) : "Set a sampling box on the map";
             if (radio.value === "polygons") {
-                const choice = draft.polygonChoices?.find(item => item.key === draft.polygonKey);
-                detail.textContent = choice ? choice.label + " · " + choice.count.toLocaleString() + (choice.count === 1 ? " polygon" : " polygons")
-                    : draft.polygonChoices?.length ? "Choose a polygon layer" : "Pick or lasso polygons on the map";
+                detail.textContent = polygon ? polygon.label + " · " + polygon.count.toLocaleString() + (polygon.count === 1 ? " polygon" : " polygons")
+                    : choices.length ? "Choose a polygon layer" : "Pick or lasso polygons on the map";
             }
             if (radio.value === "viewport") detail.textContent = draft.viewportError || "Area visible when you opened this window";
         }
-        const choices = draft.polygonChoices ?? [];
         e["polygon-choice"].hidden = draft.choice !== "polygons" || choices.length < 2;
         if (choices !== this.listedChoices) {
             this.listedChoices = choices;
@@ -159,7 +160,10 @@ export class RasterDownloadSheet {
         e["polygon-layer"].value = draft.polygonKey ?? "";
         e.file.hidden = !!draft.jobId && !pending;
         e.file.textContent = pending ? `${pending.label} · ${describeClipArea(pending.area)}` : "GeoTIFF · Original resolution · Up to 1 GB";
-        const status = pending ? submitting ? "Preparing download…" : `Couldn’t confirm whether the download of “${pending.label}” started.`
+        if (!pending && draft.choice === "polygons" && draft.areas.polygons?.catalogSelection.kind === "localVector") {
+            e.file.textContent += ". To prepare the file, the server receives the included polygons with their names and notes.";
+        }
+        const status = pending ? submitting ? "Preparing download…" : `Couldn’t confirm whether the download of “${pending.label}” started. Check download resends the same request. It finds the existing download or starts one if the first request never arrived.`
             : error || (draft.jobId && !job ? "This download is no longer available." : "");
         if (e.status.textContent !== status) e.status.textContent = status;
         e.prepare.hidden = !!draft.jobId && !pending;

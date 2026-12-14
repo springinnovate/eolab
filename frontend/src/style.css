@@ -5275,8 +5275,8 @@ article.raster-histogram-summary {
 }
 #collapse-panel {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; font-size: 12px;
+  color: var(--text-2); white-space: nowrap;
 }
-#collapse-panel { color: var(--text-2); white-space: nowrap; }
 @media (pointer: coarse) {
   #collapse-panel, .panel-footer button,
   .workspace-disclosure, #data-source-options button { min-height: 44px; }

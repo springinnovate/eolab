@@ -29,6 +29,7 @@ test("one editor forwards private text changes and explicit Save/Cancel intents"
         onSave: () => calls.push(["save"]), onCancel: () => calls.push(["cancel"]),
         onTextChange: (...text) => calls.push(["draft", ...text]),
     });
+    assert.equal(editor.strip.children.some(child => child.tag === "details"), false);
     editor.draft = { polygon: { name: "Polygon 1", note: "" } };
     editor.focusTextField("name");
     assert.equal(document.activeElement, editor.polygonName);
@@ -49,6 +50,14 @@ test("one editor forwards private text changes and explicit Save/Cancel intents"
     assert.equal(escape.defaultPrevented, true);
     editor.focusTextField("note");
     assert.equal(document.activeElement, editor.polygonNote);
+
+    mapElement.classList = {toggle() {}, remove() {}};
+    editor.labelLayout.schedule = () => {};
+    editor.drawing = {addTo() {}, clearLayers() {}};
+    editor.renderStrip = () => {};
+    editor.draft = {isNew: true, polygon: {vertices: []}};
+    editor.render({isNew: false, polygon: {name: "Saved", vertices: []}});
+    assert.ok(document.activeElement === mapElement, "selecting geometry on the map leaves the keyboard closed");
 });
 
 /**

@@ -8,7 +8,8 @@ const view = createSavedMapView({
   createdAt: "2026-09-23T00:00:00Z", viewport: { center: { latitude: 0, longitude: 0 }, zoom: 2 },
   basemap: "none", layers: [],
 });
-const record = { slug: "amazon", title: "Amazon", subtitle: "Priorities", view };
+const mapFields = { slug: "amazon", title: "Amazon", subtitle: "Priorities", view };
+const record = { ...mapFields, passwordProtected: true };
 const editToken = "a".repeat(64);
 
 test("one-layer links exchange only shareable settings with the same-site service", async () => {
@@ -42,7 +43,7 @@ test("map passwords travel only in the same-site publication or unlock body", as
   });
   const sharing = { confirmed: true, review_id: "d".repeat(64), password: "synthetic map password" };
   await client.review(view);
-  const published = await client.create({...record, sharing});
+  const published = await client.create({...mapFields, sharing});
   await client.unlock("amazon", sharing.password);
   assert.deepEqual(calls.map(call => call.url), ["/api/saved-maps/review", "/api/saved-maps", "/api/saved-maps/amazon/unlock"]);
   assert.deepEqual(calls[0].body, view);
@@ -56,13 +57,19 @@ test("admin editing uses a separate authenticated API, fixed slug and revision",
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {
     calls.push({ url, ...options });
-    return new Response(JSON.stringify({ ...record, revision: options.method === "PUT" ? 2 : 1 }));
+    return new Response(JSON.stringify({ ...record, revision: options.method === "PUT" ? 2 : 1, passwordProtected: options.method === "GET" }));
   });
   assert.equal(editableMapSlugFromPath("/admin-eolab/maps/amazon/edit"), "amazon");
   assert.equal(editableMapSlugFromPath("/maps/amazon"), null);
   assert.equal(editableMapSlugFromPath("/?edit=amazon"), null);
-  assert.equal((await client.getForEditing("amazon")).revision, 1);
-  assert.equal((await client.update("amazon", { ...record, slug: "cannot-rename", revision: 1 })).revision, 2);
+  const opened = await client.getForEditing("amazon");
+  assert.equal(opened.revision, 1);
+  assert.equal(opened.passwordProtected, true);
+  const sharing = { confirmed: true, remove_password: true, review_id: "a".repeat(64) };
+  const updated = await client.update("amazon", { ...mapFields, slug: "cannot-rename", revision: 1, sharing });
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.passwordProtected, false);
+  assert.deepEqual(JSON.parse(calls[1].body).sharing, sharing);
   assert.equal(calls[0].url, "/api/admin/saved-maps/amazon");
   assert.equal(calls[1].method, "PUT");
   assert.equal(calls[1].headers["X-EOLab-Admin"], "1");
@@ -70,7 +77,9 @@ test("admin editing uses a separate authenticated API, fixed slug and revision",
   assert.equal(JSON.parse(calls[1].body).revision, 1);
   const malformed = new SavedMapApiClient(async () => new Response(JSON.stringify(record)));
   await assert.rejects(malformed.getForEditing("amazon"), /revision/);
-  await assert.rejects(client.update("amazon", record), /Reload/);
+  const missingStatus = new SavedMapApiClient(async () => Response.json({...mapFields, revision: 1}));
+  await assert.rejects(missingStatus.getForEditing("amazon"), /password/i);
+  await assert.rejects(client.update("amazon", mapFields), /Reload/);
 });
 
 test("private editing sends the fragment as a bearer token only to its editor API", async () => {
@@ -94,14 +103,14 @@ test("private editing sends the fragment as a bearer token only to its editor AP
     return Response.json({ ...record, revision: options.method === "PUT" ? 2 : 1 });
   }, privateMapEditFromLocation(location).token);
   assert.equal((await client.getForEditing("amazon")).revision, 1);
-  assert.equal((await client.update("amazon", { ...record, revision: 1 })).revision, 2);
-  assert.deepEqual(await client.get("amazon"), record);
+  assert.equal((await client.update("amazon", { ...mapFields, revision: 1 })).revision, 2);
+  assert.deepEqual(await client.get("amazon"), mapFields);
   for (const call of calls.slice(0, 2)) {
     assert.equal(call.url, "/api/saved-maps/amazon/edit");
     assert.equal(call.headers.Authorization, `Bearer ${editToken}`);
     assert.equal(call.headers["X-EOLab-Admin"], undefined);
   }
-  assert.deepEqual(JSON.parse(calls[1].body), { ...record, revision: 1 });
+  assert.deepEqual(JSON.parse(calls[1].body), { ...mapFields, revision: 1 });
   assert.equal(calls[2].url, "/api/saved-maps/amazon");
   assert.equal(calls[2].headers, undefined);
   await assert.rejects(client.deletePublishedMap("amazon", 1), /Reload before deleting/);
@@ -122,7 +131,7 @@ test("browser fetch is called without rebinding its receiver to the API client",
     assert.equal(url, "/api/saved-maps/amazon");
     return Promise.resolve(new Response(JSON.stringify(record)));
   });
-  assert.deepEqual(await client.get("amazon"), record);
+  assert.deepEqual(await client.get("amazon"), mapFields);
 });
 
 test("publish and retrieve preserve headings and provider ID through the same-site API", async () => {
@@ -133,11 +142,11 @@ test("publish and retrieve preserve headings and provider ID through the same-si
       ? Response.json({ ...record, editToken }, { status: 201 })
       : Response.json({ ...record, editToken });
   });
-  assert.deepEqual(await client.create(record), { ...record, editToken });
-  assert.deepEqual(await client.get("amazon"), record);
+  assert.deepEqual(await client.create(mapFields), { ...mapFields, editToken });
+  assert.deepEqual(await client.get("amazon"), mapFields);
   assert.equal(calls[0].url, "/api/saved-maps");
   assert.equal(calls[0].headers["X-EOLab-Saved-Maps"], "1");
-  assert.deepEqual(JSON.parse(calls[0].body), record);
+  assert.deepEqual(JSON.parse(calls[0].body), mapFields);
   assert.equal(calls[1].url, "/api/saved-maps/amazon");
   assert.equal(calls[1].cache, "no-store");
 });

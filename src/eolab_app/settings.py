@@ -175,6 +175,7 @@ class Settings:
             Blank disables administration; never included in browser configuration.
         openai_api_key: Server-only credential for the Ask EOLab provider.
         openai_model: Model available to the deployment for Ask questions.
+        ask_context_tokens: Portion of the model's context window available per request.
         ask_daily_calls: Maximum provider calls funded by the site per UTC day.
         ask_key_calls_per_minute: Maximum provider calls per key in any 60 seconds.
         ask_key_daily_calls: Maximum provider calls per key per UTC day.
@@ -255,6 +256,7 @@ class Settings:
     jobs_max_timeout_seconds: float = 300
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = ""
+    ask_context_tokens: int = 32768
     ask_daily_calls: int = 10_000
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
@@ -297,6 +299,8 @@ class Settings:
             raise ValueError(
                 "JOBS_MAX_TIMEOUT_SECONDS must be positive and at most one day"
             )
+        if self.ask_context_tokens < 12000:
+            raise ValueError("EOLAB_ASK_CONTEXT_TOKENS must be at least 12000")
         if self.ask_daily_calls < 0:
             raise ValueError("EOLAB_ASK_DAILY_CALLS must be at least zero")
         if self.ask_key_calls_per_minute < 1:
@@ -591,6 +595,9 @@ def load_settings(
         admin_password=os.environ.get("ADMIN_PASSWORD", ""),
         openai_api_key=os.environ.get("EOLAB_OPENAI_API_KEY", "").strip(),
         openai_model=os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
+        ask_context_tokens=int(
+            os.environ.get("EOLAB_ASK_CONTEXT_TOKENS", Settings.ask_context_tokens)
+        ),
         ask_daily_calls=int(
             os.environ.get("EOLAB_ASK_DAILY_CALLS", Settings.ask_daily_calls)
         ),

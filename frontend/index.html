@@ -1126,14 +1126,12 @@
               <button class="secondary-button" id="undo-annotation-delete" type="button" hidden>Undo deletion</button>
               <button class="secondary-button" id="retry-annotation-save" type="button" hidden>Retry saving</button>
             </div>
-            <p id="annotation-save-status" role="status" aria-live="polite">Opening local polygons…</p>
+            <p id="annotation-save-status" role="status" aria-live="polite">Opening saved polygons…</p>
             <p id="annotation-file-status" role="status" aria-live="polite"></p>
-            <p id="annotation-panel-empty">Choose a local or shared polygon layer in Map layers to edit its polygons, names and notes.</p>
+            <p id="annotation-panel-empty">In Map layers, open More actions for a drawing layer and choose View polygons.</p>
             <label id="annotation-panel-layer-field" class="annotation-field" hidden><span>Layer</span><select id="annotation-panel-layer"></select></label>
             <div id="annotation-panel-content"></div>
-            <details class="annotation-help"><summary>Help</summary>
-              <p>This browser saves local drawings on this device. Analysis can send polygon shapes to the server. Data tools can also send hidden polygons, names and notes. Running a tool does not share your drawing with others. Anyone with the link can read all its saved polygons, including those hidden by a filter. Choose Invite contributors to let others add their own polygons. On a shared drawing, Copy join code copies the invitation. Choose Download on the layer card to keep a GeoJSON copy.</p>
-            </details>
+            <p class="annotation-data-notice">Data tools can send hidden polygons, names and notes to the server without sharing your drawing with others.</p>
           </section>
           <section id="point-inspection-page" class="task-page" aria-labelledby="point-inspection-heading" data-map-shortcuts hidden>
             <div class="sampler-heading">
@@ -2315,6 +2313,7 @@
     <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading" aria-describedby="shared-map-blocker-reasons">
       <form>
         <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
+        <p id="shared-map-password-warning" data-remove-password hidden>Anyone with the map link will be able to open this map without a password and see its remaining layers, including any saved drawings.</p>
         <ul data-datasets></ul>
         <div data-restricted>
           <label><input name="confirmed" type="checkbox"> I have permission to share the listed datasets with anyone who has the map link and password.</label>
@@ -2346,8 +2345,9 @@
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
         <p>Visitors get this view and its styles, including hidden layers.</p>
-        <p>Uploaded polygons and raster masks stay private to this browser.</p>
-        <p>Visitors see the latest drawings saved in Planning. Only the browser that created a drawing can edit it.</p>
+        <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
+        <p>Only the browser that created a personal drawing can edit it. Visitors see its latest saved polygons, including those hidden by filters.</p>
+        <p>On collaborative layers, visitors can join and edit their own polygons.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
@@ -2443,7 +2443,7 @@
           <label><input type="radio" name="raster-download-area" value="viewport"><span>Visible map area<small>Area visible when you opened this window</small></span></label>
           <label><input type="radio" name="raster-download-area" value="whole"><span>Entire raster<small>Full extent at the original resolution</small></span></label>
           <label><input type="radio" name="raster-download-area" value="box"><span>Sampling box<small></small></span></label>
-          <label><input type="radio" name="raster-download-area" value="polygons"><span>Selected polygons<small></small></span></label>
+          <label><input type="radio" name="raster-download-area" value="polygons"><span><span id="raster-download-polygon-label">Selected polygons</span><small></small></span></label>
           <label id="raster-download-polygon-choice" hidden>Polygon layer <select id="raster-download-polygon-layer"></select></label>
         </fieldset>
         <p id="raster-download-file"></p>

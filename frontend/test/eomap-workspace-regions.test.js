@@ -739,6 +739,8 @@ test("Add data owns uploads, new drawings and shared layer memberships", () => {
         assert.match(annotations.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(layers.source, new RegExp(`id="${id}"`));
     }
-    assert.match(annotations.source, /<details class="annotation-help"><summary>Help<\/summary>/);
+    assert.doesNotMatch(annotations.source, /<details class="annotation-help"/);
+    assert.match(annotations.source, /hidden polygons, names and notes/);
+    assert.match(annotations.source, /View polygons/);
     assert.doesNotMatch(MARKUP, /id="annotation-tools"/);
 });
