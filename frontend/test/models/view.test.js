@@ -252,6 +252,7 @@ test("Data tools counts and finds Planning and only marks resumable setups as op
     ], "");
     assert.deepEqual(view.elements["library-items"].querySelectorAll("summary").map(node => node.textContent),
         ["Raster & polygon calculations", "Time series", "Water", "Ecosystems"]);
+    assert.deepEqual(view.elements["library-items"].children.map(topic => topic.open), [true, true, true, true]);
     view.renderLibraryItems(library, "PARCEL");
     assert.equal(section.hidden, false);
     assert.equal(view.elements["library-count"].textContent, "1 tool");
