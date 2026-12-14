@@ -285,27 +285,6 @@ export function blendAdditiveRgb(firstColor, secondColor) {
 }
 
 /**
- * Apply the ESOS-C density encoding to one additive histogram-cell color.
- *
- * @param {string} color Additively blended six-digit hexadecimal RGB color.
- * @param {number} densityWeight ESOS-C density weight from zero through one.
- * @return {string} Density-adjusted RGB CSS color.
- */
-export function getBivariateHistogramCellColor(color, densityWeight) {
-    const amount = clamp01(densityWeight);
-    const [hue, saturation, lightness] = rgbToHsl(...hexToRgb(color));
-    const saturationOutput = 0.08 + (saturation - 0.08) * amount;
-    const lightnessOutput = 0.28 + (lightness - 0.28) *
-        (0.25 + 0.75 * amount);
-    const [red, green, blue] = hslToRgb(
-        hue,
-        saturationOutput,
-        lightnessOutput
-    );
-    return `rgb(${red | 0},${green | 0},${blue | 0})`;
-}
-
-/**
  * Return one axis-ramp color as the integer RGB CSS used by ESOS-C marginals.
  *
  * @param {Object} style Coordinated X or Y raster style.
@@ -314,20 +293,6 @@ export function getBivariateHistogramCellColor(color, densityWeight) {
  */
 export function getBivariateAxisCssColor(style, value) {
     return hexToRgbCss(getRasterStyleColor(style, value));
-}
-
-/**
- * Normalize one populated paired bin with ESOS-C log, smoothstep, and gamma.
- *
- * @param {number} binCount Nonnegative count for one paired bin.
- * @param {number} maximumCount Largest populated paired-bin count.
- * @return {number} Density weight from zero through one.
- */
-export function getBivariateDensityWeight(binCount, maximumCount) {
-    if (!maximumCount || binCount <= 0) return 0;
-    const logarithmic = Math.log1p(binCount) / Math.log1p(maximumCount);
-    const smooth = logarithmic * logarithmic * (3 - 2 * logarithmic);
-    return Math.pow(smooth, 1.2);
 }
 
 /**
