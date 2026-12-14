@@ -65,6 +65,7 @@ import { initializeCatalogPaneControls, initializeDataSources } from "./catalog-
 import { createCatalogResultView } from "./catalog-result-view.js";
 import { EomapLayoutController } from "./eomap-layout-controller.js";
 import { bindPanelFadeSettings } from "./panel-fade-settings.js";
+import { bindWorkspaceMemory } from "./workspace-memory.js";
 import { MapInspectionController } from "./map-inspection-controller.js";
 import {
     applyCatalogSystemState,
@@ -738,6 +739,7 @@ function renderCatalogItemInspector(
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @param {L.Map} leafletMap The initialized Leaflet map.
+ * @param {import("./workspace-memory.js").WorkspaceStore|null} mapStorage Optional personal map storage.
  * @param {(viewer: import("./raster/raster-viewer.js").RasterViewer) => void}
  * [onRasterViewerReady=() => {}] Receives the raster public boundary before
  * asynchronous catalog loading begins.
@@ -758,6 +760,7 @@ function renderCatalogItemInspector(
 async function initializeCatalog(
     appGlobalConfiguration,
     leafletMap,
+    mapStorage,
     onRasterViewerReady = () => {},
     catalogPaneControls,
     mapInspection,
@@ -2142,7 +2145,7 @@ async function initializeCatalog(
         catalogItems: catalogItemClient,
         viewerVersion: appGlobalConfiguration.appVersion,
         viewerOrigin: globalThis.location.origin,
-        storage: isSharedViewer || editableMapSlug !== null ? null : new SavedMapViewLocalStorage(),
+        storage: mapStorage,
         restoreSharedMap: isSharedViewer,
         publicationApi: new SavedMapApiClient(undefined, privateMapEdit?.token),
         namedMapSlug,
@@ -2748,7 +2751,7 @@ async function initializeCatalog(
                         url.searchParams.delete("addLayer");
                         globalThis.history.replaceState(globalThis.history.state, "", url);
                     } else {
-                        mapLayerStackView.setStatus("The layer is open. Keep the link to reopen it because this browser could not save your map.");
+                        mapLayerStackView.setStatus("The layer is open. Keep the link to reopen it if your workspace isn’t saved.");
                     }
                 }
             }
@@ -3530,8 +3533,14 @@ async function startApplication() {
     applyAppGlobalConfiguration(appGlobalConfiguration);
     document.querySelector("#map-startup").hidden = true;
     document.querySelector("#app").hidden = false;
-    bindPanelFadeSettings(document.querySelector("#app"),
-        new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"));
+    const workspace = bindWorkspaceMemory(document, isSharedViewer || editableMapSlug !== null ? null : {
+        decision: new SavedMapViewLocalStorage(undefined, "eolab.remember-workspace.v1"),
+        map: new SavedMapViewLocalStorage(),
+        panels: new SavedMapViewLocalStorage(undefined, "eolab.workspace-panels.v1"),
+        fading: new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"),
+        placeSearch: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
+    }, () => mapInspection.showSettings());
+    bindPanelFadeSettings(document.querySelector("#app"), workspace?.fading ?? new SavedMapViewLocalStorage(null));
     const onMapLoadingChange = isSharedViewer ? undefined : initializeRenderingDiagnostics();
     const leafletMap = initializeMap(appGlobalConfiguration);
     layoutController = new EomapLayoutController({
@@ -3541,9 +3550,7 @@ async function startApplication() {
         allowAddData: !isSharedViewer,
         allowMapContents: !isSharedViewer,
         allowOperationalStatus: !isSharedViewer,
-        workspaceStorage: isSharedViewer || editableMapSlug !== null
-            ? null
-            : new SavedMapViewLocalStorage(undefined, "eolab.workspace-panels.v1"),
+        workspaceStorage: workspace?.panels ?? null,
     });
     const mapInspection = new MapInspectionController({
         onLayoutChange: layout => layoutController.setInspectionLayout(layout),
@@ -3553,7 +3560,7 @@ async function startApplication() {
             panel: document.querySelector("#map-place-search"),
             toggleButton: document.querySelector("#toggle-place-search"),
             apiKey: appGlobalConfiguration.placeSearch.apiKey,
-            storage: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
+            storage: workspace?.placeSearch ?? new SavedMapViewLocalStorage(null),
             toMapBounds: getSingleWorldMapBounds,
             onRestoreRequested: () => mapInspection.showToolActions("#toggle-place-search"),
         });
@@ -3565,6 +3572,7 @@ async function startApplication() {
     const refreshCatalog = await initializeCatalog(
         appGlobalConfiguration,
         leafletMap,
+        workspace?.map ?? null,
         () => {},
         catalogPaneControls,
         mapInspection,

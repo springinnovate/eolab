@@ -351,6 +351,25 @@ test("restored shared layers retain export identity through missing metadata and
     } finally { controller.destroy(); }
 });
 
+test("blocked browser storage reports unavailable shared layers without stopping map startup", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const messages = [];
+    Object.defineProperty(globalThis, "localStorage", {
+        configurable: true, get: () => { throw new DOMException("Storage blocked", "SecurityError"); },
+    });
+    try {
+        const controller = new AnnotationSessionsController({
+            createView: () => ({ message: text => messages.push(text) }),
+        });
+        await controller.start({ refreshImmediately: false });
+        assert.deepEqual(messages, ["Could not restore shared layers: Storage blocked"]);
+        assert.throws(() => controller.saveBindings(), /Storage blocked/);
+    } finally {
+        if (original) Object.defineProperty(globalThis, "localStorage", original);
+        else delete globalThis.localStorage;
+    }
+});
+
 test("local storage failures prevent create, join and contribute requests and remain visible in the dialog", async () => {
     for (const mode of ["create", "join", "contribute"]) {
         for (const message of ["Saved polygons could not be opened", "Browser storage is full"]) {

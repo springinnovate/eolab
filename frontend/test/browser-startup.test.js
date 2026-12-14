@@ -68,6 +68,15 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
             }
         },
         bindPanelFadeSettings: () => calls.push({panelSettings: true}),
+        /** Record whether startup connected personal storage for this route.
+         * @param {Object} page Simulated document.
+         * @param {Object|null} stores Personal preference stores when available.
+         * @return {Object|null} The supplied stores for the remaining startup steps.
+         */
+        bindWorkspaceMemory: (page, stores) => {
+            calls.push({personalWorkspace: stores !== null});
+            return stores;
+        },
         SavedMapViewLocalStorage: class {},
         MapInspectionController: class {
             /** Replay initial activity. @param {(active:boolean)=>void} listener Layout listener.
@@ -103,7 +112,7 @@ for (const sharedViewer of [false, true]) {
         assert.equal(element("#map-startup").hidden, true);
         assert.equal(element("#app").hidden, false);
         assert.deepEqual(calls.slice(1), [
-            {panelSettings: true}, {panel: "#map-inspection", active: false},
+            {personalWorkspace: !sharedViewer}, {panelSettings: true}, {panel: "#map-inspection", active: false},
             {watchVersion: "0.9.0-10-gabcdef0"},
             {features: {appTitle: "Test", appVersion: "0.9.0-10-gabcdef0"}},
         ], "Open the map panels before showing any reload confirmation above them");
@@ -173,5 +182,6 @@ for (const [path, sharedViewer, reloads] of [
         assert.deepEqual(calls.filter(call => "reload" in call), reloads ? [{reload: location.href}] : []);
         release();
         await running;
+        assert.equal(calls.find(call => "personalWorkspace" in call).personalWorkspace, path === "/");
     });
 }
