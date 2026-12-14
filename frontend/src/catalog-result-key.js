@@ -3,7 +3,7 @@
  * @param {Document} doc Owning document.
  * @param {string} id Unique result ID prefix.
  * @param {string} name Dataset name shown in catalog results.
- * @param {(block:string)=>Promise<void>} unlock Redeem the complete block and refresh catalog permissions.
+ * @param {(block:string)=>Promise<string|null>} unlock Return guidance for unconfirmed access, or null after refreshing.
  * @returns {{label:HTMLElement, instructions:HTMLElement, entry:HTMLFormElement, field:HTMLTextAreaElement,
  * message:HTMLElement}} Result controls and status for reporting the server's access decision.
  */
@@ -84,8 +84,9 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock) {
         field.readOnly = true;
         message.textContent = "Checking key…";
         try {
-            await unlock(field.value);
+            const warning = await unlock(field.value);
             field.value = "";
+            if (warning) message.textContent = warning;
         } catch (error) {
             message.textContent = error.message;
         } finally {

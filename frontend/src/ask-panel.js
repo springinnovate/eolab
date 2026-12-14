@@ -53,7 +53,7 @@ async function readAnswer(response, preview) {
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation, add its dataset or reveal its existing layer.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
  */
 export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
@@ -68,7 +68,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     const transcript = doc.querySelector("#ask-transcript");
     const greeting = doc.querySelector("#ask-greeting");
     const answerNav = doc.querySelector("#ask-answer-nav");
-    const navigation = initializeAskNavigation(doc);
+    let navigation = initializeAskNavigation(doc);
     const listeners = new AbortController();
     const options = {signal:listeners.signal};
     /** @type {AskMessage[]} */
@@ -302,6 +302,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             status.textContent = "";
             navigation.finish();
         } catch (error) {
+            if (pending !== turn) return;
             user.remove();
             answer.remove();
             navigation.discard();
@@ -309,10 +310,12 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             status.textContent = turn.signal.aborted ? "Question cancelled." :
                 error.status && error.message ? error.message : retryQuestion;
         } finally {
-            const stopped = doc.activeElement === cancel;
-            pending = null;
-            updateControls();
-            if (stopped && active && authorized) question.focus({preventScroll:true});
+            if (pending === turn) {
+                const stopped = doc.activeElement === cancel;
+                pending = null;
+                updateControls();
+                if (stopped && active && authorized) question.focus({preventScroll:true});
+            }
         }
     }
 
@@ -352,6 +355,23 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         refreshAccess,
         refreshDatasets,
         resetContext,
+        /** Clear this tab’s questions, answers and navigation after the browser forgets its keys.
+         * @returns {void}
+         */
+        clearConversation() {
+            accessRead?.abort();
+            authorized = false;
+            resetContext();
+            pending = null;
+            datasetUpdates.length = 0;
+            referenceError = "";
+            question.value = context.textContent = status.textContent = "";
+            navigation.destroy();
+            transcript.replaceChildren();
+            navigation = initializeAskNavigation(doc);
+            navigation.refresh();
+            updateControls();
+        },
         /** Stop in-flight requests when the map is disposed. @returns {void} */
         destroy() {
             active = false;

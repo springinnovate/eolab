@@ -2,7 +2,7 @@ import {forgetCatalogAccess, getBrowserKeyAccess, redeemCatalogKey} from "./cata
 
 /** Wire the catalog key dialog to this browser's remembered access.
  * @param {Document} root Map page containing the Catalog and its access dialog.
- * @param {()=>Promise<{enabled:boolean,authorized:boolean}|null>} onAccessChanged Refresh results and return the active Ask access check, if available.
+ * @param {(change:{forgotten:boolean})=>Promise<{enabled:boolean,authorized:boolean}|null>} onAccessChanged Report successful removal or refresh access after a grant. Return the active Ask check, if available.
  * @returns {(focusQuestion:()=>void)=>Promise<void>} Open key entry for Ask and focus the question after successful redemption.
  */
 export function initializeCatalogKeyForm(root, onAccessChanged) {
@@ -14,6 +14,8 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     const groups = root.querySelector("#catalog-key-groups");
     const status = root.querySelector("#catalog-key-status");
     const forget = root.querySelector("#catalog-key-forget");
+    const forgetHelp = root.querySelector("#catalog-key-forget-help");
+    const recheck = root.querySelector("#catalog-key-recheck");
     /** @type {(()=>void)|null} */
     let focusQuestion = null;
     let latestRevision = 0;
@@ -28,7 +30,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         if (!dialog.open || revision !== latestRevision) return null;
         const names = [...access.groups, ...(access.ask_enabled ? ["Ask EOLab"] : [])];
         groups.textContent = names.length ? "Active access: " + names.join(", ") : "";
-        forget.hidden = !names.length;
+        forgetHelp.hidden = forget.hidden = !names.length;
         return access;
     }
 
@@ -42,16 +44,48 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         title.textContent = focusQuestion ? "Ask EOLab access" : catalogTitle;
         value.value = "";
         groups.textContent = "";
-        forget.hidden = true;
+        recheck.hidden = forgetHelp.hidden = forget.hidden = true;
         status.textContent = "";
         dialog.showModal();
         value.focus();
+        await checkAccess(revision);
+    }
+
+    /** Return from the key dialog to a question after Ask confirms access.
+     * @param {{enabled:boolean,authorized:boolean}|null} ask Current Ask access check.
+     * @returns {boolean} Whether the dialog closed and focus returned to Ask.
+     */
+    function returnToQuestion(ask) {
+        if (!focusQuestion || !ask?.enabled || !ask.authorized) return false;
+        dialog.close();
+        focusQuestion();
+        return true;
+    }
+
+    /** Read current grants without sending a key again.
+     * @param {number} revision Dialog request to update if it is still current.
+     * @param {boolean} [retry] Refresh affected views after an explicit retry.
+     * @returns {Promise<void>} Completion after showing access or offering another check.
+     */
+    async function checkAccess(revision, retry = false) {
+        recheck.hidden = true;
+        status.textContent = "Checking access…";
         try {
-            await showBrowserAccess(revision);
-        } catch (error) {
-            if (revision === latestRevision) status.textContent = error.message;
+            const access = await showBrowserAccess(revision);
+            if (!access) return;
+            if (retry) {
+                const ask = await onAccessChanged({forgotten: false});
+                if (revision !== latestRevision || !dialog.open || returnToQuestion(ask)) return;
+                value.focus();
+            }
+            status.textContent = forget.hidden ? "No active access keys in this browser." : "";
+        } catch {
+            if (revision !== latestRevision || !dialog.open) return;
+            status.textContent = "Couldn’t check access in this browser.";
+            recheck.hidden = false;
         }
     }
+    recheck.addEventListener("click", () => void checkAccess(++latestRevision, true));
     root.querySelector("#catalog-key-open").addEventListener("click", () => void openKeyDialog());
     root.querySelector("#catalog-key-close").addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => { if (!dialog.open) value.value = ""; });
@@ -62,22 +96,29 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
      */
     async function changeAccess(block) {
         const revision = ++latestRevision;
+        recheck.hidden = true;
         status.textContent = "Checking access…";
         try {
             const redemption = block === null ? null : await redeemCatalogKey(block);
             if (block === null) await forgetCatalogAccess();
             if (revision === latestRevision) value.value = "";
-            const ask = await onAccessChanged();
+            const ask = await onAccessChanged({forgotten: block === null});
             if (!dialog.open || revision !== latestRevision) return;
-            if (block !== null && focusQuestion && ask?.enabled && ask.authorized) {
-                dialog.close();
-                focusQuestion();
+            if (block === null) {
+                groups.textContent = "";
+                forgetHelp.hidden = forget.hidden = true;
+                status.textContent = "Access keys forgotten in this browser.";
                 return;
             }
-            const access = await showBrowserAccess(revision, redemption?.access);
+            if (!redemption.access) {
+                status.textContent = redemption.warning;
+                recheck.hidden = false;
+                return;
+            }
+            if (returnToQuestion(ask)) return;
+            const access = await showBrowserAccess(revision, redemption.access);
             if (!access) return;
-            if (block === null) status.textContent = "Access keys forgotten in this browser.";
-            else if (redemption.warning) {
+            if (redemption.warning) {
                 status.textContent = redemption.warning;
                 value.focus();
             } else if (!focusQuestion) status.textContent = "Access saved in this browser.";

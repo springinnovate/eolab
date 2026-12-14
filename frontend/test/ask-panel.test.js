@@ -404,6 +404,93 @@ test("Catalog confirms the redeemed permission, even with an unrelated grant alr
     }
 });
 
+test("an accepted key can be checked again without resubmitting it after a failed permissions read", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let submitted = 0, offline = false;
+    context.mock.method(globalThis, "fetch", async url => {
+        if (url.endsWith("/permissions")) {
+            if (offline) throw new TypeError("Failed to fetch");
+            return Response.json({groups:submitted ? ["forests"] : [],ask_enabled:false});
+        }
+        submitted++;
+        offline = true;
+        return Response.json({group:"forests"});
+    });
+    let refreshes = 0;
+    const open = initializeCatalogKeyForm(doc, async () => { refreshes++; return null; });
+    await open();
+    get("catalog-key-value").value = "Forest key";
+    get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.match(get("catalog-key-status").textContent, /Key accepted.*check/i);
+    assert.equal(get("catalog-key-value").value, "");
+    assert.equal(get("catalog-key-recheck").hidden, false);
+    offline = false;
+    get("catalog-key-recheck").click();
+    await nextEvent();
+    assert.equal(submitted, 1);
+    assert.equal(refreshes, 2, "Refresh the Catalog and Ask after the successful retry");
+    assert.match(get("catalog-key-groups").textContent, /forests/);
+    assert.equal(get("catalog-key-recheck").hidden, true);
+});
+
+test("forgetting keys clears this tab's Ask turns only after success, including a late reply", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const submissions = [];
+    const late = Promise.withResolvers();
+    let allowed = true, denyRemoval = true;
+    context.mock.method(globalThis, "fetch", async (url, options) => {
+        if (url.endsWith("/permissions")) return Response.json({groups:[],ask_enabled:allowed});
+        if (url.endsWith("/status")) return Response.json({enabled:true,authorized:allowed});
+        if (url.endsWith("/messages")) {
+            submissions.push(JSON.parse(options.body));
+            if (submissions.length === 2) await late.promise;
+            return new Response(JSON.stringify({type:"done",answer:"Result",references:[]}) + "\n");
+        }
+        if (options.method === "DELETE" && denyRemoval) return Response.json({detail:"Try again."},{status:503});
+        allowed = options.method === "POST";
+        return allowed ? Response.json({group:null}) : new Response(null,{status:204});
+    });
+    const open = initializeCatalogKeyForm(doc, async ({forgotten}) => {
+        if (forgotten) panel.clearConversation();
+        return panel.refreshAccess();
+    });
+    const panel = initializeAskPanel(doc, {workspace: () => ({}), unlock:open});
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    for (const text of ["Private question", "Delayed"]) {
+        get("ask-question").value = text;
+        get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+        await nextEvent();
+    }
+    await open();
+    get("catalog-key-forget").click();
+    await nextEvent();
+    assert.equal(get("ask-transcript").children.length, 4);
+    denyRemoval = false;
+    get("catalog-key-forget").click();
+    await nextEvent();
+    assert.equal(get("ask-transcript").children.length, 0);
+    assert.equal(get("ask-question").value, "");
+    assert.equal(get("ask-index").textContent, "");
+    get("catalog-key-value").value = "Another key";
+    get("catalog-key-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    get("ask-question").value = "Fresh question";
+    get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    late.resolve();
+    await nextEvent();
+    assert.equal(submissions.length, 3);
+    assert.deepEqual(submissions.at(-1).history, []);
+    assert.equal(get("ask-index").textContent, "Answer 1 of 1");
+    assert.equal(get("ask-transcript").children.length, 2);
+    assert.equal(get("ask-status").textContent, "");
+});
+
 test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);

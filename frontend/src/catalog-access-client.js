@@ -34,13 +34,14 @@ function changeCatalogAccess(path, method, block) {
 /**
  * Redeem a pasted key and confirm the specific grant on a separate browser request.
  * @param {string} block Complete key including the BEGIN and END lines.
- * @returns {Promise<{access:{groups:string[],ask_enabled:boolean},warning:string|null}>}
- * Active browser permissions and a recovery message if the accepted grant is missing.
- * @throws {Error} If the server rejects the key or permissions cannot be read.
+ * @returns {Promise<{access:{groups:string[],ask_enabled:boolean}|null,warning:string|null}>}
+ * Active browser permissions, or null if the confirmation failed, with guidance for unconfirmed access.
+ * @throws {Error} If the initial key exchange fails.
  */
 export async function redeemCatalogKey(block) {
     const group = await changeCatalogAccess(sessionPath, "POST", block);
-    const access = await getBrowserKeyAccess();
+    const access = await getBrowserKeyAccess().catch(() => null);
+    if (!access) return {access, warning: "Key accepted. Couldn’t check which permissions this browser saved."};
     const confirmed = group === null ? access.ask_enabled : access.groups.includes(group);
     return {access, warning: confirmed ? null :
         "Couldn’t confirm access in this browser. Allow cookies for this site, then enter the key again."};

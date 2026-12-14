@@ -25,7 +25,7 @@ function resultButton(doc, className, label) {
  * @param {string} options.id Unique DOM ID prefix for this result instance.
  * @param {(item:Object,button:HTMLButtonElement)=>void} options.onDetails Open only this Item's inspector.
  * @param {(item:Object)=>void} options.onMapAction Add/remove this Item without navigation.
- * @param {(block:string,item:Object)=>Promise<void>} options.onUnlock Redeem a key and refresh the result's permissions.
+ * @param {(block:string,item:Object)=>Promise<string|null>} options.onUnlock Redeem a key and return guidance if access is unconfirmed.
  * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
  * @param {(item:Object)=>void} options.onStyle Open the existing editor for this Item.
  * @param {(item:Object)=>void} options.onZoom Fit the map to this Item's bounding box.
@@ -152,7 +152,7 @@ export function createCatalogResultView({
          * @returns {void}
          */
         showKeyResult(moveFocus) {
-            if (keyEntry) keyEntry.message.textContent = "This key doesn’t grant access to this layer.";
+            if (keyEntry) keyEntry.message.textContent = "Access saved in this browser. This key doesn’t grant access to this layer.";
             else if (accessLabel && access?.allowed?.view) {
                 accessLabel.textContent = "Access saved in this browser.";
                 status.textContent = accessLabel.textContent;
