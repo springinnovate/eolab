@@ -4328,30 +4328,6 @@ article.raster-histogram-summary {
   display: none;
 }
 
-#raster-bivariate-count-key:not(:empty) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px 10px;
-  margin-bottom: 8px;
-  color: var(--text-2);
-  font-size: var(--font-size-support);
-}
-
-#raster-bivariate-count-key span {
-  display: grid;
-  justify-items: center;
-}
-
-#raster-bivariate-count-key span::before {
-  content: "";
-  width: 1.4em;
-  aspect-ratio: 1;
-  background: var(--brand);
-  transform: scale(var(--square-scale));
-}
-
 .raster-bivariate-cell {
   fill: transparent;
   pointer-events: fill;

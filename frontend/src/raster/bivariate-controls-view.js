@@ -360,7 +360,6 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-bivariate-histogram"
         );
-        this.countKey = requireRasterControl(documentContext, "#raster-bivariate-count-key");
         this.axes = null;
         this.zoom = null;
         this.zoomHosts = {
@@ -689,26 +688,8 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Show up to five example square sizes for the current range of pixel counts.
-     * @param {number} maximumCount Largest visible bin count, or zero for an empty range.
-     * @return {void}
-     */
-    #renderCountKey(maximumCount) {
-        this.countKey.replaceChildren();
-        if (maximumCount === 0) return;
-        this.countKey.textContent = "Pixels per bin";
-        const counts = new Set([0, 0.25, 0.5, 0.75, 1].map(power => Math.round(maximumCount ** power)));
-        for (const count of counts) {
-            const example = this.documentContext.createElement("span");
-            example.style.setProperty("--square-scale", String(getHistogramSquareScale(count, maximumCount)));
-            example.textContent = count.toLocaleString();
-            this.countKey.append(example);
-        }
-    }
-
-    /**
      * Draw the visible paired bins at their map colors with square size showing pixel count.
-     * Refresh the size key, marginal histograms, axes and inspection targets together.
+     * Refresh the marginal histograms, axes and inspection targets together.
      * @return {void}
      */
     #drawStatistics() {
@@ -719,7 +700,6 @@ export class BivariateRasterControlsView {
         this.activeCell = null;
         const { histogram } = statistics;
         const maximumCount = Math.max(...histogram.counts.flat());
-        this.#renderCountKey(maximumCount);
         const xIntervals = histogram.xMarginalCounts.map((_, i) => xAxis.interval(histogram.xEdges[i], histogram.xEdges[i + 1]));
         const yIntervals = histogram.yMarginalCounts.map((_, i) => yAxis.interval(histogram.yEdges[i], histogram.yEdges[i + 1]));
         const highest = getHighestDensityPairedCell(statistics);
@@ -1296,7 +1276,6 @@ export class BivariateRasterControlsView {
         this.cells.clear();
         this.activeCell = null;
         this.histogram.replaceChildren();
-        this.countKey.replaceChildren();
         this.histogram.setAttribute("hidden", "");
         this.histogram.removeAttribute("aria-busy");
         this.histogramSummary.textContent = "";
