@@ -39,7 +39,8 @@ function viewFixture(privateEditor = false) {
         attributes.delete(name);
         if (name === "href") delete this.href;
       },
-      replaceChildren() { this.children = []; },
+      /** Replace the rendered children. @param {...Object} children New nodes. @returns {void} */
+      replaceChildren(...children) { this.children = children; },
       append(...children) { this.children.push(...children); },
       setCustomValidity(message) { this.validationMessage = message; },
       focus() {},
@@ -82,7 +83,7 @@ function viewFixture(privateEditor = false) {
     "delete", "delete-dialog", "delete-target", "deleted"]) {
     selectors.set(`#published-map-${name}`, element());
   }
-  for (const name of ["dialog", "form", "fields", "title", "subtitle", "slug", "preview", "status", "excluded-drawings",
+  for (const name of ["dialog", "form", "fields", "layers", "title", "subtitle", "slug", "preview", "status", "excluded-drawings",
     "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
     selectors.set(`#publish-map-${name}`, element());
   }
@@ -152,6 +153,17 @@ test("the layer link opens the personal map and is selectable when clipboard acc
   assert.equal(field.value, expected);
   assert.equal(elements.get("#saved-map-view-dialog").open, true);
   assert.match(elements.get("#saved-map-view-dialog-summary").textContent, /Copy this link/);
+});
+
+test("a publisher can inspect every cutoff before selecting a saved heat map", async () => {
+  const {view, elements} = viewFixture();
+  const cutoffDetails = "Rain (mm) ≥ 10 · Slope ≤ 25";
+  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([]), [
+    {id: "flood", name: "Heat map", session: true, detail: "At least 1 of 2 matching rasters", pin: {cutoffDetails}},
+  ]);
+  const list = elements.get("#publish-map-layers").children[1];
+  assert.equal(list.children[0].children[0].checked, false);
+  assert.equal(list.children[1]?.children[1].textContent, cutoffDetails);
 });
 
 test("a publisher can clear all visitor options, enable only Lasso, then select its group or everything", async () => {

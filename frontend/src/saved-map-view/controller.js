@@ -811,7 +811,7 @@ export class SavedMapViewController {
         const choices = [];
         for (const record of this.mapLayers.retainedRecords) {
             const pin = this.pinForRecord(record);
-            if (pin && !pin.shared) choices.push({id: pin.pinId, name: record.entry.customName ?? pin.metadata.name, session: true,
+            if (pin && !pin.shared) choices.push({id: pin.pinId, pin, name: record.entry.customName ?? pin.metadata.name, session: true,
                 detail: pin.metadata.detail, thumbnail: this.thumbnail(record)});
         }
         this.view.showEditorPins?.(choices);

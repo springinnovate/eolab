@@ -133,6 +133,34 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     assert.equal(pins.at(-1), null);
 });
 
+test("saved heat maps identify the actual raster, cutoff, direction and units", async t => {
+    const settle = startHeatMapClock(t);
+    let id = 0;
+    const c = new HeatMapController({
+        api: {discoverModels: async () => [model], deleteModelRun: async () => {},
+            submitModelRun: async () => ({status:"ready", jobId:String(++id),
+                artifacts:{files:[{artifactId:"a", role:"result", mediaType:"image/tiff"}]}})},
+        view: {render() {}}, viewport: () => viewport, loadStatistics: async () => stats,
+        publish: async ({source}) => ({layerName:source.jobId}), prepare: async () => {}, display() {},
+    });
+    c.setAvailable(true);
+    c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm"}]);
+    c.setPanel(true);
+    for (const [value, atMost, expected] of [[10, false, "Rainfall ≥ 10 mm"], [90, true, "Rainfall ≤ 90 mm"]]) {
+        c.edit("marker", value, "rain");
+        c.edit("atMost", atMost, "rain");
+        await settle();
+        assert.equal(c.pinSelection().name, "Heat map · " + expected);
+        assert.equal(c.pinSelection().rules[0].cutoff, value);
+    }
+    c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm"},
+        {key:"slope", label:"Slope", source:source(1)}]);
+    await settle();
+    assert.match(c.pinSelection().name, /Rainfall ≤ 90 mm/);
+    assert.equal(c.pinSelection().rules[0].label, "Rainfall (mm)");
+    c.exit();
+});
+
 test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted", async t => {
     const settle = startHeatMapClock(t);
     const submitted=[], visible=[];

@@ -1,4 +1,5 @@
 /** Own heat-map edits and the lifecycle of their temporary calculator results. */
+import {formatRasterLabelWithUnit, formatRasterValue} from "../raster/value-format.js";
 import {rasterSourceKey} from "../raster-source.js";
 import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, heatPercentileLabel, releaseHeatRun} from "./heat-map-calculation.js";
 import {mapTileGrid, mapTileSelection, MAX_TILE_BATCHES, planMapTiles} from "../map-tiles.js";
@@ -420,12 +421,22 @@ export class HeatMapController {
         const sources = frame.batches.flatMap(batch => batch.source ? [batch.source] : []);
         if (!sources.length) return null;
         const included = this.rows.filter(row => row.included);
-        const rules = frame.batches[0].rules.map(({cutoff, atMost}, i) => ({label: included[i].label, cutoff, atMost}));
+        const rules = frame.batches[0].rules.map(({cutoff, atMost}, i) => ({
+            label: formatRasterLabelWithUnit(included[i].label, included[i].valueUnit).slice(0, 512), cutoff, atMost,
+        }));
         const minimum = this.minimum === "all" ? frame.total : Math.min(frame.total, Number(this.minimum));
-        const customCount = included.filter(row => row.custom).length;
-        const cutoff = customCount === included.length ? "Custom cutoffs"
-            : heatPercentileLabel(this.overall) + (customCount ? " with custom cutoffs" : "");
-        return {name: "Heat map · " + cutoff,
+        const descriptions = [];
+        if (included.some(row => !row.custom)) descriptions.push(heatPercentileLabel(this.overall));
+        for (const [index, row] of included.entries()) {
+            if (!row.custom && included.length > 1) continue;
+            const {cutoff, atMost} = rules[index];
+            const threshold = row.valueUnit === "%" ? cutoff + "%" : formatRasterValue(cutoff, row.valueUnit);
+            descriptions.push(`${row.label} ${atMost ? "≤" : "≥"} ${threshold}`);
+        }
+        const remaining = descriptions.length - 2;
+        const summary = descriptions.slice(0, 2).join(" · ") +
+            (remaining > 0 ? ` · ${remaining} more ${remaining === 1 ? "cutoff" : "cutoffs"}` : "");
+        return {name: "Heat map · " + summary,
             detail: `At least ${minimum} of ${frame.total} matching ${frame.total === 1 ? "raster" : "rasters"}`,
             sources, rules, minimum, ...heatMapStyle(frame.total, minimum)};
     }

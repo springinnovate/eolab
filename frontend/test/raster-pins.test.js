@@ -37,10 +37,11 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
     assert.equal(label.textContent, "Saving…");
     assert.ok(button.disabled);
     stored.resolve(Response.json({pinId: "a".repeat(32), shared: false, metadata: {
-        kind: "heat", name: selection.name, detail: selection.detail, grid: {bounds: [77,20,79,24]}}}));
+        kind: "heat", name: selection.name, detail: selection.detail, rules: selection.rules, grid: {bounds: [77,20,79,24]}}}));
     await saving;
     assert.equal(layer.raster.label, selection.name + " · " + selection.detail);
     assert.equal(layer.presentation.visible, false);
+    assert.equal(layer.raster.pin.cutoffDetails, "Rain ≥ 10 · Flood ≥ 10 · Fire ≥ 10");
     assert.equal(label.textContent, "Saved");
     assert.ok(button.disabled);
     assert.match(notices.at(-1), /Saved.*Map layers/);
