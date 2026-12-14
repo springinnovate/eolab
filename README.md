@@ -199,6 +199,18 @@ For local use, see the [Compose override](docker-compose.local.yml) and [environ
 
 To choose the starting colors for a raster, set `raster_palette` under `metadata.annotations` in its [`.eolab.yaml` file](tests/fixtures/catalog_descriptors/raster.eolab.yaml). Use a [palette name](frontend/src/raster/style.js) such as `blues`, `greens` or `dry-wet`, then choose **Scan folders** in **Catalog & rendering**. Without a recognized setting, EOLab suggests colors from the measurement name and other catalog details, using Viridis when uncertain. **Reset style** restores the starting palette. Saved maps keep their colors.
 
+## Simulate users locally
+
+With Node.js 24.14 or later, run `node utils/testbench/server.mjs` from the repository root to test EOLab on `127.0.0.1:8000`. For an authorized HTTPS site on your LAN, supply the certificate hostname and the server name that resolves to its private IPv4 address.
+
+```sh
+node utils/testbench/server.mjs --site maps.example.org --connect-to server.lan
+```
+
+Open [the local testbench](http://127.0.0.1:8765/). Check the destination and start with one user. Choose **Add group** and **Apply changes** to adjust a running test. **Set up 40 users** prepares a mix before you start. **Stop** cancels pending requests.
+
+The testbench sends real Catalog searches, pixel reads and sampling box requests using separate visitor sessions. It measures HTTP traffic including headers, excluding TLS overhead and control panel traffic. It leaves map drawing and model runs to your own browser. Run `node --test utils/testbench/testbench.test.mjs` to check the utility against a local fixture.
+
 ## License
 
 EOLab uses the [Apache License 2.0](LICENSE). Color palettes for comparing two rasters come from the [ESOS-C data viewer](https://github.com/springinnovate/esos-c-dataviewer) under the [same license](https://github.com/springinnovate/esos-c-dataviewer/blob/main/LICENSE).
