@@ -345,7 +345,7 @@ export class MapLayerStackView {
         name.textContent = name.title = label;
         const status = this.documentContext.createElement("span");
         status.className = "map-layer-kind";
-        status.textContent = "Removed from map · Undo within 4 seconds";
+        status.textContent = "Removed from map · 4 seconds to undo";
         const error = this.documentContext.createElement("p");
         error.className = "raster-layer-error";
         error.setAttribute("role", "alert");
