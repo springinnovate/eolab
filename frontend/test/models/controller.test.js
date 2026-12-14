@@ -428,6 +428,9 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     editor.render(restored);
     assert.equal(editor.rows.get("a").method.value, "overview");
     assert.deepEqual(handler.capture(restored), saved);
+    saved.expression = "sum_available((a<=110.6),(c>=0.6213))";
+    handler.restore(restored, saved);
+    assert.deepEqual(handler.capture(restored), saved);
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {

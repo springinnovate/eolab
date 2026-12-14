@@ -164,7 +164,7 @@ In **Data tools**, choose **Raster calculator** and select rasters from **Map la
 
 For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above 25 become 0, and missing cells stay NoData. Use `a >= 25` to select the other side of the cutoff.
 
-Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **View runs**.
+Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input normally gives that cell NoData. To add only the available values, use `sum_available(a, b)` as the whole formula, with one raster per term. If all inputs are missing or a calculation such as division by zero is undefined, the cell stays NoData. Choose **Run tool**, then **Show on map** or **Download** in **View runs**.
 
 To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
 
@@ -172,7 +172,9 @@ Choose **Choose a tool → Heat map** to shade the visible map by how many raste
 
 At wide zoom levels, Heat map uses reduced-resolution copies stored in each raster’s pyramid when available. The cutoffs stay fixed as you zoom, but the match count can change as finer values come into view. **Inspect point** reads the original pixel, so its value can differ from the shading when you zoom out.
 
-Adjust **Minimum matches** to set the fewest matches to show. Zero includes areas with no matches. The right end requires every included raster to match. Areas missing data in any included raster stay unshaded. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
+At each location, Heat map counts matches among the included rasters that have data there. For example, if only elevation has data and meets its cutoff, the count is one. Locations where every raster lacks data stay unshaded.
+
+Adjust **Minimum matches** to set the fewest matches to show. Zero includes locations with data but no matches. The right end requires every included raster to match. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
 If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
 

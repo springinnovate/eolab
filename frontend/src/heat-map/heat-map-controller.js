@@ -268,7 +268,7 @@ export class HeatMapController {
                 try {
                     counts = await calculateHeatCounts(this.api, this.recipe, rules, viewport, previous, signal, job => this.release(job));
                 } catch (error) {
-                    // A strip outside the shared footprint is transparent even if its neighbors have data.
+                    // A strip with no samples stays transparent even if its neighbors have data.
                     if (error.cause?.code !== "no_shared_raster_coverage") throw error;
                 }
                 const batch = {grid, viewport, rules, ...counts};
@@ -367,7 +367,7 @@ export class HeatMapController {
         this.navigating = false;
         this.updateStartedAt = null;
         this.error = false;
-        this.message = this.shown.batches.some(batch => batch.source) ? "" : "No overlapping data here. Pan to another area.";
+        this.message = this.shown.batches.some(batch => batch.source) ? "" : "No data from the included rasters here. Pan to another area.";
         this.render();
     }
 
