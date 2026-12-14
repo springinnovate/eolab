@@ -4,16 +4,17 @@ EOLab puts satellite observations, climate projections and environmental models 
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="49%" align="center" valign="top" nowrap>
       <a href="#data-catalog" title="Jump to the data catalog section">
         <p>Data catalog</p>
-        <img src="docs/images/eolab-nav-catalog.png" width="96%" alt="Search results and dataset details for projected heat through 2100">
+        <img src="docs/images/eolab-nav-catalog.png" width="100%" alt="Search results and dataset details for projected heat through 2100">
       </a>
     </td>
-    <td width="50%" align="center">
+    <td width="2%"></td>
+    <td width="49%" align="center" valign="top" nowrap>
       <a href="#modeling-platform" title="Jump to the modeling section">
         <p>Modeling</p>
-        <img src="docs/images/eolab-nav-modeling.png" width="96%" alt="Amazon river basins and water models in Data tools">
+        <img src="docs/images/eolab-nav-modeling.png" width="100%" alt="Amazon river basins and water models in Data tools">
       </a>
     </td>
   </tr>
@@ -21,16 +22,17 @@ EOLab puts satellite observations, climate projections and environmental models 
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="49%" align="center" valign="top" nowrap>
       <a href="#visualization-platform" title="Jump to the visualization section">
         <p>Visualization</p>
-        <img src="docs/images/eolab-nav-visualization.png" width="96%" alt="Heat map of Nepal with thresholds for three rasters">
+        <img src="docs/images/eolab-nav-visualization.png" width="100%" alt="Heat map of Nepal with thresholds for three rasters">
       </a>
     </td>
-    <td width="50%" align="center">
+    <td width="2%"></td>
+    <td width="49%" align="center" valign="top" nowrap>
       <a href="#ask-eolab" title="Jump to the Ask EOLab section">
         <p>Ask EOLab</p>
-        <img src="docs/images/eolab-nav-ask.png" width="96%" alt="Nairobi forest restoration question and modeled change in runoff">
+        <img src="docs/images/eolab-nav-ask.png" width="100%" alt="Nairobi forest restoration question and modeled change in runoff">
       </a>
     </td>
   </tr>
