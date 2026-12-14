@@ -20,7 +20,10 @@ from eolab_app.processing.temporal_coverage import (
     temporal_result_coverage,
 )
 from eolab_app.processing.temporal_series_operation import prepare_series_area
-from eolab_app.processing.temporal_stack import temporal_stack_process_target
+from eolab_app.processing.temporal_stack import (
+    temporal_source_unit,
+    temporal_stack_process_target,
+)
 from eolab_app.processing.temporal_stack_models import (
     QueuedTemporalStack,
     TemporalStackMetrics,
@@ -222,11 +225,18 @@ def describe_stack_result(
         numerical_policy: The scientific settings captured for this result.
 
     Returns:
-        Shared time-series result metadata. Arbitrary formulas have no inferred
-        common output unit; each CSV row retains the scalar engine's unit.
+        Time-series metadata with a common native unit only when every formula
+        reads a pixel or takes the mean. Mixed formulas keep their units in the CSV.
     """
     policy = cast(dict[str, Any], numerical_policy)
+    calculations = policy["metrics"]["calculations"]
+    source_unit = policy["sourceUnit"]
+    native_units = all(
+        temporal_source_unit(item["expression"], source_unit) for item in calculations
+    )
     return {
-        "calculations": policy["metrics"]["calculations"],
-        "temporalCoverage": temporal_result_coverage(policy, ""),
+        "calculations": calculations,
+        "temporalCoverage": temporal_result_coverage(
+            policy, source_unit if native_units else ""
+        ),
     }
