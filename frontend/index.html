@@ -2585,7 +2585,9 @@
         <textarea id="catalog-key-value" rows="6" cols="42" spellcheck="false" autocomplete="off" maxlength="4096" required></textarea>
         <p id="catalog-key-status" role="status"></p>
         <button type="submit">Use key</button>
-        <button type="button" id="catalog-key-forget" hidden>Forget all access keys in this browser</button>
+        <button type="button" id="catalog-key-recheck" hidden>Check access again</button>
+        <p id="catalog-key-forget-help" hidden>Forgetting keys removes Catalog and Ask access granted by those keys. It also clears your Ask conversation in this tab. Reload other tabs to clear their conversations.</p>
+        <button type="button" id="catalog-key-forget" aria-describedby="catalog-key-forget-help" hidden>Forget all access keys in this browser</button>
         <button type="button" id="catalog-key-close">Close</button>
       </form>
     </dialog>

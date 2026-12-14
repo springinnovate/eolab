@@ -2958,10 +2958,12 @@ async function initializeCatalog(
                 onDetails: selectCatalogItem,
                 onMapAction: item => catalogMapActions.toggle(item),
                 onUnlock: async (block, requestedItem) => {
-                    const {warning} = await redeemCatalogKey(block);
-                    if (warning) throw new Error(warning);
+                    const {access, warning} = await redeemCatalogKey(block);
                     void askPanel.refreshAccess();
+                    if (!access) return warning + " Choose Enter access key under More catalog actions to check again.";
+                    if (warning) return warning;
                     await refreshCatalogAccess(requestedItem);
+                    return null;
                 },
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
@@ -3189,7 +3191,8 @@ async function initializeCatalog(
         catalogResultsScrollElement.scrollTop = scrollTop;
         if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
     }
-    const openKeyDialog = initializeCatalogKeyForm(document, () => {
+    const openKeyDialog = initializeCatalogKeyForm(document, ({forgotten}) => {
+        if (forgotten) askPanel.clearConversation();
         void refreshCatalogAccess();
         return askPanel.refreshAccess();
     });
