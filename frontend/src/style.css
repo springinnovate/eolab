@@ -3366,6 +3366,7 @@ div.chart-tooltip {
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
 }
+.visitor-control-options > p { padding: 8px 14px; }
 .visitor-control-options label {
     display: flex;
     align-items: center;

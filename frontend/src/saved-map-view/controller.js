@@ -41,7 +41,7 @@ export class SavedMapViewController {
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
      * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Display a published raster.
+     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Reopen a private or published pin with current browser access.
      * @param {(record:Object)=>string|null} [configuration.thumbnail] Capture a styled preview URL for a raster.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreUpload Open this browser's upload with its saved appearance and return its map key, or null after supersession.
      * @param {(record:Object)=>Object|null} [configuration.exportArtifact] Export a private vector result reference and view definitions.
@@ -198,7 +198,7 @@ export class SavedMapViewController {
         this.#setBusy(true);
         try {
             this.publicationChoices = [];
-            this.publishingView = this.#snapshotCurrentView(this.publicationChoices);
+            this.publishingView = this.#snapshotCurrentView({choices: this.publicationChoices});
             return this.view.showPublicationForm(this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices);
         } catch (error) {
             this.view.showError(asError(error), "publish");
@@ -305,7 +305,7 @@ export class SavedMapViewController {
         this.view.showPublishedMapEditStatus("Saving changes for everyone…");
         try {
             const choices = [];
-            const snapshot = this.#snapshotCurrentView(choices);
+            const snapshot = this.#snapshotCurrentView({choices});
             const view = this.#publicationView(snapshot, choices.filter(row => row.session), selectedLayers, visitorControls);
             const sharing = await this.#reviewSharing(view);
             if (sharing === null) {
@@ -531,7 +531,7 @@ export class SavedMapViewController {
         this.restoreGeneration = restoreGeneration;
         this.#setBusy(true);
         try {
-            const previousView = this.#snapshotCurrentView();
+            const previousView = this.#snapshotCurrentView({forUndo: true});
             const report = await this.#restore(
                 this.initialView,
                 restoreGeneration
@@ -571,7 +571,8 @@ export class SavedMapViewController {
             if (report.loaded > 0) this.viewport.restore(savedMapView.viewport);
             this.resetUndo = null;
             try {
-                this.storage?.write(serializeSavedMapView(savedMapView));
+                // Only the in-memory undo view may contain private session pins.
+                this.storage?.write(serializeSavedMapView(this.#snapshotCurrentView()));
             } catch {
                 // A live map can exceed the save limit and still be restored by undo.
             }
@@ -811,18 +812,20 @@ export class SavedMapViewController {
      * Every exported layer records whether its card is Catalog or Custom.
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
-     * @param {Object[]|null} [choices] Collect publication rows and include session pins only for explicit review.
+     * @param {Object} [options] Omit options for storage, which always excludes private session pins.
+     * @param {Object[]} [options.choices] Collect publication rows, including private pins for explicit review.
+     * @param {boolean} [options.forUndo=false] Include session pins for one reset undo in this tab.
      * @return {Readonly<Object>} Validated portable map document.
      * @throws {Error} If a layer cannot be exported or the saved document is invalid.
      */
-    #snapshotCurrentView(choices = null) {
+    #snapshotCurrentView({choices, forUndo = false} = {}) {
         const records = this.mapLayers.retainedRecords;
         const viewport = this.viewport.snapshot();
         const retainedLayers = [];
         for (const record of records) {
             const pin = this.pinForRecord(record);
             const session = Boolean(pin && !pin.shared);
-            if (session && !choices) continue;
+            if (session && !choices && !forUndo) continue;
             const layer = this.#exportRetainedLayer(record);
             if (!layer) continue;
             if (choices && layer.style?.kind === "raster") {

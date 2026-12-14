@@ -54,6 +54,14 @@ test("a map click selects the same lossless ID on page two, and saving or cleari
     workspace.edit(null); await workspace.save();
     assert.match(markers.at(-1).label,/Unassigned/);
     assert.equal(workspace.state.assignments.size,0);
+    assert.match(workspace.state.message, /cleared/i);
+    const cleared = markers.at(-1).label;
+    workspace.state.tool.interventions.push({id:"keep",label:"Unassigned"});
+    workspace.edit("keep"); await workspace.save();
+    assert.notEqual(markers.at(-1).label, cleared);
+    assert.match(markers.at(-1).label,/intervention.*Unassigned/i);
+    assert.match(workspace.state.message, /saved.*Unassigned/i);
+    assert.equal(workspace.state.assignments.get(rows[26].id.value).interventionId, "keep");
 });
 
 test("save failures keep edits, and filter changes retain excluded assignments through re-inclusion", async () => {

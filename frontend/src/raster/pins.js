@@ -154,7 +154,7 @@ export class RasterPins {
     }
 
     /** Open a saved layer independently of any editable timeline or calculator.
-     * @param {Object} layer Published pin reference and saved appearance.
+     * @param {Object} layer Session or published pin reference and saved appearance.
      * @param {()=>boolean} isCurrent Whether restoration is still wanted.
      * @return {Promise<string|null>} Added layer key or null if superseded.
      * @throws {Error} If this map no longer has access.
