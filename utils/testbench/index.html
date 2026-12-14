@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>EOLab testbench</title>
+    <link rel="stylesheet" href="/panel.css">
+    <script type="module" src="/panel.js"></script>
+</head>
+<body>
+<main>
+    <header>
+        <div>
+            <h1>EOLab testbench</h1>
+            <div id="site">Connecting to the local panel…</div>
+        </div>
+        <div class="actions">
+            <strong id="phase" role="status">Connecting</strong>
+            <button id="start" class="primary" disabled>Start test</button>
+            <button id="pause" hidden>Pause</button>
+            <button id="stop" hidden>Stop</button>
+        </div>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <p id="notice" role="status" hidden></p>
+    <section aria-label="Live measurements">
+        <div class="metrics">
+            <div>Requests sent/s<strong id="started-rate">0</strong><canvas id="started-plot" aria-hidden="true"></canvas><span id="started">0 sent</span></div>
+            <div>Requests finished/s<strong id="finished-rate">0</strong><canvas id="finished-plot" aria-hidden="true"></canvas><span id="finished">0 finished</span></div>
+            <div>Outgoing<strong id="sent-rate">0 B/s</strong><canvas id="sent-plot" aria-hidden="true"></canvas><span id="sent">0 B sent</span></div>
+            <div>Incoming<strong id="received-rate">0 B/s</strong><canvas id="received-plot" aria-hidden="true"></canvas><span id="received">0 B received</span></div>
+        </div>
+        <div class="summary">
+            <span>Users <b id="users">0</b></span><span>In flight <b id="active">0</b></span>
+            <span>Failed <b id="failed">0</b></span><span>Cancelled <b id="cancelled">0</b></span>
+            <span>Median <b id="median">—</b></span><span>95th percentile <b id="p95">—</b></span>
+        </div>
+        <p>Charts show up to 60 seconds, each with its own scale. HTTP totals include headers and the site check.
+            Times cover the latest 200 finished requests, including failures.</p>
+        <details id="breakdown" hidden>
+            <summary>Response times and failures by request</summary>
+            <div class="scroll" tabindex="0" role="region" aria-label="Request totals">
+                <table>
+                    <thead><tr><th>Request</th><th>Finished</th><th>Failed</th><th>Median</th><th>95th percentile</th></tr></thead>
+                    <tbody id="totals"></tbody>
+                </table>
+            </div>
+            <p>Counts cover the whole test. Times use up to 200 recent requests for each row.</p>
+        </details>
+    </section>
+    <section>
+        <div class="heading">
+            <h2>User groups</h2>
+            <div class="actions">
+                <button id="preset">Set up 40 users</button>
+                <button id="add">Add group</button>
+            </div>
+        </div>
+        <p>Set requests per minute for each user. Users wait for a response before sending another request.
+            Enter 0 users to turn off a group.</p>
+        <div id="rows"></div>
+        <div class="heading">
+            <strong id="estimate"></strong>
+            <div class="actions">
+                <span id="dirty"></span>
+                <button id="apply" class="primary" hidden>Apply changes</button>
+            </div>
+        </div>
+        <details>
+            <summary>What does each user do?</summary>
+            <p>Each user starts a separate session. Catalog users repeat the search.
+                Pixel and sampling box users search for rasters, then sample a random point in each matching
+                raster’s bounds on the first page before searching again. Boxes are 10 km wide.</p>
+            <p>This sends real requests to the displayed server. It does not draw map tiles or start models.
+                Pause lets pending reads finish. Stop cancels them. Starting again clears previous measurements.
+                The test stops after 90 seconds without a panel connection.</p>
+        </details>
+    </section>
+    <section>
+        <div class="heading">
+            <h2>Recent requests</h2>
+            <label><input type="checkbox" id="errors-only"> Only failures</label>
+        </div>
+        <p>Latest 50 requests. User 2.3 is the third user in group 2.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Request history">
+            <table>
+                <thead><tr><th>Time</th><th>User</th><th>Request</th><th>HTTP</th><th>Time taken</th>
+                    <th>Sent</th><th>Received</th><th>Result</th></tr></thead>
+                <tbody id="log"></tbody>
+            </table>
+            <p id="empty">No requests yet.</p>
+        </div>
+    </section>
+</main>
+<template id="group">
+    <fieldset>
+        <legend></legend>
+        <label>Users<input name="users" type="number" required min="0" max="80"></label>
+        <label>Activity<select name="behavior">
+            <option value="search">Search Catalog</option>
+            <option value="pixel">Inspect pixels</option>
+            <option value="box">Preview box means</option>
+        </select></label>
+        <label>Catalog search<input name="query" maxlength="160" placeholder="All matching datasets"></label>
+        <label>Requests/min per user<input name="pace" type="number" required min="1" max="60"></label>
+        <button type="button">Remove</button>
+    </fieldset>
+</template>
+</body>
+</html>
