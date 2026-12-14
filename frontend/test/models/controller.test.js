@@ -1584,6 +1584,7 @@ test("run sending and uncertain recovery name the original request through reloa
     assert.equal(captured.label, "KAZA 2018");
     assert.equal(view.elements.error.textContent, "Connection lost");
     assert.match(view.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(view.elements["recovery-message"].textContent, /Check run resends the same inputs.*opens the existing run or starts it/);
     assert.equal(view.elements.recover.hidden, false);
     assert.match(SUMMARY_MARKUP, /id="models-recover"[^>]*>Check run</);
     h.controller.chooseModel(model); h.controller.editDraft({label: "Different draft"});
