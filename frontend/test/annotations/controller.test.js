@@ -350,9 +350,15 @@ test("the layer sheet edits the drawing's own appearance without replacing an in
     controls.setCollaboration({canContribute: false, contributors: []}, []);
     assert.equal(controls.sharedAppearance.hidden, true);
     assert.equal(controls.localAppearance.hidden, false);
-    controls.opacity.value = '0.55';
+    assert.equal(controls.opacity.max, "100");
+    assert.equal(controls.styleInputs.fillOpacity.max, "100");
+    controls.opacity.value = '55';
     controls.opacity.dispatchEvent(new Event('change'));
     assert.deepEqual(edits, [["view", "#763498"], ["contributor", "#339933"], ["opacity", 0.55]]);
+    assert.equal(controls.opacity.getAttribute("aria-valuetext"), "55%");
+    controls.styleInputs.fillOpacity.value = "12.5";
+    controls.styleInputs.fillOpacity.dispatchEvent(new Event("change"));
+    assert.equal(h.layer.style.fillOpacity, 0.125);
     assert.equal(h.annotations.panel.selectedKey, originalKey);
     assert.equal(h.annotations.inspectedPolygon, selected);
     assert.equal(h.rendering.highlight, h.peer.id);

@@ -905,6 +905,9 @@ export class VectorStyleControls {
      */
     #categoricalState() {
         if (this.categoryTable?.field === this.categoryField.value) {
+            if (this.categoryTable.rules.some(rule => !(rule.opacity >= 0 && rule.opacity <= 1))) {
+                throw new TypeError("Enter a category opacity between 0 and 100%.");
+            }
             return { field: this.categoryTable.field, limit: this.categoryTable.rules.length,
                 rules: this.categoryTable.rules.map(rule => ({ ...rule, color: this.categoryColors.get(categoryValueKey(rule.value)) })),
                 otherColor: this.otherColor, missingColor: this.#missingColorFor(this.categoryTable.field) };
@@ -1184,17 +1187,17 @@ export class VectorStyleControls {
             container.append(this.#categoryRow(valueLabel, "", this.categoryColors.get(key), color => this.categoryColors.set(key, color)));
             const fields = this.document.createElement("div");
             fields.className = "vector-category-table-fields";
-            for (const [property, caption] of [["label", "Legend label"], ["opacity", "Opacity (0–1)"]]) {
+            for (const [property, caption] of [["label", "Legend label"], ["opacity", "Opacity (%)"]]) {
                 const label = this.document.createElement("label");
                 const text = this.document.createElement("span"); text.textContent = caption;
                 const input = this.document.createElement("input");
                 input.type = property === "label" ? "text" : "number";
-                input.value = String(rule[property] ?? valueLabel);
+                input.value = String(property === "opacity" ? Number((rule.opacity * 100).toPrecision(15)) : rule[property] ?? valueLabel);
                 input.setAttribute("aria-label", `${valueLabel} ${caption.toLowerCase()}`);
                 if (property === "label") input.maxLength = 256;
-                else { input.min = "0"; input.max = "1"; input.step = "0.01"; }
+                else { input.min = "0"; input.max = "100"; input.step = "any"; }
                 input.addEventListener("input", () => {
-                    rule[property] = property === "label" ? input.value : input.value.trim() === "" ? NaN : Number(input.value);
+                    rule[property] = property === "label" ? input.value : input.value.trim() === "" ? NaN : Number(input.value) / 100;
                     this.#recordStyleChange();
                 });
                 this.categoryColorInputs.push(input);

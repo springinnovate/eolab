@@ -76,25 +76,31 @@ export class AnnotationLayerControls {
         }
         this.styleInputs = {};
         for (const [key, label, type] of [["color", "Fill color", "color"], ["outline", "Outline color", "color"],
-            ["weight", "Outline width", "number"], ["fillOpacity", "Fill opacity", "number"], ["labels", "Show label", "checkbox"]]) {
-            const wrapper = this.createLabeledInput(label, type, layer.style[key], value => {
+            ["weight", "Outline width", "number"], ["fillOpacity", "Fill opacity (%)", "number"], ["labels", "Show label", "checkbox"]]) {
+            const initial = key === "fillOpacity" ? Number((layer.style[key] * 100).toPrecision(15)) : layer.style[key];
+            const wrapper = this.createLabeledInput(label, type, initial, value => {
                 if (this.appearance.hidden) return;
                 if (key === "color" && this.collaborating) { actions.color(value); return; }
-                layer.style[key] = type === "number" ? Number(value) : value;
+                layer.style[key] = key === "fillOpacity" ? Number(value) / 100 : type === "number" ? Number(value) : value;
                 if (key === "color") for (const polygon of layer.polygons) delete polygon.contributorColor;
                 actions.change();
             });
             const input = wrapper.querySelector("input");
-            if (type === "number") { input.min = "0"; input.max = key === "weight" ? "10" : "1"; input.step = key === "weight" ? "0.5" : "0.05"; }
+            if (type === "number") { input.min = "0"; input.max = key === "weight" ? "10" : "100"; input.step = key === "weight" ? "0.5" : "any"; }
             if (key === "labels") wrapper.title = "Show contributor, polygon name and notes on your map. Long notes show the first six lines; the complete note stays in the editor.";
             this.styleInputs[key] = input;
             (key === "color" ? this.sharedAppearance : this.localAppearance).append(wrapper);
         }
-        const opacity = this.createLabeledInput("Layer opacity", "range", layer.opacity, value => {
-            if (!this.appearance.hidden) actions.opacity(Number(value));
+        const opacity = this.createLabeledInput("Layer opacity (%)", "range", layer.opacity * 100, value => {
+            if (!this.appearance.hidden) {
+                this.showOpacity(Number(value) / 100);
+                actions.opacity(Number(value) / 100);
+            }
         });
         this.opacity = opacity.querySelector("input");
-        this.opacity.min = "0"; this.opacity.max = "1"; this.opacity.step = "0.05";
+        this.opacity.min = "0"; this.opacity.max = "100"; this.opacity.step = "any";
+        this.opacity.addEventListener("input", () => this.opacity.setAttribute("aria-valuetext", this.opacity.value + "%"));
+        this.showOpacity(layer.opacity);
         this.localAppearance.append(opacity);
         this.filter = this.details("Filter polygons");
         this.filter.append(this.button("Edit filter", actions.filter));
@@ -262,6 +268,15 @@ export class AnnotationLayerControls {
         return details;
     }
 
+    /** Show the current layer opacity as a percentage without applying another edit.
+     * @param {number} opacity Fraction stored on the map layer.
+     * @return {void}
+     */
+    showOpacity(opacity) {
+        this.opacity.value = String(Number((opacity * 100).toPrecision(15)));
+        this.opacity.setAttribute("aria-valuetext", this.opacity.value + "%");
+    }
+
     /**
      * Refresh polygon rows and appearance after a committed edit or undo.
      * @param {string|null} [focusPolygon=null] Polygon whose name button should receive focus.
@@ -271,9 +286,9 @@ export class AnnotationLayerControls {
         this.name.querySelector("input").value = this.layer.name;
         for (const [key, input] of Object.entries(this.styleInputs)) {
             if (input.type === "checkbox") input.checked = this.layer.style[key];
-            else input.value = this.layer.style[key];
+            else input.value = key === "fillOpacity" ? Number((this.layer.style[key] * 100).toPrecision(15)) : this.layer.style[key];
         }
-        this.opacity.value = this.layer.opacity;
+        this.showOpacity(this.layer.opacity);
         const polygons = matchingAnnotationPolygons(this.layer);
         const filtered = this.layer.filter.enabled && !!this.layer.filter.rules.length;
         this.polygons.querySelector("summary").textContent = (this.collaborating ? "Your polygons · " : "") + (filtered
@@ -321,7 +336,7 @@ export class AnnotationLayerControls {
             this.appearance.classList.add("has-shared-color");
             this.sharedAppearance.querySelector("legend").hidden = false;
             this.localAppearance.querySelector("legend").hidden = false;
-            this.styleInputs.fillOpacity.parentElement.querySelector("span").textContent = "Layer fill opacity";
+            this.styleInputs.fillOpacity.parentElement.querySelector("span").textContent = "Layer fill opacity (%)";
             this.styleInputs.fillOpacity.parentElement.title = "Adjust the fill of all polygons on your map.";
             this.refresh();
         }
