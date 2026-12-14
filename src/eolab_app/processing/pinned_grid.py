@@ -63,6 +63,8 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
         with rasterio.open(original) as source:
             if source.count != 1 or not source.crs:
                 raise ValueError("The pin requires one georeferenced raster band.")
+            # GDAL can still copy source levels when no new overview is needed.
+            needs_overviews = max(source.shape) > block_size
             copy_raster(
                 source,
                 target,
@@ -70,7 +72,7 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
                 BLOCKSIZE=block_size,
                 COMPRESS="DEFLATE",
                 BIGTIFF="IF_SAFER",
-                OVERVIEWS="IGNORE_EXISTING",
+                OVERVIEWS="IGNORE_EXISTING" if needs_overviews else "NONE",
                 OVERVIEW_RESAMPLING="NEAREST",
             )
             with rasterio.open(target) as result:
@@ -81,7 +83,7 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
                     or result.transform != source.transform
                     or result.dtypes != source.dtypes
                     or str(result.nodata) != str(source.nodata)
-                    or (max(result.shape) > block_size and not result.overviews(1))
+                    or bool(result.overviews(1)) != needs_overviews
                 ):
                     raise ValueError("The published grid differs from the source.")
                 metadata = {

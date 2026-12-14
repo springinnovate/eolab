@@ -78,6 +78,7 @@ def write_tile(
     ("repeats", "averaged_levels"),
     [
         pytest.param((1, 1), (), id="single-tile"),
+        pytest.param((1, 1), (2,), id="single-tile-averaged"),
         pytest.param((4, 1024), (), id="no-overviews"),
         pytest.param((4, 1024), (2,), id="partial"),
         pytest.param((4, 1024), (2, 4), id="averaged"),
