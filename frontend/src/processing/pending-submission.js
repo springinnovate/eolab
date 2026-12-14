@@ -11,7 +11,7 @@ export class PendingSubmissionStorage {
     constructor(storage) { this.storage = storage; }
 
     /** Restore a pending clip request, ignoring malformed or oversized saved records.
-     * @return {Object|null} Source, area, retry identifier and label, or null if unavailable.
+     * @return {Object|null} Source, area, retry identifier and saved display labels, or null if unavailable.
      */
     read() {
         try {
@@ -23,9 +23,12 @@ export class PendingSubmissionStorage {
                 !/^[A-Za-z0-9_-]{16,80}$/.test(value.requestId) ||
                 typeof value.label !== "string" || value.label.length > 512) return null;
             const area = normalizeClipSubmissionArea(value.area);
-            const {attachmentIds = []} = value;
+            const {attachmentIds = [], polygonLabel} = value;
+            if (polygonLabel !== undefined && (area.kind !== "catalogSelection" || typeof polygonLabel !== "string" ||
+                !polygonLabel || polygonLabel.length > 640 || /[\u0000-\u001f\u007f]/.test(polygonLabel))) return null;
             if (!Array.isArray(attachmentIds) || !attachmentIds.every(id => typeof id === "string" && /^[a-f0-9]{32}$/.test(id))) return null;
             return {source, area, requestId: value.requestId, label: value.label,
+                ...(polygonLabel ? {polygonLabel} : {}),
                 ...(attachmentIds.length ? {attachmentIds} : {})};
         } catch { return null; }
     }

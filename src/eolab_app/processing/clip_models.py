@@ -112,11 +112,37 @@ class ClipInputs(BaseModel):
 
 
 class ClipJobRequest(ClipInputs):
-    """Raster and area to clip, with a stable key for retrying one submission."""
+    """Raster and area to clip, with a stable key for retrying one submission.
+
+    The optional polygon label describes this caller's selection in download
+    history. Exclude it from worker inputs, shared work and retry hashes.
+    """
 
     requestId: Annotated[
         str, Field(min_length=16, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
     ]
+
+    polygonLabel: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=640,
+        pattern=r"^[^\x00-\x1f\x7f]+$",
+        exclude=True,
+    )
+
+    @model_validator(mode="after")
+    def check_polygon_label(self) -> Self:
+        """Restrict the download label to polygon clips.
+
+        Returns:
+            The validated download request.
+
+        Raises:
+            ValueError: If another area type supplies a polygon label.
+        """
+        if self.polygonLabel is not None and self.catalogSelection is None:
+            raise ValueError("A polygon label requires a polygon selection")
+        return self
 
     def retry_hash(self, *, alternate_catalog_form: bool = False) -> str:
         """Identify this clip submission across retries with the same request ID.
@@ -296,7 +322,11 @@ class ClipSpec(BaseModel):
 
 
 class ClipAreaSummary(BaseModel):
-    """Browser-safe area description without copying geometry into every poll."""
+    """Area and optional caller-specific polygon label without selection geometry."""
+
+    polygonLabel: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     kind: Literal["bounds", "samplingBox", "catalogSelection", "wholeRaster"]
     bounds: tuple[float, float, float, float] | None

@@ -109,6 +109,7 @@ export class RasterClipsView {
         const status = this.element("p", oversized ? "This GeoTIFF exceeds 1 GB. Choose a smaller area." : describeJobProgress(job));
         status.setAttribute("role", "status");
         const sourceName = this.sourceName(job, state.sources);
+        const actionTarget = job.area?.polygonLabel ? `${sourceName} · ${job.area.polygonLabel}` : sourceName;
         if (!current) card.append(this.element("h3", sourceName));
         card.append(status);
         if (job.area) card.append(this.element("p", describeClipArea(job.area)));
@@ -140,7 +141,7 @@ export class RasterClipsView {
                 link.className = kind === "result" ? "primary-button" : "secondary-button";
                 link.href = processingDownloadUrl(url, job.jobId, kind);
                 link.setAttribute("download", "");
-                link.setAttribute("aria-label", label + " for " + sourceName);
+                link.setAttribute("aria-label", label + " for " + actionTarget);
                 link.setAttribute("data-download-action", `${job.jobId}-${kind}`);
                 (kind === "result" ? actions : details).append(link);
             }
@@ -149,7 +150,7 @@ export class RasterClipsView {
         const action = active ? "cancel" : "delete";
         const button = this.element("button", active ? "Cancel download" : "Delete result");
         button.type = "button";
-        button.setAttribute("aria-label", button.textContent + " for " + sourceName);
+        button.setAttribute("aria-label", button.textContent + " for " + actionTarget);
         button.className = "secondary-button";
         button.disabled = state.jobActions.has(job.jobId) || job.status === "cancelling";
         button.setAttribute("data-download-action", `${job.jobId}-${action}`);

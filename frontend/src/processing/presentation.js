@@ -33,13 +33,14 @@ export function describeClipArea(area, {detailsOnly = false} = {}) {
         return detailsOnly ? details : `Sampling box · ${details}`;
     }
     if (area.kind === "polygonArea") return "Drawn polygons";
-    if (area.kind === "catalogSelection" && !Array.isArray(area.bounds)) return "Polygon area";
+    const polygonLabel = area.polygonLabel ?? "Polygon area";
+    if (area.kind === "catalogSelection" && !Array.isArray(area.bounds)) return polygonLabel;
     const values = area.selectedBounds
         ? [area.selectedBounds.west, area.selectedBounds.south, area.selectedBounds.east, area.selectedBounds.north]
         : area.bounds;
     const details = `W ${values[0].toFixed(4)}°, S ${values[1].toFixed(4)}°, E ${values[2].toFixed(4)}°, N ${values[3].toFixed(4)}°`;
     if (detailsOnly) return details;
-    const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? "Polygon area" : "Visible map area";
+    const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? polygonLabel : "Visible map area";
     return `${label} · ${details}`;
 }
 

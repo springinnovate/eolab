@@ -372,7 +372,7 @@ export class ProcessingApiClient {
     }
 
     /** Submit complete clip inputs with a stable retry key.
-     * @param {Object} submission Captured raster source, explicit area, requestId and any local attachment IDs.
+     * @param {Object} submission Captured raster, area, optional polygon label, requestId and any local attachment IDs.
      * @return {Promise<Object>} Owned queued job; the worker supplies its grid later.
      * @throws {Error} If inputs, admission or the returned job are invalid.
      */
@@ -384,7 +384,8 @@ export class ProcessingApiClient {
             source: reference, requestId,
             ...(selected.kind === "selectedArea" ? {selectedBounds: selected.selectedBounds}
                 : selected.kind === "samplingBox" ? {samplingBox: selected.samplingBox}
-                : selected.kind === "wholeRaster" ? {wholeRaster: true} : {catalogSelection: selected.catalogSelection}),
+                : selected.kind === "wholeRaster" ? {wholeRaster: true}
+                : {catalogSelection: selected.catalogSelection, polygonLabel: submission.polygonLabel}),
         }, submission.attachmentIds);
     }
 

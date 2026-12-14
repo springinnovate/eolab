@@ -34,6 +34,9 @@ test("the sheet explains matching drawings, deliberate selections and an uncerta
     sheet.render(draft, null, {});
     assert.equal(heading.textContent, "Selected polygons");
     assert.doesNotMatch(sheet.elements.file.textContent, /names and notes/);
+    sheet.render(draft, null, {pending: {label: "Rain", area: draft.areas.polygons,
+        polygonLabel: "All matching polygons (3) · Earlier survey"}});
+    assert.equal(sheet.elements.file.textContent, "Rain · All matching polygons (3) · Earlier survey");
     sheet.render(draft, null, {pending: {label: "Rain", area: {kind: "wholeRaster"}}});
     assert.match(sheet.elements.status.textContent, /Check download resends.*(existing|already).*start/i);
 });

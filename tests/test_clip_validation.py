@@ -2,7 +2,7 @@
 
 import asyncio
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from typing import Any
@@ -19,7 +19,7 @@ from eolab_app.processing.clip_models import ClipInputs, ClipJobRequest, Unprepa
 from eolab_app.processing.model_operations import get_model_operation
 from eolab_app.processing.models import JobInputFile
 from eolab_app.processing.ports import JobArtifactStore, JobStore
-from eolab_app.processing.service import ProcessingService
+from eolab_app.processing.service import ProcessingService, serialize_processing_job
 from eolab_app.processing.shared_calculations import identify_shared_calculation
 from eolab_app.raster.models import CatalogRasterRequest
 from eolab_app.routes.processing import create_processing_router
@@ -127,6 +127,74 @@ def test_clip_submission_preserves_canonical_hashes_and_stored_inputs(
             assert submitted.work_key == expected_work
 
 
+def test_polygon_labels_follow_each_subscriber_through_preparation() -> None:
+    """Keep each caller's original scope out of shared execution and retry identity."""
+    operation = get_model_operation("raster.clip.v1")
+    inputs = {**SOURCE, **AREAS[2], "requestId": "polygon-clip-request-1122"}
+    original = ClipJobRequest(**inputs)
+    shared = operation.queue(original, {})
+    now = datetime.now(timezone.utc)
+    for label in (
+        "Selected polygons (2) · Survey",
+        "All matching polygons (2) · Survey",
+    ):
+        request = ClipJobRequest(**inputs, polygonLabel=label)
+        plan = operation.queue(request, {})
+        assert request.retry_hash() == original.retry_hash()
+        assert plan.specification == shared.specification
+        assert plan.work_key == shared.work_key
+        assert plan.summary == shared.summary
+        assert plan.presentation == {"polygonLabel": label}
+        row = {
+            "operation": operation.id,
+            "id": "d" * 32,
+            "status": "queued",
+            "created_at": now,
+            "updated_at": now,
+            "expires_at": now + timedelta(days=1),
+            "progress": {},
+            "error": None,
+            "spec": plan.specification,
+            "summary": plan.summary,
+            "presentation": plan.presentation,
+        }
+        queued = serialize_processing_job(row)
+        assert queued["area"] == {
+            "kind": "catalogSelection",
+            "bounds": None,
+            "polygonLabel": label,
+        }
+        bounds = [0.0, 1.0, 2.0, 3.0]
+        row.update(
+            status="ready",
+            spec={
+                **plan.summary,
+                "area": {"kind": "catalogSelection", "bounds": bounds},
+            },
+            artifact={
+                "filename": "clip.tif",
+                "size": 100,
+                "sha256": "a" * 64,
+                "valid_pixels": 2,
+            },
+        )
+        ready = serialize_processing_job(row)
+        assert ready["result"]["validPixels"] == 2
+        assert clip_models.ClipAreaSummary(**ready["area"]).polygonLabel == label
+        assert ready["area"]["bounds"] == bounds
+
+        jobs, files = MagicMock(spec=JobStore), MagicMock(spec=JobArtifactStore)
+        service = ProcessingService(jobs, files, catalog_lookup=public_fixture_item)
+        row.update(attempt_id="e" * 32, catalog_inputs=[])
+        row["artifact"]["media_type"] = "image/tiff"
+        jobs.acquire_transfer.return_value = (row, "lease")
+        files.result_path.return_value.read_bytes.return_value = b"{}"
+        for provenance in (False, True):
+            download = asyncio.run(service.download("owner", row["id"], provenance))
+            assert download.content is None
+            assert download.size == (2 if provenance else 100)
+
+
 def test_clip_queue_reuses_validation_and_revalidates_persisted_inputs() -> None:
     """Run clip invariants at admission and when the worker restores persisted inputs."""
     operation = get_model_operation("raster.clip.v1")
@@ -155,6 +223,8 @@ def test_clip_queue_reuses_validation_and_revalidates_persisted_inputs() -> None
         {"selectedBounds": BOUNDS},
         {**SOURCE, "selectedBounds": {**BOUNDS, "west": 5}},
         {**SOURCE, "selectedBounds": BOUNDS, "sourcePath": "/private/input.tif"},
+        {**SOURCE, "selectedBounds": BOUNDS, "polygonLabel": "Wrong area"},
+        {**SOURCE, **AREAS[2], "polygonLabel": "a" * 641},
         {
             **SOURCE,
             "samplingBox": {
