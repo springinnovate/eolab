@@ -6,9 +6,9 @@
  * contains no raster lifecycle, renderer, statistics, or request decisions.
  */
 import { requireRasterControl } from "./required-control.js";
-import { applyRasterColorPalette, buildRasterLegend, MAX_RASTER_COLOR_RANGES, withRasterStops } from "./style.js";
+import { applyRasterColorPalette, buildRasterLegend, formatOpacityPercent, MAX_RASTER_COLOR_RANGES, withRasterStops } from "./style.js";
 import { showPalettePreviews } from "./palette-previews.js";
-import { RasterColorStopEditor, formatOpacityPercent, readOpacityPercent } from "./color-stop-editor.js";
+import { RasterColorStopEditor, readOpacityPercent } from "./color-stop-editor.js";
 import { CategoricalRasterEditorView } from "./categorical-editor-view.js";
 
 /**

@@ -537,6 +537,26 @@ test("paired bins keep their map colors and grow with pixel count", () => {
   assert.equal(yellow.classList.contains("raster-bivariate-outlined-square"), false);
 });
 
+test("paired histogram ticks distinguish close values on both axes", () => {
+  const view = new BivariateRasterControlsView(new FakeBivariateDocument());
+  const sample = pairedStatistics();
+  view.renderMode({ active: true, ...PRESENTATION });
+  for (const [x, y, expected] of [
+    [[0, 32], [0, 32], ["0", "16", "32", "0", "16", "32"]],
+    [[10000, 10002], [300.01, 300.03], ["10,000", "10,001", "10,002", "300.01", "300.02", "300.03"]],
+  ]) {
+    for (const [axis, [low, high]] of [["x", x], ["y", y]]) {
+      sample[axis + "Minimum"] = low;
+      sample[axis + "Maximum"] = high;
+      sample.histogram[axis + "Edges"] = Array.from({length: 33}, (_, i) => low + (high - low) * i / 32);
+    }
+    view.renderStatistics({...sample}, PRESENTATION);
+    const ticks = view.histogram.children.filter(child =>
+      child.getAttribute("class") === "raster-bivariate-axis-label");
+    assert.deepEqual(ticks.map(tick => tick.textContent), expected);
+  }
+});
+
 test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {
   const documentContext = new FakeBivariateDocument();
   const view = new BivariateRasterControlsView(documentContext);
