@@ -119,7 +119,7 @@ export class TimelineRange {
      * @param {Object} controls Timeline controls by data-timeline name.
      * @param {Object} actions Calculation, progress, display and permission callbacks.
      * @param {AbortSignal} signal Timeline lifetime.
-     * @param {()=>void} onModeChange Stop playback and close the single-observation picker.
+     * @param {()=>void} onModeChange Stop playback, close the picker and refresh the whole timeline for the new view.
      */
     constructor(root, controls, actions, signal, onModeChange) {
         this.root = root;
@@ -134,10 +134,9 @@ export class TimelineRange {
         listen(controls.view, "change", () => {
             if (!this.draft) return;
             this.draft.active = controls.view.value === "range" && Boolean(this.axis?.rangeCache);
-            onModeChange();
             if (this.draft.active) this.#selectRange();
             else this.release(this.draft);
-            this.render(this.layer, this.onMap, this.drawnRange, this.mapPhase);
+            onModeChange();
         });
         for (const [side, grip] of [["start", controls.firstGrip], ["end", controls.lastGrip]]) {
             listen(controls[side], "input", () => { this.draft[side] = controls[side].value; this.#selectRange(); });
@@ -336,9 +335,13 @@ export class TimelineRange {
         const shown = ready && drawn && !publicationError && ["complete", "outside"].includes(this.mapPhase);
         c.feedback.dataset.ready = String(shown);
         const calculation = draft.run ?? (ready ? draft.result.lifetime : null);
+        const title = draft.choice?.runLabel.replace(/^./, letter => letter.toUpperCase()) ?? "Time range";
+        if (c.summaryTitle.textContent !== title) c.summaryTitle.textContent = title;
+        const hint = running ? "You can save this time range while it calculates." :
+            "Keep a copy of this time range with your other layers for this session.";
+        if (c.saveHint.textContent !== hint) c.saveHint.textContent = hint;
         this.actions.showPin?.("summary", calculation ? {
-            key: this.layer.key, name: this.layer.timeline.name,
-            detail: draft.choice.runLabel.replace(/^./, letter => letter.toUpperCase()),
+            key: this.layer.key, name: this.layer.timeline.name, detail: title,
             requestId: calculation.requestId, withSource: copy => calculation.withSource(copy),
         } : null);
         if (error) c.rangeState.textContent = error;

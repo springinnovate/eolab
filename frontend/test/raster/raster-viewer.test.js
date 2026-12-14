@@ -6303,6 +6303,28 @@ test("expiry, run deletion, artifact removal and loss of access remove every res
     });
 });
 
+test("Map layers distinguishes saved timeline and heat map copies from shared rasters", async t => {
+    const h = visibleLayerFixture(async () => RASTER_STATISTICS, {
+        publishRaster: async item => ({layerName: "eolab:result", bbox: item.bbox})});
+    t.after(() => h.destroy());
+    for (const [kind, shared, typeLabel] of [
+        ["heat", false, "Saved · This session"],
+        ["heat", true, "Raster"],
+        ["observation", false, "Saved · This session"],
+        ["summary", false, "Saved · This session"],
+        ["observation", true, "Raster"],
+        ["summary", true, "Raster"],
+    ]) {
+        const source = {kind: "pinnedRaster", pinId: "a".repeat(32)};
+        const raster = {source, label: kind, bbox: [77,20,79,24], pin: {shared, metadata: {kind}}};
+        const record = await h.viewer.showSource(raster, {removed() {}}, {visible: false});
+        const [layer] = h.mapLayers.snapshots();
+        assert.equal(layer.typeLabel, typeLabel);
+        assert.equal(layer.sourceOrigin, shared ? "sharedPin" : "sessionPin");
+        h.mapLayers.removeKey(record.entry.key);
+    }
+});
+
 test("private sources use the same style, histogram, percentile, pixel and paired controls as catalog rasters", async () => {
     const reads = [], pixels = [], paired = [];
     const clock = createManualClock();
