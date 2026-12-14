@@ -3,7 +3,7 @@ import { interpolationLabels } from "../habitat-interpolation.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
-import { describeCompletionEstimate, describeModelProgress } from "../processing/presentation.js";
+import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
@@ -84,7 +84,8 @@ function renderStageTimings(details, list, job) {
         if (seconds >= 60) duration = `${Math.floor(seconds / 60)} min ${seconds % 60} sec`;
         if (milliseconds > 0 && seconds === 0) duration = "Under 1 sec";
         const parts = [stage.description ?? "Tool stage", duration];
-        if (stage.total != null) parts.push(`${stage.completed ?? 0} of ${stage.total} ${stage.unit}`);
+        const counts = describeStageCounts(stage);
+        if (counts) parts.push(counts);
         parts.push(`Started ${new Date(stage.startedAt).toLocaleTimeString()}`,
             `Last progress ${new Date(stage.lastProgressAt).toLocaleTimeString()}`);
         if (stage.endedAt) parts.push(`Ended ${new Date(stage.endedAt).toLocaleTimeString()}`);
@@ -653,7 +654,7 @@ export class ModelsView {
         r.cancel.hidden = !job || !ACTIVE_JOB_STATES.has(job.status); r.cancel.disabled = state.actionBusy || job?.status === "cancelling";
         r.duplicate.hidden = Boolean(state.duplicateRestricted);
         r.duplicate.disabled = !state.invocation || r.duplicate.hidden || Boolean(state.loading || state.libraryError || state.actionBusy);
-        r.estimate.textContent = job ? describeCompletionEstimate(job, Date.now()) : "";
+        r.estimate.textContent = job ? describeCompletionEstimate(job, Date.now(), {showElapsed: true}) : "";
         r.estimate.hidden = !r.estimate.textContent;
         r.progress.hidden = job?.status !== "running";
         if (job?.progress.total > 0) { r.progress.max = job.progress.total; r.progress.value = job.progress.completed ?? 0; }

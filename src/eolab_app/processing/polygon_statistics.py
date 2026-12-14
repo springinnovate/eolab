@@ -1,10 +1,14 @@
 """Calculate independent raster statistics for each original polygon in a model run."""
 
 import csv
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 import hashlib
 import json
+from math import ceil
 from pathlib import Path
+from time import monotonic
 from typing import Any, Literal
 
 import numpy as np
@@ -24,6 +28,7 @@ from eolab_app.processing.aggregate_windows import (
     iter_raster_read_windows,
     plan_raster_read_windows,
 )
+from eolab_app.processing.artifacts import NativeStageProgress
 from eolab_app.processing.models import Artifact, PreparedJobPlan, ProcessingError
 from eolab_app.processing.operation_context import OperationContext
 from eolab_app.processing.raster_aggregate import TILE_SIDE, accumulate_raster_tile
@@ -139,12 +144,44 @@ async def resolve_polygon_statistics_inputs(
     return (raster, polygons), spec
 
 
+def describe_polygon_work(stage: dict[str, Any], now: datetime) -> str:
+    """Describe the current polygon and estimate only its remaining raster work.
+
+    Args:
+        stage: Completed polygon count and the current polygon's block measurements.
+        now: Server time when the browser requests an update.
+
+    Returns:
+        Progress through the polygon's bounding window. A rough estimate appears
+        after several blocks and seconds of work and disappears if reads stall.
+        Other polygons can have very different sizes and are never extrapolated.
+    """
+    number = stage["completed"] + 1
+    details = stage["details"]
+    blocks, total = details["blocks"], details["totalBlocks"]
+    if not blocks:
+        return f"Preparing polygon {number:,}"
+    message = f"Measuring polygon {number:,} · {blocks:,} of {total:,} raster blocks"
+    elapsed = details["elapsedSeconds"]
+    age = (now - datetime.fromisoformat(stage["lastProgressAt"])).total_seconds()
+    if 5 <= blocks < total and elapsed >= 5 and age <= 15:
+        remaining = elapsed * (total - blocks) / blocks
+        duration = (
+            f"{round(remaining / 60)} min"
+            if remaining >= 60
+            else f"{ceil(remaining)} sec"
+        )
+        message += f" · About {duration} left for this polygon"
+    return message
+
+
 def summarize_polygon(
     dataset: RasterDataset,
     crs: CRS,
     geometry: dict[str, Any],
     directory: Path,
     limits: RasterAggregateLimits,
+    report_blocks: Callable[[int, int, float], None],
 ) -> tuple[object, ...]:
     """Measure one polygon independently using the standard raster validity and reduction rules.
 
@@ -154,6 +191,8 @@ def summarize_polygon(
         geometry: One original polygon or multipolygon, including its holes.
         directory: Private calculation directory for the temporary pixel mask.
         limits: Existing Processing lifecycle settings.
+        report_blocks: Report completed and planned blocks and seconds spent
+            checking this polygon's raster window, excluding mask preparation.
 
     Returns:
         Coverage state, valid-cell count, and the requested statistics in CSV order.
@@ -177,10 +216,13 @@ def summarize_polygon(
         window, block_shape, dataset.width, dataset.height, None, TILE_SIDE
     )
     included = 0
+    report_blocks(0, plan.readWindows, 0.0)
     with temporary_polygon_mask(dataset, window, projected, directory, limits) as mask:
-        for block, _ in iter_raster_read_windows(
+        blocks = iter_raster_read_windows(
             window, block_shape, dataset.width, dataset.height, plan
-        ):
+        )
+        started = monotonic()
+        for completed_blocks, (block, _) in enumerate(blocks, 1):
             part = block.intersection(window)
             local = Window(
                 part.col_off - window.col_off,
@@ -195,6 +237,7 @@ def summarize_polygon(
                 accumulate_raster_tile(
                     estimates, read_native_raster_window(dataset, part), inside, None
                 )
+            report_blocks(completed_blocks, plan.readWindows, monotonic() - started)
     rows = [estimate.result() for estimate in estimates]
     valid = rows[0]["aggregates"][0]["validPixels"]
     if not valid:
@@ -218,7 +261,7 @@ def calculate_polygon_statistics(
     directory: Path,
     limits: RasterAggregateLimits,
 ) -> PolygonStatisticsArtifact:
-    """Stream a CSV with one row for each selected source feature, including empty intersections.
+    """Write one CSV row per selected polygon and report completed rows and raster blocks.
 
     Args:
         sources: Reauthorized raster and polygon layer with the submitted predicate.
@@ -235,23 +278,66 @@ def calculate_polygon_statistics(
     """
     raster, polygons = sources
     output = directory / "result.csv"
+    progress = NativeStageProgress(directory)
+    progress.report("opening_inputs")
     with (
         open_raster_data(raster) as dataset,
-        identified_native_polygons(polygons, limits=None) as (crs, records),
+        identified_native_polygons(polygons, limits=None) as (
+            crs,
+            records,
+            total_polygons,
+        ),
         output.open("w", encoding="utf-8", newline="") as stream,
     ):
         validate_supported_raster(dataset, raster)
         writer = csv.writer(stream)
         writer.writerow(("feature_id", "state", "valid_pixels", *STATISTICS))
-        count = 0
-        for feature_id, geometry in records:
-            writer.writerow(
-                (
-                    feature_id,
-                    *summarize_polygon(dataset, crs, geometry, directory, limits),
-                )
+        completed_polygons = 0
+
+        def report_polygon_progress(
+            completed_blocks: int = 0,
+            total_blocks: int | None = None,
+            elapsed_seconds: float = 0.0,
+        ) -> None:
+            """Report completed CSV rows and any work inside the next polygon.
+
+            Args:
+                completed_blocks: Blocks checked, including empty parts of the mask.
+                total_blocks: Blocks in the current window, or None between polygons.
+                elapsed_seconds: Time spent checking the blocks so far.
+
+            Raises:
+                OSError: If the native progress snapshot cannot be saved.
+            """
+            details = None
+            if total_blocks is not None:
+                details = {
+                    "blocks": completed_blocks,
+                    "totalBlocks": total_blocks,
+                    "elapsedSeconds": elapsed_seconds,
+                }
+            unit = (
+                "polygon" if (total_polygons or completed_polygons) == 1 else "polygons"
             )
-            count += 1
+            progress.report(
+                "measuring_polygons",
+                completed_polygons,
+                total_polygons,
+                unit,
+                details=details,
+            )
+
+        for feature_id, geometry in records:
+            values = summarize_polygon(
+                dataset, crs, geometry, directory, limits, report_polygon_progress
+            )
+            writer.writerow((feature_id, *values))
+            completed_polygons += 1
+            report_polygon_progress()
+        if total_polygons is None or not completed_polygons:
+            total_polygons = completed_polygons
+            report_polygon_progress()
+        progress.report("finishing_csv")
         grid = {
             "crs": dataset.crs.to_string(),
             "transform": tuple(dataset.transform)[:6],
@@ -266,7 +352,7 @@ def calculate_polygon_statistics(
         "grid": grid,
         "policy": PolygonStatisticsPolicy().model_dump(),
         "statistics": STATISTICS,
-        "featureCount": count,
+        "featureCount": completed_polygons,
         "sha256": digest,
     }
     (directory / "provenance.json").write_text(
@@ -276,7 +362,7 @@ def calculate_polygon_statistics(
         size=output.stat().st_size,
         sha256=digest,
         filename="polygon-statistics.csv",
-        feature_count=count,
+        feature_count=completed_polygons,
     )
 
 

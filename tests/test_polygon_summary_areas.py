@@ -1,17 +1,23 @@
 """Exact annotation polygon inputs at the Processing and raster boundaries."""
 
 import csv
+import json
+from itertools import count
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 from pydantic import ValidationError
 from rasterio.transform import from_origin
+from rasterio.windows import Window
 
 from catalog_selection_support import write_selection
 from raster_source_support import SOURCE
 from eolab_app.vector.filters import VectorFilter
+from eolab_app.processing import artifacts, polygon_statistics
+from eolab_app.raster.reader import RasterDataset
 from eolab_app.processing.polygon_statistics import PolygonStatisticsPlan, calculate_polygon_statistics
 from eolab_app.processing.aggregate_models import AggregateArea
 from eolab_app.polygon_areas import PolygonSummaryInput
@@ -176,6 +182,13 @@ def test_per_polygon_statistics_keep_source_ids_overlaps_and_missing_values(tmp_
     spec = PolygonStatisticsPlan(raster=SOURCE, polygons=source.selection)
     artifact = calculate_polygon_statistics((raster, source), spec, tmp_path, LIMITS)
     assert artifact.feature_count == 5
+    progress = json.loads((tmp_path / "stage-progress.json").read_text())
+    reading, measuring, finishing = progress["stages"]
+    assert reading["phase"] == "opening_inputs"
+    assert measuring["phase"] == "measuring_polygons"
+    assert measuring["completed"] == measuring["total"] == 5
+    assert measuring["unit"] == "polygons"
+    assert finishing["phase"] == "finishing_csv"
     with (tmp_path / "result.csv").open(newline="", encoding="utf-8") as result:
         rows = {row["feature_id"]: row for row in csv.DictReader(result)}
     assert set(rows) == {"1", "2", "3", "4", "5"}
@@ -194,3 +207,61 @@ def test_per_polygon_statistics_keep_source_ids_overlaps_and_missing_values(tmp_
     ]
     for fid in ("4", "5"):
         assert rows[fid]["valid_pixels"] == "0" and rows[fid]["sum"] == ""
+
+
+@pytest.mark.parametrize("filtered", [False, True])
+def test_large_polygon_reports_blocks_before_writing_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filtered: bool
+) -> None:
+    """Check the live snapshot between raster reads and the bounded final history.
+
+    Args:
+        tmp_path: Real four-block raster, polygons and native attempt directory.
+        monkeypatch: Advance the write clock between blocks without sleeping.
+        filtered: Apply a predicate whose matched count is unknown during the read.
+    """
+    raster = write_source(
+        tmp_path / "blocks.tif",
+        np.ones((64, 64), dtype="uint8"),
+        transform=from_origin(0, 64, 1, 1),
+    )
+    areas = [rectangle(70, 70, 71, 71)] * 100 + [rectangle(0, 0, 64, 64)]
+    candidate = VectorFilter.model_validate(
+        {
+            "enabled": filtered,
+            "rules": [{"field": "selected", "operator": "eq", "value": 1}],
+        }
+    )
+    source = write_selection(tmp_path / "areas.gpkg", areas, candidate=candidate)
+    spec = PolygonStatisticsPlan(raster=SOURCE, polygons=source.selection)
+    snapshots = []
+    read_window = polygon_statistics.read_native_raster_window
+    ticks = count()
+    monkeypatch.setattr(
+        artifacts, "time", SimpleNamespace(monotonic=lambda: next(ticks))
+    )
+    path = tmp_path / "stage-progress.json"
+
+    def observe_read(dataset: RasterDataset, window: Window) -> np.ma.MaskedArray:
+        """Record the latest progress before reading a block of the last polygon.
+
+        Args:
+            dataset: Open raster for this calculation.
+            window: Next part of the polygon's raster window.
+
+        Returns:
+            The original raster values and validity mask.
+        """
+        snapshots.append(json.loads(path.read_text()))
+        return read_window(dataset, window)
+
+    monkeypatch.setattr(polygon_statistics, "read_native_raster_window", observe_read)
+    calculate_polygon_statistics((raster, source), spec, tmp_path, LIMITS)
+    assert [s["completed"] for s in snapshots] == [100] * 4
+    assert all(s["total"] == (None if filtered else 101) for s in snapshots)
+    measurements = [s["stages"][-1]["details"] for s in snapshots]
+    assert [m["blocks"] for m in measurements] == [0, 1, 2, 3]
+    assert all(m["totalBlocks"] == 4 for m in measurements)
+    stages = json.loads(path.read_text())["stages"]
+    assert len(stages) == 3 and stages[1]["completed"] == stages[1]["total"] == 101
+    assert not stages[1].get("details")

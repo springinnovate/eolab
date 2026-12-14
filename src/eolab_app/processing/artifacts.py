@@ -107,17 +107,21 @@ class NativeStageProgress:
         completed: int | None = None,
         total: int | None = None,
         unit: str | None = None,
+        *,
+        details: dict[str, int | float] | None = None,
     ) -> None:
         """Record a transition or work measurement, coalescing intermediate disk writes.
 
         Times are recorded at the callback, including the final block in a short stage.
-        Repeated counts leave the last work timestamp unchanged.
+        Repeated measurements leave the last work timestamp unchanged.
 
         Args:
             phase: Identifier from the native operation.
             completed: Units actually finished, when measured.
             total: Total units in this stage when known.
             unit: User-readable unit for these counts.
+            details: Small, operation-owned measurements within the current unit.
+                Each update replaces the previous measurements without adding a stage.
 
         Raises:
             OSError: If a complete progress snapshot cannot be written.
@@ -130,14 +134,22 @@ class NativeStageProgress:
             self.stages.append(stage)
         else:
             stage = self.stages[-1]
-            if (stage.get("completed"), stage.get("total")) == (completed, total):
+            if (
+                stage.get("completed") == completed
+                and stage.get("total") == total
+                and stage.get("details") == details
+            ):
                 return
         if completed is not None:
-            if completed and completed != stage.get("completed"):
+            if details is not None or (
+                completed and completed != stage.get("completed")
+            ):
                 stage["lastProgressAt"] = datetime.now(timezone.utc).isoformat(
                     timespec="microseconds"
                 )
             stage.update(completed=completed, total=total, unit=unit)
+            if details is not None or "details" in stage:
+                stage["details"] = details
         now = time.monotonic()
         if changed or completed == total or now - self.last_write >= 0.5:
             write_progress_snapshot(

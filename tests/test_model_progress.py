@@ -64,6 +64,36 @@ def test_equal_stage_times_keep_producer_order_and_completed_work() -> None:
     assert late["stages"][0]["endedAt"] == late["stages"][1]["startedAt"]
 
 
+def test_polygon_estimate_only_describes_recent_work_on_the_current_polygon() -> None:
+    """Keep filtered counts visible and never present a block rate as a run forecast."""
+    now = datetime.now(timezone.utc)
+    stage = stage_start("measuring_polygons", now - timedelta(minutes=2))
+    stage.update(
+        completed=2,
+        total=None,
+        unit="polygons",
+        lastProgressAt=now.isoformat(),
+        details={"blocks": 10, "totalBlocks": 70, "elapsedSeconds": 20},
+    )
+    row = model_row("raster.polygon_statistics.v1", stage_snapshot([stage]))
+    job = ModelJobResponse.model_validate(serialize_model_job(row))
+    assert job.progress.completed == 2 and job.progress.total is None
+    assert job.progress.description == (
+        "Measuring polygon 3 · 10 of 70 raster blocks · About 2 min left for this polygon"
+    )
+    assert job.completionEstimate is None
+    stage["lastProgressAt"] = (now - timedelta(minutes=1)).isoformat()
+    stale = ModelJobResponse.model_validate(serialize_model_job(row))
+    assert stale.progress.description == "Measuring polygon 3 · 10 of 70 raster blocks"
+    assert "details" not in stale.progress.stages[0].model_dump()
+    stage["lastProgressAt"] = now.isoformat()
+    stage["details"].update(blocks=1, totalBlocks=12500, elapsedSeconds=1)
+    early = ModelJobResponse.model_validate(serialize_model_job(row))
+    assert (
+        early.progress.description == "Measuring polygon 3 · 1 of 12,500 raster blocks"
+    )
+
+
 def test_model_snapshot_retains_stage_times_and_completed_work() -> None:
     """Keep a completed fit and the active verification stage across status reads."""
     start = "2026-10-08T00:00:00+00:00"
@@ -154,6 +184,31 @@ def test_registered_operation_supplies_unfamiliar_stage_description(
     ("operation", "phase", "description"),
     [
         ("raster.aggregate.v1", "calculating", "Calculating"),
+        (
+            "raster.polygon_statistics.v1",
+            "preparing",
+            "Checking the raster and polygon layer",
+        ),
+        (
+            "raster.polygon_statistics.v1",
+            "opening_inputs",
+            "Opening the raster and selected polygons",
+        ),
+        (
+            "raster.polygon_statistics.v1",
+            "measuring_polygons",
+            "Calculating raster statistics",
+        ),
+        (
+            "raster.polygon_statistics.v1",
+            "finishing_csv",
+            "Finishing the statistics CSV",
+        ),
+        (
+            "raster.polygon_statistics.v1",
+            "publishing_outputs",
+            "Checking and saving results",
+        ),
         (
             "raster.aggregate.v1",
             "preparing_selected_polygons",
