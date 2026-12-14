@@ -11,7 +11,7 @@ import { rasterSourceKey, rasterSourceReference } from "../raster-source.js";
 import { publishRasterSource } from "./api.js";
 import { ObservationAxis } from "./observation-axis.js";
 import { loadTemporalTimes } from "./temporal-api.js";
-import { observationDate, observationPeriod } from "../observation-period.js";
+import { observationDate, observationDisplayPeriod, observationPeriod, observationVariableLabel } from "../observation-period.js";
 import { getTemporalNameParts } from "./temporal-layer-name.js";
 import { TemporalControlsView } from "./temporal-controls-view.js";
 import {
@@ -167,7 +167,7 @@ function canRetryRasterStatistics(error) {
  * @property {string} name Dataset title or custom layer name.
  * @property {string} variableLabel Human-readable name of the selected variable.
  * @property {string} variable Catalog variable identifier.
- * @property {string} [period] Operator-declared period for observation labels.
+ * @property {string} [period] Observation label convention, including interval ends without a declared precision.
  * @property {string} [intervalStart] Inclusive start of the selected raster, retained while browsing another month.
  * @property {Object<string,string>} [intervalStarts] Inclusive starts of explicit ranges by selection key.
  * @property {string} time Selected UTC observation, including an unavailable saved selection.
@@ -2424,6 +2424,7 @@ export function initializeRasterViewer(
             }
             const source = rasterSourceReference(record.state.item);
             const selection = record.state.temporal?.selection;
+            const variable = record.state.temporal?.item.properties["cube:variables"][selection.variable];
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
                 ...(source.kind === "pinnedRaster" ? {typeLabel: record.state.item.pin.shared ? "Raster" : "Pinned · This session"} : {}),
@@ -2437,8 +2438,8 @@ export function initializeRasterViewer(
                     timeline: selection.time && (!styleEditingEnabled || !bivariateMode.active || bivariateMode.contains(record.entry.key)) ? {
                         name: record.entry.customName ?? record.entry.sourceName,
                         collectionId: record.state.temporal.item.collection, itemId: record.state.temporal.item.id,
-                        variableLabel: record.state.temporal.item.properties["cube:variables"][selection.variable]?.description ?? selection.variable,
-                        period: record.state.temporal.item.properties["eolab:time_labels"],
+                        variableLabel: observationVariableLabel(variable, selection.variable),
+                        period: observationDisplayPeriod(record.state.temporal.item.properties["eolab:time_labels"], variable),
                         intervalStart: record.state.item.intervalStart,
                         intervalStarts: record.state.temporal.intervalStarts,
                         axis: record.state.temporal.axis, navigationRevision: record.state.temporal.navigationRevision,
@@ -4873,13 +4874,15 @@ export function initializeRasterViewer(
     function renderTemporalControls(record) {
         const temporal = record.state.temporal;
         const pending = temporal.pendingMonthChoice;
+        const variables = temporal.item.properties["cube:variables"];
+        const variable = pending?.variable ?? temporal.selection.variable;
         temporal.controls.render({
-            variables: Object.entries(temporal.item.properties["cube:variables"]).map(([id, value]) => ({id, label: value.description ?? id, units: value.unit})),
-            variable: pending?.variable ?? temporal.selection.variable,
+            variables: Object.entries(variables).map(([id, value]) => ({id, label: observationVariableLabel(value, id), units: value.unit})),
+            variable,
             month: temporal.month,
             time: pending ? null : temporal.selection.time,
             months: temporal.months,
-            period: temporal.item.properties["eolab:time_labels"],
+            period: observationDisplayPeriod(temporal.item.properties["eolab:time_labels"], variables[variable]),
             intervalStarts: temporal.intervalStarts,
             times: temporal.times, loading: temporal.loading, error: temporal.error,
         });

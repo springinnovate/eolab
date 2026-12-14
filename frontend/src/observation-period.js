@@ -1,5 +1,26 @@
 import {getTemporalDayBoundaries, getTemporalMonthBoundaries, getTemporalYearBoundaries} from "./temporal-period.js";
 
+/** Name the measured quantity, distinguishing daily highs and lows even when the source names match.
+ * @param {Object|undefined} variable Catalog variable with description and time support.
+ * @param {string} id Fallback name when no description is available.
+ * @return {string} Variable label without units.
+ */
+export function observationVariableLabel(variable, id) {
+    const name = variable?.description || id;
+    const support = variable?.["eolab:time_support"];
+    return support === "minimum" || support === "maximum" ? name + " · " + support : name;
+}
+
+/** Identify interval ends for display without changing the archive's date lookup convention.
+ * @param {string|undefined} period Declared precision, when supplied.
+ * @param {Object|undefined} variable Selected catalog variable.
+ * @return {string|undefined} Label convention for the observation, or undefined for an ordinary timestamp.
+ */
+export function observationDisplayPeriod(period, variable) {
+    const support = variable?.["eolab:time_support"];
+    return !period && (support === "minimum" || support === "maximum") ? "ending" : period;
+}
+
 /** Identify prepared observations whose UTC selection key is an excluded interval end.
  * @param {string|undefined} period Declared period or snapshot precision.
  * @return {boolean} Whether the instant just before the key belongs to the observation.
@@ -31,6 +52,7 @@ export function observationLabel(time, period, start) {
     case "year": case "calendar_year": return date.slice(0, 4);
     case "month": case "calendar_month": return date.slice(0, 7);
     case "day": case "calendar_day": return date.slice(0, 10);
+    case "ending":
     case "explicit": return start ?
         `${start.replace("T", " ").replace(/(?:\.000)?Z$/, "")} to ${time.replace("T", " ").replace(/(?:\.000)?Z$/, " UTC")} (end excluded)` :
         "Period ending " + time.replace("T", " ").replace(/(?:\.000)?Z$/, " UTC");
