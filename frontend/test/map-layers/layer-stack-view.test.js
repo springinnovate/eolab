@@ -410,6 +410,20 @@ function gradientLegend(style) {
   };
 }
 
+test("both removal buttons wait for the layer owner’s decision", () => {
+  const view = new MapLayerStackView(new FakeLayerStackDocument());
+  const requests = [], removals = [];
+  view.bind({onRemove: key => removals.push(key)});
+  view.render([{...LAYERS[0], requestRemoval: remove => requests.push(remove)}], null);
+  for (const action of ["remove", "menu-remove"]) {
+    actionControl(view.list.children[0], action).dispatchEvent(new Event("click"));
+  }
+  assert.deepEqual(removals, []);
+  assert.equal(requests.length, 2);
+  requests[1]();
+  assert.deepEqual(removals, [LAYERS[0].key]);
+});
+
 test("shared viewer omits removal but retains included-layer interaction tools", () => {
   const documentContext = new FakeLayerStackDocument();
   const view = new MapLayerStackView(documentContext, { allowRemoval: false });
@@ -2158,7 +2172,7 @@ test("polygon cards offer Download in their actions and retain its focus without
   view.render([layer], null);
   const row = doc.querySelector("#raster-layer-list").children[0];
   actionControl(row, "details").dispatchEvent(new Event("click"));
-  const [download] = elementsByClass(row, "secondary-button").filter(button => button.textContent === "Download");
+  const [download] = elementsByClass(row, "secondary-button").filter(button => button.textContent === "Download polygons");
   assert.equal(download.getAttribute("aria-haspopup"), "dialog");
   assert.equal(elementsByClass(controls.root, "secondary-button").some(
     button => /Download|Export GeoJSON/.test(button.textContent),
