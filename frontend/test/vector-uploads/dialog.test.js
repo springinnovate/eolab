@@ -555,7 +555,7 @@ test("reopening saved upload identifiers uses the current browser's credentials 
 
 test("shared usage names the configured service and blocks new files at 100 slots", async () => {
     const uploads = Array.from({length: 99}, (_, index) => ({id: String(index), name: `File ${index}`}));
-    const {dialog} = createDialog({appTitle: "Resilience"});
+    const {dialog} = createDialog({appTitle: "Regional EOLab"});
     dialog.list = async () => storageSummary(uploads, {max_files: 100});
     await dialog.open();
     assert.equal(dialog.trigger.textContent, "Upload a file");
@@ -575,7 +575,7 @@ test("shared usage names the configured service and blocks new files at 100 slot
     assert.equal(dialog.rows[0].remove.disabled, false);
     assert.equal(dialog.cancel.disabled, false);
     const notice = dialog.dialog.children.find(child => child.textContent.startsWith("Only this browser"));
-    assert.equal(notice.textContent, "Only this browser can access your uploads. Resilience processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.");
+    assert.equal(notice.textContent, "Only this browser can access your uploads. Regional EOLab processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.");
     assert.match(dialog.fileHelp.textContent, /100 MiB per file/);
 });
 

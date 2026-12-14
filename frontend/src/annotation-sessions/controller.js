@@ -17,11 +17,11 @@ export class AnnotationSessionsController {
      * @param {(id:string)=>void} options.revealLayer Focus drawing controls.
      * @param {(id:string)=>void} options.removeLayer Remove a retained drawing through the map's Undo lifecycle.
      * @param {(id:string)=>void} [options.drawAfterJoining] Open the polygon editor after a visitor joins.
-     * @param {Storage} [options.storage=globalThis.localStorage] Binding/revision persistence; no credentials or remote polygons.
+     * @param {Storage} [options.storage] Binding and revision storage. Resolve browser local storage on use so blocked access can be reported during restoration.
      * @param {AnnotationSessionsApi} [options.api] Same-origin session API.
      * @param {Function} [options.createView] Dialog factory for presentation tests.
      */
-    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, drawAfterJoining = () => {}, storage = globalThis.localStorage,
+    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, drawAfterJoining = () => {}, storage,
         api = new AnnotationSessionsApi(), createView = (doc, actions) => new AnnotationSessionsView(doc, actions) }) {
         Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, drawAfterJoining, storage, api });
         this.libraryRevision = 0;
@@ -39,7 +39,8 @@ export class AnnotationSessionsController {
      */
     async start({ restoreBindings = true, refreshImmediately = true } = {}) {
         try {
-            const saved = JSON.parse(this.storage.getItem(STORAGE_KEY) ?? "[]");
+            const storage = this.storage ?? globalThis.localStorage;
+            const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
             if (!Array.isArray(saved)) throw new Error("Invalid shared-layer bookmarks.");
             for (const item of saved) {
                 if (!item || !/^[\da-f-]{36}$/i.test(item.sessionId) || typeof item.localId !== "string" || !Number.isSafeInteger(item.revision) || item.revision < 0) continue;
@@ -105,10 +106,11 @@ export class AnnotationSessionsController {
      * @throws {Error} If browser storage cannot preserve synchronization state.
      */
     saveBindings() {
-        const inactive = JSON.parse(this.storage.getItem(STORAGE_KEY) ?? "[]").filter(item => !this.bindings.has(item.localId));
+        const storage = this.storage ?? globalThis.localStorage;
+        const inactive = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]").filter(item => !this.bindings.has(item.localId));
         const active = [...this.bindings.values()].map(({ localId, sessionId, contributorId, revision, pendingColor, joinCode }) => ({ localId, sessionId, contributorId, revision, pendingColor, joinCode }));
         this.savedBindings = [...inactive, ...active];
-        this.storage.setItem(STORAGE_KEY, JSON.stringify(this.savedBindings));
+        storage.setItem(STORAGE_KEY, JSON.stringify(this.savedBindings));
     }
 
     /** Export only the invitation for a shared layer, never polygons or private identity.

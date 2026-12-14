@@ -153,6 +153,8 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.match(h.filterContext.textContent, /kind matches forest/);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     h.tools.setEditing(true);assert.equal(h.map.dragEnabled,true);
+    assert.equal(h.tools.requestMode('pixel'), false);
+    assert.equal(h.tools.requestMode('box'), false);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     for (const button of h.directoryButtons) {
         assert.equal(button.disabled, true);
@@ -165,7 +167,7 @@ test('map modes coordinate through callbacks and restore panning after lasso and
         'Returning to a page must leave an unfinished polygon in control of the pointer');
     h.tools.setEditing(false);
     assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:true});
-    h.tools.requestMode('lasso');
+    assert.equal(h.tools.requestMode('lasso'), true);
     assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
     assert.ok(pan, 'A person can leave lasso for Pan from Choose a tool');

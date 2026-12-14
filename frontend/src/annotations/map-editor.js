@@ -278,7 +278,7 @@ export class AnnotationMapEditor {
      */
     renderStrip(draft, changed) {
         const {isNew, polygon, review = false} = draft;
-        const {personal, shared, canRedo, canPickPolygon} = this.options;
+        const {personal, shared, linked, canRedo, canPickPolygon} = this.options;
         const n = polygon.vertices.length;
         const action = shared ? "Close and share" : "Close polygon";
         this.heading.textContent = this.layerName;
@@ -300,15 +300,17 @@ export class AnnotationMapEditor {
         this.metrics.hidden = !isNew;
         this.metrics.textContent = n ? `${n} ${n === 1 ? "point" : "points"}${area ? " · " + area : ""}` : "";
         this.area.textContent = area;
-        this.disclosure.hidden = !shared;
-        this.disclosure.textContent = isNew ? "Closing the polygon shares it with everyone in this layer." :
-            review ? "Everyone in this layer can see the name and notes." : "Everyone in this layer can see saved changes.";
+        this.disclosure.hidden = !shared && !linked;
+        const audience = shared ? "Everyone in this layer" : "Anyone with the link";
+        this.disclosure.textContent = isNew ? `${audience} can see this polygon when you close it.` :
+            review ? `${audience} can see the name and notes.` : `${audience} can see saved changes.`;
         this.save.hidden = review || (isNew && n < 3);
         this.save.textContent = isNew ? action : "Save changes";
         this.cancel.textContent = review ? "Done drawing" : "Cancel";
         const click = this.leaflet.Browser?.mobile ? "Tap" : "Click";
         this.instruction.textContent = review ? `${click} the map to start another polygon.` :
             !isNew ? "Drag points to reshape the polygon." :
+            !n && canPickPolygon && shared ? `${click} one of your polygons to edit it or ${click.toLowerCase()} elsewhere to draw.` :
             !n && canPickPolygon ? `${click} a polygon to edit it or an empty spot to draw.` :
             !n ? `${click} the map to start a polygon.` :
                 n === 1 ? "Add at least two more points." : n === 2 ? "Add at least one more point." :
@@ -322,7 +324,7 @@ export class AnnotationMapEditor {
      * @param {import("./model.js").AnnotationStyle|null} [style=this.style] Draft fill color and label appearance; the editing border remains distinct.
      * @param {string} [layerName=this.layerName] Destination layer's display name.
      * @param {string|null} [contributor=this.contributor] Contributor name or null for imported metadata.
-     * @param {{shared:boolean,personal:boolean,canRedo:boolean,canPickPolygon:boolean}} [options=this.options] Drawing permissions and point history.
+     * @param {{shared:boolean,linked:boolean,personal:boolean,canRedo:boolean,canPickPolygon:boolean}} [options=this.options] Drawing permissions and point history.
      * @return {void}
      */
     render(draft, message = "", style = this.style, layerName = this.layerName, contributor = this.contributor, options = this.options) {

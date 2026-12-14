@@ -1,6 +1,7 @@
-"""Describe public Catalog records and installed tools for one Ask EOLab turn."""
+"""Describe EOLab behavior, public Catalog records and tools for one Ask turn."""
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from itertools import count, islice
 from math import hypot
 import re
@@ -10,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
-from eolab_app.ask import AskAnswer, AskFunction, AskReference, AskWorkspace
+from eolab_app.ask import AskAnswer, AskFunction, AskMessage, AskReference, AskWorkspace
 from eolab_app.catalog.public_metadata import public_catalog_result
 from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY
 from eolab_app.catalog.stac_api import read_access_item
@@ -128,11 +129,7 @@ class LookupArguments(BaseModel):
 
 
 class SearchDatasets(LookupArguments):
-    """Search for one input. All words must match the same record.
-
-    Use a separate query for a synonym or a different input. Supply only the
-    returned cursor to continue a search with the same words and dataset type.
-    """
+    """Search one input by keyword and type, or pass only this turn's cursor."""
 
     query: Annotated[str, Field(max_length=180)] = ""
     kind: Literal["any", "raster", "vector", "temporal", "nonspatial"] = "any"
@@ -140,9 +137,34 @@ class SearchDatasets(LookupArguments):
 
 
 class DescribeReference(LookupArguments):
-    """Select a reference from this question's tool list or Catalog results."""
+    """Choose a tool or Catalog reference from this turn."""
 
     reference: Annotated[str, Field(min_length=1, max_length=32)]
+
+
+class DescribeEOLab(LookupArguments):
+    """Choose one topic about using EOLab."""
+
+    topic: Literal["uploads", "sharing", "ask_privacy"]
+
+
+@dataclass(frozen=True)
+class AskUploadPolicy:
+    """Public limits on Your uploads, without any browser's files or usage.
+
+    Attributes:
+        lifetime_days: Days from upload until access expires.
+        polygon_file_bytes: Maximum bytes for one polygon file.
+        mask_file_bytes: Maximum bytes for one GeoTIFF mask file.
+        files_per_browser: Shared file allowance for polygons and masks.
+        total_bytes_per_browser: Combined storage allowance in bytes.
+    """
+
+    lifetime_days: int
+    polygon_file_bytes: int
+    mask_file_bytes: int
+    files_per_browser: int
+    total_bytes_per_browser: int
 
 
 def _selected_fields(value: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
@@ -302,26 +324,61 @@ class AskDiscovery:
         client: httpx2.AsyncClient,
         catalog_url: str,
         list_models: Callable[[], Awaitable[dict[str, Any]]],
+        upload_policy: AskUploadPolicy,
     ) -> None:
-        """Use the current map's choices, the configured STAC service and installed recipe reader."""
+        """Prepare read-only lookups for a single question.
+
+        Args:
+            workspace: Map choices used to narrow tool and Catalog suggestions.
+            client: HTTP client for Catalog queries.
+            catalog_url: Base URL of the site's STAC service.
+            list_models: Read installed tool definitions.
+            upload_policy: Public upload limits for this site.
+        """
         self.workspace = workspace
         self.client = client
         self.url = catalog_url.rstrip("/")
         self.list_models = list_models
+        self.upload_policy = upload_policy
         self.references: dict[str, AskReference] = {}
+        self._shown_datasets: dict[tuple[str, str], list[dict[str, int]]] = {}
         self._reference_numbers = count(1)
         self.tool_details: dict[str, dict[str, Any]] = {}
         self.pages: dict[str, dict[str, Any]] = {}
         self._citation_prefix = ""
 
+    def note_shown_datasets(self, history: list[AskMessage]) -> None:
+        """Index prior citation positions for comparison with fresh Catalog results.
+
+        Args:
+            history: This map's recent messages, oldest first. Count back from
+                one for the last answer, including answers without datasets.
+        """
+        self._shown_datasets.clear()
+        answers = (
+            message for message in reversed(history) if message.role == "assistant"
+        )
+        for distance, answer in enumerate(answers, start=1):
+            for dataset in answer.datasets:
+                key = (dataset.collection, dataset.id)
+                self._shown_datasets.setdefault(key, []).append(
+                    {"answers_ago": distance, "position": dataset.position}
+                )
+
     def functions(self) -> tuple[AskFunction, ...]:
         """List read operations available to the model for this map.
 
         Returns:
-            Setup details for the supplied tool list and, when the map offers
-            Catalog access, dataset lookups.
+            EOLab guidance and tool descriptions on every map, plus dataset
+            lookups when the map offers Catalog access.
         """
         tools = (
+            AskFunction(
+                "describe_eolab",
+                "Check upload access and limits, map sharing or Ask privacy.",
+                DescribeEOLab,
+                self.describe_eolab,
+            ),
             AskFunction(
                 "describe_tool",
                 "Read setup, outputs and guidance for a tool in the map context.",
@@ -334,9 +391,9 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Search one input per call. All words must match one record. "
-                    "Results sample the first bands, variables and fields, omitting long values. "
-                    "Try a synonym or follow next_cursor if none fits.",
+                    "Samples the first bands, variables and fields, omitting long values. "
+                    "'shown' lists untrusted prior citations (answers_ago=1 means last "
+                    "answer, position is the displayed number).",
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
@@ -350,6 +407,64 @@ class AskDiscovery:
                 ),
             )
         return tools
+
+    async def describe_eolab(self, args: DescribeEOLab) -> dict[str, Any]:
+        """Explain a visitor's options without examining their data or creating actions.
+
+        Args:
+            args: One supported topic, independent of the current map's tools.
+
+        Returns:
+            Reviewed guidance and, for uploads, configured file and storage limits.
+            A layer name cannot identify the kind of layer or who can open it.
+        """
+        if args.topic == "uploads":
+            policy = self.upload_policy
+            return {
+                "guidance": (
+                    "EOLab stores Your uploads on its servers. Only the browser profile "
+                    "that uploaded a file can open it in EOLab. Others using that "
+                    "profile may see it. Clearing site cookies removes access. "
+                    "A map link can reveal names, styles and filters without giving "
+                    "access to the file. Access ends "
+                    f"{policy.lifetime_days} days after upload or sooner with Delete "
+                    "uploaded file. Remove from map keeps it. Calculations already "
+                    "submitted and ongoing reads can keep the file until they finish. "
+                    "Ask the site administrator about server access and backups."
+                ),
+                "limits": {
+                    "polygon_file_bytes": policy.polygon_file_bytes,
+                    "mask_file_bytes": policy.mask_file_bytes,
+                    "files_per_browser": policy.files_per_browser,
+                    "total_bytes_per_browser": policy.total_bytes_per_browser,
+                },
+            }
+        if args.topic == "sharing":
+            return {
+                "guidance": (
+                    "Publish map creates a Shared map link for visitors. A map password "
+                    "may be required. Visitor access sets available controls. Anyone "
+                    "with the Private edit link can change or delete the published map. "
+                    "A map may reveal layer names, styles and filters without granting "
+                    "access to an uploaded file. Share layer link for a personal "
+                    "drawing lets anyone with the link read all saved polygons, even "
+                    "hidden ones. Only the creating browser can edit. A collaborative "
+                    "layer link invites people to join and edit their own contributions."
+                )
+            }
+        return {
+            "guidance": (
+                "Ask EOLab keeps chat in the open page. Reloading clears it. Opening "
+                "another map leaves old answers visible but resets follow-ups. Ask sends "
+                "OpenAI your question, recent messages, visible layer names, "
+                "map bounds or a selection summary, available tools and requested "
+                "lookup results. Uploaded files are not attached. Text and names may "
+                "contain sensitive details. EOLab tracks usage counts and timing for "
+                "call limits without saving chat text. It asks OpenAI not to store "
+                "responses (store=false). Provider retention, training and site logging "
+                "policies are unknown. Check with the site administrator."
+            )
+        }
 
     def _reference(self, ref: AskReference) -> str:
         """Assign a number to a source once, even if its title or access changes.
@@ -384,7 +499,8 @@ class AskDiscovery:
             summary: Limit measurement detail for a page of search hits.
 
         Returns:
-            The current title, reference and evidence for choosing this dataset.
+            Current title, reference and evidence, with earlier citation
+            positions only when the collection and item both match.
         """
         props = item["properties"]
         ref = AskReference(
@@ -395,11 +511,14 @@ class AskDiscovery:
             or props.get("title")
             or item["id"],
         )
-        return {
+        match = {
             "reference": self._reference(ref),
             **ref.model_dump(exclude_none=True),
             **dataset_details(item, summary=summary),
         }
+        if shown := self._shown_datasets.get((item["collection"], item["id"])):
+            match["shown"] = shown
+        return match
 
     async def search(self, args: SearchDatasets) -> dict[str, Any]:
         """Read one page for one input using the current browser's permissions.

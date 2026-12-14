@@ -1,8 +1,254 @@
 {
   "$defs": {
+    "CatalogCategories": {
+      "additionalProperties": false,
+      "description": "Omit rules to discover categories, or supply an exact list including colors.",
+      "properties": {
+        "field": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "limit": {
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/VectorCategoryRule"
+          },
+          "maxItems": 50,
+          "title": "Rules",
+          "type": "array"
+        },
+        "otherColor": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Othercolor"
+        },
+        "missingColor": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Missingcolor"
+        }
+      },
+      "required": [
+        "field",
+        "limit"
+      ],
+      "title": "CatalogCategories",
+      "type": "object"
+    },
+    "CatalogRanges": {
+      "additionalProperties": false,
+      "description": "Omit rules to classify the field, or supply contiguous ranges with colors.",
+      "properties": {
+        "field": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "method": {
+          "enum": [
+            "equal-interval",
+            "quantile",
+            "percentile-interval"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "classCount": {
+          "maximum": 9,
+          "minimum": 2,
+          "title": "Classcount",
+          "type": "integer"
+        },
+        "palette": {
+          "enum": [
+            "blues",
+            "viridis",
+            "yellow-red",
+            "purples",
+            "blue-yellow-red"
+          ],
+          "title": "Palette",
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/VectorGraduatedRule"
+          },
+          "maxItems": 9,
+          "title": "Rules",
+          "type": "array"
+        },
+        "missingColor": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Missingcolor"
+        }
+      },
+      "required": [
+        "field",
+        "method",
+        "classCount",
+        "palette"
+      ],
+      "title": "CatalogRanges",
+      "type": "object"
+    },
+    "CatalogVectorStyle": {
+      "additionalProperties": false,
+      "description": "Set a new layer's symbol, optional labels, colors and whole-layer opacity.\n\nUse either categorical or graduated for field-based colors. An explicit\nempty rules list keeps only the configured fallback colors.",
+      "properties": {
+        "geometryKind": {
+          "enum": [
+            "point",
+            "line",
+            "polygon"
+          ],
+          "title": "Geometrykind",
+          "type": "string"
+        },
+        "fillColor": {
+          "anyOf": [
+            {
+              "pattern": "^#[0-9A-Fa-f]{6}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fillcolor"
+        },
+        "fillOpacity": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fillopacity"
+        },
+        "strokeColor": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Strokecolor",
+          "type": "string"
+        },
+        "strokeOpacity": {
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Strokeopacity",
+          "type": "number"
+        },
+        "strokeWidth": {
+          "maximum": 20,
+          "minimum": 0,
+          "title": "Strokewidth",
+          "type": "number"
+        },
+        "pointSize": {
+          "anyOf": [
+            {
+              "maximum": 64,
+              "minimum": 1,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pointsize"
+        },
+        "categorical": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogCategories"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "graduated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogRanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "label": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VectorLabelStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "opacity": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Opacity",
+          "type": "number"
+        }
+      },
+      "required": [
+        "geometryKind",
+        "strokeColor",
+        "strokeOpacity",
+        "strokeWidth"
+      ],
+      "title": "CatalogVectorStyle",
+      "type": "object"
+    },
     "CuratedMetadata": {
       "additionalProperties": false,
-      "description": "Carry the same public annotation envelope on an Item or one Asset.\n\nLists retain source order; absent lists/maps become empty. Optional values\nremain null or absent. ``annotations`` preserves JSON scalar, array, object\nand null values, including zero and false. Authors must exclude private\nlocations/secrets from these deliberately public values. Category, risk,\nstatus and study IDs are exact author-supplied labels for search; they are\nnot restricted to the resilience workbook's vocabulary. ``doi`` and\n``citation`` describe the dataset/resource itself, separately from related\npapers in ``publications``.",
+      "description": "Describe the public metadata for a catalog item or one of its assets.\n\nAuthors choose the categories, risks, statuses and study IDs used in\nsearches. EOLab preserves each label as supplied. ``doi`` and\n``citation`` describe the dataset or resource. Related papers have\nseparate entries in ``publications``.\n\nLists retain source order. Missing lists and mappings default to empty\ncollections. Other optional values can be null or absent. ``annotations``\npreserves all JSON values, including zero, false and null. Keep private\npaths and secrets out of public metadata.",
       "properties": {
         "version": {
           "const": 1,
@@ -249,7 +495,7 @@
     },
     "ItemOverride": {
       "additionalProperties": false,
-      "description": "Override one container layer/member without duplicating common metadata.\n\nOnly explicitly supplied metadata fields replace common fields. Arrays and\nannotation maps replace as a whole; optional scalar nulls clear inherited\nvalues. An empty list/map clears that field. Item title cannot be cleared.\nAssets merge by key as complete replacements; the primary Asset cannot be\nreplaced. Common supporting Assets remain unless their key is replaced.\nfield_display_asset selects the CSV for this layer; explicit null clears a\ncommon declaration.",
+      "description": "Override one container layer/member without duplicating common metadata.\n\nOnly explicitly supplied metadata fields replace common fields. Arrays and\nannotation maps replace as a whole; optional scalar nulls clear inherited\nvalues. An empty list/map clears that field. Item title cannot be cleared.\nAssets merge by key as complete replacements; the primary Asset cannot be\nreplaced. Common supporting Assets remain unless their key is replaced.\nfield_display_asset selects the CSV for this layer; explicit null clears a\ncommon declaration. A vector_style replaces the whole inherited style,\nand null restores automatic styling.",
       "properties": {
         "metadata": {
           "$ref": "#/$defs/CuratedMetadata"
@@ -295,6 +541,17 @@
           ],
           "default": null,
           "title": "Field Display Asset"
+        },
+        "vector_style": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CatalogVectorStyle"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "title": "ItemOverride",
@@ -503,10 +760,210 @@
       ],
       "title": "SpatialSource",
       "type": "object"
+    },
+    "VectorCategoryRule": {
+      "additionalProperties": false,
+      "description": "Typed equality rule with optional legend text and symbol opacity.\n\nExisting rules default to their value label and full category opacity.\nLabels are presentation text and never replace attribute equality values.",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/VectorCategoryValue"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "opacity": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Opacity",
+          "type": "number"
+        },
+        "color": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "color"
+      ],
+      "title": "VectorCategoryRule",
+      "type": "object"
+    },
+    "VectorCategoryValue": {
+      "additionalProperties": false,
+      "description": "One explicitly typed bounded scalar safe for an SLD literal.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "boolean",
+            "integer",
+            "number",
+            "string"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Value"
+        }
+      },
+      "required": [
+        "kind",
+        "value"
+      ],
+      "title": "VectorCategoryValue",
+      "type": "object"
+    },
+    "VectorGraduatedRule": {
+      "additionalProperties": false,
+      "description": "One validated open-ended numeric range and symbol color.",
+      "properties": {
+        "minimum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Minimum"
+        },
+        "maximum": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Maximum"
+        },
+        "color": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Color",
+          "type": "string"
+        }
+      },
+      "required": [
+        "color"
+      ],
+      "title": "VectorGraduatedRule",
+      "type": "object"
+    },
+    "VectorLabelStyle": {
+      "additionalProperties": false,
+      "description": "Validated optional label presentation for one vector style.",
+      "properties": {
+        "field": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "fontFamily": {
+          "enum": [
+            "SansSerif",
+            "Serif",
+            "Monospaced"
+          ],
+          "title": "Fontfamily",
+          "type": "string"
+        },
+        "fontSize": {
+          "maximum": 72,
+          "minimum": 6,
+          "title": "Fontsize",
+          "type": "number"
+        },
+        "fontWeight": {
+          "enum": [
+            "normal",
+            "bold"
+          ],
+          "title": "Fontweight",
+          "type": "string"
+        },
+        "fontColor": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Fontcolor",
+          "type": "string"
+        },
+        "haloColor": {
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "title": "Halocolor",
+          "type": "string"
+        },
+        "haloWidth": {
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Halowidth",
+          "type": "number"
+        },
+        "placement": {
+          "enum": [
+            "center",
+            "above",
+            "below",
+            "follow-line"
+          ],
+          "title": "Placement",
+          "type": "string"
+        },
+        "minimumZoom": {
+          "maximum": 22,
+          "minimum": 0,
+          "title": "Minimumzoom",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "field",
+        "fontFamily",
+        "fontSize",
+        "fontWeight",
+        "fontColor",
+        "haloColor",
+        "haloWidth",
+        "placement",
+        "minimumZoom"
+      ],
+      "title": "VectorLabelStyle",
+      "type": "object"
     }
   },
   "additionalProperties": false,
-  "description": "Describe a dataset and its assets without prescribing a collection.\n\nA stable descriptor ID identifies this declared logical dataset. Existing\nspatial Item IDs and collections remain reader-owned; the scanner records\nthe descriptor association. A container may produce several Items; common\nmetadata applies to each, with exact layer/member ``item_overrides``. A\ncommon title remains unchanged unless overridden. Several descriptors may\ninstead select distinct layers in one container. ``metadata.title`` is required\nfor an Item. Nonspatial Items require explicit temporal metadata; spatial sources may retain their\nexisting reader's date contract. The existing temporal ``dataset.yaml`` is\na separate contract and is not interpreted by this model. Spatial primary\nAsset keys retain the reader contract: ``shp`` for Shapefiles, ``archive``\nfor zipped Shapefiles, and ``data`` for other supported spatial formats.\nNonspatial Asset keys are author-defined. Vector field_display_asset names\na local text/csv asset with Feature inspector defaults for new map views.",
+  "description": "Describe a dataset and its assets without prescribing a collection.\n\nA stable descriptor ID identifies this declared logical dataset. Existing\nspatial Item IDs and collections remain reader-owned; the scanner records\nthe descriptor association. A container may produce several Items; common\nmetadata applies to each, with exact layer/member ``item_overrides``. A\ncommon title remains unchanged unless overridden. Several descriptors may\ninstead select distinct layers in one container. ``metadata.title`` is required\nfor an Item. Nonspatial Items require explicit temporal metadata; spatial sources may retain their\nexisting reader's date contract. The existing temporal ``dataset.yaml`` is\na separate contract and is not interpreted by this model. Spatial primary\nAsset keys retain the reader contract: ``shp`` for Shapefiles, ``archive``\nfor zipped Shapefiles, and ``data`` for other supported spatial formats.\nNonspatial Asset keys are author-defined. Vector field_display_asset names\na local text/csv asset with Feature inspector defaults for new map views.\nOptional vector_style sets the initial appearance of a new vector layer.",
   "properties": {
     "schema": {
       "const": "eolab/item/v1",
@@ -550,6 +1007,17 @@
       ],
       "default": null,
       "title": "Field Display Asset"
+    },
+    "vector_style": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CatalogVectorStyle"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "assets": {
       "minProperties": 1,

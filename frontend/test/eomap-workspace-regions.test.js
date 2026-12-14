@@ -551,12 +551,13 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
         assert.ok(command.source.includes(`aria-keyshortcuts="${key}"`));
         assert.ok(command.source.includes(`<strong>${label}</strong>`));
-        assert.ok(command.source.includes(`<kbd aria-hidden="true">${key}</kbd>`));
+        assert.doesNotMatch(command.source, /<kbd\b/);
     }
     const heatMap = requireElementRange("open-heat-map");
     assert.ok(heatMap.source.includes("<small>See how many rasters meet their cutoffs at each location.</small>"));
     const shortcut = requireElementRange("sampler-pan");
     assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
+    assert.match(shortcut.source, />\s*Pan map\s*<\/button>/);
     assert.doesNotMatch(shortcut.source, /aria-label=/);
     assert.match(shortcut.source, /data-task-mode="pan"/);
     assert.equal(countMarkupId("task-pan-map"), 0);

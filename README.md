@@ -89,6 +89,10 @@ Search an EOLab catalog by keyword, place name, author or DOI. Filter rasters, v
 
 ![EOLab’s Catalog lists fire, flood and climate datasets alongside a map of Africa with burned areas in orange and yellow.](docs/images/eolab-africa-burned-area.jpg)
 
+**Default vector styles.** To set how a vector layer looks when someone chooses **Add to map**, add `vector_style` to its `*.eolab.yaml` file and scan the folder again. Start with the [example for points, lines and polygons](tests/fixtures/catalog_descriptors/vector-styles.eolab.yaml) and use the exact field names in your data. Quote hex colors and enter opacity from 0 to 1. A style under `item_overrides` replaces the common style for that layer. Use `vector_style: null` to restore automatic coloring. Saved maps keep their own styles.
+
+For a single color, leave out `categorical` and `graduated`. For categories or numeric ranges, choose one of those sections. Omit `rules` to let EOLab discover values or calculate ranges, or list exact values or ranges and colors. A numeric boundary belongs to the lower range. An empty list (`rules: []`) draws only the configured fallback colors. See the [sidecar schema](catalog/schemas/eolab-item-v1.schema.json) for the available settings.
+
 **Time cubes.** Play a raster series on the timeline or export a watershed’s time series as CSV. Select a date range to map the mean, sum, minimum or maximum at each pixel. A companion raster shows how many observations contributed to each value.
 
 *Hourly rainfall during [Hurricane Milton](https://www.nhc.noaa.gov/archive/2024/al14/al142024.public_a.018.shtml) and the projected annual probability of hurricane-force winds in the western Pacific, averaged over 2041–2060.*
@@ -117,6 +121,8 @@ Some example models include…
 ![The runoff change map and model results show a reduction of 11.1 million cubic meters across the Kenyan watershed.](docs/images/eolab-kenya-runoff.jpg)
 
 ## Visualization platform
+
+In **Tools → Settings**, turn on **Remember your workspace** to reopen your map view, layers, styles and panel settings in this browser. Turning it off removes the saved copy and leaves your open map unchanged.
 
 Publish a map and choose whether visitors can inspect pixels, change styles, upload polygons or run specific models. Anyone with the private edit link can change or delete the map.
 
@@ -148,12 +154,16 @@ Publish a map and choose whether visitors can inspect pixels, change styles, upl
 
 EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. From the agent’s answer, open a model, add a layer or inspect its catalog entry.
 
+Ask “What other data would help?” for alternatives, or refer to a numbered source in a recent answer to ask about that dataset. Opening a different map starts a new conversation.
+
 For the [Nairobi runoff comparison](#modeling-platform), the agent recommends HydroBASINS and explains why the annual rainfall layer on the map can’t supply a single storm’s rainfall total.
 
 <p align="center">
   <a href="docs/images/eolab-ask-nairobi-question.png"><img src="docs/images/eolab-ask-nairobi-question.png" width="405" alt="Ask EOLab recommends a sub-basin and explains how to define where forest restoration would happen."></a>
   <a href="docs/images/eolab-ask-nairobi-tools.png"><img src="docs/images/eolab-ask-nairobi-tools.png" width="405" alt="Ask EOLab explains how to interpret the runoff difference and offers buttons to add HydroBASINS or open either runoff tool."></a>
 </p>
+
+You can also ask who can open a file in **Your uploads** or what a shared map reveals. Ask EOLab sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
 
 ## Deploy EOLab
 
@@ -178,6 +188,8 @@ GeoPackage on the map.
 ```
 
 For local use, see the [Compose override](docker-compose.local.yml) and [environment settings](.env.example). Before upgrading, back up the volumes and [check published maps](scripts/saved-map-upgrade/).
+
+To choose the starting colors for a raster, set `raster_palette` under `metadata.annotations` in its [`.eolab.yaml` file](tests/fixtures/catalog_descriptors/raster.eolab.yaml). Use a [palette name](frontend/src/raster/style.js) such as `blues`, `greens` or `dry-wet`, then choose **Scan folders** in **Catalog & rendering**. Without a recognized setting, EOLab suggests colors from the measurement name and other catalog details, using Viridis when uncertain. **Reset style** restores the starting palette. Saved maps keep their colors.
 
 ## Simulate users locally
 

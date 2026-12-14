@@ -121,7 +121,7 @@ export class MapInspectionController {
                 tab: documentContext.querySelector("#map-inspection-tab-planning") },
             { name: "models", label: "Data tools", panel: documentContext.querySelector("#models-panel"),
                 tab: documentContext.querySelector("#map-inspection-tab-models") },
-            { name: "settings", label: "Panel fading", panel: this.settingsPanel },
+            { name: "settings", label: "Settings", panel: this.settingsPanel },
             { name: "raster-series", label: "Raster statistics", panel: this.rasterSeries, raster: true, resultTab: true,
                 tab: documentContext.querySelector("#open-raster-series-dock") },
             { name: "annotations", label: "Polygons", panel: this.annotations,
@@ -179,10 +179,7 @@ export class MapInspectionController {
         this.toolAttentionTimer = null;
         this.onClose = () => this.closeHistogram();
         /** Open Settings from Tools and move keyboard focus into its panel. @return {void} */
-        this.onOpenSettings = () => {
-            this.#showTool("settings");
-            this.settingsPanel.focus();
-        };
+        this.onOpenSettings = () => this.showSettings();
         /** Close Settings, restore the preceding view and focus the Tools chooser. @return {void} */
         this.onCloseSettings = () => {
             this.#hideTool("settings");
@@ -587,6 +584,13 @@ export class MapInspectionController {
 
     /** Hide Data tools while its controller retains setup and run observation. @return {void} */
     hideModels() { this.#hideTool("models"); }
+
+    /** Open Settings from Tools or the workspace notice and focus its controls. @return {void} */
+    showSettings() {
+        if (this.#heatMapOpen) return;
+        this.#showTool("settings");
+        this.settingsPanel.focus();
+    }
 
     /** Reveal Planning while retaining peer tools and their settings. @return {void} */
     showPlanning() { this.#showTool("planning"); }

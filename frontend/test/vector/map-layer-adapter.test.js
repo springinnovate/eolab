@@ -84,9 +84,11 @@ test("removing a vector cancels its single pending download", async t => {
  * Create a focused adapter fixture with inspectable WMS and fit calls.
  *
  * @param {boolean} fitToBounds Whether new layers should fit the map.
- * @return {{adapter:Object,wmsCalls:Object[],fitCalls:Object[]}} Fixture state.
+ * @param {Object|null} [classifyResult] Optional response to numeric classification.
+ * @param {Object[]} [categoryValues] Typed values in the source summary.
+ * @return {{adapter:Object,wmsCalls:Object[],fitCalls:Object[],categoryCalls:Object[],numericCalls:Object[],tileErrors:Object[]}} Adapter and recorded calls.
  */
-function createAdapterFixture(fitToBounds, classifyResult = null) {
+function createAdapterFixture(fitToBounds, classifyResult = null, categoryValues = []) {
   const wmsCalls = [];
   const fitCalls = [];
   const tileErrors = [];
@@ -133,7 +135,7 @@ function createAdapterFixture(fitToBounds, classifyResult = null) {
       }),
       summarize: async (item, field) => {
         categoryCalls.push({ item, field });
-        return { field, values: [] };
+        return { field, values: categoryValues };
       },
       classify: async (item, field, method, classCount) => {
         numericCalls.push({ item, field, method, classCount });
@@ -365,6 +367,81 @@ test("vector map-layer adapter owns publication, WMS, legend, and optional fit",
     }),
     TypeError,
   );
+});
+
+test("a Catalog symbol and category labels reach the first WMS request and legend", async () => {
+  const { adapter, numericCalls, categoryCalls, wmsCalls } = createAdapterFixture(false);
+  const defaults = {
+    ...PUBLICATION.style, opacity: 0.4, fillColor: "#124875",
+    label: { field: "name", fontFamily: "Serif", fontSize: 15, fontWeight: "bold",
+      fontColor: "#000000", haloColor: "#ffffff", haloWidth: 2, placement: "center", minimumZoom: 7 },
+    categorical: { field: "name", limit: 1, otherColor: "#eeeeee", missingColor: "#777777",
+      rules: [{ value: { kind: "string", value: "01" }, label: "North", color: "#123456", opacity: 0.25 }] },
+  };
+  const item = { properties: { "eolab:vector_style": defaults,
+    "table:columns": [{ name: "name", type: "str" }, { name: "score", type: "float64" }] } };
+  const publication = await adapter.publish(item);
+  const record = { publication, entry: { item }, state: adapter.createState({ item, publication }) };
+  adapter.createLayer(record, () => {});
+  const { opacity, ...expected } = defaults;
+  assert.equal(publication.initialOpacity, opacity);
+  assert.deepEqual(JSON.parse(wmsCalls[0].options.vector_style), expected);
+  assert.equal(wmsCalls[0].options.styles, publication.styleName);
+  const { entries } = adapter.snapshot(record).legend;
+  assert.deepEqual(entries.map(entry => entry.label), ["North", "Other", "No value"]);
+  assert.equal(entries[0].symbol.fillOpacity, 0.25);
+  assert.deepEqual(categoryCalls, []);
+  assert.deepEqual(numericCalls, []);
+  assert.deepEqual(adapter.exportSavedState(record).definition, expected);
+});
+
+test("omitted rules use the requested field and palette while explicit rules stay exact", async () => {
+  const categoryValues = ["A", "B"].map(value => ({ value: { kind: "string", value } }));
+  const { adapter, numericCalls, categoryCalls } = createAdapterFixture(false, {
+    actualClassCount: 2, classes: [{ minimum: null, maximum: 7 }, { minimum: 7, maximum: null }],
+  }, categoryValues);
+  const item = { properties: {
+    "table:columns": [{ name: "cost", type: "float" }, { name: "score", type: "int" }, { name: "name", type: "str" }],
+    "eolab:vector_style": { ...PUBLICATION.style, fillColor: "#123456" },
+  } };
+  const defaults = item.properties["eolab:vector_style"];
+  assert.equal((await adapter.publish(item)).style.fillColor, "#123456");
+  defaults.categorical = { field: "name", limit: 1, otherColor: "#999999" };
+  const categories = (await adapter.publish(item)).style.categorical;
+  assert.deepEqual(categories.rules, [{ value: categoryValues[0].value, color: "#d60000", label: null, opacity: 1 }]);
+  assert.equal(categories.otherColor, "#999999");
+  assert.equal(defaults.categorical.rules, undefined);
+  defaults.categorical.rules = [];
+  assert.deepEqual((await adapter.publish(item)).style.categorical.rules, []);
+  assert.deepEqual(categoryCalls, [{ item, field: "name" }]);
+  defaults.categorical = null;
+  defaults.graduated = { field: "score", method: "quantile", classCount: 4,
+    palette: "viridis", missingColor: "#aaaaaa" };
+  const classified = (await adapter.publish(item)).style.graduated;
+  assert.deepEqual(classified.rules, [
+    { minimum: null, maximum: 7, color: "#440154" },
+    { minimum: 7, maximum: null, color: "#fde725" },
+  ]);
+  assert.equal(classified.missingColor, "#aaaaaa");
+  defaults.graduated.rules = [
+    { minimum: null, maximum: 0, color: "#abcd00" },
+    { minimum: 0, maximum: null, color: "#112233" },
+  ];
+  assert.deepEqual((await adapter.publish(item)).style.graduated, defaults.graduated);
+  assert.deepEqual(numericCalls, [{ item, field: "score", method: "quantile", classCount: 4 }]);
+});
+
+test("an unavailable Catalog style leaves the authorized publication usable", async () => {
+  const adapter = createVectorMapLayerAdapter({
+    onTileError() {}, publish: async () => PUBLICATION,
+    style: async () => { throw new Error("Style service unavailable"); },
+  });
+  const publication = await adapter.publish({ properties: {
+    "eolab:vector_style": { ...PUBLICATION.style, opacity: 0, fillColor: "#000000" },
+  } });
+  assert.equal(publication.styleName, PUBLICATION.styleName);
+  assert.deepEqual(publication.style, PUBLICATION.style);
+  assert.match(publication.defaultStyleNotice, /Catalog style/);
 });
 
 test("copied graduated styles use the target vector classification", async () => {

@@ -129,7 +129,7 @@ test("Settings opens from Tools, restores the prior tool on close, and returns k
     const open = h.doc.querySelector("#open-settings");
     const close = h.doc.querySelector("#close-settings");
     open.dispatchEvent(new Event("click"));
-    assert.equal(h.root.getAttribute("aria-label"), "Panel fading");
+    assert.equal(h.root.getAttribute("aria-label"), "Settings");
     assert.equal(panel.getAttribute("data-map-inspection-active"), "true");
     assert.equal(h.doc.activeElement, panel);
     close.dispatchEvent(new Event("click"));

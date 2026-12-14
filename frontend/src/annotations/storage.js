@@ -15,10 +15,11 @@ export class AnnotationStorage {
 
     /**
      * Open this origin's annotation database and validate its saved document.
-     * Save cleared unreadable filters before returning drawings to the editor.
+     * Save repaired filters and release the previous page's Undo reset copy.
+     * Only the active document can supply layers to a new page.
      * @param {(layerId:string)=>void} [onFilterCleared] Receives repaired layer IDs after the document is saved.
      * @return {Promise<import("./model.js").AnnotationLayer[]>} Saved layers, or an empty collection.
-     * @throws {Error} If storage is unavailable, drawing data is invalid or saving cleared filters fails.
+     * @throws {Error} If storage is unavailable, drawing data is invalid or startup changes cannot be saved.
      */
     async load(onFilterCleared = () => {}) {
         if (!this.indexedDB) throw new Error("This browser does not support polygon storage.");
@@ -42,6 +43,10 @@ export class AnnotationStorage {
         if (clearedFilters.length) {
             await this.save({ version: 1, layers });
             clearedFilters.forEach(onFilterCleared);
+        } else if (saved?.resetDrawings) {
+            // Releasing an inactive copy leaves the active document unchanged. A tab
+            // still offering Undo reset can restore its own drawings at this revision.
+            await this.#writeRecord({revision: this.revision, document: saved.document});
         }
         return layers;
     }
@@ -49,15 +54,29 @@ export class AnnotationStorage {
     /**
      * Atomically save a completed document unless another tab changed it.
      * @param {import("./model.js").AnnotationDocument} document Versioned committed layers; drafts are excluded.
+     * @param {import("./model.js").AnnotationLayer[]} [resetDrawings] Device copies held separately
+     * until Undo reset, the next layer addition or a fresh page load.
      * @return {Promise<void>} Resolves after the transaction commits.
      * @throws {Error} If storage is full, closed, exceeds the document limit or changed in another tab.
      */
-    async save(document) {
-        if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
+    async save(document, resetDrawings = []) {
+        const contents = resetDrawings.length ? {...document, layers: [...document.layers, ...resetDrawings]} : document;
+        if (new TextEncoder().encode(JSON.stringify(contents)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
             throw new Error("Saved drawings exceed the 8 MiB storage limit for this browser.");
         }
         if (!this.database) throw new Error("Polygon storage is unavailable.");
-        const nextRevision = this.revision + 1;
+        const revision = this.revision + 1;
+        await this.#writeRecord({revision, document, ...(resetDrawings.length ? {resetDrawings} : {})});
+        this.revision = revision;
+    }
+
+    /** Replace the stored record only if the active drawings still match this tab's revision.
+     * @param {{revision:number, document:import("./model.js").AnnotationDocument,
+     *   resetDrawings?:import("./model.js").AnnotationLayer[]}} record Active document and optional Undo reset copy.
+     * @return {Promise<void>} Completion after the IndexedDB transaction commits.
+     * @throws {Error} If another tab edited the drawings or the transaction fails.
+     */
+    async #writeRecord(record) {
         await new Promise((resolve, reject) => {
             const transaction = this.database.transaction("documents", "readwrite");
             const store = transaction.objectStore("documents");
@@ -69,12 +88,11 @@ export class AnnotationStorage {
                     transaction.abort();
                     return;
                 }
-                store.put({ revision: nextRevision, document }, "annotations");
+                store.put(record, "annotations");
             };
             transaction.oncomplete = () => resolve();
             transaction.onabort = () => reject(failure ?? transaction.error ?? new Error("Polygon save was interrupted."));
             transaction.onerror = () => reject(transaction.error);
         });
-        this.revision = nextRevision;
     }
 }

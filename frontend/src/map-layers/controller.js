@@ -5,6 +5,8 @@ import { LeafletLayerSet } from "./leaflet-layer-set.js";
 import { MapLayerStack, getLayerNamesWithSuffix } from "./layer-stack.js";
 import { MapLayerStackView } from "./layer-stack-view.js";
 
+const REMOVAL_UNDO_MILLISECONDS = 4000;
+
 /**
  * Trim a map-specific name, using null to restore its source name.
  * @param {unknown} value User-entered or saved display name; null resets it.
@@ -23,6 +25,7 @@ function normalizeCustomLayerName(value) {
  * @typedef {Object} MapLayerAdapter
  * @property {(item:Object)=>string} label Return a readable layer label.
  * @property {(item:Object)=>Promise<Object>} publish Publish one Catalog Item.
+ * The result may supply initialOpacity from zero to one for a new view only.
  * @property {(context:Object)=>Object} createState Create adapter-owned state.
  * @property {(record:Object,onTileError:()=>void)=>Object} createLayer Create a
  * Leaflet-compatible layer for one publication.
@@ -91,8 +94,9 @@ function normalizeCustomLayerName(value) {
  */
 
 /**
- * A removal card paired with the complete data its source owner needs to restore the view.
- * @typedef {import("./layer-stack-view.js").LayerRemoval & {snapshot:RemovedMapLayer}} LayerRemoval
+ * A removal card with its own deadline and the data needed to restore the view.
+ * @typedef {import("./layer-stack-view.js").LayerRemoval & {snapshot:RemovedMapLayer,
+ *   expiresAt:number, timer:ReturnType<typeof setTimeout>}} LayerRemoval
  */
 
 /** Maintain the map's layer list using each dataset type's rendering and style adapter. */
@@ -973,7 +977,7 @@ export class MapLayerController {
     }
 
     /**
-     * Remove a layer from the map and keep an independent Undo card at its list position.
+     * Remove a layer and offer Undo at its list position for four seconds.
      * Owner capture can reject removal, for example when a polygon is being edited.
      * @param {string} key Retained layer identity.
      * @return {boolean} Whether removal succeeded; errors are shown in Map contents.
@@ -986,15 +990,19 @@ export class MapLayerController {
             for (const pending of this.#positionRemovalCards()) {
                 if (pending.cardIndex <= cardIndex) cardIndex++;
             }
-            removal = { snapshot, cardIndex, error: null };
+            removal = { snapshot, cardIndex, error: null, expiresAt: Date.now() + REMOVAL_UNDO_MILLISECONDS,
+                timer: setTimeout(() => {
+                    if (this.restoringLayer !== removal) this.dismissLayerRemoval(removal);
+                }, REMOVAL_UNDO_MILLISECONDS) };
             this.removals.push(removal);
             // Capture the card before the source owner detaches any controls that affect its height.
             this.#showRemovalCards();
             this.removeKey(key, { focusNextLayer: false });
-            this.view.announceStatus?.(`${snapshot.label} removed from the map. Undo available.`);
+            this.view.announceStatus?.(`${snapshot.label} removed from the map. Undo within 4 seconds.`);
             return true;
         } catch (error) {
             if (removal && this.records.has(key)) {
+                clearTimeout(removal.timer);
                 this.removals.splice(this.removals.indexOf(removal), 1);
                 this.#showRemovalCards();
                 this.render();
@@ -1034,6 +1042,7 @@ export class MapLayerController {
     dismissLayerRemoval(removal = this.removals.at(-1)) {
         const index = this.removals.indexOf(removal);
         if (index === -1) return;
+        clearTimeout(removal.timer);
         this.removals.splice(index, 1);
         for (const other of this.removals) {
             if (other.cardIndex > removal.cardIndex) other.cardIndex--;
@@ -1054,14 +1063,19 @@ export class MapLayerController {
     }
 
     /**
-     * Restore the selected layer into its card's position, retaining that card if a retry is needed.
+     * Restore the selected layer at its former position. An Undo started in time can finish
+     * after the deadline. A failed attempt can be retried within the original four seconds.
      * Dismissal, source deletion and map or owner reset invalidate an unfinished attachment.
      * @param {LayerRemoval} [removal] Selected card, or the most recent removal when omitted.
      * @param {{focusRestoredLayer?:boolean}} [options] Focus the restored row by default. A caller with its own Undo control can keep focus there.
-     * @return {Promise<void>} Completion with success or a visible retryable error.
+     * @return {Promise<void>} Completion after restoration, cancellation or a visible error.
      */
     async undoLayerRemoval(removal = this.removals.at(-1), {focusRestoredLayer = true} = {}) {
         if (!this.removals.includes(removal) || this.restoringLayer || this.destroyed) return;
+        if (Date.now() >= removal.expiresAt) {
+            this.dismissLayerRemoval(removal);
+            return;
+        }
         const { snapshot } = removal;
         const generation = this.removalGeneration;
         const isCurrent = () => !this.destroyed && this.removals.includes(removal) && this.removalGeneration === generation;
@@ -1071,6 +1085,7 @@ export class MapLayerController {
         try {
             await this.restoreLayerSnapshot(snapshot, isCurrent);
             if (isCurrent()) {
+                clearTimeout(removal.timer);
                 this.removals.splice(this.removals.indexOf(removal), 1);
                 this.#showRemovalCards();
                 this.render(focusRestoredLayer ? { key: snapshot.key, action: "remove" } : null);
@@ -1079,8 +1094,11 @@ export class MapLayerController {
         } catch (error) {
             if (isCurrent()) removal.error = error.message;
         } finally {
-            this.restoringLayer = null;
-            if (!this.destroyed) this.#showRemovalCards();
+            if (this.restoringLayer === removal) this.restoringLayer = null;
+            if (this.removals.includes(removal) && Date.now() >= removal.expiresAt) {
+                this.dismissLayerRemoval(removal);
+                if (removal.error) this.view.setStatus(`Could not restore ${snapshot.label}. ${removal.error}`);
+            } else if (!this.destroyed) this.#showRemovalCards();
         }
     }
 
@@ -1194,13 +1212,17 @@ export class MapLayerController {
     }
 
     /**
-     * Remove retained layers and cancel pending Catalog publication.
+     * Clear the previous map's removal cards, pending restores and Catalog publications.
      * @param {Object} [options] Clearing policy.
      * @param {boolean} [options.preserveLocal=false] Keep device-owned layers when restoring a Catalog view.
      * @return {void}
      */
     clear({ preserveLocal = false } = {}) {
         this.removalGeneration += 1;
+        for (const removal of this.removals) clearTimeout(removal.timer);
+        this.removals = [];
+        this.restoringLayer = null;
+        this.#showRemovalCards();
         this.recordIntent();
         for (const key of this.pendingPublications.keys()) {
             this.#invalidatePublication(key);
@@ -1371,8 +1393,6 @@ export class MapLayerController {
             return;
         }
         this.destroyed = true;
-        this.removals = [];
-        this.#showRemovalCards();
         this.clear();
         this.styleClipboard = null;
         this.pendingStylePastes.clear();
@@ -1426,11 +1446,12 @@ export class MapLayerController {
         ) {
             return null;
         }
+        const opacity = publication.initialOpacity ?? 1;
         const staged = this.#createStaged(
             item,
             adapter,
             publication,
-            { visible: true, opacity: 1, key }
+            { visible: true, opacity, key }
         );
         if (adapter.initialFieldFormats) staged.record.fieldFormats = adapter.initialFieldFormats(item);
         const label = staged.record.entry.label;
@@ -1445,6 +1466,7 @@ export class MapLayerController {
         record.entry = entry;
         this.records.set(key, record);
         try {
+            this.stack.setOpacity(key, opacity);
             this.leafletLayers.add(key, layer, entry);
             this.#applyLeafletOrder();
             adapter.added?.(record);

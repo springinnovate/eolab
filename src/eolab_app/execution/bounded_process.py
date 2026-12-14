@@ -17,6 +17,30 @@ class ProcessDeadlineError(TimeoutError):
     """The child exited without a result or exceeded a caller-supplied deadline."""
 
 
+def limit_child_address_space(maximum_bytes: int) -> None:
+    """Cap a single-use Linux child's address space before opening untrusted data.
+
+    Keep stricter inherited limits. Other platforms retain their OS limits.
+
+    Args:
+        maximum_bytes: Ceiling for the entire process, including native libraries.
+
+    Raises:
+        OSError: If the operating system cannot apply the limit.
+        ValueError: If the requested limit is invalid.
+    """
+    if sys.platform == "linux":
+        import resource
+
+        soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+        ceiling = min(
+            value
+            for value in (maximum_bytes, soft, hard)
+            if value != resource.RLIM_INFINITY
+        )
+        resource.setrlimit(resource.RLIMIT_AS, (ceiling, ceiling))
+
+
 def stop_if_parent_dies(parent_pid: int) -> None:
     """Ask Linux to kill this native child if its supervising process exits.
 
