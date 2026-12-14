@@ -1,0 +1,410 @@
+"""Measure Ask EOLab Catalog coverage with a scripted provider and synthetic data.
+
+Run ``python -m pytest -s tests/test_ask_catalog_coverage.py`` for per-turn results.
+The provider uses fixed search terms, follows each cursor and cites global rows
+from its last request. This measures the evidence and citation pipeline. Choosing
+search terms and judging relevance in natural language require a live evaluation.
+"""
+
+import asyncio
+from dataclasses import dataclass
+import json
+import re
+from typing import Any
+from unittest.mock import AsyncMock
+
+import httpx2
+import pytest
+
+from eolab_app.ask import (
+    AskAdviser,
+    AskAnswer,
+    AskMessage,
+    AskQuestion,
+    AskSettings,
+    AskWorkspace,
+    ShownDataset,
+)
+from eolab_app.ask_discovery import AskDiscovery, AskUploadPolicy
+from eolab_app.catalog.data_permissions import CatalogIdentity
+
+RASTER = "eolab-mounted-geotiffs"
+TEMPORAL = "eolab-temporal-datasets"
+VECTOR = "eolab-mounted-vectors"
+
+# Titles drive the mock Catalog's keyword matches. Descriptions state the scope
+# and topic so the scripted provider never needs the expected identities.
+CATALOG = {
+    **{
+        (RASTER, f"{years}-{scenario}"): (
+            f"River flood return period, {years}-year event, {scenario}",
+            "Global river flooding",
+        )
+        for years in (10, 30, 100)
+        for scenario in ("ssp245", "ssp585")
+    },
+    (TEMPORAL, "past"): (
+        "ISIMIP historical river flood extent",
+        "Global river flooding",
+    ),
+    (TEMPORAL, "ssp126"): ("ISIMIP river flood extent", "Global river flooding"),
+    (TEMPORAL, "ssp370"): ("ISIMIP river flood extent", "Global river flooding"),
+    (RASTER, "past"): ("Historical fire frequency", "Global wildfire"),
+    (TEMPORAL, "burned"): ("Annual burned area fraction", "Global wildfire"),
+    (TEMPORAL, "season"): ("Fire season with observed burning", "Global wildfire"),
+    (TEMPORAL, "weather"): ("Extreme fire weather", "Global wildfire"),
+    (TEMPORAL, "fuel"): ("Fire fuel load", "Global wildfire"),
+    (RASTER, "heat"): ("Dangerous heat days", "Global extreme heat"),
+    (RASTER, "shaking"): ("Ground shaking hazard", "Global earthquakes"),
+    (VECTOR, "vents"): ("Confirmed eruptions", "Global volcanoes"),
+    (RASTER, "local"): ("Months with a detected burn", "Regional wildfire"),
+    (RASTER, "slides"): ("Rainfall-triggered landslides", "Near-global landslides"),
+    (VECTOR, "unknown"): ("Flood observations", "Unverified river flooding"),
+}
+
+# Score against the complete inventory, independent of match order and budgets.
+FLOODS = {
+    (RASTER, "10-ssp245"),
+    (RASTER, "10-ssp585"),
+    (RASTER, "30-ssp245"),
+    (RASTER, "30-ssp585"),
+    (RASTER, "100-ssp245"),
+    (RASTER, "100-ssp585"),
+    (TEMPORAL, "past"),
+    (TEMPORAL, "ssp126"),
+    (TEMPORAL, "ssp370"),
+}
+FIRES = {
+    (RASTER, "past"),
+    (TEMPORAL, "burned"),
+    (TEMPORAL, "season"),
+    (TEMPORAL, "weather"),
+    (TEMPORAL, "fuel"),
+}
+HAZARDS = {
+    "river flooding": FLOODS,
+    "wildfire": FIRES,
+    "extreme heat": {(RASTER, "heat")},
+    "earthquakes": {(RASTER, "shaking")},
+    "volcanoes": {(VECTOR, "vents")},
+}
+
+
+@dataclass
+class InventoryTurn:
+    """One completed Ask turn and the evidence available for its final reply."""
+
+    question: str
+    answer: AskAnswer
+    fetched: set[CatalogIdentity]
+    evidence: set[CatalogIdentity]
+    calls: int
+
+
+def search_results(inputs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Read only the lookup results that survived the adviser's input budget.
+
+    Args:
+        inputs: Messages in the current outbound model request.
+
+    Returns:
+        Search pages in order, including lookups repacked for a final reply.
+    """
+    pages = []
+    for item in inputs:
+        if item.get("type") == "function_call_output":
+            pages.append(json.loads(item["output"]))
+        elif item.get("content", "").startswith("Lookup search_catalog("):
+            pages.append(json.loads(item["content"].split(") returned: ", 1)[1]))
+    return pages
+
+
+def scripted_summary(pages: list[dict[str, Any]], concise: bool) -> str:
+    """Cite the global entries supplied in the final request, grouped by hazard.
+
+    Args:
+        pages: Search results available to the simulated provider.
+        concise: Omit dataset titles for the counts-only follow-up.
+
+    Returns:
+        A total and one line per hazard using this turn's citation codes.
+    """
+    groups: dict[str, dict[str, str]] = {}
+    for page in pages:
+        for match in page["matches"]:
+            scope, _, hazard = (match.get("description") or "").partition(" ")
+            if scope == "Global":
+                entries = groups.setdefault(hazard, {})
+                entries[match["reference"]] = match["title"]
+    lines = [f"{sum(map(len, groups.values()))} datasets"]
+    for hazard, matches in groups.items():
+        citations = " ".join(
+            f"[[{ref}]]" if concise else f"{title} [[{ref}]]"
+            for ref, title in matches.items()
+        )
+        lines.append(f"- {hazard} ({len(matches)}) {citations}")
+    return "\n".join(lines)
+
+
+async def run_inventory(
+    question: str,
+    terms: tuple[str, ...],
+    catalog: dict[CatalogIdentity, tuple[str, str]] = CATALOG,
+    history: tuple[AskMessage, ...] = (),
+) -> InventoryTurn:
+    """Send one question through Ask with a fixed search plan and no network.
+
+    Args:
+        question: Current question, sent separately from earlier answers.
+        terms: Single words to search in order. An empty word lists the Catalog.
+        catalog: Synthetic identities mapped to public titles and descriptions.
+        history: Earlier messages and bounded citation hints from this map.
+
+    Returns:
+        Verified answer, fetched and retained identities and provider call count.
+    """
+    remaining = iter(terms)
+    fetched: set[CatalogIdentity] = set()
+    evidence: set[CatalogIdentity] = set()
+    reservations: list[str | None] = []
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        """Serve one Catalog page or one scripted Responses event.
+
+        Args:
+            request: Actual HTTP request assembled by discovery or the adviser.
+
+        Returns:
+            The requested page, a lookup call or a grouped answer with citations.
+        """
+        body = json.loads(request.content)
+        if request.url.host == "catalog":
+            assert request.url.path == "/search"
+            word = ""
+            if "filter" in body:
+                word = body["filter"]["args"][0]["args"][1]["args"][0].strip("%")
+            rows = [
+                {
+                    "collection": collection,
+                    "id": item_id,
+                    "properties": {"title": title, "description": description},
+                }
+                for (collection, item_id), (title, description) in catalog.items()
+                if word in title.lower()
+            ]
+            start = int(body.get("token", 0))
+            end = start + body["limit"]
+            fetched.update((row["collection"], row["id"]) for row in rows[start:end])
+            links = (
+                [{"rel": "next", "body": {"token": str(end)}}]
+                if end < len(rows)
+                else []
+            )
+            return httpx2.Response(
+                200, json={"features": rows[start:end], "links": links}
+            )
+
+        if len(reservations) == 1:
+            assert body["input"][-1]["content"] == question
+            assert body["input"][:-2] == [
+                {"role": message.role, "content": message.text} for message in history
+            ]
+        pages = search_results(body["input"])
+        cursor = pages[-1]["next_cursor"] if pages else None
+        args = {"cursor": cursor} if cursor else {"query": next(remaining, None)}
+        if body["tool_choice"] != "none" and None not in args.values():
+            output = {
+                "type": "function_call",
+                "call_id": str(len(reservations)),
+                "name": "search_catalog",
+                "arguments": json.dumps(args),
+            }
+        else:
+            evidence.update(
+                (m["collection"], m["id"]) for page in pages for m in page["matches"]
+            )
+            summary = scripted_summary(pages, concise=bool(history))
+            output = {
+                "type": "message",
+                "content": [{"type": "output_text", "text": summary}],
+            }
+        event = {
+            "type": "response.completed",
+            "response": {"status": "completed", "output": [output]},
+        }
+        return httpx2.Response(200, content=f"data: {json.dumps(event)}\n\n")
+
+    workspace = AskWorkspace(run_models=False, histogram=False, inspect_point=False)
+    async with httpx2.AsyncClient(transport=httpx2.MockTransport(transport)) as client:
+        discovery = AskDiscovery(
+            workspace,
+            client,
+            "http://catalog",
+            AsyncMock(),
+            AskUploadPolicy(7, 10, 10, 1, 10),
+        )
+        turn = AskQuestion(
+            question=question, workspace=workspace, history=list(history)
+        )
+        discovery.note_shown_datasets(turn.history)
+        adviser = AskAdviser(
+            AskSettings("test", "test", 100), client, reservations.append
+        )
+        (reply,) = [
+            update
+            async for update in adviser.stream_answer(
+                turn, None, discovery.tool_inventory, discovery.functions()
+            )
+        ]
+        assert isinstance(reply, AskAnswer)
+        return InventoryTurn(
+            question,
+            discovery.cited_answer(reply),
+            fetched,
+            evidence,
+            len(reservations),
+        )
+
+
+def check_inventory(
+    turn: InventoryTurn,
+    expected: dict[str, set[CatalogIdentity]],
+    *,
+    allowed_missing: frozenset[CatalogIdentity] = frozenset(),
+) -> None:
+    """Report retrieval and answer coverage and verify every displayed group.
+
+    Args:
+        turn: Completed reply using the benchmark's fixed count and bullet format.
+        expected: Independently specified Catalog identities per hazard.
+        allowed_missing: Known gap at the end of the oversized inventory.
+
+    Raises:
+        AssertionError: A total, citation, group or expected identity differs.
+    """
+    wanted = set.union(*expected.values())
+    refs = [(ref.collection, ref.id) for ref in turn.answer.references]
+    found = set(refs)
+    correct = len(found & wanted)
+    total, *lines = turn.answer.answer.splitlines()
+    precision = f"{correct}/{len(found)}" if found else "undefined"
+    print(
+        f"\n{turn.question} | {turn.calls} calls | "
+        f"fetched {len(wanted & turn.fetched)}/{len(wanted)} | "
+        f"evidence {len(wanted & turn.evidence)}/{len(wanted)} | "
+        f"recall {correct}/{len(wanted)} | precision {precision} | "
+        f"reported {total} | "
+        f"missing {sorted(wanted - found)} | unexpected {sorted(found - wanted)}"
+    )
+    assert total == f"{len(found)} datasets", "Total disagrees with citations"
+    assert len(refs) == len(found)
+    assert not found - wanted, "Unexpected datasets"
+    assert wanted - found <= allowed_missing, "Missing datasets"
+    assert found <= turn.evidence <= turn.fetched
+    assert len(lines) == len(expected)
+    displayed = {}
+    for line in lines:
+        group = re.fullmatch(r"- (.+?) \((\d+)\) (.+)", line)
+        assert group
+        hazard, count, citations = group.groups()
+        positions = re.findall(r"\[(\d+)\]", citations)
+        assert all(1 <= int(position) <= len(refs) for position in positions)
+        items = {refs[int(position) - 1] for position in positions}
+        assert int(count) == len(items) == len(positions), "Wrong group count"
+        displayed[hazard] = items
+    assert displayed == {group: items & found for group, items in expected.items()}
+
+
+def test_river_flood_inventory() -> None:
+    """Include later-page ISIMIP scenarios even when they have identical titles."""
+    turn = asyncio.run(
+        run_inventory("List all global river flood datasets.", ("flood",))
+    )
+    check_inventory(turn, {"river flooding": FLOODS})
+
+
+def test_wildfire_inventory() -> None:
+    """Combine fire and burned-area results, counting the shared season once."""
+    turn = asyncio.run(
+        run_inventory(
+            "List global fire risk and burned area datasets.", ("fire", "burn")
+        )
+    )
+    check_inventory(turn, {"wildfire": FIRES})
+
+
+def test_global_hazards_followup() -> None:
+    """Keep global hazards and counts when a short follow-up reverses result order."""
+    question = "Which datasets cover disaster risks globally?"
+    first = asyncio.run(run_inventory(question, ("",)))
+    check_inventory(first, HAZARDS)
+    history = (
+        AskMessage(role="user", text=question),
+        AskMessage(
+            role="assistant",
+            text=first.answer.answer,
+            datasets=[
+                ShownDataset(collection=ref.collection, id=ref.id, position=i)
+                for i, ref in enumerate(first.answer.references[:8], 1)
+            ],
+        ),
+    )
+    second = asyncio.run(
+        run_inventory(
+            "Just give me the counts by risk in bullets.",
+            ("",),
+            dict(reversed(CATALOG.items())),
+            history,
+        )
+    )
+    check_inventory(second, HAZARDS)
+    assert "ISIMIP" in first.answer.answer
+    assert "ISIMIP" not in second.answer.answer
+
+
+def test_large_inventory() -> None:
+    """Measure the seven-page baseline without making incomplete coverage mandatory."""
+    catalog = {
+        (RASTER, str(i)): (f"Flood {i}", "Global river flooding") for i in range(1, 58)
+    }
+    turn = asyncio.run(
+        run_inventory("List every global flood dataset.", ("flood",), catalog)
+    )
+    check_inventory(
+        turn,
+        {"river flooding": set(catalog)},
+        allowed_missing=frozenset({(RASTER, "57")}),
+    )
+
+
+def test_detect_inconsistent_answers(capsys: pytest.CaptureFixture[str]) -> None:
+    """Check that missing hazards, incorrect counts and substitutions score poorly.
+
+    Args:
+        capsys: Separate deliberately faulty responses from the baseline report.
+    """
+    partial = asyncio.run(
+        run_inventory("List global disaster risks.", ("flood", "fire", "burn"))
+    )
+    with pytest.raises(AssertionError, match="Missing datasets"):
+        check_inventory(partial, HAZARDS)
+    report = capsys.readouterr().out
+    assert "recall 14/17" in report
+    assert all(item in report for item in ("heat", "shaking", "vents"))
+
+    turn = asyncio.run(run_inventory("Show global river floods.", ("flood",)))
+    reply = turn.answer
+    original = reply.answer
+    reply.answer = original.replace("9 datasets", "8 datasets")
+    with pytest.raises(AssertionError, match="Total disagrees"):
+        check_inventory(turn, {"river flooding": FLOODS})
+    reply.answer = original.replace("(9)", "(8)")
+    with pytest.raises(AssertionError, match="Wrong group count"):
+        check_inventory(turn, {"river flooding": FLOODS})
+    reply.answer = original
+    reply.references[-1] = reply.references[-1].model_copy(
+        update={"collection": VECTOR, "id": "unknown"}
+    )
+    with pytest.raises(AssertionError, match="Unexpected datasets"):
+        check_inventory(turn, {"river flooding": FLOODS})
+    assert "precision 8/9" in capsys.readouterr().out
