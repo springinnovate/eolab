@@ -1,18 +1,20 @@
-/** Connect the personal workspace choice to the existing serialized preference stores. */
+/** Apply one browser's workspace choice to personal settings and private additions to shared maps. */
 
 /**
  * @typedef {{read:()=>string|null, write:(value:string)=>boolean, clear:()=>boolean}} WorkspaceStore
  * @typedef {{map:WorkspaceStore, panels:WorkspaceStore, fading:WorkspaceStore, placeSearch:WorkspaceStore}} WorkspaceStores
+ * @typedef {WorkspaceStores & {decision:WorkspaceStore & {key:string}, visitorMap:WorkspaceStore|null,
+ *   clearVisitorMaps:()=>boolean}} WorkspacePreferences
  */
 
 /**
- * Offer to remember a personal map after its first edit and keep Settings in sync across tabs.
- * Shared maps and published editors only get the cookie explanation.
+ * Offer to remember a personal edit or a visitor's first added layer. Published
+ * links use the same decision but never restore personal map or panel settings.
  *
  * @param {Document} document Application page, for the lifetime of the map.
- * @param {(WorkspaceStores & {decision:WorkspaceStore & {key:string}})|null} stores Personal stores or null.
+ * @param {WorkspacePreferences|null} stores Browser preferences, or null for an editor or missing link.
  * @param {()=>void} openSettings Reveal the tools panel's Settings page.
- * @return {WorkspaceStores|null} Storage for each existing owner, or null outside a personal map.
+ * @return {({map:WorkspaceStore} & Partial<WorkspaceStores>)|null} Personal stores, only this link's additions, or no storage.
  */
 export function bindWorkspaceMemory(document, stores, openSettings) {
     const question = document.querySelector("#workspace-question");
@@ -29,7 +31,16 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
     const effect = document.querySelector("#workspace-effect");
     const outcome = document.querySelector("#workspace-outcome");
     const result = document.querySelector("#workspace-result");
-    const {decision, ...preferences} = stores;
+    const {decision, visitorMap, clearVisitorMaps, ...preferences} = stores;
+    const map = visitorMap ?? preferences.map;
+    if (visitorMap) {
+        document.querySelector("#workspace-summary").textContent =
+            "Keep the layers you add to each shared map in this browser. Other visitors will still see the published map.";
+        document.querySelector("#workspace-privacy").textContent =
+            "This also saves your personal workspace. Anyone using this browser profile can reopen saved layers if they have access.";
+        document.querySelector("#workspace-help").textContent =
+            "Save your personal workspace and the layers you add to each shared map in this browser. Reset map removes your additions from this map only.";
+    }
     /** Latest serialized values in this tab, including edits made before opting in.
      * @type {Map<WorkspaceStore, string>}
      */
@@ -46,7 +57,7 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
     function renderChoice(message = "") {
         toggle.checked = choice === "yes";
         effect.textContent = message || (toggle.checked
-            ? "Turning this off removes the saved copy from this browser. Your open map stays as it is."
+            ? "Turning this off removes your saved workspace and your saved additions to all shared maps. Your open map stays as it is."
             : "");
         outcome.hidePopover();
     }
@@ -81,6 +92,7 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
         for (const store of Object.values(preferences)) {
             if (!store.clear()) success = false;
         }
+        if (!clearVisitorMaps()) success = false;
         return success;
     }
 
@@ -94,19 +106,20 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
         if (remember) {
             choice = "yes";
             // Clear untouched preferences so an old copy cannot resurface on the next visit.
-            success = decision.write(choice) && Object.values(preferences).every(store =>
+            const activeStores = visitorMap ? [visitorMap] : Object.values(preferences);
+            success = decision.write(choice) && activeStores.every(store =>
                 current.has(store) ? store.write(current.get(store)) : store.clear());
             if (!success) forgetWorkspace();
         } else {
             success = forgetWorkspace();
         }
         const error = success ? "" : "This browser couldn’t update your saved workspace. Check your site storage settings.";
-        const drawings = "Personal drawings left on the map will reopen in this browser.";
-        renderChoice(error || (!remember && !fromPrompt ? "Saved copy removed. Your open map is unchanged. " + drawings : ""));
+        const drawings = visitorMap ? "" : " Personal drawings left on the map will reopen in this browser.";
+        renderChoice(error || (!remember && !fromPrompt ? "Saved copy removed. Your open map is unchanged." + drawings : ""));
         if (fromPrompt) {
-            showNotice(error || (remember
-                ? "Your workspace will reopen next time you use this browser."
-                : "Workspace saving is off. " + drawings));
+            const confirmation = visitorMap ? "Your added layers will reopen in this browser."
+                : "Your workspace will reopen next time you use this browser.";
+            showNotice(error || (remember ? confirmation : "Workspace saving is off." + drawings));
         }
     }
 
@@ -126,7 +139,7 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
             /** @param {string} value Serialized preference. @return {boolean} Whether persisted. */
             write(value) {
                 current.set(store, value);
-                if (store === preferences.map && choice === null && browser.navigator.userActivation?.hasBeenActive !== false
+                if (store === map && choice === null && browser.navigator.userActivation?.hasBeenActive !== false
                     && !document.querySelector("dialog[open]")) {
                     question.showModal();
                 }
@@ -167,6 +180,7 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
         renderChoice();
     });
     renderChoice();
+    if (visitorMap) return {map: gateStorage(visitorMap)};
     return {
         map: gateStorage(preferences.map),
         panels: gateStorage(preferences.panels),

@@ -59,6 +59,29 @@ test("collapsed rows distinguish estimated percentiles from entered values and m
     assert.doesNotMatch(status.textContent, /estimated/);
 });
 
+test("both mode bars give a dataset error the space used for the previous update time", () => {
+    const doc = new FakeRasterControlDocument();
+    const bars = ["top", "bottom"].map(() => ({
+        bar: doc.createElement("section"), editButton: doc.createElement("button"),
+        summary: doc.createElement("span"), status: doc.createElement("span"), timing: doc.createElement("span"),
+    }));
+    const view = Object.assign(Object.create(HeatMapView.prototype), {bars, get: id => doc.querySelector("#" + id)});
+    const state = {active: true, rows: [{included: true}], panel: false, shown: {}, lastUpdateMs: 2000, updateStartedAt: null};
+    const message = "Critical Natural Assets, land (solution A, 2 km) · An access key is required for analysis.";
+    view.render({...state, error: true, message});
+    for (const {status, timing} of bars) {
+        assert.equal(status.textContent, message);
+        assert.equal(status.title, message);
+        assert.equal(timing.textContent, "");
+        assert.ok(status.classList.contains("is-error"));
+    }
+    view.render({...state, error: false, message: ""});
+    for (const {status, timing} of bars) {
+        assert.equal(status.classList.contains("is-error"), false);
+        assert.equal(timing.textContent, "Last update took 2 s");
+    }
+});
+
 test("24 cutoff comparisons preserve absolute values, direction, and all sources on the map grid", () => {
     const rows=Array.from({length:24},(_,i)=>({source:source(i),cutoff:i===3?-5:i,atMost:i===23}));
     const doc=heatMapSubmission(model,rows,viewport,"request-key");

@@ -3,6 +3,8 @@
 from collections.abc import Iterable
 from typing import Any, TYPE_CHECKING
 
+from pydantic import BaseModel
+
 from eolab_app.catalog.selection_permissions import (
     catalog_layer_uses,
     selected_catalog_uses,
@@ -34,6 +36,7 @@ def calculation_catalog_inputs(
     rasters: Iterable[RasterAnalysisSourceReference | TemporalIntervalSelection],
     selections: Iterable[ModelVectorSelection],
     *,
+    calculation: BaseModel | None = None,
     configured_vectors: Iterable[CatalogVectorRequest] = (),
 ) -> tuple[CatalogUse, ...]:
     """Identify catalog reads from the installed operation's selected raster and vector inputs.
@@ -42,17 +45,24 @@ def calculation_catalog_inputs(
         operation: Registered calculation, including the operation inside a model run.
         rasters: Primary and additional rasters used by that operation.
         selections: Vectors used as data or as spatial predicates.
+        calculation: Bound request used to distinguish derived pixels from
+            original values. Without it the operation's export rules apply.
         configured_vectors: Original vector layers bound directly by the recipe.
 
     Returns:
-        Permissions to retain with the calculation. A clip and raster expressions
-        can export original pixel values. Their input rasters also require download
-        permission. Polygon masks and summary statistics require analysis permission.
+        Permissions to retain with the calculation. Clips and formulas that can
+        export original values require download access. Verified match counts,
+        polygon masks and summary statistics require analysis permission.
         Private run files contribute their own catalog requirements at admission.
     """
     from eolab_app.processing.model_operations import get_model_operation
 
-    exported = get_model_operation(operation).exported_input_kind
+    installed = get_model_operation(operation)
+    requires_download = installed.exported_input_kind == "raster" and not (
+        calculation is not None
+        and installed.is_derived_raster is not None
+        and installed.is_derived_raster(calculation)
+    )
     uses: dict[CatalogUse, None] = {}
     for raster in rasters:
         if isinstance(raster, (CatalogRasterRequest, TemporalVariableSelection)):
@@ -60,7 +70,7 @@ def calculation_catalog_inputs(
                 collection=raster.collection_id, item=raster.item_id, action="analyze"
             )
             uses[read] = None
-            if exported == "raster":
+            if requires_download:
                 uses[read.model_copy(update={"action": "downloads"})] = None
     for selection in selections:
         uses.update(
@@ -68,7 +78,7 @@ def calculation_catalog_inputs(
                 selected_catalog_uses(
                     selection,
                     "analyze",
-                    includes_source_geometry=exported == "vector",
+                    includes_source_geometry=installed.exported_input_kind == "vector",
                 )
             )
         )

@@ -746,7 +746,7 @@ function renderCatalogItemInspector(
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @param {L.Map} leafletMap The initialized Leaflet map.
- * @param {import("./workspace-memory.js").WorkspaceStore|null} mapStorage Optional personal map storage.
+ * @param {import("./workspace-memory.js").WorkspaceStore|null} mapStorage Optional personal map or current shared link's additions.
  * @param {(viewer: import("./raster/raster-viewer.js").RasterViewer) => void}
  * [onRasterViewerReady=() => {}] Receives the raster public boundary before
  * asynchronous catalog loading begins.
@@ -2156,7 +2156,8 @@ async function initializeCatalog(
         catalogItems: catalogItemClient,
         viewerVersion: appGlobalConfiguration.appVersion,
         viewerOrigin: globalThis.location.origin,
-        storage: mapStorage,
+        storage: isSharedViewer ? null : mapStorage,
+        visitorStorage: isSharedViewer ? mapStorage : null,
         restoreSharedMap: isSharedViewer,
         publicationApi: new SavedMapApiClient(undefined, privateMapEdit?.token),
         namedMapSlug,
@@ -2180,6 +2181,9 @@ async function initializeCatalog(
             timeline.setLayers(mapLayerController.snapshots());
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
+            const reset = document.querySelector("#reset-map-view");
+            reset.hidden = !(catalog || uploads || visitorAvailability.mapContents);
+            reset.title = "Remove your added layers and reopen the published map. Uploaded files are kept.";
             dataSources.setAvailableSources({catalog, uploads, drawings: false, shared: false});
             uploadsDialog.setAvailability(visitorAvailability);
             if (uploads) void uploadsDialog.refreshUsage();
@@ -2382,6 +2386,7 @@ async function initializeCatalog(
         document.querySelector("#data-tools-description").hidden = false;
         document.querySelector("#models-query").placeholder = "Search tools, e.g. parcels";
     }
+    if (isSharedViewer) window.addEventListener("pagehide", () => savedMapViewController.flushVisitorLayers());
     leafletMap.on("moveend", () =>
         savedMapViewController?.scheduleRemember()
     );
@@ -3570,8 +3575,10 @@ async function startApplication() {
     applyAppGlobalConfiguration(appGlobalConfiguration);
     document.querySelector("#map-startup").hidden = true;
     document.querySelector("#app").hidden = false;
-    const workspace = bindWorkspaceMemory(document, isSharedViewer || editableMapSlug !== null ? null : {
+    const workspace = bindWorkspaceMemory(document, editableMapSlug !== null || (isSharedViewer && !namedMapSlug) ? null : {
         decision: new SavedMapViewLocalStorage(undefined, "eolab.remember-workspace.v1"),
+        visitorMap: isSharedViewer ? SavedMapViewLocalStorage.visitorLayers(namedMapSlug) : null,
+        clearVisitorMaps: SavedMapViewLocalStorage.clearVisitorLayers,
         map: new SavedMapViewLocalStorage(),
         panels: new SavedMapViewLocalStorage(undefined, "eolab.workspace-panels.v1"),
         fading: new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"),
