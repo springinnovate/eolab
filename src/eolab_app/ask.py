@@ -2,10 +2,12 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
 import json
 import logging
+from threading import Event
 from typing import Annotated, Any, Literal
 
 import httpx2
@@ -14,6 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from eolab_app.catalog_keys import CatalogKeyStore
 
 LOG = logging.getLogger(__name__)
+# asyncio.to_thread copies the context but cannot stop a worker waiting for a
+# database lock. Signal that worker before it commits a cancelled reservation.
+_reservation_cancelled: ContextVar[Event | None] = ContextVar(
+    "ask_reservation_cancelled", default=None
+)
 MAX_PROVIDER_ROUNDS = 8
 MAX_OUTPUT_TOKENS = 2500
 PROVIDER_OVERHEAD_TOKENS = 1024
@@ -214,38 +221,87 @@ class AskFunction:
         }
 
 
+@dataclass(frozen=True)
 class AskAllowance:
-    """Reserve a deployment-wide OpenAI call after checking this browser's live grant."""
+    """Limit attempted provider calls across all browsers and processes.
 
-    def __init__(self, keys: CatalogKeyStore, daily_calls: int) -> None:
-        """Use the existing site key store and the deployment's UTC-day limit."""
-        self.keys = keys
-        self.daily_calls = daily_calls
+    Attributes:
+        keys: Authority for live Ask grants and their database transactions.
+        daily_calls: Site maximum per UTC day, including zero to stop spending.
+        key_calls_per_minute: Maximum per issued key in a rolling 60 seconds.
+        key_daily_calls: Maximum per issued key per UTC day.
+    """
+
+    keys: CatalogKeyStore
+    daily_calls: int
+    key_calls_per_minute: int
+    key_daily_calls: int
 
     def reserve(self, session: str | None) -> None:
-        """Reserve one attempted provider call atomically across app processes.
+        """Charge one call to the oldest eligible key and the site, or neither.
+
+        Call immediately before every provider attempt, including follow-ups.
+        Exhaustion never moves a charge to another key. A failed or cancelled
+        provider request still counts once admitted.
 
         Args:
             session: Browser's private EOLab access cookie.
 
         Raises:
-            AskError: The browser lacks active access or the daily allowance is used.
+            AskError: No live Ask grant or a key or site limit was reached.
+            CatalogKeyError: The access database is unavailable.
+            asyncio.CancelledError: The browser cancelled before the charge committed.
         """
-        if not self.keys.browser_access(session).ask_enabled:
-            raise AskError(403, "Enter an EOLab key with Ask access.")
-        with self.keys.transaction() as cur:
+        with self.keys.ask_key_transaction(session) as grant:
+            if grant is None:
+                raise AskError(403, "Enter an EOLab key with Ask access.")
+            key_id, cur = grant
+
+            # Take the database time after waiting for this key. Both daily
+            # counters use that same UTC date, even at midnight.
+            cur.execute(
+                """INSERT INTO eolab_access.ask_key_usage AS usage
+                       (key_id, day, calls, recent_calls)
+                   VALUES (%s, (statement_timestamp() AT TIME ZONE 'UTC')::date,
+                           1, ARRAY[statement_timestamp()])
+                   ON CONFLICT (key_id) DO UPDATE SET
+                       day = EXCLUDED.day,
+                       calls = CASE WHEN usage.day = EXCLUDED.day
+                                    THEN usage.calls + 1 ELSE 1 END,
+                       recent_calls = ARRAY(
+                           SELECT t FROM unnest(usage.recent_calls) AS t
+                           WHERE t > statement_timestamp() - interval '1 minute'
+                       ) || EXCLUDED.recent_calls
+                   RETURNING day, calls, cardinality(recent_calls) AS minute_calls""",
+                (key_id,),
+            )
+            usage = cur.fetchone()
+            if usage["calls"] > self.key_daily_calls:
+                raise AskError(
+                    429,
+                    "This access key has reached its daily Ask limit. Try again after midnight UTC.",
+                )
             cur.execute(
                 """INSERT INTO eolab_access.ask_usage AS usage (day, calls)
-                   SELECT (now() AT TIME ZONE 'UTC')::date, 1 WHERE %s > 0
+                   SELECT %s, 1 WHERE %s > 0
                    ON CONFLICT (day) DO UPDATE SET calls=usage.calls+1
                    WHERE usage.calls < %s RETURNING calls""",
-                (self.daily_calls, self.daily_calls),
+                (usage["day"], self.daily_calls, self.daily_calls),
             )
             if cur.fetchone() is None:
                 raise AskError(
                     429,
                     "This site's Ask allowance is used for today. Try again after midnight UTC.",
                 )
+            # A one-minute retry is useful only if both daily budgets remain.
+            if usage["minute_calls"] > self.key_calls_per_minute:
+                raise AskError(
+                    429,
+                    "Too many Ask requests for this access key. Try again in one minute.",
+                )
+            cancelled = _reservation_cancelled.get()
+            if cancelled is not None and cancelled.is_set():
+                raise asyncio.CancelledError
 
 
 async def _provider_events(response: httpx2.Response) -> AsyncIterator[dict[str, Any]]:
@@ -345,6 +401,27 @@ class AskAdviser:
                     "one layer or one step at a time.",
                 )
 
+    async def _reserve_provider_call(self, session: str | None) -> None:
+        """Reserve the next attempt and signal a pending transaction on disconnect.
+
+        Args:
+            session: Browser cookie used only to check Ask access.
+
+        Raises:
+            AskError: The browser lacks access or an allowance is exhausted.
+            CatalogKeyError: The access database is unavailable.
+            asyncio.CancelledError: The browser stopped waiting for this call.
+        """
+        cancelled = Event()
+        token = _reservation_cancelled.set(cancelled)
+        try:
+            await asyncio.to_thread(self.reserve_call, session)
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        finally:
+            _reservation_cancelled.reset(token)
+
     async def stream_answer(
         self,
         question: AskQuestion,
@@ -398,7 +475,7 @@ class AskAdviser:
             )
             try:
                 body = self._request_body(request, history, details)
-                await asyncio.to_thread(self.reserve_call, session)
+                await self._reserve_provider_call(session)
                 has_text = False
                 async with self.client.stream(
                     "POST",

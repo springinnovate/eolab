@@ -46,7 +46,9 @@ class TemporalStackNumericalPolicy(BaseModel):
     metrics: TemporalStackMetrics
     groundArea: GroundAreaPlan | None = None
     sourceUnit: str
-    timeSupport: Literal["instantaneous", "mean_rate", "accumulation"]
+    timeSupport: Literal[
+        "instantaneous", "mean_rate", "accumulation", "minimum", "maximum"
+    ]
     observationCount: int
     firstObservation: datetime
     lastObservation: datetime

@@ -33,6 +33,93 @@ SUMMARY_FIELD_CHARS = 160
 _CITATION = re.compile(r"\[\[([A-Za-z0-9_-]+)\]\]")
 _CITATION_PREFIX = re.compile(r"\[(?:\[[A-Za-z0-9_-]*\]?)?\Z")
 
+# Setup labels and calculations apply only to the recipe versions checked here.
+_SITE_CONDITION = (
+    "Choose Add condition, Field value, a unique site ID field and equals. "
+    "Enter the exact ID. Text is case-sensitive. To switch sites, change "
+    "the ID in that condition. "
+)
+_AREA_FILTER = (
+    "To limit a polygon layer to one site, choose Edit filter. "
+    + _SITE_CONDITION
+    + "Choose Apply filter and check the selected count. This changes the filter "
+    "for every input using that layer. Hiding the layer only changes visibility. "
+    "Filtering raster values changes which pixels contribute. "
+)
+_THRESHOLD_CALCULATOR = ("raster-calculator", "1.0.0")
+_TOOL_GUIDANCE: dict[tuple[str, str | None], str] = {
+    ("histogram-placement", None): (
+        "Show the raster. Choose Sampling box, set Box width in km and click the map "
+        "to center it. For polygons already selected, choose Selected polygons "
+        "and the Polygon layer if asked. They form one combined distribution per "
+        "raster. On a single numeric histogram, bars show the percentage of sampled "
+        "pixels in each range. Check isolated bars against the units and missing "
+        "data codes before excluding unusual values. Open Statistics to read Mean. "
+        "Under Percentiles, choose All values to include valid zeros. NoData is "
+        "excluded. Check what zero means. Suppose the depths are 0, 0, 2, 6 m "
+        "and zero means dry. With All values, the mean is 2 m across four pixels. "
+        "With Ignore zeros, the mean is 4 m across the two wet pixels. This "
+        "filter keeps negative values if present. "
+        "Ignore below keeps values at or above the cutoff. Ignore above keeps values "
+        "at or below it. Check the included count. These choices change the chart, "
+        "statistics and percentiles. Set range… zooms the chart only. Neither zoom "
+        "nor filtering creates a map or hides pixels."
+    ),
+    _THRESHOLD_CALCULATOR: (
+        "For a threshold map, choose the source as Raster a and the Analysis area. "
+        "Set Resampling for a to Nearest and Output grid to Match a. Enter the "
+        "expression separately in Formula. For example, a > 100 gives 1 above "
+        "100 and 0 otherwise, including at 100. Use a >= 100 to include 100. "
+        "Missing pixels stay missing. Choose Run tool to create the raster."
+    ),
+    ("polygon-raster-statistics", "1.0.0"): (
+        "In Data tools, choose Statistics for each polygon for separate site rows. "
+        "To count people inside sites, use people per cell as Raster to measure "
+        "and the sites as Polygon layer. Under Features to use, choose All features "
+        "in the layer to include every site even if a previous run filtered to one. "
+        "For a subset, choose Features matching the layer filter. If Map layers "
+        "is available, open the layer's More actions menu and choose Filter. "
+        + _SITE_CONDITION
+        + "Check how many features match. Hiding a layer changes visibility and "
+        "a raster value filter changes the pixels included. Neither selects sites. "
+        "Choose Run tool and download the CSV. Compare sum by feature_id, the "
+        "source feature ID. Check state and valid_pixels before interpreting blanks. "
+        "Each row includes its own overlapping pixels. Adding rows can count people twice."
+    ),
+    ("raster-summary", "1.1.0"): (
+        "In Data tools, choose One statistic for the whole area for a single result. "
+        "Choose Raster and Analysis area. Selected polygons are combined and "
+        "overlaps count once. "
+        + _AREA_FILTER
+        + "In Statistic formula enter mean(a) for the average of valid pixels "
+        "(such as depth), sum(a) to total counts per cell (such as people), or "
+        "count(a > 100) to count valid pixels strictly above 100. Choose Run tool."
+    ),
+    ("downstream-beneficiaries", "5.0.0"): (
+        "In Data tools, choose Downstream statistics. Compare one site per run. "
+        "Choose the site polygons as Flow starting area. "
+        + _AREA_FILTER
+        + "Confirm one feature selected for a single-polygon site. Alternatively "
+        "use a mask where only that site's starting cells have valid positive "
+        "values. All starts trace together. For Raster values to summarize use "
+        "people per cell covering the downstream area. Convert density in people/km² "
+        "to counts by multiplying by each cell's area in km². Cell areas can vary. "
+        "Use sum(a) in Statistic formula. Only positive values in the downstream "
+        "area contribute. Check for gaps in coverage. Routing and output cell size is "
+        "in degrees. Nearest-neighbor resampling can repeat or skip counts when "
+        "grids change. Distance conversion sets metres per cell for Buffer radius "
+        "around downstream flow paths and Maximum straight-line distance from a "
+        "starting cell. Both are in metres. A wider buffer includes more land "
+        "beside the paths. Bends in the river do not affect straight-line distance. "
+        "Leave the maximum blank for no limit. Choose Run tool for each site "
+        "with the same population raster and year, grid, conversion, buffer "
+        "and distance limit. Compare the table totals and check the mapped areas "
+        "for overlap. Adding overlapping totals can count people twice. These are "
+        "estimates of downstream population. Reach alone cannot show who benefits "
+        "from restoration."
+    ),
+}
+
 
 class LookupArguments(BaseModel):
     """Accept only documented lookup parameters."""
@@ -415,15 +502,20 @@ class AskDiscovery:
             return {"error": "This dataset is no longer available."}
         return self._describe_match(await public_catalog_result(item), summary=False)
 
-    async def tools(self, _: LookupArguments) -> dict[str, Any]:
-        """List tools this map offers, using the deployment's live recipe inventory."""
-        results = []
+    async def tool_inventory(self) -> list[dict[str, str]]:
+        """Refresh this question's tool references from the map and installed recipes.
+
+        Returns:
+            Reference, setup title and applicable version for each available tool.
+            A refresh retires references for versions no longer offered.
+        """
+        available: dict[str, dict[str, Any]] = {}
         for enabled, tool_id, title, description in (
             (
                 self.workspace.histogram,
                 "histogram-placement",
                 "Raster histogram",
-                "Plot the distribution of values in a sampling box or selected polygons.",
+                "Plot and filter raster values in a sampling box or selected polygons.",
             ),
             (
                 self.workspace.inspect_point,
@@ -436,13 +528,18 @@ class AskDiscovery:
                 key = self._reference(
                     AskReference(kind="browser", id=tool_id, title=title)
                 )
-                self.tool_details[key] = {"title": title, "description": description}
-                results.append({"reference": key, **self.tool_details[key]})
+                available[key] = {"title": title, "description": description}
         if self.workspace.run_models:
             for model in (await self.list_models())["models"]:
                 if (
                     self.workspace.model_ids is not None
                     and model["id"] not in self.workspace.model_ids
+                ):
+                    continue
+                # These inputs belong to other calculations without a standalone setup.
+                if any(
+                    field["type"] in {"habitat_input_map", "temporal_stack_metrics"}
+                    for field in model["inputs"].values()
                 ):
                     continue
                 ref = AskReference(
@@ -452,7 +549,7 @@ class AskDiscovery:
                     title=model["title"],
                 )
                 key = self._reference(ref)
-                self.tool_details[key] = {
+                available[key] = {
                     **_selected_fields(
                         model,
                         (
@@ -469,20 +566,58 @@ class AskDiscovery:
                         for name, out in model["outputs"].items()
                     },
                 }
-                results.append(
-                    {
-                        "reference": key,
-                        **ref.model_dump(exclude_none=True),
-                        "description": model["description"],
-                    }
-                )
+        for key in self.tool_details.keys() - available.keys():
+            del self.references[key]
+        self.tool_details = available
+        return [
+            {"reference": key, **_selected_fields(details, ("title", "version"))}
+            for key, details in self.tool_details.items()
+        ]
+
+    async def tools(self, _: LookupArguments) -> dict[str, Any]:
+        """List available tools with descriptions for choosing a setup.
+
+        Args:
+            _: Empty arguments supplied by list_tools.
+
+        Returns:
+            Current inventory with descriptions and installed recipe identities.
+        """
+        results = await self.tool_inventory()
+        for row in results:
+            key = row["reference"]
+            ref = self.references[key]
+            row["description"] = self.tool_details[key]["description"]
+            if ref.kind == "model":
+                row.update(kind=ref.kind, id=ref.id)
         return {"tools": results}
 
     async def tool(self, args: DescribeReference) -> dict[str, Any]:
-        """Read the public setup for a tool listed for this map."""
-        return self.tool_details.get(
-            args.reference, {"error": "Choose an available reference from list_tools."}
-        )
+        """Describe an available setup and how to interpret its results.
+
+        Args:
+            args: Tool reference from this question's inventory.
+
+        Returns:
+            Public setup with guidance where the exact version is covered, or an
+            error for a reference outside the current map's tool inventory.
+        """
+        details = self.tool_details.get(args.reference)
+        if details is None:
+            return {"error": "Choose an available reference from list_tools."}
+        ref = self.references[args.reference]
+        guidance = _TOOL_GUIDANCE.get((ref.id, ref.version))
+        if not guidance:
+            return details
+        if ref.id == "histogram-placement" and any(
+            (tool.id, tool.version) == _THRESHOLD_CALCULATOR
+            for tool in self.references.values()
+        ):
+            guidance += (
+                " To create a threshold map, enter the expression separately in "
+                "Raster calculator."
+            )
+        return {**details, "guidance": guidance}
 
     def preview_text(self, delta: str | None) -> str:
         """Withhold citation codes until the final answer has verified references.

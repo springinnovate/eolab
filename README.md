@@ -441,7 +441,11 @@ In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group a
 
 Select **Allow Ask EOLab** when issuing a key for the adviser. Choose **No folders** for a recipient working with public data, or select a folder group to grant both permissions.
 
-To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day. Each attempted request counts, including follow-ups after a tool lookup.
+To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day (default 10,000). Zero stops spending.
+
+All browsers using the same access key share its limits. Set `EOLAB_ASK_KEY_CALLS_PER_MINUTE` for any rolling 60 seconds (default 16) and `EOLAB_ASK_KEY_DAILY_CALLS` for each UTC day (default 32). Both must be positive integers. One question can use up to eight provider requests, including follow-ups after lookups. Each attempt counts even if it fails or you cancel it. Requests blocked by a limit cost nothing. You can edit and resend the question when the limit clears.
+
+If a browser has several keys, each request uses the oldest issued key that still grants Ask access. The lowest internal key ID breaks a tie. Reaching a limit never switches the charge to another key. Both daily limits reset at midnight UTC. The rolling minute continues across midnight.
 
 Set `EOLAB_ASK_CONTEXT_TOKENS` to at most the model’s context window. The default is 32,768 tokens. The minimum of 12,000 leaves room for the instructions, lookup definitions and a short question. Ask reserves 2,500 tokens for output and 1,024 for provider overhead. It conservatively budgets one token per UTF-8 byte of the complete JSON request. Actual token usage and charges can differ.
 

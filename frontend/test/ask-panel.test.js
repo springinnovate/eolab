@@ -115,6 +115,13 @@ async function exerciseConversation(context) {
     assert.equal(get("ask-status").textContent,"Today's allowance is used.");
     assert.equal(get("ask-question").value,"How about next year?");
     assert.equal(get("ask-transcript").children.length,2);
+    assert.equal(get("ask-question").readOnly, false);
+    assert.equal(get("ask-send").disabled, false);
+    exhausted = false;
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.deepEqual(submitted[2], submitted[1]);
+    assert.equal(get("ask-question").value,"");
     panel.destroy();
 }
 
@@ -159,6 +166,16 @@ test("show formatted text before the final reply and keep interrupted turns out 
     ask.dispatchEvent(new Event("submit", {cancelable:true}));
     await nextEvent();
     assert.deepEqual(submissions[1].history,[]);
+    writer.enqueue(new TextEncoder().encode('{"type":"delta","text":"Checking"}\n{"type":"error","status":429,"detail":"Try again in one minute."}\n'));
+    writer.close();
+    await nextEvent();
+    assert.equal(get("ask-status").textContent, "Try again in one minute.");
+    assert.equal(get("ask-question").value, "What is **biomass**?");
+    assert.equal(get("ask-question").readOnly, false);
+    assert.equal(transcript.children.length, 0);
+    ask.dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    assert.deepEqual(submissions[2], submissions[1]);
     writer.enqueue(new TextEncoder().encode('{"type":"done","answer":"Try **again**","references":[]}\n'));
     writer.close();
     await nextEvent();
