@@ -110,7 +110,8 @@ export class CalculationExecutor {
         const saved = this.#saved;
         for (let attempt = 0; ; attempt++) {
             try {
-                return await this.api.submitCalculation({...saved.intent, requestId: saved.pending.requestId});
+                return await this.api.submitCalculation({...saved.intent, requestId: saved.pending.requestId,
+                    ...(saved.intent.kind === "temporal" ? {calculationNames: saved.context.presentation.names} : {})});
             } catch (error) {
                 if (error instanceof ProcessingRequestError && error.isCapacityRejection) {
                     const wait = this.#capacityWait = new AbortController();
