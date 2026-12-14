@@ -109,7 +109,6 @@ export class UploadsDialog {
         this.fileHelp = document.createElement("p");
         this.fileHelp.id = "upload-polygons-file-help";
         this.quotaHelp = document.createElement("p");
-        this.quotaHelp.textContent = "You've reached the upload limit. Delete an uploaded file to make room. Storage is released when those calculations finish.";
         this.quotaHelp.hidden = true;
         const nameLabel = document.createElement("label");
         nameLabel.textContent = "Layer name";
@@ -278,6 +277,11 @@ export class UploadsDialog {
             ...(summary.retained_files ? [`${summary.retained_files} deleted or expired file${summary.retained_files === 1 ? " is" : "s are"} still used by calculations. Those slots become available when the calculations stop.`] : []),
             ...(pendingFiles ? [`${pendingFiles} file${pendingFiles === 1 ? " is" : "s are"} being uploaded or removed and still ${pendingFiles === 1 ? "uses a slot" : "use slots"}.`] : []),
         ].join(" ");
+        const advice = this.rows.length ? "Delete an uploaded file in Your uploads to make room."
+            : this.uploads.length ? "Open Your uploads on your own map to manage files hidden here."
+            : summary.retained_files ? "Try again when the calculations finish."
+            : "Try again when uploads or removals finish.";
+        this.quotaHelp.textContent = "You've reached the upload limit. " + advice;
         this.fileHelp.textContent = `${this.formatHelp} Up to ${formatUploadBytes(summary.max_file_bytes)} per file.`;
     }
 
@@ -350,7 +354,10 @@ export class UploadsDialog {
         const query = this.search.value.trim().toLocaleLowerCase();
         for (const {row, upload} of this.rows) row.hidden = !upload.name.toLocaleLowerCase().includes(query);
         this.empty.hidden = this.rows.some(({row}) => !row.hidden);
-        this.empty.textContent = query ? "No matching uploads." : "No uploaded files yet.";
+        const hiddenKind = this.allowedKinds.includes("vector") ? "raster masks" : "polygon files";
+        this.empty.textContent = query ? "No matching uploads."
+            : this.uploads.length ? `This map doesn’t show your uploaded ${hiddenKind}.`
+            : this.summary?.used_files ? "No files available to add." : "No uploaded files yet.";
     }
 
     /**
