@@ -44,6 +44,7 @@ from eolab_app.routes.raster_uploads import create_raster_uploads_router
 from eolab_app.raster_uploads import RasterUploadStore
 from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.upload_storage import (
+    UPLOAD_LIFETIME,
     UploadError,
     UploadStorage,
     finish_upload_disk_operation,
@@ -55,7 +56,7 @@ from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.ask import AskAdviser, AskAllowance, AskSettings
-from eolab_app.ask_discovery import AskDiscovery
+from eolab_app.ask_discovery import AskDiscovery, AskUploadPolicy
 from eolab_app.routes.ask import create_ask_router
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import (
@@ -1051,10 +1052,25 @@ def create_app(
         CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
     )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
-    application.include_router(create_ask_router(
-        ask_adviser, catalog_keys, partial(AskDiscovery, client=catalog_client,
-            catalog_url=app_global_configuration.catalog_internal_url, list_models=processing_service.list_models)
-    ))
+    ask_discovery = partial(
+        AskDiscovery,
+        client=catalog_client,
+        catalog_url=app_global_configuration.catalog_internal_url,
+        list_models=processing_service.list_models,
+        upload_policy=AskUploadPolicy(
+            lifetime_days=UPLOAD_LIFETIME.days,
+            polygon_file_bytes=min(
+                upload_storage.max_bytes,
+                vector_uploads.max_bytes or upload_storage.max_bytes,
+            ),
+            mask_file_bytes=upload_storage.max_bytes,
+            files_per_browser=upload_storage.owner_max_files,
+            total_bytes_per_browser=upload_storage.owner_max_bytes,
+        ),
+    )
+    application.include_router(
+        create_ask_router(ask_adviser, catalog_keys, ask_discovery)
+    )
     application.include_router(
         create_saved_maps_admin_router(saved_maps, app_global_configuration.admin_password, map_access)
     )

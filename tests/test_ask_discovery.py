@@ -24,6 +24,7 @@ from eolab_app.ask import (
 from eolab_app.ask_discovery import (
     CATALOG_PAGE_SIZE,
     AskDiscovery,
+    AskUploadPolicy,
     DescribeReference,
     SearchDatasets,
 )
@@ -36,6 +37,14 @@ from eolab_app.processing.model_definitions import ModelRegistry
 from eolab_app.raster.models import HistogramCutoff
 from eolab_app.raster.statistics import read_raster_statistics
 from eolab_app.sampling_area import WholeRasterSamplingArea
+
+UPLOAD_POLICY = AskUploadPolicy(
+    lifetime_days=7,
+    polygon_file_bytes=1000,
+    mask_file_bytes=1000,
+    files_per_browser=4,
+    total_bytes_per_browser=4000,
+)
 
 
 async def installed_tools() -> dict[str, Any]:
@@ -187,7 +196,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             transport=httpx2.MockTransport(transport)
         ) as client:
             discovery = AskDiscovery(
-                workspace, client, "http://catalog", installed_tools
+                workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
             )
             adviser = AskAdviser(
                 AskSettings("test", "test", 10), client, lambda _: None
@@ -381,7 +390,7 @@ def test_complementary_inputs_in_one_answer() -> None:
             transport=httpx2.MockTransport(transport)
         ) as client:
             discovery = AskDiscovery(
-                workspace, client, "http://catalog", installed_tools
+                workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
             )
             adviser = AskAdviser(
                 AskSettings("test", "test", 8), client, reservations.append
@@ -417,7 +426,9 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
         models = (await installed_tools())["models"]
         library = AsyncMock(return_value={"models": models})
         async with httpx2.AsyncClient() as client:
-            full = AskDiscovery(AskWorkspace(), client, "http://catalog", library)
+            full = AskDiscovery(
+                AskWorkspace(), client, "http://catalog", library, UPLOAD_POLICY
+            )
             inventory = await full.tool_inventory()
             assert inventory == await full.tool_inventory()
             citations = " ".join(f"[[{key}]]" for key in inventory)
@@ -442,6 +453,7 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 client,
                 "http://catalog",
                 library,
+                UPLOAD_POLICY,
             )
             offered = await restricted.tool_inventory()
             (key,) = offered
@@ -504,7 +516,7 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
             for enabled in (False, True):
                 workspace = AskWorkspace(run_models=enabled, inspect_point=False)
                 discovery = AskDiscovery(
-                    workspace, client, "http://catalog", installed_tools
+                    workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
                 )
                 tools = await discovery.tool_inventory()
                 assert "0, 0, 2, 6" not in json.dumps(tools)
@@ -564,7 +576,7 @@ def test_dataset_refresh_after_access_revocation() -> None:
         )
         async with httpx2.AsyncClient(transport=transport) as client:
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
             )
             rain = ShownDataset(collection=item["collection"], id="rain", position=1)
             discovery.note_shown_datasets(
@@ -660,13 +672,17 @@ def test_stale_results_map_choices_and_pagination() -> None:
                 client,
                 "http://catalog",
                 installed_tools,
+                UPLOAD_POLICY,
             )
-            assert {f.name for f in hidden.functions()} == {"describe_tool"}
+            assert {f.name for f in hidden.functions()} == {
+                "describe_tool",
+                "describe_eolab",
+            }
             assert await hidden.tool_inventory() == {}
             assert "error" in await hidden.tool(DescribeReference(reference="T1"))
             assert not hidden.cited_answer(AskAnswer(answer="Try [[T1]].")).references
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
             )
             first = await discovery.search(SearchDatasets(query="water"))
             match = first["matches"][0]
