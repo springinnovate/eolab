@@ -2,6 +2,9 @@
 
 import logging
 import re
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 from collections.abc import Callable
 from typing import Any
 
@@ -27,6 +30,47 @@ _URL_CREDENTIAL_PATTERN = re.compile(r"(?i)(https?://)[^\s/:@]+:[^\s/@]+@")
 _FILE_URL_PATTERN = re.compile(r"(?i)\bfile:(?:/{1,3})?[^\s<>'\"]+")
 _CONTROL_PATTERN = re.compile(r"[\x00-\x1f\x7f]+")
 _WHITESPACE_PATTERN = re.compile(r"\s+")
+
+
+def mounted_file_is_missing(
+    location: object, scan_root: Path, extensions: tuple[str, ...]
+) -> bool:
+    """Check an unowned GeoServer store for a missing local source under the scan mount.
+
+    Args:
+        location: Store's absolute filename or local file URI from GeoServer REST.
+        scan_root: Configured read-only root shared with GeoServer.
+        extensions: File suffixes accepted by the owning publisher.
+
+    Returns:
+        True only for a missing file under an accessible mount. Ambiguous paths,
+        links, remote URIs and other filesystem errors leave the store intact.
+    """
+    if not isinstance(location, str):
+        return False
+    try:
+        if location.startswith("file:"):
+            uri = urlsplit(location)
+            if uri.netloc or uri.query or uri.fragment:
+                return False
+            location = url2pathname(uri.path)
+        path = Path(location)
+        if (
+            not path.is_absolute()
+            or not path.is_relative_to(scan_root)
+            or ".." in path.parts
+            or path.suffix.lower() not in extensions
+            or not scan_root.is_dir()
+            or path.resolve() != path
+        ):
+            return False
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return False
 
 
 def geoserver_layer_path(resource_name: str) -> str:
@@ -98,6 +142,39 @@ class GeoServerPublicationGateway:
         self._error_factory = error_factory
         self._failure_classifier = failure_classifier
         self._logger = logging.getLogger(f"eolab_app.{publication_kind}.geoserver")
+
+    async def owns_single_resource(
+        self, path: str, resource_type: str, name: str
+    ) -> bool:
+        """Check that recursive store removal would affect only the named resource.
+
+        Args:
+            path: Workspace REST path listing configured resources in one store.
+            resource_type: GeoServer JSON key for a coverage or feature type.
+            name: Expected unqualified resource name.
+
+        Returns:
+            Whether exactly one matching resource is configured.
+
+        Raises:
+            Exception: If the REST request fails or its inventory cannot be decoded.
+        """
+        response = await self.request(
+            "check configured resources before unpublishing",
+            "GET",
+            path,
+            accepted_statuses=frozenset({200, 404}),
+        )
+        if response.status_code == 404:
+            return False
+        group = response.json().get(resource_type + "s") or {}
+        entries = group.get(resource_type)
+        return (
+            isinstance(entries, list)
+            and len(entries) == 1
+            and isinstance(entries[0], dict)
+            and entries[0].get("name") == name
+        )
 
     async def resource_exists(self, operation: str, path: str) -> bool:
         """Inspect one resource through the exact 200-or-404 contract.

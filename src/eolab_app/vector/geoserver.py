@@ -1,5 +1,6 @@
 """Check GeoServer vector-reader support and publish styled vector layers."""
 
+import asyncio
 import json
 import logging
 import re
@@ -16,6 +17,7 @@ from eolab_app.rendering.geoserver import (
     GEOSERVER_WORKSPACE_NAME,
     GeoServerPublicationGateway,
     geoserver_layer_path,
+    mounted_file_is_missing,
 )
 from eolab_app.rendering.geowebcache import GeoWebCacheLayerConfigurator
 from eolab_app.vector.errors import VectorPublicationError, VectorUpstreamError
@@ -244,18 +246,18 @@ class GeoServerVectorPublisher:
         )
         return style_name
 
-    async def temporary_layers(self) -> tuple[str, ...]:
-        """Discover generated-vector datastores for restart-safe expiry cleanup.
+    async def _store_names(self) -> tuple[str, ...]:
+        """List workspace vector data stores without opening their sources.
 
         Returns:
-            Reserved result datastore names, including incomplete publications.
+            Configured store names, including incomplete publications.
 
         Raises:
-            VectorPublicationError: If the GeoServer request fails.
-            ValueError: If datastore discovery returns malformed metadata.
+            VectorPublicationError: If the REST request fails.
+            ValueError: If the inventory is malformed.
         """
         response = await self._gateway.request(
-            "list temporary vector publications",
+            "list vector publications",
             "GET",
             f"/workspaces/{GEOSERVER_WORKSPACE_NAME}/datastores.json",
             accepted_statuses=frozenset({200, 404}),
@@ -269,27 +271,108 @@ class GeoServerVectorPublisher:
             for entry in entries
         ):
             raise ValueError("GeoServer returned invalid vector datastore metadata")
-        return tuple(
-            entry["name"]
-            for entry in entries
-            if entry["name"].startswith("vector_result_")
-        )
+        return tuple(entry["name"] for entry in entries)
 
-    async def remove(self, resource_name: str) -> None:
-        """Remove one result datastore and tile cache while preserving original files.
+    async def temporary_layers(self) -> tuple[str, ...]:
+        """Discover result and upload datastores for restart-safe expiry cleanup.
 
-        Args:
-            resource_name: Reserved generated-vector datastore name.
+        Returns:
+            Reserved result and upload names, including incomplete publications.
 
         Raises:
-            ValueError: If the name is outside the generated-vector namespace.
+            VectorPublicationError: If the GeoServer request fails.
+            ValueError: If datastore discovery returns malformed metadata.
+        """
+        return tuple(
+            name for name in await self._store_names()
+            if name.startswith("vector_result_") or re.fullmatch(r"upload_[a-f0-9]{32}", name)
+        )
+
+    async def missing_mounted_layers(
+        self, catalog_ids: set[str], scan_root: Path
+    ) -> tuple[str, ...]:
+        """Find single-layer vector data stores whose catalog item and file are gone.
+
+        Args:
+            catalog_ids: Current item IDs in the corresponding mounted collection.
+            scan_root: Read-only mount shared with GeoServer.
+
+        Returns:
+            Unqualified scanner-generated names safe to check against active registrations.
+
+        Raises:
+            VectorPublicationError: If GeoServer cannot inspect a candidate.
+            ValueError: If GeoServer returns invalid JSON.
+        """
+        missing: list[str] = []
+        for name in await self._store_names():
+            if name in catalog_ids or not re.fullmatch(
+                r"(?:geopackage|shapefile)-[a-f0-9]{24}", name
+            ):
+                continue
+            path = self._datastore_url(name)
+            response = await self._gateway.request(
+                "inspect unowned vector data store",
+                "GET",
+                path + ".json",
+                accepted_statuses=frozenset({200, 404}),
+            )
+            if response.status_code == 404:
+                continue
+            store = response.json().get("dataStore", {})
+            if store.get("name") != name:
+                continue
+            entries = store.get("connectionParameters", {}).get("entry", [])
+            params = {entry["@key"]: entry.get("$") for entry in entries}
+            if len(params) != len(entries):
+                continue
+            if name.startswith("geopackage-"):
+                if (
+                    params.get("dbtype") != "geopkg"
+                    or params.get("read_only") != "true"
+                    or params.get("immutable") != "true"
+                ):
+                    continue
+                location, suffix = params.get("database"), ".gpkg"
+            else:
+                if params.get("create spatial index") != "false":
+                    continue
+                location, suffix = params.get("url"), ".shp"
+            if not await asyncio.to_thread(
+                mounted_file_is_missing, location, scan_root, (suffix,)
+            ):
+                continue
+            if await self._gateway.owns_single_resource(
+                path + "/featuretypes.json?list=configured", "featureType", name
+            ):
+                missing.append(name)
+        return tuple(missing)
+
+    async def remove(self, resource_name: str) -> None:
+        """Remove a managed datastore and cache, retaining shared upload stores and all files.
+
+        Args:
+            resource_name: Reserved vector store selected by its lifecycle owner.
+
+        Raises:
+            ValueError: If the name is outside the managed namespaces.
             VectorPublicationError: If cleanup must be retried.
         """
-        if not re.fullmatch(r"vector_result_[a-f0-9]{32}_[a-f0-9]{32}", resource_name):
-            raise ValueError("Only generated vector publications may expire")
+        if not re.fullmatch(
+            r"vector_result_[a-f0-9]{32}_[a-f0-9]{32}|upload_[a-f0-9]{32}"
+            r"|(?:geopackage|shapefile)-[a-f0-9]{24}",
+            resource_name,
+        ):
+            raise ValueError("Only managed vector publications may expire")
+        if resource_name.startswith("upload_") and not await self._gateway.owns_single_resource(
+            self._datastore_url(resource_name) + "/featuretypes.json?list=configured",
+            "featureType",
+            resource_name,
+        ):
+            return
         await self._tile_cache.remove(resource_name)
         await self._gateway.request(
-            "remove expired vector publication",
+            "remove obsolete vector publication",
             "DELETE",
             self._datastore_url(resource_name),
             accepted_statuses=frozenset({200, 404}),

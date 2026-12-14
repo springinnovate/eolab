@@ -440,6 +440,26 @@ class RasterPublicationService:
             await self._source_access.resolve(reference, owner, upload_owner)
         return private
 
+    async def cleanup_mounted(self, catalog_ids: set[str], scan_root: Path) -> None:
+        """Retire missing mounted rasters left by earlier app processes.
+
+        Inspect unowned stores outside the publication lock. Recheck the registry
+        under the lock so a concurrent publication always wins.
+
+        Args:
+            catalog_ids: Current item IDs in the mounted GeoTIFF collection.
+            scan_root: Read-only source mount shared with GeoServer.
+
+        Raises:
+            Exception: If discovery or removal fails and should be retried.
+        """
+        names = await self._publisher.missing_mounted_layers(catalog_ids, scan_root)
+        for name in names:
+            async with self._publish_lock:
+                layer = f"{GEOSERVER_WORKSPACE_NAME}:{name}"
+                if self._raster_registry.catalog_item(layer) is None:
+                    await self._publisher.remove(name)
+
     async def cleanup(self) -> None:
         """Remove obsolete private and temporal publications, including restart leftovers.
 

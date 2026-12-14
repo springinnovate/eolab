@@ -839,7 +839,7 @@ def test_result_cleanup_waits_for_active_reads_and_removes_restart_publications(
             ):
                 assert authority.leases
                 authority.ready = False
-                await publication.cleanup_artifact_layers()
+                await publication.cleanup()
                 assert not renderer.removed
         assert not authority.leases
         async def unavailable() -> tuple[str, ...]:
@@ -853,15 +853,15 @@ def test_result_cleanup_waits_for_active_reads_and_removes_restart_publications(
         with monkeypatch.context() as offline:
             offline.setattr(renderer, "temporary_layers", unavailable)
             with pytest.raises(OSError, match="GeoServer offline"):
-                await publication.cleanup_artifact_layers()
+                await publication.cleanup()
             assert publication._artifact_sources.list_cached_references() == ()
             assert not renderer.removed
-        await publication.cleanup_artifact_layers()
+        await publication.cleanup()
         assert renderer.removed == [name.split(":", 1)[1]]
         assert authority.path.exists()
         orphan = "vector_result_" + "d" * 32 + "_" + "e" * 32
         renderer.names.add(orphan)
-        await publication.cleanup_artifact_layers()
+        await publication.cleanup()
         assert orphan in renderer.removed
 
     asyncio.run(exercise())
@@ -1034,6 +1034,7 @@ def test_geoserver_result_publication_hides_capabilities_and_cleans_datastore(
     """
     name = "vector_result_" + "a" * 32 + "_" + "b" * 32
     scenario = VectorGeoServerScenario(name)
+    upload = "upload_" + "c" * 32
 
     def upstream(request: httpx2.Request) -> httpx2.Response:
         """Supply external REST state and record cleanup requests.
@@ -1048,7 +1049,14 @@ def test_geoserver_result_publication_hides_capabilities_and_cleans_datastore(
             return httpx2.Response(
                 200,
                 json={
-                    "dataStores": {"dataStore": [{"name": name}, {"name": "public"}]}
+                    "dataStores": {
+                        "dataStore": [
+                            {"name": name},
+                            {"name": "public"},
+                            {"name": upload},
+                            {"name": upload + "_custom"},
+                        ]
+                    }
                 },
             )
         if request.method == "DELETE" and "/gwc/" in request.url.path:
@@ -1070,7 +1078,7 @@ def test_geoserver_result_publication_hides_capabilities_and_cleans_datastore(
                 "polygon",
                 advertised=False,
             )
-            assert await publisher.temporary_layers() == (name,)
+            assert await publisher.temporary_layers() == (name, upload)
             assert any(
                 request.method == "PUT"
                 and request.content == b'{"layer":{"advertised":false}}'

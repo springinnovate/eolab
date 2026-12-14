@@ -117,11 +117,29 @@ class VectorPublisher(Protocol):
         """
         ...
 
-    async def temporary_layers(self) -> tuple[str, ...]:
-        """List generated-vector datastore names, including interrupted publications.
+    async def missing_mounted_layers(
+        self, catalog_ids: set[str], scan_root: Path
+    ) -> tuple[str, ...]:
+        """Find single-layer vector data stores whose catalog item and file are gone.
+
+        Args:
+            catalog_ids: Current item IDs in the corresponding mounted collection.
+            scan_root: Read-only mount shared with GeoServer.
 
         Returns:
-            Reserved result publication names without source paths.
+            Unqualified scanner-generated names safe to check against active registrations.
+
+        Raises:
+            VectorPublicationError: If GeoServer cannot inspect a candidate.
+            ValueError: If GeoServer returns invalid JSON.
+        """
+        ...
+
+    async def temporary_layers(self) -> tuple[str, ...]:
+        """List result and upload datastore names, including interrupted publications.
+
+        Returns:
+            Reserved result and upload publication names without source paths.
 
         Raises:
             VectorPublicationError: If GeoServer discovery fails.
@@ -129,10 +147,10 @@ class VectorPublisher(Protocol):
         ...
 
     async def remove(self, resource_name: str) -> None:
-        """Remove a result publication and cached tiles without deleting source files.
+        """Remove a managed publication and cached tiles without deleting source files.
 
         Args:
-            resource_name: Reserved generated-vector datastore identity.
+            resource_name: Reserved vector datastore identity.
 
         Raises:
             VectorPublicationError: If unpublication must be retried.
