@@ -143,5 +143,9 @@ test("saved input descriptions use their model owner and leave ordinary inputs t
     const ordinaryRows = view.run.inputsBody.children[0].children.map(node => node.textContent);
     assert.equal(selectedDefinitions.at(-1), model);
     assert.equal(ordinaryRows[2], "Analysis area");
-    assert.match(ordinaryRows[3], /Sampling box · W 0.0000°/);
+    assert.match(ordinaryRows[3], /^Visible map area · W 0\.0000°/);
+    const clicked = {kind: "samplingBox", samplingBox: {center: {longitude: 1, latitude: 2}, sideLengthKm: 10}};
+    controller.state.invocation = {...invocation, inputs: {...invocation.inputs, area: clicked}};
+    controller.render();
+    assert.equal(view.run.inputsBody.children[0].children[3].textContent, "Sampling box · 10 × 10 km · center 2.0000°, 1.0000°");
 });

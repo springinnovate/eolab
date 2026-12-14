@@ -99,7 +99,7 @@ export function buildVectorFeatureInfoUrl({
         !viewport.bbox.every(Number.isFinite)
     ) {
         throw new VectorFeatureInfoError(
-            "The map viewport is unavailable for feature inspection."
+            "Couldn’t inspect features because the visible map area is unavailable."
         );
     }
     if (

@@ -8,7 +8,7 @@ import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { RasterClipsController } from "../../src/processing/raster-clips-controller.js";
 import { RasterClipsView } from "../../src/processing/raster-clips-view.js";
-import { describeJobProgress, describeClipCrs } from "../../src/processing/presentation.js";
+import { describeClipArea, describeJobProgress, describeClipCrs } from "../../src/processing/presentation.js";
 import { ProcessingApiClient, ProcessingRequestError, processingDownloadUrl } from "../../src/processing/api.js";
 import { PendingSubmissionStorage } from "../../src/processing/pending-submission.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -435,7 +435,8 @@ test("ready downloads show the server deadline and preserve direct owned exports
     const links = card.querySelectorAll("a");
     assert.deepEqual(links.map(link => link.href), [ready.result.url, ready.result.provenanceUrl]);
     assert.equal(links.every(link => link.getAttribute("download") === ""), true);
-    assert.match(textOf(card), /Map area · W 77.0000/);
+    assert.match(textOf(card), /Visible map area · W 77\.0000°/);
+    assert.equal(describeClipArea(box), describeClipArea(ready.area), "pending and prepared bounds have the same label");
     h.controller.jobs.accept({ ...ready, status: "expired" });
     assert.equal(h.view.elements.current.children[0].querySelectorAll("a").length, 0);
     assert.match(textOf(h.view.elements.current), /Download expired/);
@@ -556,6 +557,9 @@ test("clip capture, recovery and HTTP submission retain the exact observation an
     const captured = h.requests[0];
     assert.equal(captured.area.samplingBox.center.latitude, 60);
     assert.ok(Object.isFrozen(captured.area.samplingBox.center));
+    assert.equal(describeClipArea(captured.area, {detailsOnly: true}), "600 × 600 km · center 60.0000°, 0.0000°");
+    assert.equal(describeClipArea(box, {detailsOnly: true}), "W 77.0000°, S 22.0000°, E 78.0000°, N 23.0000°");
+    assert.equal(describeClipArea(captured.area), "Sampling box · 600 × 600 km · center 60.0000°, 0.0000°");
     h.storage.write(captured);
     const recovered = h.storage.read();
     assert.deepEqual(recovered, captured);

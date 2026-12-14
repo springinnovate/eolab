@@ -138,7 +138,7 @@ export class RasterDownloadSheet {
             radio.checked = radio.value === draft.choice;
             radio.disabled = (radio.value === "polygons" ? !draft.polygonChoices?.length : !area) || !!pending;
             const detail = radio.parentElement.querySelector("small");
-            if (radio.value === "box") detail.textContent = area ? describeClipArea(area) : "Set a sampling box on the map";
+            if (radio.value === "box") detail.textContent = area ? describeClipArea(area, {detailsOnly: true}) : "Set a sampling box on the map";
             if (radio.value === "polygons") {
                 const choice = draft.polygonChoices?.find(item => item.key === draft.polygonKey);
                 detail.textContent = choice ? choice.label + " · " + choice.count.toLocaleString() + (choice.count === 1 ? " polygon" : " polygons")

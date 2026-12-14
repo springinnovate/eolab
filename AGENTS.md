@@ -449,10 +449,13 @@ Untouched undocumented code is a separate finding.
 
 ## UI wording and naming
 
-Read and apply the [EOLab UI writing guide](docs/ui-writing-guide.md) when
-writing or reviewing labels, headings, help, statuses, errors, accessible names
-and instructions for using the app. Keep the guide current when introducing
-a shared term or changing what an existing term means.
+Every agent must read and apply the [EOLab UI writing guide](docs/ui-writing-guide.md)
+before adding, changing or reviewing any user-facing text. This includes
+page and panel titles, headings, menu items, button and field labels,
+tooltips, help, status messages, errors, accessible names, reports and
+instructions for using the app. Check that the same terms carry through
+setup, results and downloads. Keep the guide current when introducing a
+shared term or changing what an existing term means.
 
 Write for someone using the map. **Can someone new tell what this control
 does and what will happen next?** Name the action, its target and the scope

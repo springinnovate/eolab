@@ -20,6 +20,16 @@ export function describeVectorFilterRules(filter, layerName) {
     return rules.join(filter.match === "any" ? " OR " : " AND ");
 }
 
+/** Name the polygons a layer contributes to an analysis.
+ * @param {{featureIds?:string[],lasso?:Object,enabled:boolean,rules:Object[]}} filter Captured map selection and layer filter.
+ * @return {string} Area label with a count for an explicit list of picked polygons.
+ */
+export function describePolygonScope(filter) {
+    if (filter.lasso) return "Selected polygons";
+    if (filter.featureIds) return `Selected polygons (${filter.featureIds.length.toLocaleString()})`;
+    return filter.enabled && filter.rules.length ? "Matching features" : "Whole layer";
+}
+
 /**
  * Build the stable validation error used for malformed selected bounds.
  *
@@ -70,7 +80,7 @@ export const WHOLE_RASTER_SAMPLING_AREA = Object.freeze({
  */
 export function captureMapViewportArea(bounds) {
     if (!bounds || ![bounds.west, bounds.south, bounds.east, bounds.north].every(Number.isFinite)) {
-        throw new Error("The visible map extent is unavailable. Move the map or choose another area.");
+        throw new Error("The visible map area is unavailable. Move the map or choose another area.");
     }
     if (bounds.west === bounds.east || bounds.south === bounds.north) {
         throw new Error("The map has no visible area. Make room for the map, or choose another area.");

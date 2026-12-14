@@ -91,7 +91,7 @@ const topics = new Map([
             result: "Save only the selected area as a GeoTIFF",
             keywords: "crop cut mask download smaller extract geotiff crop image pixels subset",
             caption: "The dashed box selects a piece of the raster. The smaller raster keeps the same pixel values and resolution.",
-            inputs: "A raster and an area such as the visible map, a sampling box or selected polygons.",
+            inputs: "A raster to clip to the visible map area, a sampling box or selected polygons.",
             output: "A GeoTIFF that retains the original pixel grid and values inside your area.",
         },
     ]],

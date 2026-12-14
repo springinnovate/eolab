@@ -604,9 +604,9 @@ export class ModelsController {
                     const kinds = input.areaMode === "samplingArea" ? ["selectedArea", "samplingBox"] : ["polygonArea"];
                     if (!kinds.includes(context.area?.kind)) throw new Error(input.areaMode === "samplingArea"
                         ? "Click the map to choose a sampling box for this analysis."
-                        : "Select polygons on the map to choose an area for this analysis.");
+                        : "Choose a drawing on the map for this analysis.");
                     input.area = modelAreaInput(context.area);
-                    input.areaDescription = input.areaMode === "samplingArea" ? "Sampling box" : "Polygons selected on map";
+                    input.areaDescription = input.areaMode === "samplingArea" ? "Sampling box" : "Drawn polygons";
                 }
             } catch (error) { input.selectionError = error.message; }
         }

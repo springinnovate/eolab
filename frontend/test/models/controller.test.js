@@ -68,7 +68,7 @@ test("Raster clip captures every polygon group member and its own filter", async
     assert.equal(controls.source.children.some(option => option.label === "Polygon groups"), true);
     controls.source.value = "polygonGroup:combined";
     controls.source.dispatchEvent(new Event("change"));
-    assert.equal(controls.areaDescription.textContent, "River basins · 2 polygon layers · Combined area");
+    assert.equal(controls.areaDescription.textContent, "River basins · 2 polygon layers · Combined polygon area");
     assert.equal(view.setup.run.disabled, false);
 
     h.context.vectors = [south];
@@ -1959,6 +1959,8 @@ test("a raster summary opened for picked polygons submits the same original IDs 
     await h.controller.openForSelection(source, model.id);
     assert.equal(h.controller.state.page, "setup");
     assert.match(view.setup.inputs.area.areaDescription.textContent, /Basins · Point pick · 2 features/);
+    const selectedOption = view.setup.inputs.area.source.children.find(option => option.value === "captured");
+    assert.equal(selectedOption.textContent, "Selected polygons (2)");
 
     const replacement = {...selection, filter: {...selection.filter, featureIds: ["42"]}};
     source.selection.filter.featureIds = ["42"];
@@ -2436,7 +2438,7 @@ test("clip setup defaults to the visible map when the current area is unsupporte
     assert.deepEqual(captureModelSubmission(draft, "request").parameters, {});
     draft.inputs.area.area = {kind: "wholeRaster"}; assert.throws(() => captureModelSubmission(draft, "request"), /supported by this tool/);
     const unavailable = createModelDraft(clipModel, {rasters: [raster]}, "no-view");
-    assert.equal(unavailable.inputs.area.area, null); assert.match(unavailable.inputs.area.selectionError, /extent is unavailable/);
+    assert.equal(unavailable.inputs.area.area, null); assert.match(unavailable.inputs.area.selectionError, /visible map area is unavailable/);
 });
 
 test("clip run duplication preserves its exact area and has no summary parameter", async () => {

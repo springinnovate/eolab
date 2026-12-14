@@ -65,11 +65,11 @@ when the format helps identify it.
 **Downloading a raster**
 
 In **Map layers**, open the raster’s **More actions** menu and choose
-**Download**. Choose **Visible map area** (the view when the window opened),
-**Entire raster**, **Sampling box** or **Selected polygons**. Select
-**Prepare GeoTIFF**, then **Download GeoTIFF** when the file is ready.
+**Download**. The area choices are **Visible map area** (the view when the
+window opened), **Entire raster**, **Sampling box** and **Selected polygons**.
+Choose **Prepare GeoTIFF**, then **Download GeoTIFF** when the file is ready.
 **Recent downloads** lists earlier requests. If the file exceeds 1 GB,
-choose **Change area** and select a smaller area.
+use **Change area** to choose a smaller area.
 
 **Editing field labels**
 
@@ -141,7 +141,9 @@ show vector features for context. Only rasters count toward the total.
 
 Name the exact area whenever it changes the answer. Use **Drawn polygons**
 for shapes someone drew and **Combined polygon area** when several polygons
-form one analysis area.
+form one analysis area. Keep the same name in setup, results, download
+history and accessible names. For example, a captured **Visible map area**
+keeps that name after the person moves the map.
 
 | Choice | What the calculation uses |
 | --- | --- |

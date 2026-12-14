@@ -282,7 +282,7 @@ export class TimelineRange {
         else if (running) c.rangeState.textContent = matching ? "Loading new areas…" : "Calculating…";
         else if (draft.message) c.rangeState.textContent = "Range not updated";
         else if (publicationError || drawFailed) c.rangeState.textContent = "Could not draw range";
-        else if (shown) c.rangeState.textContent = this.mapPhase === "outside" ? "Outside map area" : "On map";
+        else if (shown) c.rangeState.textContent = this.mapPhase === "outside" ? "Outside visible map area" : "On map";
         else c.rangeState.textContent = "Drawing range…";
         c.rangePlan.textContent = error ? "" : `${count} ${count === 1 ? "observation" : "observations"} included`;
         c.retryRange.hidden = !(publicationError || draft.retryable);

@@ -3110,7 +3110,7 @@ async function initializeCatalog(
             const extent = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(value => value.toFixed(2));
             return {
                 layers: mapLayerController.snapshots().filter(layer => layer.visible).slice(0, 30).map(layer => layer.label.slice(0, 200)),
-                area: askSelectionLabel ?? "Visible map bounds (west, south, east, north) " + extent.join(", "),
+                area: askSelectionLabel ?? "Visible map area (west, south, east, north) " + extent.join(", "),
                 catalog: askCatalogAvailable(), histogram: visitorAvailability.histogramBox,
                 inspect_point: visitorAvailability.rasterValues || visitorAvailability.featurePicking,
                 run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
