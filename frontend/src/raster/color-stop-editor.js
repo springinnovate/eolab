@@ -1,7 +1,7 @@
 /** Edit the color, opacity and position of any stop on a continuous raster gradient. */
 import {requireRasterControl} from "./required-control.js";
 import {
-    getRasterStops, getRasterStyleColor, getRasterStyleOpacity, rampFraction, withRasterStops,
+    getRasterStops, getRasterStyleColor, getRasterStyleOpacity, interpolateRasterColor, rampFraction, withRasterStops,
 } from "./style.js";
 
 /** @typedef {import("./style.js").RasterStop} RasterStop */
@@ -32,18 +32,20 @@ export function readOpacityPercent(input) {
 }
 
 /**
- * Suggest a stop halfway between two neighbors, extending the end spacing by half outside the scale.
+ * Insert halfway between neighbors or extend the scale with the nearest endpoint's appearance.
+ * Sample at exactly one half before rounding the suggested value for the number field.
  * @param {RasterStop[]} stops Current ordered stops.
  * @param {number} index Number of stops before the new one.
- * @return {number} Value to offer for editing.
+ * @return {RasterStop} Suggested value and appearance for the new stop.
  */
-function insertionValue(stops, index) {
-    const left = stops[index - 1]?.value;
-    const right = stops[index]?.value;
-    const value = left === undefined ? right - (stops[1].value / 2 - right / 2)
-        : right === undefined ? left + (left / 2 - stops.at(-2).value / 2) : left / 2 + right / 2;
-    const rounded = Number(value.toPrecision(14));
-    return rounded > (left ?? -Infinity) && rounded < (right ?? Infinity) ? rounded : value;
+function insertionStop(stops, index) {
+    const left = stops[index - 1], right = stops[index];
+    const position = !left ? right.value - (stops[1].value / 2 - right.value / 2)
+        : !right ? left.value + (left.value / 2 - stops.at(-2).value / 2) : left.value / 2 + right.value / 2;
+    const rounded = Number(position.toPrecision(14));
+    const value = rounded > (left?.value ?? -Infinity) && rounded < (right?.value ?? Infinity) ? rounded : position;
+    if (!left || !right) return {...(left ?? right), value};
+    return {value, color: interpolateRasterColor(left.color, right.color, 0.5), opacity: (left.opacity + right.opacity) / 2};
 }
 
 /**
@@ -114,14 +116,16 @@ export class RasterColorStopEditor {
                 handlers.onStyleChange();
             }, {signal});
         }
-        this.before.addEventListener("click", () => this.#insert(insertionValue(this.#stops, this.#selected)), {signal});
-        this.after.addEventListener("click", () => this.#insert(insertionValue(this.#stops, this.#selected + 1)), {signal});
+        this.before.addEventListener("click", () => this.#insert(insertionStop(this.#stops, this.#selected)), {signal});
+        this.after.addEventListener("click", () => this.#insert(insertionStop(this.#stops, this.#selected + 1)), {signal});
         this.remove.addEventListener("click", () => this.#removeSelected(), {signal});
         this.track.addEventListener("click", event => {
             const {left, width} = this.track.getBoundingClientRect();
             const fraction = (event.clientX - left) / width;
             const low = this.#stops[0].value, high = this.#stops.at(-1).value;
-            this.#insert(roundedPosition((1 - fraction) * low + fraction * high, high / width - low / width));
+            const value = roundedPosition((1 - fraction) * low + fraction * high, high / width - low / width);
+            const style = withRasterStops({}, this.#stops);
+            this.#insert({value, color: getRasterStyleColor(style, value), opacity: getRasterStyleOpacity(style, value)});
         }, {signal});
         this.#buildButtons();
     }
@@ -317,21 +321,19 @@ export class RasterColorStopEditor {
 
     /**
      * Insert an interpolated stop without changing the existing gradient outside rounding precision.
-     * @param {number} value New stop value in raster units.
+     * @param {RasterStop} stop Position and initial appearance sampled from the gradient.
      * @return {void}
      */
-    #insert(value) {
+    #insert(stop) {
         if (this.#blocked()) return;
         if (this.#stops.some((stop, i) => stop.value === this.#stops[i - 1]?.value)) {
             this.error.textContent = "Two stops share a value. Give them different values before adding a stop.";
             return;
         }
-        if (!Number.isFinite(value) || this.#stops.some(stop => stop.value === value)) {
+        if (!Number.isFinite(stop.value) || this.#stops.some(existing => existing.value === stop.value)) {
             this.error.textContent = "Choose a different value. The new stop needs space between its neighbors.";
             return;
         }
-        const style = withRasterStops({}, this.#stops);
-        const stop = {value, color: getRasterStyleColor(style, value), opacity: getRasterStyleOpacity(style, value)};
         this.#stops.push(stop);
         this.#stops.sort((a, b) => a.value - b.value);
         this.#changeCount(this.#stops.indexOf(stop));
