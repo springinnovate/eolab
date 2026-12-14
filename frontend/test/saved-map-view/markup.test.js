@@ -27,4 +27,6 @@ test("map publishers can tell who gets dataset access and which link to share", 
   assert.match(markup, /aria-describedby="shared-map-blocker-reasons">Publish map<\/button>/);
   assert.match(markup, /<label>Shared map link<input id="publish-map-url"/);
   assert.match(markup, /<label>Private edit link<input id="publish-map-edit-link"/);
+  assert.match(markup, /id="publish-map-edit-help">[^<]*edit or delete this map/);
+  assert.match(markup, /id="published-map-delete"[^>]*type="button"[^>]*hidden/);
 });

@@ -58,7 +58,7 @@ Some example models include…
 
 ## Visualization platform
 
-Publish an interactive map with the layers you choose. Control whether visitors can inspect pixels, change styles, upload polygons or run specific models.
+Publish a map and choose whether visitors can inspect pixels, change styles, upload polygons or run specific models. Anyone with the private edit link can change or delete the map.
 
 **Multi-raster heat maps.** Count how many layers meet their thresholds at each pixel. Red marks areas of Nepal at or above the 90th percentile for all three measures — ground shaking hazard, earthquake-triggered landslide frequency and human footprint.
 

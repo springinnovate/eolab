@@ -182,6 +182,7 @@ export class SavedMapViewController {
             onReset: () => void this.resetView(),
             onUndo: () => void this.undoReset(),
             onSavePublishedMap: fields => void this.savePublishedMapChanges(fields),
+            onDeletePublishedMap: () => void this.deletePublishedMap(),
             onShowUnavailableLayers: () => this.showUnavailableLayers(),
             onRemoveUnavailableLayer: index => this.removeUnavailableLayer(index),
         });
@@ -314,7 +315,8 @@ export class SavedMapViewController {
     async savePublishedMapChanges({ visitorControls, selectedLayers, ...fields }) {
         if (!this.editPublishedMap || this.editRevision === null || this.busy || this.destroyed) return;
         this.#setBusy(true);
-        this.view.setPublishedMapSaving(true);
+        this.view.setPublishedMapBusy(true);
+        this.view.showPublishedMapEditStatus("Saving changes for everyone…");
         try {
             const choices = [];
             const snapshot = this.#snapshotCurrentView(choices);
@@ -345,7 +347,29 @@ export class SavedMapViewController {
         } catch (error) {
             this.view.showPublishedMapEditStatus(asError(error).message);
         } finally {
-            this.view.setPublishedMapSaving(false);
+            this.view.setPublishedMapBusy(false);
+            this.#setBusy(false);
+        }
+    }
+
+    /**
+     * Delete the confirmed map revision without saving any draft changes.
+     * Keep the draft on failure and stop further writes after deletion.
+     * @return {Promise<void>} Completion after showing the outcome in the editor.
+     */
+    async deletePublishedMap() {
+        if (!this.editPublishedMap || this.editRevision === null || this.busy || this.destroyed) return;
+        this.#setBusy(true);
+        this.view.setPublishedMapBusy(true);
+        this.view.showPublishedMapEditStatus("Deleting map…");
+        try {
+            await this.publicationApi.deletePublishedMap(this.namedMapSlug, this.editRevision);
+            this.editRevision = null;
+            this.view.showPublishedMapDeleted();
+        } catch (error) {
+            this.view.showPublishedMapEditStatus(asError(error).message, { focus: true });
+        } finally {
+            this.view.setPublishedMapBusy(false);
             this.#setBusy(false);
         }
     }
