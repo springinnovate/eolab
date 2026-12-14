@@ -127,6 +127,37 @@ async function exerciseConversation(context) {
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
 
+test("Ask keeps a question ready to retry after gateway, network and invalid stream replies", async () => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let reply;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}),
+        unlock: async () => {},
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) : reply(),
+    });
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Where is the river?";
+    for (reply of [
+        () => new Response("<html>Bad gateway</html>", {status:502}),
+        () => new Response(null, {status:504}),
+        () => { throw new TypeError("Failed to fetch"); },
+        () => new Response("not JSON\n"),
+        () => new Response(""),
+    ]) {
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const message = get("ask-status").textContent;
+        assert.match(message, /try (sending .*|)again/i);
+        assert.doesNotMatch(message, /JSON|fetch|token|html/i);
+        assert.equal(get("ask-question").value, "Where is the river?");
+        assert.equal(get("ask-send").disabled, false);
+        assert.equal(get("ask-transcript").children.length, 0);
+    }
+    panel.destroy();
+});
+
 test("show formatted text before the final reply and keep interrupted turns out of history", async () => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
@@ -234,6 +265,34 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     await nextEvent();
     assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLab/);
     panel.destroy();
+});
+
+test("Catalog confirms the redeemed permission, even with an unrelated grant already active", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let access = {groups:[],ask_enabled:false};
+    let group = "basins";
+    context.mock.method(globalThis, "fetch", async url =>
+        Response.json(url.endsWith("/permissions") ? access : {group}));
+    const open = initializeCatalogKeyForm(doc, async () => null);
+    await open();
+    for (const [accepted, groups, ask, saved] of [
+        ["basins", [], false, false],
+        ["basins", ["forests"], true, false],
+        [null, ["basins"], false, false],
+        [null, [], true, true],
+        ["basins", ["basins"], false, true],
+    ]) {
+        group = accepted;
+        access = {groups,ask_enabled:ask};
+        get("catalog-key-value").value = "Example key";
+        get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const message = get("catalog-key-status").textContent;
+        assert.match(message, saved ? /Access saved/ : /cookies.*again/i);
+        assert.equal(get("catalog-key-value").value, "");
+        assert.equal(get("catalog-key-forget").hidden, !groups.length && !ask);
+    }
 });
 
 test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", async context => {

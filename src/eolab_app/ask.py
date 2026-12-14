@@ -248,13 +248,18 @@ class AskAllowance:
             session: Browser's private EOLab access cookie.
 
         Raises:
-            AskError: No live Ask grant or a key or site limit was reached.
+            AskError: No live grant, site spending paused or a limit reached.
             CatalogKeyError: The access database is unavailable.
             asyncio.CancelledError: The browser cancelled before the charge committed.
         """
         with self.keys.ask_key_transaction(session) as grant:
             if grant is None:
                 raise AskError(403, "Enter an EOLab key with Ask access.")
+            if self.daily_calls == 0:
+                raise AskError(
+                    429,
+                    "Ask EOLab is paused on this site. Contact the site administrator to resume it.",
+                )
             key_id, cur = grant
 
             # Take the database time after waiting for this key. Both daily
