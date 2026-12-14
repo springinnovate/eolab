@@ -1646,6 +1646,11 @@ test("reset and one-step undo reuse complete validated restore documents", async
     setLegendIncluded(key, value) { this.retainedRecords.find(record => record.entry.key === key).entry.legendIncluded = value; },
     commitStaged(staged) {
       this.retainedRecords = staged.map(({ record }) => record);
+      // Replacing the empty state with a layer changes the center of the uncovered map.
+      if (staged.length) {
+        const { center, zoom } = currentViewport;
+        currentViewport = { center: { ...center, latitude: center.latitude + 0.85 }, zoom };
+      }
       calls.push(["commit", this.retainedRecords.map(({ entry }) => entry.item.id)]);
     },
   };

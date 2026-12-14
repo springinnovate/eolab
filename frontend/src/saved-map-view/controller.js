@@ -557,6 +557,9 @@ export class SavedMapViewController {
         try {
             const report = await this.#restore(savedMapView, restoreGeneration);
             if (report === null) return;
+            // The initial restore sets the zoom before tile requests. Once the layer list
+            // replaces the empty panel, center the saved location in the new visible area.
+            if (report.loaded > 0) this.viewport.restore(savedMapView.viewport);
             this.resetUndo = null;
             try {
                 this.storage?.write(serializeSavedMapView(savedMapView));
