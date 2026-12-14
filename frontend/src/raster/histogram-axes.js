@@ -4,6 +4,9 @@ import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { histogramValueRange } from "./histogram-bins.js";
 import { formatRasterValue } from "./value-format.js";
 
+/** @type {number} Height in CSS pixels used to draw 1D bars and choose their scale. */
+export const HISTOGRAM_PLOT_HEIGHT = 116;
+
 /** Format a histogram limit or bin width for a compact panel.
  * @param {number} value Finite raster value or interval width.
  * @param {number} precision Maximum number of significant digits to display.

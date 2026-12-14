@@ -1,23 +1,26 @@
 /** Local axes and debounced sample recounts for a single continuous raster chart. */
 import { createHistogramAxis } from "./histogram-axis-scale.js";
-import { formatHistogramMagnitude } from "./histogram-axes.js";
+import { formatHistogramMagnitude, HISTOGRAM_PLOT_HEIGHT } from "./histogram-axes.js";
 import { HistogramRangeNavigator } from "./histogram-range-navigator.js";
 import { histogramValueRange } from "./histogram-bins.js";
 
 /** @typedef {import("./histogram-bins.js").HistogramBins} HistogramBins */
+/** @typedef {ReturnType<typeof createHistogramAxis>} HistogramAxis */
 
 /** Keep the displayed bins, value axis, and bar heights together across asynchronous edits. */
 export class ContinuousHistogramControls {
     /** Create a full-range chart and restore any range retained by this layer.
      * @param {Document} doc Owning document.
-     * @param {Object} statistics Full statistics for the active sample.
+     * @param {{histogram:HistogramBins,validSampleCount:number}} statistics Full distribution and sample size.
      * @param {string} valueUnit Display unit of the sampled raster band.
-     * @param {{scale?:"linear"|"log",range?:number[]|null}} state Per-layer bar scale and zoom interval.
+     * @param {{scale?:"auto"|"linear"|"log",range?:number[]|null}} state Per-layer scale choice and zoom interval.
+     *     Defaults to Auto, which chooses a scale for each displayed range.
      * @param {(range:number[],signal:AbortSignal)=>Promise<HistogramBins>} loadWindow Recount this source and area.
-     * @param {(bins:HistogramBins,axes:Object)=>void} draw Paint bins with current colors and markers.
+     * @param {(bins:HistogramBins,axes:{x:HistogramAxis,y:HistogramAxis})=>void} draw Paint bins with current colors and markers.
      */
     constructor(doc, statistics, valueUnit, state, loadWindow, draw) {
         this.state = state;
+        this.state.scale ??= "auto";
         this.valueUnit = valueUnit;
         this.document = doc;
         this.enabled = true;
@@ -37,7 +40,7 @@ export class ContinuousHistogramControls {
         if (this.request) this.redraw();
     }
 
-    /** Group the sample count, bin width and bar-height choices directly above the plot.
+    /** Show the sample size, bin width and scale choices, including the scale selected by Auto.
      * @return {HTMLDivElement} Chart toolbar with the current sample metadata and scale buttons.
      */
     createChartToolbar() {
@@ -54,33 +57,53 @@ export class ContinuousHistogramControls {
         const label = this.document.createElement("span");
         label.textContent = "Sampled pixels (%)";
         group.append(label);
-        for (const [value, caption] of [["linear", "Linear"], ["log", "Log"]]) {
+        for (const [value, caption] of [["linear", "Linear"], ["log", "Log"], ["auto", "Auto"]]) {
             const button = this.document.createElement("button");
             button.type = "button";
             button.className = "secondary-button";
             button.value = value;
             button.textContent = caption;
-            button.setAttribute("aria-pressed", String(value === this.heightAxis.scale));
             button.addEventListener("click", () => {
                 if (!this.enabled) return;
                 this.state.scale = value;
                 this.heightAxis = this.#barHeightAxis();
-                for (const peer of this.scaleButtons) peer.setAttribute("aria-pressed", String(peer.value === value));
+                this.#updateScaleButtons();
                 this.redraw();
             });
             this.scaleButtons.push(button);
             group.append(button);
         }
+        this.#updateScaleButtons();
         toolbar.append(pixelCount, group);
         return toolbar;
     }
 
-    /** Fit the scale to the displayed bins using the entire sample as the percentage denominator.
-     * @return {ReturnType<typeof createHistogramAxis>} The scale for drawing bar heights.
+    /** Mark the user's choice and name the current scale when Auto is selected.
+     * @return {void}
+     */
+    #updateScaleButtons() {
+        for (const button of this.scaleButtons) {
+            const selected = button.value === this.state.scale;
+            button.setAttribute("aria-pressed", String(selected));
+            if (button.value === "auto") button.textContent = selected ? `Auto (${this.heightAxis.scale})` : "Auto";
+        }
+    }
+
+    /** Fit bar heights to the displayed bins using percentages of the full sample.
+     * Auto uses Log when most nonempty bars would be shorter than two CSS pixels
+     * on the rounded linear axis. An empty window retains the full sample's limits.
+     * @return {HistogramAxis} The scale for drawing bar heights.
      */
     #barHeightAxis() {
-        const distribution = this.bins.counts.some(count => count > 0) ? this.bins : this.full;
-        return createHistogramAxis({...distribution, total: this.total, frequency: true, nice: true}, this.state.scale);
+        const nonemptyCounts = this.bins.counts.filter(count => count > 0);
+        const bins = nonemptyCounts.length ? this.bins : this.full;
+        const distribution = {...bins, total: this.total, frequency: true, nice: true};
+        if (this.state.scale !== "auto") return createHistogramAxis(distribution, this.state.scale);
+
+        const linear = createHistogramAxis(distribution);
+        const shortBars = nonemptyCounts.filter(count =>
+            linear.position(count / this.total * 100) * HISTOGRAM_PLOT_HEIGHT < 2);
+        return shortBars.length > nonemptyCounts.length / 2 ? createHistogramAxis(distribution, "log") : linear;
     }
 
     /** Zoom into a validated range from the navigator or restore the full sample.
@@ -158,6 +181,7 @@ export class ContinuousHistogramControls {
     #display(bins) {
         this.bins = bins;
         this.heightAxis = this.#barHeightAxis();
+        this.#updateScaleButtons();
         this.valueAxis = createHistogramAxis({...bins, total: this.total});
         this.#showCountStatus();
         this.redraw();

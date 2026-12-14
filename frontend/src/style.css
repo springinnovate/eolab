@@ -6163,6 +6163,10 @@ article.raster-histogram-summary {
   font-size: inherit;
 }
 
+@container histogram-panel (max-width: 20rem) {
+  .histogram-chart-toolbar .histogram-bar-height-scale > .secondary-button { padding-inline: 5px; }
+}
+
 :is(.histogram-bar-height-scale, .raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button[aria-pressed="true"] {
   background: var(--brand-hover);
   color: var(--surface-2);

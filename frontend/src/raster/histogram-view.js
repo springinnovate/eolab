@@ -9,13 +9,12 @@ import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js"
 import { getRasterStyleColor } from "./style.js";
 import { scaleLinear } from "d3";
 import { bindChartInspection, createChartTooltip, drawChartAxes } from "../charts/chart-presentation.js";
-import { formatHistogramBinRange, formatHistogramTick, histogramScales, integerBinLabel } from "./histogram-axes.js";
+import { formatHistogramBinRange, formatHistogramTick, HISTOGRAM_PLOT_HEIGHT, histogramScales, integerBinLabel } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
 import { drawHistogramStatisticMarkers } from "./histogram-statistic-markers.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const HISTOGRAM_CHART_WIDTH = 640;
-const HISTOGRAM_PLOT_HEIGHT = 116;
 const chartObservers = new WeakMap();
 
 /** Distinguish rare values from empty bins and almost-full bins from full coverage.

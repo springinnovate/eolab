@@ -528,7 +528,8 @@ test("bar-height buttons reveal rare bins above each chart with zoom immediately
         sampleMinimum: 0, sampleMaximum: 2.5, histogram: {edges: [0, 1, 2, 3, 4], counts: [9990, 9, 1, 0]} };
     const summary = { key: "first", label: "Flood depth", automatic: true, state: "ready",
         counts: statistics.histogram.counts, statistics, style: DEFAULT_RASTER_STYLE };
-    view.renderLayerHistograms([summary, {...summary, key: "second", label: "Rainfall"}], "first");
+    view.renderLayerHistograms([summary, {...summary, key: "second", label: "Rainfall",
+        statistics: RASTER_STATISTICS, counts: RASTER_STATISTICS.histogram.counts}], "first");
     const [first, second] = doc.querySelector("#raster-histogram-list").children;
     const toolbar = first.children.find(child => child.className === "histogram-chart-toolbar");
     const [sample, group] = toolbar.children;
@@ -537,11 +538,20 @@ test("bar-height buttons reveal rare bins above each chart with zoom immediately
     const chartIndex = first.children.indexOf(toolbar) + 1;
     assert.equal(first.children[chartIndex], first.querySelector("svg"));
     assert.equal(first.children[chartIndex + 1], view.summaryCards.get("first").axisControls.navigator.root);
-    const [label, linear, log] = group.children;
+    const [label, linear, log, auto] = group.children;
     assert.equal(label.textContent, "Sampled pixels (%)");
     const chart = first.querySelector("svg");
     const otherChart = second.querySelector("svg");
     const bars = () => chart.children.filter(child => child.classList.contains("raster-histogram-bar"));
+    assert.match(chart.getAttribute("aria-label"), /Y scale: log/);
+    assert.equal(auto.textContent, "Auto (log)");
+    assert.equal(auto.getAttribute("aria-pressed"), "true");
+    assert.equal(log.getAttribute("aria-pressed"), "false");
+    const automaticHeights = bars().map(bar => bar.getAttribute("height"));
+    assert.ok(Number(automaticHeights[2]) > 10);
+    assert.equal(Number(automaticHeights[3]), 0);
+    linear.dispatchEvent(new Event("click"));
+    assert.equal(auto.getAttribute("aria-pressed"), "false");
     const originalBars = bars();
     assert.ok(Number(originalBars[2].getAttribute("height")) < 1);
     assert.equal(linear.getAttribute("aria-pressed"), "true");
@@ -558,6 +568,58 @@ test("bar-height buttons reveal rare bins above each chart with zoom immediately
     linear.dispatchEvent(new Event("click"));
     assert.equal(linear.getAttribute("aria-pressed"), "true");
     assert.deepEqual(bars().map(bar => bar.getAttribute("height")), originalBars.map(bar => bar.getAttribute("height")));
+    auto.dispatchEvent(new Event("click"));
+    assert.deepEqual(bars().map(bar => bar.getAttribute("height")), automaticHeights);
+    view.unbind();
+});
+
+test("Auto counts only nonempty bars shorter than two pixels on the rounded linear axis", () => {
+    const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
+    for (const [counts, scale] of [
+        [[600, 16, 16, 16, 352, 0, 0], "log"], // 1.856 pixels each with the rounded 100% ceiling.
+        [[60, 1, 1, 38], "linear"], // Exactly half are short.
+        [[113, 2, 1, 0], "linear"], // The second bar is exactly two pixels tall.
+        [[100, 0, 0, 0], "linear"],
+    ]) {
+        const edges = Array.from({length: counts.length + 1}, (_, i) => i - 0.5);
+        view.renderHistogram({...RASTER_STATISTICS, validSampleCount: counts.reduce((a, b) => a + b),
+            histogram: {counts, edges, integerBinWidth: 1}}, DEFAULT_RASTER_STYLE);
+        assert.equal(view.detailAxisControls.scaleButtons.find(button => button.value === "auto").textContent,
+            `Auto (${scale})`);
+        assert.ok(view.histogramChart.getAttribute("aria-label").includes(`Y scale: ${scale}`));
+    }
+    view.unbind();
+});
+
+test("Auto follows zoomed bins and resets while a manual scale stays selected", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
+    const sample = {...RASTER_STATISTICS, validSampleCount: 1000, sampleMinimum: 0, sampleMaximum: 3,
+        histogram: {integerBinWidth: 1, edges: [-0.5, 0.5, 1.5, 2.5, 3.5], counts: [980, 0, 10, 10]}};
+    view.bind({onLoadHistogramRange: async (_, [start]) => start === 1
+        ? {integerBinWidth: 1, edges: [0.5, 1.5], counts: [0]}
+        : {integerBinWidth: 1, edges: [1.5, 2.5, 3.5], counts: [10, 10]}});
+    view.renderHistogram(sample, DEFAULT_RASTER_STYLE);
+    const controls = view.detailAxisControls;
+    const [linear, log, auto] = controls.scaleButtons;
+    assert.equal(auto.textContent, "Auto (log)");
+    for (const range of [[2, 3], [1, 1]]) {
+        controls.setValueWindow(range);
+        t.mock.timers.tick(200);
+        await Promise.resolve();
+        assert.equal(auto.textContent, "Auto (linear)");
+        assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: linear/);
+        controls.setValueWindow(null);
+        assert.equal(auto.textContent, "Auto (log)");
+    }
+    log.dispatchEvent(new Event("click"));
+    controls.setValueWindow([2, 3]);
+    t.mock.timers.tick(200);
+    await Promise.resolve();
+    assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: log/);
+    linear.dispatchEvent(new Event("click"));
+    controls.setValueWindow(null);
+    assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: linear/);
     view.unbind();
 });
 

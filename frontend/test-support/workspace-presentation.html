@@ -546,6 +546,10 @@
         check(count.height > 0 && scale.height > 0 && Math.min(count.top, scale.top) >= viewport.top &&
           Math.max(count.bottom, scale.bottom) <= plot.top && plot.height > 0 && plot.bottom <= strip.top,
           "The sample count and scale must fit above the full chart");
+        const scaleButtons = [...card.querySelectorAll(".histogram-bar-height-scale button")];
+        check(scaleButtons.length === 3 && scaleButtons.every(button =>
+          isReachable(button) && button.getBoundingClientRect().top === scaleButtons[0].getBoundingClientRect().top),
+          "Linear, Log and Auto must stay together on one reachable row");
         const grips = [...card.querySelectorAll(".histogram-grip")];
         check(strip.width >= 120 && strip.bottom <= viewport.bottom && grips.length === 3 && grips.every(isReachable),
           "Both zoom handles and the space between them must be reachable below the chart");
