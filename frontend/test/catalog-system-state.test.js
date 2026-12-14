@@ -72,6 +72,7 @@ test("search errors point to the recovery actions that are present in the Catalo
   assert.match(markup, /id="retry-catalog-page"[^>]*>Retry/);
   assert.match(source, /Couldn’t search the Catalog.*More catalog actions.*Refresh results/);
   assert.match(source, /Couldn’t load more results.*Retry/);
+  assert.match(source, /if \(!access\) return warning .*More catalog actions.*Refresh results/);
   assert.doesNotMatch(source, /catalogSummaryElement.textContent = catalogError|load more results.*catalogError/);
 });
 

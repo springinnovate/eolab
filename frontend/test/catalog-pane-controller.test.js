@@ -182,7 +182,7 @@ test("included-layer details open and close a dialog without revealing catalog r
   const controls = initializeCatalogPaneControls(fixture.document, () => {}, { detailsDialog: dialog });
   const opener = new FakeElement({}, fixture.document);
   opener.isConnected = true;
-  controls.showInspector({ moveFocus: true, returnFocusTarget: opener });
+  controls.showInspector({ moveFocus: true, fromMapLayers: true, returnFocusTarget: opener });
   assert.equal(dialog.open, true);
   assert.equal(dialog.content, fixture.inspectorPane);
   assert.equal(fixture.document.activeElement, fixture.inspectorHeading);
@@ -192,6 +192,9 @@ test("included-layer details open and close a dialog without revealing catalog r
   assert.equal(dialog.open, false);
   assert.equal(fixture.document.activeElement, opener);
   controls.showInspector({ returnFocusTarget: opener });
+  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to catalog results");
+  controls.showInspector({ returnFocusTarget: opener, backLabel: "Back to AskEO" });
+  assert.equal(fixture.closeItemDetails.title, "Back to AskEO");
   dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
   assert.equal(dialog.open, false);
   assert.equal(fixture.inspectorPane.hidden, true);
