@@ -2346,8 +2346,9 @@
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
         <p>Visitors get this view and its styles, including hidden layers.</p>
-        <p>Uploaded polygons and raster masks stay private to this browser.</p>
-        <p>Visitors see the latest drawings saved in Planning. Only the browser that created a drawing can edit it.</p>
+        <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
+        <p>Only the browser that created a personal drawing can edit it. Visitors see its latest saved polygons, including those hidden by filters.</p>
+        <p>On collaborative layers, visitors can join and edit their own polygons.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
@@ -2443,7 +2444,7 @@
           <label><input type="radio" name="raster-download-area" value="viewport"><span>Visible map area<small>Area visible when you opened this window</small></span></label>
           <label><input type="radio" name="raster-download-area" value="whole"><span>Entire raster<small>Full extent at the original resolution</small></span></label>
           <label><input type="radio" name="raster-download-area" value="box"><span>Sampling box<small></small></span></label>
-          <label><input type="radio" name="raster-download-area" value="polygons"><span>Selected polygons<small></small></span></label>
+          <label><input type="radio" name="raster-download-area" value="polygons"><span><span id="raster-download-polygon-label">Selected polygons</span><small></small></span></label>
           <label id="raster-download-polygon-choice" hidden>Polygon layer <select id="raster-download-polygon-layer"></select></label>
         </fieldset>
         <p id="raster-download-file"></p>

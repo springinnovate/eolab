@@ -819,8 +819,9 @@ export class SavedMapViewController {
             if (choices && layer.style?.kind === "raster") {
                 const index = retainedLayers.length;
                 choices.push({id: pin?.pinId ?? "raster-" + index, index, session, pin,
-                    name: pin ? record.entry.customName ?? pin.metadata.name : record.entry.label,
-                    detail: pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
+                    name: record.entry.customName ?? pin?.metadata.name ?? record.entry.label,
+                    detail: layer.uploadId ? "Private raster mask. Visitors can see the layer name and style but can’t open the file."
+                        : pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
                     thumbnail: this.thumbnail(record)});
             }
             retainedLayers.push(layer);

@@ -63,12 +63,13 @@ function observations() {
  * Connect a comparison plot to a test dock and record its map requests.
  * @param {(focus:import("../../src/vector/inspection-observation.js").VectorInspectionObservation["focus"])=>boolean}
  * [canZoom] Whether the requested feature can be fitted on the map.
+ * @param {import("../../src/feature-field-formats.js").FeatureFieldFormats} [formats] Display settings for the sampled layers.
  * @return {{controller:VectorTimeSeriesController,documentContext:FakeRasterControlDocument,
  * visibility:{visible:boolean,moveFocus:boolean}[],presentations:({label:string,title:string}|null)[],
  * zoomRequests:import("../../src/vector/inspection-observation.js").VectorInspectionObservation["focus"][]}}
  * Test dock and its recorded interactions.
  */
-function fixture(canZoom = () => true) {
+function fixture(canZoom = () => true, formats = {}) {
   const documentContext = new FakeRasterControlDocument();
   const events = new EventTarget();
   documentContext.addEventListener = events.addEventListener.bind(events);
@@ -79,7 +80,7 @@ function fixture(canZoom = () => true) {
   const presentations = [];
   const zoomRequests = [];
   const controller = new VectorTimeSeriesController({
-    documentContext,
+    documentContext, getFieldDisplay: () => ({formats}),
     onVisibilityChange: (visible, moveFocus) => {
       visibility.push({ visible, moveFocus });
       documentContext.querySelector("#vector-time-series").hidden = !visible;
@@ -156,6 +157,26 @@ test("large selections retain every sorted page, searchable exact row and its or
   controller.setSample({state:"ready",message:"Ready",observations:rows});
   assert.equal(range.value, "0");
   assert.equal(compareChart(doc).querySelectorAll(".series-chart-point").length, 1000);
+  controller.destroy();
+});
+
+test("plots and values distinguish identically named measurements and retain currency with a unit", () => {
+  const gas = {format: "number", displayName: "CO₂", unit: "ppm"};
+  const {controller, documentContext: doc} = fixture(undefined, {
+    co2_jan: gas, co2_jul: gas, cost: {format: "currency", currency: "EUR", unit: "per ha"},
+  });
+  const rows = observations().slice(0, 2).map(o => ({...o, properties: {co2_jan: 380, co2_jul: 415, cost: 49}}));
+  controller.setSample({state: "ready", observations: rows, message: "2 features found."});
+  controller.open();
+  setComparisonY(doc, "co2_jan", "co2_jul", "cost");
+  for (const field of ["co2_jan", "co2_jul"]) {
+    const chart = compareChart(doc, field);
+    assert.ok(chart.getAttribute("aria-label").includes(field));
+    assert.ok(chart.querySelector(".series-chart-point").getAttribute("aria-label").includes(field));
+  }
+  compareControl(doc, "values-button").click();
+  assert.match(displayedText(compareControl(doc, "table-head")), /CO₂.*co2_jan.*ppm.*CO₂.*co2_jul.*ppm.*EUR per ha/);
+  assert.match(displayedText(compareControl(doc, "table-body")), /380 ppm.*415 ppm.*49 EUR per ha/);
   controller.destroy();
 });
 

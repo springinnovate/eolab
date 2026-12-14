@@ -190,6 +190,22 @@ test("a map offers only its enabled file types for new uploads and stored files"
     }
 });
 
+test("full storage explains hidden files, retained inputs and pending uploads without offering impossible deletion", async () => {
+    const masks = Array.from({length: 5}, (_, i) => ({id: String(i), name: "Mask " + i, kind: "raster"}));
+    const {dialog} = createDialog({availability: {polygonUploads: true, rasterUploads: false, mapContents: true}});
+    dialog.list = async () => storageSummary(masks);
+    await dialog.open();
+    assert.equal(dialog.rows.length, 0);
+    assert.match(dialog.empty.textContent, /raster masks/i);
+    assert.match(dialog.quotaHelp.textContent, /Your uploads.*own map/);
+    for (const retained_files of [0, 5]) {
+        dialog.list = async () => storageSummary([], {used_files: 5, retained_files});
+        await dialog.loadUploads();
+        assert.doesNotMatch(dialog.quotaHelp.textContent, /delete an uploaded file/i);
+        assert.match(dialog.quotaHelp.textContent, retained_files ? /calculations finish/ : /upload.*finish/);
+    }
+});
+
 test("an admission failure keeps the file and name editable and displays the server explanation", async () => {
     let mapCalls = 0;
     const { dialog, file } = await setup(async () => new Response(JSON.stringify({ detail: "Upload a GeoPackage with exactly one layer." }), { status: 422 }),
