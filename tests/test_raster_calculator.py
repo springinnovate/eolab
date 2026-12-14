@@ -87,6 +87,10 @@ def test_pixel_formula_keeps_power_precedence_and_undefined_intermediates() -> N
         ("a < b", [0, 1, np.nan, 0, 1, np.nan]),
         ("(a >= 25) * (a < 100)", [0, 0, 1, 1, 0, np.nan]),
         ("a / b > 0", [np.nan, 1, np.nan, 0, 1, np.nan]),
+        ("sum_available((a<=25),(b>=25))", [1, 2, 1, 0, 1, 0]),
+        ("sum_available((a>=100),(b>=25))", [0, 1, 0, 0, 2, 0]),
+        ("sum_available((a>=25),(b>=25)-(b<=1))", [-1, 1, 1, 0, 2, -1]),
+        ("sum_available((a<=25), b / b)", [np.nan, 2, 1, 1, 1, 1]),
     ],
 )
 def test_pixel_thresholds_produce_numeric_masks(
@@ -131,6 +135,10 @@ def test_pixel_thresholds_produce_numeric_masks(
         "area_stdev(a + 1)",
         "area_sum(b)",
         "area_count(a, a)",
+        "sum_available()",
+        "sum_available(a, 1)",
+        "sum_available(area_mean(a), a)",
+        "sum_available(a, a) + 1",
         "42",
     ],
 )
@@ -328,11 +336,15 @@ def test_map_scale_counts_use_pyramid_values_and_masks_before_projection(
             np.testing.assert_array_equal(output.read(1), expected)
 
 
-def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
+@pytest.mark.parametrize("partial", [False, True])
+def test_calculator_reuses_global_map_blocks_on_pan(
+    tmp_path: Path, partial: bool
+) -> None:
     """Recalculate only an exposed block and retain empty coverage across attempts.
 
     Args:
         tmp_path: Catalog fixture, shared numerical cache and separate output attempts.
+        partial: Whether two disjoint inputs provide the first and second blocks.
     """
     values = np.ones((512, 1536), dtype="float32")
     values[:, 512:1024] = 2
@@ -348,10 +360,29 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
     limits = RasterAggregateLimits(
         tile_cache_path=tmp_path / "tiles.sqlite", calculation_cache_capacity=1
     )
-    sources = RasterCalculatorSources({"a": source}, None, ["authorized", "a>=2", 250])
+    paths = {"a": source}
+    expression = "a>=2"
+    if partial:
+        # No cell in either run has both inputs. One block has a valid zero
+        # and the last has no data at all, even when all blocks come from cache.
+        paths = {
+            name: write_source(
+                tmp_path / f"{name}.tif",
+                values[:, left : left + 512],
+                np.nan,
+                from_origin(left * 250, 128000, 250, 250),
+                "EPSG:3857",
+            )
+            for name, left in (("a", 0), ("b", 512))
+        }
+        expression = "sum_available((a>=2),(b<=2))"
+    sources = RasterCalculatorSources(paths, None, ["authorized", expression, 250])
     calculation = RasterFormulaInput(
-        layers=(RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),),
-        expression="a>=2",
+        layers=tuple(
+            RasterFormulaLayer(alias=name, source=SOURCE, resampling="nearest")
+            for name in paths
+        ),
+        expression=expression,
         grid=CustomRasterGrid(kind="custom", crs="EPSG:3857", pixelSize=(250, 250)),
     )
 
@@ -2742,6 +2773,8 @@ def test_bilinear_uses_source_neighbours_at_the_area_edge(tmp_path: Path) -> Non
     ("sample", "expression", "code"),
     [
         (-9999, "a", "no_shared_raster_coverage"),
+        (-9999, "sum_available(a,a)", "no_shared_raster_coverage"),
+        (1, "sum_available(a,a/0)", "no_valid_calculator_values"),
         (1, "a / 0", "no_valid_calculator_values"),
         (-9999, "area_max(a)", "no_shared_raster_coverage"),
         (-9999, "area_min(a)", "no_shared_raster_coverage"),

@@ -730,14 +730,14 @@ def write_calculator_tiles(
     Returns:
         Private Float64 staging TIFF and the number of valid output cells.
     Raises:
-        ProcessingError: If no cell has all inputs or valid arithmetic.
+        ProcessingError: If no cell has the required coverage or valid arithmetic.
         RasterioError: If the input tiles or output raster cannot be read or written.
         OSError: If a native tile or output cannot be read or written.
     """
     grid = spec.grid
     stage = directory / "calculated.tif"
     valid_pixels = 0
-    has_shared_cells = False
+    has_coverage = False
     tile_side = 512
     tile_count = ((grid.width + tile_side - 1) // tile_side) * (
         (grid.height + tile_side - 1) // tile_side
@@ -812,7 +812,7 @@ def write_calculator_tiles(
                 hit = tiles.read(address, 1 + shape[0] * shape[1] * 8)
             if hit is not None:
                 result = np.frombuffer(hit, "<f8", offset=1).reshape(shape)
-                has_shared_cells |= bool(hit[0])
+                has_coverage |= bool(hit[0])
             else:
                 samples = read_calculator_tile(window, rasters, inside)
                 if not samples:
@@ -821,16 +821,21 @@ def write_calculator_tiles(
                     result = evaluate_pixel_expression(
                         formula, samples, area_statistics
                     )
-                    if not has_shared_cells or address is not None:
-                        shared = np.ones(shape, dtype=bool)
-                        for values in samples.values():
-                            shared &= np.isfinite(values)
-                        overlap = bool(shared.any())
-                        has_shared_cells |= overlap
+                    if not has_coverage or address is not None:
+                        if formula.op == "sum_available":
+                            covered = any(
+                                np.isfinite(values).any() for values in samples.values()
+                            )
+                        else:
+                            shared = np.ones(shape, dtype=bool)
+                            for values in samples.values():
+                                shared &= np.isfinite(values)
+                            covered = bool(shared.any())
+                        has_coverage |= covered
                         if tiles is not None and address is not None:
                             tiles.write(
                                 address,
-                                bytes([overlap])
+                                bytes([covered])
                                 + result.astype("<f8", copy=False).tobytes(),
                             )
             valid_pixels += int(np.count_nonzero(np.isfinite(result)))
@@ -840,10 +845,14 @@ def write_calculator_tiles(
                     directory, "calculating_raster", index, total, unit="tiles"
                 )
                 last_progress = time.monotonic()
-    if not has_shared_cells:
+    if not has_coverage:
         raise ProcessingError(
             "no_shared_raster_coverage",
-            "No cell in the selected area has values in every raster used in the formula.",
+            (
+                "None of the formula's rasters have data in the selected area."
+                if formula.op == "sum_available"
+                else "No cell in the selected area has values in every raster used in the formula."
+            ),
         )
     if not valid_pixels:
         raise ProcessingError(
@@ -971,7 +980,7 @@ def calculate_raster(
         "operation": spec.operation,
         "inputs": spec.inputs.model_dump(mode="json", by_alias=True, exclude_none=True),
         "grid": spec.grid.model_dump(mode="json"),
-        "policy": RasterCalculatorPolicy().model_dump(mode="json"),
+        "policy": RasterCalculatorPolicy.for_spec(spec).model_dump(mode="json"),
         "sourceBands": encodings,
         "validPixels": valid_pixels,
         "outputSha256": file.sha256,

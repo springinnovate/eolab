@@ -393,7 +393,7 @@ OPERATIONS = MappingProxyType(
                     "calculate",
                     context.aggregate_limits,
                 ),
-                policy=lambda spec: RasterCalculatorPolicy(),
+                policy=RasterCalculatorPolicy.for_spec,
                 result=raster.describe_raster_result,
                 outcome=raster.describe_raster_outcome,
                 primary_input=None,

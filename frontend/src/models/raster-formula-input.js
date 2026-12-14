@@ -10,7 +10,7 @@ const RESAMPLING = [
 // A restored map calculation can also contain a pyramid sample.
 const RESAMPLING_WITH_OVERVIEW = [...RESAMPLING, {value: "overview", label: "Raster pyramid"}];
 const AREA_FUNCTIONS = ["area_min", "area_max", "area_mean", "area_stdev", "area_sum", "area_count"];
-const FUNCTIONS = ["min", "max", ...AREA_FUNCTIONS];
+const FUNCTIONS = ["min", "max", "sum_available", ...AREA_FUNCTIONS];
 const OPERATORS = {
     "+": "Add", "-": "Subtract", "*": "Multiply", "/": "Divide", "^": "Raise to a power",
     "<": "Less than", "<=": "Less than or equal to", ">": "Greater than", ">=": "Greater than or equal to",
@@ -172,6 +172,7 @@ class RasterFormulaView {
         this.root.append(this.layers, this.add, ui.field("models-" + name + "-expression", "Formula", this.formula),
             this.variables, operators,
             ui.element("p", "Use a < 25 to give cells below 25 a value of 1 and cells at or above 25 a value of 0. Missing cells stay NoData.", "models-help"),
+            ui.element("p", "To skip missing rasters, use sum_available(a, b) as the whole formula. Use one raster per term. Cells with no data stay blank.", "models-help"),
             ui.element("p", "Area functions use the raster’s stored values after resampling to the output grid. area_count(a) counts valid cells inside the selected area, including zeros. area_stdev(a) gives their population standard deviation.", "models-help"),
             ui.field("models-" + name + "-grid", "Output grid", this.grid), this.custom, this.gridInfo, this.status);
     }
