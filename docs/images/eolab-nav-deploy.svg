@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="40" viewBox="0 0 104 40">
+  <title>Deploy EOLab</title>
+  <style>
+    text { fill: #0969da; }
+    @media (prefers-color-scheme: dark) { text { fill: #58a6ff; } }
+  </style>
+  <text x="103" y="25" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="14" text-decoration="underline">Deploy EOLab</text>
+</svg>
