@@ -534,6 +534,7 @@ test("only checked pins reach review and publication, independently of the map e
   const controller = createController({...author.author, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
     viewport: {snapshot: () => original.viewport}, mapLayers: {retainedRecords: records},
     pinForRecord: record => record.pin, thumbnail: record => "/preview/" + record.entry.key,
+    exportUpload: record => record.upload ?? null,
     publicationApi: {review: async snapshot => { reviewed.push(snapshot); return {datasets: []}; },
       create: async candidate => { author.record.view = candidate.view; return candidate; }}});
   view.showPublicationForm = (_, models, choices) => { view.choices = choices; };
@@ -552,6 +553,13 @@ test("only checked pins reach review and publication, independently of the map e
   assert.equal(published[0].customName, "Rain a");
   assert.deepEqual(published[0].style, style);
   assert.equal(records[0].entry.visible, false);
+
+  records.push({entry: {key: "private", item: null, label: "Mask", customName: "Basin mask", isCustom: true},
+    upload: {uploadId: "11111111-1111-4111-8111-111111111111", visible: true, opacity: 1, customName: "Basin mask", style}});
+  await controller.openPublicationDialog();
+  const mask = view.choices.at(-1);
+  assert.equal(mask.name, "Basin mask");
+  assert.match(mask.detail, /private.*name and style.*(can’t|cannot) open/i);
 });
 
 test("publication captures once and preserves that view while correcting a duplicate name", async () => {

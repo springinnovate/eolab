@@ -21,6 +21,9 @@ test("saved map controls expose share, reset, undo, and open dialog", async () =
 
 test("map publishers can tell who gets dataset access and which link to share", async () => {
   const markup = await readFile(markupUrl, "utf8");
+  const publish = markup.split('id="publish-map-form"')[1].split("</form>")[0];
+  assert.match(publish, /personal drawing.*creating browser|browser.*created.*personal drawing/i);
+  assert.match(publish, /collaborative.*join.*own polygons/i);
   const consent = markup.match(/<input name="confirmed" type="checkbox">\s*([^<]+)/)?.[1];
   assert.equal(consent, "I have permission to share the listed datasets with anyone who has the map link and password.");
   assert.match(markup, /<ul id="shared-map-blocker-reasons">/);
