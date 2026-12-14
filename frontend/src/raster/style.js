@@ -91,6 +91,36 @@ export const RASTER_COLOR_PALETTES = Object.freeze({
         minimumColor: "#1a9850",
         midpointColor: "#fee08b",
         maximumColor: "#8c510a"
+    }),
+    "dry-wet": Object.freeze({
+        label: "Dry–wet",
+        minimumColor: "#914612",
+        midpointColor: "#f7f2df",
+        maximumColor: "#006d71"
+    }),
+    blues: Object.freeze({
+        label: "Blues",
+        minimumColor: "#dceff9",
+        midpointColor: "#50a6d4",
+        maximumColor: "#073a78"
+    }),
+    greens: Object.freeze({
+        label: "Greens",
+        minimumColor: "#eef5c6",
+        midpointColor: "#77ba64",
+        maximumColor: "#00553f"
+    }),
+    plum: Object.freeze({
+        label: "Plum",
+        minimumColor: "#f3eaf7",
+        midpointColor: "#b17ac3",
+        maximumColor: "#501762"
+    }),
+    "rust-indigo": Object.freeze({
+        label: "Rust–indigo",
+        minimumColor: "#b74315",
+        midpointColor: "#f5f3ee",
+        maximumColor: "#504198"
     })
 });
 
