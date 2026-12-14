@@ -42,55 +42,49 @@ def docker(*args: str, timeout: int = 120, capture: bool = True) -> str:
     return (result.stdout or "").strip()
 
 
-def build_image(application_image: str | None) -> str:
-    """Build an isolated test image using the application's pinned native dependencies.
+def build_image(
+    application_image: str | None, *, dependency_image: str | None = None
+) -> str:
+    """Build an isolated test image with the current tests and application.
 
-    When no installed image is supplied, reuse the reviewed dependency lock files
-    and build the source packages with the pinned build tools.
+    The default build includes the same dependency recipe that CI caches.
+    A dependency image still requires installing the current checkout.
 
     Args:
         application_image: Optional installed application image to verify unchanged.
+        dependency_image: Optional prebuilt test environment without the application.
 
     Returns:
         Test-only image tag; the caller must remove it after use.
 
     Raises:
-        ValueError: If the image reference contains Dockerfile control characters.
+        ValueError: If the image reference contains whitespace or an input is a symlink.
         subprocess.CalledProcessError: If image construction fails.
+        subprocess.TimeoutExpired: If the Docker build exceeds its deadline.
     """
-    if application_image and any(c.isspace() for c in application_image):
-        raise ValueError("Application image must be a single Docker image reference")
-    base = application_image or "python:3.12-slim-trixie"
-    recipe = f"FROM {base}\nUSER root\nWORKDIR /suite\n"
-    if not application_image:
+    base = application_image or dependency_image
+    if base:
+        if any(c.isspace() for c in base):
+            raise ValueError("Expected a single Docker image reference")
+        recipe = f"FROM {base}\nUSER root\nWORKDIR /suite\n"
+    else:
+        recipe = (ROOT / ".github/tests/processing-dependencies.Dockerfile").read_text(
+            encoding="utf-8"
+        ) + "\n"
+    if application_image:
         recipe += (
-            "RUN apt-get update && apt-get install -y --no-install-recommends "
-            "libexpat1 g++ libgdal-dev=3.10.3+dfsg-1 "
-            "&& rm -rf /var/lib/apt/lists/*\n"
-            "COPY deployment/application-*-requirements.txt /build-inputs/\n"
-            "RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes "
-            "-r /build-inputs/application-build-requirements.txt "
-            "-r /build-inputs/application-runtime-requirements.txt "
-            "&& python -m pip install --no-cache-dir --no-deps --no-build-isolation "
-            "--require-hashes -r /build-inputs/application-gdal-requirements.txt "
-            "&& SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ECOSHARD=0.7.0+g6bd106862a2c "
-            "python -m pip install --no-cache-dir --no-deps --no-build-isolation "
-            "--require-hashes -r /build-inputs/application-ecoshard-requirements.txt "
-            "&& python -m pip install --no-cache-dir --no-deps --no-build-isolation "
-            "--require-hashes -r /build-inputs/application-habitat-requirements.txt\n"
-            "COPY deployment/build-beneficiaries.py deployment/beneficiaries-source.json deployment/build-pyflwdir.py /build-inputs/\n"
-            "RUN python /build-inputs/build-pyflwdir.py /model-wheels "
-            "&& python /build-inputs/build-beneficiaries.py --manifest /build-inputs/beneficiaries-source.json --output /model-wheels "
-            "&& python -m pip install --no-deps --no-index /model-wheels/*.whl\n"
+            'RUN python -c "from nhi_terrestrial_integrity_modeling.prepared_runner '
+            'import run_habitat_condition"\n'
+            "RUN python -m venv --system-site-packages /test-venv "
+            "&& /test-venv/bin/python -m pip install --no-cache-dir 'pytest==8.4.2'\n"
+        )
+    else:
+        recipe += (
             "COPY pyproject.toml README.md LICENSE ./\nCOPY src/ ./src/\n"
             "RUN python -m pip install --no-cache-dir --no-deps --no-build-isolation . "
             "&& python -m pip check\n"
         )
     recipe += (
-        'RUN python -c "from nhi_terrestrial_integrity_modeling.prepared_runner '
-        'import run_habitat_condition"\n'
-        "RUN python -m venv --system-site-packages /test-venv "
-        "&& /test-venv/bin/python -m pip install --no-cache-dir 'pytest==8.4.2'\n"
         "COPY pyproject.toml ./\nCOPY tests/ ./tests/\nCOPY scripts/ ./scripts/\n"
         "COPY catalog/migrations/ ./catalog/migrations/\n"
         "COPY services/jobs/job_service/ ./services/jobs/job_service/\n"
@@ -113,7 +107,10 @@ def build_image(application_image: str | None) -> str:
                 ]
                 paths += [
                     ROOT / "catalog" / "migrations" / filename
-                    for filename in ("0010_catalog_access_keys.sql", "0011_ask_usage.sql")
+                    for filename in (
+                        "0010_catalog_access_keys.sql",
+                        "0011_ask_usage.sql",
+                    )
                 ]
                 paths += list((ROOT / "tests").rglob("*.py"))
                 paths += list((ROOT / "services/jobs/job_service").rglob("*.py"))
@@ -123,7 +120,7 @@ def build_image(application_image: str | None) -> str:
                 paths.append(ROOT / "tests" / "fixtures" / "drawing-admission.json")
                 paths += [ROOT / "scripts" / "processing_postgres_suite.py"]
                 paths += list((ROOT / "docs" / "model-examples").glob("*"))
-                if not application_image:
+                if not base:
                     paths += [
                         ROOT / "deployment" / name
                         for name in (
@@ -135,6 +132,7 @@ def build_image(application_image: str | None) -> str:
                     paths += list(
                         (ROOT / "deployment").glob("application-*-requirements.txt")
                     )
+                if not application_image:
                     paths += list((ROOT / "src").rglob("*.py"))
                     paths += list((ROOT / "src").rglob("*.sql"))
                     paths += list(
@@ -247,13 +245,14 @@ def disposable_database() -> Iterator[tuple[str, str, str]]:
         print(f"Processing test cleanup verified: {name}", flush=True)
 
 
-def run_suite(image: str, *, inject_failure: bool = False) -> int:
-    """Run installed application tests and print their logs before Docker cleanup.
+def run_suite(image: str, *, smoke: bool = False, inject_failure: bool = False) -> int:
+    """Run selected tests in a disposable database and print logs before cleanup.
 
     Timestamped logs are printed even when the runner times out or is interrupted.
 
     Args:
         image: Prepared test image.
+        smoke: Run just the four required smoke cases.
         inject_failure: Exercise failure cleanup with a deliberately failing command.
 
     Returns:
@@ -272,6 +271,8 @@ def run_suite(image: str, *, inject_failure: bool = False) -> int:
             "--dsn",
             dsn,
         ]
+        if smoke:
+            command.append("--smoke")
         if inject_failure:
             command = [
                 "/test-venv/bin/python",
@@ -311,7 +312,7 @@ def run_suite(image: str, *, inject_failure: bool = False) -> int:
         )
         print(f"Processing test runner started: {name}", flush=True)
         try:
-            # Leave six minutes of the CI job for image builds, startup and cleanup.
+            # Reserve time outside the test run for image builds and verified cleanup.
             return int(docker("wait", name + "_runner", timeout=24 * 60))
         finally:
             docker("logs", "--timestamps", name + "_runner", timeout=30, capture=False)
@@ -333,24 +334,37 @@ def interrupt(signum: int, frame: object) -> None:
 
 
 def main() -> int:
-    """Build and execute the authoritative disposable PostgreSQL command.
+    """Build the test image and run the requested disposable PostgreSQL suite.
 
     Returns:
         Zero for success, nonzero for test, infrastructure or interruption failure.
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument(
         "--application-image", help="Verify this installed application image"
     )
-    parser.add_argument("--inject-failure", action="store_true", help=argparse.SUPPRESS)
+    images.add_argument(
+        "--dependency-image",
+        help="Install this checkout on the cached test dependencies",
+    )
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--smoke", action="store_true", help="Run four real database cases"
+    )
+    selection.add_argument(
+        "--inject-failure", action="store_true", help=argparse.SUPPRESS
+    )
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     signal.signal(signal.SIGINT, interrupt)
     image = None
     try:
-        image = build_image(args.application_image)
+        image = build_image(
+            args.application_image, dependency_image=args.dependency_image
+        )
         docker("pull", POSTGRES_IMAGE, timeout=300, capture=False)
-        return run_suite(image, inject_failure=args.inject_failure)
+        return run_suite(image, smoke=args.smoke, inject_failure=args.inject_failure)
     except KeyboardInterrupt:
         return 130
     finally:

@@ -1,14 +1,103 @@
-"""Verify CI selection through its CLI using independent temporary Git history."""
+"""Check CI path rules directly and exercise Git comparisons through the CLI."""
 
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SELECTOR = Path(__file__).resolve().parents[2] / "scripts" / "select_ci_checks.py"
 APPLICATION_CHECKS = {"application", "frontend"}
-CHECK_NAMES = APPLICATION_CHECKS | {"reproducibility", "processing", "catalog"}
+FULL_PROCESSING = APPLICATION_CHECKS | {"processing", "processing_full"}
+CHECK_NAMES = FULL_PROCESSING | {"reproducibility", "catalog"}
+
+
+class PathSelectionTests(unittest.TestCase):
+    """Check individual inputs without constructing a Git history."""
+
+    def test_representative_inputs_select_their_owning_checks(self) -> None:
+        """Check all six pull request decisions for each path in isolation."""
+        with patch.object(sys, "path", [str(SELECTOR.parent), *sys.path]):
+            from select_ci_checks import select_checks
+
+        application_processing = APPLICATION_CHECKS | {"processing"}
+        cases = (
+            ("src/eolab_app/raster/models.py", application_processing),
+            (
+                "src/eolab_app/catalog/models.py",
+                application_processing | {"catalog"},
+            ),
+            ("src/eolab_app/catalog/scanner.py", application_processing),
+            ("tests/test_temporal_source_access.py", FULL_PROCESSING),
+            ("tests/test_compose_configuration.py", APPLICATION_CHECKS),
+            ("tests/test_polygon_selection_footprint.py", APPLICATION_CHECKS),
+            ("tests/test_processing_jobs.py", FULL_PROCESSING),
+            ("tests/test_job_lifecycle.py", FULL_PROCESSING),
+            ("tests/test_ask_conversation.py", FULL_PROCESSING),
+            ("tests/conftest.py", FULL_PROCESSING),
+            ("tests/test_future_postgres.py", FULL_PROCESSING),
+            (
+                "tests/test_catalog_ingestion_postgres.py",
+                APPLICATION_CHECKS | {"catalog"},
+            ),
+            ("src/eolab_jobs/schema_33.sql", FULL_PROCESSING),
+            ("src/eolab_jobs/scheduling.py", FULL_PROCESSING),
+            ("src/eolab_app/processing/worker.py", FULL_PROCESSING),
+            ("src/eolab_app/processing/job_store.py", FULL_PROCESSING),
+            (
+                "src/eolab_app/processing/habitat_preparation_selections.py",
+                FULL_PROCESSING,
+            ),
+            ("src/eolab_app/drawings/store.py", FULL_PROCESSING),
+            ("services/jobs/job_service/app.py", FULL_PROCESSING),
+            ("catalog/migrations/0011_ask_usage.sql", FULL_PROCESSING | {"catalog"}),
+            ("frontend/src/catalog/catalog-pane.js", {"frontend"}),
+            ("frontend/index.html", {"frontend"}),
+            ("frontend/src/style.css", {"frontend"}),
+            ("frontend/test-support/workspace-presentation.html", {"frontend"}),
+            ("frontend/vite.config.js", APPLICATION_CHECKS),
+            ("frontend/src/future.build-input", APPLICATION_CHECKS),
+            ("frontend/package.json", APPLICATION_CHECKS | {"reproducibility"}),
+            ("frontend/package-lock.json", APPLICATION_CHECKS | {"reproducibility"}),
+            ("Dockerfile.app", APPLICATION_CHECKS | {"reproducibility"}),
+            (".dockerignore", APPLICATION_CHECKS | {"reproducibility"}),
+            ("deployment/application-runtime-requirements.txt", CHECK_NAMES),
+            (
+                "deployment/application-gdal-requirements.txt",
+                FULL_PROCESSING | {"reproducibility"},
+            ),
+            (
+                "deployment/build-beneficiaries.py",
+                FULL_PROCESSING | {"reproducibility"},
+            ),
+            (
+                "deployment/build-pyflwdir.py",
+                FULL_PROCESSING | {"reproducibility"},
+            ),
+            (
+                "catalog/migrations/0007_partition_maintenance_locking.sql",
+                APPLICATION_CHECKS | {"catalog"},
+            ),
+            ("Dockerfile.catalog-migrate", APPLICATION_CHECKS | {"catalog"}),
+            ("docker-compose.yml", APPLICATION_CHECKS | {"catalog"}),
+            (
+                "scripts/test_processing_postgres.py",
+                FULL_PROCESSING | {"catalog"},
+            ),
+            ("scripts/test_catalog_postgres.py", APPLICATION_CHECKS | {"catalog"}),
+            ("docs/model-examples/raster-summary.run.yaml", FULL_PROCESSING),
+            (".github/workflows/application-build-inputs.yml", CHECK_NAMES),
+            (".github/tests/test_select_ci_checks.py", CHECK_NAMES),
+            ("scripts/select_ci_checks.py", CHECK_NAMES),
+            ("future-component/input.new-format", APPLICATION_CHECKS),
+        )
+        for name, enabled in cases:
+            with self.subTest(path=name):
+                self.assertEqual(
+                    select_checks([name], event="pull_request"),
+                    {check: check in enabled for check in CHECK_NAMES},
+                )
 
 
 class SelectCiChecksTests(unittest.TestCase):
@@ -156,63 +245,6 @@ class SelectCiChecksTests(unittest.TestCase):
             {name for name, value in decisions.items() if value == "true"}, enabled
         )
 
-    def test_representative_inputs_select_their_owning_checks(self) -> None:
-        """Cover omitted runtime paths and independent build/database dependencies."""
-        application_processing = APPLICATION_CHECKS | {"processing"}
-        cases = (
-            ("src/eolab_app/raster/models.py", application_processing),
-            (
-                "src/eolab_app/catalog/models.py",
-                application_processing | {"catalog"},
-            ),
-            ("src/eolab_app/catalog/scanner.py", application_processing),
-            ("tests/test_temporal_source_access.py", application_processing),
-            ("frontend/src/catalog/catalog-pane.js", {"frontend"}),
-            ("frontend/index.html", {"frontend"}),
-            ("frontend/src/style.css", {"frontend"}),
-            ("frontend/test-support/workspace-presentation.html", {"frontend"}),
-            ("frontend/vite.config.js", APPLICATION_CHECKS),
-            ("frontend/src/future.build-input", APPLICATION_CHECKS),
-            ("frontend/package.json", APPLICATION_CHECKS | {"reproducibility"}),
-            ("frontend/package-lock.json", APPLICATION_CHECKS | {"reproducibility"}),
-            ("Dockerfile.app", APPLICATION_CHECKS | {"reproducibility"}),
-            (".dockerignore", APPLICATION_CHECKS | {"reproducibility"}),
-            ("deployment/application-runtime-requirements.txt", CHECK_NAMES),
-            (
-                "deployment/application-gdal-requirements.txt",
-                application_processing | {"reproducibility"},
-            ),
-            (
-                "deployment/build-beneficiaries.py",
-                application_processing | {"reproducibility"},
-            ),
-            (
-                "deployment/build-pyflwdir.py",
-                application_processing | {"reproducibility"},
-            ),
-            (
-                "catalog/migrations/0007_partition_maintenance_locking.sql",
-                APPLICATION_CHECKS | {"catalog"},
-            ),
-            ("Dockerfile.catalog-migrate", APPLICATION_CHECKS | {"catalog"}),
-            ("docker-compose.yml", APPLICATION_CHECKS | {"catalog"}),
-            (
-                "scripts/test_processing_postgres.py",
-                application_processing | {"catalog"},
-            ),
-            ("scripts/test_catalog_postgres.py", APPLICATION_CHECKS | {"catalog"}),
-            ("docs/model-examples/raster-summary.run.yaml", application_processing),
-            (".github/workflows/application-build-inputs.yml", CHECK_NAMES),
-            (".github/tests/test_select_ci_checks.py", CHECK_NAMES),
-            ("scripts/select_ci_checks.py", CHECK_NAMES),
-            ("future-component/input.new-format", APPLICATION_CHECKS),
-        )
-        for name, enabled in cases:
-            with self.subTest(path=name):
-                base = self.git("rev-parse", "HEAD")
-                self.commit_files({name: "Representative changed input\n"})
-                self.assert_selection(enabled, base=base)
-
     def test_frontend_pull_request_and_main_push(self) -> None:
         """Run browser coverage on a presentation PR and full coverage after merge."""
         self.commit_files(
@@ -225,7 +257,29 @@ class SelectCiChecksTests(unittest.TestCase):
         self.assert_selection({"frontend"})
         self.assert_selection(APPLICATION_CHECKS, event="push")
         self.commit_files({"tests/fixtures/saved-map-shared.json": "{}"})
-        self.assert_selection(APPLICATION_CHECKS | {"processing"})
+        self.assert_selection(FULL_PROCESSING)
+
+    def test_processing_coverage_for_mixed_changes_and_merges(self) -> None:
+        """Keep the strongest PR coverage and use the short check after merge."""
+        self.commit_files(
+            {
+                "frontend/src/main.js": "changed",
+                "tests/test_compose_configuration.py": "independent",
+            }
+        )
+        for event in ("pull_request", "push"):
+            self.assert_selection(APPLICATION_CHECKS, event=event)
+        self.commit_files(
+            {
+                "src/eolab_app/processing/worker.py": "worker",
+                "src/eolab_app/raster/models.py": "other backend",
+            }
+        )
+        self.assert_selection(FULL_PROCESSING)
+        self.assert_selection(APPLICATION_CHECKS | {"processing"}, event="push")
+        self.commit_files({".github/workflows/processing-postgres.yml": "policy"})
+        self.assert_selection(CHECK_NAMES)
+        self.assert_selection(CHECK_NAMES - {"processing_full"}, event="push")
 
     def test_documentation_only_changes_and_no_changes_skip_work(self) -> None:
         """Leave prose, screenshots and an unchanged tree out of expensive suites."""
@@ -288,9 +342,10 @@ class SelectCiChecksTests(unittest.TestCase):
 
     def test_manual_dispatch_runs_all_or_omits_only_reproducibility(self) -> None:
         """Preserve full manual verification and the explicit regular-check option."""
+        self.assert_selection(CHECK_NAMES, event="schedule")
         self.assert_selection(CHECK_NAMES, event="workflow_dispatch")
         self.assert_selection(
-            APPLICATION_CHECKS | {"processing", "catalog"},
+            FULL_PROCESSING | {"catalog"},
             event="workflow_dispatch",
             reproducibility=False,
         )

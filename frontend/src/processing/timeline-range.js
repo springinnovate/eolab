@@ -16,8 +16,8 @@ function rangeEstimate(job, estimate, now) {
     if (stage?.completed > 0 && stage.total > stage.completed) {
         const elapsed = (now - Date.parse(stage.startedAt)) / 1000;
         const left = Math.ceil(elapsed * (stage.total - stage.completed) / stage.completed);
-        if (left > 0) return left < 60 ? `About ${left} seconds left in this stage` :
-            `About ${Math.ceil(left / 60)} minutes left in this stage`;
+        if (left > 0) return left < 60 ? `About ${left} ${left === 1 ? "second" : "seconds"} left in this stage` :
+            `About ${Math.ceil(left / 60)} ${Math.ceil(left / 60) === 1 ? "minute" : "minutes"} left in this stage`;
     }
     const start = Date.parse(stages[0]?.startedAt);
     const elapsed = job.status === "running" && Number.isFinite(start) ? Math.max(0, (now - start) / 1000) : 0;
@@ -32,7 +32,7 @@ function rangeEstimate(job, estimate, now) {
  * Submit inclusive observation labels, report authoritative progress and return the statistic file.
  * @param {Object} api Processing client.
  * @param {Object} jobs Shared session job observer.
- * @param {Object} request Stable request ID, cube selection, statistic, display label and local UTC offset.
+ * @param {Object} request Stable request ID, cube selection, tile bounds, statistic, display label and local UTC offset.
  * @param {(status:{message:string,done?:number,total?:number,unavailable?:boolean})=>void} report Present progress or loss of the displayed file.
  * @param {AbortSignal} signal Release this view's calculation and result, including an acceptance arriving after departure.
  * @return {Promise<{job:Object,file:Object}>} Completed run and its published statistic file.
@@ -45,7 +45,8 @@ export async function calculateTimelineRange(api, jobs, request, report, signal)
     const job = await api.submitModelRun({
         requestId: request.id, utcOffsetMinutes: request.offset, label: request.label, viewOnly: true,
         model: {id: model.id, version: model.version, definitionSha256: model.definitionSha256},
-        inputs: {source: request.source, area: {kind: "wholeRaster"}, reduction: {reducer: request.metric, cacheOnly: true}},
+        inputs: {source: request.source, area: {kind: "selectedArea", selectedBounds: request.bounds},
+            reduction: {reducer: request.metric, cacheOnly: true}},
         parameters: {},
     });
     return new Promise((resolve, reject) => {
@@ -75,7 +76,7 @@ export async function calculateTimelineRange(api, jobs, request, report, signal)
             signal.removeEventListener("abort", cancel);
             release();
             if (published) report({message, unavailable: true});
-            else reject(Object.assign(new Error(message), {jobId: job.jobId}));
+            else reject(Object.assign(new Error(message), {jobId: job.jobId, code: current?.error?.code}));
         };
         const unsubscribe = jobs.observeView(job, observe);
         if (signal.aborted) cancel();

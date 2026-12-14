@@ -857,9 +857,10 @@ def test_earth_engine_run_uses_prepared_geographic_coverage(
     }
     provenance_path = artifacts.artifact_path(ready["attempt_id"], "provenance.json")
     provenance_text = provenance_path.read_text()
+    run_yaml = export_model_job_yaml(ready, run=True).decode()
     for secret in (str(tmp_path), "private-project", "private-key"):
         assert secret not in provenance_text
-        assert secret not in export_model_job_yaml(ready, run=True).decode()
+        assert secret not in run_yaml
     provenance = json.loads(provenance_text)
     if coverage == "separated_references":
         assert response.result.localValidation.model_dump() == {

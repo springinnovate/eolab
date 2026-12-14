@@ -40,7 +40,7 @@ export class ScenarioView {
         this.editor = el("fieldset");
         this.editor.append(this.selection, owner.field("scenario-intervention", "Intervention", this.choice), this.save, this.discard);
         this.roster = el("section");
-        this.roster.append(this.current, owner.field("scenario-parcels", "Parcels in the current layer filter", this.parcels), this.pagination,
+        this.roster.append(this.current, owner.field("scenario-parcels", "Filtered parcels", this.parcels), this.pagination,
             this.previous, this.next, owner.field("scenario-assigned", "Saved parcel assignments", this.assigned), this.locate, this.editor);
         this.root.append(this.back, owner.field("scenario-name", "New scenario name", this.name), this.create,
             owner.field("scenario-list", "Your saved scenarios", this.scenarios), this.open, this.roster, this.status, this.error);
@@ -75,7 +75,10 @@ export class ScenarioView {
         const {tool, scenarios, scenario, page, selected, assignments, excluded, busy, saving} = state;
         const blocked = busy || saving;
         this.root.setAttribute("aria-busy", String(blocked));
-        if (!this.root.hidden && tool) this.owner.heading.textContent = tool.title;
+        if (!this.root.hidden && tool) {
+            this.owner.heading.textContent = tool.title;
+            this.owner.onContext?.({source: scenario?.name ?? tool.title, scope: selected ? "Parcel " + selected.id.value : ""});
+        }
         this.back.disabled = saving;
         this.create.disabled = this.name.disabled = !tool || blocked;
         this.open.disabled = this.scenarios.disabled = !scenarios.length || blocked;
@@ -83,7 +86,7 @@ export class ScenarioView {
         if (this.openScenarioId !== scenario?.id && scenario) { this.scenarios.value = scenario.id; this.name.value = ""; }
         this.openScenarioId = scenario?.id;
         this.roster.hidden = !scenario;
-        this.current.textContent = scenario ? `Scenario: ${scenario.name}. Select a parcel in the list or on the map.` : "";
+        this.current.textContent = scenario ? scenario.name + (selected ? "" : " · Select a parcel here or on the map.") : "";
         const labels = new Map(tool?.interventions.map(item => [item.id, item.label]) ?? []);
         const parcelLabel = row => [row.properties?.name, row.id.value, labels.get(assignments.get(row.id.value)?.interventionId) ?? "Unassigned"].filter(Boolean).join(" · ");
         this.options(this.parcels, page.rows.map(row => ({value:row.id.value,label:parcelLabel(row)})), selected?.id.value ?? "");
@@ -100,6 +103,6 @@ export class ScenarioView {
         this.choice.disabled = blocked;
         this.save.disabled = this.discard.disabled = blocked || !dirty;
         this.error.textContent = state.error; this.error.hidden = !state.error;
-        this.status.textContent = saving ? "Saving…" : busy ? "Loading parcels and scenarios…" : dirty ? "Unsaved intervention change" : state.message;
+        this.status.textContent = saving ? "Saving…" : busy ? "Loading…" : dirty ? "Unsaved change" : state.message;
     }
 }

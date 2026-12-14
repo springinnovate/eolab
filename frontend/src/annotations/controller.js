@@ -381,9 +381,9 @@ export class AnnotationController {
             link.download = filename;
             this.document.body.append(link);
             link.click();
-            this.fileStatus.textContent = `GeoJSON download started for “${collection.name}”. All saved polygons are included; unfinished edits are excluded.`;
+            this.fileStatus.textContent = `Downloading “${collection.name}”.`;
         } catch (error) {
-            this.fileStatus.textContent = `Cannot export GeoJSON: ${error.message}`;
+            this.fileStatus.textContent = `Couldn’t download polygons as GeoJSON. ${error.message}`;
             this.fileStatus.classList.add("is-error");
             this.panel.show();
         } finally {
@@ -463,8 +463,10 @@ export class AnnotationController {
             },
             createState: () => layer,
             createLayer: () => rendering,
-            snapshot: () => ({ datasetKind: "annotation", typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
+            snapshot: () => ({ datasetKind: "annotation", collaborativeDrawing: this.shared.has(layer.id),
+                typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
                 legend: this.layerLegend(layer),
+                requestRemoval: remove => controls.requestRemoval(remove),
                 canFilter: true, detailsControl: controls.edit, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)
@@ -482,12 +484,12 @@ export class AnnotationController {
             exportFilterState: () => layer.filter,
             exportSavedState: () => ({ kind: "annotation", style: { ...layer.style } }),
             checkSavedStateCompatibility: (_record, saved) => {
-                if (saved?.kind !== "annotation") return "Copy a style from a shared layer first.";
+                if (saved?.kind !== "annotation") return "Copy a polygon style first.";
                 validateAnnotationStyle(saved.style);
                 return null;
             },
             applySavedState: (_record, saved) => {
-                if (saved?.kind !== "annotation") throw new Error("This style is not a shared layer style.");
+                if (saved?.kind !== "annotation") throw new Error("Copy a polygon style first.");
                 const ownColor = layer.style.color;
                 layer.style = validateAnnotationStyle(saved.style);
                 if (this.shared.has(layer.id)) layer.style.color = ownColor;
@@ -499,7 +501,7 @@ export class AnnotationController {
                 this.refreshInspection();
                 this.save();
             },
-            opacityChanged: (_record, opacity) => { layer.opacity = opacity; controls.opacity.value = opacity; this.refreshInspection(); this.save(); },
+            opacityChanged: (_record, opacity) => { layer.opacity = opacity; controls.showOpacity(opacity); this.refreshInspection(); this.save(); },
             copyLayerForUndo: () => {
                 if (this.model.draft?.layerId === layer.id) throw new Error("Save or cancel the current polygon before removing this layer.");
                 const snapshot = structuredClone(layer);
@@ -1262,7 +1264,7 @@ export class AnnotationController {
     drawingSaveProblem(layer) {
         const error = this.drawingSaveErrors.get(layer.id);
         if (error) return `“${layer.name}”: ${error}`;
-        if (this.unavailableDrawingSources.has(layer.id)) return `“${layer.name}” could not be refreshed. Its cached polygons are read-only; retry to reconnect.`;
+        if (this.unavailableDrawingSources.has(layer.id)) return `“${layer.name}” could not be refreshed. Showing the last saved polygons. Reconnect to edit them.`;
         if (layer.drawingSource?.pending) return `“${layer.name}”: changes are saved only on this device. Retry saving, or download your local polygons to keep a separate copy.`;
         return "";
     }

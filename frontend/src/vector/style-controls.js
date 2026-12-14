@@ -17,9 +17,7 @@ import {
     VECTOR_LABEL_DEFAULTS,
     VECTOR_NUMERIC_DEFAULTS,
 } from "./defaults.js";
-const LONG_LABEL_NOTE =
-    "Labels may overlap to keep names visible. Centered and point labels wrap " +
-    "across lines and stay anchored as you zoom.";
+const LONG_LABEL_NOTE = "Labels may overlap to keep names visible.";
 const VECTOR_STYLE_DEBOUNCE_MILLISECONDS = 450;
 const DEFAULT_NO_VALUE_COLOR = "#d1d5db";
 
@@ -375,7 +373,7 @@ export class VectorStyleControls {
             classCount: graduated.classCount,
             breakValues: [...this.graduatedBreakValues],
         };
-        this.status.textContent = outstanding ? "Updating map..." : target.notice ?? "";
+        this.status.textContent = outstanding ? "Updating map…" : target.notice ?? "";
         if (outstanding) this.root.setAttribute("aria-busy", "true");
         this.categoryStatus.textContent = "";
         this.categoryList.replaceChildren();
@@ -465,7 +463,7 @@ export class VectorStyleControls {
         this.outstandingStyles.delete(this.target.key);
         if (waitingForData) {
             this.#cancelDebouncedApply();
-            this.status.textContent = "Preparing style...";
+            this.status.textContent = "Updating map…";
             return;
         }
         this.#scheduleStyleApply();
@@ -489,7 +487,7 @@ export class VectorStyleControls {
         if (this.target === null) return;
         this.#cancelDebouncedApply();
         if (this.categoryLoading || this.graduatedLoading) {
-            this.status.textContent = "Preparing style...";
+            this.status.textContent = "Updating map…";
             return;
         }
         let style;
@@ -500,7 +498,7 @@ export class VectorStyleControls {
             return;
         }
         this.pendingStyle = {target: this.target, style};
-        this.status.textContent = "Changes pending...";
+        this.status.textContent = "Updating map…";
         const schedule = this.scheduleTimeout;
         this.debounceTimer = schedule(() => this.#flushPendingStyle(), this.debounceMilliseconds);
     }
@@ -514,7 +512,7 @@ export class VectorStyleControls {
         this.#cancelDebouncedApply();
         this.outstandingStyles.set(edit.target.key, edit);
         if (this.applyInFlight) {
-            this.status.textContent = "Latest changes queued...";
+            this.status.textContent = "Updating map…";
         } else void this.#applyStyle(edit);
     }
 
@@ -554,7 +552,7 @@ export class VectorStyleControls {
         this.applyInFlight = true;
         if (isDisplayed()) {
             this.root.setAttribute("aria-busy", "true");
-            this.status.textContent = "Updating map...";
+            this.status.textContent = "Updating map…";
         }
         try {
             const appliedStyle = normalizeVectorStyle(await target.apply(style));
@@ -608,7 +606,7 @@ export class VectorStyleControls {
             this.#synchronizeCategoryInputs();
         } else if (this.categoryFields.length === 0) {
             this.categoryStatus.textContent =
-                "This Item has no text, integer, number, or boolean fields.";
+                "This layer has no fields available for categories.";
         } else if (
             this.categorySummary === null ||
             this.categorySummary.field !== this.categoryField.value
@@ -618,7 +616,7 @@ export class VectorStyleControls {
             this.#renderCategories();
         }
         if (this.selectedColorMode === "graduated" && this.graduatedFields.length === 0) {
-            this.graduatedStatus.textContent = "This Item has no numeric fields.";
+            this.graduatedStatus.textContent = "This layer has no numeric fields.";
         } else if (
             this.selectedColorMode === "graduated" &&
             !this.#graduatedSummaryMatchesControls()
@@ -825,16 +823,16 @@ export class VectorStyleControls {
     #graduatedBreaks() {
         const breaks = this.graduatedBreakValues.map((value) => {
             if (String(value).trim() === "") {
-                throw new TypeError("Enter a finite number for every class break.");
+                throw new TypeError("Enter a number for each upper bound.");
             }
             const numeric = Number(value);
             if (!Number.isFinite(numeric)) {
-                throw new TypeError("Enter a finite number for every class break.");
+                throw new TypeError("Enter a number for each upper bound.");
             }
             return numeric;
         });
         if (breaks.some((value, index) => index > 0 && value <= breaks[index - 1])) {
-            throw new RangeError("Class breaks must increase from top to bottom.");
+            throw new RangeError("Upper bounds must increase from top to bottom.");
         }
         return breaks;
     }
@@ -907,6 +905,9 @@ export class VectorStyleControls {
      */
     #categoricalState() {
         if (this.categoryTable?.field === this.categoryField.value) {
+            if (this.categoryTable.rules.some(rule => !(rule.opacity >= 0 && rule.opacity <= 1))) {
+                throw new TypeError("Enter a category opacity between 0 and 100%.");
+            }
             return { field: this.categoryTable.field, limit: this.categoryTable.rules.length,
                 rules: this.categoryTable.rules.map(rule => ({ ...rule, color: this.categoryColors.get(categoryValueKey(rule.value)) })),
                 otherColor: this.otherColor, missingColor: this.#missingColorFor(this.categoryTable.field) };
@@ -1186,17 +1187,17 @@ export class VectorStyleControls {
             container.append(this.#categoryRow(valueLabel, "", this.categoryColors.get(key), color => this.categoryColors.set(key, color)));
             const fields = this.document.createElement("div");
             fields.className = "vector-category-table-fields";
-            for (const [property, caption] of [["label", "Legend label"], ["opacity", "Opacity (0–1)"]]) {
+            for (const [property, caption] of [["label", "Legend label"], ["opacity", "Opacity (%)"]]) {
                 const label = this.document.createElement("label");
                 const text = this.document.createElement("span"); text.textContent = caption;
                 const input = this.document.createElement("input");
                 input.type = property === "label" ? "text" : "number";
-                input.value = String(rule[property] ?? valueLabel);
+                input.value = String(property === "opacity" ? Number((rule.opacity * 100).toPrecision(15)) : rule[property] ?? valueLabel);
                 input.setAttribute("aria-label", `${valueLabel} ${caption.toLowerCase()}`);
                 if (property === "label") input.maxLength = 256;
-                else { input.min = "0"; input.max = "1"; input.step = "0.01"; }
+                else { input.min = "0"; input.max = "100"; input.step = "any"; }
                 input.addEventListener("input", () => {
-                    rule[property] = property === "label" ? input.value : input.value.trim() === "" ? NaN : Number(input.value);
+                    rule[property] = property === "label" ? input.value : input.value.trim() === "" ? NaN : Number(input.value) / 100;
                     this.#recordStyleChange();
                 });
                 this.categoryColorInputs.push(input);
@@ -1207,7 +1208,7 @@ export class VectorStyleControls {
         });
         rows.push(this.#categoryRow("Other", "", this.otherColor, color => { this.otherColor = color; }));
         this.categoryList.replaceChildren(...rows);
-        this.categoryStatus.textContent = `Styling ${this.categoryTable.rules.length} explicit values in table order; remaining values use Other. Change attribute to discover categories again.`;
+        this.categoryStatus.textContent = `${this.categoryTable.rules.length} categories. Other values use Other.`;
         this.#synchronizeCategoryInputs();
     }
 
@@ -1253,7 +1254,7 @@ export class VectorStyleControls {
         const summary = this.categorySummary;
         if (summary === null) return;
         if (summary.complete && summary.nullCount > 0 && summary.nullCount === summary.featureCount) {
-            this.categoryStatus.textContent = "Every feature has no value for this field.";
+            this.categoryStatus.textContent = "This field is empty.";
             return;
         }
         const coverage = summary.complete
@@ -1319,7 +1320,7 @@ export class VectorStyleControls {
         if (summary.actualClassCount === 0) {
             this.graduatedStatus.textContent = summary.complete
                 ? (summary.nullCount === summary.featureCount
-                    ? "Every feature has no value for this field."
+                    ? "This field is empty."
                     : "No numeric values were found in this field.")
                 : "No numeric values were found in the scanned features.";
             this.#synchronizeGraduatedInputs();
@@ -1330,14 +1331,14 @@ export class VectorStyleControls {
             : `Classified ${summary.numericValueCount} numeric values in the first ` +
                 `${summary.scannedFeatureCount} of ${summary.featureCount} features.`;
         const collapsed = summary.actualClassCount < summary.requestedClassCount
-            ? ` Repeated breaks produced ${summary.actualClassCount} distinct classes.`
+            ? ` Only ${summary.actualClassCount} different ranges are available.`
             : "";
         const unsupported = summary.unsupportedValueCount > 0
             ? ` ${summary.unsupportedValueCount} non-numeric or non-finite values are not styled.`
             : "";
         const custom = suggested
             ? " Edit an upper bound to use exact custom ranges."
-            : " Exact custom ranges will be applied; counts are hidden until ranges are regenerated.";
+            : " Using custom ranges. Recalculate ranges to see counts.";
         const error = this.#graduatedBreakError();
         if (error !== null) {
             for (const input of this.graduatedBoundaryInputs) {
@@ -1457,7 +1458,7 @@ export class VectorStyleControls {
                 `${summary.scannedFeatureCount} of ${summary.featureCount} features.`;
         const custom = this.#graduatedUsesSuggestedRanges()
             ? " Edit an upper bound to use exact custom ranges."
-            : " Exact custom ranges will be applied; counts are hidden until ranges are regenerated.";
+            : " Using custom ranges. Recalculate ranges to see counts.";
         this.graduatedStatus.textContent = coverage + custom;
     }
 
@@ -1470,7 +1471,7 @@ export class VectorStyleControls {
      */
     #labelState() {
         if (!this.labelFields.some(({ name }) => name === this.labelField.value)) {
-            throw new TypeError("Choose a current Catalog attribute field.");
+            throw new TypeError("Choose a field from this layer.");
         }
         return {
             field: this.labelField.value,
@@ -1547,14 +1548,11 @@ export class VectorStyleControls {
      */
     #renderLabelNote() {
         if (this.labelFields.length === 0) {
-            this.labelNote.textContent = "This Item has no cataloged attribute fields.";
+            this.labelNote.textContent = "This layer has no fields available for labels.";
         } else if (!this.labelEnabled.checked) {
             this.labelNote.textContent = "";
         } else {
-            this.labelNote.textContent =
-                `Labels use ${this.labelField.value} at zoom ` +
-                `${this.labelMinimumZoom.value} and closer. ` +
-                LONG_LABEL_NOTE;
+            this.labelNote.textContent = LONG_LABEL_NOTE;
         }
         this.labelNote.hidden = this.labelNote.textContent === "";
     }

@@ -63,6 +63,23 @@ test("run artifacts use ordinary vector metadata, style actions and owner lifecy
   assert.deepEqual(lifecycleCalls, ["info", "removed"]);
 });
 
+test("removing a vector cancels its single pending download", async t => {
+  const {adapter} = createAdapterFixture(false);
+  const item = {collection: "eolab-mounted-vectors", id: "sites", properties: {
+    "eolab:vector_source": {kind: "mounted", format: "geopackage", asset_key: "data", layer_name: "sites"},
+  }};
+  const record = {entry: {item}, state: adapter.createState({item, publication: PUBLICATION})};
+  const fetch = t.mock.method(globalThis, "fetch", async (url, {signal}) =>
+    new Promise((resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  const pending = adapter.download(record);
+  assert.equal(adapter.snapshot(record).downloading, true);
+  assert.equal(await adapter.download(record), null);
+  assert.equal(fetch.mock.callCount(), 1);
+  adapter.removed(record);
+  assert.equal(await pending, null);
+  assert.ok(!adapter.snapshot(record).downloading);
+});
+
 /**
  * Create a focused adapter fixture with inspectable WMS and fit calls.
  *

@@ -101,7 +101,7 @@ def summary_source(
     value_name: str = "total_es",
     numeric_type: str = "float",
     candidate: VectorFilter | None = None,
-    statistic: VectorSummaryStatistic = "sum",
+    statistics: tuple[VectorSummaryStatistic, ...] = ("sum",),
     geometries: list[BaseGeometry] | None = None,
 ) -> tuple[ResolvedCatalogSelection, VectorSummarySpec]:
     """Write source rows and their immutable selection without any rendering component.
@@ -114,7 +114,7 @@ def summary_source(
         value_name: Native numeric-column name, including long names.
         numeric_type: Fiona source type for the value column.
         candidate: Optional exact selection predicate.
-        statistic: Reduction captured in the operation request.
+        statistics: Reductions to publish as ordered columns for the value field.
         geometries: Optional original polygon boundaries, one per row.
 
     Returns:
@@ -158,8 +158,9 @@ def summary_source(
     return source, VectorSummarySpec(
         inputs=VectorSummaryRequest(
             vector=VectorSummaryInput(selection=selection, groupField=group_name),
-            summaries=(
-                VectorSummaryCalculation(field=value_name, statistic=statistic),
+            summaries=tuple(
+                VectorSummaryCalculation(field=value_name, statistic=statistic)
+                for statistic in statistics
             ),
             boundary_tolerance_m=0,
         )
@@ -353,20 +354,21 @@ def test_many_field_statistic_pairs_share_original_reads_and_geometry(
         assert result.schema["properties"]["mean_weight"] == "float"
 
 
-@pytest.mark.parametrize(
-    "statistic, expected",
-    [("sum", 6), ("mean", 3), ("max", 4), ("min", 2), ("stdev", 1)],
-)
 def test_group_statistics_exclude_missing_values_without_removing_geometry(
-    tmp_path: Path, statistic: VectorSummaryStatistic, expected: float
+    tmp_path: Path,
 ) -> None:
-    """Publish finite-value statistics, null empty groups and the complete group geometry.
+    """Publish finite-value statistics, null empty groups and complete geometry.
 
     Args:
         tmp_path: Real original and output GeoPackages.
-        statistic: Selected group reduction.
-        expected: Exact result for the group's two finite values.
     """
+    expected: dict[VectorSummaryStatistic, float] = {
+        "sum": 6,
+        "mean": 3,
+        "max": 4,
+        "min": 2,
+        "stdev": 1,
+    }
     source, spec = summary_source(
         tmp_path,
         [
@@ -379,60 +381,62 @@ def test_group_statistics_exclude_missing_values_without_removing_geometry(
             ("missing", None),
             (None, 8),
         ],
-        statistic=statistic,
+        statistics=tuple(expected),
     )
     artifact = calculate_vector_summary(source, spec, tmp_path)
-    values = read_summary(tmp_path / "result.gpkg")
-    assert values["A"][0] == expected
-    assert values["missing"][0] is None
-    assert values[None][0] == (0 if statistic == "stdev" else 8)
-    assert len(values["A"][1].geoms) == 6 and values["A"][1].area == 6
-    assert artifact.columns[0].output_field == f"{statistic}_total_es"
-    assert (
-        artifact.input_feature_count == 8
-        and artifact.columns[0].missing_value_count == 5
+    assert artifact.input_feature_count == 8
+    fields = [f"{statistic}_total_es" for statistic in expected]
+    assert [column.output_field for column in artifact.columns] == fields
+    assert [column.missing_value_count for column in artifact.columns] == [5] * len(
+        fields
     )
+    with fiona.open(tmp_path / "result.gpkg", layer="summary") as result:
+        assert list(result.schema["properties"]) == ["state_name", *fields]
+        groups = {feature.properties["state_name"]: feature for feature in result}
+        geometry = shape(groups["A"].geometry)
+        assert len(geometry.geoms) == 6 and geometry.area == 6
+        for statistic, value in expected.items():
+            field = f"{statistic}_total_es"
+            assert groups["A"].properties[field] == value, field
+            assert groups["missing"].properties[field] is None, field
+            assert groups[None].properties[field] == (
+                0 if statistic == "stdev" else 8
+            ), field
     provenance = json.loads((tmp_path / "provenance.json").read_text())
     assert provenance["inputs"]["summaries"] == [
-        {"field": "total_es", "statistic": statistic}
+        {"field": "total_es", "statistic": statistic} for statistic in expected
     ]
 
 
-@pytest.mark.parametrize(
-    "statistic, expected, integer_output",
-    [
-        ("sum", 2**61 + 1, True),
-        ("min", 2**60, True),
-        ("max", 2**60 + 1, True),
-        ("mean", float(2**60), False),
-        ("stdev", 0.5, False),
-    ],
-)
 def test_integer_statistics_preserve_precision_and_choose_output_type(
     tmp_path: Path,
-    statistic: VectorSummaryStatistic,
-    expected: int | float,
-    integer_output: bool,
 ) -> None:
-    """Retain native integer precision through reduction, converting only float outputs.
+    """Preserve consecutive large integers and choose the correct type per column.
 
     Args:
         tmp_path: Real original and output GeoPackages.
-        statistic: Selected reduction over consecutive large integers.
-        expected: Exact or nearest representable output value.
-        integer_output: Whether the statistic must retain an integer column.
     """
+    expected: dict[VectorSummaryStatistic, int | float] = {
+        "sum": 2**61 + 1,
+        "min": 2**60,
+        "max": 2**60 + 1,
+        "mean": float(2**60),
+        "stdev": 0.5,
+    }
     source, spec = summary_source(
         tmp_path,
         [("A", 2**60), ("A", 2**60 + 1)],
         numeric_type="int64",
-        statistic=statistic,
+        statistics=tuple(expected),
     )
     calculate_vector_summary(source, spec, tmp_path)
     with fiona.open(tmp_path / "result.gpkg", layer="summary") as result:
-        value = next(iter(result)).properties[f"{statistic}_total_es"]
-        assert type(value) is (int if integer_output else float)
-        assert value == expected
+        (feature,) = result
+        for statistic, value in expected.items():
+            field = f"{statistic}_total_es"
+            actual = feature.properties[field]
+            assert type(actual) is type(value), field
+            assert actual == value, field
 
 
 def test_signed_int16_group_and_value_fields(tmp_path: Path) -> None:
@@ -462,7 +466,7 @@ def test_integer_mean_does_not_require_its_sum_to_fit_int64(tmp_path: Path) -> N
         tmp_path: Real original and output GeoPackages.
     """
     source, spec = summary_source(
-        tmp_path, [("A", 2**63 - 1)] * 2, numeric_type="int64", statistic="mean"
+        tmp_path, [("A", 2**63 - 1)] * 2, numeric_type="int64", statistics=("mean",)
     )
     calculate_vector_summary(source, spec, tmp_path)
     value = read_summary(tmp_path / "result.gpkg")["A"][0]
@@ -497,7 +501,7 @@ def test_float_statistics_avoid_intermediate_overflow_and_cancellation(
         expected: Correctly representable result, including tiny deviations.
     """
     source, spec = summary_source(
-        tmp_path, [("A", value) for value in values], statistic=statistic
+        tmp_path, [("A", value) for value in values], statistics=(statistic,)
     )
     calculate_vector_summary(source, spec, tmp_path)
     value = read_summary(tmp_path / "result.gpkg")["A"][0]
@@ -546,7 +550,7 @@ def test_output_column_collisions_preserve_group_and_statistic(
         expected_value: Statistic for the single nonmissing input value.
     """
     source, spec = summary_source(
-        tmp_path, [("A", 2)], group_name=group_name, statistic=statistic
+        tmp_path, [("A", 2)], group_name=group_name, statistics=(statistic,)
     )
     artifact = calculate_vector_summary(source, spec, tmp_path)
     assert artifact.columns[0].output_field == expected_field
@@ -678,7 +682,7 @@ def test_overview_preserves_overlapping_parts_and_original_statistics(
     source, spec = summary_source(
         tmp_path,
         [("A", 2), ("A", 10), ("A", None)],
-        statistic=statistic,
+        statistics=(statistic,),
         geometries=originals,
     )
     spec = spec.model_copy(

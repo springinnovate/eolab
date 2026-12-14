@@ -1,2 +1,3 @@
 # Keep shell scripts on Unix LF line endings when they are edited on Windows.
 *.sh text eol=lf
+scripts/prepare_rasters text eol=lf

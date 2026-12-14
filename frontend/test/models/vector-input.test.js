@@ -143,7 +143,7 @@ test("a tool opened from a lasso keeps its source, matching features and editabl
 
     await h.controller.openForSelection(pickedLayer);
     assert.equal(h.view.selectionSource.textContent, pickedLayer.label);
-    h.view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
+    h.view.elements["library-items"].querySelector("button").click();
     const controls = h.view.setup.inputs.features;
     assert.equal(controls.source.children[0].textContent, pickedLayer.label);
     assert.equal(controls.scope.disabled, true);
@@ -241,6 +241,7 @@ test("a scalar role can submit either real editor text field through an ordinary
         h.api.captureVectorInput = async collection => { captures.push(collection); return reference; };
         const controls = h.view.setup.inputs.features;
         choose(controls.source, drawing.key); choose(controls.fields.identifier, attribute);
+        assert.match(controls.description.textContent, /server.*all polygons.*names and notes.*hidden/);
         await h.controller.submit();
         assert.deepEqual(h.submitted[0].inputs.features, {selection: {kind: "capturedVector", reference, layerName: "features", filter: allFeatures}, fields: {identifier: attribute}});
         assert.deepEqual(captures[0].features[0].properties, {name: "North", note: "Wetland"});
@@ -359,8 +360,6 @@ test("saved input descriptions use recipe labels instead of operation-specific w
         "Trial orchard · note is not missing AND Intersects Stream buffers");
     const unnamed = {kind: "catalogSelection", selection: {...second, filter: crosses({kind: "drawing", polygonArea: null})}};
     assert.equal(describeModelArea(unnamed, vectorInputNames), "Trial orchard · Intersects polygon layer");
-    const group = {kind: "polygonGroup", name: "Survey", members: [first, second].map(selection => ({selection, label: "features"}))};
-    assert.match(describeModelArea(group, vectorInputNames), /Stream buffers, Trial orchard/);
 });
 
 test("repeated vector cards keep independent controls, accessible numbering and focus through adding and removing", async t => {
@@ -448,10 +447,13 @@ test("repeated row capture rejects incomplete fields and choices without imposin
     state.rows[0].parameters.method = "typical";
     assert.equal(captured.rows[0].parameters.method, "combined");
     const h = setup(recipeFor(repeatedDefinition)); t.after(() => h.controller.destroy());
+    // Submit the whole synthetic draft without building 1,024 sets of form controls.
+    t.mock.method(h.view.setup.inputs.features, "render", () => true);
     Object.assign(h.controller.state.draft.inputs.features, state);
     await h.controller.submit();
     assert.equal(h.submitted.length, 1, h.controller.state.error);
     assert.equal(h.submitted[0].inputs.features.rows.length, 1024);
+    assert.deepEqual(h.submitted[0].inputs.features.rows, state.rows);
 });
 
 test("changing or losing the source clears every field while preserving row count and settings", t => {

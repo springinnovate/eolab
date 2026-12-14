@@ -106,8 +106,7 @@ export class MapLayerController {
      * Presentation observer; an opacity hint lets composition skip consumers whose inputs did not change.
      * @param {(layers:Object[])=>void} [configuration.onOrderChange]
      * Observer for explicit reorders, excluding restoration and asynchronous layer additions.
-     * @param {(item:Object)=>void} [configuration.onItemZoom] Requests that a
-     * higher-level consumer fit the map to one authoritative Catalog Item.
+     * @param {(item:Object)=>boolean} [configuration.onItemZoom] Fit an authoritative Catalog Item and report whether its bounds were available.
      * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onLayerInfo] Open information for the exact retained view, including local layers.
      * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onShareLayer] Request a link to this view through composition.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]
@@ -122,7 +121,7 @@ export class MapLayerController {
         canEditStyle = () => true,
         onLayersChange = () => {},
         onOrderChange = () => {},
-        onItemZoom = () => {},
+        onItemZoom = () => false,
         onLayerInfo = () => {},
         onShareLayer,
         restoreRemovedLayer = async () => { throw new Error("Layer restoration is unavailable."); },
@@ -169,11 +168,7 @@ export class MapLayerController {
             onEditGeometry: (key) => this.onEditGeometry?.(key),
             onDownload: (key) => this.onDownload?.(key),
             onCalculate: (key) => this.onCalculate?.(key),
-            onZoom: (key) => {
-                const record = this.#requireRecord(key);
-                if (record.entry.item === null) record.adapter.zoom?.(record);
-                else this.onItemZoom(record.entry.item);
-            },
+            onZoom: key => this.zoomToLayer(key),
             onInfo: onLayerInfo,
             onShareLayer,
             onSourceInfo: key => {
@@ -542,6 +537,19 @@ export class MapLayerController {
         return this.records.get(key) ?? null;
     }
 
+    /** Fit the complete retained layer using its Catalog Item or its source owner's zoom action.
+     * @param {string} key Retained view requested by the layer list or a map tool.
+     * @return {boolean} Whether the Catalog accepted the zoom or the local layer handled it.
+     */
+    zoomToLayer(key) {
+        const record = this.getRecord(key);
+        if (!record) return false;
+        if (record.entry.item !== null) return this.onItemZoom(record.entry.item);
+        if (!record.adapter.zoom) return false;
+        record.adapter.zoom(record);
+        return true;
+    }
+
     /**
      * Return one retained Leaflet layer.
      *
@@ -813,7 +821,7 @@ export class MapLayerController {
             "name-descending": { compare: (a, b) => names.compare(b.label, a.label), label: "Name Z–A" },
             "visible-first": { compare: (a, b) => Number(b.visible) - Number(a.visible), label: "Visible first" },
             "layer-type": { compare: (a, b) => (types[a.datasetKind] ?? 3) - (types[b.datasetKind] ?? 3),
-                label: "Shared layers, vectors, then rasters" },
+                label: "Drawings, vectors, then rasters" },
         };
         if (!Object.hasOwn(actions, order)) throw new TypeError("Unsupported map layer sort action.");
         const action = actions[order];
@@ -1320,9 +1328,11 @@ export class MapLayerController {
         this.leafletLayers.render(
             layers.map(entry => {
                 const record = this.#requireRecord(entry.key);
+                const available = record.adapter.renderingAvailable?.(record) !== false;
                 return {
                     key: entry.key,
-                    visible: entry.visible && record.adapter.renderingAvailable?.(record) !== false,
+                    available,
+                    visible: entry.visible && available,
                     opacity: entry.opacity,
                     descriptor: record.publication === null ? null : record.adapter.renderDescriptor(record),
                     observation: entry.timeline ? {variable: entry.timeline.variable, time: entry.timeline.time,

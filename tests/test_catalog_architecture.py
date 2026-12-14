@@ -1,29 +1,10 @@
 """Protect catalog feature dependency direction."""
 
-import ast
 from pathlib import Path
 
+from architecture_imports import imported_modules
 
 CATALOG_SOURCE = Path("src/eolab_app/catalog")
-
-
-def imported_modules(source_path: Path) -> set[str]:
-    """Return absolute modules imported by one Python source file.
-
-    Args:
-        source_path: Python module to parse.
-
-    Returns:
-        Absolute import names declared by the module.
-    """
-    syntax_tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    modules = set()
-    for node in ast.walk(syntax_tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            modules.add(node.module)
-    return modules
 
 
 def test_catalog_infrastructure_dependencies_stay_at_explicit_boundaries() -> None:

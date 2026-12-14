@@ -3,7 +3,7 @@
 import { getFeatureInfoViewport } from "./feature-info-viewport.js";
 import { getVectorFilterExtent } from "./api.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
-import { readSelectedFeatures } from "./lasso.js";
+import { applyLasso, readSelectedFeatures } from "./lasso.js";
 import { DEFAULT_FIELD_FORMATS } from "../feature-field-formats.js";
 import { setMapOverlayVisible } from "../map.js";
 import { VectorFeatureFieldDisplay } from "./feature-field-display.js";
@@ -20,8 +20,12 @@ const HIGHLIGHT_STYLE = Object.freeze({
     fillColor: "#facc15",
     fillOpacity: 0.35,
 });
+const LASSO_FOCUS_STYLE = Object.freeze({
+    color: "#ffe12e", weight: 5, opacity: 1, fill: false,
+    className: "inspected-lasso-feature", interactive: false,
+});
 const TIME_SERIES_AVAILABLE_HELP =
-    "Compare numeric fields across the selected features.";
+    "Compare numeric fields.";
 const TIME_SERIES_UNAVAILABLE_HELP =
     "Select at least two features to compare their fields.";
 const MAX_ATTRIBUTE_VALUE_CHARACTERS = 1000;
@@ -35,12 +39,12 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
 /**
  * @typedef {{key:string,label:string,visible:boolean,selection:Object,identity?:string,readFeatures?:(polygon:Object|null,signal:AbortSignal)=>Promise<Object>}} VectorSelectionTarget
  * Retained view identity, map visibility and path-free original source with its applied predicate.
- * @typedef {{key:string,polygon:Object,geometry:Object|null,count:number,label:string}} FeatureSelectionDisplay
+ * @typedef {{key:string,polygon:Object|null,geometry:Object|null,count:number,label:string,report?:string}} FeatureSelectionDisplay
  * Optional Lasso outlines for one retained view, independent of attributes and plotting eligibility.
  * @typedef {{kind:"click",signature:string,key?:string,label?:string}|{kind:"lasso"|"filter",key:string,label:string,signature:string,selection:Object}} FeatureSelectionContext
  * Source context used to reject stale reads and history after a source or predicate changes.
  * @typedef {{feature:Object,target:{sourceId:string,label:string,primaryGeometry?:string|null,
- * publication?:Object,geometryKind?:string},inspectionPosition:InspectionPosition|null}} InspectedVectorFeature
+ * publication?:Object,geometryKind?:"point"|"line"|"polygon"},inspectionPosition:InspectionPosition|null}} InspectedVectorFeature
  * Selected attributes with optional published display metadata and click context.
  */
 
@@ -49,7 +53,7 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
  * context:FeatureSelectionContext,display:FeatureSelectionDisplay|null,
  * resultIndex:number,state:"ready"|"empty",message:string,failedLayers:number}} FeatureSelection
  * A completed inspection with its last highlighted feature.
- * @typedef {{canPrevious:boolean,canNext:boolean,entries:ReadonlyArray<{id:number,label:string}>,currentId:number|null}} FeatureSelectionNavigation
+ * @typedef {{canPrevious:boolean,canNext:boolean,canUndoLasso:boolean,canRedoLasso:boolean,entries:ReadonlyArray<{id:number,label:string}>,currentId:number|null}} FeatureSelectionNavigation
  * Newest-first choices for the history menu. An unfinished or invalidated selection has no current saved ID.
  */
 
@@ -77,18 +81,6 @@ function formatLassoSelectionStatus({count, label, geometry}) {
     return `${count} feature${count === 1 ? "" : "s"} selected in ${label}.` +
         (count && geometry === null ? " Map highlights are unavailable; attributes and plots are ready." : "") +
         (geometry?.simplified ? " Map highlights show simplified shapes or points." : "");
-}
-
-/**
- * Format elapsed inspection time without implying unavailable precision.
- *
- * @param {number} elapsedMilliseconds Monotonic elapsed milliseconds.
- * @return {string} Concise duration for progressive and final status text.
- */
-function formatInspectionDuration(elapsedMilliseconds) {
-    const boundedMilliseconds = Math.max(0, elapsedMilliseconds);
-    if (boundedMilliseconds < 100) return "under 0.1 s";
-    return `${(boundedMilliseconds / 1000).toFixed(1)} s`;
 }
 
 /**
@@ -132,14 +124,14 @@ function focusForFeatureBounds(bounds) {
 
 
 /**
- * Return an immutable scalar-only observation for sibling analysis tools.
+ * Return one immutable observation for point inspection and analysis.
  *
- * Geometry and nested values stay owned by the feature inspector. The analysis
- * boundary contains only chart fields and the small geometry-neutral map focus
- * needed to navigate back to an inspected row.
+ * A shape family lets the point page offer line choices. Full geometry and
+ * nested attributes stay in the inspector.
  *
  * @param {InspectedVectorFeature} result Selected feature and optional click context.
- * @return {Readonly<Object>} Closed inspection-observation contract.
+ * @return {Readonly<import("./inspection-observation.js").VectorInspectionObservation>} Scalar fields, identity and map focus.
+ * @throws {TypeError} If the inspection position is outside WGS 84.
  */
 export function vectorInspectionObservation({ feature, target, inspectionPosition }) {
     const properties = {};
@@ -156,6 +148,7 @@ export function vectorInspectionObservation({ feature, target, inspectionPositio
     return Object.freeze({
         sourceId: target.sourceId,
         layerLabel: target.label,
+        ...(target.geometryKind && {geometryKind: target.geometryKind}),
         featureId: typeof feature.id === "string" || typeof feature.id === "number"
             ? feature.id
             : null,
@@ -258,6 +251,8 @@ export function vectorFeatureAttributes(
 /** The point page follows its WMS sources until the map changes or a newer point replaces it.
  * @typedef {Object} MapPointInspection
  * @property {string} signature Visible source and map filter identities at the click.
+ * @property {InspectionPosition} position Coordinates of this click.
+ * @property {InspectedVectorFeature[]} results Hits available for field previews while other layers load.
  * @property {AbortController|null} controller Active read, or null after completion.
  * @property {(state:import("./inspection-observation.js").VectorInspectionSample["state"],results:InspectedVectorFeature[],message:string,failedLayers?:number)=>void} publish Display this point's latest outcome.
  */
@@ -266,6 +261,10 @@ export function vectorFeatureAttributes(
 export class VectorFeatureInspectorController {
     /** @type {Map<number,NonNullable<import("./inspection-observation.js").VectorInspectionObservation["focus"]>>} Bounds read for this selection generation. */
     #featureBounds = new Map();
+    /** @type {AbortController|null} Pending original bounds for a zoom requested in the details page. */
+    #zoomRequest = null;
+    /** @type {boolean} Whether the details page can request missing bounds. */
+    #detailsActive = false;
     /** @type {FeatureSelection[]} */
     #selectionHistory = [];
     /** @type {number} Next history ID. Removed entries are never reused by a later selection. */
@@ -274,6 +273,8 @@ export class VectorFeatureInspectorController {
     #completedPoint = null;
     /** @type {MapPointInspection|null} The latest point page result stays tied to its source layers after reading finishes. */
     #mapPoint = null;
+    /** @type {boolean} The map is previewing a point hit independently of the selected features. */
+    #showingPointPreview = false;
     /** @type {number} Saved selection index, or the entry before an unfinished or invalidated view. */
     #selectionHistoryIndex = -1;
     /** @type {InspectionPosition|null} */
@@ -316,13 +317,12 @@ export class VectorFeatureInspectorController {
      * @param {(focus:Readonly<Object>|null)=>boolean}
      * configuration.onFeatureZoomRequested Publishes current-feature map
      * navigation intent without owning viewport movement.
+     * @param {(sourceId:string)=>boolean} configuration.onLayerZoomRequested Fit the retained layer and report whether the action was available.
      * @param {(sourceId:string)=>import("./feature-field-display.js").FeatureFieldDisplay|null}
      * configuration.getFieldDisplay Reads and updates the inspected view's attribute formats.
      * @param {Document} [configuration.documentContext=document] DOM owner.
      * @param {typeof fetch} [configuration.fetchImplementation=globalThis.fetch]
      * HTTP implementation.
-     * @param {()=>number} [configuration.now] Monotonic clock used only for
-     * user-facing request progress.
      * @throws {TypeError} If a required collaborator is not a function.
      */
     constructor({
@@ -341,10 +341,10 @@ export class VectorFeatureInspectorController {
         onStyleRequested,
         onFilterRequested = () => {},
         onFeatureZoomRequested,
+        onLayerZoomRequested,
         getFieldDisplay,
         documentContext = document,
         fetchImplementation = globalThis.fetch,
-        now = () => globalThis.performance.now(),
     }) {
         if (typeof getVisibleTargets !== "function") {
             throw new TypeError("getVisibleTargets must be a function.");
@@ -376,8 +376,8 @@ export class VectorFeatureInspectorController {
         if (typeof onFeatureZoomRequested !== "function") {
             throw new TypeError("onFeatureZoomRequested must be a function.");
         }
-        if (typeof now !== "function") {
-            throw new TypeError("now must be a function.");
+        if (typeof onLayerZoomRequested !== "function") {
+            throw new TypeError("onLayerZoomRequested must be a function.");
         }
         this.leaflet = leaflet;
         this.map = leafletMap;
@@ -399,7 +399,6 @@ export class VectorFeatureInspectorController {
         this.onFeatureZoomRequested = onFeatureZoomRequested;
         this.document = documentContext;
         this.fetchImplementation = fetchImplementation;
-        this.now = now;
         this.panel = documentContext.querySelector("#vector-feature-inspector");
         this.heading = documentContext.querySelector("#vector-feature-inspector-heading");
         this.closeButton = documentContext.querySelector("#close-vector-inspector");
@@ -419,6 +418,8 @@ export class VectorFeatureInspectorController {
         this.zoomFeatureButton = documentContext.querySelector(
             "#zoom-inspected-vector-feature"
         );
+        this.zoomLayerButton = documentContext.querySelector("#zoom-inspected-vector-layer");
+        this.highlightStatus = documentContext.querySelector("#vector-feature-highlight");
         this.status = documentContext.querySelector("#vector-feature-status");
         this.result = documentContext.querySelector("#vector-feature-result");
         this.layerName = documentContext.querySelector("#vector-feature-layer");
@@ -470,15 +471,18 @@ export class VectorFeatureInspectorController {
                 this.onStyleRequested(selected.target.sourceId);
             }
         };
-        this.onZoomFeature = () => {
+        /** Fit just the inspected feature, requesting its original bounds if necessary. @return {void} */
+        this.onZoomFeature = () => { void this.#zoomToFeature(); };
+        /** Cancel any outstanding feature zoom before fitting the entire retained layer. @return {void} */
+        this.onZoomLayer = () => {
             const selected = this.results[this.resultIndex];
-            if (selected === undefined || this.zoomFeatureButton.disabled) return;
-            const observation = vectorInspectionObservation(selected);
-            if (!this.onFeatureZoomRequested(observation.focus)) {
-                this.zoomFeatureButton.disabled = true;
-                this.status.textContent = "Feature location is unavailable. The map has not moved.";
-            }
+            if (!selected) return;
+            this.#cancelFeatureZoom();
+            this.#showZoomStatus(onLayerZoomRequested(selected.target.sourceId)
+                ? null : "Layer bounds are unavailable.");
         };
+        /** Leave the map where the user moved it during a bounds lookup. @return {void} */
+        this.onMapMove = () => this.#cancelFeatureZoom();
         this.onPrevious = () => this.navigateResult("previous");
         this.onNext = () => this.navigateResult("next");
         this.onPreviousSelection = () => this.navigateSelection("previous");
@@ -506,6 +510,7 @@ export class VectorFeatureInspectorController {
         this.timeSeriesButton.addEventListener("click", this.onOpenTimeSeries);
         this.styleButton.addEventListener("click", this.onOpenStyle);
         this.zoomFeatureButton.addEventListener("click", this.onZoomFeature);
+        this.zoomLayerButton.addEventListener("click", this.onZoomLayer);
         this.previous.addEventListener("click", this.onPrevious);
         this.next.addEventListener("click", this.onNext);
         this.previousSelection.addEventListener("click", this.onPreviousSelection);
@@ -667,10 +672,11 @@ export class VectorFeatureInspectorController {
      * @return {void}
      */
     close() {
+        this.#cancelFeatureZoom();
         if (this.abortController !== null) {
             this.#cancelInspection();
             if (this.#selectionContext.kind === "click" && (this.results.length || this.#selectionHistoryIndex < 0)) {
-                const message = "Inspection stopped before all layers were inspected. Click the map to try again.";
+                const message = "Inspection stopped before all layers were inspected.";
                 this.status.textContent = message;
                 this.#publishSample("interrupted", this.results, message, this.lastSample.failedLayers);
             } else {
@@ -735,24 +741,44 @@ export class VectorFeatureInspectorController {
     }
 
     /**
-     * Replace selected features with exact Lasso membership and original scalar attributes.
+     * Start a fresh set on a layer or clear it, preserving completed sets for Undo.
+     * @param {VectorSelectionTarget} target Source chosen in the layer list or lasso dropdown.
+     * @return {void}
+     */
+    resetLasso(target) {
+        this.#cancelInspection();
+        this.clearResults();
+        this.#inspectionPosition = null;
+        this.#selectionContext = {kind: "lasso", key: target.key, label: target.label,
+            signature: target.identity ?? JSON.stringify(target.selection), selection: structuredClone(target.selection)};
+        this.#selectionDisplay = {key: target.key, label: target.label, count: 0, polygon: null, geometry: null};
+        this.status.textContent = formatLassoSelectionStatus(this.#selectionDisplay);
+        this.#finishSelection("empty", this.status.textContent);
+    }
+
+    /**
+     * Apply a gesture to the current view or read every row of a layer filter.
      * This acquisition is independent of map-click picking and WMS publication.
      * Cancelling restores the previous completed selection; a failed read publishes
      * an error with no partial attributes and leaves completed history available.
      * @param {VectorSelectionTarget} target Captured retained source and predicate.
      * @param {Object|null} polygon Closed WGS84 lasso, or null to select everything matching this layer filter.
      * @param {AbortSignal} signal Gesture owner's cancellation signal.
+     * @param {"replace"|"add"|"remove"} [operation="replace"] How to apply the new hits to this layer.
      * @return {Promise<void>} Completes after attributes and display are published.
      * @throws {Error} If selection or attribute reading fails.
      * @throws {DOMException} If cancelled, cleared or superseded.
      */
-    async inspectSelection(target, polygon, signal) {
+    async inspectSelection(target, polygon, signal, operation = "replace") {
         signal.throwIfAborted();
+        const previous = this.#selectionHistory[this.#selectionHistoryIndex];
+        const signature = target.identity ?? JSON.stringify(target.selection);
+        const sameView = polygon && previous?.display?.key === target.key && previous.context.signature === signature;
         const generation = this.#cancelInspection();
         const abort = new AbortController();
         this.abortController = abort;
         this.#selectionContext = {kind: polygon ? "lasso" : "filter", key: target.key, label: target.label,
-            signature: target.identity ?? JSON.stringify(target.selection), selection: structuredClone(target.selection)};
+            signature, selection: structuredClone(target.selection)};
         this.#inspectionPosition = null;
         this.#selectionDisplay = null;
         this.clearResults();
@@ -771,6 +797,12 @@ export class VectorFeatureInspectorController {
             selected = target.readFeatures ? await target.readFeatures(polygon, abort.signal) :
                 await readSelectedFeatures(target.selection, polygon, abort.signal, this.fetchImplementation);
             abort.signal.throwIfAborted();
+            if (polygon) {
+                const prior = sameView && operation !== "replace" ?
+                    {features: previous.results.map(row => row.feature), geometry: previous.display.geometry} :
+                    {features: [], geometry: null};
+                selected = applyLasso(target.selection, prior, selected, operation);
+            }
             this.#selectionContext.selection = selected.selection;
             currentTarget = this.getSelectionTargets().find(value => value.key === target.key);
             if (!currentTarget || (currentTarget.identity ?? JSON.stringify(currentTarget.selection)) !== this.#selectionContext.signature) {
@@ -779,6 +811,10 @@ export class VectorFeatureInspectorController {
             }
         } catch (error) {
             if (generation === this.requestGeneration && error.name !== "AbortError") {
+                if (sameView && operation !== "replace") {
+                    this.#restoreCompletedSelection();
+                    throw error;
+                }
                 this.clearResults();
                 this.#selectionDisplay = null;
                 this.onSelectionDisplayChange(null);
@@ -797,7 +833,7 @@ export class VectorFeatureInspectorController {
             target: {sourceId: target.key, label: currentTarget.label},
             inspectionPosition: null,
         }));
-        this.#selectionDisplay = polygon ? {key: target.key, polygon, geometry: selected.geometry, count: selected.matched, label: currentTarget.label} : null;
+        this.#selectionDisplay = polygon ? {key: target.key, polygon, geometry: selected.geometry, count: rows.length, label: currentTarget.label, report: selected.report} : null;
         this.#updateTimeSeriesAction(rows.length);
         this.status.textContent = polygon ? formatLassoSelectionStatus(this.#selectionDisplay) :
             currentTarget.label + " \u00b7 Layer filter \u00b7 " + rows.length.toLocaleString() + " matching features.";
@@ -826,6 +862,7 @@ export class VectorFeatureInspectorController {
     /**
      * Inspect every currently visible vector target at one map click when picking is active.
      *
+     * A foreground point can replace the highlight while a deliberate selection keeps its rows.
      * @param {Object} event Leaflet map-click event.
      * @param {Object} [options] Presentation of this point while another selection or task is in use.
      * @param {boolean} [options.keepSelection=false] Preserve selected rows on a foreground task.
@@ -845,8 +882,15 @@ export class VectorFeatureInspectorController {
         const position = Object.freeze({ lng: event.latlng.lng, lat: event.latlng.lat });
         const context = {kind: "click", signature: this.#targetSignature(visibleTargets)};
         const pointOnly = Boolean(onPointSample && (keepSelection || this.#selectionContext?.key));
-        const point = onPointSample ? {signature: context.signature, controller: null, publish: (state, results, message, failedLayers = 0) => {
-            if (pointOnly && state === "ready") this.#completedPoint = {context, position, results};
+        const selectionGeneration = this.requestGeneration;
+        const point = onPointSample ? {signature: context.signature, position, results: [], controller: null, publish: (state, results, message, failedLayers = 0) => {
+            point.results = results;
+            if (pointOnly && state === "ready") {
+                this.#completedPoint = {context, position, results};
+                if (!keepSelection && selectionGeneration === this.requestGeneration && !this.highlightLayer) {
+                    this.#drawFeatureHighlight(results[0].target, results[0].feature, true);
+                }
+            }
             onPointSample(Object.freeze({method: "click", sourceId: null, selection: null, position, state, message, failedLayers,
                 observations: Object.freeze(results.map(vectorInspectionObservation))}));
         }} : null;
@@ -862,6 +906,7 @@ export class VectorFeatureInspectorController {
             this.#cancelInspection();
             this.#restoreCompletedSelection();
         }
+        if (pointOnly && !keepSelection) this.clearHighlight();
         const targets = visibleTargets.filter((target) =>
             vectorBoundsContainPosition(target.bbox, position)
         );
@@ -885,7 +930,6 @@ export class VectorFeatureInspectorController {
             }, {once: true});
         }
         if (!pointOnly) this.abortController = abortController;
-        const startedAt = this.now();
         const targetResults = targets.map(() => ({
             complete: false,
             results: [],
@@ -928,7 +972,7 @@ export class VectorFeatureInspectorController {
                 results,
                 failure,
             };
-            this.#presentProgress({targetResults, startedAt, point, pointOnly});
+            this.#presentProgress({targetResults, point, pointOnly});
         }));
         if (abortController.signal.aborted) return false;
         if (point) point.controller = null;
@@ -936,31 +980,29 @@ export class VectorFeatureInspectorController {
         return true;
     }
 
-    /** Publish the point result in map layer order while preserving the feature already being viewed.
+    /** Show the first hit in map order for Inspect point and preserve the viewed feature in the full inspector.
      * @param {Object} progress Current inspection progress.
      * @param {Object[]} progress.targetResults Ordered per-target result slots.
-     * @param {number} progress.startedAt Monotonic inspection start time.
      * @param {MapPointInspection|null} progress.point Report the clicked point independently of the feature selection.
      * @param {boolean} progress.pointOnly Preserve the selected features in the foreground task.
      * @return {void}
      */
-    #presentProgress({targetResults, startedAt, point, pointOnly}) {
+    #presentProgress({targetResults, point, pointOnly}) {
         const results = targetResults.flatMap(target => target.results);
         const completed = targetResults.filter(target => target.complete).length;
         const pending = targetResults.length - completed;
         const failures = targetResults.filter(target => target.failure && target.failure.name !== "AbortError");
-        const duration = formatInspectionDuration(this.now() - startedAt);
         const count = results.length;
         const features = `${count} feature${count === 1 ? "" : "s"}`;
         let state, message;
         if (pending) {
             state = "loading";
-            message = (count ? features + " found; " : "") +
-                `${completed} of ${targetResults.length} vector layers inspected in ${duration}; waiting for ${pending} more…`;
+            message = (count ? features + " found · " : "") +
+                `${completed} of ${targetResults.length} layers inspected…`;
         } else if (count) {
             state = "ready";
             const failuresText = failures.length ? `; ${failures.length} of ${targetResults.length} vector layers could not be inspected` : "";
-            message = `${features} found in ${duration}${failuresText}.`;
+            message = `${features} found${failuresText}.`;
         } else {
             state = "empty";
             const failure = failures[0]?.failure;
@@ -972,7 +1014,7 @@ export class VectorFeatureInspectorController {
         const previouslySelected = this.results[this.resultIndex];
         this.results = results;
         this.#refreshResultNames(this.visibleTargets());
-        if (count) this.showResult(Math.max(0, results.indexOf(previouslySelected)));
+        if (count) this.showResult(point ? 0 : Math.max(0, results.indexOf(previouslySelected)));
         this.#updateTimeSeriesAction(count);
         this.status.textContent = message;
         if (pending) {
@@ -980,7 +1022,7 @@ export class VectorFeatureInspectorController {
             return;
         }
         if (!count) {
-            this.status.textContent = failures.length ? `${message} Inspection finished in ${duration}.` : "Click the map to inspect visible vector features.";
+            this.status.textContent = message;
             if (!failures.length && !this.panel.hidden) this.onInspectionChange(false);
         }
         this.#finishSelection(state, message, failures.length);
@@ -991,6 +1033,7 @@ export class VectorFeatureInspectorController {
      * @return {void}
      */
     #invalidateMapPoint(message) {
+        if (this.#showingPointPreview) this.clearHighlight();
         const point = this.#mapPoint;
         if (!point) return;
         this.#mapPoint = null;
@@ -1070,27 +1113,68 @@ export class VectorFeatureInspectorController {
         this.#publishSample(state, this.results, message, failedLayers);
     }
 
-    /** Inspect one layer from the last completed point, keeping neighboring hits available on return.
+    /**
+     * Return one layer's ordered hits only while they belong to the displayed point.
+     * @param {string} sourceId Map layer chosen on the point page.
+     * @param {InspectionPosition} position Coordinates shown with the choices.
+     * @param {{position:InspectionPosition,results:InspectedVectorFeature[]}|null} [point] Pass the in-progress point only to preview fields.
+     * @return {InspectedVectorFeature[]} Current matches, or none after a change.
+     */
+    #pointLayerResults(sourceId, position, point = this.#completedPoint) {
+        if (!point || point.position.lng !== position.lng || point.position.lat !== position.lat) return [];
+        return point.results.filter(row => row.target.sourceId === sourceId);
+    }
+
+    /**
+     * Return formatted fields as soon as a point hit arrives, before analysis is available.
+     * @param {string} sourceId Layer containing the feature.
+     * @param {InspectionPosition} position Click displayed in the point panel.
+     * @param {number} index Zero-based match within that layer.
+     * @return {{name:string,value:string}[]} Source fields followed by the full feature ID, or no fields for an expired hit.
+     */
+    pointAttributes(sourceId, position, index) {
+        const result = this.#pointLayerResults(sourceId, position, this.#mapPoint)[index];
+        if (!result) return [];
+        const fields = vectorFeatureAttributes(result.feature, result.target.primaryGeometry, this.getFieldDisplay(sourceId)?.formats);
+        if (result.feature.id != null) fields.push(fields.shift());
+        return fields;
+    }
+
+    /**
+     * Highlight a feature from the last click without changing selected rows or plots.
+     * @param {string} sourceId Layer containing the feature.
+     * @param {InspectionPosition} position Coordinates displayed on the point page.
+     * @param {number} index Zero-based feature within this layer's ordered matches.
+     * @return {boolean} Whether the choice still belongs to the displayed point.
+     */
+    previewPointFeature(sourceId, position, index) {
+        const result = this.#pointLayerResults(sourceId, position)[index];
+        if (!result) return false;
+        this.#drawFeatureHighlight(result.target, result.feature, true);
+        return true;
+    }
+
+    /** Inspect one layer from the last completed point, starting with the chosen feature when provided.
      * @param {string} sourceId Retained map layer chosen from the point results.
      * @param {InspectionPosition} position Coordinates displayed on the point page.
-     * @return {boolean} Whether this layer still has results at that point.
+     * @param {number} [index=0] Zero-based match to highlight within the layer's results.
+     * @return {boolean} Whether this layer still has that result at the point.
      */
-    selectPointLayer(sourceId, position) {
+    selectPointLayer(sourceId, position, index = 0) {
+        const results = this.#pointLayerResults(sourceId, position);
+        if (!results[index]) return false;
         const point = this.#completedPoint;
-        if (!point || point.position.lng !== position.lng || point.position.lat !== position.lat) return false;
-        const results = point.results.filter(row => row.target.sourceId === sourceId);
-        if (!results.length) return false;
         this.#cancelInspection();
         const label = results[0].target.label;
         this.#selectionContext = {...point.context, key: sourceId, label};
         this.#inspectionPosition = point.position;
         this.#selectionDisplay = null;
         this.results = results;
-        this.resultIndex = 0;
+        this.resultIndex = index;
         const message = `${results.length} ${results.length === 1 ? "feature" : "features"} selected in ${label}.`;
         this.#updateTimeSeriesAction(results.length);
         this.#finishSelection("ready", message);
-        this.showResult(0);
+        this.showResult(index);
         return true;
     }
 
@@ -1123,6 +1207,8 @@ export class VectorFeatureInspectorController {
         }).reverse();
         const current = this.#selectionHistory[this.#selectionHistoryIndex];
         const navigation = Object.freeze({
+            canUndoLasso: !!current?.display && !!this.#selectionHistory[this.#selectionHistoryIndex - 1]?.display,
+            canRedoLasso: !!current?.display && !!this.#selectionHistory[this.#selectionHistoryIndex + 1]?.display,
             canPrevious: this.#adjacentSelectionIndex("previous") >= 0,
             canNext: this.#adjacentSelectionIndex("next") >= 0,
             entries: Object.freeze(entries),
@@ -1177,6 +1263,7 @@ export class VectorFeatureInspectorController {
         this.#selectionDisplay = selection.display;
         this.results = selection.results;
         this.#refreshResultNames([...this.getSelectionTargets().map(target => ({sourceId: target.key, label: target.label})), ...this.visibleTargets()]);
+        this.onSelectionDisplayChange(this.#selectionDisplay, options);
         if (selection.state === "ready") {
             this.showResult(selection.resultIndex);
             this.#updateTimeSeriesAction(this.results.length);
@@ -1187,7 +1274,6 @@ export class VectorFeatureInspectorController {
         }
         const message = selection.display === null ? selection.message : formatLassoSelectionStatus(selection.display);
         this.status.textContent = message;
-        this.onSelectionDisplayChange(this.#selectionDisplay, options);
         this.#publishSample(selection.state, selection.results, message, selection.failedLayers,
             selection.state === "ready" ? {kind:"restore", featureIndex:selection.resultIndex} : undefined);
     }
@@ -1269,10 +1355,11 @@ export class VectorFeatureInspectorController {
     }
 
     /**
-     * Move to an adjacent result while retaining ownership of selection state.
+     * Inspect an adjacent feature without moving the map. Keep keyboard focus on an available direction.
      *
      * @param {"previous"|"next"} direction Adjacent result to select.
      * @return {void}
+     * @throws {TypeError} If the direction is neither previous nor next.
      */
     navigateResult(direction) {
         if (direction !== "previous" && direction !== "next") {
@@ -1282,7 +1369,78 @@ export class VectorFeatureInspectorController {
         const offset = direction === "previous" ? -1 : 1;
         const nextIndex = this.resultIndex + offset;
         if (nextIndex < 0 || nextIndex >= this.results.length) return;
+        const button = direction === "previous" ? this.previous : this.next;
+        const wasFocused = this.document.activeElement === button;
         this.showResult(nextIndex);
+        if (wasFocused && button.disabled) (direction === "previous" ? this.next : this.previous).focus();
+    }
+
+    /** Restore the inspected row after a point preview or dismissal and stop pending zooms on exit.
+     * @param {boolean} active Whether Inspect one feature is the visible task.
+     * @return {void}
+     */
+    setDetailsActive(active) {
+        this.#detailsActive = active;
+        if (!active) {
+            if (this.#selectionDisplay) this.clearHighlight();
+            this.#cancelFeatureZoom();
+            return;
+        }
+        const selected = this.results[this.resultIndex];
+        if (!selected) return;
+        if (this.#showingPointPreview || !this.highlightLayer) this.#highlightCurrentFeature();
+        if (selected.inspectionPosition === null) this.zoomFeatureButton.disabled = false;
+    }
+
+    /** Report a zoom outcome or restore the selection message. Lasso has its own map indicator.
+     * @param {string|null} message Progress or failure, or null to clear it.
+     * @return {void}
+     */
+    #showZoomStatus(message) {
+        this.status.textContent = message ?? this.lastSample.message;
+        this.status.hidden = message === null && this.#selectionDisplay !== null;
+    }
+
+    /** Stop a pending bounds read when navigation supersedes the requested feature.
+     * @return {void}
+     */
+    #cancelFeatureZoom() {
+        if (!this.#zoomRequest) return;
+        this.#zoomRequest.abort();
+        this.#zoomRequest = null;
+        this.map.off("movestart", this.onMapMove);
+        this.zoomFeatureButton.disabled = false;
+        this.#showZoomStatus(null);
+    }
+
+    /** Fit the inspected feature's original bounds, never a simplified lasso marker or a click location.
+     * @return {Promise<void>} Completes after zoom, cancellation or feedback about an unavailable location.
+     */
+    async #zoomToFeature() {
+        const selected = this.results[this.resultIndex];
+        if (!selected || this.zoomFeatureButton.disabled) return;
+        let focus = vectorFeatureFocus(selected);
+        if (focus === null) {
+            const request = new AbortController();
+            this.#zoomRequest = request;
+            this.map.on("movestart", this.onMapMove);
+            this.zoomFeatureButton.disabled = true;
+            this.#showZoomStatus("Locating feature…");
+            try {
+                focus = await this.readSelectedFeatureFocus(this.resultIndex, request.signal);
+            } catch {
+                if (request.signal.aborted) return;
+                this.#cancelFeatureZoom();
+                this.#showZoomStatus("Could not locate this feature. Try zooming again.");
+                return;
+            }
+            if (request.signal.aborted) return;
+            this.#cancelFeatureZoom();
+        }
+        if (!focus || !this.onFeatureZoomRequested(focus)) {
+            this.zoomFeatureButton.disabled = true;
+            this.#showZoomStatus("Feature location is unavailable.");
+        }
     }
 
     /** Read the original bounds of one feature selected by lasso or layer filter, when requested for zoom.
@@ -1310,42 +1468,20 @@ export class VectorFeatureInspectorController {
         return focus;
     }
 
-    /** Select a plotted feature in the current inspection and remember its original row for history restoration.
-     * A lasso may supply an exact or simplified highlight. Choosing the row keeps the current panel and camera in place.
-     * @param {number} index Original inspection row to highlight.
-     * @return {void}
-     */
-    highlightFeature(index) {
-        const result = this.results[index];
-        if (!result) return;
-        const shape = this.#selectionDisplay?.geometry?.features?.find(candidate =>
-            (typeof candidate.id === "string" || Number.isSafeInteger(candidate.id)) &&
-            String(candidate.id) === result.feature.id);
-        this.showResult(index, "inspection", shape);
-    }
-
     /**
-     * Present one result with its returned feature ID and replace its map highlight.
-     * Results without an ID retain the plain inspector heading.
-     * WMS highlights remain visible through the map's maximum zoom of 22.
-     *
-     * @param {number} index Zero-based result index.
+     * Show the original row in the inspector and plots, and highlight it without moving the map.
+     * @param {number} index Zero-based row in the current selection.
      * @param {import("./inspection-observation.js").VectorInspectionChange} [change="inspection"]
      * A layer rename updates the displayed name and preserves the map highlight and plot selection.
-     * @param {Object|null} [displayFeature=null] Optional lasso feature already returned for highlighting the same native row.
      * @return {void}
      */
-    showResult(index, change = "inspection", displayFeature = null) {
-        if (this.results.length === 0) {
-            return;
-        }
-        this.resultIndex = Math.min(this.results.length - 1, Math.max(0, index));
+    showResult(index, change = "inspection") {
+        if (!this.results[index]) return;
+        this.resultIndex = index;
         const selection = this.#selectionHistory[this.#selectionHistoryIndex];
         if (selection?.results === this.results) selection.resultIndex = this.resultIndex;
-        const { feature, target } = this.results[this.resultIndex];
-        const observation = vectorInspectionObservation(
-            this.results[this.resultIndex]
-        );
+        const {target} = this.results[index];
+        const observation = vectorInspectionObservation(this.results[index]);
         const navigation = Object.freeze({
             position: this.resultIndex + 1,
             total: this.results.length,
@@ -1359,31 +1495,63 @@ export class VectorFeatureInspectorController {
             return;
         }
         this.result.hidden = false;
-        this.heading.textContent = observation.featureId === null
-            ? "Feature inspector"
-            : `Feature inspector (FID ${observation.featureId})`;
+        const fields = observation.properties;
+        const title = this.#selectionDisplay ?
+            [fields.NAMELSAD, fields.name, fields.NAME, fields.Name, fields.ref, fields.refnum, fields.number]
+                .find(value => typeof value === "string" && value.trim()) :
+            fields.name ?? fields.NAME ?? fields.Name;
+        if (typeof title === "string" && title.trim()) this.heading.textContent = title.trim();
+        else if (observation.featureId === null) this.heading.textContent = "Feature inspector";
+        else this.heading.textContent = `Feature ${observation.featureId}`;
         this.heading.title = this.heading.textContent;
         if (this.filterButton) this.filterButton.hidden = false;
         this.setStyleEditingEnabled(this.styleEditingEnabled);
-        this.zoomFeatureButton.disabled = observation.focus === null;
-        this.zoomFeatureButton.title = observation.focus === null ? "Feature location is unavailable for this selection." : "";
-        if (this.lastSample) this.status.textContent = this.lastSample.message;
+        this.#cancelFeatureZoom();
+        this.zoomFeatureButton.disabled = observation.focus === null && !this.#detailsActive;
+        if (this.lastSample) this.#showZoomStatus(null);
         this.position.textContent = `${navigation.position} of ${navigation.total}`;
         this.previous.disabled = !navigation.canPrevious;
         this.next.disabled = !navigation.canNext;
+        this.featureProfileButton.hidden = this.#selectionDisplay !== null;
         this.featureProfileButton.disabled = !Object.values(observation.properties).some(isNumericFeatureValue);
         this.#showAttributes(this.results[this.resultIndex]);
-        this.#drawFeatureHighlight(target, displayFeature ?? feature);
+        this.#highlightCurrentFeature();
         this.onCurrentObservationChange(observation, navigation, change);
     }
 
-    /** Draw a clicked feature or retain a focused Lasso shape that follows its view's visibility.
-     * @param {InspectedVectorFeature["target"]} target Source and optional WMS publication.
-     * @param {InspectedVectorFeature["feature"]} feature Identified result or lasso display geometry.
+    /** Follow a selected map shape only while the feature details task is active.
+     * @param {string|number} id Native ID of the clicked outline or marker.
      * @return {void}
      */
-    #drawFeatureHighlight(target, feature) {
+    inspectLassoFeature(id) {
+        if (!this.#detailsActive || !this.#selectionDisplay ||
+            (typeof id !== "string" && !Number.isSafeInteger(id))) return;
+        const index = this.results.findIndex(row => row.feature.id === String(id));
+        if (index >= 0 && index !== this.resultIndex) this.showResult(index);
+    }
+
+    /** Match the inspected row to its authorized lasso shape, independently of display order.
+     * An unsafe numeric ID cannot distinguish adjacent 64-bit records.
+     * @return {void}
+     */
+    #highlightCurrentFeature() {
+        if (this.#selectionDisplay && !this.#detailsActive) return;
+        const {target, feature} = this.results[this.resultIndex];
+        const shape = this.#selectionDisplay?.geometry?.features?.find(candidate =>
+            (typeof candidate.id === "string" || Number.isSafeInteger(candidate.id)) &&
+            String(candidate.id) === feature.id);
+        this.#drawFeatureHighlight(target, shape ?? feature);
+    }
+
+    /** Show the current point or focused selection using the existing feature overlay.
+     * @param {InspectedVectorFeature["target"]} target Source and optional WMS publication.
+     * @param {InspectedVectorFeature["feature"]} feature Identified result or lasso display geometry.
+     * @param {boolean} [preview=false] Keep a point preview independent of any retained Lasso.
+     * @return {void}
+     */
+    #drawFeatureHighlight(target, feature, preview = false) {
         this.clearHighlight();
+        this.#showingPointPreview = preview;
         if (target.publication && typeof feature.id === "string" && feature.id.length > 0) {
             const highlightLayer = this.leaflet.tileLayer.wms(this.wmsUrl, {
                 layers: target.publication.layerName,
@@ -1395,25 +1563,44 @@ export class VectorFeatureInspectorController {
                 maxZoom: 22,
             });
             this.highlightLayer = highlightLayer.addTo(this.map);
-        } else if (feature.geometry !== null) {
-            this.highlightLayer = this.leaflet.geoJSON(feature, {
-                style: HIGHLIGHT_STYLE,
-                pointToLayer: (_pointFeature, latlng) =>
-                    this.leaflet.circleMarker(latlng, HIGHLIGHT_STYLE),
-            });
-            if (this.#selectionDisplay) this.#syncLassoHighlight(this.getSelectionTargets());
-            else this.highlightLayer.addTo(this.map);
+            return;
         }
+        const lasso = this.#selectionDisplay !== null && !preview;
+        if (feature.geometry !== null) {
+            const style = lasso ? LASSO_FOCUS_STYLE : HIGHLIGHT_STYLE;
+            this.highlightLayer = this.leaflet.geoJSON(feature, {
+                ...style,
+                pointToLayer: (_point, position) => this.leaflet.circleMarker(position,
+                    lasso ? {...style, radius: 8, fill: true, fillOpacity: 1} : style),
+            });
+            if (lasso) {
+                const label = this.document.createElement("span");
+                label.textContent = this.heading.textContent;
+                this.highlightLayer.bindTooltip(label, {permanent: true, direction: "top", offset: [0, -7],
+                    className: "lasso-feature-label", interactive: false, opacity: 1});
+            }
+        }
+        if (lasso) this.#syncLassoHighlight(this.getSelectionTargets());
+        else this.highlightLayer?.addTo(this.map);
     }
 
-    /** Show the focused Lasso feature only while its retained view is visible.
+    /** Keep the inspected shape above the selection while its layer is visible and describe any display limits.
      * @param {VectorSelectionTarget[]} targets Current selectable views, including hidden ones.
      * @return {void}
      */
     #syncLassoHighlight(targets) {
-        if (!this.#selectionDisplay || !this.highlightLayer) return;
+        if (this.#showingPointPreview || !this.#selectionDisplay) return;
         const visible = targets.some(target => target.key === this.#selectionDisplay.key && target.visible);
-        setMapOverlayVisible(this.map, this.highlightLayer, visible);
+        if (this.highlightLayer) {
+            setMapOverlayVisible(this.map, this.highlightLayer, visible);
+            if (visible) this.highlightLayer.bringToFront();
+        }
+        this.highlightStatus.hidden = false;
+        this.highlightStatus.setAttribute("data-highlighted", String(visible && !!this.highlightLayer));
+        if (!this.highlightLayer) this.highlightStatus.textContent = "No map highlight is available for this feature.";
+        else if (!visible) this.highlightStatus.textContent = "Show this layer in Map layers to see the highlight.";
+        else this.highlightStatus.textContent = this.#selectionDisplay.geometry.simplified
+            ? "Highlighted with a simplified shape or point" : "";
     }
 
     /**
@@ -1448,7 +1635,7 @@ export class VectorFeatureInspectorController {
             const term = this.document.createElement("dt");
             term.textContent = "Attributes";
             const description = this.document.createElement("dd");
-            description.textContent = "No user-facing attributes were returned.";
+            description.textContent = "No attributes to show.";
             this.attributes.append(term, description);
         } else {
             for (const entry of entries) {
@@ -1467,9 +1654,12 @@ export class VectorFeatureInspectorController {
      * @return {void}
      */
     clearResults() {
+        this.#cancelFeatureZoom();
         this.results = [];
         this.resultIndex = 0;
         this.result.hidden = true;
+        this.layerName.textContent = "";
+        this.status.hidden = false;
         this.heading.textContent = "Feature inspector";
         this.heading.title = this.heading.textContent;
         this.#updateTimeSeriesAction(0);
@@ -1494,6 +1684,8 @@ export class VectorFeatureInspectorController {
      * @return {void}
      */
     clearHighlight() {
+        this.highlightStatus.hidden = true;
+        this.#showingPointPreview = false;
         if (this.highlightLayer !== null) {
             this.map.removeLayer(this.highlightLayer);
             this.highlightLayer = null;
@@ -1520,6 +1712,7 @@ export class VectorFeatureInspectorController {
         this.styleButton.removeEventListener("click", this.onOpenStyle);
         this.filterButton?.removeEventListener("click", this.onOpenFilter);
         this.zoomFeatureButton.removeEventListener("click", this.onZoomFeature);
+        this.zoomLayerButton.removeEventListener("click", this.onZoomLayer);
         this.previous.removeEventListener("click", this.onPrevious);
         this.next.removeEventListener("click", this.onNext);
         this.previousSelection.removeEventListener("click", this.onPreviousSelection);

@@ -45,8 +45,8 @@ class Node:
     Attributes:
         op: Source, literal, operator or statistic name.
         args: Child expressions supplying this node's operands or arguments.
-        value: Numeric literal for "number", or the raster variable for "source"
-            and selected-area functions in a pixel formula.
+        value: Numeric literal for "number", or the raster variable for "source",
+            an independent sum term or a selected-area function in a pixel formula.
         boolean: Whether the expression produces a true/false condition.
         scalar: Whether the expression produces one value rather than pixel values.
         depth: Number of levels from this node to its deepest child.
@@ -286,6 +286,32 @@ class PixelExpressionParser(Parser):
         super().__init__(text, "")
         self.aliases = aliases
 
+    def read_available_sum(self) -> Node:
+        """Bind each term of a whole-formula sum to the raster that supplies it.
+
+        Returns:
+            A sum whose terms can be skipped independently at missing pixels.
+        Raises:
+            ProcessingError: If any term lacks a single raster or uses area statistics.
+        """
+        self.take("sum_available")
+        self.take("(")
+        terms = []
+        while True:
+            term = self.expression()
+            names = {node.value for node in walk(term) if node.op == "source"}
+            if len(names) != 1 or any(node.op in AREA_FUNCTIONS for node in walk(term)):
+                raise self.error(
+                    "Use one raster per sum_available term, for example "
+                    "sum_available(a <= 110, b >= 20)"
+                )
+            terms.append(self.node("sum_term", (term,), value=names.pop()))
+            if self.tokens[self.index][0] != ",":
+                break
+            self.take(",")
+        self.take(")")
+        return self.node("sum_available", tuple(terms))
+
     def read_operand(self, token: str) -> Node:
         """Return a raster variable, calculator function call or number.
 
@@ -374,9 +400,11 @@ def compile_expression(text: str, alias: str) -> Node:
         or root.boolean
         or not any(node.op in FUNCTIONS for node in nodes)
     ):
-        raise parser.error("A calculation must produce a scalar aggregate result")
+        raise parser.error(
+            "The formula must return one value for the area, for example mean(a)"
+        )
     if not any(node.op == "source" for node in nodes):
-        raise parser.error("A calculation must reference its raster")
+        raise parser.error("Use a in the formula to refer to the input raster")
     return root
 
 
@@ -392,7 +420,10 @@ def compile_pixel_expression(text: str, aliases: frozenset[str]) -> Node:
         ProcessingError: If the formula has invalid syntax or names no raster.
     """
     parser = PixelExpressionParser(text, aliases)
-    root = parser.expression()
+    if parser.tokens[0][0] == "sum_available" and parser.tokens[1][0] == "(":
+        root = parser.read_available_sum()
+    else:
+        root = parser.expression()
     if parser.tokens[parser.index][0]:
         raise parser.error("Unexpected trailing input")
     if root.scalar:
@@ -483,7 +514,9 @@ def evaluate_pixel_expression(
         area_statistics: Completed statistics keyed by raster name and statistic,
             for example area_statistics["a"]["mean"] for area_mean(a).
     Returns:
-        Float64 tile with NaN wherever an input or intermediate value is invalid.
+        Float64 tile with NaN for invalid arithmetic or missing inputs. A
+        sum_available formula skips missing rasters and requires at least one
+        sample. Undefined arithmetic on an available sample still gives NaN.
     """
 
     def evaluate(node: Node) -> NDArray[np.float64] | np.float64:
@@ -504,6 +537,15 @@ def evaluate_pixel_expression(
         return np.where(valid, value, np.nan)
 
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        if root.op == "sum_available":
+            total = np.zeros_like(next(iter(samples.values())))
+            covered = np.zeros(total.shape, dtype=bool)
+            for term in root.args:
+                present = np.isfinite(samples[cast(str, term.value)])
+                np.add(total, evaluate(term.args[0]), out=total, where=present)
+                covered |= present
+            total[~covered | ~np.isfinite(total)] = np.nan
+            return total
         result = evaluate(root)
         # Area calls can supply scalars throughout the formula. Apply their
         # rasters' cell coverage once, including when the entire result is scalar.

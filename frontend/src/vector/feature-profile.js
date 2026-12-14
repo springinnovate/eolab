@@ -2,7 +2,6 @@
 
 /** @typedef {import("./inspection-observation.js").VectorInspectionObservation} VectorInspectionObservation */
 import {
-    formatSeriesNumber,
     renderStackedSeriesChart,
 } from "../charts/series-chart.js";
 
@@ -308,6 +307,7 @@ export class VectorFeatureProfileController {
         this.onNavigateFeature = onNavigateFeature;
         this.onFeatureZoom = onFeatureZoom;
         this.document = documentContext;
+        this.getFieldDisplay = getFieldDisplay;
         this.panel = documentContext.querySelector("#vector-feature-profile");
         this.heading = documentContext.querySelector(
             "#vector-feature-profile-heading"
@@ -562,8 +562,14 @@ export class VectorFeatureProfileController {
         this.direction.value = settings.direction;
         this.chartType.value = settings.chartType;
         const attributes = this.currentObservation.properties;
+        const formats = this.getFieldDisplay(this.currentObservation.sourceId)?.formats ?? {};
+        this.fieldDisplay = new Map(Object.keys(attributes).map(name => {
+            const format = Object.hasOwn(formats, name) ? formats[name] : null;
+            const label = format?.displayName && format.displayName !== name ? `${format.displayName} (${name})` : name;
+            return [name, {label, unit: [format?.currency, format?.unit].filter(Boolean).join(" ")}];
+        }));
         this.chooser.update(new Map(numericFeatureFields(this.currentObservation).map(name =>
-            [name, String(attributes[name])])), settings.selectedFields);
+            [name, this.#reading(name, attributes[name])])), settings.selectedFields, this.fieldDisplay);
         const count = settings.selectedFields.length;
         this.plotPanel.fieldButton.textContent = count > 1 ? count + " fields" : "Choose fields";
         if (!settings.selectedFields.includes(this.selectedField)) this.selectedField = null;
@@ -571,6 +577,11 @@ export class VectorFeatureProfileController {
             this.currentObservation,
             settings
         );
+        for (const point of profile.points) {
+            const field = this.fieldDisplay.get(point.fieldName);
+            if (profile.xScale === "ordinal" && field) point.xLabel = field.label;
+            point.unit = field?.unit;
+        }
         if (!this.plotPanel.values.hidden) this.#renderTable(profile, settings.chartType === "stacked");
         this.#renderProfileChart(profile, settings, presentation.heading);
         if (this.selectedField !== null) this.#selectField(this.selectedField);
@@ -606,9 +617,9 @@ export class VectorFeatureProfileController {
             ? "One field has no numeric value." : profile.missingCount + " fields have no numeric value.";
         if (!this.plotPanel.values.hidden) return;
         this.figure.hidden = false;
-        const first = profile.points[0].fieldName;
+        const first = this.#fieldLabel(profile.points[0].fieldName);
         this.chartTitle.textContent = profile.points.length === 1 ? first :
-            profile.xScale === "numeric" ? first + " – " + profile.points.at(-1).fieldName : "";
+            profile.xScale === "numeric" ? first + " – " + this.#fieldLabel(profile.points.at(-1).fieldName) : "";
         this.chartTitle.hidden = stacked || this.chartTitle.textContent === "";
         const rendered = stacked ? this.#drawStackedProfile(profile.points, heading)
             : renderVectorFieldChart({
@@ -625,9 +636,8 @@ export class VectorFeatureProfileController {
                 yAxisLabel: "Value",
                 ariaLabel: `${settings.chartType} chart of ${profile.finiteCount} ` +
                     `numeric fields for ${this.currentObservation.layerLabel}.`,
-                pointAccessibleLabel: (point) => `${point.fieldName}: ` +
-                    `${formatSeriesNumber(point.yValue)}`,
-                pointTooltip: point => point.fieldName + " · " + point.yValue,
+                pointAccessibleLabel: point => this.#fieldLabel(point.fieldName) + ": " + this.#reading(point.fieldName, point.yValue),
+                pointTooltip: point => this.#fieldLabel(point.fieldName) + " · " + this.#reading(point.fieldName, point.yValue),
                 onPointSelect: point => this.#selectField(point.fieldName),
             });
         if (rendered === null) {
@@ -651,13 +661,32 @@ export class VectorFeatureProfileController {
             chart: this.chart,
             legend: this.legend,
             width: this.plotPanel.width || undefined,
-            series: points.map(point => ({id: point.fieldName, label: point.fieldName, points: [point]})),
+            series: points.map(point => ({id: point.fieldName, label: this.#fieldLabel(point.fieldName), points: [point]})),
             rowLabels: [featureLabel],
             valueAxisLabel: "Value",
             ariaLabel: `Stacked bars for ${featureLabel}`,
-            describePoint: point => `${point.fieldName}: ${point.yValue}`,
+            describePoint: point => this.#fieldLabel(point.fieldName) + ": " + this.#reading(point.fieldName, point.yValue),
             onPointSelect: point => this.#selectField(point.fieldName),
         });
+    }
+
+    /** Identify a measurement by display name and original field.
+     * @param {string} name Source field.
+     * @return {string} Field label, including the source name when renamed.
+     */
+    #fieldLabel(name) {
+        return this.fieldDisplay.get(name)?.label ?? name;
+    }
+
+    /** Keep the exact original measurement alongside its configured units.
+     * @param {string} name Source field.
+     * @param {unknown} value Original reading or missing value.
+     * @return {string} Reading with units, or the missing-value label.
+     */
+    #reading(name, value) {
+        if (!isNumericFeatureValue(value)) return "No value";
+        const unit = this.fieldDisplay.get(name)?.unit;
+        return unit ? `${value} ${unit}` : String(value);
     }
 
     /** @return {Object|null} Mutable settings for the current source. */
@@ -674,7 +703,7 @@ export class VectorFeatureProfileController {
     #selectField(field) {
         this.selectedField = field;
         const value = this.currentObservation.properties[field];
-        this.selectionText.textContent = field + " · " + (isNumericFeatureValue(value) ? String(value) : "No value");
+        this.selectionText.textContent = this.#fieldLabel(field) + " · " + this.#reading(field, value);
         this.selection.hidden = false;
         for (const [name, button] of this.fieldCells) {
             button.setAttribute("aria-pressed", String(name === field));
@@ -725,7 +754,7 @@ export class VectorFeatureProfileController {
      */
     #renderPresentation(presentation) {
         if (presentation === null) {
-            this.heading.textContent = "One feature";
+            this.heading.textContent = "Feature plot";
             this.context.textContent = "";
             this.context.hidden = true;
             this.onPresentationChange(null);
@@ -777,13 +806,13 @@ export class VectorFeatureProfileController {
             const button = this.document.createElement("button");
             button.type = "button";
             button.classList.add("summary-text-button");
-            button.textContent = point.fieldName;
+            button.textContent = this.#fieldLabel(point.fieldName);
             button.setAttribute("aria-pressed", "false");
             this.fieldCells.set(point.fieldName, button);
             button.addEventListener("click", () => this.#selectField(point.fieldName));
             field.append(button);
             const value = this.document.createElement("td");
-            value.textContent = point.yValue === null ? "No value" : String(point.yValue);
+            value.textContent = this.#reading(point.fieldName, point.yValue);
             const x = this.document.createElement("td");
             x.textContent = point.xLabel;
             x.hidden = hideX;

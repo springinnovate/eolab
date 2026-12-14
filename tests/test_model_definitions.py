@@ -60,17 +60,31 @@ def test_choice_parameter_rejects_invalid_recipe_values(change: dict[str, Any]) 
         ChoiceParameter.model_validate({**document, **change})
 
 
+@pytest.fixture(scope="module")
+def installed_models() -> ModelRegistry:
+    """Load the read-only model library once for validation tables.
+
+    Returns:
+        Installed definitions whose to_document method creates independent edits.
+
+    Raises:
+        ProcessingError: If any installed definition cannot be loaded.
+    """
+    return ModelRegistry.load_installed()
+
+
 @pytest.mark.parametrize("missing_field", ["source", "primary_input"])
 def test_registry_requires_matching_primary_source_declarations(
-    monkeypatch: pytest.MonkeyPatch, missing_field: str
+    installed_models: ModelRegistry, monkeypatch: pytest.MonkeyPatch, missing_field: str
 ) -> None:
     """Require the primary-source callback and its input name together or neither.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         monkeypatch: Isolated trusted-operation registration.
         missing_field: Half of the primary-source declaration to remove.
     """
-    definition = ModelRegistry.load_installed().get("raster-clip", "1.1.0")
+    definition = installed_models.get("raster-clip", "1.1.0")
     original = operation_registry.get_model_operation("raster.clip.v1")
     monkeypatch.setattr(
         definitions,
@@ -85,22 +99,32 @@ def test_registry_requires_matching_primary_source_declarations(
 
 
 @pytest.mark.parametrize("explicit_type", [False, True])
-@pytest.mark.parametrize(("output_kind", "media_type"), [
-    ("vector", "application/json"), ("report", "application/json"),
-    ("statistics", "text/csv"), ("timeSeries", "application/json"),
-])
+@pytest.mark.parametrize(
+    ("output_kind", "media_type"),
+    [
+        ("vector", "application/json"),
+        ("report", "application/json"),
+        ("statistics", "text/csv"),
+        ("timeSeries", "application/json"),
+    ],
+)
 def test_registry_rejects_an_unsupported_primary_result(
-    monkeypatch: pytest.MonkeyPatch, explicit_type: bool, output_kind: str, media_type: str
+    installed_models: ModelRegistry,
+    monkeypatch: pytest.MonkeyPatch,
+    explicit_type: bool,
+    output_kind: str,
+    media_type: str,
 ) -> None:
     """Reject primary formats or presentations that cannot appear in a public result.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         monkeypatch: Isolated trusted-operation registration.
         explicit_type: Whether YAML declares the type or uses the operation's default.
         output_kind: Registered primary output kind.
         media_type: Declared file format for the download presentation.
     """
-    document = ModelRegistry.load_installed().get("raster-clip", "1.1.0").to_document()
+    document = installed_models.get("raster-clip", "1.1.0").to_document()
     original = operation_registry.get_model_operation("raster.clip.v1")
     registry = {
         **operation_registry.OPERATIONS,
@@ -418,13 +442,16 @@ def test_yaml_rejects_unsupported_or_unbounded_documents(document: bytes) -> Non
         {"version": "20261204.202612041230.12345678901"},
     ],
 )
-def test_definition_rejects_invalid_contract_fields(change: dict[str, Any]) -> None:
+def test_definition_rejects_invalid_contract_fields(
+    installed_models: ModelRegistry, change: dict[str, Any]
+) -> None:
     """Reject unknown fields and unsupported schema shapes.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         change: Top-level invalid replacement fields.
     """
-    value = ModelRegistry.load_installed().get("raster-summary", "1.1.0").to_document()
+    value = installed_models.get("raster-summary", "1.1.0").to_document()
     with pytest.raises(ValidationError):
         ModelDefinition.model_validate({**value, **change})
 
@@ -432,14 +459,17 @@ def test_definition_rejects_invalid_contract_fields(change: dict[str, Any]) -> N
 @pytest.mark.parametrize(
     "kind", ["operation", "input", "output", "default", "parameter", "duplicate"]
 )
-def test_registry_rejects_definitions_that_cannot_execute(kind: str) -> None:
+def test_registry_rejects_definitions_that_cannot_execute(
+    installed_models: ModelRegistry, kind: str
+) -> None:
     """Fail library readiness rather than hide incompatible installed recipes.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         kind: ModelSchema mismatch introduced into a valid recipe.
     """
-    definition = ModelRegistry.load_installed().get("raster-summary", "1.1.0")
-    value = copy.deepcopy(definition.to_document())
+    definition = installed_models.get("raster-summary", "1.1.0")
+    value = definition.to_document()
     if kind == "operation":
         value["steps"][0]["operation"] = "python.shell.v1"
     elif kind == "input":
@@ -473,10 +503,13 @@ def test_model_defaults_bind_to_existing_aggregate_contract() -> None:
 @pytest.mark.parametrize(
     "kind", ["path", "parameter", "formula", "digest", "area", "input", "nan"]
 )
-def test_model_submission_rejects_invalid_bindings(kind: str) -> None:
+def test_model_submission_rejects_invalid_bindings(
+    installed_models: ModelRegistry, kind: str
+) -> None:
     """Reject arbitrary paths, unknown fields, unavailable identities and bad formulas.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         kind: Invalid public input to exercise.
     """
     value = summary_request()
@@ -496,7 +529,7 @@ def test_model_submission_rejects_invalid_bindings(kind: str) -> None:
         value["parameters"]["summary"] = float("nan")
     with pytest.raises((ProcessingError, ValidationError)):
         build_model_calculation_request(
-            ModelRunRequest.model_validate(value), ModelRegistry.load_installed()
+            ModelRunRequest.model_validate(value), installed_models
         )
 
 
@@ -567,18 +600,20 @@ def test_saved_model_input_endpoint_preserves_ownership_and_expiry() -> None:
         assert client.get(path).status_code == 410
 
 
-@pytest.mark.parametrize("kind", ["selectedArea", "catalogSelection", "polygonGroup"])
-def test_clip_recipe_records_explicit_area_inputs(kind: str) -> None:
+@pytest.mark.parametrize("kind", ["selectedArea", "catalogSelection"])
+def test_clip_recipe_records_explicit_area_inputs(
+    installed_models: ModelRegistry, kind: str
+) -> None:
     """Record each explicit Raster clip area in the execution request and run.
 
     Args:
-        kind: Supported box, filtered polygon layer or polygon group area.
+        installed_models: Read-only source of validated recipe templates.
+        kind: A selected box or a filtered polygon layer.
     """
     from eolab_app.processing.clip_models import ClipJobRequest
     from eolab_app.processing.model_run_contracts import ModelInvocation
 
-    registry = ModelRegistry.load_installed()
-    definition = registry.get("raster-clip", "1.1.0")
+    definition = installed_models.get("raster-clip", "1.1.0")
     assert (
         ModelDefinition.model_validate(
             parse_yaml(export_yaml(definition.to_document()))
@@ -601,30 +636,10 @@ def test_clip_recipe_records_explicit_area_inputs(kind: str) -> None:
     }
     if kind == "catalogSelection":
         body["inputs"]["area"] = {"kind": kind, "selection": selection}
-    elif kind == "polygonGroup":
-        body["inputs"]["area"] = {
-            "kind": kind,
-            "name": "AOI layers",
-            "members": [
-                {"label": "Countries", "selection": selection},
-                {
-                    "label": "Watersheds",
-                    "selection": {**selection, "itemId": "watersheds"},
-                },
-            ],
-        }
     request, invocation = build_model_calculation_request(
-        ModelRunRequest.model_validate(body), registry
+        ModelRunRequest.model_validate(body), installed_models
     )
     assert isinstance(request, ClipJobRequest)
-    if kind == "polygonGroup":
-        from eolab_app.processing.model_operations import get_model_operation
-
-        selections = get_model_operation("raster.clip.v1").vector_selections(request)
-        assert [
-            source.model_dump(mode="json", by_alias=True)
-            for source in selections.values()
-        ] == [member["selection"] for member in body["inputs"]["area"]["members"]]
     assert invocation.parameters == {} and invocation.inputs == body["inputs"]
     assert (
         ModelInvocation.model_validate_json(invocation.model_dump_json(by_alias=True))
@@ -637,17 +652,18 @@ def test_clip_recipe_records_explicit_area_inputs(kind: str) -> None:
     [
         {"kind": "wholeRaster"},
         {"kind": "polygonArea", "reference": {"id": "a" * 32, "checksum": "b" * 64}},
-        {"kind": "polygonGroup", "name": "No members", "members": []},
     ],
 )
-def test_clip_model_rejects_unsupported_area_kinds(area: dict[str, Any]) -> None:
+def test_clip_model_rejects_unsupported_area_kinds(
+    installed_models: ModelRegistry, area: dict[str, Any]
+) -> None:
     """Models cannot bypass the clip operation's explicit-area contract.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         area: An area supported by summaries but not by clip submission.
     """
-    registry = ModelRegistry.load_installed()
-    definition = registry.get("raster-clip", "1.1.0")
+    definition = installed_models.get("raster-clip", "1.1.0")
     body = summary_request()
     body["parameters"] = {}
     body["model"] = {
@@ -657,7 +673,9 @@ def test_clip_model_rejects_unsupported_area_kinds(area: dict[str, Any]) -> None
     }
     body["inputs"]["area"] = area
     with pytest.raises(ProcessingError, match="inputs"):
-        build_model_calculation_request(ModelRunRequest.model_validate(body), registry)
+        build_model_calculation_request(
+            ModelRunRequest.model_validate(body), installed_models
+        )
 
 
 def test_clip_recipe_rejects_extra_parameters_and_mismatched_output_contract() -> None:
@@ -683,15 +701,16 @@ def test_clip_recipe_rejects_extra_parameters_and_mismatched_output_contract() -
     "model_id,wrong_type", [("raster-summary", "raster"), ("raster-clip", "statistics")]
 )
 def test_recipe_cannot_mislabel_its_operation_output(
-    model_id: str, wrong_type: str
+    installed_models: ModelRegistry, model_id: str, wrong_type: str
 ) -> None:
     """YAML labels may change, but its declared scientific type must match execution.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         model_id: Installed recipe to change.
         wrong_type: Type inconsistent with the registered operation.
     """
-    document = ModelRegistry.load_installed().get(model_id, "1.1.0").to_document()
+    document = installed_models.get(model_id, "1.1.0").to_document()
     next(iter(document["outputs"].values()))["type"] = wrong_type
     with pytest.raises(ProcessingError, match="operation contract"):
         ModelRegistry((ModelDefinition.model_validate(document),))
@@ -813,17 +832,16 @@ def test_downstream_recipe_binds_fixed_sources_and_settings(tmp_path: Path) -> N
         "invalid_cutoff",
     ],
 )
-def test_fixed_downstream_inputs_reject_invalid_recipe_contracts(problem: str) -> None:
+def test_fixed_downstream_inputs_reject_invalid_recipe_contracts(
+    installed_models: ModelRegistry, problem: str
+) -> None:
     """Reject invalid configured sources or numerical settings when loading a recipe.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         problem: Missing configuration, invalid value or mismatched operation argument.
     """
-    document = (
-        ModelRegistry.load_installed()
-        .get("downstream-beneficiaries", "5.0.0")
-        .to_document()
-    )
+    document = installed_models.get("downstream-beneficiaries", "5.0.0").to_document()
     binding = document["steps"][0]["inputs"]["hydrology"]
     if problem == "missing_source":
         del binding["value"]["dem"]
@@ -856,11 +874,13 @@ class CalibrationSettings(BaseModel):
 
 @pytest.fixture
 def calibration_recipe(
+    installed_models: ModelRegistry,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[dict[str, Any], list[Any]]:
     """Register a non-hydrology operation with its own configurable input schema.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         monkeypatch: Isolated operation registration restored after the test.
 
     Returns:
@@ -868,9 +888,7 @@ def calibration_recipe(
     """
     from eolab_app.processing.aggregate_models import AggregateJobRequest
 
-    document = (
-        ModelRegistry.load_installed().get("raster-summary", "1.1.0").to_document()
-    )
+    document = installed_models.get("raster-summary", "1.1.0").to_document()
     original = operation_registry.get_model_operation("raster.aggregate.v1")
     captured: list[Any] = []
 
@@ -1003,16 +1021,18 @@ def test_operation_rejects_fixed_configuration_outside_its_schema(
 
 @pytest.mark.parametrize("extra", ["hydrology", "arbitrary"])
 def test_saved_invocation_rejects_extra_fields(
+    installed_models: ModelRegistry,
     extra: str,
 ) -> None:
     """Saved model inputs reject fields outside the invocation schema.
 
     Args:
+        installed_models: Read-only source of validated recipe templates.
         extra: Undeclared metadata field.
     """
     _, invocation = build_model_calculation_request(
         ModelRunRequest.model_validate(summary_request()),
-        ModelRegistry.load_installed(),
+        installed_models,
     )
     saved = invocation.model_dump(mode="json", by_alias=True)
     saved[extra] = {}

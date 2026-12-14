@@ -33,7 +33,6 @@
 /** Composed vector metadata available without opening the original file.
  * @typedef {Object} VectorInputSource
  * @property {string} key Map-layer identity, independent of its visibility.
- * @property {string} [viewId] Persistent identity used to find polygon group members after a reload.
  * @property {string} label User-facing layer name.
  * @property {{group:string,label:string}} [originLabels] Source owner’s display text for grouped pickers.
  * @property {"point"|"line"|"polygon"} geometryKind Native geometry family.
@@ -208,11 +207,10 @@ function restoreVectorInput(state, value, definition) {
 /** Name a saved vector selection from its original document or file layer.
  * @param {Object} selection Path-free vector identity saved with the run.
  * @param {Object<string,string>} [names] Names of the run's retained input documents.
- * @param {string} [label] Map label saved for a group member, defaulting to its file layer name.
  * @return {string} Original layer name for run details.
  */
-export function savedVectorLayerName(selection, names, label = selection.layerName) {
-    return names?.[(selection.reference ?? selection.polygonArea)?.id] ?? label;
+export function savedVectorLayerName(selection, names) {
+    return names?.[(selection.reference ?? selection.polygonArea)?.id] ?? selection.layerName;
 }
 
 /** Describe a saved vector input using configured field labels and its captured filter.
@@ -405,6 +403,9 @@ class VectorInputView {
         this.description.textContent = state.capturedSource ? "Uses the selected features captured when this setup opened." : captured ? `Uses the original run's selection. ${this.ui.describeFilter(captured.filter)}` :
             source ? state.featureScope === "all" ? "All features are included, regardless of the layer's map filter or visibility."
                 : `Uses the layer's filter when you run the tool. ${this.ui.describeFilter(source.filter)}` : emptyLabel ? "" : "Add a vector dataset to Map layers to choose it here.";
+        if (!captured && !state.capturedSource && source?.selection?.kind === "localVector" && source.originLabels) {
+            this.description.textContent += " " + source.originLabels.label;
+        }
         this.status.textContent = state.selectionError || (unavailableFields.length ? `No eligible fields are available for: ${unavailableFields.join(", ")}.` : "");
         try { captureVectorInput(state, this.definition); return true; } catch { return false; }
     }

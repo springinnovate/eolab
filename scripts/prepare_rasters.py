@@ -11,8 +11,6 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 
-from osgeo import gdal
-
 
 def expand_inputs(patterns: list[str]) -> list[Path]:
     """Expand filenames and glob patterns into distinct, ordered input paths.
@@ -61,6 +59,8 @@ def prepare_raster(source_path: Path, output_path: Path, resampling: str) -> Non
         RuntimeError: If GDAL cannot read, reproject or encode the raster.
         OSError: If temporary files or the finished output cannot be written.
     """
+    from osgeo import gdal
+
     with (
         gdal.ExceptionMgr(),
         gdal.config_option("GDAL_TIFF_INTERNAL_MASK", "YES"),
@@ -122,13 +122,13 @@ def prepare_raster(source_path: Path, output_path: Path, resampling: str) -> Non
 
 
 def main(arguments: list[str] | None = None) -> int:
-    """Prepare a batch of rasters, skipping existing outputs and reporting failures.
+    """Prepare COGs and fill in missing catalog sidecars for the completed rasters.
 
     Args:
         arguments: CLI arguments, or None to read the process command line.
 
     Returns:
-        Zero when every file was converted or skipped, one for conversion
+        Zero when all output pairs are present, one for conversion or sidecar
         failures, or 130 when the user interrupts the batch.
 
     Raises:
@@ -165,33 +165,55 @@ def main(arguments: list[str] | None = None) -> int:
         parser.error(str(error))
 
     converted = skipped = failed = 0
+    missing_sidecars: dict[Path, tuple[Path, Path]] = {}
+    sidecar_failures = 0
     try:
         for index, (output, source) in enumerate(outputs.items(), start=1):
             if output.exists():
                 print(f"Skip existing: {output}", flush=True)
                 skipped += 1
-                continue
-            print(
-                f"[{index}/{len(outputs)}] Converting {source} -> {output}", flush=True
-            )
+            else:
+                print(
+                    f"[{index}/{len(outputs)}] Converting {source} -> {output}",
+                    flush=True,
+                )
+                try:
+                    prepare_raster(source, output, args.resampling)
+                    converted += 1
+                except FileExistsError:
+                    print(f"Skip existing: {output}", flush=True)
+                    skipped += 1
+                except (ImportError, RuntimeError, ValueError, OSError) as error:
+                    print(f"Failed: {source}: {error}", file=sys.stderr, flush=True)
+                    failed += 1
+                    continue
+            sidecar = output.with_name(output.name + ".eolab.yaml")
+            if not sidecar.is_file():
+                missing_sidecars[sidecar] = (output, source)
+        if missing_sidecars:
             try:
-                prepare_raster(source, output, args.resampling)
-                converted += 1
-            except FileExistsError:
-                print(f"Skip existing: {output}", flush=True)
-                skipped += 1
-            except (RuntimeError, ValueError, OSError) as error:
-                print(f"Failed: {source}: {error}", file=sys.stderr, flush=True)
-                failed += 1
+                from raster_sidecars import write_missing_sidecars
+            except ImportError as error:
+                print(f"Catalog sidecar setup failed: {error}", file=sys.stderr)
+                sidecar_failures = len(missing_sidecars)
+            else:
+                sidecar_failures = write_missing_sidecars(missing_sidecars)
     except KeyboardInterrupt:
         print(
             "Interrupted. Completed outputs are kept; rerun to continue.",
             file=sys.stderr,
         )
         return 130
+    if sidecar_failures:
+        print(
+            "Sidecars could not be completed. Rerun the same command to finish the existing COGs.",
+            file=sys.stderr,
+        )
     print(f"Converted: {converted}; skipped: {skipped}; failed: {failed}.")
-    return 1 if failed else 0
+    return 1 if failed or sidecar_failures else 0
 
 
 if __name__ == "__main__":
+    # Direct invocation from a checkout uses the same catalog contract as the scanner.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
     raise SystemExit(main())

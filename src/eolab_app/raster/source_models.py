@@ -31,6 +31,14 @@ class RunArtifactReference(BaseModel):
     artifact_id: str = Field(alias="artifactId", strict=True, pattern=r"^[a-f0-9]{32}$")
 
 
+class PinnedRasterReference(BaseModel):
+    """Identify a fixed numeric raster in the session or shared pin catalog."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    kind: Literal["pinnedRaster"]
+    pin_id: str = Field(alias="pinId", pattern=r"^[a-f0-9]{32}$")
+
+
 class UploadedRasterReference(BaseModel):
     """Identify an immutable GeoTIFF owned by the requesting upload browser."""
 
@@ -178,14 +186,16 @@ RasterSourceReference = (
 )
 """Identify one raster file for a reader, independently of its storage and owner."""
 
-RasterAnalysisSourceReference = RasterSourceReference | TemporalRasterSelection
+RasterAnalysisSourceReference = (
+    RasterSourceReference | TemporalRasterSelection | PinnedRasterReference
+)
 
 
 class RasterSourceRequest(BaseModel):
-    """Request WMS publication of a catalog raster, upload, run file or observation."""
+    """Request WMS publication of a catalog raster, upload, pin, run file or observation."""
 
     model_config = ConfigDict(extra="forbid")
-    source: RasterSourceReference | TemporalRasterSelection
+    source: RasterAnalysisSourceReference
 
 
 class RasterAnalysisSourceRequest(BaseModel):

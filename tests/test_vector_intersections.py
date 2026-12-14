@@ -378,7 +378,8 @@ def test_lasso_keeps_whole_original_polygons_with_field_filters_off(
         predicate=predicate, geometry_type="Polygon",
     )
     bound = asyncio.run(bind_intersections(selection, AsyncMock(), limits=None))
-    with identified_native_polygons(bound, limits=None) as (_, features):
+    with identified_native_polygons(bound, limits=None) as (_, features, total):
+        assert total == len(expected_ids)
         actual = {feature_id: shape(geometry) for feature_id, geometry in features}
     assert sorted(actual) == list(expected_ids)
     for feature_id in expected_ids:
@@ -586,6 +587,7 @@ def test_public_map_filter_requires_the_private_boundary(tmp_path: Path, monkeyp
         assert lasso.status_code == 200, lasso.text
         assert lasso.json() == {
             "matched": 0,
+            "fullyInside": 0,
             "featureIds": [],
             "features": [],
             "geometry": {"type": "FeatureCollection", "features": []},

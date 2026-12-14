@@ -203,7 +203,7 @@ test("rendering diagnostics view model gives every state visible text", () => {
   });
   assert.equal(unavailable.stateClass, "is-unavailable");
   assert.equal(unavailable.statusText, "Rendering: Unavailable");
-  assert.equal(unavailable.values.heap, "Not available");
+  assert.equal(unavailable.values.heap, "—");
   assert.equal(unavailable.observedAtVerb, "Checked");
 });
 
@@ -241,14 +241,14 @@ test("generic unavailability never displays stale metric values", () => {
     observedAtText: null,
     observedAtVerb: null,
     values: {
-      heap: "Not available",
-      cpu: "Not available",
-      requests: "Not available",
-      latestGetMap: "Not available",
-      failures: "Not available",
-      garbageCollection: "Not available",
-      threads: "Not available",
-      uptime: "Not available",
+      heap: "—",
+      cpu: "—",
+      requests: "—",
+      latestGetMap: "—",
+      failures: "—",
+      garbageCollection: "—",
+      threads: "—",
+      uptime: "—",
     },
   });
 });
@@ -288,7 +288,7 @@ test("diagnostics DOM state replaces values without repeating announcements", ()
   assert.equal(elements.disclosure.classList.contains("is-ready"), false);
   assert.equal(elements.disclosure.classList.contains("is-unavailable"), true);
   assert.equal(elements.stateText.textContent, "Rendering: Unavailable");
-  assert.equal(elements.values.heap.textContent, "Not available");
+  assert.equal(elements.values.heap.textContent, "—");
   assert.equal(elements.observed.hidden, true);
   assert.equal(elements.observedAt.textContent, "");
   assert.equal(Object.hasOwn(elements.observedAt, "dateTime"), false);

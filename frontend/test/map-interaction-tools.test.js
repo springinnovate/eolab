@@ -43,16 +43,20 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         const button = new Control();
         button.id = markup.match(/id="([^"]+)"/)[1];
         button.setAttribute('aria-keyshortcuts', markup.match(/aria-keyshortcuts="([^"]+)"/)[1]);
-        button.textContent = contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? contents.trim();
+        button.textContent = markup.match(/aria-label="([^"]+)"/)?.[1] ?? contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? markup.match(/title="([^"]+)"/)?.[1] ?? contents.trim();
         button.dataset.taskMode = mode;
         modeButtons.push(button);
     }
-    const directoryButtons = modeButtons.filter(button => button.id.startsWith('task-'));
+    const directoryButtons = [...modeButtons.filter(button => button.id.startsWith('task-')),
+        modeButtons.find(button => button.id === 'sampler-pan')];
     const document=new Control();document.querySelectorAll=()=>modeButtons;
     document.body = new Control();
     container.focus=()=>{document.activeElement=container;};
     const nodes={'#map-interaction-status':modeStatus,'#lasso-task-page':lassoPage,'#lasso-layer':select,'#lasso-selection-status':status,
         '#clear-lasso-selection':clear,'#resume-lasso-mode':resume,'#lasso-filter-context':filterContext,'#draw-another-lasso':new Control()};
+    for (const id of ['layer-name','layer-icon','layer-palette','instruction','rule','count','report','display-note',
+        'replace','add','remove','undo','redo']) nodes['#lasso-' + id] = new Control();
+    for (const id of ['inspect-lasso-feature','zoom-lasso-selection','show-lasso-layer','clear-lasso-results']) nodes['#' + id] = new Control();
     document.querySelector=selector=>nodes[selector];document.createElement=()=>new Control();
     const capture=new Set();container.setPointerCapture=id=>capture.add(id);container.hasPointerCapture=id=>capture.has(id);container.releasePointerCapture=id=>capture.delete(id);
     const attached = new Set();
@@ -65,16 +69,19 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
     const leaflet = {
         polyline: () => layer(),
         polygon: (_points, options) => Object.assign(layer(), {type:'polygon', options}),
-        geoJSON: geometry => Object.assign(layer(), {geometry}),
+        geoJSON: (geometry, options) => Object.assign(layer(), {geometry, options}),
+        canvas: layer,
+        featureGroup: strokes => Object.assign(layer(), {geometry: strokes[0].geometry, strokes, on(){}}),
         circleMarker: () => layer(),
     };
     let targets=[{key:'hidden-view',label:'Filtered sites',visible:false,filterSummary:'kind matches forest',selection:{collectionId:'vectors',itemId:'sites',assetKey:'data',layerName:'sites',filter:{enabled:true,match:'any',rules:[{field:'kind',operator:'eq',value:'forest'}]}}}];
     const actions=[], inspectionRequests=[];
     const tools=new MapInteractionTools({documentContext:document,map,leaflet,getTargets:()=>targets,
         availability,onActionsChange:active=>actions.push(active),onClearSelection:()=>{},
+        layerKey:()=>null,onLassoTarget(){},navigateSelection(){},showLayer(){},inspectFeature(){},
         onModeRequested:mode=>{ inspectionRequests.push(mode); },
-        selectFeatures:async(target,area,signal)=>{
-            const result=await selectFeatures(target.selection,area,signal);
+        selectFeatures:async(target,area,signal,operation)=>{
+            const result=await selectFeatures(target.selection,area,signal,operation);
             if (!signal.aborted) tools.setSelectionDisplay({key:target.key,polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
         }});
     return {tools,select,status,clear,lassoPage,resume,modeStatus,filterContext,directoryButtons,inspectionRequests,container,document,map,layers,attached,actions,setTargets:next=>{targets=next;},getTargets:()=>targets};
@@ -176,6 +183,25 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     h.tools.dispose();
 });
 
+test('lasso starts on a visible layer and respects an explicit hidden choice during refresh', () => {
+    const h = fixture();
+    const hidden = h.getTargets()[0];
+    const roads = {...hidden, key:'roads', label:'Major roads', visible:true};
+    h.setTargets([hidden, roads]);
+    h.tools.refresh();
+    h.tools.requestMode('lasso');
+    assert.equal(h.select.value, roads.key);
+    const restoring = fixture();
+    restoring.tools.requestMode('lasso');
+    restoring.setTargets([hidden, roads]);
+    restoring.tools.refresh();
+    assert.equal(restoring.select.value, roads.key, 'Visible layers can finish loading after Lasso opens');
+    h.tools.chooseLassoTarget(hidden.key);
+    h.tools.refresh();
+    assert.equal(h.select.value, hidden.key);
+    assert.equal(h.document.querySelector('#show-lasso-layer').hidden, false);
+});
+
 test('release closes a freehand polygon and preserves the chosen hidden view and Match any filter',async()=>{
     let request;
     const h=fixture(async(selection,area,signal)=>{request={selection,area,signal};return {matched:2,featureIds:[1,3],geometry:{type:'FeatureCollection',features:[]}};});
@@ -192,7 +218,7 @@ test('release closes a freehand polygon and preserves the chosen hidden view and
     h.tools.setSelectionDisplay(null); // A different, previously selected source disappeared.
     h.tools.moveStroke(pointer(30,10));
     assert.deepEqual(drawing.points, [[1,1],[1,3]]);
-    assert.match(h.status.textContent, /Drawing lasso/);
+    assert.match(h.status.textContent, /Release to select/);
     h.tools.moveStroke(pointer(20,30));h.tools.finishStroke(pointer(10,10));
     await new Promise(setImmediate);
     assert.deepEqual(request.selection,original);assert.deepEqual(h.getTargets()[0].selection,original);
@@ -500,4 +526,32 @@ test('selection transport preserves native IDs and sends both private owner head
     assert.deepEqual(result.featureIds,featureIds);
     t.mock.method(globalThis,'fetch',async()=>Response.json({detail:[]},{status:422}));
     await assert.rejects(readSelectedFeatures(source,polygon,abort.signal),/does not cross itself/);
+});
+
+test('the active lasso reports one target and reuses its map renderer across gestures', async () => {
+    const modes = [];
+    const polygon = {type:"Polygon", coordinates:[[[0,0],[3,0],[3,3],[0,0]]]};
+    const h = fixture(async (_selection, _area, _signal, operation) => {
+        modes.push(operation);
+        return {matched:2, geometry:{type:'FeatureCollection', features:[]}};
+    });
+    const target = {...h.getTargets()[0], geometryKind:'line', label:'Major roads', visible:true};
+    h.setTargets([target]);
+    h.tools.refresh();
+    h.tools.requestMode('lasso');
+    await h.tools.select(target, polygon);
+    const renderer = h.tools.highlight.strokes[0].options.renderer;
+    assert.equal(h.tools.mode, 'lasso');
+    assert.equal(h.document.querySelector('#lasso-count').textContent, '2 road segments selected');
+    for (const mode of ['add','remove']) {
+        h.document.querySelector('#lasso-' + mode).dispatchEvent(new Event('click'));
+        await h.tools.select(target, polygon);
+        const [edge, line] = h.tools.highlight.strokes;
+        assert.equal(edge.options.color, '#192332');
+        assert.equal(line.options.color, '#ffe12e');
+        assert.equal(line.options.fill, false);
+        assert.equal(line.options.renderer, renderer);
+        assert.equal(h.tools.outline.options.style.fill, false);
+    }
+    assert.deepEqual(modes, ['replace', 'add', 'remove']);
 });

@@ -328,7 +328,9 @@ test("layer Undo rejects a document exceeding device storage capacity without mu
             id: `${layer.id}-${index}`, name: "Site", note: "n".repeat(10000), vertices: [[0, 0], [2, 0], [1, 2]],
         }));
     }
-    assert.throws(() => model.restoreRemovedLayer(snapshot), /8 MiB/);
+    assert.throws(() => model.restoreRemovedLayer(snapshot), {
+        message: "Adding this layer would exceed the 8 MiB polygon storage limit. Download the polygons from an existing layer, then remove that layer.",
+    });
     assert.equal(model.layers.length, 1);
     assert.equal(model.layers[0], current);
 });

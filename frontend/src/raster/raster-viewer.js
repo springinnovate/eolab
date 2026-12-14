@@ -99,6 +99,17 @@ import { RasterControlsView } from "./controls-view.js";
  * @property {"idle"|"loading"|"ready"|"error"} selectedRasterStatisticsState Request status.
  * @property {Error|null} selectedRasterStatisticsError Current selected-area failure.
  * @property {string|null} statisticsCategoryIdentity Category codes used by the latest request.
+ * @property {HistogramFilterState|null} histogramFilter Filtered presentation, kept separate from the original sample.
+ */
+
+/**
+ * @typedef {Object} HistogramFilterState
+ * @property {import("./percentile-controls-view.js").HistogramFilterChoice} choice View-local controls.
+ * @property {Object} sample Original valid sample for this distribution.
+ * @property {Object|null} statistics Filtered statistics once available.
+ * @property {number|null} included Matching count, or null until known.
+ * @property {string} message Explanation of pending, empty or unavailable results.
+ * @property {AbortController} request Cancels both the delay and the statistics request.
  */
 
 const RASTER_STYLE_DEBOUNCE_MILLISECONDS = 200;
@@ -243,7 +254,7 @@ function canRetryRasterStatistics(error) {
  * Receives the histogram activity, participating rasters and sampling area for dock navigation.
  * @property {(snapshot:Readonly<import("./categorical-presentation.js").RasterPixelPresentationSnapshot>|null)=>void} [onPointInspection]
  * Receive the original numbers and their prepared readouts for an explicitly inspected point.
- * @property {(method:"box"|"whole"|"vector"|"selectedFeatures")=>void} [onSamplingMethodChange]
+ * @property {(method:"box"|"whole"|"selectedFeatures")=>void} [onSamplingMethodChange]
  * Notify composition when the user chooses an area method, so obsolete vector reads can be cancelled.
  * @property {(area:Readonly<Object>|null,change:{waitingForPolygons:boolean,invalidatedArea:Readonly<Object>|null})=>void} [onSamplingAreaChange]
  * Report the presented area and an in-flight polygon choice or removed area to composition.
@@ -277,7 +288,7 @@ function canRetryRasterStatistics(error) {
  * setEnabled?:Function,bind?:Function,unbind?:Function,
  * refreshPresentation?:(projectSnapshot:(snapshot:Object)=>Object)=>void}|null}
  * [cursorValuesView=null] Transient pixel-picker presentation adapter.
- * @property {(xItem:Object,yItem:Object,area:Object,signal:AbortSignal)
+ * @property {(xItem:Object,yItem:Object,area:Object,signal:AbortSignal,fetchImplementation?:typeof fetch,limits?:import("./paired-statistics.js").PairedHistogramWindow)
  * =>Promise<Object>} [loadPairedStatistics=loadRasterPairedStatistics]
  * Loads paired X-reference statistics.
  * @property {{setTimeout: (callback: () => void, delay: number) => *,
@@ -361,7 +372,8 @@ export function initializeRasterViewer(
     // Retain the exact source and area used by each live chart, including detached rasters.
     const histogramSampleRequests = new WeakMap();
     /**
-     * Request ordinary statistics independently, retrying temporary server overload.
+     * Load the requested histogram and share its first whole-raster read with the layer's colors.
+     * A box or polygon replaces the displayed histogram without canceling the color estimate.
      * @param {Object} item Catalog raster to analyze.
      * @param {Object} area Normalized whole, bounds, or polygon selection sampling area.
      * @param {AbortSignal} signal Controller-owned cancellation signal.
@@ -371,8 +383,64 @@ export function initializeRasterViewer(
     function loadStatisticsWithRetry(item, area, signal, session = mapLayers.getRecord(activeLayerKey)?.state ?? analysisRasterSession) {
         const codes = sessionCategoryValues(session);
         if (session) session.analysis.statisticsCategoryIdentity = JSON.stringify(codes === null ? null : [...codes].sort((a, b) => a - b));
+        const initialStatistics = session && requestInitialRasterRange(session);
+        if (initialStatistics && area.kind === "wholeRaster") return initialStatistics;
         return requestRasterStatistics(() => loadStatistics(item, area, signal, undefined, codes), signal, clock);
     }
+
+    /**
+     * Read a visible layer's initial color distribution once, independently of the selected area.
+     * The ordinary histogram controller presents whole-raster results when that scope is active.
+     * With a selected area, only the cached whole distribution and the layer's colors change.
+     * Failed estimates wait for a whole-raster retry instead of retrying on every box change.
+     * @param {Object} session Raster layer whose histogram is being requested or restored.
+     * @return {Promise<Object>|null} Whole-raster statistics or null if no estimate is needed.
+     * The promise rejects on read failure or cancellation.
+     */
+    function requestInitialRasterRange(session) {
+        const {item, analysis} = session;
+        if (!mapLayers.getRecord(session.key)?.entry.visible || session.rasterStyleWasEdited || !usesWholeRasterRange(session) ||
+            analysis.wholeRasterStatistics !== null || analysis.wholeRasterStatisticsState === "error") {
+            if (session.initialRangeRequest) cancelInitialRasterRange(session);
+            return null;
+        }
+        if (session.initialRangeRequest) return session.initialRangeRequest.result;
+        const controller = new AbortController();
+        const {signal} = controller;
+        const result = requestRasterStatistics(
+            () => loadStatistics(item, WHOLE_RASTER_SAMPLING_AREA, signal, undefined, null), signal, clock);
+        session.initialRangeRequest = {controller, result};
+        result.then(statistics => {
+            if (signal.aborted) return;
+            session.initialRangeRequest = null;
+            if (!hasSelectedRasterSamplingArea(analysis)) return;
+            histogramSampleRequests.set(statistics, {item, area: WHOLE_RASTER_SAMPLING_AREA});
+            storeRasterStatisticsResult(analysis, statistics, "wholeRaster");
+            if (!initializeRasterRange(session, statistics)) return;
+            if (editingLayerKey === session.key || (editingLayerKey === null && activeLayerKey === session.key)) {
+                controlsView.setStyle(session.rasterStyle, session.paletteName, session.stylePercentiles);
+            }
+            renderLayerStack();
+        }, error => {
+            if (signal.aborted) return;
+            session.initialRangeRequest = null;
+            if (hasSelectedRasterSamplingArea(analysis)) {
+                storeRasterStatisticsError(analysis, error, "wholeRaster");
+            }
+        });
+        return result;
+    }
+
+    /**
+     * Release an unfinished estimate when its layer or source leaves the active set.
+     * @param {Object} session Retained raster layer.
+     * @return {void}
+     */
+    function cancelInitialRasterRange(session) {
+        session.initialRangeRequest?.controller.abort();
+        session.initialRangeRequest = null;
+    }
+
     ensureRasterSampleWindowPane(leafletMap);
     const ownsMapLayerController = mapLayerController === null;
     const mapLayers = mapLayerController ?? new MapLayerController({
@@ -438,6 +506,7 @@ export function initializeRasterViewer(
     function createRasterAnalysisState(selection = null) {
         return {
             rasterStatistics: null,
+            histogramFilter: null,
             rasterStatisticsIsApplicable: false,
             wholeRasterStatistics: null,
             wholeRasterStatisticsState: "idle",
@@ -498,6 +567,8 @@ export function initializeRasterViewer(
             histogramPercentileError: "",
             analysis: createRasterAnalysisState(initialPolygonSamplingArea()),
             layerHistogramController: null,
+            /** @type {{controller:AbortController, result:Promise<Object>}|null} Pending whole-raster sample shared by colors and the histogram. */
+            initialRangeRequest: null,
             layer: null,
             error: null,
         };
@@ -743,8 +814,9 @@ export function initializeRasterViewer(
         syncBivariateCandidate(session);
         refreshStyle();
         if (session.analysis.rasterStatistics && session.appearanceMode !== "categorical") {
-            controlsView.renderHistogram(session.analysis.rasterStatistics, session.rasterStyle,
-                getRasterBandDisplayUnit(session.item), getHistogramPercentileContext(session));
+            const context = getHistogramPercentileContext(session);
+            controlsView.renderHistogram(context.filter ? context.statistics : session.analysis.rasterStatistics,
+                session.rasterStyle, getRasterBandDisplayUnit(session.item), context);
         }
         publishHistogramPresentation();
     }
@@ -907,10 +979,13 @@ export function initializeRasterViewer(
          * Ignores the response if 2D mode or its pair is no longer available.
          *
          * @param {Object} statistics Validated paired histogram and its marginal distributions.
+         * @param {{xItem:Object,yItem:Object}} pair Ordered sources used by this result.
+         * @param {Object} area Normalized sampling area used for the pair.
          * @return {void}
          */
-        (statistics) => {
+        (statistics, pair, area) => {
             if (!bivariateMode.active) return;
+            histogramSampleRequests.set(statistics, {pair, area});
             bivariateStatistics = statistics;
             pairedHistogramState = "ready";
             if (getBivariatePairCandidates() === null) return;
@@ -975,35 +1050,135 @@ export function initializeRasterViewer(
         return {
             state: session.analysis.wholeRasterStatisticsState,
             statistics: session.analysis.wholeRasterStatistics,
-            scope: "Whole raster",
+            scope: "Entire raster",
             error: session.analysis.wholeRasterStatisticsError,
         };
+    }
+
+    /**
+     * Apply a layer's filter to its current authorized sample. Only the unfiltered
+     * result is used for initial colors and restoring the original distribution.
+     * @param {Object} session Raster session owning these controls.
+     * @param {Object} sample Unfiltered statistics for the displayed area.
+     * @param {import("./percentile-controls-view.js").HistogramFilterChoice} choice Values to exclude.
+     * @return {void}
+     */
+    function filterHistogram(session, sample, choice) {
+        const {analysis} = session;
+        analysis.histogramFilter?.request.abort();
+        analysis.histogramFilter = null;
+        cancelHistogramStyleUpdate(session.key);
+        if (choice.mode === "all") return;
+
+        const request = new AbortController();
+        const state = {choice, sample, request, statistics: null, included: null, message: "Updating histogram…"};
+        analysis.histogramFilter = state;
+        const value = Number(choice.cutoff);
+        if (choice.mode !== "nonzero" && (!choice.cutoff.trim() || !Number.isFinite(value))) {
+            state.message = "Enter a number for the cutoff or choose All values.";
+            return;
+        }
+        const empty = choice.mode === "nonzero" ? sample.sampleMinimum === 0 && sample.sampleMaximum === 0
+            : choice.mode === "below" ? value > sample.sampleMaximum : value < sample.sampleMinimum;
+        if (empty) {
+            state.included = 0;
+            state.message = "No sampled pixels match. Try another cutoff or choose All values.";
+            return;
+        }
+        const filter = choice.mode === "nonzero" ? "nonzero" : {direction: choice.mode, value};
+        const {item, area} = histogramSampleRequests.get(sample);
+        const {signal} = request;
+        const timer = clock.setTimeout(async () => {
+            try {
+                const statistics = await requestRasterStatistics(
+                    () => loadStatistics(item, area, signal, undefined, null, null, filter), signal, clock);
+                if (signal.aborted) return;
+                histogramSampleRequests.set(statistics, {item, area, filter});
+                state.statistics = statistics;
+                state.included = statistics.validSampleCount;
+                state.message = "";
+            } catch (error) {
+                if (signal.aborted) return;
+                state.message = `Could not filter this histogram. ${error.message}`;
+            }
+            if (session.analysis !== analysis || getLayerHistogramPresentation(session).statistics !== sample) return;
+            refreshFilteredHistogram(session);
+        }, choice.mode === "nonzero" ? 0 : RASTER_STYLE_DEBOUNCE_MILLISECONDS);
+        signal.addEventListener("abort", () => clock.clearTimeout(timer), {once: true});
+    }
+
+    /**
+     * Reapply an existing filter when the layer starts displaying a different area.
+     * @param {Object} session Raster session that received statistics.
+     * @param {Object} sample New unfiltered distribution.
+     * @return {void}
+     */
+    function restoreHistogramFilter(session, sample) {
+        const state = session.analysis.histogramFilter;
+        if (state && session.appearanceMode !== "categorical" &&
+            (state.sample !== sample || state.request.signal.aborted)) {
+            filterHistogram(session, sample, state.choice);
+        }
+    }
+
+    /**
+     * Refresh both histogram presentations and any opted-in color matching.
+     * @param {Object} session Layer whose filter or result changed.
+     * @return {void}
+     */
+    function refreshFilteredHistogram(session) {
+        session.histogramPercentileError = "";
+        scheduleHistogramStyleUpdate(session);
+        if (session.key === activeLayerKey) refreshActiveSessionPresentation();
+        renderLayerHistogramSummaries();
+    }
+
+    /**
+     * Change which sampled values one layer uses for its chart and percentile estimates.
+     * @param {string} key Map layer or detached raster identifier.
+     * @param {import("./percentile-controls-view.js").HistogramFilterChoice} choice Current filter controls.
+     * @return {void}
+     */
+    function handleHistogramFilter(key, choice) {
+        const session = key === analysisRasterSession?.key ? analysisRasterSession : mapLayers.getRecord(key)?.state;
+        if (!session) return;
+        const {state, statistics} = getLayerHistogramPresentation(session);
+        if (state !== "ready") return;
+        filterHistogram(session, statistics, choice);
+        refreshFilteredHistogram(session);
     }
 
     /**
      * Describe percentile inspection and whether this view can rescale now.
      * Pending samples retain their style but cannot recolor from older results.
      * @param {Object} session Raster session owning the sample and style.
-     * @return {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,canRescale:boolean,message:string}} Histogram controls context.
+     * @return {{key:string,settings:import("./percentile-controls-view.js").HistogramPercentileSettings,filter:import("./percentile-controls-view.js").HistogramFilterPresentation|null,statistics:Object|null,canRescale:boolean,message:string}} Histogram controls context.
      */
     function getHistogramPercentileContext(session) {
         const presentation = getLayerHistogramPresentation(session);
+        const filtered = session.analysis.histogramFilter;
+        const current = filtered && filtered.sample === presentation.statistics ? filtered : null;
+        const statistics = current ? current.statistics : presentation.statistics;
+        const filter = current ? {...current.choice, total: current.sample.validSampleCount, included: current.included} : null;
         let message = "";
         if (session.appearanceMode === "categorical" || bivariateMode.contains(session.key)) {
             message = "Color rescaling is available for continuous raster colors.";
         } else if (rasterSampleWindowResizeTimeout !== null || pendingVectorSelection ||
             presentation.state !== "ready" || !session.analysis.rasterStatisticsIsApplicable) {
             message = "Waiting for a usable histogram for this area. Current colors are unchanged.";
+        } else if (current?.message) {
+            message = current.message;
         } else {
             try {
-                deriveRasterStyleFromStatistics(session.rasterStyle, presentation.statistics, session.histogramPercentiles);
+                deriveRasterStyleFromStatistics(session.rasterStyle, statistics, session.histogramPercentiles);
             } catch (error) {
                 message = error.message;
             }
         }
         if (!message && !session.layer) message = "Add this raster to the map to rescale its colors.";
         if (!message) message = session.histogramPercentileError;
-        return { key: session.key, settings: session.histogramPercentiles, canRescale: styleEditingEnabled && !message, message };
+        return { key: session.key, settings: session.histogramPercentiles, filter, statistics,
+            canRescale: styleEditingEnabled && !message, message };
     }
 
     /**
@@ -1026,11 +1201,12 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function scheduleHistogramStyleUpdate(session) {
-        if (!session.histogramPercentiles.rescale || !getHistogramPercentileContext(session).canRescale) {
+        const context = session.histogramPercentiles.rescale ? getHistogramPercentileContext(session) : null;
+        if (!context?.canRescale) {
             cancelHistogramStyleUpdate(session.key);
             return;
         }
-        const statistics = getLayerHistogramPresentation(session).statistics;
+        const {statistics} = context;
         const pending = histogramStyleTimers.get(session.key);
         if (pending) {
             pending.statistics = statistics;
@@ -1039,9 +1215,10 @@ export function initializeRasterViewer(
         const update = { statistics, timer: null };
         update.timer = clock.setTimeout(() => {
             histogramStyleTimers.delete(session.key);
+            const current = getHistogramPercentileContext(session);
             if (mapLayers.getRecord(session.key)?.state !== session ||
-                !session.histogramPercentiles.rescale || !getHistogramPercentileContext(session).canRescale ||
-                getLayerHistogramPresentation(session).statistics !== update.statistics) return;
+                !session.histogramPercentiles.rescale || !current.canRescale ||
+                current.statistics !== update.statistics) return;
             const style = deriveRasterStyleFromStatistics(
                 session.rasterStyle, update.statistics, session.histogramPercentiles
             );
@@ -1104,7 +1281,7 @@ export function initializeRasterViewer(
         const presentation = getLayerHistogramPresentation(session);
         const percentiles = getHistogramPercentileContext(session);
         const categorical = session.appearanceMode === "categorical";
-        const counts = presentation.statistics?.histogram?.counts;
+        const counts = percentiles.statistics?.histogram?.counts;
         const error = session.analysis.selectedPolygonSampling !== null || session.analysis.selectedRasterBounds !== null
             ? session.analysis.selectedRasterStatisticsError : session.analysis.wholeRasterStatisticsError;
         return {
@@ -1116,7 +1293,8 @@ export function initializeRasterViewer(
                 ? [...counts] : null,
             automatic: followsVisibleLayers,
             valueUnit: getRasterBandDisplayUnit(session.item),
-            statistics: !categorical && presentation.state === "ready" ? presentation.statistics : null,
+            statistics: !categorical && presentation.state === "ready" ? percentiles.statistics : null,
+            filter: percentiles.filter,
             categorical: categorical && presentation.state === "ready" &&
                 rasterStatisticsMatchCategories(presentation.statistics, sessionCategoryValues(session))
                 ? presentCategoricalRasterDistribution(presentation.statistics, session.categoricalStyle) : null,
@@ -1406,8 +1584,10 @@ export function initializeRasterViewer(
             }
         }
         if (!bivariateMode.active && !pendingVectorSelection) {
-            for (const { entry, state } of records.slice(1)) {
-                if (getLayerHistogramPresentation(state).state === "idle") {
+            for (const { entry, state } of records) {
+                // A restored box or polygon can already have a histogram when its initial estimate was canceled.
+                if (hasSelectedRasterSamplingArea(state.analysis)) requestInitialRasterRange(state);
+                if (entry.key !== activeLayerKey && getLayerHistogramPresentation(state).state === "idle") {
                     const area = currentRasterSamplingArea();
                     setHistogramSamplingArea(state.analysis, area);
                     void requireLayerHistogramController(state).activate(state.item, area);
@@ -1543,6 +1723,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function markRasterStatisticsLoading(analysis, scope) {
+        analysis.histogramFilter?.request.abort();
         if (scope === "wholeRaster") {
             analysis.wholeRasterStatisticsState = "loading";
             analysis.wholeRasterStatisticsError = null;
@@ -1602,6 +1783,7 @@ export function initializeRasterViewer(
         storeRasterStatisticsResult(session.analysis, statistics, samplingArea.kind);
         session.analysis.rasterStatistics = statistics;
         session.analysis.rasterStatisticsIsApplicable = true;
+        restoreHistogramFilter(session, statistics);
         session.histogramPercentileError = "";
         if (samplingArea.kind === "wholeRaster") {
             const rangeChanged = initializeRasterRange(session, statistics);
@@ -1685,12 +1867,14 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Cancel a secondary read without leaving an orphaned loading state.
+     * Stop a background histogram, retaining the color estimate when the layer becomes active.
      * @param {Object} session Retained raster interaction state.
+     * @param {boolean} [activating=false] Whether the active controller is taking over the same layer.
      * @return {void}
      */
-    function cancelLayerHistogramRequest(session) {
+    function cancelLayerHistogramRequest(session, activating = false) {
         session.layerHistogramController?.clear();
+        if (!activating) cancelInitialRasterRange(session);
         resetPendingRasterStatisticsState(session.analysis);
     }
 
@@ -1796,12 +1980,12 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Return whether the active raster uses a non-whole sampling area.
-     *
-     * @return {boolean} Whether bounds or polygons own the histogram.
+     * Return whether bounds or polygons own the displayed histogram.
+     * @param {RasterAnalysisState} [analysis=rasterAnalysis] Layer to check, defaulting to the active raster.
+     * @return {boolean} Whether the histogram covers a selected area.
      */
-    function hasSelectedRasterSamplingArea() {
-        return rasterAnalysis.selectedRasterBounds !== null || rasterAnalysis.selectedPolygonSampling !== null;
+    function hasSelectedRasterSamplingArea(analysis = rasterAnalysis) {
+        return analysis.selectedRasterBounds !== null || analysis.selectedPolygonSampling !== null;
     }
 
     /**
@@ -1867,11 +2051,7 @@ export function initializeRasterViewer(
             return;
         }
         const samplingMode = getRasterSamplingAreaMode();
-        const [presentedBounds, presentedWindowSizeKm] =
-            getPresentedSampleWindow();
-        controlsView.setClearSampleWindowLabel(
-            bivariateMode.active ? "Whole overlap" : "Whole raster"
-        );
+        const [presentedBounds, presentedWindowSizeKm] = getPresentedSampleWindow();
         const presentedMode = !canUseRasterMapInteractions()
             ? "none"
             : bivariateMode.active
@@ -1888,7 +2068,7 @@ export function initializeRasterViewer(
                     ? "No raster selected"
                 : bivariateMode.active
                     ? "Whole overlap"
-                    : "Whole raster";
+                    : "Entire raster";
         const vectorSelected = presentedSelection && (presentedSelection.id === vectorSelection?.id || presentedSelection.id === invalidVectorSamplingId);
         controlsView.setSamplingAreaMode(vectorSelected ? "vector" : presentedMode, samplingLabel);
     }
@@ -1997,16 +2177,12 @@ export function initializeRasterViewer(
         const guidance = message ?? (canEnter && !styleEditingEnabled
             ? "2D compares the top two visible rasters. The map keeps its published colors."
             : bivariateMode.active
-                ? "2D analyzes the X/Y-badged rasters with coordinated colors " +
-                  "and blending at 100% opacity. Reorder Map layers to change " +
-                  `the pair.${extraGuidance}`
+                ? `X and Y use combined colors at full opacity. Reorder Map layers to change the pair.${extraGuidance}`
                 : hasCategorical
-                    ? "2D comparison is not available for categorical layers."
+                    ? "Choose two continuous rasters for a 2D comparison."
                 : canEnter
-                    ? "2D analyzes the top two visible rasters. Reorder Map " +
-                      `contents to choose the pair.${extraGuidance}`
-                    : "Show at least two single-band raster layers to enable " +
-                      "the 2D histogram."
+                    ? `Compare the top two visible rasters. Reorder Map layers to change the pair.${extraGuidance}`
+                    : "Show two continuous, single-band rasters to compare them."
         );
         controlsView.setBivariateAvailability?.(canEnter, guidance, eligible.length === 2);
     }
@@ -2071,14 +2247,14 @@ export function initializeRasterViewer(
     /**
      * Request paired statistics for the current ordered roles and area.
      *
-     * @return {void}
+     * @return {Promise<Object|null>} Current result or null if unavailable or superseded.
      */
-    function requestBivariateStatistics() {
-        if (!bivariateMode.active || pendingVectorSelection) return;
+    async function requestBivariateStatistics() {
+        if (!bivariateMode.active || pendingVectorSelection) return null;
         const presentation = getBivariatePresentation();
         bivariateStatistics = null;
         controlsView.clearPairedStatistics?.();
-        void pairedStatisticsController.activate(
+        return pairedStatisticsController.activate(
             {
                 xItem: presentation.xItem,
                 yItem: presentation.yItem,
@@ -2282,7 +2458,7 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster",sourceOrigin:"upload"|"runArtifact"|"catalog",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Pinned · This session",sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2296,7 +2472,10 @@ export function initializeRasterViewer(
             const selection = record.state.temporal?.selection;
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
-                sourceOrigin: selection ? "catalog" : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
+                ...(source.kind === "pinnedRaster" ? {typeLabel: record.state.item.pin.shared ? "Raster" : "Pinned · This session"} : {}),
+                sourceOrigin: selection ? "catalog" : source.kind === "pinnedRaster"
+                    ? (record.state.item.pin.shared ? "sharedPin" : "sessionPin")
+                    : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
                 canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
                 ...(record.state.temporal ? {typeLabel: "Temporal raster", informationItem: record.state.temporal.item,
                     controls: record.state.temporal.controls.element,
@@ -2414,7 +2593,7 @@ export function initializeRasterViewer(
                 appearance.continuous.paletteName, appearance.continuous.styleWasEdited);
             session.hasSavedAppearance = true;
             if (bivariateMode.contains(session.key) && appearance.mode === "categorical") {
-                leaveBivariateMode("2D comparison is not available for categorical layers.");
+                leaveBivariateMode("Choose two continuous rasters for a 2D comparison.");
             }
             if (editingLayerKey === session.key) presentSessionAppearance(session);
             refreshSessionStatisticsForAppearance(session);
@@ -2454,7 +2633,7 @@ export function initializeRasterViewer(
          */
         activate(record) {
             if (followsVisibleLayers && visibleRasterRecords()[0]?.entry.key !== record.entry.key) return;
-            cancelLayerHistogramRequest(record.state);
+            cancelLayerHistogramRequest(record.state, true);
             activateRasterSession(record.entry, record.state);
             renderBivariateAvailability();
         },
@@ -2468,6 +2647,7 @@ export function initializeRasterViewer(
          * preserves detached analysis; undefined keeps normal inactive removal.
          */
         beforeRemove(record, { wasActive }) {
+            record.state.analysis?.histogramFilter?.request.abort();
             cancelHistogramStyleUpdate(record.entry.key);
             if (editingLayerKey === record.entry.key) closeStyle();
             if (record.state.temporal) {
@@ -2492,7 +2672,7 @@ export function initializeRasterViewer(
          * @return {void}
          */
         removed(record, { wasActive }) {
-            record.state.layerHistogramController?.clear();
+            cancelLayerHistogramRequest(record.state);
             record.state.layer?.release?.();
             record.state.lifecycle?.removed();
             if (wasActive && analysisRasterSession !== null) {
@@ -2631,6 +2811,8 @@ export function initializeRasterViewer(
         }
         cancelRasterSampleWindowResize();
         rasterStatisticsController.clear();
+        const session = mapLayers.getRecord(activeLayerKey)?.state;
+        if (session && !hasSelectedRasterSamplingArea()) cancelInitialRasterRange(session);
         rasterSampleWindowController.clear();
         pointSamplesController.clear();
         resetPendingRasterStatisticsState();
@@ -2858,6 +3040,7 @@ export function initializeRasterViewer(
         if (item !== null && matchingAnalysisSession(item) === null) {
             return;
         }
+        analysisRasterSession.analysis.histogramFilter?.request.abort();
         mapLayers.recordIntent();
         const wasActive = isActiveAnalysisRaster();
         if (wasActive) {
@@ -2931,7 +3114,7 @@ export function initializeRasterViewer(
         const scope = statistics.scope === "catalogSelection"
             ? `Selected polygons · ${statistics.catalogSelection.layerName}`
             : statistics.scope === "polygonArea" ? "Selected polygons"
-                : ["selectedArea", "samplingBox"].includes(statistics.scope) ? "Sampling box" : "Whole raster";
+                : ["selectedArea", "samplingBox"].includes(statistics.scope) ? "Sampling box" : "Entire raster";
         return `Previous histogram · ${scope}`;
     }
 
@@ -3200,7 +3383,7 @@ export function initializeRasterViewer(
             rasterStyleWasEdited = wasEdited;
             if (session.appearanceMode === "categorical") {
                 presentCategoricalHistogram();
-            } else if (rasterAnalysis.rasterStatistics === null) {
+            } else if (rasterAnalysis.rasterStatistics === null && !hasSelectedRasterSamplingArea()) {
                 controlsView.setStatisticsStatus("");
             }
             refreshActiveSessionPresentation();
@@ -3334,11 +3517,18 @@ export function initializeRasterViewer(
         controlsView.setStatisticsBusy(true);
         controlsView.setStatisticsStatus(
             activeAppearanceIsCategorical() ? "Calculating categorical ground areas…" :
-            ["selectedArea", "samplingBox"].includes(scope)
-                ? "Calculating a bounded histogram for the selected area..."
-                : "Calculating a bounded whole-raster histogram..."
+            "Calculating histogram…"
         );
         refreshActiveSessionPresentation();
+    }
+
+    /**
+     * Check whether the initial range comes from this raster's own distribution.
+     * @param {Object} session Active, background or detached raster session.
+     * @return {boolean} False for saved, categorical or shared temporal appearances.
+     */
+    function usesWholeRasterRange(session) {
+        return !session.hasSavedAppearance && session.appearanceMode !== "categorical" && !session.temporal?.preserveRange;
     }
 
     /**
@@ -3349,7 +3539,7 @@ export function initializeRasterViewer(
      * @return {boolean} Whether new thresholds were applied.
      */
     function initializeRasterRange(session, statistics) {
-        if (session.hasSavedAppearance || session.appearanceMode === "categorical" || session.temporal?.preserveRange) return false;
+        if (!usesWholeRasterRange(session)) return false;
         const style = deriveInitialRasterStyleFromStatistics(session.rasterStyle, statistics, session.rasterStyleWasEdited);
         if (style === null) return false;
         applySessionStyle(session, style, session.paletteName, false, DEFAULT_RASTER_PERCENTILES);
@@ -3362,22 +3552,13 @@ export function initializeRasterViewer(
      * @param {Object} statistics Validated raster statistics.
      * @param {boolean} [initialRangeApplied=false] Whether its range was
      * applied.
-     * @param {boolean} [allowApply=true] Whether percentiles apply to the
-     * selection.
      * @return {void}
      */
-    function renderRasterStatistics(
-        statistics,
-        initialRangeApplied = false,
-        allowApply = true
-    ) {
+    function renderRasterStatistics(statistics, initialRangeApplied = false) {
         rasterAnalysis.rasterStatistics = statistics;
-        rasterAnalysis.rasterStatisticsIsApplicable =
-            allowApply &&
-            rasterStatisticsMatchesSelection(
-                statistics,
-                currentRasterSamplingArea()
-            );
+        rasterAnalysis.rasterStatisticsIsApplicable = rasterStatisticsMatchesSelection(
+            statistics, currentRasterSamplingArea()
+        );
         controlsView.setStatisticsBusy(false);
         controlsView.setStatisticsRetryVisible(false);
         if (activeAppearanceIsCategorical()) {
@@ -3387,46 +3568,20 @@ export function initializeRasterViewer(
         }
         const session = activeDetachedRasterSession() ?? mapLayers.getRecord(activeLayerKey)?.state;
         if (session) session.histogramPercentileError = "";
+        if (session && rasterAnalysis.rasterStatisticsIsApplicable) restoreHistogramFilter(session, statistics);
         if (session) scheduleHistogramStyleUpdate(session);
 
         const excludedCount =
             statistics.sampledPixelCount - statistics.validSampleCount;
-        const usesSampleGrid = statistics.samplingMethod === "sampleGrid";
-        const sourceDescription = statistics.scope === "wholeRaster"
-            ? "source raster"
-            : "source-cell window";
-        const approximation = statistics.estimated ? "approximate" : "exact";
-        const scopeDescription = statistics.scope === "catalogSelection"
-            ? `Vector selection ${rasterAnalysis.selectedPolygonSampling?.filename ?? "area"}, ` +
-              `layer ${rasterAnalysis.selectedPolygonSampling?.selectedDataset ?? "selected"}, ` +
-              `${approximation} bounded histogram`
-            : statistics.scope === "polygonArea"
-                ? `Selected polygons · ${rasterAnalysis.selectedPolygonSampling?.filename ?? "Polygon layer"}, ${approximation} bounded histogram`
-                : ["selectedArea", "samplingBox"].includes(statistics.scope)
-                ? `Selected-area ${approximation} bounded histogram`
-                : `Whole-raster ${approximation} bounded histogram`;
-        const provenance = usesSampleGrid
-            ? `${statistics.validSampleCount.toLocaleString()} finite values ` +
-              `from a ${statistics.sampleWidth.toLocaleString()} × ` +
-              `${statistics.sampleHeight.toLocaleString()} bounded center ` +
-              `grid over the ${statistics.sourceWidth.toLocaleString()} × ` +
-              `${statistics.sourceHeight.toLocaleString()} ${sourceDescription}`
-            : `${statistics.validSampleCount.toLocaleString()} valid pixels ` +
-              `from the exact ${statistics.sampleWidth.toLocaleString()} × ` +
-              `${statistics.sampleHeight.toLocaleString()} bounded ` +
-              sourceDescription;
-        const excluded = excludedCount === 0
-            ? ""
-            : `; ${excludedCount.toLocaleString()} masked, nodata, or ` +
-              "nonfinite sample pixels excluded";
-
+        const method = statistics.estimated ? "Estimated" : "Exact";
+        const scope = rasterAnalysis.selectedPolygonSampling?.filename ??
+            (statistics.scope === "wholeRaster" ? "Entire raster" : "Sampling box");
+        const grid = statistics.samplingMethod === "sampleGrid"
+            ? ` · ${statistics.sampleWidth} × ${statistics.sampleHeight} sample of ${statistics.sourceWidth} × ${statistics.sourceHeight} pixels` : "";
+        const excluded = excludedCount ? ` · ${excludedCount.toLocaleString()} excluded` : "";
+        const colors = initialRangeApplied ? " · Colors set to the 5th, 50th and 95th percentiles" : "";
         controlsView.setStatisticsStatus(
-            initialRangeApplied
-                ? `${scopeDescription}: ${provenance}${excluded}. ` +
-                  "The 5th, 50th, and 95th percentile range was " +
-                  "applied."
-                : `${scopeDescription}: ${provenance}${excluded}. ` +
-                  "Your current appearance was preserved."
+            `${scope} · ${method} · ${statistics.validSampleCount.toLocaleString()} valid pixels${grid}${excluded}${colors}`
         );
         refreshActiveSessionPresentation();
     }
@@ -3514,33 +3669,10 @@ export function initializeRasterViewer(
         controlsView.setStatisticsRetryVisible(false);
         controlsView.setStatisticsStatus(
             activeAppearanceIsCategorical()
-                ? "Calculating categorical ground areas for the selected area…"
-            : rasterAnalysis.rasterStatistics === null
-                ? selectedRasterStatisticsLoadingMessage()
-                : selectedRasterStatisticsLoadingMessage() + " " +
-                  "The previous histogram remains visible for reference and " +
-                  "cannot be applied to this selection."
+                ? "Calculating category areas…"
+                : "Calculating histogram…"
         );
         refreshActiveSessionPresentation();
-    }
-
-    /**
-     * Describe the active bounded statistics request without map-move chatter.
-     *
-     * @return {string} Accessible loading announcement for bounds or polygon selection.
-     */
-    function selectedRasterStatisticsLoadingMessage() {
-        if (rasterAnalysis.selectedPolygonSampling === null) {
-            return "Calculating a bounded histogram for the selected area...";
-        }
-        if (rasterAnalysis.selectedPolygonSampling.area.kind === "polygonArea") {
-            return `Calculating a bounded histogram for ${rasterAnalysis.selectedPolygonSampling.filename}…`;
-        }
-        return (
-            `Calculating a bounded histogram for vector layer ` +
-            `${rasterAnalysis.selectedPolygonSampling.filename}, layer ` +
-            `${rasterAnalysis.selectedPolygonSampling.selectedDataset}...`
-        );
     }
 
     /**
@@ -3563,9 +3695,7 @@ export function initializeRasterViewer(
     function renderSelectedRasterStatisticsError(error) {
         storeRasterStatisticsError(rasterAnalysis, error, "selectedArea");
         rasterAnalysis.rasterStatisticsIsApplicable = false;
-        if (rasterAnalysis.rasterStatistics === null && rasterAnalysis.wholeRasterStatisticsState === "ready") {
-            renderRasterStatistics(rasterAnalysis.wholeRasterStatistics, false, false);
-        }
+        // Only a previously displayed histogram can stay visible. The color estimate may never have been shown.
         controlsView.setStatisticsBusy(false);
         controlsView.setStatisticsRetryVisible(
             canRetryRasterStatistics(error)
@@ -3581,12 +3711,8 @@ export function initializeRasterViewer(
             activeAppearanceIsCategorical()
                 ? `Categorical ground areas unavailable: ${error.message}`
             : rasterAnalysis.rasterStatistics === null
-                ? `${areaName} histogram unavailable: ${error.message} ` +
-                  "Manual appearance controls remain available."
-                : `${areaName} histogram unavailable: ${error.message} ` +
-                  "The previous histogram remains visible for reference but " +
-                  "cannot be applied to this selection. Your appearance was " +
-                  "preserved."
+                ? `${areaName} histogram unavailable: ${error.message}`
+                : `${areaName} histogram unavailable: ${error.message} Previous area shown.`
         );
         refreshActiveSessionPresentation();
     }
@@ -3650,8 +3776,7 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function renderRasterSampleWindowGuidance(guidance) {
-        const [presentedBounds, presentedWindowSizeKm] =
-            getPresentedSampleWindow();
+        const [presentedBounds] = getPresentedSampleWindow();
         let nextStatus;
         if (pendingVectorSelection) {
             nextStatus = "";
@@ -3659,23 +3784,15 @@ export function initializeRasterViewer(
             nextStatus = guidance;
         } else if (presentedBounds !== null) {
             const { west, south, east, north } = presentedBounds;
-            nextStatus =
-                `Approximately ${presentedWindowSizeKm} km × ` +
-                `${presentedWindowSizeKm} km window selected: ` +
-                `W ${west.toFixed(3)}, S ${south.toFixed(3)}, ` +
-                `E ${east.toFixed(3)}, N ${north.toFixed(3)}.` +
-                (histogramBoxAvailable ? " Click the map again to replace it." : "") +
-                (bivariateMode.active ? " The paired histogram uses this shared area." : "");
+            nextStatus = `Sampling box · W ${west.toFixed(3)}, S ${south.toFixed(3)}, ` +
+                `E ${east.toFixed(3)}, N ${north.toFixed(3)}`;
         } else if ((bivariateMode.active ? bivariatePolygonSampling : rasterAnalysis.selectedPolygonSampling) !== null) {
             const area = bivariateMode.active ? bivariatePolygonSampling : rasterAnalysis.selectedPolygonSampling;
-            nextStatus = `Selected polygons: ${area.filename}. ` +
-                "Polygon boundaries and holes define the histogram selection.";
+            nextStatus = `Selected polygons · ${area.filename}`;
         } else if (bivariateMode.active) {
-            nextStatus = "Whole-overlap paired histogram selected." +
-                (histogramBoxAvailable ? " Click the map to use one shared WGS 84 window." : "");
+            nextStatus = "Entire overlap";
         } else {
-            nextStatus = "Whole-raster histogram selected." +
-                (histogramBoxAvailable ? " Click the map to inspect a location." : "");
+            nextStatus = "Entire raster";
         }
         controlsView.setSampleWindowStatus(
             nextStatus, Boolean(guidance) && !pendingVectorSelection
@@ -3865,21 +3982,6 @@ export function initializeRasterViewer(
         }
     }
 
-    /** Select a box at the current map focus from the sampling-area control.
-     * @return {void}
-     */
-    function useMapCenterForRasterStatistics() {
-        if (!histogramBoxAvailable) return;
-        if (!canUseRasterMapInteractions()) {
-            renderRasterSamplingAreaControls();
-            return;
-        }
-        if (vectorSelection && (rasterAnalysis.selectedPolygonSampling?.id === vectorSelection.id || bivariatePolygonSampling?.id === vectorSelection.id)) {
-            rasterAnalysis.selectedPolygonSampling = null; bivariatePolygonSampling = null;
-        }
-        exploreAt(getMapCenter());
-    }
-
     /**
      * Apply a side length from the slider, numeric field or map wheel shortcut.
      *
@@ -3897,7 +3999,7 @@ export function initializeRasterViewer(
             cancelSampleWindowResize();
             controlsView.setSampleWindowInvalid(true);
             controlsView.setSampleWindowStatus(
-                `Choose a whole-number window size from 1 through ` +
+                `Enter a whole-number box width from 1 to ` +
                 `${MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM} km.`
             );
             return false;
@@ -4375,16 +4477,16 @@ export function initializeRasterViewer(
     /**
      * Swap X/Y roles, including reference-grid statistics and retained values.
      *
-     * @return {void}
+     * @return {Promise<Object|null>} New full sample for restoring the swapped display limits.
      */
-    function handleBivariateSwapAxes() {
-        if (!styleEditingEnabled || !bivariateMode.active) return;
+    async function handleBivariateSwapAxes() {
+        if (!styleEditingEnabled || !bivariateMode.active) return null;
         bivariateStatistics = null;
         bivariateMode.swap();
         applyBivariatePresentation();
         pointSamplesController.synchronize(rasterPointSampleParticipants());
         renderLayerStack();
-        requestBivariateStatistics();
+        return requestBivariateStatistics();
     }
 
     /**
@@ -4410,7 +4512,7 @@ export function initializeRasterViewer(
         for (const axis of ["x", "y"]) {
             const percentiles = getBivariatePercentiles(axis);
             const { lower, middle, upper } = percentiles;
-            let message = "Waiting for a current 2D histogram.";
+            let message = "Updating histogram…";
             let values = null;
             let invalid = false;
             if (![lower, middle, upper].every(Number.isFinite) ||
@@ -4426,7 +4528,7 @@ export function initializeRasterViewer(
                     [name, formatHistogramMagnitude(estimates[index], 4, valueUnit)]));
                 if (minimum < midpoint && midpoint < maximum) {
                     ranges[axis] = { minimum, midpoint, maximum };
-                    message = `Estimated from pixels valid in both rasters across ${bivariateStatistics.scope === "wholeOverlap" ? "the whole overlap" : "the selected sample area"}.`;
+                    message = axis === "x" ? "Estimates use pixels with data in both rasters." : "";
                 } else {
                     message = "At least two percentiles have the same value in this sample.";
                 }
@@ -4668,6 +4770,7 @@ export function initializeRasterViewer(
     function clear() {
         polygonForNextRaster = null;
         clearing = true;
+        rasterAnalysis.histogramFilter?.request.abort();
         for (const key of histogramStyleTimers.keys()) cancelHistogramStyleUpdate(key);
         pendingVectorSelection = false;
         controlsView.cancelCategoricalImport?.();
@@ -4809,6 +4912,7 @@ export function initializeRasterViewer(
      */
     function selectTemporalObservation(record, selection, available, publication = null, keepPreviousFrame = false, range = null) {
         const session = record.state, temporal = session.temporal;
+        session.analysis.histogramFilter?.request.abort();
         cancelHistogramStyleUpdate(session.key);
         if (rasterStyleCommitTimeout !== null) commitRasterStyle();
         const unit = temporal.item.properties["cube:variables"][selection.variable]?.unit;
@@ -4955,10 +5059,10 @@ export function initializeRasterViewer(
                 finishTemporalRequest(record, request);
                 return;
             }
-            temporal.error = "The selected observation is no longer available. Choose another time or refresh the dataset.";
+            temporal.error = "Observation unavailable. Choose another time or use Refresh dates.";
         } catch (error) {
             if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
-            temporal.error = `Could not load observation times: ${error.message}`;
+            temporal.error = `${error.message || "Couldn’t load dates."}`;
         }
         temporal.loading = false;
         selectTemporalObservation(record, temporal.selection, false, null, sameVariable);
@@ -5266,7 +5370,7 @@ export function initializeRasterViewer(
      * Adopt or invalidate a composition-supplied polygon selection.
      *
      * @param {Object|null} selection Catalog descriptor or private polygon reference with a label, or null to invalidate.
-     * @param {{fromSelectedFeatures?:boolean}} [options] A foreground feature action replaces any clip-layer read or filter being followed.
+     * @param {{fromSelectedFeatures?:boolean}} [options] Save the previous box when switching to selected features.
      * @return {void}
      */
     function setVectorSelection(selection, {fromSelectedFeatures = false} = {}) {
@@ -5313,30 +5417,6 @@ export function initializeRasterViewer(
         renderRasterSamplingAreaControls(previous.area);
     }
 
-    /**
-     * Wait for selected vector features without displaying the previous area.
-     * Keep completed histogram caches for a later box or whole-raster choice.
-     * @return {void}
-     */
-    function selectVectorSampling() {
-        polygonForNextRaster = null;
-        pendingVectorSelection = true;
-        cancelRasterSampleWindowResize();
-        rasterSampleWindowController.clear();
-        rasterStatisticsController.clear();
-        resetPendingRasterStatisticsState();
-        for (const record of mapLayers.retainedRecords) {
-            if (record.adapter === rasterMapLayerAdapter) cancelLayerHistogramRequest(record.state);
-        }
-        pairedStatisticsController.clear();
-        bivariateStatistics = null;
-        controlsView.clearPairedStatistics?.();
-        clearRasterStatisticsPresentation();
-        renderLayerHistogramSummaries();
-        renderRasterSamplingAreaControls();
-        onSamplingMethodChange("vector");
-    }
-
     /** @param {Object} item Catalog Item. @return {boolean} Whether it is retained. */
     function contains(item) {
         return mapLayers.contains(item);
@@ -5377,6 +5457,7 @@ export function initializeRasterViewer(
         onPaletteChange: createManualStyleHandler(handlePaletteChange),
         onResetStyle: createManualStyleHandler(handleResetStyle),
         onHistogramPercentiles: handleHistogramPercentiles,
+        onHistogramFilter: handleHistogramFilter,
         /** Recount the displayed sample while preserving its source and area.
          * @param {Object} statistics Full continuous result shown by the chart.
          * @param {[number,number]} range Inclusive value limits.
@@ -5384,9 +5465,21 @@ export function initializeRasterViewer(
          * @return {Promise<{edges:number[],counts:number[]}>} Newly counted window.
          */
         async onLoadHistogramRange(statistics, range, signal) {
-            const {item, area} = histogramSampleRequests.get(statistics);
+            const {item, area, filter} = histogramSampleRequests.get(statistics);
             const result = await requestRasterStatistics(
-                () => loadStatistics(item, area, signal, undefined, null, range), signal, clock);
+                () => loadStatistics(item, area, signal, undefined, null, range, filter), signal, clock);
+            return result.windowHistogram;
+        },
+        /** Count a display window on the original ordered pair without replacing its color statistics.
+         * @param {Object} statistics Full paired distribution retained by the plot.
+         * @param {import("./paired-statistics.js").PairedHistogramWindow} limits Inclusive X and Y limits.
+         * @param {AbortSignal} signal Cancelled by a new zoom, sample or pair.
+         * @return {Promise<Object>} Paired grid and marginals for the requested window.
+         */
+        async onLoadPairedHistogramWindow(statistics, limits, signal) {
+            const {pair, area} = histogramSampleRequests.get(statistics);
+            const result = await requestRasterStatistics(
+                () => loadPairedStatistics(pair.xItem, pair.yItem, area, signal, undefined, limits), signal, clock);
             return result.windowHistogram;
         },
         onRetryStatistics: handleRetryStatistics,
@@ -5415,9 +5508,6 @@ export function initializeRasterViewer(
         onSampleWindowRangeInput: setRasterSampleWindowSize,
         onSampleWindowNumberInput: setRasterSampleWindowSize,
         onSampleWindowNumberChange: handleSampleWindowNumberChange,
-        onClearSampleWindow: handleClearSampleWindow,
-        onUseMapWindow: useMapCenterForRasterStatistics,
-        onUseVectorArea: selectVectorSampling,
         onBivariateModeChange: handleBivariateModeChange,
         onBivariatePaletteChange: handleBivariatePaletteChange,
         onBivariateSwapAxes: handleBivariateSwapAxes,

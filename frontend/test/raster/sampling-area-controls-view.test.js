@@ -9,43 +9,30 @@ import {
 } from "../../test-support/raster/fake-controls-document.js";
 import { MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM } from "../../src/raster/geometry.js";
 
-test("sampling controls expose map boxes and vector selection without an upload choice", () => {
+test("the width editor follows map boxes and polygon selections", () => {
     const documentContext = new FakeRasterControlDocument();
     const view = new RasterSamplingAreaControlsView(documentContext);
-    const received = [];
-    view.bind({ onSampleWindowRangeInput: value => received.push(value),
-        onClearSampleWindow: () => received.push("whole"), onUseMapWindow: () => received.push("box") });
     view.setSampleWindowSize(80, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
     view.setSamplingAreaMode("catalogSelection", "Vector selection · countries");
-    assert.equal(documentContext.querySelector("#use-vector-for-raster").checked, true);
     assert.equal(documentContext.querySelector("#raster-map-box-controls").hidden, true);
-    assert.equal(view.vectorControls.hidden, false);
     assert.equal(view.setTemporaryAoiAvailability, undefined);
     view.setSamplingAreaMode("selectedArea", "80 km box");
     assert.equal(documentContext.querySelector("#raster-map-box-controls").hidden, false);
-    assert.equal(view.vectorControls.hidden, true);
-    const choice = documentContext.querySelector("#use-map-window-for-raster");
-    choice.dispatchEvent(new Event("change"));
-    assert.deepEqual(received, ["box"]);
-    view.unbind();
-    choice.dispatchEvent(new Event("change"));
-    assert.deepEqual(received, ["box"]);
     assert.throws(() => view.setSamplingAreaMode("other"), /Unknown raster sampling-area mode/);
 });
 
-test("sampling-area adapter requires its semantic subgroup root", () => {
+test("sampling-area adapter requires the map sampling hint", () => {
     assert.throws(
         () => new RasterSamplingAreaControlsView({ querySelector: () => null }),
-        /Required raster control is missing: #raster-sampling-area-controls/
+        /Required raster control is missing: #raster-first-sample-hint/
     );
 });
 
-test("box sizing and clip area controls retain the chosen area and width", () => {
+test("box sizing and histogram controls retain the chosen area and width", () => {
     const document = new FakeRasterControlDocument();
     const view = new RasterSamplingAreaControlsView(document);
     const edits = [];
-    view.bind({ onUseMapWindow: () => edits.push("box"), onClearSampleWindow: () => edits.push("whole"),
-        onSampleWindowRangeInput: value => edits.push(value) });
+    view.bind({ onSampleWindowRangeInput: value => edits.push(value) });
     view.setSampleWindowSize(200, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
     view.setSamplingAreaMode("selectedArea", "200 km box");
     assert.equal(view.mapBoxControls.hidden, false);
@@ -56,42 +43,24 @@ test("box sizing and clip area controls retain the chosen area and width", () =>
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 200 km wide");
     view.setSampleWindowSize(80, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
     assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
-    assert.equal(view.useMapWindowButton.checked, true);
+    assert.equal(view.isSamplingBoxSelected(), true);
     assert.equal(view.sampleWindowNumber.value, "80");
-    assert.equal(view.samplingAreaSummary.textContent, "Sampling box · 80 km wide");
     assert.equal(view.sampleWindowRange.getAttribute("aria-valuetext"), "80 kilometers");
-    // A radio change hides sizing before a proposed polygon selection is accepted.
-    view.useMapWindowButton.checked = false;
-    view.vectorChoice.checked = true;
-    document.querySelector("#raster-sampling-area-controls").dispatchEvent(new Event("change"));
-    assert.equal(view.mapBoxControls.hidden, true);
-    assert.equal(view.vectorControls.hidden, false, "the selected radio immediately reveals its controls");
     view.setSamplingAreaMode("vector", "Selected polygons");
     assert.equal(view.mapBoxControls.hidden, true);
     view.setSamplingAreaMode("wholeRaster");
     assert.equal(view.mapBoxControls.hidden, true);
-    assert.equal(view.vectorControls.hidden, true);
     assert.deepEqual(edits, ["200"], "opening, closing and changing area presentation do not resize the box");
     view.unbind();
 });
 
-test("area editing keeps vector selection and retained box sizing available without an active histogram", () => {
+test("a retained sampling box keeps its width control available", () => {
     const document = new FakeRasterControlDocument();
     const view = new RasterSamplingAreaControlsView(document);
     view.bind({});
-    view.setActiveRasterAvailable(false);
-    assert.equal(view.useMapWindowButton.disabled, true);
-    assert.equal(view.clearSampleWindowButton.disabled, true);
-    assert.equal(view.vectorChoice.disabled, false);
-    view.vectorChoice.checked = true;
-    document.querySelector("#raster-sampling-area-controls").dispatchEvent(new Event("change"));
-    assert.equal(view.vectorControls.hidden, false);
     view.setSamplingAreaMode("selectedArea", "Retained box");
     assert.equal(view.mapBoxControls.hidden, false);
     assert.equal(view.sampleWindowNumber.disabled, false);
-    view.setActiveRasterAvailable(true);
-    assert.equal(view.useMapWindowButton.disabled, false);
-    assert.equal(view.clearSampleWindowButton.disabled, false);
     view.unbind();
 });
 
@@ -170,7 +139,7 @@ test("composed area context keeps a foreground polygon workflow separate from hi
     assert.equal(view.mapBoxControls.hidden, true);
     view.setAreaContext(null, true);
     assert.equal(view.mapBoxControls.hidden, false, "placement exposes width before any box exists");
-    assert.equal(view.useMapWindowButton.checked, false, "entering placement keeps the committed area");
+    assert.equal(view.isSamplingBoxSelected(), false, "entering placement keeps the committed area");
     view.setSamplingBoxAvailable(false);
     assert.equal(view.mapBoxControls.hidden, true);
 });

@@ -1,11 +1,11 @@
 /** Own heat-map edits and the lifecycle of their temporary calculator results. */
 import {rasterSourceKey} from "../raster-source.js";
-import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, releaseHeatRun} from "./heat-map-calculation.js";
-import {heatGrid, heatSelection, MAX_HEAT_BATCHES, planHeatTiles} from "./heat-map-tiles.js";
+import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, heatPercentileLabel, releaseHeatRun} from "./heat-map-calculation.js";
+import {mapTileGrid, mapTileSelection, MAX_TILE_BATCHES, planMapTiles} from "../map-tiles.js";
 
-/** @typedef {import("./heat-map-tiles.js").HeatGrid} HeatGrid */
+/** @typedef {import("../map-tiles.js").MapTileGrid} MapTileGrid */
 /** @typedef {{job:Object,layerName:string,minimum:number}} Shading */
-/** @typedef {{grid:HeatGrid,viewport:import("./heat-map-tiles.js").HeatViewport,rules:Object[],
+/** @typedef {{grid:MapTileGrid,viewport:import("../map-tiles.js").MapViewport,rules:Object[],
  * job?:Object,source?:Object,layerName?:string,shading?:Shading}} CountBatch */
 /** @typedef {{signature:string,ruleKey:string,batches:CountBatch[],total:number,minimum?:string,replaceCache:boolean}} HeatFrame */
 
@@ -23,12 +23,12 @@ export class HeatMapController {
      * publish:(request:{source:Object},signal:AbortSignal)=>Promise<{layerName:string}>,
      * prepare:(layers:Object[],signal:AbortSignal)=>Promise<void>,
      * display:(layers:Object[]|null,legend?:import("../map-layers/layer-stack-view.js").LayerLegend)=>void,
-     * onModeChange?:(active:boolean)=>void}} options
+     * showPin?:(kind:string,selection:Object|null)=>void,onModeChange?:(active:boolean)=>void}} options
      * Calculator, source statistics, and map presentation supplied by browser composition.
      * Display receives the scale for the tiles being revealed, an empty layer list while no result is drawn,
      * or null to restore the ordinary map. The mode callback reports entry and exit even when the cutoff panel is hidden. */
-    constructor({api, view, viewport, loadStatistics, publish, prepare, display, onModeChange = () => {}}) {
-        Object.assign(this, {api, view, viewport, loadStatistics, publish, prepare, display, onModeChange});
+    constructor({api, view, showPin, viewport, loadStatistics, publish, prepare, display, onModeChange = () => {}}) {
+        Object.assign(this, {api, view, showPin, viewport, loadStatistics, publish, prepare, display, onModeChange});
         this.rows = []; this.overall = 90; this.minimum = "1"; this.active = false;
         this.openKey = null; this.panel = false; this.message = ""; this.error = false;
         this.statsRequests = new Map(); this.activeReadCount = 0; this.paint = null;
@@ -117,10 +117,11 @@ export class HeatMapController {
             for (const item of this.rows) item.failure = null;
         } else if (action === "overall") this.overall = Number(value);
         else if (action === "minimum") {
+            if (this.minimum === String(value)) return;
             this.minimum = String(value);
             if (this.result?.signature === this.signature) {
-                this.navigating = false;
                 void this.draw(this.result);
+                return;
             }
             this.render(); return;
         } else if (action === "marker" && row) {
@@ -191,12 +192,12 @@ export class HeatMapController {
                 return;
             }
             this.error = Boolean(row?.failure);
-            this.message = !included.length ? "Include a raster to see matching areas." : !viewport ? "Move the map to a geographic area."
+            this.message = !included.length ? "Include a raster to see matching areas." : !viewport ? "Pan back within the map bounds."
                 : row.failure ? row.label + " · " + row.failure : "No valid values in " + row.label + ".";
             if (this.shown) this.message += " · Showing the previous result";
             this.render(); return;
         }
-        const grid = heatGrid(viewport);
+        const grid = mapTileGrid(viewport);
         const ruleKey = JSON.stringify(rules.map(({source, cutoff, atMost}) => [rasterSourceKey(source), cutoff, atMost]));
         const signature = JSON.stringify([ruleKey, grid]);
         if (!retry && this.signature === signature) { this.render(); return; }
@@ -211,7 +212,7 @@ export class HeatMapController {
         const singleEdit = !sameRules && !retry && this.cache.length > 0 && changedCutoff(rules, this.cache[0].rules) !== -1;
         const candidates = this.cache.filter(batch => batchExpiry(batch) > Date.now() &&
             (sameRules || (singleEdit && batch.source)));
-        const {reuse, missing, compact} = planHeatTiles(grid, candidates);
+        const {reuse, missing, compact} = planMapTiles(grid, candidates);
         const frame = {signature, ruleKey, replaceCache: !sameRules || compact, total: rules.length, batches: sameRules ? reuse : []};
         const jobs = missing.map(area => ({grid: area, previous: null}));
         if (!sameRules) {
@@ -248,7 +249,7 @@ export class HeatMapController {
 
     /** Calculate only the requested rectangles and hand their ownership to the next frame together.
      * @param {Object[]} rules Numeric comparisons.
-     * @param {{grid:HeatGrid,previous:CountBatch|null}[]} jobs Missing blocks or aligned cutoff updates.
+     * @param {{grid:MapTileGrid,previous:CountBatch|null}[]} jobs Missing blocks or aligned cutoff updates.
      * @param {HeatFrame} frame Cached neighbors to keep alongside the new counts.
      * @param {AbortSignal} signal Lifetime of this selection. @return {Promise<void>} */
     async calculate(rules, jobs, frame, signal) {
@@ -257,24 +258,24 @@ export class HeatMapController {
             if (!this.recipe) {
                 const recipes = await this.api.discoverModels();
                 this.recipe = recipes.find(r => r.id === "raster-calculator");
-                if (!this.recipe) throw new Error("Raster calculator is unavailable on this map.");
+                if (!this.recipe) throw new Error("Heat map is unavailable.");
             }
             for (const [index, {grid, previous}] of jobs.entries()) {
                 signal.throwIfAborted();
                 if (jobs.length > 1) this.#showUpdateStage(`Calculating area ${index + 1} of ${jobs.length}…`);
-                const viewport = heatSelection(grid);
+                const viewport = mapTileSelection(grid);
                 let counts;
                 try {
                     counts = await calculateHeatCounts(this.api, this.recipe, rules, viewport, previous, signal, job => this.release(job));
                 } catch (error) {
-                    // A strip outside the shared footprint is transparent even if its neighbors have data.
+                    // A strip with no samples stays transparent even if its neighbors have data.
                     if (error.cause?.code !== "no_shared_raster_coverage") throw error;
                 }
                 const batch = {grid, viewport, rules, ...counts};
                 fresh.push(batch);
                 signal.throwIfAborted();
                 if (counts && rules.length < 256) {
-                    this.#showUpdateStage("Preparing the map layer…");
+                    this.#showUpdateStage("Updating heat map…");
                     batch.layerName = (await this.publish({source: counts.source}, signal)).layerName;
                     signal.throwIfAborted();
                 }
@@ -310,11 +311,11 @@ export class HeatMapController {
                     if (batch.shading?.minimum === min) {
                         layerName = batch.shading.layerName;
                     } else {
-                        this.#showUpdateStage("Calculating color ranges…");
+                        this.#showUpdateStage("Updating heat map…");
                         const shaded = await classifyHeatCounts(this.api, this.recipe, batch, thresholds, signal, job => this.release(job));
                         replacements.set(batch, shaded);
                         signal.throwIfAborted();
-                        this.#showUpdateStage("Preparing the map layer…");
+                        this.#showUpdateStage("Updating heat map…");
                         layerName = (await this.publish({source: shaded.source}, signal)).layerName;
                         signal.throwIfAborted();
                         Object.assign(shaded, {layerName, minimum: min});
@@ -323,7 +324,7 @@ export class HeatMapController {
                 layers.push({layerName, styleName: "dynamic-raster", styleDefinition: style, opacity: 1});
             }
             if (layers.length) {
-                this.#showUpdateStage("Drawing the heat map…");
+                this.#showUpdateStage("Updating heat map…");
                 await this.prepare(layers, signal);
                 signal.throwIfAborted();
             }
@@ -352,7 +353,7 @@ export class HeatMapController {
     #retainFrame(frame) {
         const previous = this.cache;
         const older = frame.replaceCache ? [] : previous.filter(batch => !frame.batches.includes(batch));
-        this.cache = [...older, ...frame.batches].slice(-MAX_HEAT_BATCHES);
+        this.cache = [...older, ...frame.batches].slice(-MAX_TILE_BATCHES);
         this.cacheKey = frame.ruleKey;
         frame.replaceCache = false;
         this.shown = frame;
@@ -366,7 +367,7 @@ export class HeatMapController {
         this.navigating = false;
         this.updateStartedAt = null;
         this.error = false;
-        this.message = this.shown.batches.some(batch => batch.source) ? "Heat map up to date" : "No overlapping data here. Pan to another area.";
+        this.message = this.shown.batches.some(batch => batch.source) ? "" : "No data from the included rasters here. Pan to another area.";
         this.render();
     }
 
@@ -404,5 +405,28 @@ export class HeatMapController {
     }
 
     /** Present the latest update status and histogram rules. @return {void} */
-    render() { this.view.render(this); }
+    render() {
+        this.view.render(this);
+        if (this.showPin) this.showPin("heat", this.pinSelection());
+    }
+
+    /** Capture the raw count files and cutoffs only for a fully displayed heat map.
+     * @return {Object|null} Current numeric results and matching appearance, or null during a change.
+     */
+    pinSelection() {
+        const frame = this.shown;
+        if (!this.active || this.error || !frame || this.result !== frame || this.updateStartedAt !== null ||
+            frame.signature !== this.signature || frame.minimum !== this.minimum) return null;
+        const sources = frame.batches.flatMap(batch => batch.source ? [batch.source] : []);
+        if (!sources.length) return null;
+        const included = this.rows.filter(row => row.included);
+        const rules = frame.batches[0].rules.map(({cutoff, atMost}, i) => ({label: included[i].label, cutoff, atMost}));
+        const minimum = this.minimum === "all" ? frame.total : Math.min(frame.total, Number(this.minimum));
+        const customCount = included.filter(row => row.custom).length;
+        const cutoff = customCount === included.length ? "Custom cutoffs"
+            : heatPercentileLabel(this.overall) + (customCount ? " with custom cutoffs" : "");
+        return {name: "Heat map · " + cutoff,
+            detail: `At least ${minimum} of ${frame.total} matching ${frame.total === 1 ? "raster" : "rasters"}`,
+            sources, rules, minimum, ...heatMapStyle(frame.total, minimum)};
+    }
 }

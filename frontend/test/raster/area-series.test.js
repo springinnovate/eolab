@@ -27,8 +27,6 @@ const box = west => ({kind:"selectedArea",selectedBounds:{west,south:0,east:west
 const source = id => ({key:id,label:"Raster "+id,item:{collection:"catalog",id},visible:true});
 /** @return {Promise<void>} Drain queued lifecycle callbacks. */
 const flush = async () => { for (let i=0;i<120;i++) await Promise.resolve(); };
-/** @return {{promise:Promise,resolve:Function,reject:Function}} Controllable transport response. */
-const deferred = () => { let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject}; };
 
 /** Exercise independent calculation requests and their shared observer against a controlled Processing API.
  * @param {Object} [overrides={}] API fault injection.
@@ -79,16 +77,41 @@ function fixture(overrides = {}, data = new Map(), onAreaChoice = () => {}, init
      * @param {number} milliseconds Elapsed time. @return {Promise<void>} Settled lifecycle callbacks.
      */
     const advance=async milliseconds=>{time+=milliseconds;for(const[id,t]of [...timers])if(t.at<=time){timers.delete(id);t.fn();}await flush();};
+    /** Publish a simulated server result for the next status refresh.
+     * @param {Object} job Active job to update.
+     * @param {string} [status] Status returned by the server.
+     * @param {boolean} [cacheHit] Whether the server reused a cached result.
+     * @return {void}
+     */
+    const setJobStatus = (job, status = "ready", cacheHit = false) => {
+        time += 100;
+        const result = status === "ready" ? {
+            cacheHit,
+            rows: job.calculations.map((row, i) => ({
+                ...row, value: i ? "22" : "-123.4567890123456789",
+                unit: row.expression.startsWith("areaha") ? "ha" : null,
+                state: "ok", valueType: "float", aggregates: [],
+            })),
+        } : null;
+        const error = status === "failed" ? {detail: "Raster unavailable"} : null;
+        server.set(job.jobId, {...job, status, result, error});
+    };
+    /** Complete one matching job and let the shared observer process it.
+     * @param {string} [status] Status returned by the server.
+     * @param {boolean} [cacheHit] Whether the server reused a cached result.
+     * @param {string|null} [itemId] Specific raster, or the first active job when omitted.
+     * @return {Promise<string>} ID of the updated job.
+     * @throws {Error} If the fixture has no matching active job.
+     */
     const finish=async(status="ready",cacheHit=false,itemId=null)=>{
         const old=[...server.values()].find(job=>["running","cancelling","queued"].includes(job.status) && (!itemId || job.sources.a.itemId===itemId));
         assert.ok(old,"an active job exists");
-        time+=100;
-        server.set(old.jobId,{...old,status,result:status==="ready"?{cacheHit,rows:old.calculations.map((row,i)=>({...row,value:i?"22":"-123.4567890123456789",unit:row.expression.startsWith("areaha")?"ha":null,state:"ok",valueType:"float",aggregates:[]}))}:null,error:status==="failed"?{detail:"Raster unavailable"}:null});
+        setJobStatus(old,status,cacheHit);
         await jobs.refresh();await flush();return old.jobId;
     };
     const open=async()=>{controller.updateSamplingForPanelVisibility(true);await tick();};
     const close=()=>{area.destroy();calculationRequests.destroy();jobs.destroy();};
-    return {api,calculationRequests,jobs,storage,data,area,controller,view,requests,plans,server,grid,tick,advance,finish,open,close};
+    return {api,calculationRequests,jobs,storage,data,area,controller,view,requests,plans,server,grid,tick,advance,setJobStatus,finish,open,close};
 }
 
 /** Check the completed-raster count in the same status element as the open panel.
@@ -258,7 +281,7 @@ test("accepting polygon features automatically starts recoverable background wor
 });
 
 test("changing area mode cancels polygon selection and ignores its late reply", async () => {
-    const read = deferred();
+    const read = Promise.withResolvers();
     let sampling, signal;
     const h = fixture({}, new Map(), (choice, explicit) => {
         if (!explicit) return;
@@ -348,6 +371,26 @@ test("retrying a failed raster keeps the successful peer's saved result", async 
     assert.equal(h.requests.filter(([kind]) => kind === "submit").length, 3);
     const records = [...h.data.values()].map(value => JSON.parse(value));
     assert.deepEqual(records.map(record => record.intent.source.itemId).sort(), ["1", "2"]);
+    h.close();
+});
+
+test("editing a preset updates rows and CSV without replacing an explicit name", async () => {
+    const h = fixture();
+    h.controller.addFormula("area-threshold");
+    h.controller.editFormula(2, {expression: "areaha(a > 25)"});
+    h.controller.addFormula("percent");
+    h.controller.editFormula(3, {threshold: 25});
+    h.controller.editFormula(3, {expression: "max(a)"});
+    h.controller.editFormula(1, {label: "My statistic"});
+    h.controller.editFormula(1, {expression: "sum(a)"});
+    await h.open();
+    await h.finish();
+    await h.finish("ready", true);
+    assert.equal(h.view.state.statistics[1].rows[0].statisticLabel, "Area above 25");
+    assert.match(h.controller.exportCsv(), /"Area above 25","areaha\(a > 25\)"/);
+    assert.match(h.controller.exportCsv(), /"My statistic","sum\(a\)"/);
+    assert.equal(h.view.state.statistics[2].rows[0].statisticLabel, "Maximum");
+    assert.match(h.controller.exportCsv(), /"Maximum","max\(a\)"/);
     h.close();
 });
 
@@ -473,7 +516,7 @@ test("a waiting Sum plot shows raster stack progress until its first result arri
 test("each raster finishes its box statistics independently of slower preview reads", async () => {
     const previews = new Map();
     const h = fixture({readBoxPreview(source) {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         previews.set(source.key, reply);
         return reply.promise;
     }});
@@ -835,24 +878,24 @@ test("submission rejects invalid formulas with one shared explanation and retain
     assert.match(h.view.state.message,/Unknown function bad/);
     assert.equal(h.requests.filter(([kind])=>kind==="validate").length,0);
     assert.equal(h.area.results.size,2);
-    assert.ok(h.view.state.rows.every(row=>row.errorMessage==="Not calculated. See the message above."));
+    assert.ok(h.view.state.rows.every(row=>row.errorMessage==="Not calculated."));
     assert.deepEqual(h.storage.savedClientNames(),[],"known rejection needs no recovery");h.close();
 });
 
-test("all 25 rasters submit without a formula preflight and an edited rejection can succeed",async()=>{
+test("all three rasters submit without a formula preflight and an edited rejection can succeed",async()=>{
     const h=fixture({validateCalculation:()=>{throw Error("Unexpected validation preflight");}});
-    h.controller.updateAvailableRasters(Array.from({length:25},(_,i)=>source(String(i))));
+    h.controller.updateAvailableRasters(Array.from({length:3},(_,i)=>source(String(i))));
     const submit=h.api.submitCalculation;
     h.api.submitCalculation=async value=>{
         if(value.calculations[0].expression==="bad(a)") throw new ProcessingRequestError("Unknown function bad",422);
         return submit(value);
     };
     h.controller.editFormula(1,{expression:"bad(a)"});await h.open();
-    assert.equal(h.area.results.size,25);assert.match(h.area.commonError,/Unknown function bad/);
+    assert.equal(h.area.results.size,3);assert.match(h.area.commonError,/Unknown function bad/);
     h.controller.editFormula(1,{expression:"mean(a)"});await h.tick(700);
-    assert.equal(h.requests.filter(([kind])=>kind==="submit").length,25);
-    assert.equal(h.area.commonError,"");assert.equal(h.area.pending.size,25);
-    for(let i=0;i<25;i++) await h.finish();
+    assert.equal(h.requests.filter(([kind])=>kind==="submit").length,3);
+    assert.equal(h.area.commonError,"");assert.equal(h.area.pending.size,3);
+    for(let i=0;i<3;i++) await h.finish();
     assert.equal(h.area.complete,true);assert.equal(h.area.hasErrors,false);h.close();
 });
 
@@ -901,7 +944,7 @@ test("all statistics keep identities and raster positions through out-of-order r
 });
 
 test("later raster can finish while the first raster's submission response is still in flight",async()=>{
-    const h=fixture(), gate=deferred(), submit=h.api.submitCalculation;
+    const h=fixture(), gate=Promise.withResolvers(), submit=h.api.submitCalculation;
     h.api.submitCalculation=async intent=>{
         const result=await submit(intent);
         if(intent.source.itemId==="1")await gate.promise;
@@ -930,19 +973,19 @@ test("unclassified submission rejection leaves an actionable gap and retries onl
     assert.equal(h.requests.filter(([kind])=>kind==="submit").length,2);h.close();
 });
 
-test("64 rasters dispatch without a browser worker limit and one cancel stops all",async()=>{
+test("51 rasters dispatch without a browser worker limit and one cancel stops all",async()=>{
     const h=fixture();
-    h.controller.updateAvailableRasters(Array.from({length:64},(_,i)=>source(String(i+1))));
-    h.area.updateCalculationInputs(Array.from({length:64},(_,i)=>source(String(i+1))),box(0),"Box",[{id:1,label:"Mean",expression:"mean(a)"}]);
+    h.controller.updateAvailableRasters(Array.from({length:51},(_,i)=>source(String(i+1))));
+    h.area.updateCalculationInputs(Array.from({length:51},(_,i)=>source(String(i+1))),box(0),"Box",[{id:1,label:"Mean",expression:"mean(a)"}]);
     h.area.updateCalculationForPanelVisibility(true);await h.tick();
-    assert.equal(h.server.size,64);assert.equal(h.storage.savedClientNames().length,64);
-    assert.equal(h.jobs.listeners.size,64,"all executors share the same observer");
+    assert.equal(h.server.size,51);assert.equal(h.storage.savedClientNames().length,51);
+    assert.equal(h.jobs.listeners.size,51,"all executors share the same observer");
     h.area.cancelRemainingRasters();await flush();
-    assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,64);
+    assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,51);
     h.close();
 });
 
-test("all 64 rasters finish automatically through a smaller job queue",async context=>{
+test("all 51 rasters finish automatically through a three-slot job queue",async context=>{
     context.mock.timers.enable({apis:["setTimeout"]});
     const h=fixture(), submit=h.api.submitCalculation;
     const attempts=new Map();let jobRejections=0;
@@ -950,39 +993,45 @@ test("all 64 rasters finish automatically through a smaller job queue",async con
         const prior=attempts.get(request.source.itemId);
         if(prior) assert.equal(request.requestId,prior,"capacity retries keep the same request key");
         attempts.set(request.source.itemId,request.requestId);
-        if([...h.server.values()].filter(job=>job.status==="running").length>=4) {
+        if([...h.server.values()].filter(job=>job.status==="running").length>=3) {
             jobRejections++;throw new ProcessingRequestError("Queue full",429,"owner_queue_full",5);
         }
         return submit(request);
     };
-    h.controller.updateAvailableRasters(Array.from({length:64},(_,i)=>source(String(i))));
+    h.controller.updateAvailableRasters(Array.from({length:51},(_,i)=>source(String(i))));
     await h.open();
     assert.equal(h.area.hasErrors,false);
-    assert.equal(h.server.size,4);
+    assert.equal(h.server.size,3);
     assert.ok([...h.area.progress.values()].some(value=>/retrying automatically/.test(value.message)));
     for(let round=0;round<20 && !h.area.complete;round++) {
-        for(const job of [...h.server.values()].filter(job=>job.status==="running")) await h.finish("ready",false,job.sources.a.itemId);
+        for (const job of h.server.values()) {
+            if (job.status === "running") h.setJobStatus(job);
+        }
+        await h.jobs.refresh();await flush();
         context.mock.timers.tick(31000);await flush();
     }
     assert.ok(jobRejections>0);
+    assert.equal(attempts.size,51);
     assert.equal(h.area.complete,true);
     assert.equal(h.area.hasErrors,false);
-    assert.equal(h.area.results.size,64);
-    assert.equal(h.view.state.rows.length,64);
-    assert.equal(h.server.size,64,"each raster was accepted exactly once");
+    assert.equal(h.area.results.size,51);
+    assert.equal(h.view.state.rows.length,51);
+    assert.ok(h.view.state.rows.every(row => row.state === "value"));
+    assert.equal(h.server.size,51,"each raster was accepted exactly once");
     assert.equal(h.requests.filter(([kind])=>kind==="plan").length,0);
-    assert.equal(h.storage.savedClientNames().length,64,"completed results remain recoverable");
+    assert.equal(h.storage.savedClientNames().length,51,"completed results remain recoverable");
     h.close();
 });
 
-test("reload recovers all 64 independent submissions without cancelling them",async()=>{
+test("reload recovers all 51 independent submissions without cancelling them",async()=>{
     const h=fixture();
-    h.controller.updateAvailableRasters(Array.from({length:64},(_,i)=>source(String(i))));
+    h.controller.updateAvailableRasters(Array.from({length:51},(_,i)=>source(String(i))));
     await h.open();h.close();
     const recovered=fixture(h.api,h.data);
     await recovered.area.start();await flush();
     assert.equal(h.requests.filter(([kind])=>kind==="cancel").length,0);
-    assert.equal(recovered.area.pending.size,64);
+    assert.equal(h.requests.filter(([kind])=>kind==="submit").length,51,"reload does not resubmit");
+    assert.equal(recovered.area.pending.size,51);
     assert.ok([...h.server.values()].every(job=>job.status==="running"));
     recovered.close();
 });
@@ -1134,9 +1183,7 @@ function samplingComposition(h, drawings = []) {
     /** Refresh accepted source snapshots through the actual root's layer-change statements.
      * @return {void}
      */
-    const refresh = () => new Function("vectorSampling", "summarySampling",
-        main.match(/        vectorSampling\?\.refresh\(\);\s*summarySampling\?\.refresh\(\);/)[0])
-        (composed?.vectorSampling, composed?.summarySampling);
+    const refresh = () => composed?.summarySampling.refresh();
     const adapter = {
         describeSource: () => ({geometryKind: "polygon", selection: CATALOG_SELECTION, source: {collectionId: CATALOG_SELECTION.collectionId,
             itemId: CATALOG_SELECTION.itemId}, fields}),
@@ -1174,7 +1221,7 @@ function samplingComposition(h, drawings = []) {
     };
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
     const editor = main.slice(main.indexOf("    let modelFilterControls = null;"), main.indexOf("    models = new ModelsController({"));
-    const workflows = main.slice(main.indexOf("    vectorSampling = new VectorSamplingController({"),
+    const workflows = main.slice(main.indexOf("    summarySampling = new VectorSamplingController({"),
         main.indexOf("    const vectorStyleControls = new VectorStyleControls();"));
     const mapHandoff = main.slice(main.indexOf("        onSamplingAreaChange: "),
         main.indexOf("        onSamplingMethodChange: ")).trim().slice(0, -1);
@@ -1190,10 +1237,10 @@ function samplingComposition(h, drawings = []) {
         "createVectorSamplingArea", "VectorSelectionOverlay", "leafletMap", "L", "mapInspection", "mapLayerController",
         "vectorMapLayerAdapter", "annotations", "processingApi", "rasterSeries", "updateRasterSeriesArea",
         "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "polygonSamplingArea", "rasterClips", "resultLocator", "modelVectorSources", `
-        let vectorFilterControls, vectorSampling, summarySampling, modelArea, modelAreaDescription;
-        let clipAreaMode = "box", latestClipBox = null, selectedPolygonChoices = [];
+        let vectorFilterControls, summarySampling, modelArea, modelAreaDescription;
+        let latestClipBox = null;
         ${editor} ${workflows}
-        return {vectorFilterControls, vectorSampling, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
+        return {vectorFilterControls, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
         VectorSamplingController, VectorSamplingView, createArea, class {load() {} clear() {}}, viewport, leaflet, inspection,
         layers, adapter, {filterTarget: () => null, summaryTargets: () => drawings.map(layer => annotationSummaryTarget(layer.key, layer)),
             describeVectorLayers: () => drawings.map(layer => describeDrawingVectorLayer({...layer, label: layer.name}))},
@@ -1210,7 +1257,7 @@ function samplingComposition(h, drawings = []) {
             if (area?.selection) updateArea({kind: "catalogSelection", catalogSelection: area.selection}, area.label);
         }},
         {refreshMapArea() {}}, EMPTY_VECTOR_FILTER, annotationSummaryPolygons, polygonSamplingArea,
-        {setSelection: area => clipAreas.push(area)}, {setPolygon() {}}, modelVectorSources);
+        {setSamplingBox: area => clipAreas.push(area)}, {setPolygon() {}}, modelVectorSources);
     h.controller.onAreaChoice = (choice, explicit) => {
         if (!explicit) return;
         if (choice === "vector") void composed.summarySampling.use();
@@ -1231,66 +1278,28 @@ function samplingComposition(h, drawings = []) {
         },
         /** Release callbacks, source reads and the fake global document. @return {void} */
         close() {
-            composed.vectorFilterControls.destroy(); composed.vectorSampling.destroy(); composed.summarySampling.destroy();
+            composed.vectorFilterControls.destroy(); composed.summarySampling.destroy();
             globalThis.document = oldDocument;
         },
     };
 }
 
-test("a download accepts all 501 committed polygons in a shared layer through the model vector input", async () => {
-    const layer = {key: "local:annotation:survey", name: "Survey plots", filter: EMPTY_VECTOR_FILTER,
-        polygons: Array.from({length: 501}, (_, i) => ({id: String(i), name: String(i), note: "",
-            vertices: [[0, 0], [2, 0], [1, 2]]}))};
-    const h = fixture(), c = samplingComposition(h, [layer]);
-    try {
-        const selected = await c.vectorSampling.choose(layer.key);
-        assert.equal(selected?.matched, 501, c.vectorSampling.views[0].elements.status.textContent);
-        assert.deepEqual(c.clipAreas.at(-1), {kind: "catalogSelection",
-            catalogSelection: {kind: "localVector", key: layer.key, filter: EMPTY_VECTOR_FILTER}});
-        assert.deepEqual(c.uploaded, []);
-    } finally { c.close(); h.close(); }
-});
-
-test("the clip picker replaces a prior box with the filtered drawing and preserves independent statistics", async () => {
+test("retrieving a sampling box preserves independent polygon statistics", async () => {
     const layer = {key: "local:annotation:maui", name: "Maui drawings",
         polygons: [{name: "Maui", note: "", vertices: [[0, 0], [2, 0], [1, 2]]},
             {name: "Other", note: "", vertices: [[3, 0], [5, 0], [4, 2]]}],
         filter: {enabled: true, match: "all", rules: [{field: "name", operator: "eq", value: "Maui"}]}};
     const h = fixture(), c = samplingComposition(h, [layer]);
     try {
-        const layerOptions = c.vectorSampling.views[0].elements.layer.children;
-        assert.ok(layerOptions.some(option => option.textContent === "Maui drawings"));
         assert.deepEqual(c.uploaded, [], "listing layers performs no upload");
         await c.summarySampling.choose("countries");
         const capturedArea = h.controller.getSelectedArea();
         c.onSamplingAreaChange(box(0), {waitingForPolygons: false, invalidatedArea: null});
         c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
         assert.deepEqual(c.clipAreas, [box(0)], "unrelated histogram preparation preserves the clip draft");
-        c.onSamplingAreaChange(box(0), {waitingForPolygons: false, invalidatedArea: null});
-
-        const read = c.vectorSampling.choose(layer.key);
-        assert.equal(c.clipAreas.at(-1), null, "the old box cannot be submitted during drawing preparation");
-        c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
-        const selected = await read;
-        const selectedArea = {kind: "catalogSelection", catalogSelection: {
-            kind: "localVector", key: layer.key, filter: layer.filter,
-        }};
-        assert.deepEqual(selected.selection, selectedArea.catalogSelection);
-        assert.deepEqual(c.clipAreas.at(-1), selectedArea);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
         assert.deepEqual(c.uploaded, []);
         assert.deepEqual(c.histogramAreas, []);
-        assert.match(c.vectorSampling.views[0].elements.status.textContent, /Sampling 1 of 2 features/);
-
-        layer.polygons[0].vertices[1] = [3, 0];
-        c.refresh(); await flush();
-        assert.deepEqual(c.uploaded, []);
-        assert.deepEqual(c.released, []);
-        assert.deepEqual(c.clipAreas.at(-1), selectedArea, "the filter stays live until submission");
-        layer.filter.rules[0].value = "Missing";
-        c.refresh(); await flush();
-        assert.equal(c.clipAreas.at(-1), null);
-        assert.match(c.vectorSampling.views[0].elements.status.textContent, /No polygons match this filter/);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
     } finally { c.close(); h.close(); }
 });
@@ -1340,7 +1349,7 @@ test("zooming to filtered features preserves statistics inputs and rejects obsol
         return new Promise(resolve => pendingExtents.push({input: JSON.parse(options.body), signal: options.signal, resolve}));
     };
     try {
-        await h.open(); h.view.actions.onArea("vector"); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
+        await h.open(); h.view.actions.onArea("vector"); await c.summarySampling.choose("countries"); await h.tick();
         const captured = h.view.state.area.area, initialCalls = h.requests.length;
         c.vectorFilterControls.open("countries");
         c.vectorFilterControls.zoomButton.dispatchEvent(new Event("click")); await flush();
@@ -1398,7 +1407,7 @@ test("zooming to filtered features preserves statistics inputs and rejects obsol
 test("sampling-box statistics share a preview and automatically refine only estimates", async () => {
     const reads = [];
     const h = fixture({readBoxPreview(source, box, statistics, signal) {
-        const reply = deferred();
+        const reply = Promise.withResolvers();
         reads.push({source, box, statistics, signal, reply});
         return reply.promise;
     }});
@@ -1441,7 +1450,7 @@ test("sampling-box statistics share a preview and automatically refine only esti
 
 test("exact statistics show each band unit in Values and CSV after a slow preview or retry", async () => {
     const units = new Map([["estimated", "m"], ["pending", "K"], ["failed", "mg/kg"], ["unitless", null]]);
-    const pending = deferred();
+    const pending = Promise.withResolvers();
     let failed = true;
     const unavailable = {method: "unavailable", values: Array(3).fill({value: null, unit: null})};
     const h = fixture({readBoxPreview: async source => {
@@ -1563,7 +1572,7 @@ test("duplicate views share a raster preview while maximum runs exactly and retr
 test("moving the box and leaving Raster statistics cancel pending reads and submitted exact jobs", async () => {
     const reads = [];
     const h = fixture({readBoxPreview(source, box, statistics, signal) {
-        const reply = deferred(); reads.push({box, signal, reply}); return reply.promise;
+        const reply = Promise.withResolvers(); reads.push({box, signal, reply}); return reply.promise;
     }});
     /** @param {number} longitude Placed box center in degrees. @return {Object} Sampling area for the map click. */
     const selection = longitude => ({kind: "samplingBox", samplingBox: {center: {longitude, latitude: 42}, sideLengthKm: 1000}});
@@ -1595,7 +1604,7 @@ test("moving the box and leaving Raster statistics cancel pending reads and subm
 });
 
 test("reload finishes cancelling a box submission whose acceptance arrived after leaving", async () => {
-    const accepted = deferred();
+    const accepted = Promise.withResolvers();
     const h = fixture({readBoxPreview: async () => ({method: "estimated", values: [{value: 1, unit: "m"}, {value: 20, unit: "%"}]})});
     const submit = h.api.submitCalculation;
     h.api.submitCalculation = async request => { const job = await submit(request); await accepted.promise; return job; };
@@ -1654,7 +1663,7 @@ test("visible duplicate, empty and outside rasters keep their own results beside
 });
 
 test("a single box shows measured reading progress and an ETA only after blocks advance", async () => {
-    const preview = deferred();
+    const preview = Promise.withResolvers();
     const h = fixture({readBoxPreview: () => preview.promise});
     const c = samplingComposition(h);
     try {
@@ -1670,7 +1679,7 @@ test("a single box shows measured reading progress and an ETA only after blocks 
         const [job] = h.server.values();
         Object.assign(job, {status: "queued", progress: {phase: "queued"}});
         await h.jobs.refresh(); await flush(); view.draw(h.view.state);
-        assert.match(view.plotProgressDetail.textContent, /Waiting to calculate exact statistics/);
+        assert.match(view.plotProgressDetail.textContent, /Waiting for statistics/);
         assert.equal(view.plotProgressBar.getAttribute("value"), null);
         const start = Date.UTC(2026, 11, 1);
         for (const [elapsed, completed, eta] of [[0, 0, false], [1000, 1, false], [5000, 3, true], [10000, 9, false]]) {

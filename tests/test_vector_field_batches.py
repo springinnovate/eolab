@@ -20,21 +20,22 @@ from eolab_app.vector.filters import VectorFilter
 from eolab_app.vector.models import ResolvedVectorSource
 
 
-@pytest.fixture(params=["geopackage", "shapefile"])
+@pytest.fixture(scope="module", params=["geopackage", "shapefile"])
 def batch_source(
-    tmp_path: Path, request: pytest.FixtureRequest
+    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
 ) -> ResolvedVectorSource:
     """Write enough mixed scalar rows to cross the production batch boundary.
 
     Args:
-        tmp_path: Isolated fixture directory.
+        tmp_path_factory: Allocates a private source directory per format.
         request: Selected supported vector format.
 
     Returns:
         Exact read-only source descriptor for the fixture.
     """
     is_gpkg = request.param == "geopackage"
-    path = tmp_path / ("attributes.gpkg" if is_gpkg else "attributes.shp")
+    directory = tmp_path_factory.mktemp("field-batches")
+    path = directory / ("attributes.gpkg" if is_gpkg else "attributes.shp")
     with fiona.open(
         path,
         "w",

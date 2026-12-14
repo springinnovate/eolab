@@ -6,6 +6,7 @@ import {calculateTimelineRange} from "../../src/processing/timeline-range.js";
 test("the timeline follows the same Processing job through queue, measured progress and raster publication", async t => {
     const model = {id: "temporal-period-map", version: "1", definitionSha256: "abc"};
     const request = {id: "same-on-retry", label: "Maximum", offset: 0, source: {variable: "fire"}, metric: "max",
+        bounds: {west: -5, south: 0, east: 5, north: 10},
         estimate: {lowerSeconds: 4, upperSeconds: 12}};
     const reports = [], submissions = [];
     const api = {discoverModels: async () => [model], submitModelRun: async body => {
@@ -17,7 +18,8 @@ test("the timeline follows the same Processing job through queue, measured progr
     const result = calculateTimelineRange(api, jobs, request, progress => reports.push(progress), new AbortController().signal);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(submissions[0], {requestId: request.id, label: request.label, utcOffsetMinutes: 0, viewOnly: true, model, parameters: {},
-        inputs: {source: request.source, area: {kind: "wholeRaster"}, reduction: {reducer: "max", cacheOnly: true}}});
+        inputs: {source: request.source, area: {kind: "selectedArea", selectedBounds: request.bounds},
+            reduction: {reducer: "max", cacheOnly: true}}});
     assert.deepEqual(jobs.jobs, [], "A timeline preview must stay out of the public run feed");
     assert.match(reports.at(-1).message, /Queued.*4–12 seconds/);
     const stage = {completed: 2, total: 5, startedAt: new Date(Date.now() - 2000).toISOString()};

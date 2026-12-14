@@ -283,6 +283,41 @@ test("click selects the topmost peer read-only and offers the author's own polyg
     assert.equal(h.controls.hit.canEdit, false, "a membership change removes editing actions");
 });
 
+test("removing a local drawing offers a download without deleting its only copy", () => {
+    const {layer} = inspectionController();
+    const document = new FakeRasterControlDocument();
+    document.body = document.createElement("body");
+    let removed = 0, downloads = 0;
+    const controls = new AnnotationLayerControls(document, layer, {
+        open() {}, add() {}, filter() {}, share() {}, exportGeoJSON() { downloads++; },
+    });
+    const remove = () => removed++;
+    controls.requestRemoval?.(remove);
+    const dialog = document.body.children[0];
+    assert.ok(dialog?.open, "confirmation must precede removal");
+    assert.match(dialog.children[1].textContent, /on this device/);
+    dialog.children[2].children[1].dispatchEvent(new Event("click"));
+    assert.equal(downloads, 1);
+    assert.equal(removed, 0);
+    controls.requestRemoval(remove);
+    document.body.children[0].children[2].children[0].dispatchEvent(new Event("click"));
+    assert.equal(removed, 0);
+    controls.requestRemoval(remove);
+    document.body.children[0].children[2].children[2].dispatchEvent(new Event("click"));
+    assert.equal(removed, 1);
+    layer.drawingSource = {pending: false};
+    controls.requestRemoval(remove);
+    assert.equal(removed, 2);
+    delete layer.drawingSource;
+    controls.collaborating = true;
+    controls.requestRemoval(remove);
+    assert.equal(removed, 3);
+    controls.collaborating = false;
+    layer.polygons = [];
+    controls.requestRemoval(remove);
+    assert.equal(removed, 4);
+});
+
 test("the layer sheet edits the drawing's own appearance without replacing an inspected polygon", () => {
     const h = inspectionController();
     h.annotations.inspectAt({lat: 0.5, lng: 1});
@@ -315,9 +350,15 @@ test("the layer sheet edits the drawing's own appearance without replacing an in
     controls.setCollaboration({canContribute: false, contributors: []}, []);
     assert.equal(controls.sharedAppearance.hidden, true);
     assert.equal(controls.localAppearance.hidden, false);
-    controls.opacity.value = '0.55';
+    assert.equal(controls.opacity.max, "100");
+    assert.equal(controls.styleInputs.fillOpacity.max, "100");
+    controls.opacity.value = '55';
     controls.opacity.dispatchEvent(new Event('change'));
     assert.deepEqual(edits, [["view", "#763498"], ["contributor", "#339933"], ["opacity", 0.55]]);
+    assert.equal(controls.opacity.getAttribute("aria-valuetext"), "55%");
+    controls.styleInputs.fillOpacity.value = "12.5";
+    controls.styleInputs.fillOpacity.dispatchEvent(new Event("change"));
+    assert.equal(h.layer.style.fillOpacity, 0.125);
     assert.equal(h.annotations.panel.selectedKey, originalKey);
     assert.equal(h.annotations.inspectedPolygon, selected);
     assert.equal(h.rendering.highlight, h.peer.id);
@@ -330,7 +371,7 @@ test("the layer sheet edits the drawing's own appearance without replacing an in
 
 test("Inspect point lists drawings with vector hits and opens the chosen polygon's details", () => {
     const h = inspectionController(), doc = new FakeRasterControlDocument();
-    const page = new PointInspectionView(doc, () => true);
+    const page = new PointInspectionView(doc, {getAttributes: () => []});
     const position = {lat: 0.5, lng: 1};
     const drawings = doc.querySelector("#point-drawing-results"), status = doc.querySelector("#point-feature-status");
     h.own.name = "Audit marsh"; h.own.note = "Seasonal wetland";
@@ -342,8 +383,8 @@ test("Inspect point lists drawings with vector hits and opens the chosen polygon
     assert.equal(drawings.children.length, 2);
     assert.equal(status.hidden, true);
     page.setFeatureSample({method: "click", position, state: "ready", failedLayers: 0,
-        observations: [{sourceId: "parcels", layerLabel: "Parcels"}]});
-    assert.equal(doc.querySelector("#point-feature-results").children[0].children[1].textContent, "1 feature");
+        observations: [{sourceId: "parcels", layerLabel: "Parcels", properties: {}, geometryKind: "polygon"}]});
+    assert.equal(doc.querySelector("#point-feature-count").textContent, "1 vector feature");
     const row = drawings.children[1];
     assert.match(row.children[0].textContent, /Audit marsh/);
     row.children[1].dispatchEvent(new Event("click"));
@@ -723,7 +764,7 @@ test("recovered filter notices belong to their layers and clear when a filter is
     }
 });
 
-test("action and export errors open the panel while draft errors stay in the map editor", async () => {
+test("action and download errors open the panel while draft errors stay in the map editor", async () => {
     const annotations = controller();
     annotations.perform(() => { throw new Error("Layer limit reached"); });
     assert.equal(annotations.panel.open, true);
@@ -731,7 +772,7 @@ test("action and export errors open the panel while draft errors stay in the map
     annotations.panel.open = false;
     await annotations.exportGeoJSONFile("missing-layer");
     assert.equal(annotations.panel.open, true);
-    assert.match(annotations.fileStatus.textContent, /Cannot export GeoJSON/);
+    assert.equal(annotations.fileStatus.textContent, "Couldn’t download polygons as GeoJSON. This polygon layer no longer exists.");
     annotations.panel.open = false;
     const layer = annotations.model.createLayer();
     annotations.model.beginPolygon(layer.id);

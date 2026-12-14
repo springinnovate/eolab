@@ -98,5 +98,5 @@ test("portable appearance keeps category resource limits at the raster boundary"
     assert.throws(() => normalizeRasterAppearanceState(candidate), /256/);
     candidate.categorical.categories = candidate.categorical.categories.slice(0, 256)
         .map(category => ({ ...category, label: "🌲".repeat(128) }));
-    assert.throws(() => normalizeRasterAppearanceState(candidate), /65536/);
+    assert.throws(() => normalizeRasterAppearanceState(candidate), /64 KiB/);
 });

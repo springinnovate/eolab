@@ -55,8 +55,6 @@ function fixture(presentation = {}, access = null) {
     onStyle: (requested) => calls.push(["style", requested]),
     onZoom: (requested) => calls.push(["zoom", requested]),
     onDetails: (requested, button) => calls.push(["details", requested, button]),
-    onPreview: (requested) => calls.push(["preview", requested]),
-    onClearPreview: () => calls.push(["clear"]),
   });
   const actions = view.element.children.find((child) => child.className === "catalog-result-actions");
   const onMap = actions.children.find(child => child.classList.contains("catalog-result-on-map"));
@@ -102,7 +100,7 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.match(instructions.children[1].textContent, /wind\.tif/);
   assert.equal(field.tagName, "textarea");
   assert.equal(field.rows, 1);
-  assert.equal(unlock.textContent, "Unlock");
+  assert.equal(unlock.textContent, "Use key");
   field.value = "EOLab catalog access key\n-----BEGIN EOLAB CATALOG KEY-----\nexample\n-----END EOLAB CATALOG KEY-----";
   const block = field.value;
   entry.dispatchEvent(new Event("submit", {cancelable: true}));
@@ -110,7 +108,7 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.deepEqual(f.calls, [["unlock", block, f.item]]);
   assert.equal(field.value, "");
   f.view.showKeyResult(true);
-  assert.match(message.textContent, /different key/);
+  assert.match(message.textContent, /doesn’t grant access/);
   assert.equal(f.document.activeElement, field);
   const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
   assert.equal(unavailable.actions.children.some(child => child.className === entry.className), false);
@@ -143,7 +141,7 @@ test("result rows display curated titles and distinguish native vector layers", 
     assert.equal(actions.children.find(child => child.className === "catalog-result-type").textContent,
       "Vector");
     assert.equal(view.detailsButton.getAttribute("aria-label"),
-      `More details for ${title}, Layer: ${layerName}, Vector`);
+      `Details for ${title}, Layer: ${layerName}, Vector`);
   }
 });
 
@@ -161,7 +159,7 @@ test("Catalog rows display filenames containing a container suffix without inven
     assert.equal(view.element.children[0].textContent, filename);
     assert.equal(view.element.children[1].textContent, folder);
     assert.equal(view.detailsButton.getAttribute("aria-label"),
-      `More details for ${filename}, ${folder}, ${type}, Source: ${title}`);
+      `Details for ${filename}, ${folder}, ${type}, Source: ${title}`);
   }
 });
 
@@ -170,8 +168,8 @@ test("nonspatial Catalog results identify their type without enabling map action
   const presentation = buildCatalogResultPresentation(item, MOUNTED_DATASET_TYPES.get(item.collection));
   const f = fixture(presentation);
   f.update({ supported: getCatalogVisualization(item) !== null });
-  assert.equal(presentation.datasetType, "Nonspatial data");
-  assert.match(f.view.detailsButton.getAttribute("aria-label"), /Nonspatial data/);
+  assert.equal(presentation.datasetType, "Nonspatial files");
+  assert.match(f.view.detailsButton.getAttribute("aria-label"), /Nonspatial files/);
   assert.equal(f.addButton.hidden, true);
   assert.equal(f.layerActions.hidden, true);
   assert.equal(f.zoomButton.hidden, true);
@@ -187,7 +185,7 @@ test("membership changes keep focus on the next available row action", () => {
   assert.equal(f.addButton.getAttribute("aria-disabled"), "true");
   f.addButton.dispatchEvent(new Event("click"));
   assert.deepEqual(f.calls, [], "pending Add is focusable and cannot submit twice");
-  assert.equal(f.addButton.textContent, "Adding...");
+  assert.equal(f.addButton.textContent, "Adding…");
   assert.equal(f.status.textContent, "Checking raster");
   assert.equal(f.status.getAttribute("aria-live"), "polite");
   assert.equal(f.addButton.getAttribute("aria-describedby"), f.status.id);
@@ -251,7 +249,7 @@ test("Style follows Zoom to only for retained Items and does not invoke map or d
   assert.deepEqual(f.calls, [["style", f.item]]);
   f.update({ retained: true });
   assert.equal(f.document.activeElement, f.styleButton);
-  f.update({ retained: true, pendingAction: { buttonText: "Adding...", statusText: "Checking" } });
+  f.update({ retained: true, pendingAction: { buttonText: "Adding…", statusText: "Checking" } });
   assert.equal(f.styleButton.disabled, true);
   f.update();
   assert.equal(f.styleButton.hidden, true);
@@ -264,8 +262,8 @@ test("Zoom to uses a separate native action and mirrors membership, bounds, and 
   assert.equal(f.zoomButton.hidden, false);
   assert.equal(f.zoomButton.disabled, false);
   assert.equal(f.zoomButton.type, "button");
-  assert.equal(f.zoomButton.textContent, "Zoom to");
-  assert.equal(f.zoomButton.getAttribute("aria-label"), "Zoom to: future/wind.tif");
+  assert.equal(f.zoomButton.textContent, "Zoom to layer");
+  assert.equal(f.zoomButton.getAttribute("aria-label"), "Zoom to layer: future/wind.tif");
   assert.equal(f.zoomButton.getAttribute("aria-controls"), "map");
   f.zoomButton.focus();
   f.zoomButton.dispatchEvent(new Event("click"));
@@ -273,9 +271,9 @@ test("Zoom to uses a separate native action and mirrors membership, bounds, and 
   assert.equal(f.document.activeElement, f.zoomButton);
   f.update({ retained: true, canZoom: false });
   assert.equal(f.zoomButton.disabled, true);
-  assert.match(f.zoomButton.title, /no usable bounding box/);
+  assert.match(f.zoomButton.title, /no recorded extent/);
   assert.equal(f.styleButton.disabled, false);
-  f.update({ retained: true, pendingAction: { buttonText: "Adding...", statusText: "Checking" } });
+  f.update({ retained: true, pendingAction: { buttonText: "Adding…", statusText: "Checking" } });
   assert.equal(f.zoomButton.disabled, true);
   f.update();
   assert.equal(f.zoomButton.hidden, true);
@@ -303,15 +301,17 @@ test("unsupported Items keep details, and source strings are rendered as text", 
   assert.equal(f.calls[0][0], "details");
 });
 
-test("footprint preview survives focus moving between controls within the row", () => {
+test("hovering and tabbing through a result leave the map and details alone", () => {
   const f = fixture();
+  f.view.element.dispatchEvent(new Event("pointerenter"));
+  f.view.element.dispatchEvent(new Event("pointerleave"));
   f.view.element.dispatchEvent(new Event("focusin"));
   const internal = new Event("focusout");
   Object.defineProperty(internal, "relatedTarget", { value: f.view.detailsButton });
   f.view.element.dispatchEvent(internal);
-  assert.deepEqual(f.calls, [["preview", f.item]]);
+  f.view.element.dispatchEvent(new Event("focusin"));
   const external = new Event("focusout");
   Object.defineProperty(external, "relatedTarget", { value: null });
   f.view.element.dispatchEvent(external);
-  assert.deepEqual(f.calls.at(-1), ["clear"]);
+  assert.deepEqual(f.calls, []);
 });

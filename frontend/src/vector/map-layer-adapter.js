@@ -5,6 +5,7 @@ import {
     classifyVectorNumbers,
     filterVector,
     countVectorFilter,
+    downloadVectorLayer,
     publishVector,
     styleVector,
     summarizeVectorCategories,
@@ -347,7 +348,7 @@ export function createVectorMapLayerAdapter({
                     candidate = deriveDefaultVectorStyle(publication.style, summary);
                 } catch {
                     defaultStyleNotice = "Automatic numeric coloring was unavailable. " +
-                        "Choose Color by in Style to try again or use another field.";
+                        "Open Style and choose a color field under Numeric ranges.";
                 }
             }
             try {
@@ -364,7 +365,7 @@ export function createVectorMapLayerAdapter({
                 return {
                     ...publication,
                     defaultStyleNotice: "Automatic coloring could not be applied. " +
-                        "The layer uses a single color; open Style to try again.",
+                        "The layer uses a single color. Open Style to change it.",
                 };
             }
         },
@@ -403,6 +404,7 @@ export function createVectorMapLayerAdapter({
                 filterApplyAbort: null,
                 filterRenderAbort: null,
                 filterCountAbort: null,
+                downloadAbort: null,
                 disposed: false,
                 style: normalizeVectorStyle(publication.style),
                 labelFields: getVectorSourceFields(vectorSource),
@@ -438,6 +440,28 @@ export function createVectorMapLayerAdapter({
                 primaryGeometry: record.state.source.kind === "upload" || record.state.source.kind === "runArtifact" ? null
                     : record.state.source.properties?.["table:primary_geometry"] ?? null,
             };
+        },
+        /**
+         * Request one complete GeoPackage and cancel it when this view is removed.
+         * @param {Object} record Retained vector layer.
+         * @return {Promise<Blob|null>} Ready file, or null for a duplicate or canceled request.
+         * @throws {Error} If the original source is unavailable or delivery fails.
+         */
+        async download(record) {
+            if (record.state.downloadAbort) return null;
+            const {selection} = this.describeSource(record);
+            if (!selection) throw new Error("This vector layer is unavailable for download.");
+            const controller = new AbortController();
+            record.state.downloadAbort = controller;
+            try {
+                const file = await downloadVectorLayer(selection, controller.signal);
+                return controller.signal.aborted ? null : file;
+            } catch (error) {
+                if (controller.signal.aborted) return null;
+                throw error;
+            } finally {
+                record.state.downloadAbort = null;
+            }
         },
         /**
          * Offer vertex editing for duplicated polygon views with a native GeoPackage source.
@@ -674,7 +698,7 @@ export function createVectorMapLayerAdapter({
             const source = record.state.source;
             const result = await style(source, normalized);
             if (record.state.disposed || record.state.source !== source) {
-                throw new Error("This layer changed while its style was updating. Reopen Style and try again.");
+                throw new Error("This layer changed while its style was updating. Reopen Style.");
             }
             const applied = normalizeVectorStyle(result.style);
             record.publication = {
@@ -792,7 +816,7 @@ export function createVectorMapLayerAdapter({
             record.state.lifecycle?.removed?.();
         },
         /**
-         * Cancel filter requests for a detached layer whose preparation failed or became obsolete.
+         * Cancel requests for a detached vector layer, including any pending download.
          * @param {Object} record Vector layer being discarded.
          * @return {void}
          */
@@ -801,6 +825,7 @@ export function createVectorMapLayerAdapter({
             this.cancelPendingFilter(record);
             record.state.filterRenderAbort?.abort();
             record.state.filterCountAbort?.abort();
+            record.state.downloadAbort?.abort();
         },
         /**
          * Capture a private vector's display for removal Undo or another independent view.
@@ -909,7 +934,7 @@ export function createVectorMapLayerAdapter({
          *
          * @param {Object} record Neutral retained-layer record.
          * @return {{datasetKind:"vector",sourceOrigin:"upload"|"catalog"|"runArtifact",canInfo:boolean,canFilter:boolean,canEditFieldDisplay:boolean,canEditGeometry?:boolean,
-         * filterActive:boolean,filterStatus:string,legend:Object}} Layer actions,
+         * downloading?:boolean,filterActive:boolean,filterStatus:string,legend:Object}} Layer actions,
          * filter status and fixed, categorical or graduated legend.
          */
         snapshot(record) {
@@ -918,6 +943,7 @@ export function createVectorMapLayerAdapter({
                 sourceOrigin: record.state.source.kind === "upload" || record.state.source.kind === "runArtifact" ? record.state.source.kind : "catalog",
                 canInfo: Boolean(record.state.lifecycle?.info) || !["upload", "runArtifact"].includes(record.state.source.kind),
                 canFilter: true,
+                ...(record.state.downloadAbort ? {downloading: true} : {}),
                 canEditFieldDisplay: record.state.labelFields.length > 0,
                 canCalculateFields: true,
                 ...(this.canEditGeometry(record) ? {canEditGeometry: true} : {}),

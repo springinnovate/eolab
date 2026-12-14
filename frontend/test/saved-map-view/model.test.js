@@ -15,7 +15,6 @@ test("version five shares drawing view definitions with the server without copyi
   }
   assert.equal(fixture.layers[1].drawingLayerId, fixture.layers[2].drawingLayerId);
   for (const mutate of [
-    value => { value.schemaVersion = 4; },
     value => { value.layers[1].drawingLayerId = "../drawing"; },
     value => { value.layers[1].isCustom = false; },
     value => { value.layers[1].customName = " "; },
@@ -69,7 +68,6 @@ test("saved maps round-trip calculated vectors and raster uploads without values
     value => { value.layers[2].fieldFormats = null; },
     value => { value.layers[3].fieldFormats = {cost: {format: "currency", currency: "USD"}}; },
     value => { value.layers[1].runArtifact.jobId = "../private"; },
-    value => { value.schemaVersion = 3; },
   ]) {
     const invalid = structuredClone(view); mutate(invalid);
     assert.throws(() => parseSavedMapView(JSON.stringify(invalid)));
@@ -311,7 +309,7 @@ test("visitor controls preserve parent overrides and default only unconfigured m
   const legacy = JSON.parse(readFileSync(new URL("../../../tests/fixtures/saved-map-shared.json", import.meta.url), "utf8"));
   const defaults = { inspectAndSelect: true, rasterValues: true, featurePicking: true, histogramBox: true, lasso: true,
     workspacePanels: true, catalog: false, mapContents: true, polygonUploads: true, rasterUploads: true,
-    styleEditing: true, runModels: true, allowedModelIds: null };
+    styleEditing: true, heatMap: true, runModels: true, allowedModelIds: null };
   assert.deepEqual(resolveVisitorControls(parseSavedMapView(JSON.stringify(legacy)).visitorControls), defaults);
   const candidate = { ...legacy, visitorControls: { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: true } } };
   const saved = parseSavedMapView(JSON.stringify(candidate));
@@ -319,20 +317,20 @@ test("visitor controls preserve parent overrides and default only unconfigured m
   assert.deepEqual(visitorControlChoices(saved.visitorControls), {
     inspectAndSelect: false, rasterValues: false, featurePicking: true, histogramBox: false, lasso: true,
     workspacePanels: false, catalog: false, mapContents: false, polygonUploads: true, rasterUploads: true,
-    styleEditing: false, runModels: false,
+    styleEditing: false, heatMap: false, runModels: false,
   });
   assert.deepEqual(resolveVisitorControls(saved.visitorControls), {
     inspectAndSelect: false, rasterValues: false, featurePicking: false, histogramBox: false, lasso: false,
     workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: false,
-    styleEditing: false, runModels: false, allowedModelIds: [],
+    styleEditing: false, heatMap: false, runModels: false, allowedModelIds: [],
   });
   const reenabled = parseSavedMapView(JSON.stringify({
-    ...saved, visitorControls: { version: 1, choices: { ...saved.visitorControls.choices, inspectAndSelect: true, styleEditing: true } },
+    ...saved, visitorControls: { version: 1, choices: { ...saved.visitorControls.choices, inspectAndSelect: true, styleEditing: true, heatMap: true } },
   }));
   assert.deepEqual(resolveVisitorControls(reenabled.visitorControls), {
     inspectAndSelect: true, rasterValues: false, featurePicking: true, histogramBox: false, lasso: true,
     workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: false,
-    styleEditing: true, runModels: false, allowedModelIds: [],
+    styleEditing: true, heatMap: true, runModels: false, allowedModelIds: [],
   });
   for (const visitorControls of [null, {}, { version: 2, choices: {} }, { version: true, choices: {} },
     { version: 1, choices: [] }, { version: 1, choices: { lasso: "true" } }, { version: 1, choices: { zoom: true } },
@@ -348,10 +346,11 @@ test("a saved model selection survives disabling its parent, including an unavai
   const original = JSON.parse(readFileSync(new URL("../../../tests/fixtures/saved-map-catalog.json", import.meta.url), "utf8"));
   for (const modelIds of [[], ["raster-clip"], ["raster-clip", "retired-tool"]]) {
     for (const runModels of [true, false]) {
-      const visitorControls = {version: 1, choices: {runModels}, modelIds};
+      const visitorControls = {version: 1, choices: {runModels, heatMap: !runModels}, modelIds};
       const saved = parseSavedMapView(serializeSavedMapView({...original, visitorControls}));
       assert.deepEqual(saved.visitorControls, visitorControls);
       assert.deepEqual(resolveVisitorControls(saved.visitorControls).allowedModelIds, runModels ? modelIds : []);
+      assert.equal(resolveVisitorControls(saved.visitorControls).heatMap, !runModels);
     }
   }
 });

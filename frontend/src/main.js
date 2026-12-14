@@ -2,9 +2,9 @@ import { createLayerActionIcon } from "./map-layers/action-icon.js";
 import { numericInspectorFields } from "./feature-field-formats.js";
 import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-    catalogReferenceIdentity, createCatalogDisclosure, safeCatalogHttpReference,
+    catalogReferenceIdentity, createCatalogSection, safeCatalogHttpReference,
 } from "./catalog-curated-metadata.js";
-import { captureMapViewportArea, polygonSamplingArea, rasterSamplingAreaBounds, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
+import { captureMapViewportArea, polygonSamplingArea, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
 import { findVectorLayerAtPointer } from "./vector/feature-hover.js";
 import { getFeatureInfoViewport } from "./vector/feature-info-viewport.js";
@@ -27,11 +27,9 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import {
     buildCatalogItemDetails,
-    CatalogFootprintController,
     CatalogResultStream,
     CatalogSearchClient,
     CatalogSearchSyntaxError,
-    CatalogSurpriseClient,
     createDebouncedAction,
     formatCatalogItemCount,
     formatScanReconciliation,
@@ -52,7 +50,9 @@ import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
 import { initializeCatalogKeyForm } from "./catalog-key-form.js";
 import { initializeAskPanel } from "./ask-panel.js";
+import { initializeAskWindow } from "./ask-window.js";
 import "./ask-panel.css";
+import "./ask-markdown.css";
 import { redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
@@ -82,8 +82,8 @@ import { addMapCoordinateGuide } from "./map-coordinate-guide.js";
 import { MapLayerStyleEditor } from "./map-layers/style-editor.js";
 import { MapLayerController } from "./map-layers/controller.js";
 import { MapLayerStackView } from "./map-layers/layer-stack-view.js";
-import { MapPolygonGroups } from "./map-layers/polygon-groups.js";
 import { OnMapLegend } from "./map-layers/on-map-legend.js";
+import { buildLegendSwatch } from "./map-layers/legend-view.js";
 import { LeafletLayerSet } from "./map-layers/leaflet-layer-set.js";
 import { CompositeMapPlanClient } from "./map-layers/composite-api.js";
 import {
@@ -104,8 +104,11 @@ import { loadTemporalTimes } from "./raster/temporal-api.js";
 import { loadRasterStatistics, loadSamplingBoxPreview } from "./raster/analysis-api.js";
 import { requestRasterStatistics } from "./raster/statistics-request.js";
 import { publishRasterSource } from "./raster/api.js";
+import { RasterPins } from "./raster/pins.js";
+import { rasterThumbnailUrl } from "./raster/thumbnail.js";
 import { HeatMapController } from "./heat-map/heat-map-controller.js";
 import { HeatMapView, observeHeatMapViewport } from "./heat-map/heat-map-view.js";
+import { HeatMapReferences } from "./heat-map/reference-layers.js";
 import "./heat-map/heat-map.css";
 import { RasterSeriesCalculations } from "./processing/raster-series-calculations.js";
 import { RasterSeriesController } from "./raster/series.js";
@@ -140,20 +143,20 @@ import { createVectorMapLayerAdapter } from "./vector/map-layer-adapter.js";
 import { PolygonGeometryEditor } from "./vector/geometry-editor.js";
 import "./vector/geometry-editor.css";
 import { UploadsDialog } from "./uploads/dialog.js";
-import { getUpload, getRasterUpload } from "./uploads/api.js";
+import { getUpload, getRasterUpload, getUploadStorageSummary } from "./uploads/api.js";
 import { VectorStyleControls } from "./vector/style-controls.js";
 import { describeVectorLabels } from "./vector/style.js";
 import { VectorTimeSeriesController } from "./vector/time-series.js";
 import { VectorSamplingController, createVectorSamplingArea } from "./vector/sampling.js";
 import { VectorSamplingView } from "./vector/sampling-view.js";
 import { modelVectorSources, bindModelVectorInputs, readLocalVectorInput } from "./model-vector-sources.js";
-import { eligibleVectorSources } from "./models/vector-input.js";
 import { ModelsController } from "./models/controller.js";
 import { describeRasterSource, outputRasterSource } from "./raster-source-api.js";
 import { ModelOutputLayers } from "./model-output-preview/controller.js";
 import { createArtifactPreviewLayer } from "./model-output-preview/leaflet.js";
 import { labeledRasterSource } from "./raster-source.js";
 import { ModelsView } from "./models/view.js";
+import { toolDiagram } from "./models/tool-library.js";
 import "./models/style.css";
 import { showQueueActivity } from "./processing/queue-activity.js";
 import { ProcessingApiClient } from "./processing/api.js";
@@ -296,7 +299,6 @@ function initializeMap(appGlobalConfiguration) {
 function applyAppGlobalConfiguration(appGlobalConfiguration) {
     applyMapHeading(appGlobalConfiguration.appTitle, appGlobalConfiguration.appSubtitle);
     document.querySelector("#app-version").textContent = appGlobalConfiguration.appVersion;
-    const catalogLinkElement = document.querySelector("#catalog-link");
     applyCatalogSystemState(
         {
             disclosure: document.querySelector("#system-state"),
@@ -306,7 +308,6 @@ function applyAppGlobalConfiguration(appGlobalConfiguration) {
         "Catalog: connecting"
     );
     renderScanLocations(document.querySelector("#scan-locations"), appGlobalConfiguration.scanDisplayPaths);
-    catalogLinkElement.href = appGlobalConfiguration.catalogUrl;
 }
 
 /**
@@ -414,19 +415,6 @@ function initializeRenderingDiagnostics() {
     disclosureElement.addEventListener("toggle", synchronizePollingMode);
     document.addEventListener("visibilitychange", synchronizePollingMode);
     synchronizePollingMode();
-}
-
-/**
- * Creates a selected or preview Leaflet layer for one STAC Item.
- *
- * @param {Object} item STAC Item.
- * @param {string} visualState Either selected or preview.
- * @return {L.GeoJSON} Leaflet footprint layer.
- */
-function createCatalogFootprintLayer(item, visualState) {
-    return L.geoJSON(item, {
-        style: { className: `catalog-footprint is-${visualState}` }
-    });
 }
 
 /**
@@ -552,19 +540,10 @@ function renderCatalogItemInspector(
 
     // Render the empty state when no Item is selected.
     if (item === null) {
-        inspectorHeading.textContent = "Selected item";
+        inspectorHeading.textContent = "Dataset details";
         inspectorHeading.removeAttribute("title");
         inspectorContext.textContent = "";
-        const emptyInspector = document.createElement("div");
-        emptyInspector.className = "catalog-inspector-empty";
-        const emptyHeading = document.createElement("strong");
-        emptyHeading.textContent = "No item selected";
-        const emptyMessage = document.createElement("p");
-        emptyMessage.textContent =
-            "Select a Catalog result to inspect its metadata.";
-        emptyInspector.append(emptyHeading, emptyMessage);
-        inspectorContent.append(emptyInspector);
-        inspectorStatus.textContent = "No Catalog Item is selected.";
+        inspectorStatus.textContent = "";
         return;
     }
 
@@ -579,7 +558,7 @@ function renderCatalogItemInspector(
         MOUNTED_DATASET_TYPES.get(item.collection)
     );
     if (layer) {
-        inspectorContent = createCatalogDisclosure(document, "Dataset details");
+        inspectorContent = createCatalogSection(document, "Dataset details");
         content.append(createLayerOverview(layer, inspector.description, actions), inspectorContent);
     } else {
         inspectorHeading.textContent = presentation.filename;
@@ -637,7 +616,7 @@ function renderCatalogItemInspector(
         section: "references", references,
     }) : null;
     const technicalDetails = curated
-        ? createCatalogDisclosure(document, "Technical details") : document.createElement("div");
+        ? createCatalogSection(document, "Technical details") : document.createElement("div");
     technicalDetails.append(createCatalogMetadataList([
         { label: "Item title", value: inspector.title },
         ...inspector.metadata,
@@ -651,7 +630,7 @@ function renderCatalogItemInspector(
     if (!curated) inspectorContent.append(technicalDetails);
 
     // Announce selection without changing the independent map or analysis actions.
-    if (!layer) inspectorStatus.textContent = `Selected item: ${inspector.title}.`;
+    if (!layer) inspectorStatus.textContent = `Dataset details: ${inspector.title}.`;
     if (inspector.assets !== null) {
         const assetsHeading = document.createElement("h4");
         assetsHeading.textContent = "Data and supporting files";
@@ -695,7 +674,7 @@ function renderCatalogItemInspector(
             scope: "file", headingLevel: 6, section: "context", references,
         }));
         const fileDetails = curated
-            ? createCatalogDisclosure(document, "File details") : document.createElement("div");
+            ? createCatalogSection(document, "File details") : document.createElement("div");
         fileDetails.append(createCatalogMetadataList([
             { label: "Asset key", value: asset.key },
             ...(repeatedReference ? [{ label: "Source reference", value: reference.href }] : []),
@@ -790,12 +769,6 @@ async function initializeCatalog(
     const catalogSearchInput = document.querySelector("#catalog-search");
     new CatalogSearchSuggestions(document);
     const catalogSearchError = document.querySelector("#catalog-search-error");
-    const surpriseCatalogButton = document.querySelector(
-        "#surprise-catalog"
-    );
-    const catalogSurpriseStatus = document.querySelector(
-        "#catalog-surprise-status"
-    );
     const refreshCatalogButton = document.querySelector("#refresh-catalog");
     const streamStatusElement = document.querySelector(
         "#catalog-stream-status"
@@ -803,9 +776,6 @@ async function initializeCatalog(
     const retryPageButton = document.querySelector("#retry-catalog-page");
     const loadSentinelElement = document.querySelector(
         "#catalog-load-sentinel"
-    );
-    const streamAnnouncementElement = document.querySelector(
-        "#catalog-stream-announcement"
     );
     const catalogMapActionsElement = document.querySelector(
         "#catalog-map-actions"
@@ -829,11 +799,6 @@ async function initializeCatalog(
     const resultStream = new CatalogResultStream(
         new CatalogSearchClient(catalogUrl)
     );
-    const surpriseClient = new CatalogSurpriseClient();
-    const footprintController = new CatalogFootprintController(
-        leafletMap,
-        createCatalogFootprintLayer
-    );
     const catalogState = {
         collectionsDocument: null,
         resultViews: new Map(),
@@ -841,9 +806,6 @@ async function initializeCatalog(
         searchText: "",
         selectedButton: null,
         selectedItem: null,
-        // Generation token: filter/search changes invalidate older async
-        // Surprise responses so they cannot select an Item from stale criteria.
-        surpriseRequestGeneration: 0,
     };
 
     let visitorAvailability = resolveVisitorControls(isSharedViewer
@@ -852,6 +814,8 @@ async function initializeCatalog(
     const canEditStyle = () => visitorAvailability.styleEditing;
     /** @type {ReturnType<typeof initializeAskPanel>|null} The conversation is bound after map startup. */
     let askPanel = null;
+    /** @type {ReturnType<typeof initializeAskWindow>|null} Floating conversation controls after map startup. */
+    let askWindow = null;
     const catalogMapActions = new CatalogMapActions({
         canEditStyle,
         removalTarget: item => catalogVisualization.removalTarget(item),
@@ -939,7 +903,6 @@ async function initializeCatalog(
     let modelAreaDescription = "";
     let rasterSeriesArea = null;
     let rasterSeriesAreaLabel = "";
-    let pixelPoint = null;
     /** Send selected map areas to raster-stack plotting and map-linked model setup.
      * @param {Object|null} area Path-free Processing area.
      * @param {string} label Selection description. @return {void}
@@ -958,11 +921,44 @@ async function initializeCatalog(
     let vectorFeatureInspector = null;
     let featureAnalysis = null;
     let vectorTargets = new Map();
-    const pointInspection = new PointInspectionView(document, (sourceId, position) => {
-        if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position)) return false;
-        mapInspection.showFeatureInspector();
-        return true;
+    const pin = document.querySelector("#point-pin");
+    const pointIcon = L.divIcon({className: "point-map-marker", html: pin, iconSize: [16, 16]});
+    let pointMarker = null;
+    /** Keep the readout toward the uncovered map center while the marker stays at the click.
+     * @return {void}
+     */
+    function positionPointReadout() {
+        if (!pointMarker) return;
+        const point = leafletMap.latLngToContainerPoint(pointMarker.getLatLng());
+        const center = leafletMap.latLngToContainerPoint(leafletMap.visibleView.getCenter());
+        pin.style.setProperty("--point-offset", (point.x - center.x) + "px");
+        // Leave room for the readout and the row of map controls along the top.
+        pin.classList.toggle("point-pin-below", point.y < 112);
+    }
+    leafletMap.on("moveend resize", positionPointReadout);
+    const pointInspection = new PointInspectionView(document, {
+        openFeatures: (sourceId, position, index) => {
+            if (!visitorAvailability.featurePicking || !vectorFeatureInspector.selectPointLayer(sourceId, position, index)) return false;
+            mapInspection.showFeatureInspector();
+            return true;
+        },
+        previewFeature: (sourceId, position, index) => visitorAvailability.featurePicking &&
+            vectorFeatureInspector.previewPointFeature(sourceId, position, index),
+        getAttributes: (sourceId, position, index) => vectorFeatureInspector.pointAttributes(sourceId, position, index),
+        zoomFeature: zoomInspectedVectorFeature,
+        setPin: position => {
+            if (!position) {
+                pointMarker?.remove();
+                pointMarker = null;
+            } else if (pointMarker) pointMarker.setLatLng(position);
+            else {
+                pin.hidden = false;
+                pointMarker = L.marker(position, {icon: pointIcon, interactive: false, keyboard: false}).addTo(leafletMap);
+            }
+            positionPointReadout();
+        },
     });
+    mapInspection.subscribeActiveTool(tool => pointInspection.setActive(tool === "point"));
     pointInspection.setAvailability(visitorAvailability);
     let mapFeatureHover = null;
     let mapInteractionTools = null;
@@ -971,16 +967,14 @@ async function initializeCatalog(
     let polygonGeometryEditor = null;
     let drawingEditing = false;
     let vectorFieldCalculator = null;
-    let vectorSampling = null;
-    let selectedPolygonChoices = [];
-    let clipAreaMode = "box";
     let latestClipBox = null;
     let summarySampling = null;
-    let polygonGroups = null;
     let selectingMapClick = false;
     let rasterClickSelected = false;
     let latestHistogramPresentation = null;
-    const mapLayerStackView = new MapLayerStackView(document, { allowRemoval: !isSharedViewer });
+    const mapLayerStackView = new MapLayerStackView(document, {
+        allowRemoval: !isSharedViewer, onLassoHere: key => mapInteractionTools.chooseLassoTarget(key),
+    });
     let rasterClips = null;
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
@@ -995,7 +989,27 @@ async function initializeCatalog(
             leafletLayers.retryFailedTiles();
         },
     );
+    /** Capture the clipped geographic viewport and current Web Mercator resolution.
+     * @return {import("./map-tiles.js").MapViewport|null} Map extent or null outside the world.
+     */
+    function calculationViewport() {
+        const b = leafletMap.getBounds(), crs = leafletMap.options.crs;
+        try {
+            const area = captureMapViewportArea({west:b.getWest(), east:b.getEast(), south:b.getSouth(), north:b.getNorth()});
+            return {bounds:area.selectedBounds, pixelSize:2 * Math.PI * crs.projection.R / crs.scale(leafletMap.getZoom())};
+        } catch { return null; }
+    }
+    const pins = new RasterPins({
+        doc: document, authoring: !isSharedViewer,
+        record: key => mapLayerController.getRecord(key),
+        display: (source, lifecycle, presentation) => rasterVisualization.showSource(source, lifecycle, presentation),
+        notify: (message, failed) => failed ? mapLayerStackView.setStatus(message) : mapLayerStackView.announceStatus(message),
+        changed: () => savedMapViewController?.refreshEditorPins(),
+    });
+    const showPin = isSharedViewer ? undefined : pins.offer.bind(pins);
     const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
+        viewport: calculationViewport,
+        showPin,
         canCalculateRange: () => visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("temporal-period-map"),
         calculateRange: (request, report, signal) => calculateTimelineRange(processingApi, processingJobs, request, report, signal),
         showRange: async (key, {job, file}, label, signal) => {
@@ -1006,7 +1020,6 @@ async function initializeCatalog(
             rasterVisualization.showTemporalRange(key, raster, label, signal);
         },
         restoreObservation: key => rasterVisualization.restoreTemporalObservation(key),
-        notice: document.querySelector("#timeline-range-notice"),
         selectTime: (key, time) => rasterVisualization.selectTemporalTime(key, time),
         openButton: document.querySelector("#open-map-timeline"),
         prepare: async (key, destination, signal) => {
@@ -1041,6 +1054,7 @@ async function initializeCatalog(
         onStatus: presentMapStatus,
         onLayerStatus: (key, status) => mapLayerController.updateTileStatus(key, status),
     });
+    const heatReferences = new HeatMapReferences(document, buildLegendSwatch, keys => leafletLayers.setDisplayOverlays(keys));
     const mapLayerController = new MapLayerController({
         canEditStyle,
         leafletMap,
@@ -1048,6 +1062,7 @@ async function initializeCatalog(
         leafletLayers,
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
+            if (heatMap?.active) heatReferences.setLayers(layers.filter(layer => layer.datasetKind === "vector"));
             timeline.setLayers(layers);
             planning?.refreshMapLayers();
             if (change?.kind === "opacity") {
@@ -1076,9 +1091,7 @@ async function initializeCatalog(
             mapFeatureHover?.hide();
             vectorFilterControls?.refresh();
             vectorFieldCalculator?.refresh();
-            vectorSampling?.refresh();
             summarySampling?.refresh();
-            polygonGroups?.updateLayers(getPolygonGroupLayers());
             models?.refreshMapLayers();
             if (!layers.some((layer) =>
                 layer.capabilities?.statistics && layer.visible
@@ -1106,6 +1119,12 @@ async function initializeCatalog(
                 }
             }) : snapshot.local?.kind === "temporal" ? restoreRemovedTemporal(snapshot, isCurrent)
             : snapshot.local?.kind === "uploaded-vector" ? restoreUploadedVector(snapshot, isCurrent)
+            : snapshot.local?.kind === "pinned-raster" ? pins.add(snapshot.local.pin, {
+                key: snapshot.key, customName: snapshot.customName, visible: snapshot.visible, opacity: snapshot.opacity,
+                appearance: snapshot.local.appearance, isCurrent, isCustom: snapshot.isCustom,
+            }).then(key => {
+                if (key) mapLayerController.reorder(key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
+            })
             : snapshot.local?.kind === "uploaded-raster" ? restoreUploadedRaster(snapshot, isCurrent)
             : snapshot.item === null ? annotations.restoreRemovedLayer(snapshot, isCurrent)
             : catalogVisualization.restoreRemovedLayer(snapshot, identity => catalogItemClient.get(identity), isCurrent),
@@ -1124,41 +1143,39 @@ async function initializeCatalog(
         leave: () => {
             const minimized = mapInspection.minimized;
             heatMap.exit();
-            mapInspection.showToolActions("#open-heat-map");
+            mapInspection.closeHeatMapPage();
             if (minimized) document.querySelector("#toggle-map-inspection-dock").click();
         },
         open: () => { document.querySelector("#open-heat-map").click(); document.querySelector("#heat-overall").focus(); },
         loadWindow: async (source, range, signal) => (await heatStatistics(source, signal, range)).windowHistogram,
     });
-    heatMap = new HeatMapController({api: processingApi, view: heatView, loadStatistics: heatStatistics,
+    heatMap = new HeatMapController({api: processingApi, view: heatView, showPin, loadStatistics: heatStatistics,
         onModeChange: active => {
             if (active) layerStyleEditor?.close({focusOpener:false});
+            heatReferences.setLayers(active ? mapLayerController.snapshots().filter(layer => layer.datasetKind === "vector") : []);
             onDataPanelLockChange(active);
         },
-        viewport: () => {
-            const b = leafletMap.getBounds(), crs = leafletMap.options.crs;
-            try {
-                const area = captureMapViewportArea({west:b.getWest(), east:b.getEast(), south:b.getSouth(), north:b.getNorth()});
-                return {bounds:area.selectedBounds, pixelSize:2 * Math.PI * crs.projection.R / crs.scale(leafletMap.getZoom())};
-            } catch { return null; }
-        },
+        viewport: calculationViewport,
         publish: (source, signal) => publishRasterSource(source, globalThis.fetch, signal),
         prepare: async (layers, signal) => {
-            if (!await compositeLeafletRenderer.prepare(layers, signal)) throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
+            if (!await compositeLeafletRenderer.prepare(layers, signal, {revealOnFirstTile: true})) {
+                throw new Error("Heat map tiles could not be drawn. Retry the heat map.");
+            }
         },
         display: (layers, legend) => {
             leafletLayers.setDisplayOverride(layers);
             mapLegend.setDisplayLegend(layers !== null, legend);
         },
     });
-    /** Honor the map author's choice of runnable models.
-     * @return {void} */
-    const updateHeatAvailability = () => heatMap.setAvailable(visitorAvailability.runModels &&
-        (visitorAvailability.allowedModelIds === null || visitorAvailability.allowedModelIds.includes("raster-calculator")));
+    /** Apply the publisher’s Heat map choice independently of the Data tools list. @return {void} */
+    const updateHeatAvailability = () => heatMap.setAvailable(visitorAvailability.heatMap);
     updateHeatAvailability();
     heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
     mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
-    leafletMap.on("moveend", () => heatMap.schedule());
+    leafletMap.on("moveend", () => {
+        timeline.viewportChanged();
+        heatMap.schedule();
+    });
     const heatMapResize = observeHeatMapViewport(leafletMap.getContainer(), () => leafletMap.invalidateSize({animate:false}));
     leafletMap.once("unload", () => { heatMapResize.disconnect(); heatMap.exit(); });
     document.querySelector("#toggle-map-inspection-dock").addEventListener("click", () => {
@@ -1181,42 +1198,6 @@ async function initializeCatalog(
             for (const notice of document.querySelectorAll("[data-private-result-notice]")) notice.hidden = !outputLayers?.layers.size;
         },
     });
-    /** Choose enabled raster candidates for one query without consulting renderers.
-     * Source extents are a conservative screen; missing/unknown extents remain candidates.
-     * Non-box areas keep all enabled candidates for the authoritative source reader.
-     * @param {Object|null} area Neutral Processing area.
-     * @return {Object[]} Top-first labeled original-source identities.
-     */
-    function enabledRasterSources(area) {
-        const bounds = rasterSamplingAreaBounds(area);
-        return mapLayerController.snapshots().filter(
-            /** @param {Object} layer Composed raster map choice. @return {boolean} Enabled candidate. */
-            layer => {
-                if (!layer.capabilities?.calculations || !layer.visible) return false;
-                if (!bounds) return true;
-                const bbox = layer.bounds;
-                const extent = Array.isArray(bbox) && bbox.length === 6 ? [bbox[0], bbox[1], bbox[3], bbox[4]] : bbox;
-                if (!Array.isArray(extent) || extent.length !== 4 || !extent.every(Number.isFinite)) return true;
-                const [west, south, east, north] = extent;
-                if (Math.abs(west) > 180 || Math.abs(east) > 180 || south < -90 || north > 90 || south > north) return true;
-                if (north < bounds.south || south > bounds.north) return false;
-                return west <= east ? west <= bounds.east && east >= bounds.west
-                    : west <= bounds.east || east >= bounds.west;
-            }
-        ).map(/** @param {Object} layer Raster candidate. @return {Object} Source identity. */
-            layer => describeCalculationSource(layer.source, layer.label));
-    }
-    /** Read raster clip inputs independently of rendering eligibility.
-     * @return {{sources:Object[],area:Object|null,pixelPoint:{longitude:number,latitude:number}|null}} Current Processing context.
-     */
-    const processingContext = () => {
-        return {
-            sources: mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations)
-                .map(layer => describeCalculationSource(layer.source, layer.label)),
-            area: rasterClips?.formArea ?? null,
-            pixelPoint,
-        };
-    };
     const rasterControls = new RasterControlsView(document);
     let activeSamplingTool = null;
     let statisticsSamplingContext = null;
@@ -1225,7 +1206,6 @@ async function initializeCatalog(
         ["histogram-placement", document.querySelector("#histogram-placement-controls")],
         ["histogram", document.querySelector("#histogram-result-controls")],
         ["raster-series", document.querySelector("#raster-series-box-controls")],
-        ["raster-clips", document.querySelector("#raster-clips-box-controls")],
     ]);
     const histogramMode = document.querySelector("#raster-bivariate-controls");
     const histogramHeaders = new Map([
@@ -1307,24 +1287,19 @@ async function initializeCatalog(
     });
     rasterSeries.setSamplingAvailability(visitorAvailability);
     rasterClips = new RasterClipsController({
-        api: processingApi, jobs: processingJobs, view: new RasterClipsView(document, {
-            onContextChange: context => presentSamplingContext("raster-clips", context),
-        }),
+        api: processingApi, jobs: processingJobs, view: new RasterClipsView(document),
         layerView: new RasterDownloadSheet({
             document, map: leafletMap.getContainer(), list: mapLayerStackView.list, scrollContainer: mapLayerStackView.scrollContainer,
             getButton: key => mapLayerStackView.getDownloadButton(key),
         }),
         storage: new PendingSubmissionStorage(browserSessionStorage()), bindVectorInputs,
-        getContext: processingContext,
-        getQuerySources: enabledRasterSources,
-        onOpen: () => {
-            mapInspection.showRasterClips();
-            mapInspection.highlightActiveTool();
-        },
-        onClose: () => mapInspection.hideRasterClips(),
     });
-    mapInspection.subscribeActiveTool(tool => rasterClips.setActive(tool === "raster-clips"));
     mapLayerController.onDownload = (key) => {
+        const record = mapLayerController.getRecord(key);
+        if (record?.adapter === vectorMapLayerAdapter) {
+            void saveVectorLayer(record);
+            return;
+        }
         const layer = mapLayerController.snapshots().find(item => item.key === key);
         if (!layer?.capabilities?.calculations) return;
         const bounds = leafletMap.getBounds();
@@ -1349,7 +1324,7 @@ async function initializeCatalog(
         onSamplingAreaChange: (area, {waitingForPolygons, invalidatedArea}) => {
             if (["selectedArea", "samplingBox"].includes(area?.kind)) {
                 latestClipBox = area;
-                if (clipAreaMode === "box") rasterClips.setSelection(area);
+                rasterClips.setSamplingBox(area);
             }
             if (area?.kind === "polygonArea" || invalidatedArea?.kind === "polygonArea" || waitingForPolygons) return;
             updateRasterSeriesArea(area, area?.kind === "catalogSelection" ? "Selected polygons" : ["selectedArea", "samplingBox"].includes(area?.kind) ? "Sampling box" : "Sample area");
@@ -1357,26 +1332,15 @@ async function initializeCatalog(
         onSamplingMethodChange: method => {
             histogramAreaPicker.reflectSamplingMethod(method);
             updateSamplingControls();
-            if (method === "vector") {
-                clipAreaMode = "vector";
-                const selected = selectedPolygonChoices;
-                if (selected.length === 1) void vectorSampling.choose("features:" + selected[0].key);
-                else if (selected.length > 1) void vectorSampling.choose("");
-                else void vectorSampling.use();
-            } else if (activeSamplingTool === "raster-clips" && (method === "box" || method === "whole")) {
-                clipAreaMode = method;
-                vectorSampling.invalidate("");
-                rasterClips.setSelection(method === "box" ? latestClipBox : {kind: "wholeRaster"});
-            }
         },
         onHistogramRequested: () => mapInspection.showHistogram(null, {
-            activate: !selectingMapClick && !["raster-series", "raster-clips", "models"].includes(mapInspection.activeTool),
+            activate: !selectingMapClick && !["raster-series", "models"].includes(mapInspection.activeTool),
         }),
         onPointInspection: snapshot => pointInspection.setRasterSample(snapshot),
         onHistogramChange: snapshot => {
             latestHistogramPresentation = snapshot;
             document.querySelector("#histogram-placement-hint").textContent = snapshot
-                ? "Move the square over the map. Click to sample the pixels inside."
+                ? "Click the map to center the sampling box."
                 : "Add a raster layer, then click the map to sample it.";
             mapInspection.setToolContext("histogram", snapshot === null ? null : { source: snapshot.source, scope: snapshot.scope });
             if (rasterClickSelected) mapInspection.setClickResult("histogram", snapshot);
@@ -1399,6 +1363,33 @@ async function initializeCatalog(
         wmsUrl: appGlobalConfiguration.wmsUrl,
         onTileError: reportMapTileError,
     });
+
+    /**
+     * Save the complete original layer under its map name and show errors in Map layers.
+     * @param {Object} record Retained vector layer chosen in More actions.
+     * @return {Promise<void>} Resolves after file delivery starts, cancellation or failure.
+     */
+    async function saveVectorLayer(record) {
+        const {key, label} = record.entry;
+        mapLayerStackView.setStatus("");
+        try {
+            const download = vectorMapLayerAdapter.download(record);
+            mapLayerController.render();
+            const file = await download;
+            if (!file) return;
+            const url = URL.createObjectURL(file);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = label.replace(/\.(gpkg|shp)$/i, "") + ".gpkg";
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            link.click();
+        } catch (error) {
+            mapLayerStackView.setStatus(error.message, {reveal: true});
+        } finally {
+            if (mapLayerController.getRecord(key) === record) mapLayerController.render();
+        }
+    }
+
     /**
      * Give edit gestures to the current layer editor and restore the chosen tool on exit.
      * @param {boolean} editing Whether a drawing or a vector draft has the map.
@@ -1687,7 +1678,8 @@ async function initializeCatalog(
     function spatialPolygonLayers(withCounts = false) {
         return getSamplingPolygonTargets().map(layer => {
             const record = mapLayerController.getRecord(layer.key);
-            const id = polygonViewId(layer.key);
+            const id = record.filterViewId ??= (layer.key.startsWith("local:annotation:")
+                ? layer.key.slice("local:annotation:".length) : crypto.randomUUID());
             if (!withCounts) return {...layer, id};
             const status = record.adapter.describeFilter?.(record).status;
             const total = layer.polygons?.length;
@@ -1820,22 +1812,12 @@ async function initializeCatalog(
                 selection: source.selection, filter: record.adapter.exportFilterState(record),
             };
         });
-    /** Return the saved identity of one polygon view, shared by spatial filters and polygon groups.
-     * @param {string} key Current Map contents row key.
-     * @return {string} View UUID retained when the map reopens.
-     */
-    function polygonViewId(key) {
-        const record = mapLayerController.getRecord(key);
-        return record.filterViewId ??= (key.startsWith("local:annotation:")
-            ? key.slice("local:annotation:".length) : crypto.randomUUID());
-    }
     /** Return only polygons for area-based map analysis. @return {Object[]} Compatible map sources. */
     const getPolygonTargets = () => getVectorTargets().filter(source => source.geometryKind === "polygon");
     /** List current vector inputs with their fields, filters and committed feature counts.
      * @return {import("./models/vector-input.js").VectorInputSource[]} Available model choices.
      */
-    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? [])
-        .map(source => source.geometryKind === "polygon" ? {...source, viewId: polygonViewId(source.key)} : source);
+    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? []);
     /** Capture the same private vector sources for a download or a model submission.
      * @param {Object} inputs Detached input choices to bind before saving a retry.
      * @param {(id:string)=>void} acquired Record each local document for cleanup.
@@ -1860,11 +1842,6 @@ async function initializeCatalog(
         if (!source.featureCounts.matched) throw new Error("No polygons match this filter. Add a polygon or change the conditions.");
         return {selection: source.selection, ...source.featureCounts};
     }
-    /** List the layers a model can use as members of a polygon boundary group.
-     * @return {import("./map-layers/polygon-groups.js").PolygonGroupLayer[]} Eligible keys and display names.
-     */
-    const getPolygonGroupLayers = () => eligibleVectorSources({geometry: "polygon"}, getModelVectorSources())
-        .map(({viewId, key, label}) => ({key: viewId, mapKey: key, label}));
     /** List retained source layers and committed drawings for the polygon pickers.
      * @return {Object[]} Independent vector descriptors and drawing snapshots.
      */
@@ -1894,7 +1871,12 @@ async function initializeCatalog(
         if (area.polygonArea) void processingApi.discardPolygonArea(area.polygonArea.id).catch(() => {});
     };
     models = new ModelsController({
-        api: processingApi, jobs: processingJobs, view: new ModelsView(document), storage: browserSessionStorage(),
+        listUploads: getUploadStorageSummary,
+        api: processingApi, jobs: processingJobs, storage: browserSessionStorage(),
+        view: new ModelsView(document, {libraryEntry: isSharedViewer ? null : {
+            section: document.querySelector("#planning-tools"),
+            keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
+        }}),
         allowedModelIds: visitorAvailability.allowedModelIds, recoveryScope: namedMapSlug ?? "",
         getCatalogItem: (source, signal) => catalogItemClient.get({collection: source.collectionId, id: source.itemId}, signal),
         /** Show the chosen Catalog polygons in Map layers and zoom to their bounds.
@@ -1948,7 +1930,7 @@ async function initializeCatalog(
             if (job.status === "deleted") mapLayerController.forgetUnavailableRemoval(snapshot => snapshot.local?.jobId === job.jobId);
         },
         /** Supply original-source choices and current map areas independently of rendering.
-         * @return {Object} Original raster and vector choices, polygon groups, drawings, area and map bounds.
+         * @return {Object} Original raster and vector choices, drawings, area and map bounds.
          */
         getContext: () => {
             const viewport = leafletMap.getBounds();
@@ -1958,7 +1940,6 @@ async function initializeCatalog(
                     .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible})),
                 temporalDatasets: temporalDatasets(layers),
                 vectors: getModelVectorSources(),
-                polygonGroups: polygonGroups?.snapshot() ?? [],
                 area: modelArea, areaDescription: modelAreaDescription,
                 viewportBounds: {west: viewport.getWest(), south: viewport.getSouth(), east: viewport.getEast(), north: viewport.getNorth()},
             };
@@ -1987,7 +1968,7 @@ async function initializeCatalog(
                 },
                 complete: request.complete, cancel: request.cancel,
                 applyLabel: "Apply filter", filterLabel: "Selected features", onClose: request.close,
-                help: "Change the filter for this map item and every tool input using it. Create a copy to use a different filter.",
+                help: "Change the filter for this layer and every tool input using it. Duplicate the layer to use a different filter.",
             });
         },
         closeVectorFilter: () => modelFilterControls?.close(),
@@ -2005,16 +1986,9 @@ async function initializeCatalog(
                 {matched: area.matched, total: area.total, complete: true});
         },
         onOpen: () => mapInspection.showModels(),
-        onPageLocation: page => mapInspection.setToolPage("models", page),
+        onPageLocation: (page, setup) => mapInspection.setToolPage("models", page, setup),
         onClose: () => { mapInspection.hideModels(); leafletMap.getContainer().focus(); },
     });
-    if (!isSharedViewer && editableMapSlug === null) {
-        polygonGroups = new MapPolygonGroups(document.querySelector("#map-polygon-groups"), {
-            storage: new SavedMapViewLocalStorage(undefined, "eolab.polygon-groups.v1"),
-            onChange: () => models.refreshMapLayers(),
-        });
-        polygonGroups.updateLayers(getPolygonGroupLayers());
-    }
     mapInspection.subscribeActiveTool(tool => models.setActive(tool === "models"));
     models.start();
     mapLayerController.onGroupAction = async id => {
@@ -2056,40 +2030,6 @@ async function initializeCatalog(
         });
         spatialViews.follow(targets);
     };
-    vectorSampling = new VectorSamplingController({
-        view: new VectorSamplingView(document),
-        getTargets: () => [...selectedPolygonChoices.map(choice => ({
-            key: "features:" + choice.key, label: choice.label + " · " + choice.count.toLocaleString() + " selected",
-            sourceKey: choice.key, selected: choice, filter: EMPTY_VECTOR_FILTER, selectionIdentity: () => choice.identity,
-        })), ...getModelVectorSources().filter(source => source.geometryKind === "polygon").map(source => ({
-            ...source, selectionIdentity: () => [source.selection, source.featureCounts],
-        }))],
-        createArea: async (_item, _filter, signal, target) => {
-            if (!target.selected) return prepareVector(target, signal);
-            const selection = await target.selected.read(signal);
-            return {selection, matched: target.selected.count, total: target.selected.count};
-        },
-        onEditFilter: key => vectorFilterControls.open(vectorSampling.getSelectedTarget()?.sourceKey ?? key),
-        onSelectionState: state => {
-            if (state.phase === "reading" || state.explicit && state.phase !== "active") {
-                clipAreaMode = "vector";
-                rasterClips.setSelection(null);
-            }
-        },
-        /** Set the exact polygon area reviewed for this download.
-         * @param {Object} area Original vector descriptor and exact selection counts.
-         * @return {void}
-         */
-        onActivate: area => {
-            if (area.bbox) void showSamplingOutline(area);
-            const label = `${area.label} · ${area.matched} of ${area.total} features`;
-            clipAreaMode = "vector";
-            rasterClips.setSelection({kind: "catalogSelection", catalogSelection: area.selection}, label);
-        },
-        onInvalidate: () => {
-            if (clipAreaMode === "vector") rasterClips.setSelection(null);
-        },
-    });
     summarySampling = new VectorSamplingController({
         view: new VectorSamplingView(document, { root: "#raster-series-vector-area" }),
         selectFirstTarget: false,
@@ -2183,8 +2123,8 @@ async function initializeCatalog(
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
             askPanel?.refreshDatasets();
-            document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
-            if (!visitorAvailability.workspacePanels && mapInspection.activeTool === "ask-eolabs") mapInspection.showToolActions();
+            document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
+            if (!visitorAvailability.workspacePanels) askWindow?.close();
             updateHeatAvailability();
             pointInspection.setAvailability(visitorAvailability);
             const { styleEditing } = visitorAvailability;
@@ -2232,7 +2172,7 @@ async function initializeCatalog(
             if (!isCurrent()) return;
             clearCatalogSelection();
             for (const layer of mapLayerController.snapshots()) {
-                if (layer.source?.kind === "uploadedRaster") mapLayerController.removeKey(layer.key);
+                if (["uploadedRaster", "pinnedRaster"].includes(layer.source?.kind)) mapLayerController.removeKey(layer.key);
             }
             for (const record of mapLayerController.retainedRecords) {
                 if (record.adapter === vectorMapLayerAdapter && record.entry.item === null) {
@@ -2260,6 +2200,11 @@ async function initializeCatalog(
             };
         },
         restoreUpload: restoreSavedUpload,
+        pinForRecord: record => pins.layers.get(record.entry.key),
+        restorePin: (layer, isCurrent) => pins.restore(layer, isCurrent),
+        thumbnail: record => record.publication?.layerName
+            ? rasterThumbnailUrl(appGlobalConfiguration.wmsUrl, record.adapter.renderDescriptor(record),
+                leafletMap.getBounds(), leafletMap.options.crs, record.publication.bbox) : null,
         exportArtifact: record => {
             if (record.adapter !== vectorMapLayerAdapter) return null;
             const source = record.adapter.describeSource(record);
@@ -2303,7 +2248,11 @@ async function initializeCatalog(
     });
     if (!isSharedViewer) {
         planning = new PlanningController({
-            api: new PlanningApiClient(), view: new PlanningView(document),
+            api: new PlanningApiClient(), view: new PlanningView(document, {
+                diagram: toolDiagram(document, {id: "land-planning"}),
+                onDataTools: () => document.querySelector("#open-models").click(),
+                onContext: context => mapInspection.setToolContext("planning", context),
+            }),
             /** List custom Catalog polygons and local drawings through their source owners.
              * @return {Object[]} Detached choices from the current ordinary map views.
              */
@@ -2365,7 +2314,9 @@ async function initializeCatalog(
             showLocation: (focus, label, zoom) => showFeatureLocation(L, leafletMap, focus, label, zoom),
         });
         mapInspection.subscribeActiveTool(tool => planning.setActive(tool === "planning"));
-    } else document.querySelector("#open-planning").hidden = true;
+        document.querySelector("#data-tools-description").hidden = false;
+        document.querySelector("#models-query").placeholder = "Search tools, e.g. parcels";
+    }
     leafletMap.on("moveend", () =>
         savedMapViewController?.scheduleRemember()
     );
@@ -2428,7 +2379,7 @@ async function initializeCatalog(
          * @param {number} index Position in the current inspector sample.
          * @return {void}
          */
-        onFeatureSelect: index => vectorFeatureInspector.highlightFeature(index),
+        onFeatureSelect: index => vectorFeatureInspector.showResult(index),
         prepareFeatureFocus: (index, signal) => vectorFeatureInspector.readSelectedFeatureFocus(index, signal),
         /** Restore the completed inspection chosen in Selection history.
          * @param {number} id Stable ID supplied by the inspector.
@@ -2557,7 +2508,8 @@ async function initializeCatalog(
             const layer = layers.get(key);
             const target = layer ? drawingSelectionTarget(layer, source.allSelection, (view, predicate, signal) =>
                 spatialViews.matchingDrawingIds(view, predicate, () => !signal.aborted, signal)) : {key, label, selection};
-            vectorTargets.set(key, {...target, filter});
+            vectorTargets.set(key, {...target, filter, geometryKind: source.geometryKind,
+                filtered: filter.enabled && filter.rules.length > 0});
             return {...source, identity: target.identity, selection: target.selection};
         }));
     }
@@ -2580,14 +2532,14 @@ async function initializeCatalog(
             askSelectionLabel = sample.state === "ready" && labels.length
                 ? `Selected features (${sample.observations.length}) in ${labels.join(", ")}`.slice(0, 500) : null;
             featureAnalysis?.setSample(sample);
-            if (update === "labels") pointInspection.setFeatureSample(sample);
+            if (update === "labels") pointInspection.setFeatureSample(sample, {rename: true});
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;
                 if (sample.state === "ready") {
                     const layerCount = new Set(sample.observations.map(observation => observation.sourceId)).size;
-                    message = `${returned} feature${returned === 1 ? "" : "s"} returned across ${layerCount} layer${layerCount === 1 ? "" : "s"}` +
-                        (sample.failedLayers ? ` · ${sample.failedLayers} layer${sample.failedLayers === 1 ? "" : "s"} unavailable` : " · Ready");
+                    message = `${returned} feature${returned === 1 ? "" : "s"} in ${layerCount} layer${layerCount === 1 ? "" : "s"}` +
+                        (sample.failedLayers ? ` · ${sample.failedLayers} layer${sample.failedLayers === 1 ? "" : "s"} unavailable` : "");
                 }
                 mapInspection.setClickResult("feature", sample.state === "interrupted" ? null : {
                     state: sample.failedLayers && sample.state !== "loading" ? "error" : sample.state,
@@ -2599,7 +2551,10 @@ async function initializeCatalog(
             vectorTimeSeries.setSample(sample, update);
             vectorFeatureProfile.setFeatureChoices(sample.observations);
         },
-        onSelectionNavigationChange: navigation => vectorTimeSeries.setSelectionNavigation(navigation),
+        onSelectionNavigationChange: navigation => {
+            vectorTimeSeries.setSelectionNavigation(navigation);
+            mapInteractionTools?.setLassoNavigation(navigation);
+        },
         onCurrentObservationChange: (observation, navigation, change) =>
             vectorFeatureProfile.setCurrentObservation(observation, navigation, change),
         onFeatureProfileRequested: openFeaturePlot,
@@ -2607,6 +2562,7 @@ async function initializeCatalog(
         onStyleRequested: (sourceId) => layerStyleEditor.open(sourceId),
         onFilterRequested: (sourceId) => vectorFilterControls.open(sourceId),
         onFeatureZoomRequested: zoomInspectedVectorFeature,
+        onLayerZoomRequested: key => mapLayerController.zoomToLayer(key),
     });
     featureAnalysis = new FeatureSelectionAnalysis({
         documentContext: document, getAvailability: () => visitorAvailability,
@@ -2616,16 +2572,20 @@ async function initializeCatalog(
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
         onPolygonChoices: choices => {
-            selectedPolygonChoices = choices.filter(choice => choice.scope === "selection");
             histogramAreaPicker.setChoices(choices);
             rasterClips.setPolygonChoices(choices);
-            vectorSampling?.refresh();
         },
         openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),
         openAnalysis: (source, action) => models.openForSelection(source, action === "means" ? "polygon-raster-statistics" : null),
     });
     refreshSelectionSources();
-    mapInspection.subscribeActiveTool(page => featureAnalysis.setActivePage(page));
+    mapInspection.subscribeActiveTool(page => {
+        if ((page === "feature-details" || page === "feature") && mapInteractionTools?.mode === "lasso") {
+            mapInteractionTools.restoreMode("pan");
+        }
+        featureAnalysis.setActivePage(page);
+        vectorFeatureInspector.setDetailsActive(page === "feature-details");
+    });
     document.querySelector("#show-lasso-selection").addEventListener("click", () => mapInspection.showFeatureInspector());
     leafletMap.on("unload", () => featureAnalysis.destroy());
     /**
@@ -2652,8 +2612,7 @@ async function initializeCatalog(
         try {
             if (rasterValues || histogramBox) {
                 if (visitorAvailability.rasterValues) {
-                    pixelPoint = validPosition ? Object.freeze(point) : null;
-                    rasterSeries.setPosition(pixelPoint);
+                    rasterSeries.setPosition(validPosition ? Object.freeze(point) : null);
                 }
                 rasterClickSelected = rasterVisualization.exploreAt(event.latlng, {
                     histogram: histogramBox,
@@ -2712,7 +2671,7 @@ async function initializeCatalog(
                 }
                 return annotationSessions.requestDrawing(id);
             },
-            onCommittedChange: () => { refreshSelectionSources(); vectorFeatureInspector.syncVisibleLayers(); mapInteractionTools?.refresh(); planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
+            onCommittedChange: () => { refreshSelectionSources(); vectorFeatureInspector.syncVisibleLayers(); mapInteractionTools?.refresh(); planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
             onFilter: key => vectorFilterControls.open(key),
             onHoverInvalidated: () => mapFeatureHover?.hide(),
             onInspectedPolygonsChange: (position, hits) => pointInspection.setDrawingHits(position, hits),
@@ -2731,7 +2690,7 @@ async function initializeCatalog(
             getLayers: () => annotations.sharableLayers(),
             isLayerOnMap: id => annotations.isLayerOnMap(id),
             present: (id, data) => {
-                if (annotations.updateSharedLayer(id, data)) { vectorSampling.refresh(); summarySampling.refresh(); vectorFilterControls.refresh(); }
+                if (annotations.updateSharedLayer(id, data)) { summarySampling.refresh(); vectorFilterControls.refresh(); }
             },
         });
         annotations.setStyleEditingEnabled(canEditStyle());
@@ -2739,7 +2698,6 @@ async function initializeCatalog(
         annotationsReady = annotationSessions.start({ restoreBindings: false, refreshImmediately: false }).then(async () => {
             await annotations.load({ attachSavedLayers: !isSharedViewer && editableMapSlug === null,
                 sharedLayerIds: annotationSessions.bookmarkedLayerIds() });
-            vectorSampling.refresh();
             summarySampling.refresh();
         });
         const restoringMap = savedMapViewController.restoreStartupView();
@@ -2801,11 +2759,14 @@ async function initializeCatalog(
             } else if (mode === "pixel") mapInspection.showPointInspection();
             else mapInspection.showLasso();
         },
-        selectFeatures: async (target, polygon, signal) => {
-            await vectorFeatureInspector.inspectSelection(target, polygon, signal);
-            if (mapInspection.activeTool === "lasso" && !mapInspection.minimized) mapInspection.showFeatureInspector();
-        },
-        onClearSelection: () => vectorFeatureInspector.clearSelection(),
+        selectFeatures: (target, polygon, signal, operation) =>
+            vectorFeatureInspector.inspectSelection(target, polygon, signal, operation),
+        onClearSelection: target => vectorFeatureInspector.resetLasso(target),
+        onLassoTarget: (key, keys, count) => mapLayerStackView.setLassoTarget(key, keys, count),
+        layerKey: key => mapLayerStackView.layerPalette(key),
+        showLayer: key => mapLayerController.setVisible(key, true),
+        navigateSelection: direction => vectorFeatureInspector.navigateSelection(direction),
+        inspectFeature: id => vectorFeatureInspector.inspectLassoFeature(id),
         onActionsChange: actions => {
             mapPointerActions = actions;
             mapInspection.refreshBackButton();
@@ -2823,7 +2784,7 @@ async function initializeCatalog(
     });
     leafletMap.on("unload", () => mapInteractionTools.dispose());
     leafletMap.on("click", exploreMap);
-    onRasterViewerReady(rasterVisualization, rasterClips);
+    onRasterViewerReady(rasterVisualization);
     /**
      * Render the selected Item's current map-action state in the inspector.
      *
@@ -2835,7 +2796,7 @@ async function initializeCatalog(
     }
 
     /**
-     * Clear the selected result, analysis session, footprint, and inspector.
+     * Clear the selected Catalog result, its analysis session and its details.
      *
      * @return {void}
      */
@@ -2847,7 +2808,6 @@ async function initializeCatalog(
         }
         catalogState.selectedButton?.classList.remove("is-selected");
         catalogState.selectedButton?.setAttribute("aria-pressed", "false");
-        footprintController.clear();
         catalogState.selectedButton = null;
         catalogState.selectedItem = null;
         catalogMapActionStatus.textContent = "";
@@ -2862,14 +2822,13 @@ async function initializeCatalog(
     }
 
     /**
-     * Select a result or retained layer, show its footprint until details close, and activate
-     * analysis when it is a Catalog raster.
+     * Show Catalog details without moving the map. Activate analysis for non-temporal rasters.
      *
      * @param {Object} item Catalog Item selected from results or discovery.
      * @param {HTMLElement|null} [requestedButton=null] Optional matching result
      * button when the Item is already present in the current page.
-     * @param {HTMLElement|null} [returnFocusTarget=null] Layer-information opener;
-     * defaults to the matching Catalog result button.
+     * @param {HTMLElement|null} [returnFocusTarget=null] Control to focus on close,
+     * defaulting to the matching Catalog result button.
      * @return {void}
      */
     function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null) {
@@ -2885,7 +2844,6 @@ async function initializeCatalog(
         catalogMapActionStatus.textContent = "";
         itemButton?.classList.add("is-selected");
         itemButton?.setAttribute("aria-pressed", "true");
-        footprintController.select(item);
         renderCatalogItemInspector(
             item,
             catalogState.collectionsDocument?.collections ?? [],
@@ -2900,7 +2858,6 @@ async function initializeCatalog(
         updateCatalogMapAction(item);
         catalogPaneControls.showInspector({
             moveFocus: true, returnFocusTarget: returnFocusTarget ?? itemButton,
-            onDismiss: () => footprintController.clearSelectedFootprint(),
         });
     }
 
@@ -2921,7 +2878,6 @@ async function initializeCatalog(
      * @return {void}
      */
     function appendCatalogPage(itemCollection, isInitialPage) {
-        const returnedItemCount = itemCollection.features.length;
         if (isInitialPage) {
             const isFiltered = catalogState.searchText.trim() !== "";
             const itemCountLabel = formatCatalogItemCount(
@@ -2956,8 +2912,6 @@ async function initializeCatalog(
                 onStyle: item => catalogMapActions.style(item),
                 onZoom: item => catalogMapActions.zoom(item),
                 onReveal: revealCatalogLayer,
-                onPreview: (previewItem) => footprintController.preview(previewItem),
-                onClearPreview: () => footprintController.clearPreview(),
             });
             const itemButton = view.detailsButton;
             catalogState.resultViews.set(getCatalogItemKey(item), view);
@@ -2979,14 +2933,11 @@ async function initializeCatalog(
             const emptyCatalogMessage = document.createElement("p");
             emptyCatalogMessage.className = "catalog-empty";
             emptyCatalogMessage.textContent = catalogState.searchText.trim()
-                ? `No Items matched “${catalogState.searchText.trim()}”.`
-                : "The catalog is connected but has no Items.";
+                ? `No results for “${catalogState.searchText.trim()}”.`
+                : "The Catalog is empty.";
+            catalogSummaryElement.textContent = "";
+            catalogMessageElement.textContent = "";
             catalogResultsElement.append(emptyCatalogMessage);
-        }
-
-        if (!isInitialPage) {
-            streamAnnouncementElement.textContent =
-                `${returnedItemCount.toLocaleString()} additional Items loaded.`;
         }
     }
 
@@ -2994,7 +2945,7 @@ async function initializeCatalog(
     async function prefetchNextCatalogPage() {
         const searchSequence = catalogState.searchSequence;
         retryPageButton.hidden = true;
-        streamStatusElement.textContent = "Preparing more Catalog Items…";
+        streamStatusElement.textContent = "";
         try {
             const bufferedPage = await resultStream.prefetchNextPage();
             if (
@@ -3003,18 +2954,16 @@ async function initializeCatalog(
             ) {
                 return;
             }
-            streamStatusElement.textContent =
-                "More Items are ready as you scroll.";
+            streamStatusElement.textContent = "";
             if (!resultStream.isLoading) {
                 pageObserver.observe(loadSentinelElement);
             }
-        } catch (catalogError) {
+        } catch {
             if (searchSequence !== catalogState.searchSequence) {
                 return;
             }
             pageObserver.unobserve(loadSentinelElement);
-            streamStatusElement.textContent =
-                `Additional Items could not be prepared: ${catalogError.message}`;
+            streamStatusElement.textContent = "Couldn’t load more results. Choose Retry to try again.";
             retryPageButton.hidden = false;
         }
     }
@@ -3024,7 +2973,7 @@ async function initializeCatalog(
         pageObserver.unobserve(loadSentinelElement);
         retryPageButton.hidden = true;
         if (!resultStream.hasNextPage) {
-            streamStatusElement.textContent = "End of results.";
+            streamStatusElement.textContent = "";
             return;
         }
         void prefetchNextCatalogPage();
@@ -3035,19 +2984,15 @@ async function initializeCatalog(
      * @return {number} Search revision allowed to update the displayed results.
      */
     function beginCatalogSearch() {
-        catalogState.surpriseRequestGeneration += 1;
         catalogSearchInput.removeAttribute("aria-invalid");
         catalogSearchError.textContent = "";
         pageObserver.unobserve(loadSentinelElement);
         pageObserver.takeRecords();
         retryPageButton.hidden = true;
-        catalogSummaryElement.textContent = "Updating results…";
+        catalogSummaryElement.textContent = "Loading results…";
         streamStatusElement.textContent = "";
         catalogResultsElement.setAttribute("aria-busy", "true");
         refreshCatalogButton.disabled = true;
-        surpriseCatalogButton.disabled = true;
-        surpriseCatalogButton.setAttribute("aria-busy", "false");
-        catalogSurpriseStatus.textContent = "";
         return ++catalogState.searchSequence;
     }
 
@@ -3068,10 +3013,9 @@ async function initializeCatalog(
             catalogSystemStateElements,
             "Catalog: searching"
         );
-        catalogMessageElement.textContent =
-            "Requesting Collections and Items from the STAC API.";
-        catalogSummaryElement.textContent = "Loading results...";
-        streamStatusElement.textContent = "Loading Catalog Items…";
+        catalogMessageElement.textContent = "";
+        catalogSummaryElement.textContent = "Loading results…";
+        streamStatusElement.textContent = "";
 
         try {
             const collectionsRequest =
@@ -3108,10 +3052,9 @@ async function initializeCatalog(
                     catalogSystemStateElements,
                     "Catalog: search needs correction"
                 );
-                catalogMessageElement.textContent =
-                    "Correct the field filter and try again.";
-                catalogSummaryElement.textContent = "Search needs correction";
-                streamStatusElement.textContent = "Catalog search was not sent.";
+                catalogMessageElement.textContent = "";
+                catalogSummaryElement.textContent = "";
+                streamStatusElement.textContent = "";
                 return;
             }
             applyCatalogSystemState(
@@ -3119,15 +3062,13 @@ async function initializeCatalog(
                 "Catalog: unavailable",
                 "is-warning"
             );
-            catalogMessageElement.textContent =
-                "Check the catalog services and try again.";
-            catalogSummaryElement.textContent = "Catalog unavailable";
-            streamStatusElement.textContent = "Catalog search failed.";
+            catalogMessageElement.textContent = "";
+            catalogSummaryElement.textContent = "Couldn’t search the Catalog. Open More catalog actions (•••) and choose Refresh results.";
+            streamStatusElement.textContent = "";
         } finally {
             if (searchSequence === catalogState.searchSequence) {
                 catalogResultsElement.setAttribute("aria-busy", "false");
                 refreshCatalogButton.disabled = false;
-                surpriseCatalogButton.disabled = false;
             }
         }
     }
@@ -3141,7 +3082,7 @@ async function initializeCatalog(
         const searchSequence = catalogState.searchSequence;
         pageObserver.unobserve(loadSentinelElement);
         retryPageButton.hidden = true;
-        streamStatusElement.textContent = "Loading more Catalog Items…";
+        streamStatusElement.textContent = "Loading more results…";
         catalogResultsElement.setAttribute("aria-busy", "true");
         try {
             const itemCollection = await resultStream.loadNextPage();
@@ -3153,12 +3094,11 @@ async function initializeCatalog(
             }
             appendCatalogPage(itemCollection, false);
             observeNextCatalogPage();
-        } catch (catalogError) {
+        } catch {
             if (searchSequence !== catalogState.searchSequence) {
                 return;
             }
-            streamStatusElement.textContent =
-                `Additional Items could not be loaded: ${catalogError.message}`;
+            streamStatusElement.textContent = "Couldn’t load more results. Choose Retry to try again.";
             retryPageButton.hidden = false;
         } finally {
             if (searchSequence === catalogState.searchSequence) {
@@ -3195,8 +3135,9 @@ async function initializeCatalog(
         catalogResultsScrollElement.scrollTop = scrollTop;
         if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
     }
-    const openKeyDialog = initializeCatalogKeyForm(document, async () => {
-        await Promise.all([refreshCatalogAccess(), askPanel.refreshAccess()]);
+    const openKeyDialog = initializeCatalogKeyForm(document, () => {
+        void refreshCatalogAccess();
+        return askPanel.refreshAccess();
     });
     /** Return whether Catalog is available in this workspace or published map. @returns {boolean} */
     const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
@@ -3207,7 +3148,7 @@ async function initializeCatalog(
             const extent = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(value => value.toFixed(2));
             return {
                 layers: mapLayerController.snapshots().filter(layer => layer.visible).slice(0, 30).map(layer => layer.label.slice(0, 200)),
-                area: askSelectionLabel ?? "Visible map bounds (west, south, east, north) " + extent.join(", "),
+                area: askSelectionLabel ?? "Visible map area (west, south, east, north) " + extent.join(", "),
                 catalog: askCatalogAvailable(), histogram: visitorAvailability.histogramBox,
                 inspect_point: visitorAvailability.rasterValues || visitorAvailability.featurePicking,
                 run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
@@ -3258,9 +3199,18 @@ async function initializeCatalog(
             throw new Error("This recommendation is unavailable on this map.");
         },
     });
-    document.querySelector("#open-ask-eolabs").hidden = !visitorAvailability.workspacePanels;
-    const unsubscribeAsk = mapInspection.subscribeActiveTool(page => askPanel.setActive(page === "ask-eolabs"));
-    leafletMap.on("unload", () => { unsubscribeAsk(); askPanel.destroy(); });
+    document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
+    askWindow = initializeAskWindow(document, {
+        leftPanel: document.querySelector("#control-panel"),
+        dock: document.querySelector("#map-inspection"),
+        onLaunch: () => mapInspection.returnFromDirectory(),
+        onActiveChange: askPanel.setActive,
+        returnFocus: () => {
+            const launchers = ["#open-ask-eolab", "#map-tool-chooser", "#open-map-tools"];
+            launchers.map(selector => document.querySelector(selector)).find(button => button.getClientRects().length)?.focus();
+        },
+    });
+    leafletMap.on("unload", () => { askWindow.destroy(); askPanel.destroy(); });
 
     /** Reload Catalog results and explicitly refresh retained temporal choices.
      * Server scans admit changed observations; this reload reads that availability.
@@ -3278,46 +3228,6 @@ async function initializeCatalog(
     );
     catalogSearchInput.addEventListener("input", () => {
         scheduleCatalogSearch(beginCatalogSearch());
-    });
-    surpriseCatalogButton.addEventListener("click", async () => {
-        const requestGeneration = ++catalogState.surpriseRequestGeneration;
-        surpriseCatalogButton.disabled = true;
-        surpriseCatalogButton.setAttribute("aria-busy", "true");
-        catalogSurpriseStatus.textContent = "Finding a random match…";
-        catalogSearchInput.removeAttribute("aria-invalid");
-        catalogSearchError.textContent = "";
-        try {
-            const item = await surpriseClient.surprise(
-                catalogState.searchText,
-                catalogState.selectedItem
-            );
-            if (
-                requestGeneration !== catalogState.surpriseRequestGeneration ||
-                item === null
-            ) {
-                return;
-            }
-            selectCatalogItem(item);
-            const itemTitle = item.properties?.title ?? item.id;
-            catalogSurpriseStatus.textContent = `Selected ${itemTitle}.`;
-        } catch (catalogError) {
-            if (requestGeneration !== catalogState.surpriseRequestGeneration) {
-                return;
-            }
-            if (catalogError instanceof CatalogSearchSyntaxError) {
-                catalogSearchInput.setAttribute("aria-invalid", "true");
-                catalogSearchError.textContent = catalogError.message;
-                catalogSurpriseStatus.textContent =
-                    "Correct the Catalog search before trying again.";
-                return;
-            }
-            catalogSurpriseStatus.textContent = catalogError.message;
-        } finally {
-            if (requestGeneration === catalogState.surpriseRequestGeneration) {
-                surpriseCatalogButton.disabled = false;
-                surpriseCatalogButton.setAttribute("aria-busy", "false");
-            }
-        }
     });
     refreshCatalogButton.addEventListener("click", refreshCatalogDatasets);
     retryPageButton.addEventListener("click", prefetchNextCatalogPage);
@@ -3445,7 +3355,7 @@ function renderScanStatus(scanStatus) {
     const wasRunning = scanStatusDisclosureElement.dataset.running === "true";
 
     startScanButton.disabled = isRunning;
-    startScanButton.textContent = isRunning ? "Scanning…" : "Scan directories";
+    startScanButton.textContent = isRunning ? "Scanning…" : "Scan folders";
     scanStatusSummaryElement.textContent = formatScanStatusSummary(scanStatus);
     // Set defaults only when a scan starts or stops so polling does not
     // override a user's disclosure choices during the same run.
@@ -3493,18 +3403,18 @@ function renderScanStatus(scanStatus) {
     }
 
     const statusMessages = {
-        not_started: "No scan has run since EOLab started.",
+        not_started: "",
         discovering:
-            "Discovering geospatial datasets in the mounted directories.",
+            "Finding datasets…",
         scanning: scanStatus.currentFile
             ? `Latest file: ${scanStatus.currentFile}`
-            : "Preparing discovered geospatial datasets.",
+            : "Scanning datasets…",
         completed: "Scan completed.",
         failed: "The scan stopped before it could complete."
     };
     scanStatusElement.textContent =
         statusMessages[scanStatus.state] ??
-        `Unknown scan state: ${scanStatus.state}`;
+        `Scan status unavailable`;
 
     scanErrorsDisclosureElement.hidden =
         scanStatus.state === "not_started" || scanStatus.errors.length === 0;
@@ -3561,7 +3471,7 @@ async function startApplication() {
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
         document.querySelector("#copy-map-link").hidden = true;
-        if (isSharedViewer) document.querySelector(".map-layers-empty-state").textContent = "No layers loaded. Reload to retry, or ask the author for a complete map link.";
+        if (isSharedViewer) document.querySelector(".map-layers-empty-state").textContent = "No layers to show.";
         if (editableMapSlug !== null) {
             document.querySelector("#published-map-editor").hidden = false;
             if (privateMapEdit !== null) {
@@ -3582,7 +3492,7 @@ async function startApplication() {
         appGlobalConfiguration = await loadAppGlobalConfiguration();
     } catch {
         document.querySelector("#map-startup-message").textContent =
-            "Couldn’t load the map settings. Check your connection and try again.";
+            "Couldn’t load the map settings. Check your connection.";
         const retry = document.querySelector("#retry-map-startup");
         retry.hidden = false;
         retry.addEventListener("click", () => window.location.reload(), {once: true});

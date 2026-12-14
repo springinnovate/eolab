@@ -71,7 +71,7 @@ test("submission uses the immutable request key and normal Processing mutation h
     assert.deepEqual(JSON.parse(h.calls[1].options.body), body);
 });
 
-test("pending drawing groups travel together and survive an uncertain submission", async () => {
+test("a drawing and its spatial filter travel together and survive an uncertain submission", async () => {
     const sources = [{name: "North 🐦"}, {name: "South\nmeadow"}];
     let status = 503;
     const posts = [];
@@ -80,24 +80,25 @@ test("pending drawing groups travel together and survive an uncertain submission
         posts.push({url, body: options.body});
         return Response.json(status === 202 ? job() : {detail: {code: status === 409 ? "input_unavailable" : "rejected", message: "Try again"}}, {status});
     }, null);
-    const members = [];
-    for (const source of sources) members.push({selection: {kind: "capturedVector", reference: await api.captureVectorInput(source)}});
-    const submission = {requestId: "x".repeat(32), model: invocation.model, inputs: {area: {members}}};
-    const ids = members.map(member => member.selection.reference.id);
+    const reference = await api.captureVectorInput(sources[0]);
+    const boundary = {kind: "drawing", polygonArea: await api.captureVectorInput(sources[1])};
+    const filter = {rules: [{operator: "intersects", layerId: crypto.randomUUID(), source: boundary}]};
+    const area = {kind: "catalogSelection", selection: {kind: "capturedVector", reference, layerName: "features", filter}};
+    const submission = {requestId: "x".repeat(32), model: invocation.model, inputs: {...invocation.inputs, area}};
+    const ids = [reference.id, boundary.polygonArea.id];
     await assert.rejects(api.submitModelRun(submission, ids), {status: 503});
     status = 202;
     await api.submitModelRun(submission, ids);
     assert.equal(posts[1].url, "/api/processing/model-runs/with-inputs");
     assert.equal(await posts[0].body.text(), await posts[1].body.text());
     const lines = (await posts[1].body.text()).trimEnd().split("\n").map(line => JSON.parse(line));
-    assert.deepEqual(lines, [submission, members.map(member => member.selection.reference.id), ...sources]);
+    assert.deepEqual(lines, [submission, ids, ...sources]);
     api.modelInputs.indexedDB = {open() { throw new Error("Browser input storage is unavailable"); }};
     await api.submitModelRun(submission);
     assert.equal(posts[2].url, "/api/processing/model-runs");
     api.modelInputs.indexedDB = undefined;
-    members[0].selection.reference = await api.captureVectorInput(sources[0]);
     status = 422;
-    await assert.rejects(api.submitModelRun(submission, [members[0].selection.reference.id]), {status: 422});
+    await assert.rejects(api.submitModelRun(submission, [reference.id]), {status: 422});
     assert.equal(posts[3].url, "/api/processing/model-runs/with-inputs");
     status = 202;
     await api.submitModelRun(submission);
@@ -198,12 +199,13 @@ test("malformed model definitions and inconsistent progress are rejected", async
 test("timed job stages accept complete work intervals and reject inconsistent measurements", async () => {
     const stage = {phase: "publish", description: "Verifying files", startedAt: "2026-10-08T00:00:00Z",
         lastProgressAt: "2026-10-08T00:00:01Z", endedAt: null, completed: 1, total: 3, unit: "files"};
-    for (const change of [{}, {endedAt: "2026-10-08T00:00:02Z"}]) {
+    for (const change of [{}, {endedAt: "2026-10-08T00:00:02Z"}, {total: null, unit: "polygons"}]) {
         const stages = [{...stage, ...change}], h = fixture(() => job({progress: {stages}}));
         assert.deepEqual((await h.api.getJob(job().jobId)).progress.stages, stages);
     }
     for (const stages of [null, {}, [{...stage, lastProgressAt: "bad"}], [{...stage, endedAt: stage.startedAt}],
-        [{...stage, completed: 4}], [{...stage, unit: null}], [{...stage, description: " ".repeat(40)}]]) {
+        [{...stage, completed: 4}], [{...stage, total: null, completed: -1}], [{...stage, total: null, unit: null}],
+        [{...stage, unit: null}], [{...stage, description: " ".repeat(40)}]]) {
         const h = fixture(() => job({progress: {stages}}));
         await assert.rejects(h.api.getJob(job().jobId), /invalid model stage timings/);
     }

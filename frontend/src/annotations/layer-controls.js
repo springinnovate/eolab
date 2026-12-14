@@ -41,10 +41,10 @@ export class AnnotationLayerControls {
         this.edit = this.button("Edit", actions.open);
         this.edit.dataset.layerCommandIcon = "rename";
         this.edit.setAttribute("aria-controls", "annotations-panel");
-        this.draw = this.button("Add polygon to this layer", actions.add);
+        this.draw = this.button("Add polygon", actions.add);
         this.draw.title = "Draw a polygon on the map";
         this.draw.dataset.layerCommandIcon = "edit-geometry";
-        const download = this.button("Download", actions.exportGeoJSON);
+        const download = this.button("Download polygons", actions.exportGeoJSON);
         download.dataset.layerCommandIcon = "download";
         download.setAttribute("aria-haspopup", "dialog");
         download.title = "Download all saved polygons as GeoJSON, including polygons hidden by the filter.";
@@ -76,25 +76,31 @@ export class AnnotationLayerControls {
         }
         this.styleInputs = {};
         for (const [key, label, type] of [["color", "Fill color", "color"], ["outline", "Outline color", "color"],
-            ["weight", "Outline width", "number"], ["fillOpacity", "Fill opacity", "number"], ["labels", "Show label", "checkbox"]]) {
-            const wrapper = this.createLabeledInput(label, type, layer.style[key], value => {
+            ["weight", "Outline width", "number"], ["fillOpacity", "Fill opacity (%)", "number"], ["labels", "Show label", "checkbox"]]) {
+            const initial = key === "fillOpacity" ? Number((layer.style[key] * 100).toPrecision(15)) : layer.style[key];
+            const wrapper = this.createLabeledInput(label, type, initial, value => {
                 if (this.appearance.hidden) return;
                 if (key === "color" && this.collaborating) { actions.color(value); return; }
-                layer.style[key] = type === "number" ? Number(value) : value;
+                layer.style[key] = key === "fillOpacity" ? Number(value) / 100 : type === "number" ? Number(value) : value;
                 if (key === "color") for (const polygon of layer.polygons) delete polygon.contributorColor;
                 actions.change();
             });
             const input = wrapper.querySelector("input");
-            if (type === "number") { input.min = "0"; input.max = key === "weight" ? "10" : "1"; input.step = key === "weight" ? "0.5" : "0.05"; }
+            if (type === "number") { input.min = "0"; input.max = key === "weight" ? "10" : "100"; input.step = key === "weight" ? "0.5" : "any"; }
             if (key === "labels") wrapper.title = "Show contributor, polygon name and notes on your map. Long notes show the first six lines; the complete note stays in the editor.";
             this.styleInputs[key] = input;
             (key === "color" ? this.sharedAppearance : this.localAppearance).append(wrapper);
         }
-        const opacity = this.createLabeledInput("Layer opacity", "range", layer.opacity, value => {
-            if (!this.appearance.hidden) actions.opacity(Number(value));
+        const opacity = this.createLabeledInput("Layer opacity (%)", "range", layer.opacity * 100, value => {
+            if (!this.appearance.hidden) {
+                this.showOpacity(Number(value) / 100);
+                actions.opacity(Number(value) / 100);
+            }
         });
         this.opacity = opacity.querySelector("input");
-        this.opacity.min = "0"; this.opacity.max = "1"; this.opacity.step = "0.05";
+        this.opacity.min = "0"; this.opacity.max = "100"; this.opacity.step = "any";
+        this.opacity.addEventListener("input", () => this.opacity.setAttribute("aria-valuetext", this.opacity.value + "%"));
+        this.showOpacity(layer.opacity);
         this.localAppearance.append(opacity);
         this.filter = this.details("Filter polygons");
         this.filter.append(this.button("Edit filter", actions.filter));
@@ -126,10 +132,12 @@ export class AnnotationLayerControls {
         const heading = this.document.createElement("h3");
         heading.textContent = polygon.name;
         const author = this.document.createElement("p");
-        author.textContent = `${polygon.contributor ?? (canEdit ? "You" : "Contributor")}${canEdit ? " · Your polygon" : " · Read-only polygon"}`;
+        author.textContent = canEdit ? (polygon.contributor ?? "Your polygon") :
+            (polygon.contributor ?? "Contributor") + " · Read-only polygon";
         const note = this.document.createElement("p");
         note.className = "annotation-inspected-note";
-        note.textContent = polygon.note || "No notes yet.";
+        note.textContent = polygon.note ?? "";
+        note.hidden = !polygon.note;
         this.inspection.replaceChildren(selected, heading, author, note);
         if (canEdit) {
             const actions = this.document.createElement("div");
@@ -200,6 +208,38 @@ export class AnnotationLayerControls {
         return wrapper;
     }
 
+    /** Offer a GeoJSON download before discarding saved polygons that only exist on this device.
+     * @param {()=>void} remove Use the map’s ordinary removal and Undo flow.
+     * @return {void}
+     */
+    requestRemoval(remove) {
+        if (this.collaborating || !this.layer.polygons.length || (this.layer.drawingSource && !this.layer.drawingSource.pending)) {
+            remove();
+            return;
+        }
+        const dialog = this.document.createElement("dialog");
+        dialog.className = "annotation-download-dialog";
+        const heading = this.document.createElement("h2");
+        heading.id = "drawing-removal-heading";
+        heading.textContent = `Remove “${this.layer.name}”?`;
+        dialog.setAttribute("aria-labelledby", heading.id);
+        const warning = this.document.createElement("p");
+        warning.id = "drawing-removal-warning";
+        warning.textContent = this.layer.drawingSource
+            ? "Removing this drawing discards changes saved only on this device. Download the polygons first to keep those changes."
+            : "Removing this drawing deletes its saved polygons on this device. Download the polygons first to keep a copy.";
+        dialog.setAttribute("aria-describedby", warning.id);
+        const actions = this.document.createElement("div");
+        actions.className = "annotation-download-actions";
+        actions.append(this.button("Cancel", () => dialog.close()),
+            this.button("Download polygons", () => { dialog.close(); this.actions.exportGeoJSON(); }),
+            this.button(this.layer.drawingSource ? "Discard changes and remove" : "Delete drawing", () => { dialog.close(); remove(); }));
+        dialog.append(heading, warning, actions);
+        dialog.addEventListener("close", () => dialog.remove(), {once: true});
+        this.document.body.append(dialog);
+        dialog.showModal();
+    }
+
     /**
      * Create a layer action button.
      * @param {string} text Visible action.
@@ -228,6 +268,15 @@ export class AnnotationLayerControls {
         return details;
     }
 
+    /** Show the current layer opacity as a percentage without applying another edit.
+     * @param {number} opacity Fraction stored on the map layer.
+     * @return {void}
+     */
+    showOpacity(opacity) {
+        this.opacity.value = String(Number((opacity * 100).toPrecision(15)));
+        this.opacity.setAttribute("aria-valuetext", this.opacity.value + "%");
+    }
+
     /**
      * Refresh polygon rows and appearance after a committed edit or undo.
      * @param {string|null} [focusPolygon=null] Polygon whose name button should receive focus.
@@ -237,9 +286,9 @@ export class AnnotationLayerControls {
         this.name.querySelector("input").value = this.layer.name;
         for (const [key, input] of Object.entries(this.styleInputs)) {
             if (input.type === "checkbox") input.checked = this.layer.style[key];
-            else input.value = this.layer.style[key];
+            else input.value = key === "fillOpacity" ? Number((this.layer.style[key] * 100).toPrecision(15)) : this.layer.style[key];
         }
-        this.opacity.value = this.layer.opacity;
+        this.showOpacity(this.layer.opacity);
         const polygons = matchingAnnotationPolygons(this.layer);
         const filtered = this.layer.filter.enabled && !!this.layer.filter.rules.length;
         this.polygons.querySelector("summary").textContent = (this.collaborating ? "Your polygons · " : "") + (filtered
@@ -250,8 +299,8 @@ export class AnnotationLayerControls {
             empty.textContent = filtered ? "No polygons match the filter." : this.readOnlyDrawing
                 ? "This saved drawing has no polygons. Its owner can add them."
                 : this.collaborating
-                ? "Draw a polygon and add its name and notes in the editor. Save shares the complete polygon with this layer's contributors."
-                : "Draw a polygon and add its name and notes in the editor. Save stores the complete polygon on this device.";
+                ? "Contributors can see polygons you save."
+                : "Add a polygon to this drawing.";
             this.polygonList.append(empty);
         }
         if (focusPolygon) {
@@ -267,8 +316,9 @@ export class AnnotationLayerControls {
     setDrawingSource(canEdit) {
         this.readOnlyDrawing = !canEdit;
         this.draw.disabled = !canEdit;
+        this.edit.textContent = canEdit ? "Edit" : "View polygons";
         this.share.hidden = true;
-        this.sharedStatus.textContent = canEdit ? "Saved drawing · polygon edits update its linked uses" : "Read-only drawing · only its owner can edit the saved polygons";
+        this.sharedStatus.textContent = canEdit ? "Changes appear in every map using this drawing." : "Read-only drawing · only its owner can edit the saved polygons";
         this.refresh();
     }
 
@@ -286,18 +336,18 @@ export class AnnotationLayerControls {
             this.appearance.classList.add("has-shared-color");
             this.sharedAppearance.querySelector("legend").hidden = false;
             this.localAppearance.querySelector("legend").hidden = false;
-            this.styleInputs.fillOpacity.parentElement.querySelector("span").textContent = "Layer fill opacity (your view)";
-            this.styleInputs.fillOpacity.parentElement.title = "Fades the fill of all polygons in this layer on your map. Other viewers are unaffected.";
+            this.styleInputs.fillOpacity.parentElement.querySelector("span").textContent = "Layer fill opacity (%)";
+            this.styleInputs.fillOpacity.parentElement.title = "Adjust the fill of all polygons on your map.";
             this.refresh();
         }
         const colorInput = this.styleInputs.color;
         colorInput.parentElement.querySelector("span").textContent = "Your polygon color";
         colorInput.value = data.contributors.find(person => person.own)?.color ?? this.layer.style.color;
-        colorInput.parentElement.title = "Shared with everyone. Changes the fill of all your polygons in this layer. Other appearance controls affect only your map.";
+        colorInput.parentElement.title = "Changes the color of your polygons for everyone.";
         this.members.hidden = false;
         this.renameContributor.hidden = !data.contributors.some(person => person.own);
         if (this.share.parentElement !== this.cardActions) this.cardActions.insertBefore(this.share, this.members);
-        this.share.title = data.code ? `Copy share code: ${data.code}` : "Copy this layer's sharing code";
+        this.share.title = data.code ? `Copy join code: ${data.code}` : "Copy this layer's join code";
         this.name.querySelector("input").disabled = true;
         this.sharedStatus.textContent = data.status;
         this.sharedStatus.classList.toggle("is-error", !!data.error);

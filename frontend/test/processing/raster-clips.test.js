@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { RasterClipsController } from "../../src/processing/raster-clips-controller.js";
-import { RasterClipsView, describeJobProgress, describeClipCrs } from "../../src/processing/raster-clips-view.js";
+import { RasterClipsView } from "../../src/processing/raster-clips-view.js";
+import { describeClipArea, describeJobProgress, describeClipCrs } from "../../src/processing/presentation.js";
 import { ProcessingApiClient, ProcessingRequestError, processingDownloadUrl } from "../../src/processing/api.js";
 import { PendingSubmissionStorage } from "../../src/processing/pending-submission.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -51,11 +52,10 @@ class ClipControlDocument extends FakeRasterControlDocument {
  * @param {Object} [overrides={}] Processing transport overrides.
  * @param {Map<string,string>} [data=new Map()] Session data shared across reload tests.
  * @param {boolean} [realView=false] Bind the actual clip view and HTML controls.
- * @param {Function|null} [getQuerySources=null] Composed default candidate policy.
  * @param {Object|null} [layerView=null] Floating layer download controls.
  * @return {Object} Observable controller, storage, DOM and transport harness.
  */
-function fixture(overrides = {}, data = new Map(), realView = false, getQuerySources = null, layerView = null) {
+function fixture(overrides = {}, data = new Map(), realView = false, layerView = null) {
     const storage = new PendingSubmissionStorage({ getItem: key => data.get(key), setItem: (key,value) => data.set(key,value), removeItem: key => data.delete(key) });
     const requests = [];
     const api = { listJobs: async () => [], discardVectorInput: async () => {},
@@ -67,32 +67,33 @@ function fixture(overrides = {}, data = new Map(), realView = false, getQuerySou
         },
         submitClip: async value => { requests.push(value); return structuredClone(job); },
         cancelJob: async value => requests.push(["cancel",value]), deleteJob: async value => requests.push(["delete",value]), ...overrides };
-    let context = { sources: [structuredClone(source)], area: structuredClone(box) };
+    const context = { sources: [structuredClone(source)], area: structuredClone(box) };
     const doc = realView ? new ClipControlDocument() : null;
-    const contexts = [];
-    const view = realView ? new RasterClipsView(doc, { onContextChange: context => contexts.push(context) })
+    const view = realView ? new RasterClipsView(doc)
         : { bind(handlers) { this.handlers = handlers; }, render(state) { this.state = state; }, unbind() {} };
     const timers = [];
-    let controller;
-    const options = { api, view, layerView, storage, getQuerySources,
+    const sheet = layerView ?? {
+        bind(handlers) { this.handlers = handlers; }, open() {}, close() {}, destroy() {},
+        render(draft, current, status) { Object.assign(this, {draft, current, status}); },
+    };
+    const options = { api, view, layerView: sheet, storage,
         bindVectorInputs: (inputs, acquired, current) => bindModelVectorInputs(inputs, {readLayer: api.readLayer},
             api.captureVectorInput, acquired, current),
-        getContext: () => context, onOpen() {}, onClose: () => controller.setActive(false),
         clock: { setTimeout(callback, delay) { timers.push([callback,delay]); return timers.length; }, clearTimeout() {} }, requestId: () => "request-1234567890" };
-    controller = new RasterClipsController(options);
-    return { controller, api, view, storage, requests, timers, options, data, doc, contexts, get context() { return context; }, setContext(value) { context = value; } };
+    const controller = new RasterClipsController(options);
+    const open = () => controller.toggleLayer("map", context.sources[0], {viewport: context.area, selection: null});
+    return { controller, api, view, sheet, storage, requests, timers, options, data, doc, context, open };
 }
 
 test("submission freezes the selected source and box independently of later map changes", async () => {
-    const h = fixture(); h.controller.open();
+    const h = fixture(); h.open();
     h.context.area.selectedBounds.west = 60;
     h.context.sources[0].label = "Changed";
-    await h.controller.submit();
+    await h.sheet.handlers.onPrepare();
     assert.equal(h.requests[0].area.selectedBounds.west, 77);
     assert.equal(h.requests[0].source.label, "Human footprint");
     assert.ok(Object.isFrozen(h.requests[0].area.selectedBounds));
-    await h.controller.submit();
-    h.controller.open(source, { ...box, selectedBounds: { west: 1, south: 2, east: 3, north: 4 } });
+    h.controller.toggleLayer("other", source, {viewport: null, selection: null});
     assert.deepEqual(h.view.state.jobs[0].area.bounds, [77,22,78,23]);
 });
 
@@ -100,7 +101,7 @@ test("map item toggles keep views of one raster distinct and return to their own
     const sheet = {bind(handlers) { this.handlers = handlers; }, open(key) { this.key = key; },
         close() { this.key = null; }, render(draft, job) { this.draft = draft; this.job = job; }, destroy() {}};
     let accept;
-    const h = fixture({submitClip: () => new Promise(resolve => { accept = resolve; })}, new Map(), false, null, sheet);
+    const h = fixture({submitClip: () => new Promise(resolve => { accept = resolve; })}, new Map(), false, sheet);
     t.after(() => h.controller.destroy());
     const areas = {viewport: box, selection: null};
     const second = {...source, label: "Renamed habitat"};
@@ -119,11 +120,10 @@ test("map item toggles keep views of one raster distinct and return to their own
     assert.deepEqual(h.storage.read().area, {kind:"wholeRaster"});
     accept(ready);
     await submitting;
-    assert.equal(sheet.job, null);
+    assert.equal(sheet.job, undefined);
     h.controller.toggleLayer("first", source, areas);
     assert.equal(sheet.job.jobId, ready.jobId);
     assert.equal(sheet.draft.choice, "whole");
-    assert.equal(h.controller.active, false);
     sheet.handlers.onNew();
     const polygons = {kind:"catalogSelection", catalogSelection:CATALOG_SELECTION};
     h.controller.setPolygonChoices([{key: "basins", label: "Basins", count: 1, identity: "first", read: async () => CATALOG_SELECTION}]);
@@ -146,10 +146,12 @@ test("a lost download reply retries all 501 original features after a drawing ed
         submitClip: async request => { h.requests.push(request); throw Error("Connection lost"); },
     });
     t.after(() => h.controller.destroy());
-    h.controller.open(source, box);
+    h.open();
     const selection = {kind: "localVector", key: "sites", filter: EMPTY_VECTOR_FILTER, featureIds: features.map(row => row.id)};
-    h.controller.setSelection({kind: "catalogSelection", catalogSelection: selection});
-    await h.controller.submit();
+    h.controller.setPolygonChoices([{key: "selected", count: features.length, read: async () => selection}]);
+    h.sheet.handlers.onChoice("polygons");
+    await flush();
+    await h.sheet.handlers.onPrepare();
     assert.deepEqual(documents[0].features, features);
     const original = h.storage.read();
     assert.deepEqual(original.area.catalogSelection, {kind: "capturedVector", layerName: "features",
@@ -178,7 +180,7 @@ test("clearing a lasso cannot widen a reopened download to every polygon in the 
             prepared.push(document.features.map(feature => feature.id));
             return {id, sha256: "a".repeat(64)};
         },
-    }, new Map(), false, null, sheet);
+    }, new Map(), false, sheet);
     const document = new FakeRasterControlDocument();
     document.getElementById = id => document.querySelector("#" + id);
     const features = new FeatureSelectionAnalysis({documentContext: document, getAvailability: resolveVisitorControls,
@@ -213,7 +215,7 @@ test("clearing a lasso cannot widen a reopened download to every polygon in the 
 test("a layer download follows the latest lasso in the same layer and clears the old footprint while reading", async t => {
     const sheet = {bind(handlers) { this.handlers = handlers; }, open() {}, close() {}, destroy() {},
         render(draft) { this.draft = draft; }};
-    const h = fixture({}, new Map(), false, null, sheet);
+    const h = fixture({}, new Map(), false, sheet);
     t.after(() => h.controller.destroy());
     const selected = id => ({...CATALOG_SELECTION, filter: {...CATALOG_SELECTION.filter, featureIds: [id]}});
     const choice = (id, read) => ({key: "basins", label: "Basins", count: 1, identity: id, read});
@@ -236,65 +238,20 @@ test("a layer download follows the latest lasso in the same layer and clears the
 test("clip choices distinguish two files from the same run and preserve the chosen original source", async () => {
     const first={kind:"runArtifact",jobId:"a".repeat(32),artifactId:"b".repeat(32),label:"First output"};
     const second={...first,artifactId:"c".repeat(32),label:"Second output"};
-    const h=fixture({},new Map(),true);h.setContext({sources:[first,second],area:box});h.controller.open(second);
-    assert.equal(h.view.elements.source.value,"1");assert.equal(h.view.sourceName({...job,source:second},[first,second]),"Second output");
-    await h.controller.submit();assert.deepEqual(h.requests[0].source,second);
+    const h = fixture({}, new Map(), true);
+    h.controller.toggleLayer("output", first, {viewport: box, selection: null});
+    h.controller.toggleLayer("other", second, {viewport: box, selection: null});
+    assert.equal(h.view.sourceName({...job, source: second}, [first, second]), second.label);
+    await h.sheet.handlers.onPrepare();
+    assert.deepEqual(h.requests[0].source, second);
     h.controller.destroy();
 });
-
-test("generic clip review uses query candidates while explicit hidden raster choices remain available", async () => {
-    const hidden = { ...source, itemId: "hidden" }, enabled = { ...source, itemId: "enabled" };
-    let candidates = [enabled];
-    const h = fixture({}, new Map(), true, area => area ? candidates : []);
-    h.setContext({ sources: [hidden, enabled], area: box });
-    h.controller.open(); assert.equal(h.controller.state.source.itemId, "enabled");
-    assert.equal(h.requests.length, 0);
-    h.controller.open(hidden, box); assert.equal(h.controller.state.source.itemId, "hidden");
-    h.controller.editArea(); h.controller.open(); assert.equal(h.controller.state.source.itemId, "hidden");
-    h.controller.open(null, box); assert.equal(h.controller.state.source.itemId, "enabled");
-    candidates = []; h.controller.editArea(); h.controller.open();
-    assert.equal(h.controller.state.source, null); await h.controller.submit(); assert.equal(h.requests.length, 0);
-    h.controller.selectSource(0); await h.controller.submit();
-    assert.equal(h.requests[0].source.itemId, "hidden", "explicit selection is not gated by visibility or overlap");
-    h.controller.destroy();
-});
-
-test("query defaults never rewrite an uncertain clip submission", async () => {
-    const enabled = { ...source, itemId: "enabled" }; let candidates = [enabled];
-    const h = fixture({ submitClip: async intent => { h.requests.push(intent); throw Error("Response lost"); } }, new Map(), false, () => candidates);
-    h.controller.open(); await h.controller.submit(); const original = structuredClone(h.controller.state.pending);
-    candidates = []; h.setContext({ sources: [], area: null }); h.controller.open();
-    await h.controller.submit();
-    assert.deepEqual(h.requests, [original, original]); assert.deepEqual(h.controller.state.pending, original);
-    h.controller.destroy();
-});
-
-test("whole-raster context never becomes an implicit clip export", async () => {
-    const h=fixture(); h.setContext({sources:[source],area:{kind:"wholeRaster"}});
-    h.controller.open();
-    assert.equal(h.requests.length,0); assert.equal(h.view.state.area,null);
-    h.controller.open(source,{kind:"catalogSelection",catalogSelection:CATALOG_SELECTION});
-    await h.controller.submit();
-    assert.deepEqual(h.requests[0].area,{kind:"catalogSelection",catalogSelection:CATALOG_SELECTION});
-});
-
-test("new catalog intent replaces the selection while an accepted job preserves its area", async () => {
-    const h=fixture(); h.controller.open(source,{kind:"catalogSelection",catalogSelection:CATALOG_SELECTION});
-    const changed={...CATALOG_SELECTION,itemId:"other-countries"};
-    h.controller.open(source,{kind:"catalogSelection",catalogSelection:changed});
-    await h.controller.submit();
-    const accepted=structuredClone(h.view.state.jobs[0]);
-    h.controller.open(source,box);
-    assert.deepEqual(h.view.state.jobs[0],accepted);
-});
-
-
 
 test("uncertain submission survives reload and retries the original inputs/key", async () => {
     const h = fixture({ submitClip: async value => { h.requests.push(value); throw new Error("Network disconnected"); } });
-    h.controller.open(); await h.controller.submit();
+    h.open(); await h.sheet.handlers.onPrepare();
     const saved = h.storage.read(); assert.deepEqual(saved.source, source); assert.deepEqual(saved.area, box);
-    h.controller.open(source, null); assert.deepEqual(h.storage.read(), saved);
+    h.controller.closeLayer(false); assert.deepEqual(h.storage.read(), saved);
     const recovered = new RasterClipsController({ ...h.options, api: { ...h.api, listJobs: async () => [job], submitClip: async value => { h.requests.push(value); return job; } } });
     await recovered.start();
     assert.deepEqual(h.requests.at(-1), h.requests.at(-2));
@@ -303,18 +260,18 @@ test("uncertain submission survives reload and retries the original inputs/key",
 
 test("definitive capacity rejection releases intent; server error retains it", async () => {
     const h = fixture({ submitClip: async () => { throw new ProcessingRequestError("Storage busy", 429, "storage_full"); } });
-    h.controller.open(); await h.controller.submit();
+    h.open(); await h.sheet.handlers.onPrepare();
     assert.equal(h.storage.read(), null);
     assert.match(h.view.state.message, /Storage busy/);
     h.api.submitClip = async () => { throw new ProcessingRequestError("Restarting", 503); };
-    await h.controller.submit();
+    await h.sheet.handlers.onPrepare();
     assert.ok(h.storage.read());
 });
 
 
 test("polling recovers owned jobs without any map layers and lifecycle buttons call the API", async () => {
     const h = fixture({ listJobs: async () => [job] });
-    h.setContext({ sources: [], area: null }); await h.controller.start();
+    await h.controller.start();
     assert.equal(h.controller.state.jobs.length, 1); assert.equal(h.timers.at(-1)[1], 2000);
     await h.controller.jobAction(id,"cancel"); await h.controller.jobAction(id,"delete");
     assert.deepEqual(h.requests, [["cancel",id],["delete",id]]);
@@ -328,7 +285,7 @@ test("raster clips retain only clip jobs without drawing while closed", async ()
     assert.deepEqual(h.controller.state.jobs, [job]);
     assert.equal(h.controller.state.jobMessage, "");
     assert.equal(h.view.state, undefined);
-    h.controller.open();
+    h.open();
     assert.deepEqual(h.view.state.jobs, [job]);
 });
 
@@ -336,9 +293,9 @@ test("closed clip controls retain updates and reopen with the latest clip withou
     const h = fixture();
     let drawings = 0;
     h.view.render = state => { drawings++; h.view.state = structuredClone(state); };
-    h.controller.open();
+    h.open();
     assert.equal(drawings, 1);
-    h.controller.setActive(false);
+    h.controller.closeLayer(false);
     for (let i = 0; i < 25; i++) {
         h.controller.jobs.accept({ ...job, jobId: String(i), operation: "raster.aggregate.v1" });
     }
@@ -346,32 +303,20 @@ test("closed clip controls retain updates and reopen with the latest clip withou
     h.controller.jobs.accept(ready);
     assert.equal(drawings, 1);
     assert.deepEqual(h.controller.state.jobs, [ready]);
-    h.controller.setActive(true);
+    h.open();
     assert.equal(drawings, 2);
     assert.deepEqual(h.view.state.jobs, [ready]);
     assert.deepEqual(h.requests, []);
-    h.controller.setActive(true);
-    assert.equal(drawings, 2);
     h.controller.destroy();
-    h.controller.setActive(true);
+    h.controller.jobs.accept(job);
     assert.equal(drawings, 2);
-});
-
-test("clip labels target the retained controls", () => {
-    const markup = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
-    assert.doesNotMatch(markup, /History &amp; exports|id="downloads-|id="open-downloads/);
-    for (const name of ["source"]) {
-        assert.ok(markup.includes(`for="raster-clips-${name}"`));
-        assert.ok(markup.includes(`id="raster-clips-${name}"`));
-    }
-    assert.doesNotMatch(markup, /id="raster-clips-area"|Your clips|id="raster-clips-refresh"/);
 });
 
 test("an older job listing cannot erase a newly accepted clip", async () => {
     let finishList;
     const h = fixture({ listJobs: () => new Promise(resolve => { finishList = resolve; }) });
     const listing = h.controller.refresh();
-    h.controller.open(); await h.controller.submit();
+    h.open(); await h.sheet.handlers.onPrepare();
     finishList([]); await listing;
     assert.equal(h.view.state.jobs[0].jobId, id);
     assert.equal(h.timers.at(-1)[1], 2000);
@@ -441,105 +386,48 @@ test("download navigation is limited to direct owned artifact endpoints", () => 
     }
 });
 
-test("clip form and job cards show grid, real progress, direct links and independent actions", async () => {
-    const h = fixture();
-    const contexts = [];
-    const doc = new ClipControlDocument(); const view = new RasterClipsView(doc, { onContextChange: context => contexts.push(context) });
-    const actions=[]; view.bind({ onOpen() {}, onClose() {}, onSource() {}, onNew() {}, onShowJob() {}, onCreate() {}, onRetrySubmission() {}, onEditArea() {}, onCancel: id => actions.push(id), onDelete: id => actions.push(id) });
-    h.controller.open();
-    view.render(h.view.state);
-    assert.equal(contexts.at(-1).source, source.label);
-    assert.equal(contexts.at(-1).scope, doc.querySelector("#raster-clips-area-description").textContent);
-    assert.match(contexts.at(-1).scope, /W 77\.0000/);
-    const text = element => element.textContent + element.children.map(text).join(" ");
-    assert.equal(doc.querySelector("#raster-clips-create").disabled, false);
-    h.view.state.jobs = [{ ...job, status:"ready", expiresAt: plan.expiresAt,
-        result: { url:`/api/processing/jobs/${id}/result`, provenanceUrl:`/api/processing/jobs/${id}/provenance`, bytes:100, filename:"clip.tif" } }];
-    h.view.state.currentJobId = id; h.view.state.review = false;
-    view.render(h.view.state);
+test("job cards show the grid, progress, direct links and independent actions", () => {
+    const doc = new ClipControlDocument();
+    const view = new RasterClipsView(doc);
+    const actions = [];
+    view.bind({onCancel: id => actions.push(id), onDelete: id => actions.push(id)});
+    view.render({jobs: [ready], sources: [source], jobActions: new Set()}, ready);
+    const text = textOf;
     const card = doc.querySelector("#raster-clips-current").children[0];
     assert.match(text(card), /100 × 120 pixels/);
     assert.match(text(card), /EPSG:3857/);
     const link = card.children.find(child => child.className === "downloads-actions").children[0];
     assert.equal(link.href, `/api/processing/jobs/${id}/result`);
     card.children.at(-1).children.at(-1).dispatchEvent(new Event("click")); assert.deepEqual(actions,[id]);
-    view.render({ ...h.view.state, jobs: [{ ...job, status: "running" }] });
     assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"clipping",completedBlocks:3,totalBlocks:10} }),"Clipping · 3 of 10 source blocks");
-    assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"preparing"} }), "Preparing clip…");
-    assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"calculating"} }), "Starting clip…");
-    assert.match(describeJobProgress({ ...job, status:"running", progress:{phase:"creating_cog"} }),/Preparing download/);
-    view.unbind();
+    assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"preparing"} }), "Preparing download…");
+    assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"calculating"} }), "Starting download…");
+    assert.match(describeJobProgress({ ...job, status:"running", progress:{phase:"creating_cog"} }),/Creating GeoTIFF/);
 });
 
-test("opening a download reviews its source and area and keeps earlier downloads accessible", async () => {
+test("the limit uses the finished file for both the current and earlier downloads", async () => {
     const h = fixture({}, new Map(), true);
-    const other = { ...source, itemId: "other-raster", label: "Other raster" };
-    const pairedArea = { kind: "selectedArea", selectedBounds: { west: 1, south: 2, east: 3, north: 4 } };
-    h.controller.open(source); assert.deepEqual(h.controller.state.area, box);
-    h.controller.open(other, pairedArea);
-    assert.equal(h.view.elements["source-name"].textContent, other.label);
-    assert.match(h.view.elements["area-description"].textContent, /W 1.0000/);
-    assert.deepEqual(h.controller.state.area, pairedArea);
-    h.context.area.selectedBounds.west = 60;
-    assert.equal(h.controller.state.area.selectedBounds.west, 1);
-    h.controller.open(source, box); await h.controller.submit();
-    const accepted = structuredClone(h.controller.state.jobs[0]);
-    h.controller.open(other, pairedArea);
-    assert.equal(h.view.elements.form.hidden, false);
-    assert.equal(h.view.elements.current.hidden, true);
-    assert.equal(h.view.elements.recent.hidden, false);
-    assert.equal(Boolean(h.view.elements.recent.open), false);
-    assert.deepEqual(h.controller.state.jobs[0], accepted);
-    h.view.elements.jobs.children[0].children[0].dispatchEvent(new Event("click"));
-    assert.equal(h.view.elements.current.hidden, false);
-    assert.equal(h.view.elements.form.hidden, true);
-    assert.match(h.contexts.at(-1).scope, /W 77.0000/);
-    assert.equal(h.doc.activeElement, h.view.elements.current);
-    assert.equal(h.requests.length, 1);
-    h.view.elements.close.dispatchEvent(new Event("click")); h.controller.destroy();
-    assert.equal(h.requests.length, 1, "closing and teardown neither cancel nor delete accepted work");
-});
-
-test("the download form preselects the named map view when rasters share names or sources", async t => {
-    const h = fixture({}, new Map(), true);
-    t.after(() => h.controller.destroy());
-    const copy = {...source, label: "Forest biomass"};
-    const other = {...copy, itemId: "different-raster"};
-    h.setContext({sources: [source, other, copy], area: box});
-    h.controller.open(copy);
-    assert.equal(h.view.elements["source-name"].textContent, copy.label);
-    assert.equal(h.view.elements.source.value, "2");
-    assert.equal(h.requests.length, 0);
-    await h.controller.submit();
-    assert.deepEqual(h.requests[0].source, copy);
-});
-
-test("changing unsubmitted sampling intent keeps the chosen raster and accepted work intact", async () => {
-    const h = fixture({}, new Map(), true); h.controller.open(); await h.controller.submit();
-    const accepted = structuredClone(h.controller.state.jobs[0]);
-    const other = { ...source, itemId: "other", label: "Other" };
-    h.context.sources.push(other);
-    h.view.elements.new.dispatchEvent(new Event("click"));
-    h.view.elements.source.value = "1"; h.view.elements.source.dispatchEvent(new Event("change"));
-    assert.equal(h.view.elements["sampling-controls"].hidden, true);
-    h.view.elements["edit-area"].dispatchEvent(new Event("click"));
-    assert.equal(h.view.elements["sampling-controls"].hidden, false);
-    assert.equal(h.view.elements["edit-area"].getAttribute("aria-expanded"), "true");
-    h.controller.setSelection({ ...box, selectedBounds: { ...box.selectedBounds, west: 76 } });
-    assert.equal(h.contexts.at(-1).usesSamplingBox, true);
-    assert.equal(h.controller.state.review, true);
-    assert.equal(h.controller.state.source.itemId, "other");
-    assert.equal(h.controller.state.area.selectedBounds.west, 76);
-    assert.deepEqual(h.controller.state.jobs[0], accepted);
-    assert.equal(h.requests.length, 1);
+    h.open();
+    await h.sheet.handlers.onPrepare();
+    for (const bytes of [1_000_000_000, 1_000_000_001]) {
+        h.controller.jobs.accept({...ready, grid: {...plan.grid, estimatedRawBytes: 5e9}, result: {...ready.result, bytes}});
+        const card = h.view.elements.current;
+        const links = card.querySelectorAll("a").map(link => link.href);
+        if (bytes === 1_000_000_000) assert.match(textOf(card), /1 GB · Expires/);
+        assert.ok(links.includes(ready.result.provenanceUrl));
+        assert.equal(links.includes(ready.result.url), bytes === 1_000_000_000);
+    }
+    assert.match(textOf(h.view.elements.current), /exceeds 1 GB/);
+    h.sheet.handlers.onNew();
+    assert.equal(h.view.elements.jobs.querySelectorAll("a").length, 1);
+    assert.match(textOf(h.view.elements.jobs), /exceeds 1 GB/);
     h.controller.destroy();
 });
 
 test("ready downloads show the server deadline and preserve direct owned exports", async () => {
-    const h = fixture({ listJobs: async () => [ready] }, new Map(), true);
-    h.setContext({ sources: [], area: null }); await h.controller.start(); h.controller.open();
-    assert.equal(h.view.elements.form.hidden, true);
-    assert.equal(h.view.elements.current.hidden, false);
+    const h = fixture({submitClip: async () => ready}, new Map(), true);
+    h.open();
+    await h.sheet.handlers.onPrepare();
     assert.equal(h.view.elements.recent.hidden, true);
     const card = h.view.elements.current.children[0];
     assert.match(textOf(card), /Expires/);
@@ -547,103 +435,58 @@ test("ready downloads show the server deadline and preserve direct owned exports
     const links = card.querySelectorAll("a");
     assert.deepEqual(links.map(link => link.href), [ready.result.url, ready.result.provenanceUrl]);
     assert.equal(links.every(link => link.getAttribute("download") === ""), true);
-    assert.match(h.contexts.at(-1).scope, /W 77.0000/);
+    assert.match(textOf(card), /Visible map area · W 77\.0000°/);
+    assert.equal(describeClipArea(box), describeClipArea(ready.area), "pending and prepared bounds have the same label");
     h.controller.jobs.accept({ ...ready, status: "expired" });
     assert.equal(h.view.elements.current.children[0].querySelectorAll("a").length, 0);
-    assert.match(textOf(h.view.elements.current), /Expired/);
+    assert.match(textOf(h.view.elements.current), /Download expired/);
     assert.equal(h.requests.length, 0, "observing expiry never deletes server data");
     h.controller.destroy();
 });
 
-test("uncertain download recovery stays visible with original inputs after map context changes", async () => {
-    let loseResponse;
-    const h = fixture({ submitClip: value => { h.requests.push(value); return new Promise((_, reject) => { loseResponse = reject; }); } }, new Map(), true);
-    h.controller.open(); const sending = h.controller.submit();
-    assert.equal(h.view.elements.create.textContent, "Preparing download…");
-    assert.equal(h.view.elements.pending.textContent, `Preparing download for “${source.label}”…`);
-    assert.match(markup, /id="raster-clips-pending"[^>]*role="status"/);
-    assert.equal(h.view.elements.message.textContent, "");
-    assert.equal(h.view.elements["retry-submission"].hidden, true);
-    loseResponse(Error("Response lost")); await sending;
-    assert.equal(h.view.elements.message.textContent, "Response lost");
-    assert.ok(h.view.elements.pending.textContent.includes(`couldn’t confirm whether the download for “${source.label}” started`));
-    assert.match(markup, /id="raster-clips-retry-submission"[^>]*>Retry download</);
+test("a different layer can check an uncertain request without changing its source or area", async () => {
+    const h = fixture({submitClip: async request => {
+        h.requests.push(request);
+        if (h.requests.length < 3) throw Error("Response lost");
+        return ready;
+    }}, new Map(), true);
+    h.open();
+    await h.sheet.handlers.onPrepare();
     const saved = h.storage.read();
-    h.controller.setSelection({ ...box, selectedBounds: { ...box.selectedBounds, west: 76 } });
-    assert.deepEqual(h.storage.read(), saved);
-    h.setContext({ sources: [], area: null }); h.controller.open(source, null);
-    assert.equal(h.view.elements["source-name"].textContent, source.label);
-    assert.equal(h.view.elements["retry-submission"].hidden, false);
-    assert.equal(h.view.elements.source.disabled, true);
-    assert.equal(h.view.elements["edit-area"].disabled, true);
-    assert.equal(h.contexts.at(-1).usesSamplingBox, false);
-    assert.equal(h.view.elements.create.disabled, true);
-    assert.match(h.contexts.at(-1).scope, /W 77.0000/);
     h.controller.destroy();
-    let acceptRetry, loseRetry;
-    const restored = fixture({ listJobs: async () => [ready], submitClip: value => {
-        restored.requests.push(value);
-        return new Promise((resolve, reject) => { acceptRetry = resolve; loseRetry = reject; });
-    } }, h.data, true);
-    restored.setContext({ sources: [], area: null }); restored.controller.open();
-    assert.ok(restored.view.elements.pending.textContent.includes(`couldn’t confirm whether the download for “${source.label}” started`));
-    const retry = restored.view.elements["retry-submission"];
-    retry.focus();
-    const restarting = restored.controller.start(); await flush();
-    assert.equal(restored.view.elements.pending.textContent, `Preparing download for “${source.label}”…`);
-    assert.equal(retry.hidden, false);
-    assert.equal(retry.disabled, false, "native disabled would remove keyboard focus");
-    assert.equal(retry.getAttribute("aria-disabled"), "true");
-    retry.dispatchEvent(new Event("click"));
-    assert.equal(restored.requests.length, 1, "repeated activation cannot submit again while waiting");
-    loseRetry(Error("Response lost again")); await restarting;
-    assert.equal(restored.doc.activeElement, retry);
-    assert.equal(retry.hidden, false);
-    assert.equal(retry.getAttribute("aria-disabled"), "false");
-    assert.equal(restored.view.elements.message.textContent, "Response lost again");
-    assert.ok(restored.view.elements.pending.textContent.includes(`couldn’t confirm whether the download for “${source.label}” started`));
-    const completing = restored.controller.submit();
-    acceptRetry(ready); await completing;
-    assert.deepEqual(restored.requests, [saved, saved]);
-    assert.equal(restored.storage.read(), null);
-    assert.equal(restored.view.elements.current.hidden, false);
-    assert.equal(restored.view.elements.form.hidden, true);
-    assert.equal(restored.contexts.at(-1).source, source.itemId);
-    assert.match(restored.contexts.at(-1).scope, /W 77.0000/);
-    assert.equal(restored.view.elements["retry-submission"].hidden, true);
-    restored.controller.destroy();
+    const recovered = new RasterClipsController(h.options);
+    await recovered.start();
+    recovered.toggleLayer("different", {...source, itemId: "other", label: "Slope"}, {viewport: null, selection: null});
+    assert.deepEqual(h.sheet.status.pending, saved);
+    await h.sheet.handlers.onPrepare();
+    assert.deepEqual(h.requests, [saved, saved, saved]);
+    assert.equal(h.storage.read(), null);
+    assert.equal(h.sheet.draft.jobId, null);
+    assert.equal(h.view.elements.recent.hidden, false);
+    assert.deepEqual(h.view.elements.jobs.querySelectorAll("a").map(link => link.href),
+        [ready.result.url, ready.result.provenanceUrl]);
+    recovered.destroy();
 });
 
-test("reloaded active downloads remain cancellable without map layers and suppress duplicate actions", async () => {
-    let resolveCancel;
-    const h = fixture({ listJobs: async () => [job], cancelJob: value => { h.requests.push(["cancel", value]); return new Promise(resolve => { resolveCancel = resolve; }); } }, new Map(), true);
-    h.setContext({ sources: [], area: null }); await h.controller.start(); h.controller.open();
-    const cancel = h.view.elements.current.children[0].querySelector("button");
-    cancel.dispatchEvent(new Event("click")); cancel.dispatchEvent(new Event("click"));
-    assert.deepEqual(h.requests, [["cancel", id]]);
-    assert.equal(h.controller.state.jobActions.has(id), true);
-    const cancelling = { ...job, status: "cancelling" }; h.api.listJobs = async () => [cancelling]; resolveCancel(cancelling); await flush();
-    assert.equal(h.view.elements.current.children[0].querySelector("button").disabled, true);
-    h.controller.destroy();
-});
-
-test("recent downloads contain only other active or downloadable clips and selecting one does not submit", async () => {
-    const other = { ...job, jobId: "b".repeat(32), source: { ...source, itemId: "other" } };
-    const discarded = ["expired", "failed", "cancelled", "deleted"].map((status, index) => ({ ...job, jobId: String(index), status }));
-    const h = fixture({ listJobs: async () => [ready, other, ...discarded, { ...job, jobId: "c".repeat(32), operation: "raster.aggregate.v1" }] }, new Map(), true);
-    await h.controller.start(); h.controller.open();
-    assert.equal(h.view.elements["recent-label"].textContent, "Recent downloads (1)");
+test("active downloads after a reload can be cancelled from any layer only once", async () => {
+    let finish;
+    const h = fixture({listJobs: async () => [job, {...ready, jobId: "other", status: "expired"}],
+        cancelJob: key => new Promise(resolve => { h.requests.push(key); finish = resolve; })}, new Map(), true);
+    await h.controller.start();
+    h.open();
     assert.equal(h.view.elements.jobs.children.length, 1);
-    h.view.elements.jobs.children[0].children[0].dispatchEvent(new Event("click"));
-    assert.equal(h.controller.state.currentJobId, other.jobId);
-    assert.equal(h.view.elements["recent-label"].textContent, "Recent downloads (1)");
-    assert.match(textOf(h.view.elements.current), /Queued/);
-    assert.equal(h.requests.length, 0);
+    const cancel = h.view.elements.jobs.querySelector("button");
+    cancel.click();
+    cancel.click();
+    assert.deepEqual(h.requests, [id]);
+    finish();
+    await flush();
     h.controller.destroy();
 });
 
 test("current download preserves safe resource errors and rejects arbitrary result and provenance URLs", async () => {
-    const h = fixture({}, new Map(), true); h.controller.open(); await h.controller.submit();
+    const h = fixture({}, new Map(), true);
+    h.open(); await h.sheet.handlers.onPrepare();
     const detail = '<img src=x onerror="alert(1)"> exceeds the native-work limit';
     h.controller.jobs.accept({ ...job, status: "failed", error: { code: "source_work_too_large", detail } });
     assert.match(textOf(h.view.elements.current), /exceeds the native-work limit/);
@@ -657,10 +500,10 @@ test("current download preserves safe resource errors and rejects arbitrary resu
 
 test("other accepted downloads remain cancellable while the current submission is uncertain", async () => {
     const h = fixture({ listJobs: async () => [job], submitClip: async () => { throw Error("Response lost"); } }, new Map(), true);
-    await h.controller.start(); h.controller.open(source, box); await h.controller.submit();
+    await h.controller.start();
+    h.open(); await h.sheet.handlers.onPrepare();
     const saved = h.storage.read(), row = h.view.elements.jobs.children[0];
-    assert.equal(row.children[0].disabled, true, "uncertain intent cannot be replaced by a different review");
-    row.children[1].dispatchEvent(new Event("click")); await flush();
+    row.querySelector("button").dispatchEvent(new Event("click")); await flush();
     assert.deepEqual(h.requests, [["cancel", id]]);
     assert.deepEqual(h.storage.read(), saved);
     h.controller.destroy();
@@ -707,13 +550,16 @@ test("clip capture, recovery and HTTP submission retain the exact observation an
     const reference = {collectionId: "eolab-temporal-datasets", itemId: "era5-cog",
         variable: "surface_pressure", time: "2026-07-01T00:00:00Z"};
     const h = fixture();
-    h.setContext({sources: [{...reference, label: "ERA5 surface pressure"}], area});
-    h.controller.open();
+    h.controller.toggleLayer("era5", {...reference, label: "ERA5 surface pressure"}, {viewport: null, selection: area});
+    h.sheet.handlers.onChoice("box");
     area.samplingBox.center.latitude = 0;
-    await h.controller.submit();
+    await h.sheet.handlers.onPrepare();
     const captured = h.requests[0];
     assert.equal(captured.area.samplingBox.center.latitude, 60);
     assert.ok(Object.isFrozen(captured.area.samplingBox.center));
+    assert.equal(describeClipArea(captured.area, {detailsOnly: true}), "600 × 600 km · center 60.0000°, 0.0000°");
+    assert.equal(describeClipArea(box, {detailsOnly: true}), "W 77.0000°, S 22.0000°, E 78.0000°, N 23.0000°");
+    assert.equal(describeClipArea(captured.area), "Sampling box · 600 × 600 km · center 60.0000°, 0.0000°");
     h.storage.write(captured);
     const recovered = h.storage.read();
     assert.deepEqual(recovered, captured);

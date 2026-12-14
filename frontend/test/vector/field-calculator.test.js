@@ -137,9 +137,10 @@ test("Calculate explains blank and invalid inputs and waits for grammar validati
             if (definitions.at(-1).expression === "bad") throw new Error("Expected a field or number at column 1.");
         },
     });
-    assert.equal(c.name.placeholder, "Name the output field");
+    assert.equal(c.name.getAttribute("aria-label"), "New field name");
+    assert.equal(c.name.placeholder, undefined);
     assert.equal(c.submit.getAttribute("aria-disabled"), "true");
-    assert.equal(c.reason.textContent, "Name the output field.");
+    assert.equal(c.reason.textContent, "New field name.");
     await c.submitCalculation();
     assert.equal(calculations.length, 0);
     enterDraft(c, "Density", " ");
@@ -307,7 +308,7 @@ test("saving clears the new-field form and exposes grouped edit actions for the 
     assert.equal(c.name.value, "");
     assert.equal(c.expression.value, "");
     assert.equal(c.fields.open, true);
-    assert.equal(c.summary.textContent, "1 existing user-generated field");
+    assert.equal(c.summary.textContent, "1 calculated field");
     const row = c.fieldList.children[0];
     assert.equal(row.getAttribute("aria-label"), "Density");
     assert.equal(row.children[1].textContent, "= " + expression);
@@ -417,7 +418,7 @@ test("closing during map refresh retains the saved result in the generated-field
     assert.match(c.status.textContent, /Field saved/);
     c.open("a");
     assert.equal(c.name.value, "");
-    assert.equal(c.summary.textContent, "1 existing user-generated field");
+    assert.equal(c.summary.textContent, "1 calculated field");
     c.fieldActions[0].click();
     assert.equal(c.name.value, "Density");
     finishRefresh(null); await pending;
@@ -462,7 +463,7 @@ test("deletion and Undo preserve definition order and unrelated unfinished input
     c.fieldActions[3].focus();
     await c.deleteField(target.calculatedFields[1]);
     assert.deepEqual(target.calculatedFields.map(field => field.name), ["First", "Third"]);
-    assert.equal(c.summary.textContent, "2 existing user-generated fields");
+    assert.equal(c.summary.textContent, "2 calculated fields");
     assert.equal(c.deletedRow.hidden, false);
     assert.equal(c.deletedLabel.textContent, "Second deleted.");
     assert.equal(c.undo.disabled, false);
@@ -525,7 +526,7 @@ test("a failed map refresh after deleting the last field leaves Undo and Retry a
     assert.equal(retried, 1);
     assert.equal(calculations.length, 1, "retry uses accepted fields without calculating again");
     assert.equal(c.retry.hidden, true);
-    assert.equal(c.status.textContent, "Map refreshed.");
+    assert.equal(c.status.textContent, "");
     assert.equal(c.deletedRow.hidden, false, "retry retains Undo for the deleted field");
     assert.equal(c.name.value, "Unfinished");
     assert.equal(c.expression.value, "'Population total' / 1000");
@@ -568,10 +569,10 @@ test("cancelled map retries cannot overwrite a later successful retry", async t 
     assert.equal(c.retry.hidden, false);
     const second = c.retryMapRefresh();
     retries[1].resolve(null); await second;
-    assert.equal(c.status.textContent, "Map refreshed.");
+    assert.equal(c.status.textContent, "");
     assert.equal(c.retry.hidden, true);
     retries[0].resolve("Old refresh failed."); await first;
-    assert.equal(c.status.textContent, "Map refreshed.");
+    assert.equal(c.status.textContent, "");
     assert.equal(c.retry.hidden, true);
     assert.equal(c.name.value, "Unfinished");
     assert.equal(c.expression.value, "12");

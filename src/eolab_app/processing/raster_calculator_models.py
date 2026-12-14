@@ -30,11 +30,15 @@ class RasterCalculatorSchema(BaseModel):
 
 
 class RasterFormulaLayer(RasterCalculatorSchema):
-    """Bind a formula alias to one raster file or dated observation and its resampling method."""
+    """Bind a formula alias to a raster or dated observation and a sampling method.
+
+    The "overview" method takes nearest samples from a pyramid level chosen for
+    the output resolution. Other methods operate on the original cells.
+    """
 
     alias: Alias
     source: RasterAnalysisSourceReference
-    resampling: Literal["nearest", "bilinear", "mode", "min", "max", "mean"]
+    resampling: Literal["nearest", "overview", "bilinear", "mode", "min", "max", "mean"]
 
 
 class MatchRasterGrid(RasterCalculatorSchema):
@@ -157,10 +161,23 @@ class RasterCalculatorSpec(RasterCalculatorSchema):
 
 
 class RasterCalculatorPolicy(RasterCalculatorSchema):
-    """Explain the calculation's fixed value, mask and coverage rules in Run YAML."""
+    """Record the formula's value, mask and missing-sample rules in Run YAML."""
 
     valueDomain: Literal["stored_band_values"] = "stored_band_values"
     polygonInclusion: Literal["cell_center"] = "cell_center"
-    missingValues: Literal["all_referenced_inputs_and_arithmetic_must_be_valid"] = (
-        "all_referenced_inputs_and_arithmetic_must_be_valid"
-    )
+    missingValues: Literal[
+        "all_referenced_inputs_and_arithmetic_must_be_valid", "sum_available_terms"
+    ] = "all_referenced_inputs_and_arithmetic_must_be_valid"
+
+    @classmethod
+    def for_spec(cls, spec: RasterCalculatorSpec) -> Self:
+        """Describe how this formula treats missing raster samples.
+
+        Args:
+            spec: Prepared calculator run with its validated formula.
+        Returns:
+            The same numerical policy for the run and its output provenance.
+        """
+        if spec.inputs.calculation.formula.op == "sum_available":
+            return cls(missingValues="sum_available_terms")
+        return cls()

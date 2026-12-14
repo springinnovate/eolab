@@ -468,7 +468,7 @@ test("controller forwards authoritative Items to composition callbacks", async (
     const controller = new MapLayerController({
         leafletMap: createMap(),
         view,
-        onItemZoom: (item) => received.push(["zoom", item]),
+        onItemZoom: item => { received.push(["zoom", item]); return true; },
         onLayerInfo: layer => received.push(["info", layer.item]),
     });
     const item = catalogItem("navigation");
@@ -476,9 +476,12 @@ test("controller forwards authoritative Items to composition callbacks", async (
     await controller.show(item, createAdapter("test"));
 
     view.handlers.onZoom(key);
+    assert.equal(controller.zoomToLayer(key), true);
+    assert.equal(controller.zoomToLayer("missing"), false);
     view.handlers.onInfo(controller.snapshots()[0]);
 
     assert.deepEqual(received, [
+        ["zoom", item],
         ["zoom", item],
         ["info", item],
     ]);
@@ -718,12 +721,12 @@ test("direct pastes retain the current action through concurrent completion and 
     click(source, "copy-style");
     assert.equal(doc.activeElement, action(source, "copy-style"));
     assert.equal(action(incompatible, "paste-style"), undefined);
-    assert.equal(action(first, "paste-style").textContent, "Paste");
+    assert.equal(action(first, "paste-style").textContent, "Paste style");
     assert.match(action(first, "paste-style").getAttribute("aria-label"), /^Paste style onto raster first/);
 
     click(first, "paste-style");
     assert.equal(doc.activeElement, action(first, "paste-style"));
-    assert.equal(action(first, "paste-style").textContent, "Paste");
+    assert.equal(action(first, "paste-style").textContent, "Paste style");
     assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
     assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "true");
     assert.equal(action(first, "paste-style").disabled, false);
@@ -1470,23 +1473,22 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     const end = source.indexOf("onOrderChange:", start);
     const observer = new Function("mapLegend", "layerStyleEditor", "mapFeatureHover", "savedMapViewController",
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
-        "vectorFilterControls", "vectorFieldCalculator", "vectorSampling", "summarySampling", "models", "mapInspection",
+        "vectorFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "polygonGroups", "getPolygonGroupLayers", "uploadsDialog", "annotationSessions",
+        "uploadsDialog", "annotationSessions",
         `let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
         { hide: () => calls.push(["hover"]) }, { scheduleRemember: () => { if (controller) saved.push(controller.snapshots()); } },
         () => calls.push(["catalog"]), { observeLayerOrder: () => calls.push(["annotations-order"]) },
         { updateAvailableRasters: () => calls.push(["series"]) }, { syncVisibleLayers: () => calls.push(["raster-analysis"]) },
         { syncVisibleLayers: () => calls.push(["vector-analysis"]) }, { refresh: () => calls.push(["filter"]) },
-        { refresh: () => calls.push(["fields"]) }, { refresh: () => calls.push(["sampling"]) },
+        { refresh: () => calls.push(["fields"]) },
         { refresh: () => calls.push(["summary"]) }, { refreshMapLayers: () => calls.push(["models"]) },
         { setClickResult() {}, closeHistogram() { calls.push(["histogram-close"]); } }, () => [],
         { refreshMapLayers: () => calls.push(["planning"]) },
         { setLayers: layers => timelineLayers.push(layers) },
         () => calls.push(["spatial-filters"]), { refresh: () => calls.push(["map-tools"]) },
         { syncLayerDownloads: () => calls.push(["downloads"]) }, edit,
-        { updateLayers: () => calls.push(["polygon-groups"]) }, () => [],
         { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) },
     );
     const map = createMap();
@@ -1509,7 +1511,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     assert.equal(controller.getLeafletLayer(key).opacity, 0.75);
     calls.length = 0;
     controller.setVisible(key, false);
-    for (const name of ["catalog", "uploads", "shared-layers", "annotations-order", "series", "raster-analysis", "vector-analysis", "filter", "fields", "sampling", "summary", "polygon-groups", "models", "planning", "downloads", "spatial-filters", "map-tools"]) {
+    for (const name of ["catalog", "uploads", "shared-layers", "annotations-order", "series", "raster-analysis", "vector-analysis", "filter", "fields", "summary", "models", "planning", "downloads", "spatial-filters", "map-tools"]) {
         assert.ok(calls.some(([called]) => called === name), `${name} still receives general layer changes`);
     }
     edit.key = key;

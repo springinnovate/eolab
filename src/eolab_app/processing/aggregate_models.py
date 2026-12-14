@@ -2,6 +2,7 @@
 
 from eolab_app.catalog_selection import ResolvedCatalogSelection, ModelVectorSelection
 from dataclasses import dataclass, field, fields
+from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
 from pydantic import (
@@ -642,16 +643,21 @@ class AggregateBatchResponse(BaseModel):
 
 @dataclass(frozen=True)
 class RasterAggregateLimits(ProcessingLimits):
-    """Configure statistics job lifetimes and ground-area measurement accuracy.
+    """Configure raster job lifetimes, tile storage and ground-area accuracy.
 
     The edge tolerance and maximum segment length control geometric accuracy;
     they do not cap the number of cells, coordinates or bytes in a calculation.
+    tile_cache_capacity bounds the total number of calculated tiles shared by
+    all workers using tile_cache_path. Tiles and scalar results have separate
+    capacities and share the calculation_cache_ttl_seconds lifetime.
     """
 
     # Rectilinear grids use fractional masks and cached area weights, with no
     # pixel polygons. Other grids admit at most this many potential polygon cells.
     area_edge_tolerance_metres: float = 0.1
     area_max_segment_metres: float = 10_000.0
+    tile_cache_path: Path | None = None
+    tile_cache_capacity: int = 10_000
 
     @classmethod
     def with_lifecycle(cls, limits: ProcessingLimits) -> "RasterAggregateLimits":

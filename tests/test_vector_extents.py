@@ -1,6 +1,7 @@
 """Verify filtered extent reads across original sources, Jobs and browser boundaries."""
 
 import asyncio
+from collections.abc import Iterator
 import json
 import subprocess
 import sys
@@ -13,13 +14,11 @@ from uuid import uuid4
 import fiona
 import httpx2
 import pytest
-from fastapi.testclient import TestClient
 
 from eolab_app.attribute_filter import VectorFilter, ogr_predicate
 from eolab_app.bounded_geometry import GeometryValidationError
 from eolab_app.bounded_vector import VectorReadLimits
 from eolab_app.catalog_selection import CatalogSelection, ResolvedCatalogSelection
-from eolab_app.main import create_app
 from eolab_app.vector.extent_jobs import ExtentJobs
 from eolab_app.vector.extent_operation import (
     ArtifactExtentSelection,
@@ -35,6 +34,7 @@ from eolab_app.vector.extents import read_selected_extent
 from eolab_jobs.client import JobResult, JobsClient
 
 from test_outline_jobs import fixture_layer_permissions, outline_case
+from vector_jobs_support import VectorJobsApp, open_vector_jobs_app
 
 TOKEN = "test-outline-" + "a" * 40
 EXTENT = {"matched": 1, "bbox": [0.0, 0.0, 4.0, 4.0]}
@@ -102,6 +102,25 @@ def test_registered_extent_reads_original_filtered_features(
         assert "geometry" not in reply["value"]
 
 
+@pytest.fixture(scope="module")
+def extent_app(
+    app_defaults: tuple[Path, dict[str, str]],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[VectorJobsApp]:
+    """Keep one original-source extent endpoint open across Jobs outcomes.
+
+    Args:
+        app_defaults: Version file and deployment settings.
+        tmp_path_factory: Supplies the endpoint's private source mount.
+
+    Yields:
+        Composed extent endpoint that rejects rendering requests.
+    """
+    mount = tmp_path_factory.mktemp("extent")
+    with open_vector_jobs_app("extent", app_defaults, mount) as app:
+        yield app
+
+
 @pytest.mark.parametrize(
     "outcome",
     [
@@ -116,84 +135,29 @@ def test_registered_extent_reads_original_filtered_features(
     ],
 )
 def test_application_reads_extent_only_through_jobs(
-    outline_case: tuple[CatalogSelection, dict[str, Any], str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    configured_environment: None,
-    version_file_path: Path,
-    outcome: str,
+    extent_app: VectorJobsApp, outcome: str
 ) -> None:
     """Preserve public selection results and errors through real app composition.
 
     Args:
-        outline_case: Real authorized source and HTTP Catalog.
-        tmp_path: Mounted fixture root.
-        monkeypatch: Isolated app deployment settings.
-        configured_environment: Complete application environment.
-        version_file_path: Application version fixture.
+        extent_app: Composed endpoint and fixture catalog.
         outcome: Jobs completion, rejection, or lifecycle failure.
     """
-    selection, _, catalog_url = outline_case
-    monkeypatch.setenv("CATALOG_INTERNAL_URL", catalog_url)
-    monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
-    job_id = str(uuid4())
-    calls: list[httpx2.Request] = []
-
-    def respond(request: httpx2.Request) -> httpx2.Response:
-        """Return Jobs protocol responses without replacing application logic.
-
-        Args:
-            request: Authenticated request to the internal Jobs host.
-
-        Returns:
-            Controlled lifecycle state or operation result.
-        """
-        calls.append(request)
-        assert request.url.host == "jobs"
-        assert request.headers["authorization"] == f"Bearer {TOKEN}"
-        if outcome in {"full", "unauthorized"}:
-            return httpx2.Response(503 if outcome == "full" else 401)
-        if request.method == "DELETE":
-            return httpx2.Response(204)
-        if outcome == "restart" and request.method == "GET":
-            return httpx2.Response(404)
-        if request.url.path.endswith("/result"):
-            value = (
-                {"extent": {"matched": 0, "bbox": None}}
-                if outcome == "empty"
-                else {"extent": EXTENT}
-            )
-            return httpx2.Response(200, json={"jobId": job_id, "value": value})
-        status = (
-            outcome if outcome in {"expired", "timed_out", "failed"} else "succeeded"
-        )
-        return httpx2.Response(202, json={"jobId": job_id, "status": status})
-
-    def reject_rendering(request: httpx2.Request) -> httpx2.Response:
-        """Reject any dependency on WMS publication while measuring source bounds.
-
-        Args:
-            request: Unexpected GeoServer request.
-
-        Raises:
-            AssertionError: Always, because original-source zoom needs no renderer.
-        """
-        raise AssertionError(f"Vector extent contacted rendering: {request.url}")
-
-    app = create_app(
-        version_file_path,
-        jobs_transport=httpx2.MockTransport(respond),
-        geoserver_transport=httpx2.MockTransport(reject_rendering),
+    selection = extent_app.selection
+    value = (
+        {"extent": {"matched": 0, "bbox": None}}
+        if outcome == "empty"
+        else {"extent": EXTENT}
     )
-    with TestClient(app) as browser:
-        response = browser.post(
-            "/api/vector-sampling/extent",
-            json={
-                "collectionId": selection.collection_id,
-                "itemId": selection.item_id,
-                "filter": selection.filter.model_dump(mode="json"),
-            },
-        )
+    response, calls = extent_app.post(
+        {
+            "collectionId": selection.collection_id,
+            "itemId": selection.item_id,
+            "filter": selection.filter.model_dump(mode="json"),
+        },
+        outcome,
+        value,
+    )
     payload = json.loads(calls[0].content)
     assert payload["operation"] == "vector.selection-extent.v1"
     assert payload["inputs"] == {
@@ -203,7 +167,7 @@ def test_application_reads_extent_only_through_jobs(
     assert payload["priority"] > -10
     assert payload["executionTimeoutSeconds"] == 15
     assert payload["queueTimeoutSeconds"] == 30
-    assert TOKEN not in response.text and str(tmp_path) not in response.text
+    assert TOKEN not in response.text and str(extent_app.mount) not in response.text
     if outcome in {"success", "empty"}:
         assert response.status_code == 200, response.text
         assert response.json() == (

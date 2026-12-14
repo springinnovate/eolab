@@ -84,7 +84,7 @@ test("long Catalog labels can be added with their suggested names and original s
         await controller.start(); await controller.search("");
         h.view.source.value = original.key; h.view.source.dispatchEvent(new Event("change"));
         assert.equal(h.view.name.value, suggestedName);
-        assert.match(h.view.name.parentNode.textContent, /Area name \(1–80 characters\)/);
+        assert.match(h.view.name.parentNode.textContent, /Area name \(up to 80 characters\)/);
         assert.equal(h.view.addArea.disabled, false);
         click(h.view.addArea);
         assert.equal(controller.state.error, "");
@@ -145,7 +145,7 @@ test("coverage snapshots stay separate from historical completion and job counts
     h.view.render(h.state);
     assert.match(h.view.cards.get("coverage:north:2018").detail.textContent, /^4 cached · 2 missing · 6 required tiles/);
     assert.match(h.view.cards.get("coverage:south:2018").detail.textContent, /^4 cached · 2 missing · 6 required tiles/);
-    assert.equal(h.view.submissionStatus.textContent, "1 requests accepted during this visit. This counts submissions, not finished downloads.");
+    assert.equal(h.view.submissionStatus.textContent, "1 request accepted. Downloads may still be running.");
     assert.equal(h.view.cards.get(`job:${"a".repeat(32)}`).detail.textContent, "Completed");
     assert.match(markup, /Habitat cached inputs/); assert.match(markup, /\/assets\/habitat-admin\.js/);
     h.view.destroy();
@@ -195,12 +195,12 @@ test("reports, partial failures and uncertain submissions retain distinct visibl
     assert.equal(card.detail.textContent, "Completed · 6 of 6 tiles prepared");
     assert.equal(card.log.hidden, true); assert.equal(card.retry.hidden, true);
     assert.equal(card.report.hidden, false); assert.equal(card.report.href, ready.result.url); assert.equal(card.provenance.href, ready.result.provenanceUrl);
-    assert.match(uncertain.detail.textContent, /unknown/); assert.equal(uncertain.error.textContent, "Connection lost");
-    assert.match(h.view.submissionStatus.textContent, /0 requests accepted during this visit/);
+    assert.match(uncertain.detail.textContent, /Couldn’t confirm/); assert.equal(uncertain.error.textContent, "Connection lost");
+    assert.match(h.view.submissionStatus.textContent, /0 requests accepted/);
     click(uncertain.recover); assert.deepEqual(h.actions.at(-1), ["recover", "north:2018"]);
     assert.equal(h.view.cards.get("submission:south:2018").error.textContent, "Catalog source unavailable");
     assert.equal(h.view.cards.get("submission:south:2018").recover.hidden, true);
-    assert.match(h.view.cards.get("submission:south:2018").detail.textContent, /use Prepare inputs/);
+    assert.match(h.view.cards.get("submission:south:2018").detail.textContent, /Request failed/);
     ready.expiresAt = "2000-01-01T00:00:00Z"; h.view.render(h.state); assert.equal(card.report.hidden, true);
     h.state.submitting = true; h.view.render(h.state); assert.equal(uncertain.recover.disabled, true); assert.equal(h.view.prepare.disabled, true);
     h.view.destroy();
@@ -221,7 +221,7 @@ test("partial and empty reports retain retry and an accessible on-demand failure
     h.state.failureLogs.set(partial.jobId, {loading: true}); h.view.render(h.state);
     assert.match(card.logStatus.textContent, /Loading/);
     h.state.failureLogs.set(partial.jobId, {error: "Could not reach EOLab."}); h.view.render(h.state);
-    assert.match(card.logStatus.textContent, /Close and reopen the log/);
+    assert.match(card.logStatus.textContent, /Couldn’t load the tile failure log/);
     h.state.failureLogs.set(partial.jobId, {failures: [{column: 7, row: -5, stage: "download",
         detail: "Access to a source dataset was denied.", httpStatus: 403}]}); h.view.render(h.state);
     assert.equal(h.document.activeElement, card.logSummary);
@@ -256,7 +256,7 @@ test("an empty-image failure explains the problem and retains the provider detai
     const row = card.logRows.children[0];
     assert.deepEqual(row.children.map(node => node.textContent), [
         "Tile column 56, row 6 · Download · HTTP 400",
-        "A source calculation returned no image data, so this tile could not be prepared. Ask the administrator to check the source data and calculation for the selected year.",
+        "No image data for this tile. Check the source and calculation for the selected year.",
         `Technical details: ${detail}`,
     ]);
     assert.equal(row.children[2].children.length, 0);
@@ -283,19 +283,19 @@ test("bulk receipt and recovery wording make it clear when the administrator can
     const h = fixture();
     assert.equal(h.view.retryAll.textContent, "Retry all missing inputs");
     assert.equal(h.view.retryAll.getAttribute("aria-describedby"), h.view.retryAllHelp.id);
-    assert.match(h.view.retryAllHelp.textContent, /Once accepted.*continue after you leave/);
+    assert.match(h.view.retryAllHelp.textContent, /Work continues after you leave/);
     click(h.view.retryAll); assert.deepEqual(h.actions.at(-1), ["retryAll"]);
     const submission = {key: "bulk-request", kind: "retryAll", name: "Retry all missing inputs", year: null, status: "submitting"};
     h.state.submissions = [submission]; h.state.submitting = true; h.view.render(h.state);
-    assert.equal(h.view.retryAll.disabled, true); assert.equal(h.view.retryAll.textContent, "Sending retry request…");
+    assert.equal(h.view.retryAll.disabled, true); assert.equal(h.view.retryAll.textContent, "Requesting missing inputs…");
     assert.equal(h.view.prepare.textContent, "Prepare inputs"); assert.doesNotMatch(h.view.retryAllStatus.textContent, /accepted|Recover submission/);
     submission.status = "uncertain"; h.state.submitting = false; h.view.render(h.state);
-    assert.match(h.view.retryAllStatus.textContent, /Use Recover submission in Requests from this visit/);
+    assert.match(h.view.retryAllStatus.textContent, /Use Check request in Requests from this visit/);
     assert.equal(h.view.cards.get("submission:bulk-request").recover.disabled, false);
     const receipt = job({operation: "habitat.retry-missing-inputs.v1", inputs: {areaCount: 4}, status: "queued"});
     submission.status = "accepted"; submission.jobId = receipt.jobId; h.state.jobs = [receipt]; h.view.render(h.state);
     assert.equal(h.view.cards.get("submission:bulk-request").title.textContent, "Retry all missing inputs");
-    assert.match(h.view.cards.get("submission:bulk-request").detail.textContent, /Request accepted.*continue after you leave/);
+    assert.match(h.view.cards.get("submission:bulk-request").detail.textContent, /Accepted.*Checks for all saved areas/);
     assert.match(h.view.retryAllStatus.textContent, /Checking saved areas and years.*You can leave/);
     assert.equal(h.view.retryAll.disabled, true);
     const card = h.view.cards.get(`job:${receipt.jobId}`);
@@ -413,7 +413,7 @@ test("the area overview precedes setup and preserves separate area/year and bulk
     assert.equal(row.coverage.textContent, "Not checked");
     assert.equal(h.view.preparationSection.hidden, true);
     assert.equal(Boolean(h.view.cards.get(`job:${current.jobId}`).details.open), false);
-    assert.match(h.view.historyStatus.textContent, /2 saved area\/year entries.*Current cache coverage requires a separate check/);
+    assert.match(h.view.historyStatus.textContent, /^Updated /);
     h.view.destroy();
 });
 
@@ -428,14 +428,14 @@ test("a saved-row cache check has independent busy, timestamp and error presenta
     assert.match(row.check.getAttribute("aria-label"), /^Checking cached inputs for Northern area 2018$/);
     finish({cachedTiles: 6, missingTiles: 0, requiredTiles: 6}); await checking;
     assert.match(row.coverage.textContent, /^6 cached · 0 missing · 6 required tiles$/);
-    assert.match(row.checkedAt.textContent, /^Checked .*This snapshot does not update automatically/);
+    assert.match(row.checkedAt.textContent, /^Checked /);
     assert.equal(row.check.disabled, false);
     assert.equal(h.view.cards.get(`job:${expired.jobId}`).detail.textContent, "Finished; report expired");
     const checkedAt = row.checkedAt.textContent;
     h.presenter.api.coverage = async () => { throw new Error("Connection lost"); };
     await h.presenter.checkSavedArea(entry.key);
     assert.equal(row.checkedAt.textContent, checkedAt);
-    assert.match(row.error.textContent, /Cache check failed: Connection lost.*previous snapshot is shown/);
+    assert.match(row.error.textContent, /Cache check failed: Connection lost.*Showing earlier counts/);
     assert.equal(row.coverage.textContent, "6 cached · 0 missing · 6 required tiles");
     h.view.destroy();
 });
@@ -504,7 +504,7 @@ test("refresh keeps source/name drafts and teardown detaches actions", () => {
 test("cache-wide inventory has an explicit refresh and preserves separate configurations and error snapshots", () => {
     const h = fixture();
     assert.equal(h.view.inventoryScroll.hidden, true);
-    assert.match(h.view.inventoryStatus.textContent, /Refresh to read/);
+    assert.equal(h.view.inventoryStatus.textContent, "");
     click(h.view.refreshInventory); assert.deepEqual(h.actions.at(-1), ["refreshInventory"]);
     h.state.inventory = [{configurationSha256: "a".repeat(64), year: 2018, cachedTiles: 12, storedBytes: 12345678},
         {configurationSha256: "b".repeat(64), year: null, cachedTiles: 1, storedBytes: 1000},
@@ -527,11 +527,11 @@ test("cache-wide inventory has an explicit refresh and preserves separate config
     assert.equal(h.view.inventoryScroll.getAttribute("aria-busy"), "true");
     h.state.inventoryLoading = false; h.state.inventoryError = "The cache could not be read."; h.view.render(h.state);
     assert.equal(h.view.inventoryError.hidden, false);
-    assert.match(h.view.inventoryStatus.textContent, /previous snapshot/);
+    assert.match(h.view.inventoryStatus.textContent, /Showing earlier counts/);
     assert.equal(h.view.inventoryRows.children[0], originalRow);
     h.state.inventory = []; h.state.inventoryError = ""; h.view.render(h.state);
     assert.equal(h.view.inventoryScroll.hidden, true);
-    assert.match(h.view.inventoryStatus.textContent, /No completed cached input tiles/);
+    assert.match(h.view.inventoryStatus.textContent, /No completed tiles/);
     assert.equal(h.state.coverageRows.length, 0); assert.equal(h.state.jobs.length, 0);
     h.view.destroy();
 });

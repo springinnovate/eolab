@@ -275,7 +275,7 @@ class PostgresJobStore:
                     Jsonb(
                         {
                             "code": "worker_restarted",
-                            "detail": "The application restarted before this job finished. Submit a new job to retry.",
+                            "detail": "EOLab restarted before the calculation finished.",
                         }
                     ),
                 ),
@@ -325,7 +325,7 @@ class PostgresJobStore:
             ):
                 raise ProcessingError(
                     "input_capacity",
-                    "Temporary processing input storage is full. Release an unused input or try again later.",
+                    "Temporary storage for calculation inputs is full.",
                     429,
                 )
             identifier = uuid4().hex
@@ -571,7 +571,7 @@ class PostgresJobStore:
             ):
                 raise ProcessingError(
                     "source_changed",
-                    "The retained input file changed. Run the parent model again.",
+                    "An input file changed. Run the tool that created it again.",
                     409,
                 )
             return row["attempt_id"], file
@@ -746,7 +746,7 @@ class PostgresJobStore:
                     outcomes.append(
                         ProcessingError(
                             "previous_attempt_stopping",
-                            "A calculation with different source permissions is still active. Try again shortly.",
+                            "An earlier calculation is still using this data with different permissions.",
                             409,
                         )
                     )
@@ -1521,7 +1521,7 @@ class PostgresJobStore:
                 attempt_id=attempt_id,
                 error={
                     "code": "interrupted",
-                    "detail": "The job was cancelled or its worker lease ended before execution.",
+                    "detail": "The calculation was cancelled or interrupted before it started.",
                 },
             )
             return None

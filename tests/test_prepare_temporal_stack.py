@@ -1,6 +1,7 @@
 """Exercise operator preparation with real GeoTIFFs and the temporal Catalog reader."""
 
 import asyncio
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
 import json
@@ -67,15 +68,23 @@ def write_frame(
             src.update_tags(ACQUISITION_DATE=acquisition)
 
 
-def annual_manifest(root: Path) -> Path:
-    """Draft a gapped annual series and complete its variable metadata as an operator.
+@pytest.fixture(scope="module")
+def annual_manifest(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Callable[[Path], Path]:
+    """Draft and review two annual totals once for all archive build scenarios.
 
     Args:
-        root: Empty archive directory.
+        tmp_path_factory: Supplies an isolated directory for the operator draft.
 
     Returns:
-        Reviewed manifest for two annual totals.
+        A function that copies the reviewed manifest and both original frames
+        into a test's own archive.
+
+    Raises:
+        OSError: If a frame or manifest cannot be written or read.
     """
+    root = tmp_path_factory.mktemp("annual-draft")
     write_frame(root / "rain_2022.tif", 22)
     write_frame(root / "rain_2024.tif", 24, acquisition="2024")
     result = run_cli("draft", root, answers="y\ntotal\ncalendar_year\n")
@@ -85,15 +94,41 @@ def annual_manifest(root: Path) -> Path:
     assert [row["time"] for row in stack["observations"]] == ["2022", "2024"]
     stack["id"] = "rainfall"
     stack["variable"].update(id="rain", title="Rainfall", units="mm")
-    manifest.write_text(yaml.safe_dump(stack))
-    return manifest
+    assert stack["title"] == root.resolve().name
+    frames = {
+        row["file"]: (root / row["file"]).read_bytes() for row in stack["observations"]
+    }
+
+    def copy_archive(destination: Path) -> Path:
+        """Create a private copy with its local title and relative observation paths.
+
+        Args:
+            destination: Empty archive directory for this test.
+
+        Returns:
+            Path to the editable manifest beside both writable frames.
+
+        Raises:
+            OSError: If the archive files cannot be written.
+        """
+        for name, data in frames.items():
+            (destination / name).write_bytes(data)
+        reviewed = {**stack, "title": destination.resolve().name}
+        path = destination / "stack.yaml"
+        path.write_text(yaml.safe_dump(reviewed))
+        return path
+
+    return copy_archive
 
 
-def test_build_and_select_annual_archive(tmp_path: Path) -> None:
+def test_build_and_select_annual_archive(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path]
+) -> None:
     """Read the original 2024 pixels through both exact and annual interval selections.
 
     Args:
         tmp_path: Empty source mount for the generated archive.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
     """
     from eolab_app.raster.source_models import (
         TemporalIntervalSelection,
@@ -217,6 +252,7 @@ def test_build_and_select_annual_archive(tmp_path: Path) -> None:
 )
 def test_geographic_grid_footprint_and_original_pixel(
     tmp_path: Path,
+    annual_manifest: Callable[[Path], Path],
     epsg: int,
     grid: rasterio.Affine,
     expected_longitudes: tuple[float, float],
@@ -227,6 +263,7 @@ def test_geographic_grid_footprint_and_original_pixel(
 
     Args:
         tmp_path: Isolated Catalog mount.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         epsg: Native coordinate reference system for the source.
         grid: Raster transform in its native angular units.
         expected_longitudes: Western and eastern WGS84 Catalog bounds.
@@ -278,12 +315,17 @@ def test_geographic_grid_footprint_and_original_pixel(
     ids=["east-crossing", "west-crossing", "shifted-region", "shifted-world"],
 )
 def test_shifted_web_mercator_reads_original_cells(
-    tmp_path: Path, west: float, cell_width: float, centers: tuple[float, float]
+    tmp_path: Path,
+    annual_manifest: Callable[[Path], Path],
+    west: float,
+    cell_width: float,
+    centers: tuple[float, float],
 ) -> None:
     """Read the same original column by a WGS84 point and by a small area around it.
 
     Args:
         tmp_path: Catalog mount containing a prepared two-column archive.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         west: Longitude of the grid's native western edge, before wrapping.
         cell_width: Longitude span in degrees of each Web Mercator cell.
         centers: Expected WGS84 longitudes of the two native cell centers.
@@ -379,11 +421,14 @@ def test_conflicting_clues_and_declined_dates(tmp_path: Path, answer: str) -> No
     assert manifest.read_text() == text
 
 
-def test_invalid_dates_ranges_and_grid_are_reported(tmp_path: Path) -> None:
+def test_invalid_dates_ranges_and_grid_are_reported(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path]
+) -> None:
     """Reject conflicting annual frames and name all affected files before publication.
 
     Args:
         tmp_path: Archive containing a mixture of invalid observation rows.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
     """
     manifest = annual_manifest(tmp_path)
     stack = yaml.safe_load(manifest.read_text())
@@ -422,11 +467,14 @@ def test_invalid_dates_ranges_and_grid_are_reported(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name_tag", ["standard_name", "STANDARD_NAME"])
-def test_measurements_with_identical_units(tmp_path: Path, name_tag: str) -> None:
+def test_measurements_with_identical_units(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path], name_tag: str
+) -> None:
     """Keep different declared measurements out of one indexed variable.
 
     Args:
         tmp_path: Archive containing equally sized rasters with matching units.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         name_tag: Spelling used by the GeoTIFF writer for its measurement tag.
     """
     manifest = annual_manifest(tmp_path)
@@ -444,11 +492,14 @@ def test_measurements_with_identical_units(tmp_path: Path, name_tag: str) -> Non
 
 
 @pytest.mark.parametrize("tag_band", [0, 1], ids=["dataset", "band"])
-def test_build_checks_temporal_cell_methods(tmp_path: Path, tag_band: int) -> None:
+def test_build_checks_temporal_cell_methods(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path], tag_band: int
+) -> None:
     """Reject an annual maximum labeled as a mean before publishing the archive.
 
     Args:
         tmp_path: Directory for two annual observations of the same variable.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         tag_band: Location of the conflicting CF metadata on the second frame.
     """
     manifest = annual_manifest(tmp_path)
@@ -477,11 +528,14 @@ def test_build_checks_temporal_cell_methods(tmp_path: Path, tag_band: int) -> No
     assert built.returncode == 0, built.stderr
 
 
-def test_units_in_geotiff_metadata(tmp_path: Path) -> None:
+def test_units_in_geotiff_metadata(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path]
+) -> None:
     """Report a conflicting band unit even when the dedicated GDAL unit matches.
 
     Args:
         tmp_path: Directory containing two observations reviewed as millimetres.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
     """
     manifest = annual_manifest(tmp_path)
     first, second = sorted(tmp_path.glob("*.tif"))
@@ -498,11 +552,14 @@ def test_units_in_geotiff_metadata(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("key", ["observations", "time"])
-def test_duplicate_manifest_keys(tmp_path: Path, key: str) -> None:
+def test_duplicate_manifest_keys(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path], key: str
+) -> None:
     """Report the repeated YAML key and line before a row can be overwritten.
 
     Args:
         tmp_path: Directory with a reviewed archive manifest.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         key: Repeated field at the root or within one observation.
     """
     manifest = annual_manifest(tmp_path)
@@ -518,11 +575,14 @@ def test_duplicate_manifest_keys(tmp_path: Path, key: str) -> None:
 
 
 @pytest.mark.parametrize("internal", [False, True])
-def test_standalone_raster_mask(tmp_path: Path, internal: bool) -> None:
+def test_standalone_raster_mask(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path], internal: bool
+) -> None:
     """Only publish masks that travel with their indexed GeoTIFF.
 
     Args:
         tmp_path: Archive directory.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         internal: Whether GDAL embeds the mask or writes a separate file.
     """
     manifest = annual_manifest(tmp_path)
@@ -544,11 +604,14 @@ def test_standalone_raster_mask(tmp_path: Path, internal: bool) -> None:
 
 
 @pytest.mark.parametrize("nodata", [float("inf"), float("-inf"), float("nan")])
-def test_nonfinite_nodata_catalog(tmp_path: Path, nodata: float) -> None:
+def test_nonfinite_nodata_catalog(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path], nodata: float
+) -> None:
     """Publish nonfinite NoData as valid JSON while preserving the native cell mask.
 
     Args:
         tmp_path: Mount containing the archive.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         nodata: Floating-point sentinel written to the GeoTIFF.
     """
     from tests.test_catalog_temporal import create_scanner, scan
@@ -572,11 +635,14 @@ def test_nonfinite_nodata_catalog(tmp_path: Path, nodata: float) -> None:
         assert src.read(1, masked=True).tolist() == [[12, None]]
 
 
-def test_retry_interrupted_publication(tmp_path: Path) -> None:
+def test_retry_interrupted_publication(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path]
+) -> None:
     """Recover after process exit between publishing the index and its descriptor.
 
     Args:
         tmp_path: Dedicated archive directory.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
     """
     manifest = annual_manifest(tmp_path)
     crash = """import os, runpy, sys
@@ -611,12 +677,16 @@ runpy.run_path(sys.argv[1])['build_stack'](Path(sys.argv[2]), False)
     ("second_start", "valid"), [("2024-02-29", True), ("2024-02-28", False)]
 )
 def test_explicit_periods_may_touch(
-    tmp_path: Path, second_start: str, valid: bool
+    tmp_path: Path,
+    annual_manifest: Callable[[Path], Path],
+    second_start: str,
+    valid: bool,
 ) -> None:
     """Allow adjacent end-exclusive intervals and reject an overlapping leap-day series.
 
     Args:
         tmp_path: Archive containing two real frames.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         second_start: Beginning of the second explicit interval.
         valid: Whether the pair should pass validation.
     """
@@ -634,11 +704,14 @@ def test_explicit_periods_may_touch(
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-def test_browse_covered_months(tmp_path: Path, explicit: bool) -> None:
+def test_browse_covered_months(
+    tmp_path: Path, annual_manifest: Callable[[Path], Path], explicit: bool
+) -> None:
     """Browse a leap-day boundary and read the exact frame covered by each choice.
 
     Args:
         tmp_path: Archive mount.
+        annual_manifest: Copies the reviewed annual archive into a private directory.
         explicit: Use unequal intervals with second-precision boundaries.
     """
     from eolab_app.raster.source_models import (

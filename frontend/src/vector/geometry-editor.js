@@ -49,7 +49,7 @@ export class PolygonGeometryEditor {
         this.status = this.document.createElement("p");
         this.status.setAttribute("role", "status");
         this.notice = this.document.createElement("p");
-        this.notice.textContent = "Each save uses one private file slot for seven days.";
+        this.notice.textContent = "Each save creates a new copy of the whole layer on the server for 7 days. Only this browser can open it in Your uploads.";
         this.error = this.document.createElement("p");
         this.error.className = "vector-geometry-error";
         this.error.setAttribute("role", "alert");
@@ -199,7 +199,7 @@ export class PolygonGeometryEditor {
                 this.choices.disabled = false;
                 this.choices.focus();
             } else {
-                this.status.textContent = "Click inside a polygon visible in this layer’s filter.";
+                this.status.textContent = "Click a visible polygon to edit it.";
                 if ("featureId" in target) this.error.textContent = "That polygon is no longer in the selected view.";
             }
         } catch (error) {
@@ -495,7 +495,7 @@ export class PolygonGeometryEditor {
     renderActions() {
         const {draft, saving, upload} = this.session;
         this.save.disabled = saving || !draft?.dirty || this.dragging;
-        this.save.textContent = upload ? "Retry showing layer" : "Save changes";
+        this.save.textContent = upload ? "Retry adding to map" : "Save changes";
         this.cancel.textContent = upload ? "Close" : "Cancel";
         this.remove.hidden = !draft || Boolean(upload);
         this.remove.disabled = saving || !this.selected || this.ring(this.selected).length <= 3;

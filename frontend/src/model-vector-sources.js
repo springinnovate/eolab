@@ -6,7 +6,7 @@ import { EMPTY_VECTOR_FILTER } from "./vector/filter.js";
  * @type {Record<string, {group:string,label:string}>}
  */
 const fileOriginLabels = {
-    catalog: {group: "Catalog layers", label: "Catalog"},
+    catalog: {group: "Map layers", label: "Catalog"},
     upload: {group: "Your uploads", label: "Uploaded by you"},
     runArtifact: {group: "Completed runs", label: "Completed run"},
 };
@@ -24,7 +24,8 @@ export function modelVectorSources(files, drawings) {
     for (const target of drawings) {
         const filter = target.filter;
         const selection = {kind: "localVector", key: target.key, filter};
-        sources.push({key: target.key, label: target.label, originLabels: {group: "Drawn polygons", label: "Drawing"}, geometryKind: "polygon",
+        sources.push({key: target.key, label: target.label, originLabels: {group: "Drawn polygons",
+            label: "When you run this tool, the server receives all polygons in this drawing with their names and notes, including those hidden by filters."}, geometryKind: "polygon",
             fields: ANNOTATION_FIELDS, scalarFields: ANNOTATION_FIELDS, numericFields: [], filter,
             selection, allSelection: {...selection, filter: EMPTY_VECTOR_FILTER},
             featureCounts: target.featureCounts});
@@ -62,7 +63,7 @@ export function readLocalVectorInput(selection, readLayer) {
  */
 export function bindModelVectorInputs(inputs, sources, capture, onCaptured, isCurrent) {
     const layers = new Map(), boundaries = new Map();
-    /** Collect all vector selections, including group members, without interpreting recipe inputs.
+    /** Collect vector selections and drawing boundaries from the recipe inputs.
      * @param {Object} value A node of the detached model invocation.
      * @return {void}
      */

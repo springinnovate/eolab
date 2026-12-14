@@ -1,6 +1,6 @@
 /** Display a single statistic's geographic context using the configured base tiles. */
 import { samplingBoxBounds, tessellateSamplingBox } from "../sampling-box.js";
-import { vectorSelectionsEqual } from "../selected-area.js";
+import { describePolygonScope, vectorSelectionsEqual } from "../selected-area.js";
 
 const outlineStyle = {className: "map-selection-footprint", interactive: false};
 
@@ -61,7 +61,7 @@ export class RasterResultLocator {
         }
         const pixel = /^\s*pixelValue\s*\(\s*a\s*\)\s*$/.test(expression);
         const point = pixel ? state.pixelPoint : null;
-        const signature = JSON.stringify([area, state.resultBounds, pixel, point, this.figure.parentElement.clientWidth]);
+        const signature = JSON.stringify([area, state.area.areaLabel, state.resultBounds, pixel, point, this.figure.parentElement.clientWidth]);
         if (signature === this.signature) return;
         this.signature = signature;
         let corners, geometry, box, caption;
@@ -73,15 +73,16 @@ export class RasterResultLocator {
                 box = area.samplingBox;
                 const bounds = box ? samplingBoxBounds(box) : area.selectedBounds;
                 corners = [[bounds.south, bounds.west], [bounds.north, bounds.east]];
-                caption = box ? box.sideLengthKm + " km sampling box" : "Sampling box";
+                caption = box ? `Sampling box · ${box.sideLengthKm} × ${box.sideLengthKm} km` : state.area.areaLabel || "Visible map area";
             } else if (area.kind === "wholeRaster") {
                 corners = extentCorners(state.resultBounds);
-                caption = "Whole raster extent";
+                caption = "Entire raster";
             } else if (this.polygon && (area.kind === "polygonArea" ? area.polygonArea.id === this.polygon.reference?.id
                 : vectorSelectionsEqual(area.catalogSelection, this.polygon.selection))) {
                 geometry = this.polygon.geometry;
                 corners = extentCorners(this.polygon.bbox);
-                caption = geometry ? "Selected polygons" : "Selected polygon extent";
+                caption = !geometry ? "Selected polygon extent" : area.kind === "polygonArea"
+                    ? "Drawn polygons" : describePolygonScope(area.catalogSelection.filter);
             }
         }
         this.figure.hidden = !corners && !geometry;

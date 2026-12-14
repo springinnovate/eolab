@@ -26,13 +26,18 @@ import { ScenarioView } from "./scenario-view.js";
 export class PlanningView {
     /** Build controls inside the existing Planning panel.
      * @param {Document} [documentContext=document] Owning browser document.
+     * @param {Object} [options={}] Workspace presentation supplied by composition.
+     * @param {SVGSVGElement} [options.diagram] Parcel illustration for the entry and library.
+     * @param {()=>void} [options.onDataTools] Return to the tool directory.
+     * @param {(context:{source:string,scope:string})=>void} [options.onContext] Describe the current work in Panels.
      */
-    constructor(documentContext = document) {
+    constructor(documentContext = document, {diagram, onDataTools, onContext} = {}) {
+        this.onContext = onContext;
         this.document = documentContext; this.panel = documentContext.querySelector("#planning-panel");
         this.openButton = documentContext.querySelector("#open-planning"); this.callbacks = null;
         this.interventionRows = new Map();
         const header = this.element("header", "", "planning-header");
-        this.heading = this.element("h2", "Planning tools");
+        this.heading = this.element("h2", "Planning");
         this.close = documentContext.querySelector("#close-planning");
         header.append(this.heading);
         this.error = this.element("p", "", "planning-error"); this.error.setAttribute("role", "alert");
@@ -44,7 +49,22 @@ export class PlanningView {
         this.resume = this.button("Resume editing", () => this.callbacks.onResume());
         libraryActions.append(this.create, this.refresh, this.resume);
         this.tools = this.element("div", "", "planning-tool-list");
-        this.library.append(this.element("p", "Configure the area, parcels and allowed interventions. Saved tools belong to this browser.", "planning-help"), libraryActions, this.tools);
+        if (diagram) {
+            this.openButton.prepend(diagram.cloneNode(true));
+            const figure = this.element("figure", "", "planning-illustration");
+            const caption = this.element("figcaption");
+            caption.append(this.element("span", "Parcels"), this.element("span", "One scenario"));
+            figure.append(diagram, caption);
+            this.library.append(figure);
+        }
+        this.create.classList.add("planning-primary");
+        this.library.append(this.element("p", "Choose an area, its parcels and the actions people can assign to them. Each scenario keeps its own choices.", "planning-help"),
+            libraryActions, this.element("h3", "Your planning tools"), this.tools);
+        if (onDataTools) {
+            const directory = this.button("Data tools", onDataTools);
+            directory.className = "task-back";
+            this.panel.append(directory);
+        }
         this.form = this.element("form", "", "planning-form");
         this.back = this.button("Your planning tools", () => this.callbacks.onLibrary());
         this.title = this.element("input"); this.title.type = "text"; this.title.maxLength = 160; this.title.required = true;
@@ -57,7 +77,7 @@ export class PlanningView {
         this.parcelFilter = this.button("Edit parcel filter", () => this.callbacks.onFilter("parcels"));
         this.aoiSummary = this.element("p", "", "planning-help"); this.parcelSummary = this.element("p", "", "planning-help");
         const areaGroup = this.element("fieldset"); areaGroup.append(this.element("legend", "Area and parcels"),
-            this.element("p", "Choose drawn polygon layers or custom layers made with Duplicate vector in Map layers. Filters stay linked to these map layers.", "planning-help"),
+            this.element("p", "Use a drawing or choose Duplicate layer on a polygon layer in Map layers. Changing its filter also changes the planning tool.", "planning-help"),
             this.field("planning-aoi", "Area of interest", this.aoi), this.aoiSummary, this.aoiFilter,
             this.field("planning-parcels", "Parcel layer", this.parcels), this.parcelSummary, this.parcelFilter);
         this.idField = this.element("select"); this.idField.required = true;
@@ -71,7 +91,7 @@ export class PlanningView {
         this.interventions = this.element("div", "", "planning-interventions");
         this.addIntervention = this.button("Add intervention", () => this.callbacks.onAddIntervention());
         interventions.append(this.element("legend", "Allowed interventions"),
-            this.element("p", "Name up to 64 distinct choices participants will be allowed to assign to parcels.", "planning-help"), this.interventions, this.addIntervention);
+            this.element("p", "Add up to 64 choices for each parcel.", "planning-help"), this.interventions, this.addIntervention);
         this.saveButton = this.element("button", "Save planning tool", "planning-action planning-primary"); this.saveButton.type = "submit";
         this.saveStatus = this.element("span", "", "planning-help");
         const saveActions = this.element("div", "", "planning-actions"); saveActions.append(this.saveButton, this.saveStatus);
@@ -147,7 +167,11 @@ export class PlanningView {
             this.error.hidden = this.message.hidden = true;
             return;
         }
-        this.heading.textContent = state.page === "editor" ? "Configure planning tool" : "Planning tools";
+        this.heading.textContent = state.page === "editor" ? "Edit planning tool" : "Planning";
+        this.onContext?.({
+            source: state.page === "editor" ? draft.title.trim() || "New planning tool" : "Your planning tools",
+            scope: state.page === "editor" && state.dirty ? "Unsaved changes" : "",
+        });
         const {libraryStatus} = state;
         const refreshingList = state.page === "library" && libraryStatus.phase === "loading";
         const libraryError = state.page === "library" && libraryStatus.phase === "error" ? libraryStatus.message : "";
@@ -175,20 +199,20 @@ export class PlanningView {
         if (!draft) return;
         if (this.title.value !== draft.title) this.title.value = draft.title;
         const choices = state.choices.map(choice => ({value: choice.key, label: choice.label}));
-        this.options(this.aoi, choices, draft.aoiKey, "Choose a custom area layer…");
-        this.options(this.parcels, choices, draft.parcelKey, "Choose a custom parcel layer…");
+        this.options(this.aoi, choices, draft.aoiKey, "Choose an area layer…");
+        this.options(this.parcels, choices, draft.parcelKey, "Choose a parcel layer…");
         const aoi = state.choices.find(choice => choice.key === draft.aoiKey), parcels = state.choices.find(choice => choice.key === draft.parcelKey);
         for (const [choice, key, summary, button] of [[aoi, draft.aoiKey, this.aoiSummary, this.aoiFilter], [parcels, draft.parcelKey, this.parcelSummary, this.parcelFilter]]) {
             const saved = key.startsWith("missing:") ? savedLayers.get(key.slice(8)) : null;
-            summary.textContent = choice ? choice.filterSummary : saved ? `${saved.customName ?? saved.catalogItem?.id ?? "Drawn polygons"}: could not restore this saved layer. Choose an available custom layer or reopen to retry.` : key ? "This layer is no longer in Map layers." : "";
+            summary.textContent = choice ? choice.filterSummary : saved ? `${saved.customName ?? saved.catalogItem?.id ?? "Drawn polygons"}: couldn’t restore this layer. Choose another layer.` : key ? "This layer is no longer in Map layers." : "";
             button.disabled = busy || !choice;
         }
         const automaticIds = !!parcels?.builtInId;
         this.options(this.idField, automaticIds ? [{value: parcels.builtInId, label: "Polygon ID (automatic)"}]
-            : (parcels?.idFields ?? []).map(field => ({value: field.name, label: field.name})), draft.parcelIdField, "Choose an original ID field…");
+            : (parcels?.idFields ?? []).map(field => ({value: field.name, label: field.name})), draft.parcelIdField, "Choose a parcel ID field…");
         this.idHelp.textContent = automaticIds
-            ? "Each drawn polygon has a permanent ID. IDs are checked when you save this tool; names and notes can be repeated."
-            : "Use one original integer or text field. IDs must be unique and present across the entire source layer, including parcels outside its filter.";
+            ? "Each polygon has a permanent ID. Names and notes can repeat."
+            : "Choose an original text or integer field. Every parcel needs a unique ID, including filtered-out parcels.";
         this.idMessage.textContent = state.idCheck.message;
         this.idMessage.setAttribute("class", state.idCheck.phase === "error" ? "planning-error" : "planning-help");
         this.checkIds.disabled = busy || !parcels || !draft.parcelIdField || state.idCheck.phase === "checking";
@@ -198,7 +222,7 @@ export class PlanningView {
         this.addIntervention.disabled = busy || draft.interventions.length >= 64;
         this.back.disabled = state.saving; this.saveButton.disabled = busy;
         this.saveButton.textContent = state.saving ? "Saving…" : "Save planning tool";
-        this.saveStatus.textContent = state.dirty ? "Unsaved changes" : "Saved";
+        this.saveStatus.textContent = state.dirty && !state.saving ? "Unsaved changes" : "";
         const ids = new Set(draft.interventions.map(item => item.id));
         for (const [id, row] of this.interventionRows) { if (!ids.has(id)) { row.root.remove(); this.interventionRows.delete(id); } }
         for (const [index, intervention] of draft.interventions.entries()) {

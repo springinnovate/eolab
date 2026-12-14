@@ -11,7 +11,6 @@ const MAP_LAYER_MODULES = [
     "layer-stack.js",
     "layer-stack-view.js",
     "action-icon.js",
-    "polygon-groups.js",
     "legend-view.js",
     "on-map-legend.js",
     "leaflet-layer-set.js",

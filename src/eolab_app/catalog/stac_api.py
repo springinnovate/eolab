@@ -1,9 +1,13 @@
 """Scan-scoped STAC Transactions HTTP adapter."""
 
+from datetime import datetime, timezone
 from typing import Any, NoReturn
 from urllib.parse import quote
+from uuid import uuid4
 
 import httpx2
+
+from eolab_app.catalog.collections import TEMPORAL_COLLECTION_ID
 
 DEFAULT_CATALOG_WRITE_TIMEOUT_SECONDS = 120
 DEFAULT_CATALOG_ERROR_DETAIL_LIMIT = 500
@@ -41,6 +45,40 @@ async def read_access_item(
     ):
         raise ValueError("Catalog returned a different dataset.")
     return item
+
+
+def stamp_temporal_publications(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stamp each temporal Item with its publication time and private reuse identity.
+
+    A refresh can replace pixels without changing observation labels or advancing
+    the clock. Keep the timestamp for readers and identify each publication
+    independently inside the server-only source Asset.
+
+    Args:
+        items: Nonempty batch of admitted Items from one Collection.
+
+    Returns:
+        New temporal Items without changing the caller's metadata, or the
+        original batch for other Collections.
+    """
+    if items[0]["collection"] != TEMPORAL_COLLECTION_ID:
+        return items
+    updated = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    published = []
+    for item in items:
+        assets = item["assets"].copy()
+        assets["eolab:temporal-source"] = {
+            **assets["eolab:temporal-source"],
+            "eolab:publication_id": uuid4().hex,
+        }
+        published.append(
+            {
+                **item,
+                "properties": {**item["properties"], "updated": updated},
+                "assets": assets,
+            }
+        )
+    return published
 
 
 class StacApiWriter:
@@ -160,6 +198,9 @@ class StacApiWriteSession:
     async def upsert_items(self, items: list[dict[str, Any]]) -> None:
         """Create or replace one nonempty, single-Collection Item batch.
 
+        Stamp temporal Items at publication so an explicit refresh invalidates
+        derived values even when an operator replaced data at the same dates.
+
         Args:
             items: Nonempty batch belonging to one Collection.
 
@@ -172,6 +213,7 @@ class StacApiWriteSession:
             raise RuntimeError("Catalog write session has not been opened")
 
         collection_identifier = items[0]["collection"]
+        items = stamp_temporal_publications(items)
         write_response = await self.client.post(
             f"/collections/{collection_identifier}/bulk_items",
             json={

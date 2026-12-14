@@ -1,29 +1,10 @@
 """Protect rendering diagnostics ownership and dependency direction."""
 
-import ast
 from pathlib import Path
 
+from architecture_imports import imported_modules
 
 DIAGNOSTICS_SOURCE = Path("src/eolab_app/diagnostics")
-
-
-def imported_modules(source_path: Path) -> set[str]:
-    """Return absolute modules imported by one diagnostics source file.
-
-    Args:
-        source_path: Python module to parse.
-
-    Returns:
-        Absolute import names declared by the module.
-    """
-    syntax_tree = ast.parse(source_path.read_text(encoding="utf-8"))
-    modules = set()
-    for node in ast.walk(syntax_tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None:
-            modules.add(node.module)
-    return modules
 
 
 def test_diagnostics_dependencies_follow_the_owned_feature_boundaries() -> None:

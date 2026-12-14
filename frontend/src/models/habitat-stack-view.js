@@ -59,17 +59,17 @@ export class HabitatStackView {
         this.automatic = element("fieldset", "", "models-vector");
         this.automatic.setAttribute("aria-label", "Earth Engine inputs");
         this.automatic.append(field(`models-${name}-year`, "Assessment year", this.year));
-        const manageInputs = element("a", "Manage cached inputs");
+        const manageInputs = element("a", "Manage prepared inputs");
         manageInputs.href = "/admin-eolab/habitat";
         manageInputs.target = "_blank"; manageInputs.rel = "noopener noreferrer";
         const administration = element("p", "", "models-help");
         administration.append(manageInputs, element("span", " (administrator password required)"));
-        this.automatic.append(element("p", "Choose an analysis area and year. Maps and fits use locally prepared nearest-neighbor rasters.", "models-help"), administration);
+        this.automatic.append(element("p", "The map and model use the same prepared rasters with nearest-neighbor resampling.", "models-help"), administration);
         this.bandChoices = element("div", "", "models-habitat-datasets");
         this.bandGroups = {};
         const weightHelp = "A weight of 1 gives a continuous predictor its usual importance in predictor distance. A weight of 2 doubles its difference after scaling to reference standard deviations. Categories match exactly.";
-        for (const [role, title, fieldName] of [["predictor", "Select predictor bands", "predictorBands"],
-            ["response", "Select observed response bands", "responseBands"]]) {
+        for (const [role, title, fieldName] of [["predictor", "Predictor bands", "predictorBands"],
+            ["response", "Observed response bands", "responseBands"]]) {
             const root = element("details", "", "models-details"), summary = element("summary", title), list = element("ul");
             root.open = false;
             root.append(summary);
@@ -79,7 +79,7 @@ export class HabitatStackView {
         }
         this.automatic.append(this.bandChoices);
         this.acquisitionStatus = element("p", "", "models-help"); this.acquisitionStatus.setAttribute("role", "status");
-        this.retry = button("Retry Earth Engine year choices", () => handlers.onRefreshHabitat(name), "models-action");
+        this.retry = button("Reload years", () => handlers.onRefreshHabitat(name), "models-action");
         this.automatic.append(this.acquisitionStatus, this.retry);
         this.manual = element("fieldset", "", "models-vector");
         this.manual.setAttribute("aria-label", "Custom raster layers");
@@ -190,7 +190,7 @@ export class HabitatStackView {
                 }
                 controls.map.showBand(this.mapSettings && {...this.mapSettings, band: band.id}, band.label, this.mapActions);
             }
-            group.summary.textContent = `${group.title} · ${selected.length} of ${bands.length} selected`;
+            group.summary.textContent = `${group.title} · ${selected.length} selected`;
         }
     }
 
@@ -282,7 +282,7 @@ export class HabitatStackView {
         this.options(this.year, configuration ? Array.from({length: configuration.maximumYear - configuration.minimumYear + 1},
             (_, index) => ({value: String(configuration.minimumYear + index), label: String(configuration.minimumYear + index)})) :
             [{value: "", label: "Loading years…"}], String(this.value.year ?? ""));
-        this.acquisitionStatus.textContent = this.value.loading ? "Loading available years…" : this.value.error;
+        this.acquisitionStatus.textContent = this.value.loading ? "" : this.value.error;
         this.acquisitionStatus.hidden = !this.acquisitionStatus.textContent;
         this.retry.hidden = !this.value.error; this.retry.disabled = this.value.loading;
         for (const role of ["predictors", "responses"]) {

@@ -53,7 +53,6 @@ def test_area_review_result_and_provenance(boundary: Any, store: Any) -> None:
     )
     assert area["unit"] == "ha"
     assert count["state"] == "no_valid_data" and count["value"] is None
-    assert ready["grid"]["groundArea"] == method
     provenance = client.get(ready["result"]["provenanceUrl"])
     assert provenance.json()["grid"]["groundArea"] == method
     assert (

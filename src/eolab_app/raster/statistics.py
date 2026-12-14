@@ -31,6 +31,7 @@ from eolab_app.raster.exact_source import (
 from eolab_app.raster.models import (
     RASTER_STATISTICS_BIN_COUNT,
     CanonicalWgs84Bounds,
+    HistogramFilter,
     BoxStatistic,
     PercentAbove,
     RasterBoxPreview,
@@ -630,10 +631,42 @@ def _count_histogram_bins(
 
 
 class ContinuousRasterStatistics(RasterStatistics):
-    """Keep the bounded continuous sample in the statistics cache for histogram zoom."""
+    """Keep sorted samples for filtering and zooming without reading the band again."""
 
     # Immutable bytes compare by value across native reader processes.
     _sorted_float64_bytes: bytes = PrivateAttr()
+
+    def with_histogram_filter(self, selection: HistogramFilter) -> "ContinuousRasterStatistics":
+        """Recompute the distribution for matching pixels on the original grid.
+
+        Args:
+            selection: Ignore exactly zero or values strictly beyond a cutoff.
+
+        Returns:
+            Statistics retaining just the matching values for subsequent zoom.
+
+        Raises:
+            ValueError: If the filter leaves no sampled values.
+        """
+        values = numpy.frombuffer(self._sorted_float64_bytes, dtype=numpy.float64)
+        if selection == "nonzero":
+            kept = values[values != 0]
+        elif selection.direction == "below":
+            kept = values[values.searchsorted(selection.value, side="left"):]
+        else:
+            kept = values[:values.searchsorted(selection.value, side="right")]
+        if kept.size == values.size:
+            return self
+        if not kept.size:
+            raise ValueError("No sampled pixels match this filter. Try another cutoff or All values.")
+        fields = _distribution_fields(
+            kept, integer_values=self.histogram.integer_bin_width is not None, sorted_sample=True
+        )
+        result = ContinuousRasterStatistics.model_validate(
+            {**self.model_dump(by_alias=True), **fields}
+        )
+        result._sorted_float64_bytes = kept.tobytes()
+        return result
 
     def with_histogram_window(self, limits: tuple[float, float]) -> RasterStatistics:
         """Recount the cached sample within the requested inclusive limits.
@@ -695,24 +728,6 @@ def summarize_raster_sample(
     if sample_values.size == 0:
         raise NoValidRasterSamplesError
 
-    sample_minimum = float(numpy.min(sample_values))
-    sample_maximum = float(numpy.max(sample_values))
-    moments = _sample_moments(sample_values, max(abs(sample_minimum), abs(sample_maximum)), ("mean", "stdev"))
-    p05, p50, p95 = (
-        float(value)
-        for value in numpy.percentile(sample_values, (5, 50, 95))
-    )
-    suggested_range = strict_raster_value_range(
-        sample_minimum,
-        sample_maximum,
-        p05,
-        p50,
-        p95,
-    )
-    sample_values.sort()
-    histogram = _count_histogram_bins(
-        sample_values, sample_minimum, sample_maximum, integer_values=integer_values
-    )
     source_pixel_count = source_width * source_height
     sampled_pixel_count = sample_width * sample_height
     selected_bounds_model = (
@@ -749,17 +764,41 @@ def summarize_raster_sample(
         sampleWidth=sample_width,
         sampleHeight=sample_height,
         sampledPixelCount=sampled_pixel_count,
-        validSampleCount=int(sample_values.size),
         samplingMethod=sampling_method,
         estimated=sampling_method == "sampleGrid",
-        sampleMinimum=sample_minimum,
-        sampleMaximum=sample_maximum,
-        sampleMean=moments["mean"],
-        sampleStandardDeviation=moments["stdev"],
-        percentiles=RasterPercentiles(p05=p05, p50=p50, p95=p95),
-        histogram=histogram,
-        suggestedRange=suggested_range,
+        **_distribution_fields(sample_values, integer_values=integer_values, sorted_sample=False),
     )
     if isinstance(result, ContinuousRasterStatistics):
         result._sorted_float64_bytes = sample_values.tobytes()
     return result
+
+
+def _distribution_fields(
+    values: NDArray[numpy.float64], *, integer_values: bool, sorted_sample: bool
+) -> dict[str, object]:
+    """Calculate the statistics that depend on which sampled pixels are included.
+
+    Args:
+        values: Nonempty finite values after masking and any filter.
+        integer_values: Whether the band uses whole-number bins.
+        sorted_sample: Whether these values already come from the sorted cache.
+            Fresh samples are sorted in place after computing their moments.
+
+    Returns:
+        Distribution fields for a raster statistics response on the original grid.
+    """
+    minimum, maximum = float(numpy.min(values)), float(numpy.max(values))
+    moments = _sample_moments(values, max(abs(minimum), abs(maximum)), ("mean", "stdev"))
+    p05, p50, p95 = (float(value) for value in numpy.percentile(values, (5, 50, 95)))
+    if not sorted_sample:
+        values.sort()
+    return {
+        "validSampleCount": int(values.size),
+        "sampleMinimum": minimum,
+        "sampleMaximum": maximum,
+        "sampleMean": moments["mean"],
+        "sampleStandardDeviation": moments["stdev"],
+        "percentiles": RasterPercentiles(p05=p05, p50=p50, p95=p95),
+        "histogram": _count_histogram_bins(values, minimum, maximum, integer_values=integer_values),
+        "suggestedRange": strict_raster_value_range(minimum, maximum, p05, p50, p95),
+    }

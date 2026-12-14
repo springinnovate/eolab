@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +19,10 @@ concurrency:
 jobs:
   disposable-postgres:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Allow a cold dependency build and cache save in addition to the suite.
+    timeout-minutes: 35
+    env:
+      DEPENDENCY_IMAGE: eolab-processing-dependencies:ci
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,9 +41,33 @@ jobs:
         if: steps.changes.outputs.processing == 'true'
         with:
           python-version: '3.12'
-      - name: Real database suites and disposable lifecycle verification
+      - name: Restore the test environment without application code
         if: steps.changes.outputs.processing == 'true'
-        run: python scripts/verify_processing_postgres.py
+        id: dependencies
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/processing-dependencies.tar
+          key: processing-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/tests/processing-dependencies.Dockerfile', 'deployment/application-*-requirements.txt', 'deployment/build-beneficiaries.py', 'deployment/beneficiaries-source.json', 'deployment/build-pyflwdir.py') }}
+      - name: Load or build the pinned test dependencies
+        if: steps.changes.outputs.processing == 'true'
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.dependencies.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/processing-dependencies.tar"
+          if [[ "$CACHE_HIT" == true ]]; then
+            docker image load --input "$archive"
+          else
+            docker build --file .github/tests/processing-dependencies.Dockerfile --tag "$DEPENDENCY_IMAGE" .
+            docker image save --output "$archive" "$DEPENDENCY_IMAGE"
+          fi
+      - name: Check migrations, ownership, concurrent claims, cancellation and notifications
+        if: steps.changes.outputs.processing == 'true'
+        run: python scripts/test_processing_postgres.py --smoke --dependency-image "$DEPENDENCY_IMAGE"
+      - name: Real database suites and disposable lifecycle verification
+        if: steps.changes.outputs.processing_full == 'true'
+        run: python scripts/verify_processing_postgres.py --dependency-image "$DEPENDENCY_IMAGE"
       - name: No Processing database tests needed for these changes
         if: steps.changes.outputs.processing == 'false'
         run: echo 'No Processing database inputs changed.'

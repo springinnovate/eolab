@@ -104,18 +104,19 @@ export class CompositeLeafletRenderer {
      * The caller owns its lifetime, including release of unused grids on pause or a new selection.
      * @param {Object[]} layers Complete ordered, styled render descriptors including opacity.
      * @param {AbortSignal} signal Lifetime of this speculative view.
-     * @return {Promise<boolean>} True when visible tiles are ready. False on tile failure, cancellation or renderer removal.
+     * @param {{revealOnFirstTile?:boolean}} [options] Allow selection after the first visible tile. Playback waits for all tiles.
+     * @return {Promise<boolean>} True when the grid can be shown. False on failure, cancellation or renderer removal before then.
      * @throws {Error} If the ordinary map plan cannot be created.
      */
-    async prepare(layers, signal) {
+    async prepare(layers, signal, {revealOnFirstTile = false} = {}) {
         const signature = JSON.stringify(layers);
         const plan = await this.client.create(layers, signal);
         if (signal.aborted || this.destroyed) return false;
         this.prepared.get(signature)?.release();
         return new Promise(resolve => {
             const grid = this.#createGrid(plan, status => {
-                if (status.phase === "complete") resolve(true);
                 if (status.phase === "incomplete") release();
+                else if (status.phase === "complete" || (revealOnFirstTile && status.loaded > 0)) resolve(true);
             });
             /** Stop tracking this prepared stack once shown or released. @return {void} */
             const detach = () => {
@@ -182,7 +183,7 @@ export class CompositeLeafletRenderer {
     }
 
     /**
-     * Create the ordinary WMS tile grid for either a visible or an upcoming map.
+     * Track a WMS grid and reveal a changed range on its first tile. Other date changes wait for the full grid.
      * @param {{wmsUrl:string}} plan Authorized WMS plan.
      * @param {(status:MapTileStatus)=>void} [onPrepared] Tile progress before this grid is selected for display.
      * @return {CompositeGrid} Grid and its current visible-tile counts.
@@ -197,7 +198,8 @@ export class CompositeLeafletRenderer {
         grid.recovery = new TileRecovery(this.leafletMap, layer, status => {
             grid.status = status;
             if (this.selected?.grid === grid) {
-                if (this.drawn !== this.selected && status.phase === "complete") {
+                if (this.drawn !== this.selected && (status.phase === "complete" ||
+                    (this.drawn && status.loaded > 0 && this.#hasNewRange()))) {
                     if (this.drawn) {
                         revealLoadedRasterFrame(layer, this.drawn.grid.layer);
                         this.#release(this.drawn);
@@ -209,6 +211,17 @@ export class CompositeLeafletRenderer {
             else onPrepared?.(status);
         });
         return grid;
+    }
+
+    /** Check for a changed range without affecting playback beside an unchanged range.
+     * @return {boolean} Whether an incoming row has a new range raster.
+     */
+    #hasNewRange() {
+        for (const [key, frame] of this.selected.views) {
+            const range = frame.observation?.range;
+            if (range && range.id !== this.drawn.views.get(key)?.observation?.range?.id) return true;
+        }
+        return false;
     }
 
     /** Report incoming progress with the rows of the grid that has pixels in this viewport. @return {void} */

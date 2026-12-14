@@ -86,8 +86,8 @@ class FeatureAttributes(BaseModel):
     browser can distinguish them from numeric-looking text. Non-finite numbers
     become null. Binary and other nonscalar values are
     omitted, matching the scalar observations consumed by feature plots.
-    When available, bbox is the original polygon's WGS84 spatial-index envelope,
-    rounded outward by the GeoPackage RTree. It contains no polygon vertices.
+    When available, bbox covers the full original line or polygon in WGS84,
+    rounded outward by the GeoPackage RTree. It contains no vertices.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
@@ -187,20 +187,23 @@ def _read_feature_attributes(
     writer.put((result, None))
 
 
-def _attach_indexed_polygon_bounds(
-    target: ResolvedCatalogSelection, rows: list[FeatureAttributes], remaining_bytes: int, deadline: float,
+def _attach_indexed_feature_bounds(
+    target: ResolvedCatalogSelection,
+    rows: list[FeatureAttributes],
+    remaining_bytes: int,
+    deadline: float,
 ) -> None:
-    """Attach inexpensive map bounds to rows already admitted by the exact source predicate.
+    """Add indexed WGS84 bounds to matched lines and polygons for immediate map zoom.
+
+    Only indexed WGS84 GeoPackage layers qualify. Missing bounds or exhausted
+    budgets leave zoom to the original-source extent reader. No feature
+    geometry is loaded and additional IDs are never returned.
 
     Args:
         target: Authorized original dataset held open for this attribute read.
         rows: Ordered, already matched native IDs and attributes to enrich in place.
         remaining_bytes: Spare response space after accounting for all required attributes.
         deadline: End of the supervised read. Optional bounds may be omitted.
-
-    Only an indexed, geographic WGS84 polygon layer qualifies. An absent index,
-    exhausted budget or other CRS leaves zoom to the original-source extent reader.
-    No feature geometry is loaded and additional IDs are never returned.
     """
     if not rows or target.driver != "GPKG":
         return
@@ -211,7 +214,9 @@ def _attach_indexed_polygon_bounds(
                    JOIN gpkg_spatial_ref_sys AS crs USING (srs_id)
                    JOIN sqlite_schema AS schema ON schema.type = 'table'
                      AND schema.name = 'rtree_' || geometry.table_name || '_' || geometry.column_name
-                   WHERE geometry.table_name = ? AND upper(geometry.geometry_type_name) IN ('POLYGON','MULTIPOLYGON')
+                   WHERE geometry.table_name = ?
+                     AND upper(geometry.geometry_type_name) IN
+                         ('LINESTRING', 'MULTILINESTRING', 'POLYGON', 'MULTIPOLYGON')
                      AND upper(crs.organization) = 'EPSG' AND crs.organization_coordsys_id = 4326""",
                 (target.selection.layerName,),
             ).fetchone()
@@ -307,7 +312,9 @@ def collect_feature_attributes(
                 raise SelectionUnavailableError(
                     "Some selected features do not match this layer's filter. Select the features again."
                 )
-            _attach_indexed_polygon_bounds(target, features, MAX_FEATURE_ATTRIBUTE_BYTES - encoded_size, deadline)
+            _attach_indexed_feature_bounds(
+                target, features, MAX_FEATURE_ATTRIBUTE_BYTES - encoded_size, deadline
+            )
             return FeatureAttributesResult(
                 selection=target.selection, features=tuple(features)
             )

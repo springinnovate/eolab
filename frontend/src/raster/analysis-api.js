@@ -128,7 +128,8 @@ export async function sampleRasterPixel(
  * Browser fetch implementation.
  * @param {number[]|null} [categoryValues=null] Optional exact category codes.
  * @param {[number,number]|null} [histogramRange=null] Inclusive value limits for a histogram of the same sample.
- * @return {Promise<Object>} Validated full statistics and the requested window or category distribution.
+ * @param {"nonzero"|{direction:"below"|"above",value:number}|null} [histogramFilter=null] Exclude zero or values strictly beyond a cutoff before computing the distribution.
+ * @return {Promise<Object>} Validated statistics for the included pixels and any window or category distribution.
  * @throws {Error} If the area or response violates the analysis contract.
  */
 export async function loadRasterStatistics(
@@ -137,7 +138,8 @@ export async function loadRasterStatistics(
     signal,
     fetchImplementation = globalThis.fetch,
     categoryValues = null,
-    histogramRange = null
+    histogramRange = null,
+    histogramFilter = null
 ) {
     const normalizedArea = normalizeRasterSamplingArea(samplingArea);
     const codes = categoryValues === null ? null : normalizeCategoryValues(categoryValues);
@@ -154,6 +156,7 @@ export async function loadRasterStatistics(
     }
     if (codes !== null) requestDocument.categoryValues = codes;
     if (histogramRange !== null) requestDocument.histogramRange = histogramRange;
+    if (histogramFilter !== null) requestDocument.histogramFilter = histogramFilter;
     const response = await requestRasterStatistics(item, requestDocument, signal, fetchImplementation);
     const statistics = validateRasterStatisticsForSelection(await response.json(), normalizedArea);
     if (!rasterStatisticsMatchCategories(statistics, codes)) {
@@ -239,6 +242,8 @@ async function requestRasterStatistics(item, requestDocument, signal, fetchImple
  * @param {AbortSignal} signal Cancellation signal for stale pair intent.
  * @param {typeof globalThis.fetch} [fetchImplementation=globalThis.fetch]
  * Browser fetch implementation.
+ * @param {import("./paired-statistics.js").PairedHistogramWindow|null} [histogramWindow=null]
+ * Inclusive value limits for recounting this pair without changing its full distribution.
  * @return {Promise<Object>} Validated 2D histogram and marginals.
  * @throws {Error} If request or response violates the paired contract.
  */
@@ -247,13 +252,15 @@ export async function loadRasterPairedStatistics(
     yItem,
     samplingArea,
     signal,
-    fetchImplementation = globalThis.fetch
+    fetchImplementation = globalThis.fetch,
+    histogramWindow = null
 ) {
     const normalizedArea = normalizeRasterPairedSamplingArea(samplingArea);
     const requestDocument = {
         xRaster: rasterSourceReference(xItem),
         yRaster: rasterSourceReference(yItem),
     };
+    if (histogramWindow) requestDocument.histogramWindow = histogramWindow;
     if (normalizedArea.kind === "selectedArea") {
         requestDocument.selectedBounds = normalizedArea.selectedBounds;
     }
@@ -283,7 +290,8 @@ export async function loadRasterPairedStatistics(
     }
     return validateRasterPairedStatisticsForSelection(
         await response.json(),
-        normalizedArea
+        normalizedArea,
+        histogramWindow
     );
 }
 

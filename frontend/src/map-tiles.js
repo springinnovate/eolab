@@ -1,21 +1,21 @@
-/** Plan non-overlapping groups of 512-pixel calculator blocks in the single Web Mercator world. */
+/** Plan non-overlapping groups of 512-pixel map blocks in the single Web Mercator world. */
 
 const radius = 6378137;
 const radians = Math.PI / 180;
 const blockSide = 512;
 
 // Bound retained Processing runs and keep even 256-entry styles inside the composite plan budget.
-export const MAX_HEAT_BATCHES = 12;
+export const MAX_TILE_BATCHES = 12;
 
 /** @typedef {{west:number,south:number,east:number,north:number}} Bounds */
-/** @typedef {{bounds:Bounds,pixelSize:number}} HeatViewport WGS84 selection and map resolution in meters. */
-/** @typedef {Bounds & {pixelSize:number}} HeatGrid Half-open block indices relative to the calculator's (0, 0) origin. */
+/** @typedef {{bounds:Bounds,pixelSize:number}} MapViewport WGS84 selection and map resolution in meters. */
+/** @typedef {Bounds & {pixelSize:number}} MapTileGrid Half-open block indices relative to the Web Mercator origin. */
 
-/** Snap the map outward to whole calculator blocks without changing fractional zoom resolution.
- * @param {HeatViewport} viewport Current clipped map.
- * @return {HeatGrid} Stable block addresses for this zoom.
+/** Snap the map outward to whole map blocks without changing fractional zoom resolution.
+ * @param {MapViewport} viewport Current clipped map.
+ * @return {MapTileGrid} Stable block addresses for this zoom.
  */
-export function heatGrid({bounds, pixelSize}) {
+export function mapTileGrid({bounds, pixelSize}) {
     const units = radius / (blockSide * pixelSize);
     // Remove projection roundoff at an exact block boundary, including at high zoom.
     const west = bounds.west * radians * units, east = bounds.east * radians * units;
@@ -25,11 +25,11 @@ export function heatGrid({bounds, pixelSize}) {
         south: Math.floor(south + 1e-8), north: Math.ceil(north - 1e-8), pixelSize};
 }
 
-/** Convert a rectangle of adjacent blocks to one ordinary calculator selection.
- * @param {HeatGrid} grid Missing blocks at a single resolution.
- * @return {HeatViewport} WGS84 bounds clipped to the Web Mercator world.
+/** Convert a rectangle of adjacent blocks to one map selection.
+ * @param {MapTileGrid} grid Missing blocks at a single resolution.
+ * @return {MapViewport} WGS84 bounds clipped to the Web Mercator world.
  */
-export function heatSelection(grid) {
+export function mapTileSelection(grid) {
     const step = blockSide * grid.pixelSize / radius;
     return {pixelSize: grid.pixelSize, bounds: {
         west: Math.max(-180, grid.west * step / radians),
@@ -40,12 +40,12 @@ export function heatSelection(grid) {
 }
 
 /** Group adjacent missing blocks into horizontal runs, then join identical runs across rows.
- * @template {{grid:HeatGrid}} T
- * @param {HeatGrid} grid Visible block range.
- * @param {T[]} candidates Unexpired, non-overlapping batches for the requested inputs and cutoffs.
- * @return {{reuse:T[],missing:HeatGrid[],compact:boolean}} Existing batches, new rectangular selections and whether to replace a fragmented cache.
+ * @template {{grid:MapTileGrid}} T
+ * @param {MapTileGrid} grid Visible block range.
+ * @param {T[]} candidates Unexpired, non-overlapping batches for the requested calculation.
+ * @return {{reuse:T[],missing:MapTileGrid[],compact:boolean}} Existing batches, new rectangular selections and whether to replace a fragmented cache.
  */
-export function planHeatTiles(grid, candidates) {
+export function planMapTiles(grid, candidates) {
     const reuse = candidates.filter(({grid: area}) => area.pixelSize === grid.pixelSize &&
         area.west < grid.east && area.east > grid.west && area.south < grid.north && area.north > grid.south);
     if (!reuse.length) return {reuse, missing: [grid], compact: false};
@@ -74,6 +74,6 @@ export function planHeatTiles(grid, candidates) {
         }
     }
     // A fragmented view still needs to fit in one ordinary map plan.
-    if (reuse.length + missing.length > MAX_HEAT_BATCHES) return {reuse: [], missing: [grid], compact: true};
+    if (reuse.length + missing.length > MAX_TILE_BATCHES) return {reuse: [], missing: [grid], compact: true};
     return {reuse, missing, compact: false};
 }

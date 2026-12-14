@@ -8,6 +8,7 @@
  * @typedef {Object} VectorInspectionObservation
  * @property {string} sourceId Layer identifier supplied by the application.
  * @property {string} layerLabel User-facing source layer or filename.
+ * @property {"line"|"point"|"polygon"} [geometryKind] Shape family for point inspection choices.
  * @property {string|number|null} featureId Source feature identifier, or null if absent.
  * @property {{center:Readonly<number[]>,bounds:Readonly<number[]>|null}|null} focus
  * Feature center and optional WGS 84 bounds; full geometry is not included.

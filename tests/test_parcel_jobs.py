@@ -1,6 +1,7 @@
 """Exercise parcel requests across Catalog, HTTP, Jobs and native runner boundaries."""
 
 import asyncio
+from collections.abc import Iterator
 import json
 from pathlib import Path
 import subprocess
@@ -32,6 +33,7 @@ from eolab_app.vector.sources import MountedVectorResolver
 from eolab_jobs.client import JobsClient
 
 from test_outline_jobs import fixture_layer_permissions, outline_case
+from vector_jobs_support import VectorJobsApp, open_vector_jobs_app
 
 TOKEN = "test-outline-" + "a" * 40
 VALIDATION = {"idField": "selected", "idType": "integer", "featureCount": 2}
@@ -120,101 +122,91 @@ def test_registered_parcel_reader_uses_original_catalog_source(
     assert str(tmp_path) not in result.stdout.decode()
 
 
-@pytest.mark.parametrize("route", ["validate-id", "rows"])
+@pytest.fixture(scope="module")
+def parcel_route(request: pytest.FixtureRequest) -> str:
+    """Group each endpoint's cases without changing individual pytest IDs.
+
+    Args:
+        request: Indirectly parametrized parcel endpoint.
+
+    Returns:
+        The selected parcel route suffix.
+    """
+    return request.param
+
+
+@pytest.fixture(scope="module")
+def parcel_app(
+    parcel_route: str,
+    app_defaults: tuple[Path, dict[str, str]],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[VectorJobsApp]:
+    """Run a single composed parcel endpoint across its Jobs outcomes.
+
+    Args:
+        parcel_route: Full validation or selected row route.
+        app_defaults: Version file and deployment settings.
+        tmp_path_factory: Supplies a separate mount for each route.
+
+    Yields:
+        Parcel endpoint with the fixture catalog and Jobs transport.
+    """
+    mount = tmp_path_factory.mktemp("parcel")
+    with open_vector_jobs_app(f"parcels/{parcel_route}", app_defaults, mount) as app:
+        yield app
+
+
+@pytest.mark.parametrize("parcel_route", ["validate-id", "rows"], indirect=True)
 @pytest.mark.parametrize(
     "outcome", ["success", "invalid", "full", "unauthorized", "timed_out", "malformed"]
 )
 def test_parcel_routes_use_composed_jobs_without_rendering(
-    outline_case: tuple[CatalogSelection, dict[str, Any], str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    configured_environment: None,
-    version_file_path: Path,
-    route: str,
-    outcome: str,
+    parcel_app: VectorJobsApp, parcel_route: str, outcome: str
 ) -> None:
     """Keep actual HTTP parcel identities and errors independent of GeoServer.
 
     Args:
-        outline_case: Authorized original Catalog source.
-        tmp_path: Mounted source directory.
-        monkeypatch: Isolated deployment settings.
-        configured_environment: Complete application configuration fixture.
-        version_file_path: Existing version file fixture.
-        route: Full validation or selected row route.
+        parcel_app: Composed endpoint for this route's outcomes.
+        parcel_route: Full validation or selected row route.
         outcome: Native result or controlled Jobs lifecycle failure.
     """
-    selection, _, catalog_url = outline_case
-    monkeypatch.setenv("CATALOG_INTERNAL_URL", catalog_url)
-    monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
-    job_id = str(uuid4())
-    calls: list[httpx2.Request] = []
+    selection = parcel_app.selection
     key, expected = (
-        ("validation", VALIDATION) if route == "validate-id" else ("page", PAGE)
+        ("validation", VALIDATION) if parcel_route == "validate-id" else ("page", PAGE)
     )
-
-    def respond(request: httpx2.Request) -> httpx2.Response:
-        """Return Jobs lifecycle messages while retaining real application composition.
-
-        Args:
-            request: Authenticated request to the Jobs service.
-
-        Returns:
-            A controlled admission/status/result/deletion response.
-        """
-        calls.append(request)
-        assert request.url.host == "jobs"
-        assert request.headers["authorization"] == f"Bearer {TOKEN}"
-        if outcome in {"full", "unauthorized"}:
-            return httpx2.Response(503 if outcome == "full" else 401)
-        if request.method == "DELETE":
-            return httpx2.Response(204)
-        if request.url.path.endswith("/result"):
-            value = {key: expected}
-            if outcome == "invalid":
-                value = {
-                    "error": "Parcel IDs must be unique across the entire original layer"
-                }
-            elif outcome == "malformed":
-                value = {key: {"unexpected": True}}
-            return httpx2.Response(200, json={"jobId": job_id, "value": value})
-        return httpx2.Response(
-            202,
-            json={
-                "jobId": job_id,
-                "status": "timed_out" if outcome == "timed_out" else "succeeded",
-            },
-        )
+    value = {key: expected}
+    if outcome == "invalid":
+        value = {"error": "Parcel IDs must be unique across the entire original layer"}
+    elif outcome == "malformed":
+        value = {key: {"unexpected": True}}
 
     payload = {
         "collectionId": selection.collection_id,
         "itemId": selection.item_id,
         "idField": "selected",
     }
-    if route == "rows":
+    if parcel_route == "rows":
         payload.update(
             filter=selection.filter.model_dump(mode="json"),
             fields=["selected"],
             limit=1,
         )
-    app = create_app(version_file_path, jobs_transport=httpx2.MockTransport(respond))
-    with TestClient(app) as browser:
-        response = browser.post(f"/api/vector-sampling/parcels/{route}", json=payload)
+    response, calls = parcel_app.post(payload, outcome, value)
     submitted = json.loads(calls[0].content)
     assert submitted["operation"] == (
         "vector.parcel-id-validation.v1"
-        if route == "validate-id"
+        if parcel_route == "validate-id"
         else "vector.parcel-rows.v1"
     )
     assert submitted["executionTimeoutSeconds"] == 15
     assert submitted["queueTimeoutSeconds"] == 30
     assert submitted["inputs"]["selection"]["filter"] == (
         VectorFilter().model_dump(mode="json")
-        if route == "validate-id"
+        if parcel_route == "validate-id"
         else selection.filter.model_dump(mode="json")
     )
     assert response.headers["cache-control"] == "private, no-store"
-    assert TOKEN not in response.text and str(tmp_path) not in response.text
+    assert TOKEN not in response.text and str(parcel_app.mount) not in response.text
     if outcome == "success":
         assert response.status_code == 200, response.text
         source = submitted["inputs"]["selection"]
@@ -232,35 +224,59 @@ def test_parcel_routes_use_composed_jobs_without_rendering(
         assert message in response.text
 
 
-@pytest.mark.parametrize("route", ["validate-id", "rows"])
+@pytest.fixture(scope="module")
+def invalid_parcel_browser(
+    parcel_route: str,
+    app_defaults: tuple[Path, dict[str, str]],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[TestClient]:
+    """Open a separate client for each parcel route's invalid input table.
+
+    Args:
+        parcel_route: Identifies the route under test.
+        app_defaults: Version file and deployment settings.
+        tmp_path_factory: Supplies a private upload directory per route.
+
+    Yields:
+        Browser connected to the application's ordinary validation boundary.
+    """
+    version, environment = app_defaults
+    with pytest.MonkeyPatch.context() as patch:
+        for name, setting in environment.items():
+            patch.setenv(name, setting)
+        uploads = tmp_path_factory.mktemp(f"parcel-{parcel_route}")
+        patch.setenv("VECTOR_UPLOAD_DATA_PATH", str(uploads))
+        app = create_app(version)
+    with TestClient(app) as browser:
+        yield browser
+
+
+@pytest.mark.parametrize("parcel_route", ["validate-id", "rows"], indirect=True)
 @pytest.mark.parametrize(
     "extra", [{"path": "/private"}, {"uploadId": str(uuid4())}, {"kind": "runArtifact"}]
 )
 def test_parcel_public_boundary_rejects_private_sources_and_paths(
-    configured_environment: None,
-    version_file_path: Path,
-    route: str,
-    extra: dict[str, str],
+    invalid_parcel_browser: TestClient, parcel_route: str, extra: dict[str, str]
 ) -> None:
     """Reject source substitutions before any Catalog or Jobs read.
 
     Args:
-        configured_environment: Existing deployment configuration fixture.
-        version_file_path: Existing version file fixture.
-        route: Public parcel request endpoint.
+        invalid_parcel_browser: Composed app for this route's invalid requests.
+        parcel_route: Public parcel request endpoint.
         extra: Unsupported private-source or filesystem argument.
     """
-    app = create_app(version_file_path)
     payload = {
         "collectionId": "eolab-mounted-vectors",
         "itemId": "item",
         "idField": "id",
         **extra,
     }
-    if route == "rows":
+    if parcel_route == "rows":
         payload["filter"] = {"rules": []}
-    with TestClient(app) as browser:
-        response = browser.post(f"/api/vector-sampling/parcels/{route}", json=payload)
+    invalid_parcel_browser.cookies.clear()
+    response = invalid_parcel_browser.post(
+        f"/api/vector-sampling/parcels/{parcel_route}", json=payload
+    )
     assert response.status_code == 422
     assert any(error["loc"][-1] in extra for error in response.json()["detail"])
 

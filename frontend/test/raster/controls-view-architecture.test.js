@@ -80,7 +80,7 @@ test("focused raster views validate only their semantic subgroup roots", async (
     );
 
     assert.match(appearanceSource, /"#raster-appearance-controls"/);
-    assert.match(samplingSource, /"#raster-sampling-area-controls"/);
+    assert.match(samplingSource, /"#raster-sampling-area-summary"/);
     assert.match(histogramSource, /"#raster-histogram"/);
     assert.doesNotMatch(histogramSource, /"#raster-percentile/);
     assert.doesNotMatch(histogramSource, /"#apply-raster-percentiles"/);

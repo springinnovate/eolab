@@ -99,7 +99,6 @@ def store(request: pytest.FixtureRequest) -> PostgresJobStore:
     request.addfinalizer(result.close)
     result.open()
     result.migrate()
-    result.migrate()  # Exercise redeployment of an already initialized schema.
     with psycopg.connect(dsn) as connection:
         connection.execute(
             "TRUNCATE processing.habitat_preparation_selections, processing.input_files, processing.job_inputs, processing.view_leases, processing.job_subscribers, processing.job_turns, processing.transfers, processing.jobs, processing.calculation_results, processing.inputs"
@@ -312,7 +311,11 @@ def test_requested_statuses_are_complete_owned_and_independent_of_history(
     "whole,delay_history", [(False, False), (True, False), (False, True)]
 )
 def test_real_clip_worker_download_ranges_ownership_and_idempotency(
-    boundary: Any, tmp_path: Path, whole: bool, delay_history: bool
+    boundary: Any,
+    tmp_path: Path,
+    whole: bool,
+    delay_history: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exercise a complete native clip via PostgreSQL and real HTTP file delivery.
 
@@ -321,16 +324,15 @@ def test_real_clip_worker_download_ranges_ownership_and_idempotency(
         tmp_path: Download validation storage.
         whole: Request the full native grid instead of the fixture rectangle.
         delay_history: Deliver another tab's initial history headers after completion.
+        monkeypatch: Exercise both sides of the limit using the real GeoTIFF size.
     """
     client, worker, source, artifacts, app = boundary
     plan = {**SOURCE, "wholeRaster": True} if whole else clip_inputs(client)
-    assert (
-        client.post(
-            "/api/processing/raster-clips", content=b"x" * 20000, headers=HEADERS
-        ).status_code
-        == 413
+    oversized = client.post(
+        "/api/processing/raster-clips", content=b"x" * 20000, headers=HEADERS
     )
-    assert "Set-Cookie" not in plan
+    assert oversized.status_code == 413
+    assert "Set-Cookie" not in oversized.headers
     if delay_history:
         assert client.get("/api/config").status_code == 200
         # Hold tab A's actual response out of the shared cookie jar until tab B finishes.
@@ -380,6 +382,15 @@ def test_real_clip_worker_download_ranges_ownership_and_idempotency(
     assert provenance.status_code == 200
     assert provenance.json()["source"] == SOURCE
     assert str(source) not in provenance.text
+    limit = "eolab_app.processing.service.RASTER_DOWNLOAD_MAX_BYTES"
+    with monkeypatch.context() as limits:
+        limits.setattr(limit, len(complete.content))
+        assert client.get(url).content == complete.content
+        limits.setattr(limit, len(complete.content) - 1)
+        assert client.get(url).status_code == 413
+        assert client.get(url, headers={"Range": "bytes=0-1"}).status_code == 413
+        assert client.head(url).status_code == 413
+        assert client.get(ready["result"]["provenanceUrl"]).status_code == 200
     downloaded = tmp_path / "download.tif"
     downloaded.write_bytes(complete.content)
     with rasterio.open(downloaded) as raster:
@@ -492,13 +503,14 @@ def test_queued_cancellation_never_publishes(boundary: Any) -> None:
 def test_global_admission_concurrency_fencing_and_restart_recovery(
     store: PostgresJobStore, tmp_path: Path, request: pytest.FixtureRequest
 ) -> None:
-    """Exercise actual concurrent transactions across independent worker adapters.
+    """Check concurrent admission and recovery after reopening the installed schema.
 
     Args:
         store: Disposable real PostgreSQL adapter.
         tmp_path: Source grid for a real plan specification.
         request: Owns cleanup of the independent worker adapter.
     """
+    store.migrate()
     path = write_source(tmp_path / "source.tif", numpy.ones((100, 100), dtype="uint8"))
     spec = prepare_clip_job(
         make_spec(path, ClipArea(kind="bounds", bounds=(0.1, 9.1, 0.9, 9.9)))
@@ -637,13 +649,16 @@ def test_transfers_protect_files_without_blocking_queued_work(
     assert not asyncio.run(worker.run_once())
 
 
-def _paused_clip(queue: Any, operation: str, arguments: tuple) -> None:
-    """Pause a real clip before or after file finalization for race tests.
+def _paused_clip(queue: Any, operation: str, arguments: tuple[Any, ...]) -> None:
+    """Wait for release or cancellation before or after writing a real clip.
 
     Args:
         queue: Supervisor result writer.
         operation: Expected explicit clip operation.
         arguments: Native clip source/spec/directory/limits.
+
+    Raises:
+        TimeoutError: If neither release nor cancellation arrives at the checkpoint.
     """
     if operation == "plan":
         from eolab_app.processing.raster_clip import clip_process_target
@@ -656,7 +671,12 @@ def _paused_clip(queue: Any, operation: str, arguments: tuple) -> None:
     if (directory.parent.parent / "pause-after-output").exists():
         artifact = create_clip(*arguments)
     (directory / "checkpoint").write_text("paused")
-    time.sleep(5)
+    resume = directory.parent.parent / "resume-clip"
+    deadline = time.monotonic() + 30
+    while not resume.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Clip was neither released nor cancelled")
+        time.sleep(0.02)
     if artifact is None:
         artifact = create_clip(*arguments)
     queue.put(("ok", artifact))
@@ -1049,7 +1069,7 @@ def test_worker_restart_interrupts_unfinished_jobs(
     assert interrupted["status"] == expected_status
     if status != "cancelling":
         assert interrupted["error"]["code"] == "worker_restarted"
-        assert "Submit a new job" in interrupted["error"]["detail"]
+        assert "EOLab restarted" in interrupted["error"]["detail"]
     assert (
         store.find_request("other-owner", "unfinished-request")["status"]
         == expected_status

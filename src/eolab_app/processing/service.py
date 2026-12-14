@@ -148,6 +148,7 @@ HABITAT_PREPARATION_OPERATIONS = (
 )
 """Individual and bulk jobs visible through Habitat administration."""
 
+RASTER_DOWNLOAD_MAX_BYTES = 1_000_000_000
 RASTER_JOB_OPERATIONS = ("raster.clip.v1", "raster.aggregate.v1")
 """Operations shown in the browser's recent raster job list."""
 
@@ -1831,6 +1832,30 @@ class ProcessingService:
         invocation = read_model_invocation(row).model_dump(mode="json", by_alias=True)
         return {**invocation, "vectorInputNames": row["vector_input_names"]}
 
+    async def pin_provenance(
+        self, owner: str, identifier: str, artifact_id: str, model: str
+    ) -> tuple[dict[str, Any], tuple[CatalogUse, ...]]:
+        """Read the original recipe and inherited dataset permissions for a pinned result.
+
+        Args:
+            owner: Authenticated Processing session digest.
+            identifier: Owned calculation supplying this raster.
+            artifact_id: Selected result, including any output-specific permissions.
+            model: Expected temporal or heat calculation recipe.
+
+        Returns:
+            Validated recipe inputs and all catalog uses inherited by this output.
+
+        Raises:
+            ProcessingError: The calculation is unavailable, inaccessible or the wrong kind.
+        """
+        row = await asyncio.to_thread(self.jobs.get, identifier, owner)
+        uses = await self._job_inputs(row, artifact_id)
+        invocation = read_model_invocation(row)
+        if invocation.model.id != model:
+            raise ProcessingError("invalid_pin", "Choose a result from the active view.", 422)
+        return invocation.inputs, uses
+
     async def list_model_runs(
         self, owner: str, limit: int, cursor: str | None
     ) -> dict[str, Any]:
@@ -2384,7 +2409,7 @@ class ProcessingService:
             owner: Current session hash.
             identifier: Owned opaque job ID.
             delete: Revoke a terminal result rather than cancel active work.
-            undo: Offer thirty seconds to undo a model run deletion.
+            undo: Offer four seconds to undo a model run deletion.
 
         Returns:
             Updated public state; running cancellation completes after child exit.
@@ -2454,7 +2479,8 @@ class ProcessingService:
             also carries small replacement bytes using this caller's formula labels.
 
         Raises:
-            ProcessingError: If the job is unavailable, unsupported or expired, or transfer capacity is full.
+            ProcessingError: If the job is unavailable, unsupported or expired,
+                the finished GeoTIFF exceeds 1 GB, or transfer capacity is full.
         """
         selector = "$provenance" if provenance else "$result"
         row, lease = await asyncio.to_thread(
@@ -2487,6 +2513,12 @@ class ProcessingService:
                     artifact["filename"],
                 )
                 media_type = artifact["media_type"]
+                if operation == "raster.clip.v1" and size > RASTER_DOWNLOAD_MAX_BYTES:
+                    raise ProcessingError(
+                        "download_too_large",
+                        "This GeoTIFF exceeds 1 GB. Choose a smaller area.",
+                        413,
+                    )
             content = None
             if row.get("presentation") and operation != MODEL_OPERATION:
                 rows = present_calculation_rows(artifact["rows"], row["presentation"])

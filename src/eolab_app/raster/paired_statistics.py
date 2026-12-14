@@ -6,6 +6,8 @@ from typing import Literal
 
 import numpy
 import rasterio
+from numpy.typing import NDArray
+from pydantic import PrivateAttr
 from rasterio.transform import array_bounds, xy
 from rasterio.warp import transform
 from rasterio.windows import Window, transform as window_transform
@@ -29,6 +31,7 @@ from eolab_app.raster.bounded_window import (
 )
 from eolab_app.raster.models import (
     CanonicalWgs84Bounds,
+    PairedHistogramWindow,
     RASTER_PAIRED_STATISTICS_BIN_COUNT,
     RasterPairedHistogram,
     RasterPairedStatistics,
@@ -261,6 +264,83 @@ def _aligned_y_positions(
     return tuple(aligned)
 
 
+def _count_paired_histogram(
+    x_values: NDArray[numpy.float64],
+    y_values: NDArray[numpy.float64],
+    x_limits: tuple[float, float],
+    y_limits: tuple[float, float],
+) -> RasterPairedHistogram:
+    """Count aligned observations that fall within both inclusive intervals.
+
+    Args:
+        x_values: Valid reference raster values.
+        y_values: Corresponding aligned values in the same order.
+        x_limits: Full extrema or requested horizontal limits.
+        y_limits: Full extrema or requested vertical limits.
+
+    Returns:
+        Rows in increasing Y order and both marginal distributions.
+    """
+    counts_xy, x_edges, y_edges = numpy.histogram2d(
+        x_values,
+        y_values,
+        bins=(
+            build_raster_histogram_edges(*x_limits, RASTER_PAIRED_STATISTICS_BIN_COUNT),
+            build_raster_histogram_edges(*y_limits, RASTER_PAIRED_STATISTICS_BIN_COUNT),
+        ),
+    )
+    counts = counts_xy.astype(numpy.int64).T
+    return RasterPairedHistogram(
+        xEdges=x_edges.tolist(),
+        yEdges=y_edges.tolist(),
+        counts=counts.tolist(),
+        xMarginalCounts=counts.sum(axis=0).tolist(),
+        yMarginalCounts=counts.sum(axis=1).tolist(),
+    )
+
+
+class PairedRasterSample(RasterPairedStatistics):
+    """Keep aligned values for recounts in the bounded cache, outside the response."""
+
+    _x_values: bytes = PrivateAttr()
+    _y_values: bytes = PrivateAttr()
+
+    def with_histogram_window(
+        self, limits: PairedHistogramWindow
+    ) -> RasterPairedStatistics:
+        """Return a windowed histogram alongside the unchanged full distribution.
+
+        Args:
+            limits: Requested X and Y ranges for this authorized sample.
+
+        Returns:
+            A separate response, including zero counts for an empty selection.
+
+        Raises:
+            ValueError: If the limits cannot produce distinct edges within the overview.
+        """
+        for bounds, edges in (
+            (limits.x, self.histogram.x_edges),
+            (limits.y, self.histogram.y_edges),
+        ):
+            if bounds[0] < edges[0] or bounds[1] > edges[-1]:
+                raise ValueError("Choose limits within the full histogram range.")
+        window = _count_paired_histogram(
+            numpy.frombuffer(self._x_values, dtype=numpy.float64),
+            numpy.frombuffer(self._y_values, dtype=numpy.float64),
+            limits.x,
+            limits.y,
+        )
+        if (window.x_edges[0], window.x_edges[-1]) != limits.x or (
+            window.y_edges[0],
+            window.y_edges[-1],
+        ) != limits.y:
+            raise ValueError(
+                "Choose a wider range to fit 32 distinct bins on each axis."
+            )
+        return self.model_copy(update={"window_histogram": window})
+
+
 def read_raster_paired_statistics(
     x_source: RasterData,
     y_source: RasterData,
@@ -269,7 +349,7 @@ def read_raster_paired_statistics(
     catalog_selection: CatalogSelectionSamplingArea | None = None,
     sampling_box: Wgs84SamplingBox | None = None,
     polygon_input: PolygonInputSamplingArea | None = None,
-) -> RasterPairedStatistics:
+) -> PairedRasterSample:
     """Read bounded paired values on X and align Y with nearest neighbor.
 
     The X raster is asymmetric by design: its geographic overlap window owns
@@ -441,21 +521,6 @@ def read_raster_paired_statistics(
     x_maximum = float(numpy.max(x_values))
     y_minimum = float(numpy.min(y_values))
     y_maximum = float(numpy.max(y_values))
-    counts_xy, x_edges, y_edges = numpy.histogram2d(
-        x_values,
-        y_values,
-        bins=(
-            build_raster_histogram_edges(
-                x_minimum, x_maximum, RASTER_PAIRED_STATISTICS_BIN_COUNT
-            ),
-            build_raster_histogram_edges(
-                y_minimum, y_maximum, RASTER_PAIRED_STATISTICS_BIN_COUNT
-            ),
-        ),
-    )
-    counts_yx = counts_xy.astype(numpy.int64).T
-    x_marginals = numpy.sum(counts_yx, axis=0)
-    y_marginals = numpy.sum(counts_yx, axis=1)
     source_width = int(x_window.width)
     source_height = int(x_window.height)
     is_exact = (
@@ -471,7 +536,7 @@ def read_raster_paired_statistics(
         if selected_bounds is not None
         else None
     )
-    return RasterPairedStatistics(
+    sample = PairedRasterSample(
         scope=scope,
         catalogSelection=(
             catalog_selection.resolved.selection if catalog_selection else None
@@ -492,11 +557,10 @@ def read_raster_paired_statistics(
         xMaximum=x_maximum,
         yMinimum=y_minimum,
         yMaximum=y_maximum,
-        histogram=RasterPairedHistogram(
-            xEdges=[float(edge) for edge in x_edges],
-            yEdges=[float(edge) for edge in y_edges],
-            counts=[[int(count) for count in row] for row in counts_yx],
-            xMarginalCounts=[int(count) for count in x_marginals],
-            yMarginalCounts=[int(count) for count in y_marginals],
+        histogram=_count_paired_histogram(
+            x_values, y_values, (x_minimum, x_maximum), (y_minimum, y_maximum)
         ),
     )
+    sample._x_values = x_values.tobytes()
+    sample._y_values = y_values.tobytes()
+    return sample

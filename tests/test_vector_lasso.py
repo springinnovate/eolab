@@ -336,6 +336,7 @@ def test_small_and_large_lassos_identify_every_feature(tmp_path: Path) -> None:
         for x, display in enumerate(shapes):
             original = polygons[x]
             assert display.geom_type == "Polygon" and display.covers(Point(x, 0))
+            assert display.is_valid and original.covers(display)
             if count == 14:
                 assert original.equals(display)
             else:
@@ -749,6 +750,14 @@ def test_private_lasso_uses_original_source_jobs_without_geoserver(
         assert response.status_code == 200, response.text
         value = response.json()
         assert value["matched"] == 1
+        assert value["fullyInside"] == 1
+        crossing = owner.post(
+            "/api/vector-sampling/lasso",
+            json={**body, "polygon": mapping(box(-1, -1, 0.004, 1))},
+            headers=HEADERS,
+        )
+        assert crossing.json()["featureIds"] == value["featureIds"]
+        assert crossing.json()["fullyInside"] == 0
         assert len(value["featureIds"]) == 1
         assert value["geometry"]["features"][0]["geometry"]["type"] == "Polygon"
         assert len(value["geometry"]["features"][0]["geometry"]["coordinates"]) == 2
@@ -870,7 +879,7 @@ def test_lasso_delivery_waits_for_native_exit(
                 ).status_code == 409
                 assert (
                     await client.put(
-                        url, headers=headers, params={"stage": "attributes"}
+                        url, headers=headers, params={"stage": "attributes"}, json=1
                     )
                 ).is_success
                 if outcome != "required_timeout":

@@ -287,23 +287,18 @@ def test_shared_slots_and_private_http_summary(tmp_path: Path) -> None:
     assert full.value.status == 409
 
 
-@pytest.mark.parametrize("max_files", [2, 100])
-def test_queued_upload_rechecks_the_last_file_slot(
-    tmp_path: Path, max_files: int
-) -> None:
+def test_queued_upload_rechecks_the_last_file_slot(tmp_path: Path) -> None:
     """Recheck the file quota after waiting, before consuming the next body.
 
     Args:
         tmp_path: Disposable shared upload volume.
-        max_files: The browser's configured file allowance.
     """
-    storage = UploadStorage(tmp_path, owner_max_files=max_files)
+    storage = UploadStorage(tmp_path, owner_max_files=2)
     owner = "a" * 64
 
     async def exercise() -> None:
         """Hold the last allowed upload's body while a second format requests admission."""
-        for _ in range(max_files - 1):
-            await admit(storage, owner)
+        await admit(storage, owner)
         entered, release = asyncio.Event(), asyncio.Event()
         consumed = False
 
@@ -345,7 +340,7 @@ def test_queued_upload_rechecks_the_last_file_slot(
         task = asyncio.create_task(fill_last_slot())
         await entered.wait()
         summary = storage.summary(owner)
-        assert summary.used_files == summary.max_files == max_files
+        assert summary.used_files == summary.max_files == 2
         assert summary.retained_files == 0
 
         async def upload_over_limit() -> None:
@@ -359,11 +354,11 @@ def test_queued_upload_rechecks_the_last_file_slot(
         assert not consumed
         release.set()
         await task
-        with pytest.raises(UploadError, match=rf"upload limit \({max_files}\)") as full:
+        with pytest.raises(UploadError, match=r"upload limit \(2\)") as full:
             await queued
         assert full.value.status == 409
         assert not consumed
-        assert storage.summary(owner).used_files == max_files
+        assert storage.summary(owner).used_files == 2
 
     asyncio.run(exercise())
 

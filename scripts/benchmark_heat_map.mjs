@@ -74,7 +74,8 @@ try {
             performance.setResourceTimingBufferSize(4096);
             const start = performance.now();
             input.value = String(next);
-            input.dispatchEvent(new Event(input.tagName === "SELECT" ? "change" : "input", {bubbles: true}));
+            input.dispatchEvent(new Event("input", {bubbles: true}));
+            input.dispatchEvent(new Event("change", {bubbles: true}));
             return start;
         }, value);
         const elapsed = await ready() - start;
@@ -89,7 +90,10 @@ try {
             publishedMs: resources.find(entry => entry.path.endsWith("/rendering/layers"))?.end,
             planMs: resources.find(entry => entry.path.endsWith("/map-rendering/plans"))?.end,
             lastTileMs: Math.max(0, ...resources.filter(entry => entry.path.endsWith("/wms")).map(entry => entry.end))};
-        if (action === "minimum") assert.equal(measurement.submitMs, undefined);
+        if (action === "minimum") {
+            assert.equal(measurement.submitMs, undefined);
+            assert.equal(measurement.publishedMs, undefined);
+        }
         console.log(JSON.stringify(measurement));
         measurements.push(measurement);
         prior = now;
@@ -108,7 +112,7 @@ try {
         await measure("single", first.locator('.heat-custom input[type="range"]'), i % 2 ? 96 : 3);
     }
     for (let i = 0; i < Number(edits); i++) {
-        await measure("minimum", page.locator("#heat-minimum"), i % 2 ? "1" : "all");
+        await measure("minimum", page.locator("#heat-minimum"), i % 2 ? 1 : view.layers.length);
     }
     for (const action of ["overall", "single", "minimum"]) {
         const times = measurements.filter(edit => edit.action === action).map(edit => edit.ms);

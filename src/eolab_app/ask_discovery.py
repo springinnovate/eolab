@@ -1,6 +1,8 @@
-"""Describe public Catalog records and installed tools for one Ask EOLabs turn."""
+"""Describe public Catalog records and installed tools for one Ask EOLab turn."""
 
 from collections.abc import Awaitable, Callable
+from itertools import count, islice
+from math import hypot
 import re
 from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, urlsplit
@@ -27,6 +29,9 @@ SEARCH_FIELDS = (
     "eolab_end_datetime_text",
 )
 CATALOG_PAGE_SIZE = 8
+SUMMARY_FIELD_CHARS = 160
+_CITATION = re.compile(r"\[\[([A-Za-z0-9_-]+)\]\]")
+_CITATION_PREFIX = re.compile(r"\[(?:\[[A-Za-z0-9_-]*\]?)?\Z")
 
 
 class LookupArguments(BaseModel):
@@ -36,7 +41,11 @@ class LookupArguments(BaseModel):
 
 
 class SearchDatasets(LookupArguments):
-    """Search for words within Catalog metadata, optionally limiting the dataset type."""
+    """Search for one input. All words must match the same record.
+
+    Use a separate query for a synonym or a different input. Supply only the
+    returned cursor to continue a search with the same words and dataset type.
+    """
 
     query: Annotated[str, Field(max_length=180)] = ""
     kind: Literal["any", "raster", "vector", "temporal", "nonspatial"] = "any"
@@ -54,49 +63,124 @@ def _selected_fields(value: dict[str, Any], names: tuple[str, ...]) -> dict[str,
     return {key: value[key] for key in names if value.get(key) is not None}
 
 
-def dataset_details(item: dict[str, Any]) -> dict[str, Any]:
-    """Extract measurement metadata, coverage, permissions and field meanings from a public STAC item."""
+def _read_grid_resolution(props: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the length of each pixel step in the grid's own coordinates.
+
+    Args:
+        props: Public raster or time cube properties from the Catalog.
+
+    Returns:
+        Column and row spacing with the EPSG code when known, or None for
+        records without a grid. A rotated grid has two offsets per step.
+    """
+    if transform := props.get("proj:transform"):
+        a, b, _, d, e, _ = transform[:6]
+        return {
+            "column_step": hypot(a, d),
+            "row_step": hypot(b, e),
+            "epsg": props.get("proj:epsg"),
+        }
+    dimensions = props.get("cube:dimensions", {})
+    x, y = dimensions.get("x", {}), dimensions.get("y", {})
+    if x.get("step") is not None and y.get("step") is not None:
+        crs = x.get("reference_system")
+        return {
+            "column_step": abs(x["step"]),
+            "row_step": abs(y["step"]),
+            "epsg": crs if isinstance(crs, int) else None,
+        }
+    return None
+
+
+def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str, Any]:
+    """Describe what a public Catalog record measures and how it can be used.
+
+    Args:
+        item: Catalog item projected for the current browser.
+        summary: Show a short sample of measurements for comparing search hits.
+
+    Returns:
+        Public evidence for Ask. Only an observation time or an explicit data
+        interval establishes observation dates. File times stay separate.
+    """
+
+    def select_measurement_fields(
+        source: dict[str, Any], names: tuple[str, ...]
+    ) -> dict[str, Any]:
+        """Select public measurement fields without cutting a unit or name in half.
+
+        Args:
+            source: One band, variable, column or field display setting.
+            names: The fields that describe this measurement.
+
+        Returns:
+            Short values in a search sample and complete values on inspection.
+        """
+        values = _selected_fields(source, names)
+        if not summary:
+            return values
+        return {
+            key: value
+            for key, value in values.items()
+            if not isinstance(value, str) or len(value) <= SUMMARY_FIELD_CHARS
+        }
+
     props = item["properties"]
     curated = props.get("eolab:metadata") or {}
     formats = props.get("eolab:field_formats") or {}
     columns = props.get("table:columns") or []
-    bands = [
-        _selected_fields(
-            band, ("name", "description", "unit", "scale", "offset", "data_type")
-        )
-        for asset in (item.get("assets") or {}).values()
-        for band in asset.get("raster:bands", [])
-    ]
+    bands = (item.get("assets") or {}).get("data", {}).get("raster:bands", [])
     variables = props.get("cube:variables") or {}
-    return {
-        "description": (curated.get("description") or props.get("description") or "")[
-            :2000
-        ]
-        or None,
+    dates = _selected_fields(props, ("datetime", "start_datetime", "end_datetime"))
+    basis = props.get("eolab:time_basis")
+    observed = basis == "observation" or "start_datetime" in dates
+    access = props.get(PUBLIC_ACCESS_KEY)
+    description = curated.get("description") or props.get("description") or ""
+    measurement_limit = 2 if summary else 24
+    details: dict[str, Any] = {
+        "description": description[: 320 if summary else 2000] or None,
         "coverage_bbox": item.get("bbox"),
-        "catalog_dates": _selected_fields(
-            props, ("datetime", "start_datetime", "end_datetime")
+        "observation_dates": dates if observed else None,
+        "resolution": _read_grid_resolution(props),
+        "access": (
+            _selected_fields(
+                access, ("allowed", "view", "analyze", "downloads", "shared_maps")
+            )
+            if access
+            else {"status": "public"}
         ),
-        "keywords": (curated.get("keywords") or props.get("keywords") or [])[:30],
-        "access": props.get(PUBLIC_ACCESS_KEY),
-        "bands": bands[:24],
+        "bands": [
+            select_measurement_fields(
+                band, ("name", "description", "unit", "scale", "offset", "data_type")
+            )
+            for band in bands[:measurement_limit]
+        ],
         "variables": {
-            name: _selected_fields(
+            name: select_measurement_fields(
                 variable, ("unit", "description", "eolab:time_support")
             )
-            for name, variable in list(variables.items())[:24]
+            for name, variable in islice(variables.items(), measurement_limit)
+            if not summary or len(name) <= SUMMARY_FIELD_CHARS
         },
         "fields": [
             {
-                **_selected_fields(column, ("name", "type", "description")),
-                **_selected_fields(
+                **select_measurement_fields(column, ("name", "type", "description")),
+                **select_measurement_fields(
                     formats.get(column["name"], {}), ("displayName", "unit")
                 ),
             }
-            for column in columns[:80]
+            for column in columns[: 4 if summary else 80]
         ],
         "field_count": len(columns),
     }
+    if study_time := curated.get("study_time"):
+        details["study_time"] = study_time[:200]
+    if summary:
+        return {key: value for key, value in details.items() if value is None or value}
+    details["catalog_dates"] = dates
+    details["time_basis"] = basis
+    details["keywords"] = (curated.get("keywords") or props.get("keywords") or [])[:30]
+    return details
 
 
 class AskDiscovery:
@@ -115,11 +199,17 @@ class AskDiscovery:
         self.url = catalog_url.rstrip("/")
         self.list_models = list_models
         self.references: dict[str, AskReference] = {}
+        self._reference_numbers = count(1)
         self.tool_details: dict[str, dict[str, Any]] = {}
         self.pages: dict[str, dict[str, Any]] = {}
+        self._citation_prefix = ""
 
     def functions(self) -> tuple[AskFunction, ...]:
-        """List read operations available to the model for this map."""
+        """List read operations available to the model for this map.
+
+        Returns:
+            Tool lookups and, when the map offers Catalog access, dataset lookups.
+        """
         tools = (
             AskFunction(
                 "list_tools",
@@ -138,7 +228,9 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Find real Catalog datasets by words and type. Try alternate terms. Follow a returned cursor for more results.",
+                    "Search one input per call. All words must match one record. "
+                    "Results sample the first bands, variables and fields, omitting long values. "
+                    "Try a synonym or follow next_cursor if none fits.",
                     SearchDatasets,
                     self.search,
                 ),
@@ -152,16 +244,68 @@ class AskDiscovery:
         return tools
 
     def _reference(self, ref: AskReference) -> str:
-        """Reuse a citation for the same verified source within this question."""
+        """Assign a number to a source once, even if its title or access changes.
+
+        Args:
+            ref: Current public identity and display title.
+
+        Returns:
+            A citation for this question. Numbers of withdrawn references stay
+            unused so an earlier citation cannot point to a different record.
+        """
         for key, existing in self.references.items():
-            if ref == existing:
+            if (
+                ref.kind == existing.kind
+                and ref.collection == existing.collection
+                and ref.id == existing.id
+                and ref.version == existing.version
+            ):
+                self.references[key] = ref
                 return key
-        key = ("D" if ref.kind == "dataset" else "T") + str(len(self.references) + 1)
+        key = ("D" if ref.kind == "dataset" else "T") + str(
+            next(self._reference_numbers)
+        )
         self.references[key] = ref
         return key
 
+    def _describe_match(self, item: dict[str, Any], *, summary: bool) -> dict[str, Any]:
+        """Bind a search hit or fresh description to its Catalog identity.
+
+        Args:
+            item: Public item with permissions for this browser.
+            summary: Limit measurement detail for a page of search hits.
+
+        Returns:
+            The current title, reference and evidence for choosing this dataset.
+        """
+        props = item["properties"]
+        ref = AskReference(
+            kind="dataset",
+            id=item["id"],
+            collection=item["collection"],
+            title=(props.get("eolab:metadata") or {}).get("title")
+            or props.get("title")
+            or item["id"],
+        )
+        return {
+            "reference": self._reference(ref),
+            **ref.model_dump(exclude_none=True),
+            **dataset_details(item, summary=summary),
+        }
+
     async def search(self, args: SearchDatasets) -> dict[str, Any]:
-        """Read a bounded page of actual matches and return an opaque continuation when available."""
+        """Read one page for one input using the current browser's permissions.
+
+        Args:
+            args: Words and optional type, or a continuation issued this turn.
+
+        Returns:
+            Distinct Catalog items and an opaque continuation when available,
+            or an error for an unknown cursor.
+
+        Raises:
+            httpx2.HTTPError: The Catalog could not serve the search.
+        """
         if args.cursor:
             body = self.pages.get(args.cursor)
             if body is None:
@@ -205,29 +349,10 @@ class AskDiscovery:
         response = await self.client.post(self.url + "/search", json=body)
         response.raise_for_status()
         page = response.json()
-        matches = []
+        matches = {}
         for raw in page["features"][:CATALOG_PAGE_SIZE]:
-            item = await public_catalog_result(raw)
-            props = item["properties"]
-            title = (
-                (props.get("eolab:metadata") or {}).get("title")
-                or props.get("title")
-                or item["id"]
-            )
-            ref = AskReference(
-                kind="dataset",
-                id=item["id"],
-                collection=item["collection"],
-                title=title,
-            )
-            matches.append(
-                {
-                    "reference": self._reference(ref),
-                    **ref.model_dump(exclude_none=True),
-                    "description": dataset_details(item)["description"],
-                    "access": props.get(PUBLIC_ACCESS_KEY),
-                }
-            )
+            match = self._describe_match(await public_catalog_result(raw), summary=True)
+            matches[match["reference"]] = match
         cursor = None
         for link in page.get("links", []):
             if link.get("rel") == "next":
@@ -238,10 +363,22 @@ class AskDiscovery:
                     cursor = "page-" + str(len(self.pages) + 1)
                     self.pages[cursor] = {**body, "token": token}
                 break
-        return {"matches": matches, "next_cursor": cursor}
+        return {"matches": list(matches.values()), "next_cursor": cursor}
 
     async def dataset(self, args: DescribeReference) -> dict[str, Any]:
-        """Re-read a previously found item and expose its current public measurement details."""
+        """Refresh a dataset's title, measurements and permitted operations.
+
+        Args:
+            args: A reference from this turn's search results.
+
+        Returns:
+            Current public details or an error for an unknown or retired item.
+            Retired items lose their citation.
+
+        Raises:
+            httpx2.HTTPError: The Catalog could not serve the item.
+            ValueError: The Catalog returned a different identity.
+        """
         ref = self.references.get(args.reference)
         if ref is None or ref.kind != "dataset":
             return {"error": "Choose a dataset reference from a catalog search."}
@@ -249,11 +386,7 @@ class AskDiscovery:
         if item is None:
             del self.references[args.reference]
             return {"error": "This dataset is no longer available."}
-        return {
-            "reference": args.reference,
-            **ref.model_dump(exclude_none=True),
-            **dataset_details(await public_catalog_result(item)),
-        }
+        return self._describe_match(await public_catalog_result(item), summary=False)
 
     async def tools(self, _: LookupArguments) -> dict[str, Any]:
         """List tools this map offers, using the deployment's live recipe inventory."""
@@ -324,6 +457,23 @@ class AskDiscovery:
             args.reference, {"error": "Choose an available reference from list_tools."}
         )
 
+    def preview_text(self, delta: str | None) -> str:
+        """Withhold citation codes until the final answer has verified references.
+
+        Args:
+            delta: Provisional text or None when a lookup replaces the preview.
+
+        Returns:
+            New display text. A partial citation stays pending across chunks.
+        """
+        if delta is None:
+            self._citation_prefix = ""
+            return ""
+        text = self._citation_prefix + delta
+        suffix = _CITATION_PREFIX.search(text)
+        self._citation_prefix = suffix[0] if suffix else ""
+        return _CITATION.sub("", text[: suffix.start()] if suffix else text)
+
     def cited_answer(self, answer: AskAnswer) -> AskAnswer:
         """Convert citations into text and navigable references verified during this turn."""
         cited: dict[str, AskReference] = {}
@@ -336,5 +486,5 @@ class AskDiscovery:
             cited[key] = self.references[key]
             return f"[{list(cited).index(key)+1}]"
 
-        text = re.sub(r"\[\[([A-Za-z0-9_-]+)\]\]", replace, answer.answer)
+        text = _CITATION.sub(replace, answer.answer)
         return AskAnswer(answer=text, references=list(cited.values()))

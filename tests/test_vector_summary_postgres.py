@@ -327,53 +327,28 @@ def test_wide_summary_preserves_every_selected_field(
         assert {name: feature.properties[f"sum_{name}"] for name in fields} == fields
 
 
-def test_model_admits_a_group_without_consuming_shared_staging(
+def test_model_admits_a_drawing_without_consuming_shared_staging(
     model_boundary: Any, store: PostgresJobStore
 ) -> None:
-    """Attach 32 drawings to one run while an unrelated sampling area occupies a staging slot."""
+    """Keep a drawing attachment separate from an unrelated staged sampling area.
+
+    Args:
+        model_boundary: Model API client and worker for submitting and running clips.
+        store: Disposable job database used to check input ownership and expiry.
+    """
     client, worker, _ = model_boundary
     geometry = rectangle(0.1, 9.1, 0.3, 9.3)
     sampled = client.post(
         "/api/processing/polygon-areas", json={"polygons": [geometry]}, headers=HEADERS
     )
     assert sampled.status_code == 200
-    documents = {}
-    members = []
-    for index in range(32):
-        key = uuid4().hex
-        document = json.dumps(
-            {
-                "type": "FeatureCollection",
-                "name": f"Layer {index}",
-                "features": [
-                    {
-                        "type": "Feature",
-                        "id": str(index),
-                        "properties": {"name": "Survey"},
-                        "geometry": geometry,
-                    }
-                ],
-            },
-            separators=(",", ":"),
-        ).encode()
-        documents[key] = document
-        selection = {
-            "kind": "capturedVector",
-            "layerName": "features",
-            "filter": {},
-            "reference": {"id": key, "sha256": hashlib.sha256(document).hexdigest()},
-        }
-        members.append({"label": f"Layer {index}", "selection": selection})
+    selection, documents = drawing_input(geometry)
     run = model_request(
         client,
         "raster-clip",
         inputs={
             "raster": SOURCE,
-            "area": {
-                "kind": "polygonGroup",
-                "name": "Survey areas",
-                "members": members,
-            },
+            "area": {"kind": "catalogSelection", "selection": selection},
         },
     )
     payload = b"\n".join(
@@ -387,7 +362,7 @@ def test_model_admits_a_group_without_consuming_shared_staging(
     headers = {**HEADERS, "Content-Type": "application/x-ndjson"}
     rejected = client.post(
         path,
-        content=payload.replace(b'"name":"Survey"', b'"name":"Changed"', 1),
+        content=payload.replace(b'"name":"Chosen"', b'"name":"Changed"', 1),
         headers=headers,
     )
     assert rejected.status_code == 422, rejected.text
@@ -417,7 +392,7 @@ def test_model_admits_a_group_without_consuming_shared_staging(
     assert submit(client, run)["jobId"] == job_id
     # Polygon-area calculations accept a staged boundary, but cannot use a retained feature collection as one.
     valid = {**request_body(polygonArea=sampled.json()["polygonArea"]), "requestId": uuid4().hex}
-    invalid = {**valid, "requestId": uuid4().hex, "polygonArea": members[0]["selection"]["reference"]}
+    invalid = {**valid, "requestId": uuid4().hex, "polygonArea": selection["reference"]}
     batch = client.post(
         ENDPOINT + "/batch", json={"items": [valid, invalid]}, headers=HEADERS,
     ).json()["items"]
@@ -447,9 +422,7 @@ def test_duplicate_preserves_drawing_intersection(
     selected = SavedDrawingReference(
         drawingLayerId=uuid4(),
         revision=revision,
-        featureIds=tuple(
-            str(uuid4()) for _ in range(450 if origin == "attachment" else 1)
-        ),
+        featureIds=(str(uuid4()),),
     )
 
     async def read_filter(
@@ -477,7 +450,6 @@ def test_duplicate_preserves_drawing_intersection(
 
     service.read_filter_drawing = read_filter
     target, documents = drawing_input(geometry)
-    saved_doc = json.dumps({"name": "Creek boundary", "polygons": [geometry] * len(selected.featureIds)}).encode()
     if origin == "device":
         area = client.post(
             "/api/processing/polygon-areas",
@@ -487,8 +459,16 @@ def test_duplicate_preserves_drawing_intersection(
     elif origin == "saved":
         area = selected.model_dump(mode="json")
     elif origin == "attachment":
-        assert len(saved_doc) > 16 * 1024
+        document = {"name": "Creek boundary", "polygons": [geometry]}
+        first_size = len(json.dumps(document).encode())
+        extra_size = len(json.dumps(geometry).encode()) + len(b", ")
+        extra_count = (16 * 1024 - first_size) // extra_size + 1
+        saved_doc = json.dumps(
+            {**document, "polygons": [geometry] * (1 + extra_count)}
+        ).encode()
+        assert 16 * 1024 < len(saved_doc) <= 16 * 1024 + extra_size
         area = {"id": uuid4().hex, "sha256": hashlib.sha256(saved_doc).hexdigest()}
+        documents[area["id"]] = saved_doc
     if origin == "retained_vector":
         operand, attached = drawing_input(geometry)
         documents.update(attached)
@@ -511,8 +491,6 @@ def test_duplicate_preserves_drawing_intersection(
             "area": {"kind": "catalogSelection", "selection": target},
         },
     )
-    if origin == "attachment":
-        documents[area["id"]] = saved_doc
     job = submit(client, request, documents)
     url = "/api/processing/jobs/" + job["jobId"]
     saved_run = client.get(url + "/invocation").json()

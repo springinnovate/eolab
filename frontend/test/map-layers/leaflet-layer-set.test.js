@@ -297,6 +297,44 @@ test("local layers interleave with source grids and never enter a server composi
     assert.deepEqual(composites.at(-1), [{layerName: "eolab:raster", opacity: 1}]);
 });
 
+test("reference toggles reuse the selected composite and respect rendering availability and ordinary visibility", () => {
+    const map = {attached: new Set(), removeLayer(layer) { this.attached.delete(layer); }};
+    const stacks = [];
+    const layers = new LeafletLayerSet(map, {clear() {}, update(stack) { stacks.push(stack); }});
+    const heat = [{layerName: "eolab:heat", opacity: 1}];
+    const rows = ["places", "rivers", "rain"].map(key => ({
+        key, visible: key !== "places", opacity: 0.7, available: true,
+        descriptor: {layerName: key, styleName: "style-" + key},
+    }));
+    for (const row of rows) layers.add(row.key, createLayer(), row);
+    layers.render(rows);
+    const ordinary = stacks.at(-1);
+    const rivers = layers.get("rivers"), places = layers.get("places");
+    layers.setDisplayOverlays(["rivers"]);
+    layers.setDisplayOverride([]);
+    assert.deepEqual(map.attached, new Set([rivers]), "keep the reference while computing");
+    layers.setDisplayOverride(heat);
+    const updates = stacks.length;
+    layers.setDisplayOverlays(["places", "rivers"]);
+    assert.deepEqual(map.attached, new Set([places, rivers]));
+    assert.ok(places.zIndex > rivers.zIndex);
+    assert.equal(places.opacity, 0.7);
+    layers.setDisplayOverlays(["places"]);
+    assert.deepEqual(map.attached, new Set([places]));
+    assert.equal(stacks.length, updates, "leave the prepared heat tiles alone");
+    layers.render([{...rows[0], available: false}, ...rows.slice(1)]);
+    assert.equal(map.attached.size, 0, "an unavailable layer stays off even when selected");
+    layers.render(rows);
+    assert.deepEqual(map.attached, new Set([places]));
+    layers.setDisplayOverride(heat);
+    assert.deepEqual(map.attached, new Set([places]), "repainting counts keeps references in place");
+    layers.setDisplayOverride(null);
+    assert.equal(map.attached.size, 0);
+    assert.deepEqual(stacks.at(-1), ordinary, "restore ordinary visibility and styles");
+    layers.setDisplayOverride(heat);
+    assert.equal(map.attached.size, 0, "overlays do not leak into another display");
+});
+
 test("exclusive map display suppresses mixed overlays and restores the latest ordinary stack", () => {
     const map = {attached: new Set(), removeLayer(layer) { this.attached.delete(layer); }};
     const stacks = [];

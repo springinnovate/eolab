@@ -317,7 +317,7 @@ export class RasterSeriesPlotsView {
         const valueAxisLabel = formatRasterLabelWithUnit("Value", units.length === 1 ? values[0].unit : "");
         const excluded = plot.scale === "log" ? values.filter(point => point.yValue <= 0).length : 0;
         const unitsText = units.length > 1 ? `Mixed units: ${units.join(", ")}. Assign statistics to separate plots if needed.` : "";
-        note.textContent = [unitsText, excluded ? `Log scale omits ${excluded} zero or negative ${excluded === 1 ? "value" : "values"}; see the table or CSV.` : "",
+        note.textContent = [unitsText, excluded ? `Log scale omits ${excluded} zero or negative ${excluded === 1 ? "value" : "values"}; see Table or Download CSV.` : "",
             state.chartType === "bar" && (plot.scale === "log" || plot.bounds && (plot.bounds[0] > 0 || plot.bounds[1] < 0)) ? "Bars start at the displayed axis bound." : ""].filter(Boolean).join(" ");
         note.hidden = !note.textContent;
         for (const [index, statistic] of statistics.entries()) {
@@ -337,9 +337,9 @@ export class RasterSeriesPlotsView {
         if (chart.hidden) chart.setAttribute("hidden", "");
         else chart.removeAttribute("hidden");
         empty.hidden = !chart.hidden;
-        empty.textContent = !statistics.length ? "Choose this plot beside a statistic to show it here."
+        empty.textContent = !statistics.length ? `Assign a statistic to Plot ${plot.displayNumber}.`
             : excluded && excluded === values.length ? "No positive values to plot. Choose Linear to see these results."
-            : "Waiting for statistic values.";
+            : state.busy ? "Waiting for statistic values." : "No values to plot. See Table for details.";
         if (!chart.hidden) elements.domains = renderOrdinalSeriesChart({
             documentContext: this.document, chart, series: coordinates, chartType: state.chartType, yScale: plot.scale,
             width: chart.clientWidth, height: 260 + Math.max(0, (plot.axisFontSize ?? 11) - 11) * 5,

@@ -36,23 +36,23 @@ test("Catalog state replaces visual classes and announces only changes", () => {
 
   applyCatalogSystemState(
     elements,
-    "Catalog: connected · 42 Items",
+    "Catalog: connected · 42 datasets",
     "is-connected",
   );
 
   assert.equal(classNames.has("is-warning"), false);
   assert.equal(classNames.has("is-connected"), true);
   assert.equal(announcementClasses.has("visually-hidden"), true);
-  assert.equal(elements.stateText.textContent, "Catalog: connected · 42 Items");
+  assert.equal(elements.stateText.textContent, "Catalog: connected · 42 datasets");
   assert.equal(
     elements.stateAnnouncement.textContent,
-    "Catalog: connected · 42 Items",
+    "Catalog: connected · 42 datasets",
   );
 
   elements.stateAnnouncement.textContent = "announcement unchanged";
   applyCatalogSystemState(
     elements,
-    "Catalog: connected · 42 Items",
+    "Catalog: connected · 42 datasets",
     "is-connected",
   );
   assert.equal(elements.stateAnnouncement.textContent, "announcement unchanged");
@@ -70,6 +70,16 @@ test("Catalog state replaces visual classes and announces only changes", () => {
   applyCatalogSystemState(elements, "Catalog: connecting");
   assert.equal(announcementClasses.has("visually-hidden"), true);
   assert.equal(elements.stateAnnouncement.textContent, "Catalog: connecting");
+});
+
+test("search errors point to the recovery actions that are present in the Catalog", () => {
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(markup, /aria-label="More catalog actions"[\s\S]*?id="refresh-catalog"[^>]*>Refresh results/);
+  assert.match(markup, /id="retry-catalog-page"[^>]*>Retry/);
+  assert.match(source, /Couldn’t search the Catalog.*More catalog actions.*Refresh results/);
+  assert.match(source, /Couldn’t load more results.*Retry/);
+  assert.doesNotMatch(source, /catalogSummaryElement.textContent = catalogError|load more results.*catalogError/);
 });
 
 test("Catalog scan controls use a native system-state disclosure", () => {
@@ -97,7 +107,7 @@ test("Catalog scan controls use a native system-state disclosure", () => {
     /class="system-state-details-body catalog-system-state-body"\s*role="region"\s*aria-label="Catalog scanning controls"\s*tabindex="0"/,
   );
   assert.match(catalogDisclosureMarkup, /id="start-scan"/);
-  assert.match(catalogDisclosureMarkup, />Scan locations<\/strong>/);
+  assert.match(catalogDisclosureMarkup, />Catalog folders<\/strong>/);
   assert.match(catalogDisclosureMarkup, /id="scan-locations"/);
   assert.match(catalogDisclosureMarkup, /id="scan-status-disclosure"/);
   assert.match(catalogDisclosureMarkup, /id="scan-errors-disclosure"/);
@@ -136,7 +146,7 @@ test("A running scan reveals the outer Catalog menu only on state transition", (
   assert.equal(elements.scanStatus.open, false);
 });
 
-test("Scan locations replace the loading state with configured paths", () => {
+test("Catalog folders replace the loading state with configured paths", () => {
   const children = [];
   const listElement = {
     ownerDocument: {

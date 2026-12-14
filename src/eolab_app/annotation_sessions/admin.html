@@ -10,12 +10,12 @@
 <body>
 <main>
   <h1>EOLab administration</h1>
-  <p>Administration for this site. <a href="/">Open map</a></p>
+  <p><a href="/">Open map</a></p>
   <section aria-labelledby="catalog-keys-title">
     <h2 id="catalog-keys-title">Catalog access keys</h2>
     <form id="catalog-key-issue">
       <label>Folder group <select id="key-group"></select></label>
-      <label><input type="checkbox" id="key-ask"> Use Ask EOLabs</label>
+      <label><input type="checkbox" id="key-ask"> Allow Ask EOLab</label>
       <label>Recipient <input id="key-recipient" maxlength="180" required></label>
       <label>Expires (optional, local time) <input type="datetime-local" id="key-expiry"></label>
       <button type="submit">Issue key</button>
@@ -26,17 +26,17 @@
     <dialog id="issued-key-dialog" aria-labelledby="issued-key-title">
       <h3 id="issued-key-title">Catalog access key</h3>
       <p>Copy this key now and send it privately to the recipient. It is shown once.</p>
-      <label>Key block <textarea id="issued-key" rows="6" cols="48" readonly></textarea></label>
+      <label>Access key <textarea id="issued-key" rows="6" cols="48" readonly></textarea></label>
       <button type="button" id="copy-issued-key">Copy key</button>
       <form method="dialog"><button type="submit">Done</button></form>
     </dialog>
   </section>
-  <h2>Habitat cached inputs</h2>
+  <h2>Habitat inputs</h2>
   <p><a href="/admin-eolab/habitat">Manage cached inputs</a> to check and prepare
     Earth Engine inputs for named Catalog areas and assessment years.</p>
   <h2>Published maps</h2>
-  <p>Delete makes a map's link unavailable without deleting its shared layers.
-    Deleted maps remain here indefinitely for Undo, keep their URLs reserved, and count toward capacity.</p>
+  <p>Deleting a map disables its link and keeps its shared layers.
+    Deleted maps can be restored at any time. They keep their URLs and count toward capacity.</p>
   <button id="refresh-maps" type="button">Refresh maps</button>
   <p id="maps-status" role="status" aria-live="polite">Loading published maps…</p>
   <div class="table-scroll">
@@ -47,16 +47,16 @@
     </table>
   </div>
   <h2>Shared layers</h2>
-  <p>Delete stops access to a shared layer. Undo restores its polygons, contributors and
-    share code. Deleted layers remain here indefinitely for Undo and count toward capacity;
-    local copies are not removed.</p>
+  <p>Deleting a layer stops access. Restore brings back its polygons, contributors and
+    join code. Deleted layers count toward capacity and can be restored at any time.
+    Local copies are unchanged.</p>
   <button id="refresh" type="button">Refresh list</button>
   <p id="status" role="status" aria-live="polite">Loading shared layers…</p>
   <div class="table-scroll">
     <table>
       <caption>Active and deleted shared layers</caption>
       <thead><tr><th scope="col">Layer</th><th scope="col">Contributors</th>
-        <th scope="col">Polygons</th><th scope="col">Share code</th>
+        <th scope="col">Polygons</th><th scope="col">Join code</th>
         <th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
       <tbody id="layers"></tbody>
     </table>
@@ -65,7 +65,7 @@
 <dialog id="confirm-delete" aria-labelledby="confirm-title" aria-describedby="confirm-description">
   <h2 id="confirm-title">Delete shared layer?</h2>
   <p id="confirm-description"></p>
-  <p>You can undo this here. Local copies are not removed.</p>
+  <p>You can restore it here. Local copies are unchanged.</p>
   <button id="cancel-delete" type="button" autofocus>Cancel</button>
   <button id="accept-delete" type="button" class="delete">Delete layer</button>
 </dialog>

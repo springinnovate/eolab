@@ -5,7 +5,9 @@ import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 import net.opengis.wfs.FeatureCollectionType;
@@ -14,6 +16,7 @@ import org.geoserver.feature.RetypingFeatureCollection;
 import org.geoserver.json.GeoJSONBuilder;
 import org.geoserver.json.GeoJSONFeatureWriter;
 import org.geoserver.wms.GetFeatureInfoRequest;
+import org.geoserver.wms.WMS;
 import org.geoserver.wms.featureinfo.GetFeatureInfoOutputFormat;
 import org.geotools.api.feature.Feature;
 import org.geotools.api.feature.simple.SimpleFeature;
@@ -23,13 +26,22 @@ import org.geotools.api.referencing.FactoryException;
 import org.geotools.api.referencing.crs.CoordinateReferenceSystem;
 import org.geotools.api.referencing.operation.TransformException;
 import org.geotools.data.DataUtilities;
+import org.geotools.data.collection.ListFeatureCollection;
+import org.geotools.data.simple.SimpleFeatureCollection;
 import org.geotools.feature.FeatureCollection;
 import org.geotools.feature.simple.SimpleFeatureTypeBuilder;
+import org.geotools.geometry.jts.JTS;
 import org.geotools.geometry.jts.ReferencedEnvelope;
+import org.geotools.referencing.CRS;
 import org.geotools.referencing.crs.DefaultGeographicCRS;
+import org.geotools.referencing.operation.transform.AffineTransform2D;
+import org.geotools.referencing.operation.transform.ConcatenatedTransform;
+import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.CoordinateSequence;
 import org.locationtech.jts.geom.CoordinateSequenceFilter;
 import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.Lineal;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,7 +75,7 @@ public final class VectorFeatureInfoOutputFormat extends GetFeatureInfoOutputFor
     }
 
     /**
-     * Encode already matched features with their original IDs, attributes and WGS84 bounds.
+     * Encode matched features with their original IDs, attributes and WGS84 bounds, nearest line first.
      *
      * GeoServer owns matching, source access and the feature-count limit. This writer
      * retains no geometry and opens no source. Null, empty or unprojectable geometry
@@ -103,13 +115,59 @@ public final class VectorFeatureInfoOutputFormat extends GetFeatureInfoOutputFor
                                     || requestedProperties.contains(attribute.getLocalName())))
                     .map(attribute -> attribute.getLocalName())
                     .toArray(String[]::new);
-            collections.add(new RetypingFeatureCollection(simple,
+            collections.add(new RetypingFeatureCollection(nearestLinesFirst(simple, request),
                     SimpleFeatureTypeBuilder.retype(schema, fields)));
         }
         boolean omitPointBounds = Boolean.parseBoolean(String.valueOf(
                 request.getGetMapRequest().getFormatOptions().get("eolabOmitPointBounds")));
         new FeatureBoundsWriter(geoServer, omitPointBounds).write(collections, output,
                 results.getNumberOfFeatures(), false);
+    }
+
+    /**
+     * Order the bounded line matches by distance to the click in the requested map's pixels.
+     * Keep source order at ties and leave other geometry families and their streaming reads alone.
+     * Only the original features enter the encoder, so their bounds retain the source CRS.
+     *
+     * @param matches GeoServer's filtered, count-limited results for one layer
+     * @param request map projection, viewport and clicked pixel
+     * @return nearest line first, or the original order when distances are unavailable
+     */
+    private static SimpleFeatureCollection nearestLinesFirst(
+            SimpleFeatureCollection matches, GetFeatureInfoRequest request) {
+        var map = request.getGetMapRequest();
+        var schema = matches.getSchema();
+        var primary = schema.getGeometryDescriptor();
+        if (primary == null || map.getBbox() == null || map.getCrs() == null
+                || primary.getCoordinateReferenceSystem() == null) return matches;
+        Class<?> binding = primary.getType().getBinding();
+        if (!Lineal.class.isAssignableFrom(binding) && binding != Geometry.class) return matches;
+
+        var bounds = new ReferencedEnvelope(map.getBbox(), map.getCrs());
+        var toPixel = new AffineTransform2D(WMS.worldToScreenTransform(bounds, map.getWidth(), map.getHeight()));
+        var click = new GeometryFactory().createPoint(new Coordinate(request.getXPixel(), request.getYPixel()));
+        List<SimpleFeature> lines = new ArrayList<>();
+        try (var iterator = matches.features()) {
+            while (iterator.hasNext()) lines.add(iterator.next());
+        }
+        var ordered = new ListFeatureCollection(schema, lines);
+        if (lines.size() < 2) return ordered;
+        try {
+            var toMap = CRS.findMathTransform(primary.getCoordinateReferenceSystem(), map.getCrs(), true);
+            var toScreen = ConcatenatedTransform.create(toMap, toPixel);
+            var distance = new IdentityHashMap<SimpleFeature, Double>();
+            for (SimpleFeature line : lines) {
+                if (!(line.getDefaultGeometry() instanceof Geometry shape)
+                        || !(shape instanceof Lineal) || shape.isEmpty()) return ordered;
+                double pixels = JTS.transform(shape, toScreen).distance(click);
+                if (!Double.isFinite(pixels)) return ordered;
+                distance.put(line, pixels);
+            }
+            lines.sort(Comparator.comparingDouble(distance::get));
+        } catch (FactoryException | TransformException | IllegalArgumentException error) {
+            // A missing transform must not hide otherwise inspectable attributes.
+        }
+        return ordered;
     }
 
     /**

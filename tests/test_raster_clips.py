@@ -4,6 +4,9 @@ import asyncio
 from dataclasses import replace
 import hashlib
 import json
+from multiprocessing import get_context
+from multiprocessing.connection import wait
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 import time
 import tracemalloc
@@ -23,12 +26,9 @@ from eolab_app.execution.bounded_process import (
     run_bounded_process,
 )
 from eolab_app.processing.models import ProcessingError
-from eolab_app.attribute_filter import VectorFilter
 from eolab_app.processing.clip_models import (
     ClipArea,
     ClipInputs,
-    ClipPolygonGroup,
-    ClipPolygonGroupMember,
     ClipSpec,
 )
 from eolab_app.processing import raster_clip
@@ -199,17 +199,14 @@ def test_clip_starts_reading_before_allocating_all_source_block_indexes(
         tracemalloc.stop()
 
 
-@pytest.mark.parametrize("group_sources", [False, True])
 def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
     tmp_path: Path,
-    group_sources: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Mask polygon exteriors/holes while retaining valid zeros without a sentinel.
 
     Args:
         tmp_path: Isolated test storage.
-        group_sources: Read the overlapping features from separate source layers.
         monkeypatch: Record real source-data reads for the sparse selection.
     """
     path = write_source(tmp_path / "zero.tif", numpy.zeros((260, 100), dtype="uint8"))
@@ -226,61 +223,13 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
         "coordinates": [[[[0.5, 9.5], [0.8, 9.5], [0.8, 9.8], [0.5, 9.8], [0.5, 9.5]]]],
     }
     distant = mapping(box(0.12, 7.61, 0.25, 7.76))
-    if group_sources:
-        omitted = {
-            "type": "Polygon",
-            "coordinates": [
-                [[0.34, 9.34], [0.44, 9.34], [0.44, 9.44], [0.34, 9.44], [0.34, 9.34]]
-            ],
-        }
-        outside = {
-            "type": "Polygon",
-            "coordinates": [
-                [[2.0, 9.1], [2.9, 9.1], [2.9, 9.9], [2.0, 9.9], [2.0, 9.1]]
-            ],
-        }
-        sources = (
-            write_selection(tmp_path / "boundary.gpkg", [polygon, distant]),
-            write_selection(
-                tmp_path / "overlap.gpkg",
-                [overlap, omitted],
-                values=[1, 0],
-                candidate=VectorFilter.model_validate(
-                    {
-                        "enabled": True,
-                        "match": "all",
-                        "rules": [{"field": "selected", "operator": "eq", "value": 1}],
-                    }
-                ),
-            ),
-            write_selection(tmp_path / "outside.gpkg", [outside]),
-            write_selection(tmp_path / "empty.gpkg", []),
-        )
-        area = ClipArea(
-            kind="polygonGroup",
-            bounds=(0.1, 7.61, 2.9, 9.9),
-            polygonGroup=ClipPolygonGroup(
-                kind="polygonGroup",
-                name="Selected basins",
-                members=tuple(
-                    ClipPolygonGroupMember(
-                        label=source.path.stem, selection=source.selection
-                    )
-                    for source in sources
-                ),
-            ),
-            resolvedGroup=sources,
-        )
-    else:
-        selected = write_selection(
-            tmp_path / "selected.gpkg", [polygon, overlap, distant]
-        )
-        area = ClipArea(
-            kind="catalogSelection",
-            bounds=(0.1, 7.61, 0.9, 9.9),
-            catalogSelection=selected.selection,
-            resolved=selected,
-        )
+    selected = write_selection(tmp_path / "selected.gpkg", [polygon, overlap, distant])
+    area = ClipArea(
+        kind="catalogSelection",
+        bounds=(0.1, 7.61, 0.9, 9.9),
+        catalogSelection=selected.selection,
+        resolved=selected,
+    )
     spec = make_spec(path, area)
     attempt = tmp_path / "attempt"
     attempt.mkdir()
@@ -316,13 +265,9 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
         assert result.read(1, masked=True).count() == artifact.valid_pixels
         assert numpy.all(result.read(1) == 0)
         assert 0 < artifact.valid_pixels < result.width * result.height
-    if group_sources:
-        provenance = json.loads((attempt / "provenance.json").read_text())
-        assert (
-            ClipPolygonGroup.model_validate(provenance["area"]["polygonGroup"])
-            == area.polygonGroup
-        )
-        assert str(tmp_path) not in json.dumps(provenance)
+    provenance = json.loads((attempt / "provenance.json").read_text())
+    assert provenance["area"] == area.model_dump(mode="json")
+    assert str(tmp_path) not in json.dumps(provenance)
 
 
 @pytest.mark.parametrize(
@@ -397,17 +342,34 @@ def _slow_writer(queue: object, path: Path) -> None:
 
 def test_supervisor_stops_native_work_on_deadline_and_cancellation(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A timed-out or cancelled child cannot keep writing after capacity returns.
 
     Args:
         tmp_path: Isolated late-side-effect markers.
+        monkeypatch: Observe real process exit before the supervisor closes its handle.
     """
+    process_type = get_context("spawn").Process
+    close = process_type.close
+    exits: list[bool] = []
+
+    def observe_exit(process: BaseProcess) -> None:
+        """Record whether the child has exited before releasing its handle.
+
+        Args:
+            process: Spawned child being closed by the supervisor.
+        """
+        exits.append(bool(wait([process.sentinel], timeout=0)))
+        close(process)
+
+    monkeypatch.setattr(process_type, "close", observe_exit)
 
     async def exercise() -> None:
         """Exercise both caller cancellation and the hard deadline."""
         with pytest.raises(ProcessDeadlineError):
             await run_bounded_process(_slow_writer, (tmp_path / "deadline",), 0.01)
+        assert exits == [True]
         task = asyncio.create_task(
             run_bounded_process(_slow_writer, (tmp_path / "cancelled",), 10)
         )
@@ -415,7 +377,7 @@ def test_supervisor_stops_native_work_on_deadline_and_cancellation(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await asyncio.sleep(2.2)
+        assert exits == [True, True]
         assert not list(tmp_path.iterdir())
 
     asyncio.run(exercise())

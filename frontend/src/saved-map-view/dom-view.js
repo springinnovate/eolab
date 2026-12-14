@@ -66,16 +66,15 @@ function showModelChoices(fields, settings, models) {
     const status = fields.querySelector("[data-visitor-model-status]");
     let message = "";
     if (models === undefined) {
-        message = settings === undefined
-            ? "Loading model choices. You can turn off Run models to save now." : "Loading model choices…";
+        message = "Loading data tools…";
     } else if (models === null) {
         message = settings === undefined
-            ? "The model list could not load. Reopen these settings to try again, or turn off Run models to save."
-            : "The model list could not load. Your saved choices are shown. Reopen these settings to try again.";
+            ? "Couldn’t load the tool list. Turn off Data tools to publish without them."
+            : "Couldn’t load the tool list. Showing saved choices.";
     } else if ([...selected].some(id => !titles.has(id))) {
-        message = "Keep unavailable models selected for when they return, or uncheck them to remove them.";
+        message = "Selected tools will become available to visitors when they return.";
     } else if (titles.size === 0) {
-        message = "This site has no models available in Data tools.";
+        message = "No data tools available.";
     }
     status.textContent = message;
     status.hidden = !message;
@@ -192,6 +191,7 @@ export class SavedMapViewDomView {
             savePublishedMap: event => {
                 event.preventDefault();
                 onSavePublishedMap({
+                    ...this.#selectedLayers("#edit-map-pins"),
                     title: this.document.querySelector("#published-map-edit-title").value,
                     subtitle: this.document.querySelector("#published-map-edit-subtitle").value,
                     visitorControls: readVisitorControls(this.editVisitorControls),
@@ -199,7 +199,7 @@ export class SavedMapViewDomView {
             },
             publish: event => {
                 event.preventDefault();
-                onPublish({ title: this.publishTitle.value, subtitle: this.publishSubtitle.value,
+                onPublish({ ...this.#selectedLayers("#publish-map-layers"), title: this.publishTitle.value, subtitle: this.publishSubtitle.value,
                     slug: this.publishSlug.value, visitorControls: readVisitorControls(this.publishVisitorControls) });
             },
             visitorChoice: event => updateVisitorChoiceInputs(event.currentTarget),
@@ -282,7 +282,7 @@ export class SavedMapViewDomView {
         link.href = `/maps/${encodeURIComponent(saved.slug)}`;
         link.textContent = link.href;
         this.document.querySelector("#published-map-save").disabled = false;
-        this.showPublishedMapEditStatus(complete ? "Ready to edit." : "Some map contents or settings could not load. Review the map and any Unavailable layers before saving.");
+        this.showPublishedMapEditStatus(complete ? "" : "Some layers or settings didn’t load. Review the map before saving.");
         return this.#showVisitorChoices(this.editVisitorControls, saved.view.visitorControls, modelRequest);
     }
 
@@ -314,9 +314,11 @@ export class SavedMapViewDomView {
      * Show a fresh publication form with the default visitor choices.
      * @param {{title:string,subtitle:string}} defaults Initial map labels.
      * @param {Promise<PublisherModels|null>} modelRequest Model discovery for the publication.
+     * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(defaults, modelRequest) {
+    showPublicationForm(defaults, modelRequest, choices = []) {
+        this.#showLayerChoices("#publish-map-layers", choices);
         this.publishTitle.value = defaults.title;
         this.publishSubtitle.value = defaults.subtitle;
         this.publishSlug.value = suggestMapLinkName(defaults.title);
@@ -331,6 +333,82 @@ export class SavedMapViewDomView {
         this.publishTitle.focus();
         this.publishTitle.select();
         return this.#showVisitorChoices(this.publishVisitorControls, undefined, modelRequest);
+    }
+
+    /** Update private pins available for the next revision without resetting any checks.
+     * @param {Object[]} choices Session pins, in map order.
+     * @return {void}
+     */
+    showEditorPins(choices) {
+        const selector = "#edit-map-pins";
+        this.#showLayerChoices(selector, choices, this.#selectedLayers(selector).selectedLayers);
+    }
+
+    /** Read the explicitly checked layer identities.
+     * @param {string} selector Section belonging to this form.
+     * @return {{selectedLayers?:string[]}} Included rows when layer choices were offered.
+     */
+    #selectedLayers(selector) {
+        const section = this.document.querySelector(selector);
+        if (!section?.querySelectorAll || section.hidden) return {};
+        return {selectedLayers: [...section.querySelectorAll("input:checked")].map(input => input.value)};
+    }
+
+    /** Show styled rasters and how many private pins will move to shared storage.
+     * @param {string} selector Layer list in the editor or publication form.
+     * @param {Object[]} choices Previews from the captured map.
+     * @param {string[]} [selected] Previously checked pins in the edit form.
+     * @return {void}
+     */
+    #showLayerChoices(selector, choices, selected = []) {
+        const section = this.document.querySelector(selector);
+        if (!section) return;
+        section.hidden = !choices.length;
+        if (!choices.length) return;
+        const heading = this.document.createElement("strong");
+        heading.textContent = "Rasters to publish";
+        const list = this.document.createElement("div");
+        const impact = this.document.createElement("p");
+        impact.setAttribute("role", "status");
+        const pins = [];
+        const describe = () => {
+            const count = pins.filter(input => input.checked).length;
+            const remaining = pins.length - count;
+            impact.textContent = [
+                count ? `Publishing creates ${count} static ${count === 1 ? "copy" : "copies"} in shared storage.` : "",
+                remaining ? `${remaining} ${remaining === 1 ? "pin stays" : "pins stay"} in this session only.` : "",
+            ].filter(Boolean).join(" ");
+            impact.hidden = !pins.length;
+        };
+        for (const row of choices) {
+            const label = this.document.createElement("label");
+            const input = this.document.createElement("input");
+            input.type = "checkbox";
+            input.value = row.id;
+            input.checked = !row.session || selected.includes(row.id);
+            if (row.session) pins.push(input);
+            input.addEventListener("change", describe);
+            const preview = this.document.createElement("span");
+            preview.className = "raster-thumbnail";
+            if (row.thumbnail) {
+                const image = this.document.createElement("img");
+                image.alt = "";
+                image.loading = "lazy";
+                image.addEventListener("error", () => image.remove(), {once: true});
+                image.src = row.thumbnail;
+                preview.append(image);
+            }
+            const content = this.document.createElement("span");
+            const name = this.document.createElement("strong");
+            name.textContent = row.name;
+            const detail = this.document.createElement("small");
+            detail.textContent = (row.session ? "Pinned · " : "") + row.detail;
+            content.append(name, detail);
+            label.append(input, preview, content);
+            list.append(label);
+        }
+        section.replaceChildren(heading, list, impact);
+        describe();
     }
 
     /** Update the visible URL suggestion after title or link-name edits. @return {void} */
@@ -472,15 +550,18 @@ export class SavedMapViewDomView {
 
     /** Copy the link to a layer and present a selectable URL for manual sharing.
      * @param {string} id Validated same-site layer link identifier.
+     * @param {"collaborative"|"personal"|null} [drawing=null] Editing rights for a drawing link, or null for other layers.
      * @return {Promise<void>} Completion after showing the clipboard result.
      */
-    async showLayerLink(id) {
+    async showLayerLink(id, drawing = null) {
         const url = new URL("/", this.location.href);
         url.searchParams.set("addLayer", id);
         const {copied} = await this.copyUrl(url.href);
+        const rights = drawing ? " Anyone with the link can read all saved polygons, including hidden ones. " +
+            (drawing === "collaborative" ? "They can join and edit their own polygons." : "Only the creating browser can edit this drawing.") : "";
         this.#showSelectableLink(url.href, "Layer link",
-            copied ? "Link copied. Opening it adds this layer to the recipient’s map."
-                : "Copy this link to share the layer. Opening it adds the layer to the recipient’s map.");
+            (copied ? "Link copied." : "Copy this link to share the layer.") +
+            " Opening it adds this layer to the recipient’s map." + rights);
     }
 
     /**
@@ -560,9 +641,9 @@ export class SavedMapViewDomView {
         this.#prepareDialog(
             completedWithWarnings
                 ? "Map opened with warnings"
-                : "Map partially opened",
-            `${formatCount(report.loaded, "item")} loaded from ` +
-                `${formatCount(report.total, "saved item")}.`,
+                : "Some layers didn’t load",
+            `Loaded ${report.loaded} of ` +
+                `${formatCount(report.total, "item")}.`,
             report.details
         );
         this.cancelButton.textContent = "Close";
@@ -576,7 +657,7 @@ export class SavedMapViewDomView {
      * @return {void}
      */
     showLoading() {
-        this.#prepareDialog("Opening map…", "Reading the saved map…", []);
+        this.#prepareDialog("Opening map…", "", []);
         this.cancelButton.hidden = true;
         this.dialogDetails.setAttribute("aria-busy", "true");
         this.#setCancelBlocked(true);
@@ -595,14 +676,14 @@ export class SavedMapViewDomView {
             return;
         }
         const count = `${checked} of ${formatCount(total, "map item")} checked.`;
-        this.dialogSummary.textContent = checked === total ? `${count} Applying map settings…` : count;
+        this.dialogSummary.textContent = checked === total ? "Applying map settings…" : count;
     }
 
     /**
      * Present a link creation or validation error without changing map state.
      *
      * @param {Error} error User-facing failure.
-     * @param {"copy"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
+     * @param {"copy"|"publish"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
      * @return {void}
      */
     showError(error, operation) {
@@ -611,12 +692,13 @@ export class SavedMapViewDomView {
             shareLayer: "Layer link could not be created",
             openLayer: "Shared layer could not be added",
             copy: "Map link could not be created",
+            publish: "Couldn’t open Publish map",
             open: "Shared map view could not be opened",
             reset: "Map view could not be reset",
             undo: "Reset could not be undone",
         };
         this.#prepareDialog(
-            titles[operation] ?? "Saved map operation failed",
+            titles[operation] ?? "Map error",
             error.message,
             []
         );

@@ -4,7 +4,7 @@ import test from "node:test";
 import {
     catalogAssetReference, catalogDoiReference, createCatalogReferenceLink,
     createCuratedMetadataView, safeCatalogHttpReference, catalogReferenceIdentity,
-    createCatalogDisclosure,
+    createCatalogSection,
 } from "../src/catalog-curated-metadata.js";
 import { buildCatalogItemDetails, getCatalogVisualization, MOUNTED_DATASET_TYPES } from "../src/catalog.js";
 
@@ -150,7 +150,7 @@ test("arbitrary annotations keep nested lists, null, zero, false and empty value
         "Original review remains distinct", "Later match explanation",
     ]) assert.ok(text.includes(value), value);
     assert.ok(elements(view, "dt").some(term => term.textContent === "Inner name" && term.title === "inner_name"));
-    const provenance = elements(view, "details").find(detail =>
+    const provenance = elements(view, "section").find(detail =>
         detail.children[0].textContent === "Provenance and additional metadata");
     assert.match(provenance.textContent, /Later match explanation/);
     assert.match(provenance.textContent, /Original review/);
@@ -200,6 +200,12 @@ test("local file links use exact Catalog identity and directory geodatabases hav
     assert.equal(catalogAssetReference(item, "data", {
         ...asset, type: "application/vnd.esri.file-geodatabase",
     }), null);
+    for (const kind of ["catalog", "guarded"]) {
+        assert.equal(catalogAssetReference(item, "data", {
+            type: "image/tiff; application=geotiff; profile=cloud-optimized",
+            "eolab:access": { kind }, "eolab:license-access": { allowed: { downloads: true } },
+        }), null, "the primary GeoTIFF is offered in Map layers");
+    }
     assert.equal(catalogAssetReference(item, "private", { href: "file:///private/notes" }), null);
 });
 
@@ -219,7 +225,7 @@ test("nonspatial details distinguish source modification from observation and pu
     const item = records.find(record => record.item.geometry === null).item;
     assert.equal(getCatalogVisualization(item), null);
     const details = buildCatalogItemDetails(item, [], "/not-public");
-    assert.ok(details.metadata.some(entry => entry.label === "Dataset type" && entry.value === "Nonspatial data"));
+    assert.ok(details.metadata.some(entry => entry.label === "Dataset type" && entry.value === "Nonspatial files"));
     assert.ok(details.metadata.some(entry => entry.label === "Source file modified"));
     assert.equal(details.metadata.some(entry => /Footprint|Bounding box|Raster/.test(entry.label)), false);
     const view = render(item.properties["eolab:metadata"]);
@@ -256,8 +262,8 @@ test("study design, dataset purpose and limits precede sources while provenance 
         assert.ok(summary.includes(value));
     }
     assert.doesNotMatch(summary, /source-row-4|paper-009/);
-    const provenance = elements(view, "details").find(detail => detail.textContent.includes("source-row-4"));
-    assert.equal(provenance.open, undefined);
+    const provenance = elements(view, "section").find(detail => detail.textContent.includes("source-row-4"));
+    assert.equal(provenance.children[0].tagName, "h4");
     assert.match(provenance.textContent, /false/);
     assert.match(provenance.textContent, /0/);
     const context = createCuratedMetadataView(metadata, { documentContext: new TestDocument(), section: "context" });
@@ -333,11 +339,11 @@ function renderInspector(item, layer = null) {
     const renderSelected = new Function(
         "document", "buildCatalogItemDetails", "buildCatalogResultPresentation", "MOUNTED_DATASET_TYPES",
         "createCuratedMetadataView", "catalogAssetReference", "createCatalogReferenceLink",
-        "catalogReferenceIdentity", "createCatalogDisclosure",
+        "catalogReferenceIdentity", "createCatalogSection",
         source.slice(start, end) + "\nreturn renderCatalogItemInspector;",
     )(documentContext, buildCatalogItemDetails, buildCatalogResultPresentation, MOUNTED_DATASET_TYPES,
         createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-        catalogReferenceIdentity, createCatalogDisclosure);
+        catalogReferenceIdentity, createCatalogSection);
     const priorDocument = globalThis.document;
     globalThis.document = documentContext;
     try {
@@ -372,7 +378,7 @@ test("actual inspector places downloads before sources and preserves duplicate A
     const sources = view.children.findIndex(child => child.textContent.includes("Source publications"));
     const technical = view.children.at(-1);
     assert.ok(firstFile > 0 && sources > firstFile);
-    assert.equal(technical.tagName, "details");
+    assert.equal(technical.tagName, "section");
     assert.equal(technical.children[0].textContent, "Technical details");
     assert.match(technical.textContent, /Asset keypublication/);
     assert.match(technical.textContent, /https:\/\/example.org\/papers\/flood/);
@@ -383,8 +389,8 @@ test("actual inspector places downloads before sources and preserves duplicate A
     assert.equal(links.some(link => link.attributes.get("aria-label")?.includes("Study findings and limits")
         && /Read/.test(link.textContent)), false);
     for (const asset of view.children.filter(child => child.className === "catalog-asset")) {
-        assert.ok(asset.children.find(child => child.tagName === "details").textContent.includes("Asset key"));
-        assert.notEqual(asset.children[1].tagName, "details");
+        assert.ok(asset.children.find(child => child.tagName === "section").textContent.includes("Asset key"));
+        assert.notEqual(asset.children[1].tagName, "section");
     }
     assert.deepEqual(item, original);
 });
@@ -404,7 +410,7 @@ test("a paper has one primary action and retains its alternate DOI in the public
     assert.equal(directLinks.length, 1);
     assert.equal(directLinks[0].textContent, "Read paper");
     assert.equal(directLinks[0].href, "https://example.org/papers/flood");
-    const record = paper.children.find(child => child.tagName === "details");
+    const record = paper.children.find(child => child.tagName === "section");
     assert.ok(elements(record, "a").some(link => link.href === "https://doi.org/10.1234/example-flood"));
 });
 
@@ -420,11 +426,11 @@ test("a data Asset keeps its prominent action when its destination also appears 
     assert.equal(elements(view, "a").filter(link => link.href === item.assets.data.href).length, 1);
 });
 
-test("file annotations need only the existing File details disclosure", () => {
+test("file annotations need only the existing File details section", () => {
     const view = renderInspector(records[0].item);
     const observations = view.children.find(child => child.className === "catalog-asset"
         && child.children[0].textContent === "Supporting observations");
-    const details = elements(observations, "details");
+    const details = elements(observations, "section").filter(section => section.children[0]?.textContent === "File details");
     assert.equal(details.length, 1);
     assert.match(details[0].textContent, /metres/);
     assert.match(details[0].textContent, /true/);

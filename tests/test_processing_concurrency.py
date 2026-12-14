@@ -425,6 +425,8 @@ def test_processing_clip_holds_the_slot_before_a_jobs_diagnostic(
                         "SELECT status FROM processing.jobs WHERE id=%s",
                         (str(queued.jobId),),
                     ).fetchone() == ("queued",)
+                assert not clip_task.done()
+                (artifacts.root / "resume-clip").touch()
                 assert await clip_task
                 assert (
                     client.get(f"/api/processing/jobs/{clip['jobId']}").json()[
@@ -1122,6 +1124,11 @@ def test_stopping_one_native_child_does_not_stop_other_jobs(
                 )
             else:
                 natives[0].child.process.kill()
+            done, pending = await asyncio.wait(
+                tasks, timeout=20, return_when=asyncio.FIRST_COMPLETED
+            )
+            assert len(done) == len(pending) == 1
+            (artifacts.root / "resume-clip").touch()
             assert all(await asyncio.gather(*tasks))
             states = [
                 client.get(f"/api/processing/jobs/{job['jobId']}").json()["status"]

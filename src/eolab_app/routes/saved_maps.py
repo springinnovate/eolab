@@ -15,6 +15,9 @@ from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from starlette.responses import JSONResponse
 
+from eolab_app.routes.browser_identity import existing_processing_owner
+from eolab_app.source_files import SourceFileError
+from eolab_app.saved_maps.sharing_grants import ReviewedMapSharing
 from eolab_app.map_layer_documents import MapDrawingLayer
 from eolab_app.saved_maps.models import (
     CreateSavedMap,
@@ -22,6 +25,7 @@ from eolab_app.saved_maps.models import (
     LayerLink,
     MapAnnotationLayer,
     MapUploadLayer,
+    MapPinnedLayer,
     MapVectorArtifactLayer,
     MAX_REQUEST_BYTES,
     PublishedMapSummary,
@@ -104,6 +108,7 @@ def validate_site_local_layers(payload: CreateSavedMap, request: Request) -> Non
                 MapAnnotationLayer,
                 MapDrawingLayer,
                 MapUploadLayer,
+                MapPinnedLayer,
                 MapVectorArtifactLayer,
             ),
         )
@@ -111,7 +116,7 @@ def validate_site_local_layers(payload: CreateSavedMap, request: Request) -> Non
     ) and (urlsplit(payload.view.viewer.origin).netloc != request.url.netloc):
         raise HTTPException(
             422,
-            "Saved drawings, shared layers, uploads and run results must belong to this EOLab site.",
+            "Drawings, pinned layers, shared layers, uploads and run results must belong to this EOLab site.",
         )
 
 
@@ -195,6 +200,68 @@ class SavedMapRoute(APIRoute):
             return response
 
         return bounded
+
+
+def write_reviewed_map(
+    store: SavedMapStore,
+    access: SharedMapAccess,
+    request: Request,
+    payload: MapPublicationRequest | MapRevisionRequest,
+    sharing: ReviewedMapSharing,
+    slug: str | None = None,
+    edit_token: str | None = None,
+) -> SavedMap:
+    """Promote selected pins for exactly one reviewed creation or revision.
+
+    Args:
+        store: Transactional saved-map store.
+        access: Site authority that reviewed the original datasets.
+        request: Same-origin request with the creator's private session.
+        payload: Confirmed layers in map order.
+        sharing: Server-prepared map grants and password settings.
+        slug: Existing URL name for an edit.
+        edit_token: Validated publisher edit key, omitted for admin edits.
+
+    Returns:
+        Stored map with permanent pin IDs and, on creation, its private edit key.
+
+    Raises:
+        SavedMapError: If a selected pin expires, storage fails or the write conflicts.
+    """
+    def persist(document: MapPublicationRequest | MapRevisionRequest) -> SavedMap:
+        """Write the document using the appropriate create or revision transaction.
+
+        Args:
+            document: Complete document with only published pins.
+
+        Returns:
+            Newly stored revision.
+
+        Raises:
+            SavedMapError: If the map write fails.
+        """
+        if isinstance(document, MapRevisionRequest) and slug is not None:
+            return store.update_saved_map(slug, document, edit_token=edit_token, sharing=sharing)
+        return store.create_saved_map(document, sharing=sharing)
+
+    ids = [layer.pinId for layer in payload.view.layers if isinstance(layer, MapPinnedLayer)]
+    if not ids:
+        return persist(payload)
+    if access.pins is None:
+        raise SavedMapError(503, "Pinned layers are unavailable.")
+    try:
+        with access.pins.sharing(ids, existing_processing_owner(request)) as copies:
+            layers = [
+                layer.model_copy(update={"pinId": copies[layer.pinId]})
+                if isinstance(layer, MapPinnedLayer) else layer
+                for layer in payload.view.layers
+            ]
+            view = payload.view.model_copy(update={"layers": layers})
+            return persist(payload.model_copy(update={"view": view}))
+    except SourceFileError as error:
+        raise SavedMapError(error.status, str(error)) from error
+    except OSError as error:
+        raise SavedMapError(503, "Could not store pinned layers. Try again shortly.") from error
 
 
 def create_saved_maps_router(
@@ -405,10 +472,12 @@ def create_saved_maps_router(
         """
         require_same_site_map_write(request, "Create saved maps from this site.")
         validate_site_local_layers(payload, request)
+        if map_access is None and any(isinstance(layer, MapPinnedLayer) for layer in payload.view.layers):
+            raise SavedMapError(503, "Pinned layers are unavailable.")
         if map_access is not None:
             reviewed = await map_access.prepare(payload.view, payload.sharing, request)
             result = await asyncio.to_thread(
-                store.create_saved_map, payload, sharing=reviewed
+                write_reviewed_map, store, map_access, request, payload, reviewed
             )
         elif payload.sharing is not None:
             raise SavedMapError(503, "Map sharing is unavailable.")
@@ -492,15 +561,13 @@ def create_saved_maps_router(
         """
         require_same_site_map_write(request, "Save map changes from this site.")
         validate_site_local_layers(payload, request)
+        if map_access is None and any(isinstance(layer, MapPinnedLayer) for layer in payload.view.layers):
+            raise SavedMapError(503, "Pinned layers are unavailable.")
         if map_access is not None:
             await asyncio.to_thread(store.get_saved_map, slug, edit_token=edit_token)
             reviewed = await map_access.prepare(payload.view, payload.sharing, request)
             return await asyncio.to_thread(
-                store.update_saved_map,
-                slug,
-                payload,
-                edit_token=edit_token,
-                sharing=reviewed,
+                write_reviewed_map, store, map_access, request, payload, reviewed, slug, edit_token,
             )
         return await asyncio.to_thread(
             store.update_saved_map, slug, payload, edit_token=edit_token
@@ -575,10 +642,12 @@ def create_saved_maps_admin_router(
             SavedMapError: If missing, renamed, stale, or storage is unavailable.
         """
         validate_site_local_layers(payload, request)
+        if map_access is None and any(isinstance(layer, MapPinnedLayer) for layer in payload.view.layers):
+            raise SavedMapError(503, "Pinned layers are unavailable.")
         if map_access is not None:
             reviewed = await map_access.prepare(payload.view, payload.sharing, request)
             return await asyncio.to_thread(
-                store.update_saved_map, slug, payload, sharing=reviewed
+                write_reviewed_map, store, map_access, request, payload, reviewed, slug
             )
         return await asyncio.to_thread(store.update_saved_map, slug, payload)
 

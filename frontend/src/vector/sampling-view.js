@@ -51,7 +51,7 @@ export class VectorSamplingView {
         this.elements.retry.hidden = state.phase !== "error" || !state.key;
         if (this.elements.remove) {
             this.elements.remove.hidden = !state.area && state.phase !== "reading";
-            this.elements.remove.textContent = state.phase === "reading" ? "Cancel" : "Clear selection";
+            this.elements.remove.textContent = state.phase === "reading" ? "Cancel" : "Clear sample area";
         }
         this.root.setAttribute("aria-busy", String(state.phase === "reading"));
     }

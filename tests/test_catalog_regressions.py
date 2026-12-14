@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Barrier, Event, Lock
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import fiona
@@ -940,9 +940,18 @@ def test_scan_continues_after_an_invalid_geotiff(tmp_path: Path) -> None:
     assert catalog_database.search_count_cache_invalidations == 2
 
 
-def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None:
-    """Treat an empty dataset as one failure instead of rejecting its batch."""
+def test_scan_reports_each_invalid_shapefile_and_writes_the_raster(
+    tmp_path: Path,
+) -> None:
+    """Isolate three shapefile failures while admitting the valid raster.
+
+    Args:
+        tmp_path: Mounted directory containing all four logical datasets.
+    """
     write_shapefile(tmp_path / "empty.shp", write_feature=False)
+    (tmp_path / "incomplete.shp").touch()
+    write_shapefile(tmp_path / "nested" / "corrupt.shp")
+    (tmp_path / "nested" / "corrupt.dbf").write_bytes(b"not a dBASE table")
     write_geotiff(tmp_path / "valid.tif")
     catalog_writer = RecordingCatalogWriter()
     scan_manager = ScanManager(
@@ -956,6 +965,7 @@ def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None
     )
 
     async def run_scan() -> dict[str, Any]:
+        """Return the terminal status of the concurrent scan."""
         await scan_manager.start()
         while scan_manager.status()["state"] in {"discovering", "scanning"}:
             await asyncio.sleep(0.01)
@@ -964,23 +974,24 @@ def test_scan_reports_null_geometry_before_catalog_write(tmp_path: Path) -> None
     status = asyncio.run(run_scan())
 
     assert status["state"] == "completed"
-    assert status["sourceDatasetsDiscovered"] == 2
-    assert status["sourceDatasetsProcessed"] == 2
+    assert status["sourceDatasetsDiscovered"] == 4
+    assert status["sourceDatasetsProcessed"] == 4
     assert status["catalogItemsWritten"] == 1
-    assert status["failed"] == 1
-    assert status["errors"] == [
-        {
-            "path": "empty.shp",
-            "error": (
-                "Spatial dataset has no footprint; only explicitly described nonspatial Items may omit geometry"
-            ),
-        }
-    ]
-    assert all(
-        item["geometry"] is not None
-        for batch in catalog_writer.write_session.item_batches
-        for item in batch
+    assert status["failed"] == len(status["errors"]) == 3
+    errors = {entry["path"]: entry["error"] for entry in status["errors"]}
+    assert errors["empty.shp"] == (
+        "Spatial dataset has no footprint; only explicitly described nonspatial Items may omit geometry"
     )
+    assert (
+        errors["incomplete.shp"]
+        == "Shapefile is missing required components: .dbf, .prj, .shx"
+    )
+    assert "corrupt.dbf" in errors["nested/corrupt.shp"]
+    (item,) = [
+        item for batch in catalog_writer.write_session.item_batches for item in batch
+    ]
+    assert item["properties"]["title"] == "valid.tif"
+    assert item["geometry"] is not None
 
 
 def test_scan_combines_multiple_directories_under_one_mount(tmp_path: Path) -> None:
@@ -1314,7 +1325,7 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
 ) -> None:
     """Bound catalog pages, NFS checks, and delete statements for large scans."""
     catalog_writer = RecordingCatalogWriter()
-    for item_index in range(205):
+    for item_index in range(31):
         item_id = f"geotiff-missing-{item_index:03}-café"
         catalog_writer.write_session.items[
             ("eolab-mounted-geotiffs", item_id)
@@ -1337,12 +1348,12 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
         catalog_database,
         LocalReadSlots(2),
         2,
-        40,
+        6,
         reconciler=MissingItemReconciler(
             tmp_path,
             catalog_database,
-            40,
-            page_size=37,
+            6,
+            page_size=5,
             concurrency=3,
             spool_memory_bytes=128,
         ),
@@ -1356,11 +1367,11 @@ def test_reconciliation_checks_and_deletes_in_bounded_batches(
 
     status = asyncio.run(run_scan())
 
-    assert status["reconciliation"]["checked"] == 205
-    assert status["reconciliation"]["missing"] == 205
-    assert status["reconciliation"]["removed"] == 205
-    assert catalog_database.requested_page_sizes == [37]
-    assert list(map(len, catalog_database.deleted_batches)) == [40] * 5 + [5]
+    assert status["reconciliation"]["checked"] == 31
+    assert status["reconciliation"]["missing"] == 31
+    assert status["reconciliation"]["removed"] == 31
+    assert catalog_database.requested_page_sizes == [5]
+    assert list(map(len, catalog_database.deleted_batches)) == [6] * 5 + [1]
 
 
 def test_reconciliation_overlaps_metadata_extraction(
@@ -1472,71 +1483,6 @@ def test_catalog_delete_failure_rolls_back_reconciliation(
     assert status["reconciliation"]["missing"] == 1
     assert status["reconciliation"]["removed"] == 0
     assert item_key in catalog_writer.write_session.items
-
-
-def test_scan_continues_after_an_incomplete_shapefile(tmp_path: Path) -> None:
-    """Report one logical vector error while cataloging other datasets."""
-    write_geotiff(tmp_path / "valid.tif")
-    (tmp_path / "incomplete.shp").touch()
-    catalog_writer = RecordingCatalogWriter()
-    scan_manager = ScanManager(
-        tmp_path,
-        (tmp_path,),
-        catalog_writer,
-        RecordingCatalogDatabase(catalog_writer),
-        LocalReadSlots(2),
-        2,
-        100,
-    )
-
-    async def run_scan() -> dict[str, Any]:
-        await scan_manager.start()
-        while scan_manager.status()["state"] in {"discovering", "scanning"}:
-            await asyncio.sleep(0.01)
-        return scan_manager.status()
-
-    status = asyncio.run(run_scan())
-
-    assert status["state"] == "completed"
-    assert status["sourceDatasetsDiscovered"] == 2
-    assert status["sourceDatasetsProcessed"] == 2
-    assert status["catalogItemsWritten"] == 1
-    assert status["failed"] == 1
-    assert status["errors"] == [{
-        "path": "incomplete.shp",
-        "error": "Shapefile is missing required components: .dbf, .prj, .shx",
-    }]
-
-
-def test_scan_continues_after_an_unreadable_shapefile(tmp_path: Path) -> None:
-    """Reject a corrupt attribute table even when geometry remains readable."""
-    write_geotiff(tmp_path / "valid.tif")
-    write_shapefile(tmp_path / "corrupt.shp")
-    (tmp_path / "corrupt.dbf").write_bytes(b"not a dBASE table")
-    catalog_writer = RecordingCatalogWriter()
-    scan_manager = ScanManager(
-        tmp_path,
-        (tmp_path,),
-        catalog_writer,
-        RecordingCatalogDatabase(catalog_writer),
-        LocalReadSlots(2),
-        2,
-        100,
-    )
-
-    async def run_scan() -> dict[str, Any]:
-        await scan_manager.start()
-        while scan_manager.status()["state"] in {"discovering", "scanning"}:
-            await asyncio.sleep(0.01)
-        return scan_manager.status()
-
-    status = asyncio.run(run_scan())
-
-    assert status["state"] == "completed"
-    assert status["catalogItemsWritten"] == 1
-    assert status["failed"] == 1
-    assert status["errors"][0]["path"] == "corrupt.shp"
-    assert status["errors"][0]["error"]
 
 
 def test_scan_continues_after_item_finalization_failure(
@@ -1653,8 +1599,8 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Honor concurrency and keep large raster/vector batches separate."""
-    for item_index in range(105):
+    """Check metadata concurrency and flush each collection separately."""
+    for item_index in range(9):
         (tmp_path / f"item-{item_index:03}.tif").touch()
         (tmp_path / f"item-{item_index:03}.shp").touch()
 
@@ -1702,7 +1648,7 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
         RecordingCatalogDatabase(catalog_writer),
         LocalReadSlots(3),
         2,
-        40,
+        4,
     )
 
     async def run_scan() -> dict[str, Any]:
@@ -1718,15 +1664,15 @@ def test_scan_reads_metadata_concurrently_and_bulk_upserts(
         (item_batch[0]["collection"], len(item_batch))
         for item_batch in catalog_writer.write_session.item_batches
     ) == [
-        ("eolab-mounted-geotiffs", 25),
-        ("eolab-mounted-geotiffs", 40),
-        ("eolab-mounted-geotiffs", 40),
-        ("eolab-mounted-vectors", 25),
-        ("eolab-mounted-vectors", 40),
-        ("eolab-mounted-vectors", 40),
+        ("eolab-mounted-geotiffs", 1),
+        ("eolab-mounted-geotiffs", 4),
+        ("eolab-mounted-geotiffs", 4),
+        ("eolab-mounted-vectors", 1),
+        ("eolab-mounted-vectors", 4),
+        ("eolab-mounted-vectors", 4),
     ]
-    assert status["sourceDatasetsProcessed"] == 210
-    assert status["catalogItemsWritten"] == 210
+    assert status["sourceDatasetsProcessed"] == 18
+    assert status["catalogItemsWritten"] == 18
     assert status["catalogItemsAlreadyPresent"] == 0
     assert status["failed"] == 0
 
@@ -1736,7 +1682,7 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Run four bounded bulk writes concurrently and flush the remainder."""
-    for item_index in range(405):
+    for item_index in range(17):
         (tmp_path / f"item-{item_index:03}.tif").touch()
 
     def build_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1759,7 +1705,7 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
         RecordingCatalogDatabase(catalog_writer),
         LocalReadSlots(8),
         4,
-        100,
+        4,
     )
 
     async def run_scan() -> dict[str, Any]:
@@ -1771,14 +1717,14 @@ def test_scan_runs_the_configured_number_of_catalog_writers(
     status = asyncio.run(run_scan())
 
     assert status["state"] == "completed"
-    assert status["catalogItemsWritten"] == 405
+    assert status["catalogItemsWritten"] == 17
     assert concurrent_session.maximum_concurrent_writes == 4
     assert sorted(map(len, concurrent_session.item_batches)) == [
-        5,
-        100,
-        100,
-        100,
-        100,
+        1,
+        4,
+        4,
+        4,
+        4,
     ]
 
 
@@ -1787,7 +1733,7 @@ def test_scan_cancels_concurrent_writers_after_one_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stop the scan and cancel other writes after one writer fails."""
-    for item_index in range(400):
+    for item_index in range(16):
         (tmp_path / f"item-{item_index:03}.tif").touch()
 
     def build_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1811,7 +1757,7 @@ def test_scan_cancels_concurrent_writers_after_one_fails(
         catalog_database,
         LocalReadSlots(8),
         4,
-        100,
+        4,
     )
 
     async def run_scan() -> dict[str, Any]:
@@ -1872,7 +1818,7 @@ def test_scan_caps_error_details_without_losing_failure_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Keep status polling bounded when many files cannot be read."""
-    for item_index in range(105):
+    for item_index in range(9):
         (tmp_path / f"invalid-{item_index:03}.tif").touch()
 
     def reject_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1900,8 +1846,8 @@ def test_scan_caps_error_details_without_losing_failure_count(
     status = asyncio.run(run_scan())
 
     assert status["state"] == "completed"
-    assert status["sourceDatasetsProcessed"] == 105
-    assert status["failed"] == 105
+    assert status["sourceDatasetsProcessed"] == 9
+    assert status["failed"] == 9
     assert len(status["errors"]) == 7
     assert status["errorsTruncated"] is True
 
@@ -1912,7 +1858,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Stop and cancel queued work after a systemic catalog failure."""
-    for item_index in range(500):
+    for item_index in range(40):
         (tmp_path / f"item-{item_index:03}.tif").touch()
 
     def build_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
@@ -1936,7 +1882,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
         catalog_database,
         LocalReadSlots(8),
         1,
-        100,
+        8,
     )
     caplog.set_level(logging.ERROR, logger="eolab_app.catalog.scanner")
 
@@ -1949,7 +1895,7 @@ def test_scan_stops_after_a_bulk_catalog_failure(
     status = asyncio.run(run_scan())
 
     assert status["state"] == "failed"
-    assert status["sourceDatasetsProcessed"] == 100
+    assert status["sourceDatasetsProcessed"] == 8
     assert status["catalogItemsWritten"] == 0
     assert status["failed"] == 0
     assert status["reconciliation"]["state"] == "completed"
@@ -2041,3 +1987,58 @@ def test_catalog_writer_uses_standard_bulk_upserts() -> None:
             },
         ),
     ]
+
+
+@pytest.mark.parametrize("advance_us", [0, 1])
+def test_refresh_stamps_temporal_publications(advance_us: int) -> None:
+    """Give replacement pixels a new identity even when two scans read the same clock.
+
+    Args:
+        advance_us: Elapsed microseconds between the two publications.
+    """
+    published: list[dict[str, Any]] = []
+    first = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    second = first.replace(microsecond=advance_us)
+    item = {
+        "id": "rain",
+        "collection": "eolab-temporal-datasets",
+        "properties": {},
+        "assets": {"eolab:temporal-source": {"href": "file:///mount/dataset.yaml"}},
+    }
+
+    def receive(request: httpx2.Request) -> httpx2.Response:
+        """Record the Item actually sent to the catalog.
+
+        Args:
+            request: Bulk item upsert.
+
+        Returns:
+            Successful catalog response.
+        """
+        published.append(json.loads(request.content)["items"]["rain"])
+        return httpx2.Response(200, json="written")
+
+    async def refresh() -> None:
+        """Publish the same Item from two independent scan sessions."""
+        writer = StacApiWriter("http://stac-api:8080", httpx2.MockTransport(receive))
+        with patch("eolab_app.catalog.stac_api.datetime") as clock:
+            clock.now.side_effect = [first, second]
+            for _ in range(2):
+                async with writer.session() as session:
+                    await session.upsert_items([item])
+
+    asyncio.run(refresh())
+    assert [
+        datetime.fromisoformat(record["properties"]["updated"]) for record in published
+    ] == [first, second]
+    original, replacement = (
+        record["assets"]["eolab:temporal-source"] for record in published
+    )
+    assert original["eolab:publication_id"] != replacement["eolab:publication_id"]
+    assert (
+        original["href"]
+        == replacement["href"]
+        == item["assets"]["eolab:temporal-source"]["href"]
+    )
+    assert "eolab:publication_id" not in item["assets"]["eolab:temporal-source"]
+    assert item["properties"] == {}

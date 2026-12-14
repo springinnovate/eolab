@@ -130,7 +130,8 @@ export class HistogramAreaPicker {
         const layer = this.choices.find(choice => choice.key === key);
         this.requestedKey = key;
         const read = this.read = layer ? new AbortController() : null;
-        this.scope.textContent = layer ? "Reading selected polygons…" : "Choose the polygon layer to sample.";
+        this.scope.textContent = !layer ? "Choose one layer to sample." :
+            layer.scope === "layer" ? "Reading matching polygons…" : "Reading selected polygons…";
         this.chooseArea("polygons");
         if (!read || read.signal.aborted) return;
         try {
@@ -139,11 +140,12 @@ export class HistogramAreaPicker {
             const area = await this.prepareArea(selection);
             if (read.signal.aborted) { this.releaseArea(area); return; }
             this.prepared = area;
-            const label = layer.label + " · " + layer.count.toLocaleString() + (layer.count === 1 ? " polygon" : " polygons combined");
+            const label = layer.label + " · " + layer.count.toLocaleString() +
+                (layer.scope === "layer" ? " matching" : "") + (layer.count === 1 ? " polygon" : " polygons combined");
             this.scope.textContent = label;
             this.samplePolygons(area, label);
         } catch (error) {
-            if (!read.signal.aborted) this.scope.textContent = error.message + " Choose Selected polygons to try again.";
+            if (!read.signal.aborted) this.scope.textContent = error.message;
         } finally {
             if (this.read === read) this.read = null;
         }
@@ -151,9 +153,11 @@ export class HistogramAreaPicker {
 
     /** Show the count and layer choice for the polygon area alongside the box option. @return {void} */
     renderChoices() {
-        const count = this.choices.find(choice => choice.key === this.layer.value)?.count ??
-            this.choices.reduce((total, choice) => total + choice.count, 0);
-        this.polygons.textContent = count ? "Selected polygons (" + count.toLocaleString() + ")" : "Selected polygons";
+        const layer = this.choices.find(choice => choice.key === this.layer.value);
+        const count = layer?.count ?? this.choices.reduce((total, choice) => total + choice.count, 0);
+        const label = (layer ?? this.choices[0])?.scope === "layer" ? "Matching polygons" : "Selected polygons";
+        const across = !layer && this.choices.length > 1 ? ` across ${this.choices.length} layers` : "";
+        this.polygons.textContent = count ? `${label} (${count.toLocaleString()}${across})` : label;
         this.polygons.disabled = !count;
         this.polygons.setAttribute("aria-pressed", String(this.usesPolygons));
         this.box.setAttribute("aria-pressed", String(this.area === "box"));

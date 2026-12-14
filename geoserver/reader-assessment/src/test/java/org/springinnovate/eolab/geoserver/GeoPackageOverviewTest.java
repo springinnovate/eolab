@@ -20,6 +20,7 @@ import org.geotools.api.feature.simple.SimpleFeature;
 import org.geotools.api.filter.Filter;
 import org.geotools.data.DefaultRepository;
 import org.geotools.data.gen.PreGeneralizedDataStore;
+import org.geotools.data.gen.info.GeneralizationInfos;
 import org.geotools.data.gen.info.GeneralizationInfosProviderImpl;
 import org.geotools.factory.CommonFactoryFinder;
 import org.geotools.feature.DefaultFeatureCollection;
@@ -37,6 +38,7 @@ import org.geotools.renderer.lite.StreamingRenderer;
 import org.geotools.util.factory.Hints;
 import org.geotools.xml.styling.SLDParser;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,18 +49,21 @@ import org.locationtech.jts.io.WKTReader;
 /** Exercise stored display levels through the deployed GeoTools GeoPackage reader. */
 final class GeoPackageOverviewTest {
     @TempDir
+    static Path templateDirectory;
+
+    @TempDir
     Path directory;
     private DataStore original;
     private DataStore display;
 
     /**
-     * Create one indexed package and load the stock XML layout used by publication.
+     * Build and close the indexed GeoPackage and its display-level configuration once.
      *
-     * @throws Exception if native fixture creation or configuration loading fails
+     * @throws Exception if native fixture or configuration creation fails
      */
-    @BeforeEach
-    void createPackage() throws Exception {
-        Path path = directory.resolve("overviews.gpkg");
+    @BeforeAll
+    static void createTemplate() throws Exception {
+        Path path = templateDirectory.resolve("overviews.gpkg");
         try (var gpkg = new GeoPackage(path.toFile())) {
             gpkg.init();
             addTable(gpkg, "original",
@@ -70,13 +75,7 @@ final class GeoPackageOverviewTest {
             addTable(gpkg, "overview_100", "POLYGON ((0 0, 1000 0, 1000 1000, 0 1000, 0 0))",
                     "POLYGON EMPTY");
         }
-        original = DataStoreFinder.getDataStore(Map.of(
-                "dbtype", "geopkg", "database", path.toString(), "read_only", true, "immutable", true));
-        assertNotNull(original);
-        var repository = new DefaultRepository();
-        repository.register(new NameImpl("eolab", "source_original"), original);
-        Path xml = directory.resolve("levels.xml");
-        Files.writeString(xml, """
+        Files.writeString(templateDirectory.resolve("levels.xml"), """
                 <GeneralizationInfos version="1.0" dataSourceName="source_original" dataSourceNameSpace="eolab">
                   <GeneralizationInfo featureName="original" baseFeatureName="original" geomPropertyName="geom">
                     <Generalization distance="10.0" featureName="overview_10" geomPropertyName="geom"/>
@@ -84,7 +83,27 @@ final class GeoPackageOverviewTest {
                   </GeneralizationInfo>
                 </GeneralizationInfos>
                 """);
-        var infos = new GeneralizationInfosProviderImpl().getGeneralizationInfos(xml.toUri().toURL());
+    }
+
+    /**
+     * Open independent stores on private copies so no test shares SQLite state.
+     *
+     * @throws Exception if a fixture cannot be copied or its stores cannot be opened
+     */
+    @BeforeEach
+    void openPackage() throws Exception {
+        Path path = Files.copy(templateDirectory.resolve("overviews.gpkg"), directory.resolve("overviews.gpkg"));
+        Path xml = Files.copy(templateDirectory.resolve("levels.xml"), directory.resolve("levels.xml"));
+        original = DataStoreFinder.getDataStore(Map.of(
+                "dbtype", "geopkg", "database", path.toString(), "read_only", true, "immutable", true));
+        assertNotNull(original);
+        var repository = new DefaultRepository();
+        repository.register(new NameImpl("eolab", "source_original"), original);
+        // GeoTools shares one XML validator across provider instances.
+        GeneralizationInfos infos;
+        synchronized (GeoPackageOverviewTest.class) {
+            infos = new GeneralizationInfosProviderImpl().getGeneralizationInfos(xml.toUri().toURL());
+        }
         display = new PreGeneralizedDataStore(infos, repository);
     }
 

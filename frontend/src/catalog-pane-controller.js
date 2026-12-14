@@ -26,8 +26,6 @@
  * when returning from details, if it still exists in the current results.
  * @property {boolean} [fromMapLayers=false] Present details in the retained layer list.
  * @property {() => HTMLElement|null} [getLayerOpener] Find the originating row after a list refresh.
- * @property {() => void} [onDismiss] Notify the caller once when the inspector
- * closes, after any focus restoration.
  */
 
 /**
@@ -77,13 +75,12 @@ export function initializeCatalogPaneControls(
         );
     }
     let returnFocusTarget = null;
-    let onInspectorDismiss = null;
     let fromMapLayers = false;
     let getLayerOpener = null;
     if (detailsDialog) detailsDialog.append(elements.inspectorPane);
 
     /**
-     * Apply inspector visibility and notify its caller after closing.
+     * Show or hide the inspector and notify the layout when its visibility changes.
      *
      * @param {boolean} isVisible Whether the inspector is presented.
      * @param {CatalogPaneFocusOptions} [options={}] Focus behavior.
@@ -124,14 +121,7 @@ export function initializeCatalogPaneControls(
             getLayerOpener = null;
             elements.inspectorPane.classList.toggle("is-retained-layer", false);
         }
-        if (visibilityChanged) {
-            if (!isVisible) {
-                const onDismiss = onInspectorDismiss;
-                onInspectorDismiss = null;
-                onDismiss?.();
-            }
-            onLayoutChange();
-        }
+        if (visibilityChanged) onLayoutChange();
     }
 
     /**
@@ -165,9 +155,9 @@ export function initializeCatalogPaneControls(
 
     return Object.freeze({
         /**
-         * Reveal metadata and remember where to return focus and report dismissal.
+         * Reveal metadata and remember where to return focus when details close.
          *
-         * @param {CatalogPaneFocusOptions} [options={}] Focus and dismissal behavior.
+         * @param {CatalogPaneFocusOptions} [options={}] Inspector location and focus behavior.
          * @return {void}
          */
         showInspector(options = {}) {
@@ -183,7 +173,6 @@ export function initializeCatalogPaneControls(
             elements.closeItemDetails.setAttribute("aria-label", backLabel);
             elements.closeItemDetails.title = backLabel;
             returnFocusTarget = options.returnFocusTarget ?? null;
-            onInspectorDismiss = options.onDismiss ?? null;
             setInspectorVisible(true, options);
         },
 

@@ -7,8 +7,10 @@ const RESAMPLING = [
     {value: "mode", label: "Mode"}, {value: "min", label: "Minimum"},
     {value: "max", label: "Maximum"}, {value: "mean", label: "Mean"},
 ];
+// A restored map calculation can also contain a pyramid sample.
+const RESAMPLING_WITH_OVERVIEW = [...RESAMPLING, {value: "overview", label: "Raster pyramid"}];
 const AREA_FUNCTIONS = ["area_min", "area_max", "area_mean", "area_stdev", "area_sum", "area_count"];
-const FUNCTIONS = ["min", "max", ...AREA_FUNCTIONS];
+const FUNCTIONS = ["min", "max", "sum_available", ...AREA_FUNCTIONS];
 const OPERATORS = {
     "+": "Add", "-": "Subtract", "*": "Multiply", "/": "Divide", "^": "Raise to a power",
     "<": "Less than", "<=": "Less than or equal to", ">": "Greater than", ">=": "Greater than or equal to",
@@ -111,13 +113,15 @@ function restoreDraft(state, saved) {
 
 /** Describe the captured formula and resampling choices beside completed results.
  * @param {Object} value Captured calculator settings.
+ * @param {Object} _definition Installed raster formula input.
+ * @param {{describeRaster:(source:Object)=>string}} formatters Source labels for this saved run.
  * @return {string} Readable formula, grid and per-layer settings.
  */
-function describeFormula(value) {
-    const grid = value.grid.kind === "match" ? "Grid of " + value.grid.alias :
+function describeFormula(value, _definition, {describeRaster}) {
+    const grid = value.grid.kind === "match" ? "Match the grid of " + value.grid.alias :
         [value.grid.crs, value.grid.pixelSize.join(" × ")].join(" · ");
     const methods = value.layers.map(layer =>
-        layer.alias + " (" + RESAMPLING.find(option => option.value === layer.resampling).label + ")");
+        layer.alias + " = " + describeRaster(layer.source) + " (" + RESAMPLING_WITH_OVERVIEW.find(option => option.value === layer.resampling).label + ")");
     return [value.expression, grid, methods.join(", ")].join(" · ");
 }
 
@@ -170,6 +174,7 @@ class RasterFormulaView {
         this.root.append(this.layers, this.add, ui.field("models-" + name + "-expression", "Formula", this.formula),
             this.variables, operators,
             ui.element("p", "Use a < 25 to give cells below 25 a value of 1 and cells at or above 25 a value of 0. Missing cells stay NoData.", "models-help"),
+            ui.element("p", "To skip missing rasters, use sum_available(a, b) as the whole formula. Use one raster per term. Cells with no data stay blank.", "models-help"),
             ui.element("p", "Area functions use the raster’s stored values after resampling to the output grid. area_count(a) counts valid cells inside the selected area, including zeros. area_stdev(a) gives their population standard deviation.", "models-help"),
             ui.field("models-" + name + "-grid", "Output grid", this.grid), this.custom, this.gridInfo, this.status);
     }
@@ -278,14 +283,15 @@ class RasterFormulaView {
         }
         const choices = [{value: "", label: "Choose a raster…"}, ...[...sources].map(([key, source]) => ({
             value: key, label: source.label, disabled: source.available === false,
-            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Catalog layers",
+            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
         }))];
         for (const layer of state.layers) {
             const row = this.rows.get(layer.alias) ?? this.buildRow(layer.alias);
             this.rows.set(layer.alias, row);
             const missing = layer.key && !sources.has(layer.key);
             ui.options(row.source, missing ? [...choices, {value: layer.key, label: "Previous raster (unavailable)", disabled: true}] : choices, layer.key);
-            ui.options(row.method, RESAMPLING, layer.resampling);
+            const methods = layer.resampling === "overview" ? RESAMPLING_WITH_OVERVIEW : RESAMPLING;
+            ui.options(row.method, methods, layer.resampling);
             row.metadata.textContent = this.metadata.get(layer.key)?.description ?? "";
             row.remove.disabled = state.layers.length === 1;
         }
