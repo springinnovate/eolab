@@ -239,6 +239,27 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
     assert.deepEqual(h.actions, [["Run", run.jobId], ["Choose", model]]);
 });
 
+test("Data tools counts and finds Planning and only marks resumable setups as open", () => {
+    const doc = new SummaryControlDocument();
+    const section = doc.createElement("details");
+    const view = new ModelsView(doc, {libraryEntry: {section, keywords: "planning land use parcels"}});
+    const library = [model];
+    view.renderLibraryItems(library, "PARCEL");
+    assert.equal(section.hidden, false);
+    assert.equal(view.elements["library-count"].textContent, "1 tool");
+    view.renderLibraryItems(library, "", model);
+    const items = view.elements["library-items"];
+    assert.equal(view.elements["library-count"].textContent, "2 tools");
+    assert.match(items.querySelector("button").getAttribute("aria-describedby"), /-open /);
+    view.renderLibraryItems(library, "", null, true);
+    assert.equal(section.hidden, true);
+    assert.equal(view.elements["library-count"].textContent, "1 tool");
+    assert.doesNotMatch(items.querySelector("button").getAttribute("aria-describedby"), /-open /);
+    view.renderLibraryItems(library, "parcel", null, true);
+    assert.equal(section.hidden, true);
+    assert.equal(view.elements["library-count"].textContent, "0 tools");
+});
+
 test("the period map leads Time series without changing discovery order or selecting a tool", () => {
     const h = fixture();
     const period = {...model, id: "temporal-period-map", title: "Create a raster from a time series"};

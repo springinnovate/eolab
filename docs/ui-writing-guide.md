@@ -120,6 +120,10 @@ leave the layer unchanged.
 In **Choose a tool**, name the task first. Use the short description to
 explain the gesture, the area or the question it answers.
 
+**Panels** lists work you can return to. **Open** beside a tool means choosing
+it resumes that panel. **Back** follows previous visits. **View runs** shows
+calculations and their results. Use **Esc to pan** for the map shortcut.
+
 | Tool | Description |
 | --- | --- |
 | **Inspect point** | Click to read pixel values and find features at that location. |

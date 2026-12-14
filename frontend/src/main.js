@@ -156,6 +156,7 @@ import { ModelOutputLayers } from "./model-output-preview/controller.js";
 import { createArtifactPreviewLayer } from "./model-output-preview/leaflet.js";
 import { labeledRasterSource } from "./raster-source.js";
 import { ModelsView } from "./models/view.js";
+import { toolDiagram } from "./models/tool-library.js";
 import "./models/style.css";
 import { showQueueActivity } from "./processing/queue-activity.js";
 import { ProcessingApiClient } from "./processing/api.js";
@@ -1902,7 +1903,11 @@ async function initializeCatalog(
         if (area.polygonArea) void processingApi.discardPolygonArea(area.polygonArea.id).catch(() => {});
     };
     models = new ModelsController({
-        api: processingApi, jobs: processingJobs, view: new ModelsView(document), storage: browserSessionStorage(),
+        api: processingApi, jobs: processingJobs, storage: browserSessionStorage(),
+        view: new ModelsView(document, {libraryEntry: isSharedViewer ? null : {
+            section: document.querySelector("#planning-tools"),
+            keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
+        }}),
         allowedModelIds: visitorAvailability.allowedModelIds, recoveryScope: namedMapSlug ?? "",
         getCatalogItem: (source, signal) => catalogItemClient.get({collection: source.collectionId, id: source.itemId}, signal),
         /** Show the chosen Catalog polygons in Map layers and zoom to their bounds.
@@ -2013,7 +2018,7 @@ async function initializeCatalog(
                 {matched: area.matched, total: area.total, complete: true});
         },
         onOpen: () => mapInspection.showModels(),
-        onPageLocation: page => mapInspection.setToolPage("models", page),
+        onPageLocation: (page, setup) => mapInspection.setToolPage("models", page, setup),
         onClose: () => { mapInspection.hideModels(); leafletMap.getContainer().focus(); },
     });
     if (!isSharedViewer && editableMapSlug === null) {
@@ -2311,7 +2316,11 @@ async function initializeCatalog(
     });
     if (!isSharedViewer) {
         planning = new PlanningController({
-            api: new PlanningApiClient(), view: new PlanningView(document),
+            api: new PlanningApiClient(), view: new PlanningView(document, {
+                diagram: toolDiagram(document, {id: "land-planning"}),
+                onDataTools: () => document.querySelector("#open-models").click(),
+                onContext: context => mapInspection.setToolContext("planning", context),
+            }),
             /** List custom Catalog polygons and local drawings through their source owners.
              * @return {Object[]} Detached choices from the current ordinary map views.
              */
@@ -2373,7 +2382,9 @@ async function initializeCatalog(
             showLocation: (focus, label, zoom) => showFeatureLocation(L, leafletMap, focus, label, zoom),
         });
         mapInspection.subscribeActiveTool(tool => planning.setActive(tool === "planning"));
-    } else document.querySelector("#open-planning").hidden = true;
+        document.querySelector("#data-tools-description").hidden = false;
+        document.querySelector("#models-query").placeholder = "Search tools, e.g. parcels";
+    }
     leafletMap.on("moveend", () =>
         savedMapViewController?.scheduleRemember()
     );
