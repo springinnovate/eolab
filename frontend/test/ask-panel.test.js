@@ -37,6 +37,7 @@ async function exerciseConversation(context) {
     });
     const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall"};
     const tool = {kind:"browser",id:"point",title:"Inspect a point"};
+    const model = {kind:"model",id:"raster-calculator",version:"1.0.0",title:"Raster calculator"};
     const workspace = {layers:["Rainfall"],area:null,catalog:true,histogram:true,inspect_point:true,run_models:true,model_ids:null};
     const panel = initializeAskPanel(doc, {
         workspace: () => workspace,
@@ -53,7 +54,7 @@ async function exerciseConversation(context) {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:hasKey});
             submitted.push(JSON.parse(options.body));
             if (exhausted) return Response.json({detail:"Today's allowance is used."},{status:429});
-            return new Response(JSON.stringify({type:"done",answer:"Rainfall <b>mm</b> [1]",references:[ref,tool]}) + "\n");
+            return new Response(JSON.stringify({type:"done",answer:"Rainfall <b>mm</b> [1]",references:[ref,tool,model]}) + "\n");
         },
     });
     panel.setActive(true);
@@ -75,11 +76,16 @@ async function exerciseConversation(context) {
     await nextEvent();
     assert.deepEqual(submitted[0],{question:"Find rainfall.",history:[],workspace});
     const reply = get("ask-transcript").children[1];
-    assert.equal(reply.querySelector("p").textContent,"Rainfall <b>mm</b> [1]");
-    assert.equal(reply.querySelector("p").children.length,0);
-    const controls = reply.children[2].querySelectorAll("button");
-    assert.deepEqual(controls.map(button => button.textContent), ["Add to map", "View in Catalog"]);
-    const [map, catalog] = controls;
+    const paragraph = reply.querySelector("p");
+    assert.equal(paragraph.querySelector("b"), null);
+    assert.equal(paragraph.querySelector("sup")?.textContent, "[1]");
+    assert.equal(paragraph.children.map(child => child.textContent).join(""), "Rainfall <b>mm</b> [1]");
+    const rows = reply.children.slice(2);
+    assert.deepEqual(rows.map(row => row.firstElementChild?.textContent), ["[1]", "[2]", "[3]"]);
+    const [catalog, map] = rows[0].querySelectorAll("button");
+    assert.equal(catalog.textContent, "Rainfall");
+    assert.equal(catalog.getAttribute("aria-label"), "View in Catalog — Rainfall");
+    assert.equal(map.textContent, "Add to map");
     assert.match(map.getAttribute("aria-label"), /Rainfall/);
     map.click();
     map.click();
@@ -103,9 +109,19 @@ async function exerciseConversation(context) {
     assert.equal(map.textContent, "On map");
     map.click();
     assert.equal(mapActions.length, 2);
-    reply.children[3].click();
+    action = null;
+    panel.refreshDatasets();
+    assert.ok(map.hidden);
+    assert.ok(!catalog.hidden);
+    for (const [row, reference] of [[rows[1], tool], [rows[2], model]]) {
+        const buttons = row.querySelectorAll("button");
+        assert.equal(buttons.length, 1);
+        assert.equal(buttons[0].getAttribute("aria-label"), "Open " + reference.title);
+        assert.deepEqual(buttons[0].children.map(child => child.textContent), [reference.title, "Open"]);
+        buttons[0].click();
+    }
     await nextEvent();
-    assert.deepEqual(opened, [ref,tool]);
+    assert.deepEqual(opened, [ref,tool,model]);
     panel.setActive(false); panel.setActive(true); await nextEvent();
     exhausted = true;
     get("ask-question").value = "How about next year?";
