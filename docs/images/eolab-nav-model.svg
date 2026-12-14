@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="118" viewBox="0 0 180 118" role="img" aria-label="Modeling">
+  <title>Modeling</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#224381"/>
+      <stop offset="1" stop-color="#0c1c34"/>
+    </linearGradient>
+    <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
+      <path d="M0 18V0H18" fill="none" stroke="#7bc8fe" stroke-opacity=".16"/>
+    </pattern>
+  </defs>
+  <rect width="180" height="118" rx="10" fill="url(#sky)"/>
+  <rect width="180" height="78" rx="10" fill="url(#grid)"/>
+  <path d="M31 57 62 21 79 39 100 12 145 57Z" fill="#427ed1"/>
+  <path d="m62 21 17 18 21-27-6 25-30 23Z" fill="#81c7e9"/>
+  <path d="m47 38 15-17 10 11-11-3-4 8Z M84 33l16-21 18 18-14-4-6 6-2-9Z" fill="#eafaff"/>
+  <path d="M25 59Q48 51 65 49T92 52Q126 40 155 59L90 80Z" fill="#37ad95"/>
+  <path d="M25 59Q60 42 82 54T138 65L90 80Z" fill="#a6dc6d"/>
+  <path d="M100 44Q91 46 98 50T82 57C67 62 111 64 84 78" stroke="#e0feff" stroke-width="3" fill="none"/>
+  <path d="M116 14h22m-11 11h22m-32 10h17" stroke="#9dcfff" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 5"/>
+  <text x="13" y="104" font-family="Arial, sans-serif" font-weight="bold" font-size="19" fill="white">Modeling</text>
+  <path d="M158 91v13m-6-6 6 6 6-6" stroke="#7bc8fe" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

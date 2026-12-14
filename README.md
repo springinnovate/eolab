@@ -2,59 +2,77 @@
 
 EOLab puts satellite observations, climate projections and environmental models on one open-source web map. Track a hurricane hour by hour, find where earthquake and landslide hazards overlap or test a reforestation plan against a 50 mm storm.
 
-[Time cubes](#time-cubes) · [Heat maps](#heat-maps) · [Forest restoration](#forest-restoration) · [Fire and recovery](#fire-and-recovery) · [Deploy EOLab](#deploy-eolab)
+<p align="center">
+  <a href="#data-catalog"><img src="docs/images/eolab-nav-catalog.svg" width="158" alt="Catalog"></a>
+  <a href="#modeling-platform"><img src="docs/images/eolab-nav-model.svg" width="158" alt="Modeling"></a>
+  <a href="#visualization-platform"><img src="docs/images/eolab-nav-charts.svg" width="158" alt="Visualization"></a>
+  <a href="#ask-eolab"><img src="docs/images/eolab-nav-ask.svg" width="158" alt="Ask EOLab"></a>
+  <a href="#deploy-eolab"><img src="docs/images/eolab-nav-deploy.svg" width="158" alt="Deploy"></a>
+</p>
 
-![Pale channels of the lower Amazon branch through dark green forest. A square on the map selects the area plotted in the biomass histogram.](docs/images/eolab-amazon-biomass.jpg)
+## Data catalog
 
-*Lower Amazon, Brazil. In this 200 × 200 km square, aboveground biomass averages 175 tonnes per hectare. The histogram of 16,129 sampled pixels shows two distinct peaks, one near zero and another near 280 tonnes per hectare (ESA Biomass CCI, 2021).*
+The Resilience site’s catalog includes hourly weather, climate projections through 2100 and the locations of nearly 35,000 power plants. Search by place, topic, author or DOI.
 
-## Time cubes
+**A year of fire across Africa.** MODIS satellite observations reveal two belts of burned land flanking the Congo Basin. Each cell shows the share of observed land that burned at least once in 2024.
 
-A time cube stacks maps of the same place in date order. Play the sequence, chart rainfall at a point or export a watershed’s temperature history as a CSV.
+![EOLab’s Catalog lists fire, flood and climate datasets alongside a map of Africa with burned areas in orange and yellow.](docs/images/eolab-africa-burned-area.jpg)
 
-**One hour off Florida.** The pink arc in this ERA5 weather map shows the heaviest rain as [Hurricane Milton](https://www.nhc.noaa.gov/archive/2024/al14/al142024.public_a.018.shtml) approached the Gulf Coast on October 9, 2024.
+**One hour or twenty years.** A time cube stacks maps of the same place in date order. Play back hourly rainfall as [Hurricane Milton](https://www.nhc.noaa.gov/archive/2024/al14/al142024.public_a.018.shtml) approaches Florida, or average 20 years of projections to map the annual chance of hurricane-force winds in the western Pacific.
 
-![ERA5 precipitation at 18:00 UTC. A band of rain curves around the storm center west of Florida.](docs/images/eolab-milton-rainfall.jpg)
+<p align="center">
+  <a href="docs/images/eolab-milton-rainfall.jpg"><img src="docs/images/eolab-milton-rainfall.jpg" width="405" alt="ERA5 precipitation west of Florida at 18:00 UTC on October 9, 2024. A pink rainband curls around Hurricane Milton."></a>
+  <a href="docs/images/eolab-cyclone-projections.jpg"><img src="docs/images/eolab-cyclone-projections.jpg" width="405" alt="The timeline selects 2041–2060 to average the annual probability of cyclone winds reaching 64 knots under SSP2-4.5."></a>
+</p>
 
-**Twenty years in the western Pacific.** The timeline spans 1950–2100. Here EOLab averages the projected annual chance of hurricane-force winds at each location over 2041–2060. The color scale tops out at 35% in pink (ISIMIP3b, SSP2-4.5).
+## Modeling platform
 
-![The time cube shows the projected annual chance of cyclone winds reaching 64 knots along the coasts of East and Southeast Asia. The timeline spans 1950 to 2100.](docs/images/eolab-cyclone-projections.jpg)
+**What would change if a forest grew back?** Model storm runoff, trace downstream flow or estimate how much water a recovering canopy would return to the atmosphere each month.
 
-## Heat maps
+**Where does ecosystem condition differ from reference sites?** Train a random forest or XGBoost model on reference sites. Map how closely each 500 m cell matches the conditions the model predicts.
 
-**Where do hazards overlap with human activity?** This heat map of Nepal combines ground shaking hazard, the estimated frequency of earthquake-triggered landslides and the 2023 human footprint index. Red marks places at or above the 90th percentile on all three layers. Orange marks two matches and yellow marks one.
+![The Data tools library shows illustrated water, ecosystem and land-use models beside river basins over a biomass map of the lower Amazon.](docs/images/eolab-data-tools.jpg)
 
-![A narrow red band crosses Nepal on a heat map. The panel shows the three layers and their individual thresholds.](docs/images/eolab-nepal-heat-map.jpg)
+**10.4% less runoff in a simulated 50 mm storm.** In a watershed near Nairobi, Kenya, EOLab estimated 107.2 million m³ of surface runoff under 2022 land cover and 96.0 million m³ with deciduous forest on all eligible land. Both scenarios use the same rainfall and soils. Blue marks the largest reductions. These estimates haven’t been checked against local river gauges.
 
-## Forest restoration
+![The runoff change map and model results show a reduction of 11.1 million cubic meters across the Kenyan watershed.](docs/images/eolab-kenya-runoff.jpg)
 
-**10.4% less runoff in a 50 mm storm.** In a watershed near Nairobi, Kenya, EOLab estimated 107.2 million m³ of runoff under 2022 land cover and 96.0 million m³ with deciduous forest on all eligible land. Both scenarios use the same soils and rainfall. Blue shows the largest reductions. These estimates haven’t been checked against local river gauges.
+## Visualization platform
 
-![A map of changes in runoff depth across a Kenyan watershed beside the two modeled runoff volumes and their difference of 11.1 million cubic metres.](docs/images/eolab-kenya-runoff.jpg)
+**Heat map · Nepal.** Where do earthquake hazards overlap with human activity? Red marks places at or above the 90th percentile for all three layers — ground shaking hazard, estimated frequency of earthquake-triggered landslides and human footprint. Orange marks two matches and yellow marks one.
 
-**Forest biomass and human pressure.** This bivariate map of Sabah, Malaysia, uses the same colors as the chart. The chart’s nearly empty upper-right corner shows how rarely high biomass and a large human footprint coincided in this 100 × 100 km sample in 2021.
+![A red band crosses Nepal where all three layers meet the thresholds shown in the Heat map panel.](docs/images/eolab-nepal-heat-map.jpg)
 
-![A two-dimensional histogram plots aboveground biomass against human footprint. Each colored square corresponds to the same combination on the map of Sabah.](docs/images/eolab-sabah-comparison.jpg)
+**Histogram · Lower Amazon, Brazil.** Aboveground biomass averages 173 tonnes per hectare across 16,129 sampled pixels. The histogram shows two distinct peaks, one near zero and another near 280 tonnes per hectare.
 
-**30,799 people downstream.** Near Tawau, Sabah, EOLab [traced flow paths from a proposed forest corridor](docs/images/eolab-model-downstream-beneficiaries.jpg) and totaled the LandScan 2023 population estimates in a buffer along those paths.
+![A 200 × 200 km sampling box spans the river and surrounding forest. The histogram shows the 2021 ESA Biomass CCI measurements inside it.](docs/images/eolab-amazon-biomass.jpg)
 
-## Fire and recovery
+**Two rasters · Sabah, Malaysia.** Where does high forest biomass coincide with heavy human pressure? The map and the two-dimensional histogram share a color scale. The nearly empty upper-right corner shows how rarely the two coincided in this 100 × 100 km sample.
 
-**Central Africa, 2024.** Two belts of burned land flank the Congo Basin. Each cell shows the share of observed land that burned at least once, based on MODIS satellite data.
+![A bivariate map pairs 2021 aboveground biomass and human footprint at each location in Sabah.](docs/images/eolab-sabah-comparison.jpg)
 
-![A MODIS map of Africa highlights burned areas in orange and yellow north and south of the Congo Basin.](docs/images/eolab-africa-burned-area.jpg)
+**Seven rasters · Dubai, United Arab Emirates.** Compare the same 35 × 35 km square across seven dates. Its mean human footprint index rose from 14.1 in 2000 to 22.8 in 2024.
 
-**PACHA workshop, Bolivia.** A participant outlined a patch of dry forest and noted that it still hadn’t recovered from a 2019 fire. Teams can share a map by link, invite people to draw on it and use those boundaries for analysis.
+![A bar chart shows the mean human footprint at four-year intervals for the square outlined on the 2024 map.](docs/images/eolab-dubai-raster-comparison.jpg)
 
-![A shared workshop map in Bolivia with a field observation attached to a forest patch.](docs/images/eolab-shared-polygons.jpg)
+**Two vector layers · Java, Indonesia.** A click at Semeru finds four features representing three volcanoes. Semeru appears twice, once as a point and once as a mapped footprint. Both records show 64 confirmed eruptions.
 
-## More analyses
+![A chart compares confirmed eruption counts for Kelud, Semeru and Tengger Caldera across volcano locations and footprints.](docs/images/eolab-java-vector-layers.jpg)
 
-- **Ecosystem condition.** Train a random forest or XGBoost model on reference sites to map how closely each 500 m cell matches expected conditions.
-- **Water balance.** Estimate how canopy recovery would change monthly evapotranspiration under the same weather conditions.
-- **Raster calculator.** Combine satellite measurements in a formula and export the result as a GeoTIFF.
-- **Parcel planning.** Compare statistics across parcels and assign restoration actions in private scenarios.
-- **Ask EOLabs.** With the optional AI assistant, ask “Which datasets could help me map flood exposure?” and add a suggested layer to the map.
+**Many features in one vector layer · Western United States.** A lasso selects 190 power plants in the WRI inventory. The chart plots capacity against commissioning year. At 852 MW, the highlighted plant has more than five times the worldwide average capacity of 163 MW.
+
+![Selected power plants appear in yellow. A scatterplot highlights the 852 MW plant commissioned in 2003 above a dotted line showing the worldwide mean.](docs/images/eolab-power-plants.jpg)
+
+## Ask EOLab
+
+**“Could restoring forest near Nairobi reduce runoff from a 50 mm storm?”**
+
+For the [Kenya runoff comparison](#modeling-platform), EOLab’s AI agent recommends the HydroBASINS watershed layer and offers to open the modeling tools. It also explains why the annual rainfall layer already on the map can’t supply a single storm’s rainfall total.
+
+<p align="center">
+  <a href="docs/images/eolab-ask-nairobi-question.png"><img src="docs/images/eolab-ask-nairobi-question.png" width="405" alt="Ask EOLab recommends a sub-basin and explains how to define where forest restoration would happen."></a>
+  <a href="docs/images/eolab-ask-nairobi-tools.png"><img src="docs/images/eolab-ask-nairobi-tools.png" width="405" alt="Ask EOLab explains how to interpret the runoff difference and offers buttons to add HydroBASINS or open either runoff tool."></a>
+</p>
 
 ## Deploy EOLab
 
