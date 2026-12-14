@@ -221,11 +221,13 @@ test("vector CSV preview replaces a complete ordered editable table through exis
     const fields = fixture.controls.categoryList.children[0].children[1];
     const label = fields.children[0].children[1]; const opacity = fields.children[1].children[1];
     label.value = "Updated label"; label.dispatchEvent(new Event("input"));
-    opacity.value = "0.5"; opacity.dispatchEvent(new Event("input")); await settleStyle(fixture);
+    assert.equal(opacity.value, "25");
+    assert.equal(opacity.max, "100");
+    opacity.value = "50"; opacity.dispatchEvent(new Event("input")); await settleStyle(fixture);
     assert.equal(fixture.applied.at(-1).categorical.rules[0].label, "Updated label");
     assert.equal(fixture.applied.at(-1).categorical.rules[0].opacity, 0.5);
     opacity.value = ""; opacity.dispatchEvent(new Event("input")); await settleStyle(fixture);
-    assert.match(fixture.controls.status.textContent, /opacity/); assert.equal(fixture.applied.length, 2);
+    assert.match(fixture.controls.status.textContent, /opacity.*0.*100/); assert.equal(fixture.applied.length, 2);
     fixture.controls.destroy();
 });
 

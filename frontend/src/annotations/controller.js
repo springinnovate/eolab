@@ -499,7 +499,7 @@ export class AnnotationController {
                 this.refreshInspection();
                 this.save();
             },
-            opacityChanged: (_record, opacity) => { layer.opacity = opacity; controls.opacity.value = opacity; this.refreshInspection(); this.save(); },
+            opacityChanged: (_record, opacity) => { layer.opacity = opacity; controls.showOpacity(opacity); this.refreshInspection(); this.save(); },
             copyLayerForUndo: () => {
                 if (this.model.draft?.layerId === layer.id) throw new Error("Save or cancel the current polygon before removing this layer.");
                 const snapshot = structuredClone(layer);
