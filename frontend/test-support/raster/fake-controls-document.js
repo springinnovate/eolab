@@ -133,6 +133,19 @@ export class FakeRasterControlElement extends EventTarget {
     /** @return {FakeRasterControlElement|null} First attached child, or null when empty. */
     get firstElementChild() { return this.children[0] ?? null; }
 
+    /** Return the DOM name used to distinguish HTML elements from appended text.
+     * @returns {string} Uppercase element name or the text node name.
+     */
+    get nodeName() { return this.tagName === "#text" ? "#text" : this.tagName.toUpperCase(); }
+
+    /** Include text assigned before child elements, such as a step followed by a nested list.
+     * @returns {Array<FakeRasterControlElement|{nodeName:string,textContent:string}>} Nodes in reading order.
+     */
+    get childNodes() {
+        return this.textContent && this.tagName !== "#text"
+            ? [{nodeName:"#text", textContent:this.textContent}, ...this.children] : this.children;
+    }
+
     /** Find this element's nearest enclosing tag.
      * @param {string} tagName Tag name used by the control.
      * @return {FakeRasterControlElement|null} Matching element or null.

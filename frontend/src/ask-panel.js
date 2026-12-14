@@ -1,5 +1,5 @@
 /** Present key-protected dataset and tool recommendations within the current map. */
-import {renderAskMarkdown} from "./ask-markdown.js";
+import {getAskMarkdownText, renderAskMarkdown} from "./ask-markdown.js";
 import {initializeAskNavigation} from "./ask-navigation.js";
 
 /** @typedef {{kind:"dataset",id:string,title:string,collection:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference */
@@ -44,7 +44,9 @@ async function readAnswer(response, preview) {
     }
 }
 
-/** Bind a private, in-memory conversation to the floating Ask window.
+/** Bind a private, in-memory conversation to the floating AskEO window.
+ * Completed answers can be copied with their references. If clipboard access fails,
+ * offer the same text for manual copying while the conversation is still open.
  * @param {Document} doc Map document containing the Ask page.
  * @param {Object} options Actions provided by browser composition.
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
@@ -61,7 +63,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     const send = doc.querySelector("#ask-send");
     const cancel = doc.querySelector("#ask-cancel");
     const enterKey = doc.querySelector("#ask-unlock");
+    const manageKeys = doc.querySelector("#ask-manage-keys");
+    const copyDialog = doc.querySelector("#ask-copy-dialog");
+    const copyText = doc.querySelector("#ask-copy-text");
     const retry = doc.querySelector("#ask-retry");
+    const progress = doc.querySelector("#ask-progress");
     const status = doc.querySelector("#ask-status");
     const context = doc.querySelector("#ask-context");
     let referenceError = "";
@@ -81,13 +87,15 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     /** @type {AbortController|null} */
     let pending = null;
 
-    /** Reflect the active request and the server's most recent access decision. @returns {void} */
+    /** Show key management and the question form only with access, and show Cancel during a request.
+     * @returns {void}
+     */
     function updateControls() {
         const empty = !transcript.children.length;
         greeting.hidden = !authorized || !empty;
         transcript.hidden = answerNav.hidden = empty;
         form.hidden = !authorized;
-        enterKey.textContent = authorized ? "Manage access keys" : "Enter access key";
+        manageKeys.hidden = !authorized;
         send.hidden = send.disabled = Boolean(pending);
         question.readOnly = Boolean(pending);
         cancel.hidden = !pending;
@@ -95,7 +103,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         form.setAttribute("aria-busy", String(Boolean(pending)));
     }
 
-    /** Update the question form when Ask opens or this browser's keys change.
+    /** Refresh key entry and the question form when AskEO opens or this browser's keys change.
      * @returns {Promise<AskAccess|null>} The server's decision, or null for an inactive panel, superseded check or failed request.
      */
     async function refreshAccess() {
@@ -109,7 +117,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             const access = await response.json();
             if (read.signal.aborted) return null;
             authorized = access.enabled && access.authorized;
-            enterKey.hidden = !access.enabled;
+            enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
             if (!pending) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
                 authorized ? "" : "AskEO requires an access key.";
@@ -182,18 +190,70 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         updateMapAction();
     }
 
-    /** Append a question or an empty answer that will fill as text arrives.
+    /** Append a question or answer with space for controls beside the speaker's name.
      * @param {string} speaker Visible speaker name.
      * @param {HTMLElement} content Plain question or Markdown container.
-     * @returns {HTMLElement} Section to track while the request is in progress.
+     * @returns {{section:HTMLElement,byline:HTMLDivElement}} Message and its speaker row.
      */
     function appendMessage(speaker, content) {
         const section = doc.createElement("section");
+        const byline = doc.createElement("div");
         const heading = doc.createElement("h3");
         heading.textContent = speaker;
-        section.append(heading, content);
+        byline.append(heading);
+        section.append(byline, content);
         transcript.append(section);
-        return section;
+        return {section, byline};
+    }
+
+    /** Offer a plain text copy of one final answer, including its numbered sources and tools.
+     * @param {HTMLElement} byline Speaker row that stays in view as this answer scrolls.
+     * @param {HTMLElement} content Formatted text without navigation or reference actions.
+     * @param {AskReference[]} references Verified references in citation order.
+     * @param {number} answerNumber One-based position in the visible conversation.
+     * @returns {void}
+     */
+    function addCopyButton(byline, content, references, answerNumber) {
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "ask-copy";
+        button.title = "Copy answer";
+        button.setAttribute("aria-label", "Copy answer " + answerNumber);
+        const feedback = doc.createElement("span");
+        feedback.setAttribute("role", "status");
+        byline.append(feedback, button);
+        const sources = references.map((ref, index) => "[" + (index + 1) + "] " + ref.title).join("\n");
+        /** @type {ReturnType<typeof setTimeout>|undefined} */
+        let timer;
+        button.addEventListener("click", async () => {
+            const text = getAskMarkdownText(content) + (sources ? "\n\n" + sources : "");
+            clearTimeout(timer);
+            feedback.textContent = "";
+            try {
+                await doc.defaultView.navigator.clipboard.writeText(text);
+            } catch {
+                if (!active || !transcript.contains(button)) return;
+                copyText.value = text;
+                copyDialog.showModal();
+                copyText.select();
+                return;
+            }
+            feedback.textContent = "Copied";
+            timer = setTimeout(() => { feedback.textContent = ""; }, 1800);
+        });
+    }
+
+    /** Replace an empty or reset preview with dots and announce the wait outside the busy log.
+     * @param {HTMLElement} content Answer body that will receive the first text.
+     * @returns {void}
+     */
+    function showWaitingDots(content) {
+        const dots = doc.createElement("span");
+        dots.setAttribute("class", "ask-waiting");
+        dots.setAttribute("aria-hidden", "true");
+        dots.append(doc.createElement("span"), doc.createElement("span"), doc.createElement("span"));
+        content.replaceChildren(dots);
+        progress.textContent = "Waiting for an answer…";
     }
 
     /** Show one row per verified reference and remember up to eight dataset positions for follow-ups.
@@ -254,7 +314,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         return datasets;
     }
 
-    /** Submit a question, keeping only the last six completed exchanges for follow-ups.
+    /** Stream an answer and offer copying only after the final text and references arrive.
+     * Keep only the last six completed exchanges for follow-ups.
      * Failed or cancelled questions stay in the input for retry.
      * @param {SubmitEvent} event Native form submission.
      * @returns {Promise<void>}
@@ -269,10 +330,12 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         prompt.textContent = text;
         const content = doc.createElement("div");
         content.className = "ask-markdown";
-        const user = appendMessage("You", prompt);
-        const answer = appendMessage("AskEO", content);
+        const {section:user} = appendMessage("You", prompt);
+        const {section:answer, byline} = appendMessage("AskEO", content);
+        byline.className = "ask-answer-heading";
         updateControls();
-        status.textContent = "Waiting for an answer…";
+        status.textContent = "";
+        showWaitingDots(content);
         const answerNumber = navigation.begin(answer);
         question.focus({preventScroll:true});
         try {
@@ -289,14 +352,16 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             }
             const reply = await readAnswer(response, preview => {
                 if (turn.signal.aborted) return;
-                const progress = preview ? "" : "Waiting for an answer…";
-                if (status.textContent !== progress) status.textContent = progress;
-                renderAskMarkdown(content, preview);
+                if (preview) {
+                    if (progress.textContent) progress.textContent = "";
+                    renderAskMarkdown(content, preview);
+                } else showWaitingDots(content);
                 navigation.update();
             });
             turn.signal.throwIfAborted();
             renderAskMarkdown(content, reply.answer, reply.references.length);
             const datasets = appendReferences(answer, reply.references, answerNumber);
+            addCopyButton(byline, content, reply.references, answerNumber);
             history.push({role:"user",text}, {
                 role:"assistant", text:reply.answer, ...(datasets.length ? {datasets} : {}),
             });
@@ -317,6 +382,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             if (pending === turn) {
                 const stopped = doc.activeElement === cancel;
                 pending = null;
+                progress.textContent = "";
                 updateControls();
                 if (stopped && active && authorized) question.focus({preventScroll:true});
             }
@@ -340,7 +406,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     }, options);
     form.addEventListener("submit", submit, options);
     cancel.addEventListener("click", () => pending?.abort(), options);
-    enterKey.addEventListener("click", () => void unlock(() => question.focus({preventScroll:true})), options);
+    for (const button of [enterKey, manageKeys]) {
+        button.addEventListener("click", () => void unlock(() => question.focus({preventScroll:true})), options);
+    }
+    copyDialog.addEventListener("close", () => { if (!copyDialog.open) copyText.value = ""; }, options);
     retry.addEventListener("click", refreshAccess, options);
     return {
         /** Refresh layer actions, reading position and access when the window opens.
@@ -359,7 +428,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         refreshAccess,
         refreshDatasets,
         resetContext,
-        /** Clear this tab’s questions, answers and navigation after the browser forgets its keys.
+        /** Clear this tab’s conversation, including any manual copy, after the browser forgets its keys.
          * @returns {void}
          */
         clearConversation() {
@@ -369,16 +438,19 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             pending = null;
             datasetUpdates.length = 0;
             referenceError = "";
-            question.value = context.textContent = status.textContent = "";
+            copyDialog.close();
+            copyText.value = question.value = context.textContent = progress.textContent = status.textContent = "";
             navigation.destroy();
             transcript.replaceChildren();
             navigation = initializeAskNavigation(doc);
             navigation.refresh();
             updateControls();
         },
-        /** Stop in-flight requests when the map is disposed. @returns {void} */
+        /** Stop requests and dismiss manual copying when the map is disposed. @returns {void} */
         destroy() {
             active = false;
+            copyDialog.close();
+            copyText.value = "";
             listeners.abort();
             accessRead?.abort();
             resetContext();
