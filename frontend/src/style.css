@@ -660,15 +660,6 @@ h5 {
   display: none;
 }
 
-.map-layer-management {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
-}
-.map-layer-source-actions:has(#new-drawing-layer:not([hidden])),
-.map-polygon-groups[open] { flex-basis: 100%; }
-
 .map-layer-source-actions {
   display: flex;
   flex-wrap: wrap;
@@ -678,17 +669,6 @@ h5 {
 }
 
 .map-layer-source-actions[hidden] { display: none; }
-
-.map-layer-management > .map-polygon-groups { margin: 0; border: 0; overflow-wrap: anywhere; }
-.map-polygon-groups > summary { padding: 4px 6px; color: var(--text-2); }
-.map-polygon-groups > button, .map-polygon-groups details { margin-top: 6px; }
-.map-polygon-groups ul { margin: 4px 0; padding-inline-start: 1.5rem; }
-.polygon-group-editor:not([hidden]) { display: grid; gap: 6px; margin-top: 6px; }
-.polygon-group-editor > p { margin: 0; }
-.polygon-group-editor fieldset { min-width: 0; margin: 0; }
-.polygon-group-editor label { display: block; }
-.polygon-group-editor input[name="groupName"] { display: block; width: 100%; box-sizing: border-box; }
-.polygon-group-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .upload-polygons-dialog {
   width: min(28rem, calc(100vw - 2rem));
@@ -3270,7 +3250,6 @@ div.chart-tooltip {
 .workspace-disclosure[hidden],
 #toggle-operational-status[hidden],
 #eomap-operational-status-region[hidden],
-.annotation-layer-tools[hidden],
 .catalog-panel[hidden],
 .map-layers-region[hidden] {
   display: none;
@@ -5100,7 +5079,7 @@ article.raster-histogram-summary {
 .map-options-menu { display: grid; gap: 6px; padding: 6px; }
 @media (pointer: coarse) {
   #collapse-panel, #draw-private-polygon, .map-options > summary, .panel-footer > button,
-  .workspace-disclosure, #data-source-options button, .map-layer-management summary { min-height: 44px; }
+  .workspace-disclosure, #data-source-options button { min-height: 44px; }
 }
 .color-rule-actions, .style-segments { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .color-rule-actions h4 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }

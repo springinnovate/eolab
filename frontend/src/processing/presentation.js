@@ -29,12 +29,10 @@ export function describeClipArea(area) {
     if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
     if (area.kind === "polygonArea") return "Drawn polygons";
     if (area.kind === "catalogSelection" && !Array.isArray(area.bounds)) return "Selected polygons";
-    if (area.kind === "polygonGroup" && !Array.isArray(area.bounds)) return "Combined polygon area";
     const values = area.selectedBounds
         ? [area.selectedBounds.west, area.selectedBounds.south, area.selectedBounds.east, area.selectedBounds.north]
         : area.bounds;
-    const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? "Selected polygons" :
-        area.kind === "polygonGroup" ? "Combined polygon area" : "Sampling box";
+    const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? "Selected polygons" : "Sampling box";
     return `${label} · W ${values[0].toFixed(4)}°, S ${values[1].toFixed(4)}°, E ${values[2].toFixed(4)}°, N ${values[3].toFixed(4)}°`;
 }
 

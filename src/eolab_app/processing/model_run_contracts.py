@@ -22,10 +22,7 @@ from eolab_app.processing.aggregate_models import (
     AggregateGrid,
     AggregateValue,
 )
-from eolab_app.processing.clip_models import (
-    ClipGrid,
-    ClipPolygonGroup,
-)
+from eolab_app.processing.clip_models import ClipGrid
 from eolab_app.processing.model_definitions import (
     ModelSchema,
     Label,
@@ -183,9 +180,8 @@ ExplicitModelArea = Annotated[
 ]
 
 
-# Raster clips accept an explicit box, polygon layer or polygon group.
 ClipModelArea = Annotated[
-    BoundsArea | SamplingBoxArea | SelectionArea | ClipPolygonGroup,
+    BoundsArea | SamplingBoxArea | SelectionArea,
     Field(discriminator="kind"),
 ]
 

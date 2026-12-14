@@ -154,8 +154,7 @@ show vector features for context. Only rasters count toward the total.
 ## Areas and selections
 
 Name the exact area whenever it changes the answer. Use **Drawn polygons**
-for shapes someone drew and **Combined polygon area** when several polygons
-form one analysis area.
+for shapes someone drew.
 
 | Choice | What the calculation uses |
 | --- | --- |

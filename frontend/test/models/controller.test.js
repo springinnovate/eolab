@@ -50,44 +50,6 @@ function fixture(overrides = {}, viewOverride = null, visitorOptions = {}) {
     return {controller, api, jobs, context, storage, values, submitted, cancelled, filterRequests, mapFilters, handlers, tabContext};
 }
 
-test("Raster clip captures every polygon group member and its own filter", async t => {
-    const view = new ModelsView(new SummaryControlDocument());
-    const h = fixture({discoverModels: async () => [clipModel, model]}, view);
-    t.after(() => h.controller.destroy());
-    const north = {key: "view:north", label: "North basin", visible: false, selection};
-    const south = {key: "view:south", label: "South basin", visible: true, selection: {
-        ...selection, filter: {...selection.filter, rules: [{...selection.filter.rules[0], value: "South"}]},
-    }};
-    const group = {id: "combined", name: "River basins", members: [north, south].map(({key, label}) => ({key, label}))};
-    h.context.polygonGroups = [group];
-    h.context.vectors = [north, south];
-    await h.controller.open();
-    h.controller.chooseModel(model);
-    assert.equal(view.setup.inputs.area.source.children.some(option => option.label === "Polygon groups"), false);
-    h.controller.chooseModel(clipModel);
-    const controls = view.setup.inputs.area;
-    assert.equal(controls.source.children.some(option => option.label === "Polygon groups"), true);
-    controls.source.value = "polygonGroup:combined";
-    controls.source.dispatchEvent(new Event("change"));
-    assert.equal(controls.areaDescription.textContent, "River basins · 2 polygon layers · Combined area");
-    assert.equal(view.setup.run.disabled, false);
-
-    h.context.vectors = [south];
-    h.controller.refreshMapLayers();
-    assert.match(controls.areaDescription.textContent, /North basin/);
-    assert.equal(view.setup.run.disabled, true);
-
-    h.context.vectors = [north, south].map(source => ({...source, viewId: source.key, key: `local:view:${crypto.randomUUID()}`}));
-    h.controller.refreshMapLayers();
-    assert.equal(view.setup.run.disabled, false, "reopening both filtered views preserves the group");
-    await h.controller.submit();
-    assert.equal(h.tabContext.setup, null, "Accepted runs leave the open panel list");
-    assert.deepEqual(h.submitted[0].inputs.area, {
-        kind: "polygonGroup", name: "River basins",
-        members: [north, south].map(({label, selection}) => ({label, selection})),
-    });
-});
-
 test("a tool recommendation opens the available version for editing and rechecks published choices", async t => {
     const recipes = [model, clipModel];
     const h = fixture({discoverModels: async () => recipes}, null, {allowedModelIds: [model.id]});
@@ -2471,8 +2433,10 @@ test("clip run duplication preserves its exact area and has no summary parameter
     h.context.area.selectedBounds.west = -20; h.controller.refreshMapArea();
     assert.deepEqual(h.controller.state.draft.inputs.area.area, saved.inputs.area);
     assert.deepEqual(h.controller.state.draft.parameters, {});
+    assert.equal(h.tabContext.setup.label, clipModel.title);
     await h.controller.submit(); assert.deepEqual(h.submitted[0].inputs, saved.inputs);
     assert.equal(h.submitted[0].model.id, "raster-clip");
+    assert.equal(h.tabContext.setup, null, "Accepted runs leave the open panel list");
 });
 
 
