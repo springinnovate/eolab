@@ -48,10 +48,12 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/") {
         fetch: async (url, options) => {
             calls.push({url, options});
             await pending;
-            return new Response(JSON.stringify({appTitle: "Test"}), {status});
+            return new Response(JSON.stringify({appTitle: "Test", appVersion: "0.9.0-10-gabcdef0"}), {status});
         },
         initializeCatalogPaneControls: () => ({}),
         applyAppGlobalConfiguration: () => {},
+        browserSessionStorage: () => null,
+        watchApplicationVersion: version => calls.push({watchVersion: version}),
         initializeRenderingDiagnostics: () => {},
         initializeMap: () => ({}),
         EomapLayoutController: class {
@@ -101,8 +103,10 @@ for (const sharedViewer of [false, true]) {
         assert.equal(element("#map-startup").hidden, true);
         assert.equal(element("#app").hidden, false);
         assert.deepEqual(calls.slice(1), [
-            {panelSettings: true}, {panel: "#map-inspection", active: false}, {features: {appTitle: "Test"}},
-        ]);
+            {panelSettings: true}, {panel: "#map-inspection", active: false},
+            {watchVersion: "0.9.0-10-gabcdef0"},
+            {features: {appTitle: "Test", appVersion: "0.9.0-10-gabcdef0"}},
+        ], "Open the map panels before showing any reload confirmation above them");
     });
 
     test(`failed identity bootstrap keeps feature controls uninitialized (shared=${sharedViewer})`, async () => {

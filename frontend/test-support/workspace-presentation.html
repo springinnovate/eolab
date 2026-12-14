@@ -1362,7 +1362,7 @@
         layout.showWorkspace("catalog");
         if (source === "catalog") catalog.showResults();
       });
-      dataSources.setAvailableSources({catalog: true, uploads: true, shared: true});
+      dataSources.setAvailableSources({catalog: true, uploads: true, drawings: true, shared: true});
       await checkHeatMapWorkspace(layout, inspection, pins);
       if (heatMapOnly) {
         inspection.destroy();
@@ -1386,9 +1386,31 @@
         "Search suggestions cover the Add data bar");
       search.value = "flood";
       search.dispatchEvent(new Event("input", {bubbles: true}));
-      const pickerLeft = picker.getBoundingClientRect().left;
+      const initialTargets = [addData, picker].map(button => button.getBoundingClientRect());
+      /** Check the centered labels and both click targets as the source name changes.
+       * @returns {void}
+       * @throws {Error} If the controls separate, shift away from a click or lose the active fill.
+       */
+      function checkSourceLayout() {
+        const shortcut = addData.getBoundingClientRect();
+        const menuButton = picker.getBoundingClientRect();
+        const leadingSpace = addData.querySelector("svg").getBoundingClientRect().left - shortcut.left;
+        const trailingSpace = menuButton.right - picker.querySelector("svg").getBoundingClientRect().right;
+        check(Math.abs(leadingSpace - trailingSpace) < 1, "Add data and the source must be centered together");
+        check(sourceName.getBoundingClientRect().left - menuButton.left <= 9, "The source name is too far from its divider");
+        const fill = getComputedStyle(addData).backgroundColor;
+        check(fill === getComputedStyle(picker).backgroundColor && fill !== getComputedStyle(mapLayers).backgroundColor,
+          "The selected background must include both Add data and the source");
+        for (const [index, button] of [addData, picker].entries()) {
+          const {left, top, width, height} = initialTargets[index];
+          check(button.contains(document.elementFromPoint(left + width / 2, top + height / 2)),
+            "Switching sources moved a button away from its original click point");
+        }
+      }
+      checkSourceLayout();
       for (const [source, name, field] of [
         ["uploads", "Your uploads", "find-upload"], ["shared", "Shared layers", "find-shared-layer"],
+        ["drawings", "Drawing layers", "find-drawing"],
       ]) {
         mapLayers.click();
         picker.click();
@@ -1397,7 +1419,7 @@
         choice.click();
         check(!catalogPane.hidden && document.activeElement.id === field && sourceName.textContent === name,
           `Choosing ${name} must open and focus its search`);
-        check(Math.abs(picker.getBoundingClientRect().left - pickerLeft) < 1, "Switching sources moved the picker");
+        checkSourceLayout();
         picker.focus();
         picker.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
         check(document.activeElement === choice, "Opening the picker must focus the current source");
