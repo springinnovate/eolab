@@ -1869,12 +1869,13 @@
           </button>
         </div>
         <footer>
+          <p id="ask-context" role="status"></p>
           <p id="ask-status" role="status"></p>
           <button id="ask-unlock" type="button" class="secondary-button" hidden>Enter access key</button>
           <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
           <form id="ask-form" hidden>
             <label for="ask-question">Your question</label>
-            <textarea id="ask-question" rows="2" maxlength="4000" placeholder="Enter your question…" required></textarea>
+            <textarea id="ask-question" aria-describedby="ask-context" rows="2" maxlength="4000" placeholder="Enter your question…" required></textarea>
             <button id="ask-send" type="submit" class="secondary-button" aria-label="Send question" title="Send question">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
             </button>

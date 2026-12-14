@@ -63,6 +63,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     const enterKey = doc.querySelector("#ask-unlock");
     const retry = doc.querySelector("#ask-retry");
     const status = doc.querySelector("#ask-status");
+    const context = doc.querySelector("#ask-context");
+    let referenceError = "";
     const transcript = doc.querySelector("#ask-transcript");
     const greeting = doc.querySelector("#ask-greeting");
     const answerNav = doc.querySelector("#ask-answer-nav");
@@ -137,9 +139,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     /** Keep the map action and any layer error beside the dataset's Catalog link.
      * @param {HTMLElement} row Numbered reference containing the dataset name.
      * @param {Extract<AskReference, {kind:"dataset"}>} ref Verified Catalog item.
+     * @param {string} actionName Dataset name and, for repeated titles, its citation number.
      * @returns {void}
      */
-    function appendMapAction(row, ref) {
+    function appendMapAction(row, ref, actionName) {
         const map = doc.createElement("button");
         map.type = "button";
         map.className = "ask-map-action";
@@ -157,8 +160,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             const onMap = action === "reveal" || action === "on-map";
             if (onMap) error.textContent = "";
             map.textContent = onMap ? "On map" : action === "adding" ? "Adding…" : "Add to map";
-            map.setAttribute("aria-label", action === "reveal" ? "On map — show " + ref.title + " in Map layers"
-                : map.textContent + " — " + ref.title);
+            map.setAttribute("aria-label", action === "reveal" ? "On map — show " + actionName + " in Map layers"
+                : map.textContent + " — " + actionName);
             map.setAttribute("aria-busy", String(action === "adding"));
             map.setAttribute("aria-disabled", String(action === "adding" || action === "on-map"));
         }
@@ -209,18 +212,25 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             row.append(citation, button);
             button.addEventListener("click", async () => {
                 button.disabled = true;
+                if (referenceError && status.textContent === referenceError) status.textContent = "";
                 try { await openReference(ref, button, "open"); }
-                catch (error) { status.textContent = error.message || "This recommendation is no longer available."; }
+                catch (error) {
+                    referenceError = error.message || "This recommendation is no longer available.";
+                    status.textContent = referenceError;
+                }
                 finally { button.disabled = false; }
             });
             if (ref.kind === "dataset") {
+                const sameTitle = references.some((other, position) =>
+                    position !== index && other.kind === "dataset" && other.title === ref.title);
+                const actionName = sameTitle ? ref.title + " " + citation.textContent : ref.title;
                 row.setAttribute("role", "group");
-                row.setAttribute("aria-label", ref.title);
+                row.setAttribute("aria-label", actionName);
                 button.className = "ask-catalog";
                 button.textContent = ref.title;
                 button.title = "View in Catalog";
-                button.setAttribute("aria-label", "View in Catalog — " + ref.title);
-                appendMapAction(row, ref);
+                button.setAttribute("aria-label", "View in Catalog — " + actionName);
+                appendMapAction(row, ref, actionName);
                 if (datasets.length < maxDatasetsPerAnswer) {
                     datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
                 }
@@ -288,6 +298,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             });
             if (history.length > maxHistoryMessages) history.splice(0, 2);
             question.value = "";
+            context.textContent = "";
             status.textContent = "";
             navigation.finish();
         } catch (error) {
@@ -310,6 +321,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
      */
     function resetContext() {
         pending?.abort();
+        if (history.length) context.textContent = "Map changed. Name the dataset again in your next question.";
         history.length = 0;
     }
 

@@ -168,13 +168,14 @@ export class MapInteractionTools {
     /** Activate a requested map mode, focusing the map for Pan or opening the chosen inspection.
      * @param {MapMode} mode Requested map action.
      * @param {boolean} [fromShortcut=false] Whether the P shortcut requested inspection while another task may be open.
-     * @return {void}
+     * @return {boolean} Whether the request reached the tool, including tools that manage their own pointer.
      */
     requestMode(mode, fromShortcut = false) {
-        if (this.#panOnly || this.editing || !this.isModeAvailable(mode)) return;
-        if (this.onModeRequested(mode, fromShortcut) === false) return;
+        if (this.#panOnly || this.editing || !this.isModeAvailable(mode)) return false;
+        if (this.onModeRequested(mode, fromShortcut) === false) return true;
         this.#activateMode(mode);
         if (mode === 'pan') this.container.focus({preventScroll: true});
+        return true;
     }
 
     /** Apply effective choices and return to Pan if the current mode is no longer available.
