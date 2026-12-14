@@ -912,7 +912,20 @@
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
           <section id="heat-map-page" class="task-page" aria-labelledby="heat-map-title" hidden>
-            <header class="histogram-task-header"><h2 id="heat-map-title">Heat map</h2></header>
+            <header class="histogram-task-header">
+              <h2 id="heat-map-title">Heat map</h2>
+              <button type="button" id="pin-heat" class="pin-view" aria-describedby="heat-save-help" hidden>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>
+                  <path d="m5 12 4 4L19 6"/>
+                </svg>
+                <span>Save to Map layers</span>
+              </button>
+              <p id="heat-save-help" role="status" hidden>
+                <span>Keep a copy of this view with your other layers for this session.</span>
+                <span>Choose <strong>Exit heat map</strong>, then turn on the new layer in <strong>Map layers</strong>.</span>
+              </p>
+            </header>
             <p class="map-inspection-context">Only rasters with data at a location count toward its matches. Areas with no data stay blank. Zoom in for finer detail. Counts can change as you zoom.</p>
             <section class="task-section" aria-labelledby="heat-overall-title">
               <h3 id="heat-overall-title">Default cutoff</h3>
@@ -934,7 +947,6 @@
               <h3><button id="heat-reference-toggle" aria-expanded="true" aria-controls="heat-reference-list" type="button">Reference layers</button></h3>
               <div id="heat-reference-list" role="group" aria-label="Reference layer visibility"></div>
             </section>
-            <div class="pin-footer" id="heat-pin-footer" hidden><span>Keep in this session</span><button type="button" id="pin-heat" class="pin-view" title="Keep this view in Map layers for this session" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-4 1-4 5-1 4-7-7 4-1 5-4zM9 15l-6 6"/></svg><span>Pin heat map</span></button></div>
             <section class="task-section" aria-labelledby="heat-layers-title">
               <h3 id="heat-layers-title">Raster layers</h3>
               <div id="heat-layers" class="raster-histogram-list"></div>

@@ -14,7 +14,10 @@ export async function requestRasterPin(selection) {
         body: read ? undefined : JSON.stringify(selection),
     });
     const result = await response.json();
-    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not pin this view. Try again.");
+    if (!response.ok) {
+        const fallback = selection.kind === "heat" ? "Try again." : "Could not pin this view. Try again.";
+        throw new Error(typeof result.detail === "string" ? result.detail : fallback);
+    }
     return result;
 }
 
@@ -57,7 +60,7 @@ export class RasterPins {
             this.buttons.set(kind, {button, label, caption: label.textContent, current: null, pending: new Set()});
             button.addEventListener("click", () => this.capture(kind));
         }
-        doc.querySelector("#heat-pin-footer").hidden = false;
+        doc.querySelector("#heat-save-help").hidden = false;
     }
 
     /** Offer the displayed date or heat map, or a valid summary as soon as it is requested.
@@ -80,8 +83,12 @@ export class RasterPins {
         state.button.disabled = !selection || busy || Boolean(pinned);
         state.button.setAttribute("aria-busy", String(busy));
         state.button.dataset.done = String(Boolean(pinned));
-        const progress = kind === "summary" ? "Preparing layer…" : "Pinning…";
-        state.label.textContent = busy ? progress : pinned ? "Pinned" : state.caption;
+        if (kind === "heat") {
+            state.label.textContent = busy ? "Saving…" : pinned ? "Saved" : state.caption;
+        } else {
+            const progress = kind === "summary" ? "Preparing layer…" : "Pinning…";
+            state.label.textContent = busy ? progress : pinned ? "Pinned" : state.caption;
+        }
     }
 
     /** Freeze selection and appearance before awaiting network or storage work.
@@ -108,10 +115,14 @@ export class RasterPins {
             const result = kind === "summary"
                 ? await current.withSource(source => requestRasterPin({...description, source}))
                 : await requestRasterPin({...description, ...inputs});
-            await this.add({...result, identity}, {visible: false, opacity, appearance});
-            this.notify("Pinned in Map layers for this session. Choose it in Publish map to share it.");
+            const layerKey = await this.add({...result, identity}, {visible: false, opacity, appearance});
+            if (layerKey) this.notify(kind === "heat"
+                ? "Saved to Map layers for this session. Choose it in Publish map to share it."
+                : "Pinned in Map layers for this session. Choose it in Publish map to share it.");
         } catch (error) {
-            if (error.name !== "AbortError") this.notify(`Could not pin ${current.detail}. ${error.message}`, true);
+            if (error.name !== "AbortError") this.notify(kind === "heat"
+                ? `Could not save the heat map. ${error.message}`
+                : `Could not pin ${current.detail}. ${error.message}`, true);
         } finally {
             status?.remove();
             state.pending.delete(identity);

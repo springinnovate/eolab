@@ -34,6 +34,31 @@ body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-h
 @media (prefers-reduced-motion: reduce) {
   .heat-map-progress-card::before { animation: none; }
 }
+#heat-map-page .histogram-task-header:has(#pin-heat:not([hidden])) {
+  justify-content: flex-start; gap: 6px 13px; margin-bottom: 0;
+}
+#heat-map-page #pin-heat {
+  margin-left: 0; padding-inline: 12px; min-height: 32px; gap: 6px;
+}
+#heat-map-page #pin-heat:enabled, #heat-map-page #pin-heat[aria-busy="true"] {
+  background: var(--brand); border-color: var(--brand); color: var(--surface-2); opacity: 1;
+}
+#heat-map-page #pin-heat:enabled:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+#heat-save-help {
+  flex: 1 0 100%; color: var(--text-2); font-size: 12.5px; line-height: 1.42; text-wrap: pretty;
+}
+#heat-save-help strong { color: var(--text-1); white-space: nowrap; }
+#pin-heat[data-done=true] svg { stroke-width: 2.5; }
+#pin-heat[data-done=true] path:first-child, #pin-heat:not([data-done=true]) path:last-child,
+#pin-heat[data-done=true] + #heat-save-help span:first-child,
+#pin-heat:not([data-done=true]) + #heat-save-help span:last-child { display: none; }
+@container map-inspection (max-width: 310px) {
+  #heat-map-page { padding-inline: 12px; }
+  #heat-map-page #pin-heat { padding-inline: 9px; }
+}
+@media (pointer: coarse) {
+  #heat-map-page #pin-heat { min-height: 44px; }
+}
 #heat-map-page .heat-cutoff { grid-template-columns: minmax(0, 1fr) 5.5em; align-items: end; }
 #heat-percentile-label, #heat-match-label { color: var(--text-2); font-size: var(--font-size-support); }
 #heat-map-page .heat-match-count { grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 5px 6px; }

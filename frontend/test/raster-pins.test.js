@@ -7,6 +7,52 @@ import {rasterThumbnailUrl} from "../src/raster/thumbnail.js";
 import {rasterSourceKey, rasterSourceReference} from "../src/raster-source.js";
 import {buildRasterStyleEnvironment} from "../src/raster/wms.js";
 import {getRasterStyleOpacity} from "../src/raster/style.js";
+import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
+
+test("saving a heat map follows the displayed result and leaves a hidden copy in Map layers", async t => {
+    const doc = new FakeRasterControlDocument(), notices = [];
+    for (const kind of ["observation", "summary", "heat"]) {
+        const label = doc.createElement("span");
+        label.textContent = kind === "heat" ? "Save to Map layers" : "Pin " + kind;
+        doc.querySelector("#pin-" + kind).append(label);
+    }
+    const button = doc.querySelector("#pin-heat"), label = button.querySelector("span");
+    const selection = {name: "Heat map · 90th percentile", detail: "At least 1 of 3 matching rasters",
+        sources: [{kind: "runArtifact", jobId: "b".repeat(32), artifactId: "c".repeat(32)}],
+        rules: ["Rain", "Flood", "Fire"].map(name => ({label: name, cutoff: 10, atMost: false})),
+        minimum: 1, ...heatMapStyle(3, 1)};
+    const stored = Promise.withResolvers();
+    t.mock.method(globalThis, "fetch", async () => stored.promise);
+    let layer;
+    const pins = new RasterPins({doc, authoring: true, changed() {}, record: () => null,
+        notify: message => notices.push(message), display: async (raster, lifecycle, presentation) => {
+            layer = {raster, lifecycle, presentation};
+            return {entry: {key: presentation.key}};
+        }});
+    pins.offer("heat", null);
+    assert.ok(button.disabled && !button.hidden);
+    pins.offer("heat", selection);
+    assert.equal(button.disabled, false);
+    const saving = pins.capture("heat");
+    assert.equal(label.textContent, "Saving…");
+    assert.ok(button.disabled);
+    stored.resolve(Response.json({pinId: "a".repeat(32), shared: false, metadata: {
+        kind: "heat", name: selection.name, detail: selection.detail, grid: {bounds: [77,20,79,24]}}}));
+    await saving;
+    assert.equal(layer.raster.label, selection.name + " · " + selection.detail);
+    assert.equal(layer.presentation.visible, false);
+    assert.equal(label.textContent, "Saved");
+    assert.ok(button.disabled);
+    assert.match(notices.at(-1), /Saved.*Map layers/);
+    pins.offer("heat", {...selection, minimum: 2});
+    assert.equal(label.textContent, "Save to Map layers");
+    assert.equal(button.disabled, false);
+    pins.offer("heat", selection);
+    assert.equal(label.textContent, "Saved");
+    layer.lifecycle.removed();
+    assert.equal(label.textContent, "Save to Map layers");
+    assert.equal(button.disabled, false);
+});
 
 test("compact cards start with the date or summary so pins from the same long dataset stay distinct", async () => {
     const labels = [];

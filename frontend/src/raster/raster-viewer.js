@@ -2412,7 +2412,8 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Pinned · This session",sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Pinned · This session"|"Saved · This session",removeLabel?:"Unpin layer",
+         * sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2426,7 +2427,6 @@ export function initializeRasterViewer(
             const selection = record.state.temporal?.selection;
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
-                ...(source.kind === "pinnedRaster" ? {typeLabel: record.state.item.pin.shared ? "Raster" : "Pinned · This session"} : {}),
                 sourceOrigin: selection ? "catalog" : source.kind === "pinnedRaster"
                     ? (record.state.item.pin.shared ? "sharedPin" : "sessionPin")
                     : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
@@ -2450,6 +2450,15 @@ export function initializeRasterViewer(
                     } : null} : {}),
                 group: record.state.item.group,
                 capabilities: record.state.item.capabilities ?? {pixels: true, statistics: true, calculations: true, modelInput: true}};
+            if (source.kind === "pinnedRaster") {
+                const pin = record.state.item.pin;
+                if (pin.shared) metadata.typeLabel = "Raster";
+                else if (pin.metadata.kind === "heat") metadata.typeLabel = "Saved · This session";
+                else {
+                    metadata.typeLabel = "Pinned · This session";
+                    metadata.removeLabel = "Unpin layer";
+                }
+            }
             let presentationStyle = record.state.rasterStyle;
             if (record.state.appearanceMode === "categorical") {
                 return {
