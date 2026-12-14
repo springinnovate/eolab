@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { getBivariateColorForValues } from "../../src/raster/bivariate.js";
 import { createPaletteCanvas } from "../../test-support/raster/fake-controls-document.js";
+import { createFakeResizeObservers } from "../../test-support/raster/fakes.js";
 
 import {
   BivariateRasterControlsView,
@@ -83,6 +84,13 @@ class FakeElement extends EventTarget {
     return this.attributes.get(name) ?? null;
   }
 
+  /** Return this rectangle's bounds in the histogram's SVG coordinates.
+   * @return {{x:number,y:number,width:number,height:number}} Unscaled bin or bar bounds.
+   */
+  getBBox() {
+    return Object.fromEntries(["x", "y", "width", "height"].map(name => [name, Number(this.getAttribute(name))]));
+  }
+
   /** Focus this control in its owning fake document. @return {void} */
   focus() {
     this.ownerDocument.activeElement = this;
@@ -132,6 +140,7 @@ class FakeBivariateDocument {
       selector,
       new FakeElement(selector.slice(1), this),
     ]));
+    this.elements.get("#raster-bivariate-histogram").namespaceURI = "http://www.w3.org/2000/svg";
     for (const axis of ["x", "y"]) {
       for (const [name, value] of Object.entries({ lower: 5, middle: 50, upper: 95 })) {
         this.elements.get(`#bivariate-${axis}-${name}`).value = String(value);
@@ -300,8 +309,11 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
 });
 
 test("bivariate controls render a labeled legend and inspectable paired histogram", () => {
+  const {ResizeObserver, instances} = createFakeResizeObservers();
   const documentContext = new FakeBivariateDocument();
+  documentContext.defaultView = {ResizeObserver};
   const view = new BivariateRasterControlsView(documentContext);
+  view.bind({});
   view.populatePalettes();
   view.renderMode({ active: true, ...PRESENTATION });
   view.renderStatistics(pairedStatistics(), PRESENTATION);
@@ -334,7 +346,7 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   );
   assert.match(view.histogramSummary.textContent, /^Most common bin · X 6–7 · Y 4–5/);
   const tooltip = view.histogram.children.find(
-    (child) => child.classList.contains("raster-bivariate-tooltip"),
+    (child) => child.classList.contains("chart-tooltip"),
   );
   assert.ok(tooltip);
   assert.equal(tooltip.getAttribute("hidden"), "");
@@ -396,10 +408,9 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   assert.equal(xGuide.getAttribute("hidden"), null);
   assert.equal(yGuide.getAttribute("hidden"), "");
   assert.deepEqual(
-    tooltip.children.slice(1, 3).map((line) => line.textContent),
+    tooltip.children.slice(1).map((line) => line.textContent),
     ["X: 6–7", "9 pixels · 100.00% of sample"],
   );
-  assert.equal(tooltip.children[3].getAttribute("hidden"), "");
   assert.match(xMarginals[6].getAttribute("aria-label"), /temperature\.tif/);
   xMarginals[6].dispatchEvent(new Event("pointerleave"));
   assert.equal(xGuide.getAttribute("hidden"), "");
@@ -411,7 +422,7 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   assert.equal(xGuide.getAttribute("hidden"), "");
   assert.equal(yGuide.getAttribute("hidden"), null);
   assert.deepEqual(
-    tooltip.children.slice(1, 3).map((line) => line.textContent),
+    tooltip.children.slice(1).map((line) => line.textContent),
     ["Y: 4–5", "9 pixels · 100.00% of sample"],
   );
   assert.match(yMarginals[4].getAttribute("aria-label"), /moisture\.tif/);
@@ -442,15 +453,33 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   assert.equal(cell.classList.contains("is-sampled"), true);
   assert.match(view.histogramSummary.textContent, /Selected bin/);
 
+  const viewBoxWidth = Number(view.histogram.getAttribute("viewBox").split(" ")[2]);
+  cell.dispatchEvent(new Event("focus"));
+  for (const width of [336, 774]) {
+    view.histogram.clientWidth = width;
+    instances[0].resize(width);
+    assert.equal(tooltip.getAttribute("hidden"), null);
+    const tooltipScale = Number(tooltip.getAttribute("transform").match(/scale\(([^)]+)\)/)?.[1] ?? 1);
+    const screenScale = width / viewBoxWidth * tooltipScale;
+    assert.ok(Math.abs(screenScale - 1) < 1e-10,
+      `At ${width}px the tooltip renders at ${screenScale} times the shared font size`);
+    assert.ok(Number(tooltip.children[0].getAttribute("width")) * screenScale <= width - 8);
+  }
+  cell.dispatchEvent(new Event("blur"));
+  instances[0].resize(336);
+  assert.equal(tooltip.getAttribute("hidden"), "");
+
   for (const [xUnit, yUnit] of [["%", "m/s"], ["m/s", "%"]]) {
     view.renderStatistics(pairedStatistics(), {...PRESENTATION, xUnit, yUnit});
     const bin = view.cells.get("6:4");
     bin.dispatchEvent(new Event("pointerenter"));
-    const readout = view.histogram.children.find(child => child.classList.contains("raster-bivariate-tooltip"));
+    const readout = view.histogram.children.find(child => child.classList.contains("chart-tooltip"));
     assert.deepEqual(readout.children.slice(1, 4).map(line => line.textContent),
       [`X: 6–7 ${xUnit}`, `Y: 4–5 ${yUnit}`, "9 pixels · 100.00% of sample"]);
     assert.ok(bin.getAttribute("aria-label").includes(`6 to 7 ${xUnit}`));
   }
+  view.unbind();
+  assert.ok(instances[0].disconnected);
 });
 
 test("paired bins keep their map colors and grow with pixel count", () => {
