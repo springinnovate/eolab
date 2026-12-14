@@ -119,6 +119,28 @@ test("drawn parcels show automatic IDs and restore Catalog ID controls when the 
     assert.match(view.idHelp.textContent, /original text or integer field/);
 });
 
+test("parcel choices distinguish clearing from a saved intervention named Unassigned", () => {
+    const owner = new PlanningView(new SummaryControlDocument());
+    const view = owner.addScenarioView(() => {});
+    const selected = {id:{value:"47"}, properties:{name:"Meadow"}};
+    const scenario = {id:"mine",name:"Spring"};
+    const state = {tool:{title:"Management",interventions:[{id:"keep",label:"Unassigned"}]},
+        scenario,scenarios:[scenario],page:{offset:0,rows:[selected],nextOffset:null},selected,
+        assignments:new Map(),excluded:new Set(),busy:false,saving:false,message:"",error:"",choice:null};
+    view.render(state, false);
+    const cleared = view.parcels.children[0].textContent;
+    assert.match(view.choice.children[0].textContent, /no intervention|clear/i);
+    assert.match(view.choice.children[1].textContent, /assign.*Unassigned/i);
+    state.assignments.set("47", {parcelId:selected.id,interventionId:"keep"});
+    state.choice = "keep";
+    view.render(state, false);
+    assert.notEqual(view.parcels.children[0].textContent, cleared);
+    for (const list of [view.parcels, view.assigned]) assert.match(list.children[0].textContent, /intervention.*Unassigned/i);
+    state.choice = null;
+    view.render(state, true);
+    assert.match(view.save.textContent, /clear/i);
+});
+
 test("an unavailable drawn reference keeps an actionable label without a Catalog identity", () => {
     const view = new PlanningView(new SummaryControlDocument()), state = editorState(); view.bind({});
     state.draft.aoiKey = "missing:drawing-view";

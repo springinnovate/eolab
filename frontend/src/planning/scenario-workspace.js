@@ -52,7 +52,9 @@ export class ScenarioWorkspace {
         const {selected, assignments, tool, excluded} = this.state;
         this.view.render(this.state, this.dirty);
         const assignment = selected && assignments.get(selected.id.value);
-        const name = tool?.interventions.find(item => item.id === assignment?.interventionId)?.label ?? "Unassigned";
+        const intervention = tool?.interventions.find(item => item.id === assignment?.interventionId);
+        const name = intervention?.label.toLowerCase() === "unassigned" ? `Intervention “${intervention.label}”` :
+            intervention?.label ?? "Unassigned";
         const label = selected ? `${selected.id.value} · ${name}` : "";
         const focus = this.active && selected && !excluded.has(selected.id.value) ? selected.focus : null;
         const signature = JSON.stringify([focus, label]);
@@ -282,7 +284,8 @@ export class ScenarioWorkspace {
             this.state.scenarios = this.state.scenarios.map(item => item.id === saved.id ? saved : item);
             if (choice === null) this.state.assignments.delete(selected.id.value);
             else this.state.assignments.set(selected.id.value, {parcelId:selected.id,interventionId:choice});
-            this.state.message = "Intervention saved.";
+            this.state.message = choice === null ? "Intervention cleared." :
+                `Saved intervention “${tool.interventions.find(item => item.id === choice).label}”.`;
         } catch (error) { this.state.error = error.status === 409 ?
             `${error.message} Your change is unsaved. Discard it and reopen the scenario to load the current revision.` : error.message; }
         finally { this.state.saving = false; this.render(); this.sourcesChanged(); }
