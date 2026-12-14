@@ -198,7 +198,7 @@ def test_model_deletion_hold_preserves_files_and_reader_protection(
     Args:
         multiple_boundary: Native multi-output model, HTTP client and worker.
         store: Isolated PostgreSQL lifecycle authority.
-        resolution: Restore within thirty seconds, dismiss early, or expire the hold.
+        resolution: Restore within four seconds, dismiss early, or expire the hold.
     """
     client, worker, _, body = multiple_boundary
     run = submit(client, body)
@@ -221,7 +221,7 @@ def test_model_deletion_hold_preserves_files_and_reader_protection(
             "FROM processing.job_subscribers s JOIN processing.jobs j ON j.id=s.job_id WHERE s.id=%s",
             (identifier,),
         ).fetchone()
-    assert timedelta(seconds=25) < remaining <= timedelta(seconds=30)
+    assert timedelta(0) < remaining <= timedelta(seconds=4)
     assert retained == record["reserved_bytes"]
     assert (
         client.delete(base + "?undo=true", headers=HEADERS).json()["deletionUndo"]

@@ -60,7 +60,7 @@ from eolab_app.processing.artifact_manifest import (
 MAX_MODEL_INVOCATION_BYTES = 256 * 1024
 MODEL_OPERATION = "model.run.v1"
 MODEL_RUN_RETENTION_SECONDS = 7 * 86_400
-MODEL_DELETION_UNDO_SECONDS = 30
+MODEL_DELETION_UNDO_SECONDS = 4
 Digest = Annotated[str, Field(strict=True, pattern=r"^[a-f0-9]{64}$")]
 RunName = Annotated[str, Field(strict=True, min_length=1, max_length=80, pattern=r"\S")]
 UtcOffsetMinutes = Annotated[int, Field(strict=True, ge=-840, le=840)]

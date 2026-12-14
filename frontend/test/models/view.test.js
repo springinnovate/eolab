@@ -119,6 +119,8 @@ test("separate Undo offers retain full names, action identity and the other noti
     const h = fixture(), first = {jobId: "1".repeat(32), deletionId: "d".repeat(32),
         label: "Downstream beneficiaries for the full watershed and coastal communities · 2026_10_08_00_00_00"};
     const second = {jobId: "2".repeat(32), deletionId: "e".repeat(32), label: "Cuba population · 2026_10_08_00_00_01"};
+    const expiresAt = new Date(Date.now() + 1200).toISOString();
+    first.expiresAt = second.expiresAt = expiresAt;
     h.state.deletions = [first, second]; h.view.render(h.state);
     const firstNotice = h.view.deletionNotices.get(first.deletionId), secondNotice = h.view.deletionNotices.get(second.deletionId);
     assert.equal(h.view.elements.deletions.children.length, 2);
@@ -126,7 +128,9 @@ test("separate Undo offers retain full names, action identity and the other noti
         assert.ok(notice.root.children[0].textContent.includes(deletion.label));
         assert.equal(notice.root.children[0].getAttribute("role"), "status");
         assert.equal(notice.undo.getAttribute("aria-label"), `Undo deletion of ${deletion.label}`);
-        assert.equal(notice.dismiss.getAttribute("aria-label"), `Dismiss Undo for ${deletion.label}`);
+        assert.ok(notice.message.textContent.includes(new Date(expiresAt).toLocaleTimeString()));
+        assert.equal(notice.dismiss.textContent, "Delete permanently");
+        assert.equal(notice.dismiss.getAttribute("aria-label"), `Delete permanently: ${deletion.label}`);
     }
     secondNotice.undo.focus(); h.view.render(h.state);
     assert.equal(h.view.deletionNotices.get(second.deletionId).undo, secondNotice.undo);
@@ -424,6 +428,7 @@ test("run renewal and deletion have explicit scope, confirmation and busy feedba
     assert.ok(h.view.run.warning.textContent.includes(ready.label));
     assert.match(h.view.run.warning.textContent, /all its result files/);
     assert.match(h.view.run.warning.textContent, /removed from the map/);
+    assert.match(h.view.run.warning.textContent, /undo this for 4 seconds/);
     assert.equal(h.view.run.remove.hidden, true); assert.equal(h.view.run.confirmation.hidden, false);
     assert.equal(h.state.runs[0], ready);
     h.view.focusDeleteConfirmation(); assert.equal(h.doc.activeElement, h.view.run.keep);

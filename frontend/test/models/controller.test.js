@@ -1347,7 +1347,7 @@ test("expired focused Undo notices return to visible list navigation", async t =
         let expireNotice;
         h.controller.clock.setTimeout = callback => { expireNotice = callback; return 1; };
         const deleted = job({status: "deleted", deletionUndo: {
-            deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 30000).toISOString(),
+            deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 4000).toISOString(),
         }});
         h.controller.rememberRun(deleted);
         h.controller.render();
@@ -1366,7 +1366,7 @@ test("expired focused Undo notices return to visible list navigation", async t =
 
 test("Undo restores its run and captured displays without extending expiry or changing the user's setup", async () => {
     const ready = job({status: "ready", expiresAt: "2099-01-01T00:00:00Z"});
-    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 30000).toISOString()};
+    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 4000).toISOString()};
     const deleted = {...ready, status: "deleted", updatedAt: "2098-01-01T00:00:00Z", deletionUndo};
     const restored = {...ready, updatedAt: "2098-01-01T00:00:01Z"};
     const requests = [], layers = [{key: "hidden", visible: false}, {key: "visible", opacity: 0.4}];
@@ -1388,7 +1388,7 @@ test("Undo restores its run and captured displays without extending expiry or ch
 });
 
 test("deletion notices survive reload, isolate dismissal, expire and retain retry on failure", async () => {
-    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 30000).toISOString()};
+    const deletionUndo = {deletionId: "d".repeat(32), expiresAt: new Date(Date.now() + 4000).toISOString()};
     const first = job({status: "deleted", deletionUndo}), second = {...first, jobId: "2".repeat(32),
         deletionUndo: {...deletionUndo, deletionId: "e".repeat(32)}};
     const h = fixture(); h.controller.rememberRun(first); h.controller.rememberRun(second);

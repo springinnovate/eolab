@@ -2408,7 +2408,7 @@ class ProcessingService:
             owner: Current session hash.
             identifier: Owned opaque job ID.
             delete: Revoke a terminal result rather than cancel active work.
-            undo: Offer thirty seconds to undo a model run deletion.
+            undo: Offer four seconds to undo a model run deletion.
 
         Returns:
             Updated public state; running cancellation completes after child exit.
