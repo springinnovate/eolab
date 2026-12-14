@@ -47,37 +47,57 @@ SOURCE = {
 TIME = datetime(2024, 7, 2, tzinfo=timezone.utc)
 
 
-def write_tile(path: Path, left: int, value: float) -> None:
+def write_tile(
+    path: Path, left: int, value: float, repeats: tuple[int, int] = (1, 1)
+) -> None:
     """Write one test grid containing valid zeros and masked cells.
 
     Args:
         path: Temporary GeoTIFF file.
         left: West edge of the tile in metres.
         value: Distinguishing cell value for the top left corner.
+        repeats: Copies of the two-by-two pattern down and across the grid.
     """
+    pixels = np.tile(np.array([[value, 0], [-9999, 1]], dtype="float32"), repeats)
     with rasterio.open(
         path,
         "w",
         driver="GTiff",
         dtype="float32",
         count=1,
-        width=2,
-        height=2,
+        width=pixels.shape[1],
+        height=pixels.shape[0],
         crs="EPSG:3857",
         nodata=-9999,
         transform=from_origin(left, 20, 10, 10),
     ) as target:
-        target.write(np.array([[value, 0], [-9999, 1]], dtype="float32"), 1)
+        target.write(pixels, 1)
 
 
-def test_capture_and_publish_observation(tmp_path: Path) -> None:
-    """Verify an independent COG, private ownership, provider review and publication rollback.
+@pytest.mark.parametrize(
+    ("repeats", "averaged_levels"),
+    [
+        pytest.param((1, 1), (), id="single-tile"),
+        pytest.param((4, 1024), (), id="no-overviews"),
+        pytest.param((4, 1024), (2,), id="partial"),
+        pytest.param((4, 1024), (2, 4), id="averaged"),
+    ],
+)
+def test_capture_and_publish_observation(
+    tmp_path: Path, repeats: tuple[int, int], averaged_levels: tuple[int, ...]
+) -> None:
+    """Verify published pixels, masks and nearest overviews, including rollback and retry.
 
     Args:
         tmp_path: Isolated original data and managed pin directory.
+        repeats: Copies of the pattern for a single tile or a grid spanning four tiles.
+        averaged_levels: Factors of any averaged overviews on the original observation.
     """
     path = tmp_path / "rain.tif"
-    write_tile(path, 0, 17.5)
+    write_tile(path, 0, 17.5, repeats)
+    if averaged_levels:
+        with rasterio.open(path, "r+") as source:
+            source.build_overviews(averaged_levels, rasterio.enums.Resampling.average)
     observation = TemporalObservation(
         path,
         TIME,
@@ -158,8 +178,17 @@ def test_capture_and_publish_observation(tmp_path: Path) -> None:
     with rasterio.open(data.data) as result:
         assert result.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
         assert result.transform == observation.transform
-        np.testing.assert_array_equal(result.read(1), [[17.5, 0], [-9999, 1]])
-        assert result.read_masks(1).tolist() == [[255, 255], [0, 255]]
+        np.testing.assert_array_equal(
+            result.read(1), np.tile([[17.5, 0], [-9999, 1]], repeats)
+        )
+        np.testing.assert_array_equal(
+            result.read_masks(1), np.tile([[255, 255], [0, 255]], repeats)
+        )
+        levels = result.overviews(1)
+        assert levels == ([] if result.width == 2 else [2, 4])
+        for level in range(len(levels)):
+            with rasterio.open(data.data, overview_level=level) as overview:
+                np.testing.assert_array_equal(overview.read(1), 17.5)
     lookup.return_value = None
     with pytest.raises(SourceFileError):
         asyncio.run(access.resolve(ref))

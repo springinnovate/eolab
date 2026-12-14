@@ -14,6 +14,9 @@ from rasterio.shutil import copy as copy_raster
 def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> None:
     """Write the original values and masks, mosaicking aligned heat tiles on disk.
 
+    Build nearest-neighbor overviews from the full-resolution grid because
+    source overviews can be incomplete or contain averaged values.
+
     Args:
         writer: Supervised process result channel for grid metadata or a failure.
         inputs: Leased observations or completed calculation files, in display order.
@@ -23,6 +26,7 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
         None. Sends the verified numeric grid description or None for invalid output.
     """
     try:
+        block_size = 512
         mosaic = directory / "mosaic.tif"
         target = directory / "data.tif"
         original = inputs[0]
@@ -49,8 +53,8 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
                     dst_kwds={
                         "driver": "GTiff",
                         "tiled": True,
-                        "blockxsize": 512,
-                        "blockysize": 512,
+                        "blockxsize": block_size,
+                        "blockysize": block_size,
                         "BIGTIFF": "IF_SAFER",
                         "compress": "deflate",
                     },
@@ -63,9 +67,10 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
                 source,
                 target,
                 driver="COG",
-                BLOCKSIZE=512,
+                BLOCKSIZE=block_size,
                 COMPRESS="DEFLATE",
                 BIGTIFF="IF_SAFER",
+                OVERVIEWS="IGNORE_EXISTING",
                 OVERVIEW_RESAMPLING="NEAREST",
             )
             with rasterio.open(target) as result:
@@ -76,6 +81,7 @@ def write_pin_grid(writer: Any, inputs: tuple[Path, ...], directory: Path) -> No
                     or result.transform != source.transform
                     or result.dtypes != source.dtypes
                     or str(result.nodata) != str(source.nodata)
+                    or (max(result.shape) > block_size and not result.overviews(1))
                 ):
                     raise ValueError("The published grid differs from the source.")
                 metadata = {
