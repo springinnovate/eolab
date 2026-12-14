@@ -240,7 +240,8 @@ export class VectorPlotFields {
      * @return {boolean} Whether the search includes it.
      */
     matches(name) {
-        return name.toLocaleLowerCase().includes(this.search.value.trim().toLocaleLowerCase());
+        const label = this.display?.get(name)?.label ?? name;
+        return label.toLocaleLowerCase().includes(this.search.value.trim().toLocaleLowerCase());
     }
 
     /** Show matching controls without moving focus. @return {void} */
@@ -257,9 +258,12 @@ export class VectorPlotFields {
      * Reconcile available and previously selected fields without replacing focused checkboxes.
      * @param {Map<string,string>} available Ordered field names and value or coverage text.
      * @param {string[]} selected Current choices, including fields absent from this feature.
+     * @param {Map<string,{label:string}>|null} [display=null] Optional labels keyed by original field name.
+     * @return {void}
      * @return {void}
      */
-    update(available, selected) {
+    update(available, selected, display = null) {
+        this.display = display;
         this.available = available;
         this.selected = selected;
         const names = new Set([...available.keys(), ...selected]);
@@ -293,6 +297,7 @@ export class VectorPlotFields {
                 this.rows.set(name, row);
             }
             const row = this.rows.get(name);
+            row.children[1].textContent = display?.get(name)?.label ?? name;
             row.children[0].checked = checked.has(name);
             row.children[2].textContent = available.get(name) ?? "No value";
             if (this.list.children[index] !== row) this.list.insertBefore(row, this.list.children[index] ?? null);
@@ -387,7 +392,7 @@ export function renderVectorFieldChart(options) {
  * Labels use the actual painted bar centers, including distinct features at the same X.
  * Long readings use a visible ellipsis without replacing the marks' full readings.
  * @param {SVGElement} chart Rendered comparison or profile SVG.
- * @param {{circle:SVGElement,point:{yValue:number|bigint}}[]} marks Selectable plotted observations.
+ * @param {{circle:SVGElement,point:{yValue:number|bigint,unit?:string}}[]} marks Selectable plotted observations.
  * @param {"line"|"scatter"|"bar"} shape Chart style.
  * @return {void}
  */
@@ -400,7 +405,7 @@ export function labelVectorPlotValues(chart, marks, shape) {
     const width = Number(chart.getAttribute("viewBox").split(" ")[2]);
     for (const {circle, point} of candidates) {
         const formatted = formatSeriesNumber(point.yValue);
-        const text = abbreviateNumericLabel(formatted);
+        const text = abbreviateNumericLabel(formatted) + (point.unit ? " " + point.unit : "");
         const half = text.length * 3.6;
         const center = shape === "bar" ? Number(circle.getAttribute("x")) + Number(circle.getAttribute("width")) / 2
             : Number(circle.getAttribute("cx"));
