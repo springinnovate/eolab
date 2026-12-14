@@ -1,13 +1,21 @@
-# EOLab
+# EOLab<a href="#deploy-eolab"><img align="right" src="docs/images/eolab-nav-deploy.svg" alt="Deploy EOLab"></a>
 
 EOLab puts satellite observations, climate projections and environmental models on one open-source web map. Track a hurricane hour by hour, find where earthquake and landslide hazards overlap or test a reforestation plan against a 50 mm storm.
 
 <p align="center">
-  <a href="#data-catalog"><img src="docs/images/eolab-nav-catalog.svg" width="158" alt="Catalog"></a>
-  <a href="#modeling-platform"><img src="docs/images/eolab-nav-model.svg" width="158" alt="Modeling"></a>
-  <a href="#visualization-platform"><img src="docs/images/eolab-nav-charts.svg" width="158" alt="Visualization"></a>
-  <a href="#ask-eolab"><img src="docs/images/eolab-nav-ask.svg" width="158" alt="Ask EOLab"></a>
-  <a href="#deploy-eolab"><img src="docs/images/eolab-nav-deploy.svg" width="158" alt="Deploy"></a>
+  <a href="#data-catalog"><picture><source
+    media="(max-width: 699px)" srcset="docs/images/eolab-nav-catalog.png" width="408"><img
+    src="docs/images/eolab-nav-catalog.png" width="49%" alt="Data catalog — search results and dataset details for projected heat through 2100"></picture></a>
+  <a href="#modeling-platform"><picture><source
+    media="(max-width: 699px)" srcset="docs/images/eolab-nav-modeling.png" width="408"><img
+    src="docs/images/eolab-nav-modeling.png" width="49%" alt="Modeling — Amazon river basins and the water models in Data tools"></picture></a>
+  <br>
+  <a href="#visualization-platform"><picture><source
+    media="(max-width: 699px)" srcset="docs/images/eolab-nav-visualization.png" width="408"><img
+    src="docs/images/eolab-nav-visualization.png" width="49%" alt="Visualization — a heat map of Nepal and the cutoffs for three raster layers"></picture></a>
+  <a href="#ask-eolab"><picture><source
+    media="(max-width: 699px)" srcset="docs/images/eolab-nav-ask.png" width="408"><img
+    src="docs/images/eolab-nav-ask.png" width="49%" alt="Ask EOLab — the Nairobi forest restoration question and the modeled change in runoff"></picture></a>
 </p>
 
 ## Data catalog

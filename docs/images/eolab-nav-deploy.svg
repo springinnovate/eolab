@@ -1,19 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="180" height="118" viewBox="0 0 180 118" role="img" aria-label="Deploy">
-  <title>Deploy</title>
-  <defs>
-    <linearGradient id="sky" x2="0" y2="1">
-      <stop stop-color="#164963"/>
-      <stop offset="1" stop-color="#0c1c34"/>
-    </linearGradient>
-    <pattern id="grid" width="18" height="18" patternUnits="userSpaceOnUse">
-      <path d="M0 18V0H18" fill="none" stroke="#8fe2ff" stroke-opacity=".16"/>
-    </pattern>
-  </defs>
-  <rect width="180" height="118" rx="10" fill="url(#sky)"/>
-  <rect width="180" height="78" rx="10" fill="url(#grid)"/>
-  <path d="M72 65H52a17 17 0 1 1 6-33 28 28 0 0 1 53-3 18 18 0 0 1 11 1 18 18 0 0 1 1 35h-15" fill="#1d688e" stroke="#80daff" stroke-width="2" stroke-linecap="round"/>
-  <path d="m70 49 20-20 20 20H98v23H82V49Z" fill="#aeffdc"/>
-  <path d="M66 73H46m92 0h-23" stroke="#83dfff" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round"/>
-  <text x="13" y="104" font-family="Arial, sans-serif" font-weight="bold" font-size="19" fill="white">Deploy</text>
-  <path d="M158 91v13m-6-6 6 6 6-6" stroke="#8fe2ff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="104" height="40" viewBox="0 0 104 40">
+  <title>Deploy EOLab</title>
+  <style>
+    text { fill: #0969da; }
+    @media (prefers-color-scheme: dark) { text { fill: #58a6ff; } }
+  </style>
+  <text x="103" y="25" text-anchor="end" font-family="Segoe UI, Arial, sans-serif" font-size="14" text-decoration="underline">Deploy EOLab</text>
 </svg>
