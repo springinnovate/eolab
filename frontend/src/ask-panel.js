@@ -8,6 +8,8 @@ import {initializeAskNavigation} from "./ask-navigation.js";
 /** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
 
+const retryQuestion = "Couldn’t get an answer. Your question is still here. Try sending it again.";
+
 /**
  * Decode a single question's newline-delimited updates, including records split across reads.
  * Only the server's final answer can supply references or be saved in history.
@@ -252,8 +254,9 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 body:JSON.stringify({question:text,history:history.slice(-12),workspace:workspace()}),
             });
             if (!response.ok) {
-                const {detail} = await response.json();
-                const message = typeof detail === "string" ? detail : "Could not answer this question.";
+                const error = await response.json().catch(() => null);
+                const message = typeof error?.detail === "string" && error.detail ? error.detail :
+                    response.status === 403 ? "Enter an EOLab key with Ask access." : retryQuestion;
                 throw Object.assign(new Error(message), {status:response.status});
             }
             const reply = await readAnswer(response, preview => {
@@ -275,7 +278,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             answer.remove();
             navigation.discard();
             if (error.status === 403) { authorized = false; enterKey.hidden = false; }
-            status.textContent = turn.signal.aborted ? "Question cancelled." : error.message || "Could not reach Ask EOLab.";
+            status.textContent = turn.signal.aborted ? "Question cancelled." :
+                error.status && error.message ? error.message : retryQuestion;
         } finally {
             const stopped = doc.activeElement === cancel;
             pending = null;

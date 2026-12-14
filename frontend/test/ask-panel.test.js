@@ -127,6 +127,37 @@ async function exerciseConversation(context) {
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
 
+test("Ask keeps a question ready to retry after gateway, network and invalid stream replies", async () => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    let reply;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}),
+        unlock: async () => {},
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) : reply(),
+    });
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Where is the river?";
+    for (reply of [
+        () => new Response("<html>Bad gateway</html>", {status:502}),
+        () => new Response(null, {status:504}),
+        () => { throw new TypeError("Failed to fetch"); },
+        () => new Response("not JSON\n"),
+        () => new Response(""),
+    ]) {
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const message = get("ask-status").textContent;
+        assert.match(message, /try (sending .*|)again/i);
+        assert.doesNotMatch(message, /JSON|fetch|token|html/i);
+        assert.equal(get("ask-question").value, "Where is the river?");
+        assert.equal(get("ask-send").disabled, false);
+        assert.equal(get("ask-transcript").children.length, 0);
+    }
+    panel.destroy();
+});
+
 test("show formatted text before the final reply and keep interrupted turns out of history", async () => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
