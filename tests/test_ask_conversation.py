@@ -198,6 +198,163 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
     asyncio.run(exercise())
 
 
+def test_dataset_followups() -> None:
+    """Match browser citations to new search results before suggesting or revisiting data."""
+    reservations: list[str | None] = []
+    population = {
+        "collection": "census",
+        "id": "2020",
+        "properties": {"title": "Population"},
+    }
+    other = {**population, "collection": "forecast"}
+    earlier = {**population, "id": "2015"}
+    results = [population, earlier]
+    pages: list[list[dict[str, Any]]] = []
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        """Simulate a search and select a fresh match using only its current reference.
+
+        Args:
+            request: Outgoing Catalog or provider request.
+
+        Returns:
+            A page of current matches, a lookup request or a cited answer.
+        """
+        assert b"forged" not in request.content
+        body = json.loads(request.content)
+        if request.url.host == "catalog":
+            assert request.url.path == "/search" and "token" not in body
+            return httpx2.Response(200, json={"features": results})
+        latest = body["input"][-1]
+        if latest.get("type") == "function_call_output":
+            matches = json.loads(latest["output"])["matches"]
+            pages.append(matches)
+            if len(pages) == 1:
+                text = "Inspect [[T1]]. Population [[D2]] and Population [[D3]]."
+            elif len(pages) == 2:
+                new = next(m for m in matches if "shown" not in m)
+                text = f"Population [[{new['reference']}]] adds a projection."
+            else:
+                target = {"answers_ago": 2, "position": 2}
+                previous = next(m for m in matches if target in m.get("shown", []))
+                text = f"Population [[{previous['reference']}]] covers 2020. Missing [[D99]]."
+            output = {
+                "type": "message",
+                "content": [{"type": "output_text", "text": text}],
+            }
+        else:
+            assert all("datasets" not in message for message in body["input"])
+            output = {
+                "type": "function_call",
+                "name": "search_catalog",
+                "arguments": '{"query":"population"}',
+                "call_id": "search",
+            }
+        return httpx2.Response(
+            200,
+            content=provider_event(
+                "response.completed",
+                response={"status": "completed", "output": [output]},
+            ),
+        )
+
+    async def exercise() -> None:
+        """Submit the history kept by the panel across three questions on one map."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(transport)
+        ) as client:
+            app = FastAPI()
+            app.include_router(
+                create_ask_router(
+                    AskAdviser(
+                        AskSettings("secret", "test", 6), client, reservations.append
+                    ),
+                    CatalogKeyStore(),
+                    lambda workspace: AskDiscovery(
+                        workspace, client, "http://catalog", AsyncMock()
+                    ),
+                )
+            )
+            with TestClient(
+                app, base_url="https://example.test", headers={"X-EOLab-Ask": "1"}
+            ) as browser:
+                path = "/api/ask/messages"
+                data: dict[str, Any] = {
+                    "workspace": {"run_models": False, "inspect_point": False},
+                    "question": "Find population.",
+                    "history": [],
+                }
+                first = browser.post(path, json=data).json()
+                assert [r["id"] for r in first["references"]] == [
+                    "histogram-placement",
+                    "2020",
+                    "2015",
+                ]
+                assert all("shown" not in m for m in pages[0])
+                data["history"] = [
+                    {"role": "user", "text": data["question"]},
+                    {
+                        "role": "assistant",
+                        "text": first["answer"],
+                        "datasets": [
+                            {"collection": "census", "id": "2020", "position": 2},
+                            {"collection": "census", "id": "2015", "position": 3},
+                            {"collection": "forged", "id": "missing", "position": 4},
+                        ],
+                    },
+                ]
+                results[:] = [earlier, other, population]
+                data["question"] = "What other data would help?"
+                response = browser.post(path, json=data)
+                assert response.status_code == 200
+                second = response.json()
+                assert second["answer"] == "Population [1] adds a projection."
+                assert [r["collection"] for r in second["references"]] == ["forecast"]
+                assert [m.get("shown") for m in pages[1]] == [
+                    [{"answers_ago": 1, "position": 3}],
+                    None,
+                    [{"answers_ago": 1, "position": 2}],
+                ]
+                data["history"].extend(
+                    [
+                        {"role": "user", "text": data["question"]},
+                        {
+                            "role": "assistant",
+                            "text": second["answer"],
+                            "datasets": [
+                                {"collection": "forecast", "id": "2020", "position": 1}
+                            ],
+                        },
+                    ]
+                )
+                results[:] = [other, population]
+                data["question"] = "What year does [2] in your first answer cover?"
+                third = browser.post(path, json=data).json()
+                assert (
+                    third["answer"]
+                    == "Population [1] covers 2020. Missing (unverified reference)."
+                )
+                assert third["references"] == [first["references"][1]]
+                assert pages[2][0]["shown"] == [{"answers_ago": 1, "position": 1}]
+                hint = {"collection": "census", "id": "2020", "position": 2}
+                for invalid in (
+                    [{**hint, "cursor": "old"}],
+                    [hint] * 9,
+                    [{**hint, "position": True}],
+                    [{**hint, "position": 0}],
+                    [{**hint, "id": "../path"}],
+                ):
+                    data["history"][-1]["datasets"] = invalid
+                    assert browser.post(path, json=data).status_code == 422
+                data["history"] = [
+                    {"role": "user", "text": "Find it", "datasets": [hint]}
+                ]
+                assert browser.post(path, json=data).status_code == 422
+                assert len(reservations) == 6
+
+    asyncio.run(exercise())
+
+
 def test_request_size_boundary() -> None:
     """Budget the full tool inventory, reject one extra byte and allow a new task."""
     requests: list[bytes] = []

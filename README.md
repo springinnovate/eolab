@@ -148,6 +148,8 @@ Publish a map and choose whether visitors can inspect pixels, change styles, upl
 
 EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. From the agent’s answer, open a model, add a layer or inspect its catalog entry.
 
+Ask “What other data would help?” for alternatives, or refer to a numbered source in a recent answer to ask about that dataset. Opening a different map starts a new conversation.
+
 For the [Nairobi runoff comparison](#modeling-platform), the agent recommends HydroBASINS and explains why the annual rainfall layer on the map can’t supply a single storm’s rainfall total.
 
 <p align="center">

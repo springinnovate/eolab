@@ -2170,11 +2170,12 @@ async function initializeCatalog(
             },
             zoom: appGlobalConfiguration.initialView.zoom,
         },
-        /** Clear replaceable map views after their source owners finish startup.
+        /** Reset Ask context and clear replaceable map views as a saved map opens.
          * @param {()=>boolean} isCurrent Whether this map restoration is still active.
          * @return {Promise<void>} Completion after current-view cleanup, or supersession.
          */
         beforeRestore: async isCurrent => {
+            askPanel?.resetContext();
             pointInspection.clear();
             await annotationsReady;
             await annotations.prepareDrawingMapRestore(isCurrent);
