@@ -1140,20 +1140,22 @@ async function initializeCatalog(
         () => loadRasterStatistics(source, {kind: "wholeRaster"}, signal, globalThis.fetch, null, range), signal);
     const heatView = new HeatMapView({doc: document,
         edit: (action, value, key) => heatMap.edit(action, value, key),
-        leave: () => {
-            const minimized = mapInspection.minimized;
-            heatMap.exit();
-            mapInspection.closeHeatMapPage();
-            if (minimized) document.querySelector("#toggle-map-inspection-dock").click();
-        },
+        leave: () => heatMap.exit(),
         open: () => { document.querySelector("#open-heat-map").click(); document.querySelector("#heat-overall").focus(); },
         loadWindow: async (source, range, signal) => (await heatStatistics(source, signal, range)).windowHistogram,
     });
     heatMap = new HeatMapController({api: processingApi, view: heatView, showPin, loadStatistics: heatStatistics,
         onModeChange: active => {
-            if (active) layerStyleEditor?.close({focusOpener:false});
+            if (active) {
+                layerStyleEditor?.close({focusOpener:false});
+                askWindow?.close();
+            }
+            mapInteractionTools?.setPanOnly(active);
+            vectorFeatureInspector?.setHighlightVisible(!active);
+            timeline.setSuspended(active);
             heatReferences.setLayers(active ? mapLayerController.snapshots().filter(layer => layer.datasetKind === "vector") : []);
             onDataPanelLockChange(active);
+            if (!active) mapInspection.closeHeatMapPage();
         },
         viewport: calculationViewport,
         publish: (source, signal) => publishRasterSource(source, globalThis.fetch, signal),
@@ -2779,6 +2781,8 @@ async function initializeCatalog(
             rasterVisualization.setPointerInspectionEnabled(actions.rasterValues || actions.histogramBox);
         },
     });
+    // A visitor can enter Heat map while a shared map is still restoring its layers.
+    if (heatMap.active) mapInteractionTools.setPanOnly(true);
     mapInspection.bindMapModeHistory({
         current: () => mapInteractionTools.mode,
         available: mode => mapInteractionTools.isModeAvailable(mode),

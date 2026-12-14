@@ -7,6 +7,9 @@ const PLAYBACK_LOOKAHEAD = 5;
 
 /** Own the map timeline, including the user's preview and the lifetime of buffered frames. */
 export class TemporalScrubber {
+    /** @type {boolean} Hide both timeline controls while another display owns the map. */
+    #suspended = false;
+
     /** Connect the floating playback control to Catalog-backed raster selections.
      * @param {HTMLElement} root Timeline panel positioned over the map.
      * @param {Object} actions Browser composition callbacks.
@@ -153,6 +156,19 @@ export class TemporalScrubber {
         this.#render();
     }
 
+    /** Pause playback and hide the timeline, or restore its previous expanded or collapsed state.
+     * @param {boolean} suspended Whether to hide the player and its reopen button.
+     * @return {void}
+     */
+    setSuspended(suspended) {
+        this.#suspended = suspended;
+        if (suspended) {
+            this.pause();
+            this.picker.close();
+        }
+        this.#chooseLayer();
+    }
+
     /** Cancel the timer and every speculative frame, retaining the selected observation.
      * @return {void}
      */
@@ -207,8 +223,8 @@ export class TemporalScrubber {
             (next.time !== before?.time && this.action?.time !== next.time)) {
             this.pause(); this.picker.close();
         }
-        this.root.hidden = !next || !this.expanded;
-        this.actions.openButton.hidden = !next || this.expanded;
+        this.root.hidden = this.#suspended || !next || !this.expanded;
+        this.actions.openButton.hidden = this.#suspended || !next || this.expanded;
         this.actions.openButton.setAttribute("aria-expanded", String(!this.root.hidden));
         if (!next) {
             this.range.render(null, "");

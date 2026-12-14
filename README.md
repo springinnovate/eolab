@@ -178,7 +178,9 @@ At each location, Heat map counts matches among the included rasters that have d
 
 Adjust **Minimum matches** to set the fewest matches to show. Zero includes locations with data but no matches. The right end requires every included raster to match. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
-If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
+Opening **Heat map** switches the map to **Pan map**. The lasso outline and highlights disappear. Your selection is kept and does not limit the heat map to those features.
+
+If you hide the controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to see your selection again, change data layers or use another tool. You can still drag to pan after you exit.
 
 In heat map mode, open **Reference layers** to show or hide vectors over the shading. These switches leave the match counts unchanged. Exiting heat map mode restores each vector’s usual visibility.
 
