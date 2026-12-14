@@ -516,6 +516,58 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   assert.match(view.editStatus, /Saved/);
 });
 
+test("a protected map retains a missing source until the editor deliberately removes it and confirms public access", async () => {
+  const view = createView(), submissions = [], reviews = [];
+  const original = emptySavedMap(10, 20, 6);
+  const missing = { catalogItem: { collection: "c", id: "restricted" },
+    visible: false, opacity: 0.5, style: { kind: "vector", definition: {} } };
+  const protectedReview = { datasets: [{ title: "Boundaries" }], password_required: true, review_id: "restricted" };
+  const publicReview = { datasets: [], password_required: false, review_id: "public" };
+  let decision = { confirmed: true, review_id: protectedReview.review_id };
+  view.reviewMapSharing = async (review, editing, passwordProtected) => {
+    reviews.push({review, editing, passwordProtected});
+    return decision;
+  };
+  const controller = createController({ view, editPublishedMap: true, namedMapSlug: "amazon",
+    viewerVersion: "0.6.0", viewerOrigin: original.viewer.origin,
+    publicationApi: {
+      getForEditing: async () => ({title: "Map", subtitle: "", revision: 1, passwordProtected: true,
+        view: {...original, layers: [missing]}}),
+      review: async snapshot => snapshot.layers.length ? protectedReview : publicReview,
+      async update(slug, request) {
+        submissions.push(request);
+        return {...request, slug, revision: request.revision + 1, passwordProtected: request.view.layers.length > 0};
+      },
+    },
+    viewport: {restore() {}, snapshot: () => original.viewport},
+    mapLayers: {retainedRecords: [], commitStaged() {}},
+    catalogVisualization: {clear() {}},
+    catalogItems: {async get() { throw new Error("Catalog temporarily unavailable"); }},
+  });
+  await controller.openNamedMap();
+  assert.equal(view.error, null);
+  const edit = { title: "New title", subtitle: "" };
+  await controller.savePublishedMapChanges(edit);
+  assert.equal(submissions.length, 1, view.editStatus);
+  assert.deepEqual(submissions[0].view.layers, [missing]);
+  assert.deepEqual(reviews[0], {review: protectedReview, editing: true, passwordProtected: true});
+  view.handlers.onShowUnavailableLayers();
+  assert.equal(view.unavailableLayers[0].label, "restricted");
+  view.handlers.onRemoveUnavailableLayer(view.unavailableLayers[0].index);
+  decision = null;
+  await controller.savePublishedMapChanges(edit);
+  assert.deepEqual(reviews[1], {review: publicReview, editing: true, passwordProtected: true});
+  assert.equal(submissions.length, 1, "Back must leave the published map unchanged");
+  decision = { confirmed: true, review_id: publicReview.review_id, remove_password: true };
+  await controller.savePublishedMapChanges(edit);
+  assert.deepEqual(submissions[1].sharing, decision);
+  assert.equal(submissions[1].revision, 2);
+  assert.deepEqual(submissions[1].view.layers, []);
+  await controller.savePublishedMapChanges(edit);
+  assert.equal(reviews.length, 3, "the map no longer has a password to remove");
+  assert.equal(submissions[2].sharing, undefined);
+});
+
 test("a title-only edit keeps a newly published pin visible until the editor hides it", async () => {
   const initial = emptySavedMap(0, 0, 2), view = createView(), records = [], writes = [];
   const sessionId = "a".repeat(32), sharedId = "b".repeat(32);

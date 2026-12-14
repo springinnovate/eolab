@@ -26,10 +26,17 @@ STORED_LAYER_GRANT = TypeAdapter(SharedMapLayerGrant)
 
 @dataclass(frozen=True)
 class ReviewedMapSharing:
-    """Private per-dataset decisions stored atomically with one reviewed map revision."""
+    """Approved changes to visitor access for one map revision.
+
+    Attributes:
+        grants: Permissions to store for the map's restricted datasets.
+        verifier: Salted verifier to set or replace a password, when supplied.
+        remove_password: Whether the publisher confirmed removal for this review.
+    """
 
     grants: list[SharedMapLayerGrant]
     verifier: str | None
+    remove_password: bool = False
 
 
 def password_verifier(password: str, salt: str | None = None) -> str:

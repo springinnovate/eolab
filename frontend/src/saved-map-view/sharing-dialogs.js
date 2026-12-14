@@ -12,13 +12,15 @@ const actionLabels = { view: "View on the map", analyze: "Analyze", downloads: "
  */
 
 /**
- * Show each dataset's sharing terms and collect consent when the map can be shared.
+ * Show each dataset's sharing terms and confirm any change to who can open the map.
  * @param {Document} doc Authoring page.
  * @param {{datasets:ReviewedDataset[], password_required:boolean, review_id:string}} review Server decision for the captured map.
- * @param {boolean} editing Whether the map may already have a password.
- * @return {Promise<{confirmed:boolean, review_id:string, password?:string}|undefined|null>} Consent for a protected map, undefined after public acceptance, or null on cancel.
+ * @param {boolean} editing Whether the publisher is updating an existing map.
+ * @param {boolean} passwordProtected Whether the saved revision requires a password.
+ * @return {Promise<{confirmed:boolean, review_id:string, password?:string, remove_password?:boolean}|undefined|null>}
+ * Access confirmation, undefined for unchanged public access, or null on cancel.
  */
-export function reviewMapSharing(doc, review, editing) {
+export function reviewMapSharing(doc, review, editing, passwordProtected) {
     const dialog = doc.querySelector("#shared-map-review");
     const form = dialog.querySelector("form");
     const list = form.querySelector("[data-datasets]");
@@ -61,23 +63,34 @@ export function reviewMapSharing(doc, review, editing) {
     form.reset();
     const hasBlockers = review.datasets.some(dataset => dataset.blocker);
     const needsConsent = review.password_required && !hasBlockers;
+    const removePassword = passwordProtected && !review.password_required && !hasBlockers;
+    form.querySelector("#shared-map-review-heading").textContent = removePassword
+        ? "Remove the map password?" : "Review datasets shared by this map";
+    form.querySelector("[data-remove-password]").hidden = !removePassword;
+    dialog.setAttribute("aria-describedby", removePassword ? "shared-map-password-warning" : "shared-map-blocker-reasons");
     blockerNotice.hidden = !hasBlockers;
     form.querySelector("[data-restricted]").hidden = !needsConsent;
     confirmed.required = needsConsent;
-    password.required = needsConsent && !editing;
-    form.querySelector("[data-password-label]").textContent = editing
+    password.required = needsConsent && !passwordProtected;
+    form.querySelector("[data-password-label]").textContent = passwordProtected
         ? "Map password (leave blank to keep the current password)" : "Map password";
-    submit.textContent = editing ? "Save map" : "Publish map";
+    submit.textContent = removePassword ? "Remove password and save" : editing ? "Save map" : "Publish map";
     submit.disabled = hasBlockers;
     return new Promise(resolve => {
         let decision = null;
         form.onsubmit = event => {
             event.preventDefault();
             if (submit.disabled) return;
-            decision = needsConsent ? {
-                confirmed: confirmed.checked, review_id: review.review_id,
-                ...(password.value ? { password: password.value } : {}),
-            } : undefined;
+            if (removePassword) {
+                decision = {confirmed: true, review_id: review.review_id, remove_password: true};
+            } else if (needsConsent) {
+                decision = {
+                    confirmed: confirmed.checked, review_id: review.review_id,
+                    ...(password.value ? { password: password.value } : {}),
+                };
+            } else {
+                decision = undefined;
+            }
             dialog.close();
         };
         form.querySelector("[data-cancel]").onclick = () => dialog.close();

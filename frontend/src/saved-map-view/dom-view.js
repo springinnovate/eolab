@@ -485,9 +485,12 @@ export class SavedMapViewDomView {
      * Show the licenses and collect any required consent for the current map.
      * @param {Object} review Server's current license and operation disclosure.
      * @param {boolean} editing Whether the map already exists.
-     * @return {Promise<Object|undefined|null>} Dataset sharing consent, public acceptance or cancellation.
+     * @param {boolean} passwordProtected Whether the saved revision requires a password.
+     * @return {Promise<Object|undefined|null>} Access confirmation, public acceptance or cancellation.
      */
-    reviewMapSharing(review, editing) { return reviewMapSharing(this.document, review, editing); }
+    reviewMapSharing(review, editing, passwordProtected) {
+        return reviewMapSharing(this.document, review, editing, passwordProtected);
+    }
 
     /**
      * Prompt for the map password, allowing a retry on an incorrect entry.
