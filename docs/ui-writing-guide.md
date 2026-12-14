@@ -83,7 +83,7 @@ leave the layer unchanged.
 
 **Downloading a vector layer**
 
-Use **Download** in the layer’s **More actions** menu. Use **Download entire
+Use **Download** in the layer’s **More actions** menu. Use **Download whole
 layer** when a filter is active. Both save one GeoPackage with all the
 original features and fields. The file size limit is 1 GB.
 

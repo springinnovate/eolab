@@ -789,8 +789,9 @@ export class MapLayerStackView {
         }
         const vector = layer.datasetKind === "vector";
         if (vector || layer.capabilities?.calculations) {
-            const label = layer.downloading ? "Downloading…" : vector && layer.filterActive ? "Download entire layer" : "Download";
-            const name = vector ? (layer.filterActive ? "Download entire layer" : "Download vector") : "Download raster";
+            const filteredLabel = vector && layer.filterActive ? "Download whole layer" : null;
+            const label = layer.downloading ? "Downloading…" : filteredLabel ?? "Download";
+            const name = filteredLabel ?? (vector ? "Download vector" : "Download raster");
             const download = this.#button(
                 label, `${name}: ${accessibleName}`, layer.key,
                 "download", () => {

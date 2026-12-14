@@ -1142,7 +1142,9 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   download.dispatchEvent(new Event("click"));
   assert.deepEqual(downloads, [vector.key]);
   view.render([{...vector, filterActive: true}], null);
-  assert.equal(actionControl(view.list.children[0], "download").textContent, "Download entire layer");
+  const filteredDownload = actionControl(view.list.children[0], "download");
+  assert.equal(filteredDownload.textContent, "Download whole layer");
+  assert.match(filteredDownload.getAttribute("aria-label"), /^Download whole layer: /);
 });
 
 test("More shares the chosen catalog view, temporal observation or drawing and omits private sources", () => {
