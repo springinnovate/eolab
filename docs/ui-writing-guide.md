@@ -318,7 +318,9 @@ Use **Deleted** after removal.
   contribution. Explain who can see it before the person closes it.
   **Done drawing** leaves the tool. **Save changes** applies edits to
   an existing polygon.
-- **Remove from map** keeps personal drawings **on this device**.
+- **Remove from map** offers **Undo** for 4 seconds and keeps personal drawings
+  **on this device**. **Reset map** clears all personal drawings, including those
+  off the map. **Undo reset** restores them until you add a layer or leave the page.
   Use **Delete drawing layer** for deleting the saved copy and offer
   **Download** before deletion.
 - Use **Download** for a drawing layer, even when a filter is active.

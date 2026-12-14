@@ -3999,6 +3999,14 @@ article.raster-histogram-summary {
   background: var(--surface-3);
 }
 .panel-footer:not(:has(button:not([hidden]))) { display: none; }
+.panel-footer:has(#reset-drawing-notice:not([hidden])) { flex-wrap: wrap; }
+#reset-drawing-notice {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 4px;
+  font: 500 12px/1.4 var(--font-sans);
+  color: var(--text-1);
+}
 .panel-footer button:not([hidden]), #reset-map-view span {
   display: inline-flex;
   align-items: center;

@@ -131,6 +131,8 @@ export class SavedMapViewDomView {
         this.clipboard = clipboard;
         this.openPublishButton = documentContext.querySelector("#open-publish-map");
         this.resetButton = documentContext.querySelector("#reset-map-view");
+        this.resetTitle = this.resetButton.title;
+        this.resetDrawingNotice = documentContext.querySelector("#reset-drawing-notice");
         this.resetLabel = documentContext.querySelector("#reset-map-label");
         this.undoLabel = documentContext.querySelector("#undo-reset-label");
         this.unavailableButton = documentContext.querySelector("#show-unavailable-map-layers");
@@ -523,16 +525,18 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Switch the footer button between resetting the map and restoring it.
+     * Switch the footer action and explain when personal drawings will be deleted.
      * @param {boolean} available Whether the previous map can still be restored.
+     * @param {boolean} [hasDrawings=false] Whether Undo reset also restores personal drawings.
      * @return {void}
      */
-    setResetUndoAvailable(available) {
+    setResetUndoAvailable(available, hasDrawings = false) {
+        this.resetDrawingNotice.hidden = !hasDrawings;
         this.resetLabel.setAttribute("aria-hidden", String(available));
         this.undoLabel.setAttribute("aria-hidden", String(!available));
         this.resetButton.title = available
             ? "Restore the previous map before adding a layer or reloading."
-            : "Restore the starting layers and map view";
+            : this.resetTitle;
     }
 
     /** Keep unavailable saved layers reachable after a restore warning is dismissed.

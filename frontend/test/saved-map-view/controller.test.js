@@ -1784,8 +1784,26 @@ test("reset and one-step undo reuse complete validated restore documents", async
   const savedMap = emptySavedMap(1, 2, 3);
   const storage = createStorage();
   const timers = createTimers();
+  const drawingActions = [];
+  /** Simulate the center shift when the drawing warning changes the panel height.
+   * @param {boolean} available Whether the footer offers Undo reset.
+   * @param {boolean} [hasDrawings=false] Whether the deletion warning is visible.
+   * @return {void}
+   */
+  view.setResetUndoAvailable = (available, hasDrawings = false) => {
+    view.undoVisible = available;
+    const {center, zoom} = currentViewport;
+    currentViewport = {center: {...center, latitude: center.latitude + (hasDrawings ? 0.5 : -0.5)}, zoom};
+  };
   const controller = createController({
     view,
+    resetPersonalDrawings: async () => {
+      drawingActions.push("reset");
+      return {
+        restore: async () => { drawingActions.push("restore"); },
+        discard: () => { drawingActions.push("discard"); },
+      };
+    },
     viewport: {
       snapshot: () => currentViewport,
       restore(viewport) {
@@ -1819,6 +1837,7 @@ test("reset and one-step undo reuse complete validated restore documents", async
 
   assert.deepEqual(currentViewport, initialViewport);
   assert.deepEqual(mapLayers.retainedRecords, []);
+  assert.deepEqual(drawingActions, ["reset"]);
   assert.equal(view.undoVisible, true);
   assert.deepEqual(JSON.parse(storage.serialized).layers, []);
 
@@ -1836,6 +1855,7 @@ test("reset and one-step undo reuse complete validated restore documents", async
   await flushAsyncWork();
 
   assert.deepEqual(currentViewport, workingViewport);
+  assert.deepEqual(drawingActions, ["reset", "restore"]);
   assert.deepEqual(
     mapLayers.retainedRecords.map(({ entry }) => entry.item),
     [item],
@@ -1867,8 +1887,10 @@ test("reset and one-step undo reuse complete validated restore documents", async
   );
 
   mapLayers.retainedRecords.push(originalRecord);
+  assert.deepEqual(drawingActions, ["reset", "restore", "reset"]);
   controller.scheduleRemember();
   assert.equal(view.undoVisible, false, "adding a layer immediately ends the previous reset");
+  assert.deepEqual(drawingActions, ["reset", "restore", "reset", "discard"]);
   mapLayers.retainedRecords.pop();
   controller.scheduleRemember();
   await controller.undoReset();
