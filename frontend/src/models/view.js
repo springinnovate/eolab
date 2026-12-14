@@ -4,7 +4,7 @@ import { describePolygonScope } from "../selected-area.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
-import { describeCompletionEstimate, describeModelProgress } from "../processing/presentation.js";
+import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
@@ -87,7 +87,8 @@ function renderStageTimings(details, list, job) {
         if (seconds >= 60) duration = `${Math.floor(seconds / 60)} min ${seconds % 60} sec`;
         if (milliseconds > 0 && seconds === 0) duration = "Under 1 sec";
         const parts = [stage.description ?? "Tool stage", duration];
-        if (stage.total != null) parts.push(`${stage.completed ?? 0} of ${stage.total} ${stage.unit}`);
+        const counts = describeStageCounts(stage);
+        if (counts) parts.push(counts);
         parts.push(`Started ${new Date(stage.startedAt).toLocaleTimeString()}`,
             `Last progress ${new Date(stage.lastProgressAt).toLocaleTimeString()}`);
         if (stage.endedAt) parts.push(`Ended ${new Date(stage.endedAt).toLocaleTimeString()}`);
@@ -105,9 +106,11 @@ export class ModelsView {
     /** Bind the existing Models panel markup.
      * @param {Document} [documentContext=globalThis.document] Owning document.
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
+     * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
-    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration} = {}) {
+    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null} = {}) {
+        this.libraryEntry = libraryEntry;
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
@@ -657,7 +660,7 @@ export class ModelsView {
         r.cancel.hidden = !job || !ACTIVE_JOB_STATES.has(job.status); r.cancel.disabled = state.actionBusy || job?.status === "cancelling";
         r.duplicate.hidden = Boolean(state.duplicateRestricted);
         r.duplicate.disabled = !state.invocation || r.duplicate.hidden || Boolean(state.loading || state.libraryError || state.actionBusy);
-        r.estimate.textContent = job ? describeCompletionEstimate(job, Date.now()) : "";
+        r.estimate.textContent = job ? describeCompletionEstimate(job, Date.now(), {showElapsed: true}) : "";
         r.estimate.hidden = !r.estimate.textContent;
         r.progress.hidden = job?.status !== "running";
         if (job?.progress.total > 0) { r.progress.max = job.progress.total; r.progress.value = job.progress.completed ?? 0; }
@@ -813,46 +816,66 @@ export class ModelsView {
         }
     }
 
-    /** Show matching tools by topic. Keep the user's collapsed topics outside
+    /** Show matching tools in library order. Keep the user's collapsed topics outside
      * search and retain focus when discovery returns equivalent recipes.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
+     * @param {Object|null} [openModel=null] Recipe with an open setup in this workspace.
+     * @param {boolean} [selectionOnly=false] Offer only recipes compatible with the supplied selection.
      * @return {void}
      */
-    renderLibraryItems(library, query) {
+    renderLibraryItems(library, query, openModel = null, selectionOnly = false) {
         const search = query.trim().toLowerCase();
-        if (library === this.pickerLibrary && search === this.pickerSearch) return;
+        const extra = this.libraryEntry;
+        const showExtra = Boolean(extra && !selectionOnly && extra.keywords.includes(search));
+        if (extra) {
+            extra.section.hidden = !showExtra;
+            if (showExtra && search) extra.section.open = true;
+        }
+        if (library === this.pickerLibrary && search === this.pickerSearch &&
+            openModel === this.pickerOpenModel && showExtra === this.pickerExtra) return;
+        this.pickerOpenModel = openModel;
+        this.pickerExtra = showExtra;
         if (search !== this.pickerSearch) this.elements.panel.scrollTop = 0;
         this.pickerLibrary = library;
         this.pickerSearch = search;
         const groups = groupToolChoices(library, search);
-        const signature = JSON.stringify([search, ...groups]);
+        const signature = JSON.stringify([search, showExtra, selectionOnly, openModel?.id, openModel?.version, ...groups]);
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
-        this.collapsedTopics ??= new Set();
-        let count = 0;
+        this.topicVisibility ??= new Map();
+        const defaultOpenTopic = showExtra && !search && groups.has("Raster & polygon calculations")
+            ? "Raster & polygon calculations" : null;
+        let count = showExtra ? 1 : 0;
         const sections = [];
         for (const [title, choices] of groups) {
             const section = this.element("details", "", "models-topic");
             const heading = this.element("summary", title);
             heading.append(this.element("span", String(choices.length)));
             section.append(heading);
-            section.open = Boolean(search) || !this.collapsedTopics.has(title);
-            if (!search) section.addEventListener("toggle", () => {
-                if (section.open) this.collapsedTopics.delete(title);
-                else this.collapsedTopics.add(title);
-            });
+            section.open = Boolean(search) || selectionOnly ||
+                (this.topicVisibility.get(title) ?? (defaultOpenTopic === null || title === defaultOpenTopic));
+            if (!search && !selectionOnly) {
+                section.addEventListener("toggle", () => this.topicVisibility.set(title, section.open));
+            }
             for (const {model, guide} of choices) {
                 const name = guide?.name ?? model.title;
                 const open = this.button("", () => this.handlers.onChoose(model), "task-row models-tool");
                 const description = this.element("span");
                 const result = this.element("small", guide?.result ?? model.description);
                 result.id = "models-tool-purpose-" + count++;
-                description.append(this.element("strong", name), result);
+                const title = this.element("strong", name);
+                const resumed = openModel?.id === model.id && openModel.version === model.version;
+                if (resumed) {
+                    const badge = this.element("span", "Open", "panel-open");
+                    badge.id = result.id + "-open";
+                    title.append(badge);
+                }
+                description.append(title, result);
                 if (guide) open.append(toolDiagram(this.document, guide));
                 open.append(description);
                 open.setAttribute("aria-label", name);
-                open.setAttribute("aria-describedby", result.id);
+                open.setAttribute("aria-describedby", resumed ? result.id + "-open " + result.id : result.id);
                 section.append(open);
             }
             sections.push(section);
@@ -889,10 +912,11 @@ export class ModelsView {
         const error = state.error || (state.page === "setup" ? "" : pageError || state.observationError) || "";
         this.elements.error.textContent = error; this.elements.error.hidden = !error;
         this.renderDeletions(state.deletions ?? []);
-        this.renderLibraryItems(state.library, state.query);
+        const openModel = state.setupOpen && !state.selectionLabel ? state.draft.model : null;
+        this.renderLibraryItems(state.library, state.query, openModel, Boolean(state.selectionLabel));
         this.elements["library-count"].hidden = state.page !== "library" || state.loading || Boolean(state.libraryError);
-        const noMatches = !this.elements["library-items"].children.length && !state.libraryError;
-        this.elements["show-all-tools"].hidden = !noMatches || !state.library.length || Boolean(state.loading);
+        const noMatches = !this.pickerExtra && !this.elements["library-items"].children.length && !state.libraryError;
+        this.elements["show-all-tools"].hidden = !noMatches || (!state.library.length && !this.libraryEntry) || Boolean(state.loading);
         let libraryStatus = noMatches ? "No matching tools." : "";
         if (state.noModelsSelected) libraryStatus = "This map has no data tools. Choose View runs to see earlier work.";
         if (state.missingModels) libraryStatus = "One of this map’s data tools is unavailable.";

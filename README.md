@@ -35,7 +35,7 @@ Click **×** at the right end of a layer’s row to remove it from the map. Clic
 
 With `EOLAB_MAPTILER_API_KEY` configured in [the environment](.env.example), enter a country, city, or street address in **Find a place** and choose a match to zoom there. To reopen it, select **Choose a tool → Find a place**.
 
-The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. Choose **Analyze selected features** or **Resume tool setup** to return to work in progress. Choose **Data tools** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **Panel fading** and turn off **Fade panels when idle**.
+The right panel opens at **Choose a tool**. Select an inspection or analysis to open its page. **Back** returns to the previous task and its map mode, up to ten visits. For example, after editing a polygon, use Back to resume the tool setup with your inputs. **Choose a tool** reopens the directory. **Panels** lists open work and lets you switch or close a panel. Choosing a tool marked **Open** returns to the same panel and keeps its inputs. Choose **Analyze selected features** or **Resume tool setup** to return to work in progress. Choose **Data tools** for a new calculation or **View runs** for progress and results from this browser. **Hide panel** gives the map more space. To keep panels fully visible, choose **Panel fading** and turn off **Fade panels when idle**.
 
 <details>
 <summary>Color scales, category names, and vector labels</summary>
@@ -50,7 +50,7 @@ Use a color gradient for continuous measurements such as rainfall. A percentile 
 
 With the map or an inspection tool in focus, press `1` for **Inspect point**, `2` for **Raster histogram**, or `3` for **Lasso features**. Press `Esc` to return to **Pan map**. This cancels an unfinished lasso and keeps your last completed selection.
 
-Hold the middle mouse button and drag to pan the map while keeping your current tool active. To use the left mouse button for panning, select **Choose a tool → Pan map**. Choose **Inspect point** and click the map to see raster values and the first matching feature’s attributes together. Use **Next**, **Previous**, or the list to highlight another feature at the same point. The closest matching line in each layer comes first. Use **Analyze features** to open the highlighted feature’s layer with that feature selected. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
+Hold the middle mouse button and drag to pan the map while keeping your current tool active. To pan with the left mouse button, press **Esc** with the map focused or choose **Esc to pan**. Choose **Inspect point** and click the map to see raster values and the first matching feature’s attributes together. Use **Next**, **Previous**, or the list to highlight another feature at the same point. The closest matching line in each layer comes first. Use **Analyze features** to open the highlighted feature’s layer with that feature selected. **Lasso features** selects features in one vector layer. Reopen a selection from **Choose a tool → Analyze selected features**, or choose **Vector layer statistics** to summarize a layer.
 
 To show friendly field names, units, or currency in **Inspect one feature**, choose **Edit units and field names** on the vector layer card. This works even when the layer is hidden. Choose **Download prefilled CSV** to get the layer’s current settings. Keep `field` unchanged, enter friendly names in `display_name`, and save the file as UTF-8 CSV. Choose **Upload edited CSV**, review the changes, then choose **Apply to this layer**. Applying the CSV replaces the display settings for that layer view. To preview changes using a feature’s actual values, click it with **Inspect point**, then choose **Inspect one feature → Layer tools → Edit units and field names**.
 
@@ -123,7 +123,9 @@ Drag the timeline to preview dates across the full series. Release to display an
 
 For a cube variable with a prepared range cache, choose **Time range** in the timeline. Set both ends and choose **Sum**, **Mean**, **Minimum**, or **Maximum**. The map updates automatically when you change the dates or statistic, pan, or zoom. The timeline counts available observations including both endpoints and tells you what the map still shows while it updates. New tiles appear as they load. The result and its statistics cover the loaded area. Each pixel uses its valid observations, with equal weight for the mean. A pixel with no valid observations stays empty.
 
-Use the eye icon in **Map layers** to hide and show a layer without losing its observation, range dates, statistic, or last completed result. Hiding the layer stops playback and cancels unfinished range calculations. Showing it again loads the latest range if needed. Closing the timeline keeps the result visible. Returning to **Observation**, setting opacity to zero, or removing the layer releases the temporary result.
+Use the eye icon in **Map layers** to hide and show a layer without losing its observation, range dates, statistic, or last completed result. Hiding the layer stops playback and cancels unfinished range calculations unless you pinned them. Showing it again loads the latest range if needed. Closing the timeline keeps the result visible. Returning to **Observation**, setting opacity to zero, or removing the layer releases the temporary preview.
+
+Choose **Pin summary** as soon as you set a valid range. **Preparing layer…** appears while the summary finishes. You can change the timeline or move the map while you wait. The pin keeps the dates, statistic and area you chose and appears hidden in **Map layers** when ready. It stays private to this session unless you select it in **Publish map**.
 
 Time ranges and heat maps can reuse recently calculated tiles across sessions with access to the same Catalog data. Workers using the same Processing volume share a cache of up to 10,000 calculated tiles. Tiles expire after 24 hours. When the cache fills up, it discards the least recently used tiles first. Each session keeps its own results and downloads.
 
@@ -162,13 +164,17 @@ In **Data tools**, choose **Raster calculator** and select rasters from **Map la
 
 For a threshold mask, enter `a < 25`. Cells below 25 become 1, cells at or above 25 become 0, and missing cells stay NoData. Use `a >= 25` to select the other side of the cutoff.
 
-Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input or division by zero gives that cell NoData. Choose **Run tool**, then **Show on map** or **Download** in **View runs**.
+Choose a resampling method for each input, an analysis area, and an output grid. Area functions such as `area_mean` use valid cells after resampling to that grid. A missing formula input normally gives that cell NoData. To add only the available values, use `sum_available(a, b)` as the whole formula, with one raster per term. If all inputs are missing or a calculation such as division by zero is undefined, the cell stays NoData. Choose **Run tool**, then **Show on map** or **Download** in **View runs**.
 
 To open a downloaded calculator GeoTIFF in another application, use a reader that supports ZSTD compression.
 
 Choose **Choose a tool → Heat map** to shade the visible map by how many rasters meet their cutoffs. **Default cutoff** uses the same percentile of each included raster’s whole-layer histogram. Open a raster to set a custom cutoff or clear its checkbox to exclude it.
 
-Adjust **Minimum matches** to set the fewest matches to show. Zero includes areas with no matches. The right end requires every included raster to match. Areas missing data in any included raster stay unshaded. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
+At wide zoom levels, Heat map uses reduced-resolution copies stored in each raster’s pyramid when available. The cutoffs stay fixed as you zoom, but the match count can change as finer values come into view. **Inspect point** reads the original pixel, so its value can differ from the shading when you zoom out.
+
+At each location, Heat map counts matches among the included rasters that have data there. For example, if only elevation has data and meets its cutoff, the count is one. Locations where every raster lacks data stay unshaded.
+
+Adjust **Minimum matches** to set the fewest matches to show. Zero includes locations with data but no matches. The right end requires every included raster to match. The slider updates the shading and legend using the existing counts. Changing a cutoff updates the counts automatically. The previous result stays in color until the first new tile arrives. Pan or zoom to explore. Returning to a recent area at the same zoom can reuse its counts.
 
 If you hide the heat map controls, choose **Edit cutoffs** in either mode bar to reopen them. Choose **Exit heat map** to restore the ordinary map and unlock the data panel.
 
@@ -283,7 +289,7 @@ Administrators can open **Manage cached inputs** in model setup or visit `/admin
 
 ### Configure a parcel planning tool
 
-Use **Planning** to define an area, a parcel layer, and the interventions a participant can assign. Use polygons drawn in EOLab or custom copies of Catalog polygon layers for either choice. One layer can supply both. For Catalog parcels, choose an original text or integer field with a unique, nonempty ID for each parcel. Drawn parcels have built-in IDs, so their names can repeat. The browser that created the tool can edit its configuration.
+Choose **Data tools → Land use → Planning** to define an area, a parcel layer, and the interventions a participant can assign. Use polygons drawn in EOLab or custom copies of Catalog polygon layers for either choice. One layer can supply both. For Catalog parcels, choose an original text or integer field with a unique, nonempty ID for each parcel. Drawn parcels have built-in IDs, so their names can repeat. The browser that created the tool can edit its configuration.
 
 Finish or cancel any polygon in progress before saving the tool. EOLab saves the selected drawings on the site. When you reopen a tool, remembered map, or published map linked to a drawing, it loads the latest saved polygons. Each view keeps its own layer name, filters, and style. Removing a layer from the map leaves its saved drawing available.
 
@@ -293,6 +299,7 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 
 - **Sketch a boundary.** Choose **Map layers → New drawing layer**, name the layer, then choose **Add polygon**. Draw the outline, add notes, and save. Use **Download** on the layer card to keep a GeoJSON copy.
 - **Bring a project boundary.** Under **Your uploads**, add a GeoJSON file or a GeoPackage containing one polygon layer to keep its attributes. Filter the layer to a country, watershed, or project group and use that selection for statistics or a model.
+- **Download a vector layer.** In **Map layers**, open **More actions** (•••) and choose **Download**. A filtered layer shows **Download whole layer**. You get one GeoPackage with all original features and fields, up to 1 GB.
 - **Share one layer.** In **Map layers**, open the layer’s **More actions** (•••) menu and choose **Share layer link**. Opening the link adds that view to the recipient’s map with its style, field filters, and selected observation. Catalog layers use the recipient’s own catalog access. Sharing a drawing saves its committed polygons on this site. If a filter uses another polygon layer, use **Publish map** to share the layers together.
 - **Reshape a copy.** In **Map layers**, duplicate a GeoPackage polygon layer, choose **Edit geometry**, then click a polygon. Drag its vertices, click an edge to insert one, or hover or focus a vertex and press **Delete**. **Save changes** keeps the edited layer in your browser’s private uploads. Each save uses a file slot for seven days.
 - **Collect observations together.** Create a shared polygon layer or join one with a share code and contributor name. Everyone can see saved contributions and edit their own. **Invite contributors** makes a private drawing available for collaboration. On a shared drawing, choose **Copy join code** to invite someone else. Saved drawings and their filters can also define an analysis area.

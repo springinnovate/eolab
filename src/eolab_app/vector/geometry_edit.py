@@ -36,6 +36,7 @@ from eolab_app.execution.bounded_process import (
     ProcessResultWriter,
     run_bounded_process,
 )
+from eolab_app.vector.geopackage import LayerTooLarge, copy_vector_layer
 from eolab_app.vector_uploads import VectorUploadError
 from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
@@ -519,66 +520,25 @@ def _copy_edited_layer(
         VectorUploadError: If there is insufficient space for the edited copy.
         RuntimeError: If the native GeoPackage writer fails.
     """
-    from osgeo import gdal, ogr
+    from osgeo import ogr
 
-    with (
-        gdal.ExceptionMgr(),
-        ogr.ExceptionMgr(),
-        gdal.config_options(
-            {
-                "OGR_SQLITE_JOURNAL": "OFF",
-                "SQLITE_TMPDIR": str(path.parent),
-            }
-        ),
-    ):
-        with gdal.OpenEx(
-            str(resolved.path),
-            gdal.OF_VECTOR | gdal.OF_READONLY,
-            allowed_drivers=["GPKG"],
-        ) as source:
+    try:
+        with copy_vector_layer(resolved, path, limit) as destination:
             name = resolved.selection.layerName
-            layer = source.GetLayerByName(name)
-            options = gdal.VectorTranslateOptions(
-                layers=[name],
-                preserveFID=True,
-                layerCreationOptions=[
-                    f"FID={layer.GetFIDColumn()}",
-                    f"GEOMETRY_NAME={layer.GetGeometryColumn()}",
-                ],
-            )
-            if limit < 4096:
-                raise VectorUploadError(
-                    413, "The edited copy does not fit in Your uploads."
+            edited = destination.GetLayerByName(name)
+            feature = edited.GetFeature(feature_id)
+            if feature is None:
+                raise InvalidEditGeometry(
+                    "The copy could not preserve the polygon’s original ID."
                 )
-            driver = gdal.GetDriverByName("GPKG")
-            with driver.Create(str(path), 0, 0, 0, gdal.GDT_Unknown) as destination:
-                destination.ExecuteSQL("PRAGMA temp_store=MEMORY")
-                with destination.ExecuteSQL("PRAGMA page_size") as rows:
-                    page_size = rows.GetNextFeature().GetField(0)
-                pages = limit // page_size
-                if pages < 1:
-                    raise VectorUploadError(
-                        413, "The edited copy does not fit in Your uploads."
-                    )
-                with destination.ExecuteSQL(f"PRAGMA max_page_count={pages}") as rows:
-                    if rows.GetNextFeature().GetField(0) > pages:
-                        raise VectorUploadError(
-                            413, "The edited copy does not fit in Your uploads."
-                        )
-                if not gdal.VectorTranslate(destination, source, options=options):
-                    raise InvalidEditGeometry(
-                        "The GeoPackage layer could not be copied."
-                    )
-                edited = destination.GetLayerByName(name)
-                feature = edited.GetFeature(feature_id)
-                if feature is None:
-                    raise InvalidEditGeometry(
-                        "The copy could not preserve the polygon’s original ID."
-                    )
-                feature.SetGeometry(ogr.CreateGeometryFromWkb(revised.wkb))
-                edited.SetFeature(feature)
-                # The GeoPackage driver treats the full suffix as a literal layer name.
-                destination.ExecuteSQL(f"RECOMPUTE EXTENT ON {name}")
+            feature.SetGeometry(ogr.CreateGeometryFromWkb(revised.wkb))
+            edited.SetFeature(feature)
+            # The GeoPackage driver treats the full suffix as a literal layer name.
+            destination.ExecuteSQL(f"RECOMPUTE EXTENT ON {name}")
+    except LayerTooLarge as error:
+        raise VectorUploadError(
+            413, "The edited copy does not fit in Your uploads."
+        ) from error
 
 
 def _write_edit_worker(

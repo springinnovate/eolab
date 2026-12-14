@@ -13,6 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.attribute_filter import VectorFilter
@@ -34,6 +35,7 @@ from eolab_app.catalog_selection import (
     VectorSourceOwners,
     referenced_layers,
 )
+from eolab_app.vector.download import prepare_vector_download
 from eolab_app.vector.errors import VectorConflictError, VectorFeatureError
 from eolab_app.vector.field_statistics import (
     VectorFieldStatistics,
@@ -248,8 +250,8 @@ class VectorSamplingService:
                 their original field schemas and renewable read leases.
             read_drawing: Read a saved drawing revision or a device-only input owned by this browser.
             comparison_executor: Run the credentialed native job with its execution deadline in seconds.
-            attribute_slots: Shared worker capacity for standalone selected-feature
-                attribute reads. Selection-only consumers may omit it.
+            attribute_slots: Shared worker capacity for selected-feature reads
+                and whole-layer downloads. Selection-only consumers may omit it.
         """
         self.catalog = catalog
         self.resolver = resolver
@@ -619,6 +621,33 @@ class VectorSamplingService:
             return await read_feature_attributes(
                 target, native_ids, self._attribute_slots, map_ids=request.idSource == "map"
             )
+
+    async def prepare_download(
+        self,
+        selection: VectorSelection,
+        owners: str | VectorSourceOwners | None,
+        path: Path,
+    ) -> None:
+        """Authorize an original layer for download and write it to a private file.
+
+        Args:
+            selection: Whole-layer identity without calculated fields or predicates.
+            owners: Server-derived browser credentials for a private layer.
+            path: New GeoPackage path owned and cleaned up by the HTTP request.
+
+        Raises:
+            SelectionUnavailableError: The authorized layer differs from the request.
+            CatalogPermissionDenied: The item or its primary asset forbids downloads.
+            VectorUploadError: The upload is unavailable to this browser.
+            SourceFileError: The result is unavailable or its read lease was lost.
+            LayerTooLarge: The complete file exceeds the download limit.
+            VectorFeatureError: Scheduling or copying the original failed.
+            asyncio.CancelledError: After native work has stopped.
+        """
+        async with self._open_original(
+            selection, owners, require_download=True
+        ) as source:
+            await prepare_vector_download(source, path, self._attribute_slots)
 
     @asynccontextmanager
     async def _open_original(

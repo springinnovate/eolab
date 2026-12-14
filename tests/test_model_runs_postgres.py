@@ -1256,6 +1256,7 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         )
     populate_month(era5_archive, TEMPERATURE, (1, 20, 3))
     scanner, writer = create_scanner(root)
+    writer.write_session.stamp_temporal_items = True
     assert client.portal.call(scan, scanner)["errors"] == []
     boundary[4].state.additional_raster_items.update(
         (item_id, item) for (_, item_id), item in writer.write_session.items.items()
@@ -1325,7 +1326,10 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         "north": south_north[1],
     }
     previous = None
-    for _ in range(2):
+    # The map may reuse overview counts across sessions, never a native calculation.
+    for method in ("nearest", "nearest", "overview", "overview"):
+        for layer in body["inputs"]["calculation"]["layers"]:
+            layer["resampling"] = method
         body["requestId"] = uuid4().hex
         run = submit(client, body)
         assert client.portal.call(worker.run_once)
@@ -1340,16 +1344,44 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
                 [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, numpy.nan]
             )
         with closing(sqlite3.connect(path)) as db:
-            [(identity, expiry, used)] = db.execute(
-                "SELECT key, expires, used FROM tiles"
-            )
-        if previous is not None:
+            entries = db.execute(
+                "SELECT key, expires, used FROM tiles ORDER BY used DESC"
+            ).fetchall()
+        assert len(entries) == (1 if method == "nearest" else 2)
+        identity, expiry, used = entries[0]
+        if previous is not None and method == previous[3]:
             # Hits update recency without publishing another tile or extending expiry.
             assert (identity, expiry) == previous[:2]
             assert used > previous[2]
-        previous = (identity, expiry, used)
+        previous = (identity, expiry, used, method)
         client.cookies.clear()
         assert client.get(url).status_code == 404
+
+    # Extend the map block beyond the last static pixel. Only flood
+    # meets its cutoff at 0.75 degrees, and all inputs are missing at 1 degree.
+    body["inputs"]["area"]["selectedBounds"]["east"] = 1.125
+    formula = "sum_available((r0>=12.5),(r1>=10.22),(r2>=12.02))"
+    body["inputs"]["calculation"]["expression"] = formula
+    body["requestId"] = uuid4().hex
+    run = submit(client, body)
+    assert client.portal.call(worker.run_once)
+    base = f"/api/processing/jobs/{run['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    with (
+        rasterio.MemoryFile(client.get(ready["result"]["url"]).content) as memory,
+        memory.open() as raster,
+    ):
+        x, y = project_coordinates(4326, 3857, [-0.25, 0, 0.25, 0.5, 0.75, 1], [0] * 6)
+        assert raster.bounds.right > x[-1]
+        numpy.testing.assert_array_equal(
+            [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, 1, numpy.nan]
+        )
+    exported = parse_yaml(client.get(base + "/run-yaml").content, run=True)
+    RunDocument.model_validate(exported)
+    assert exported["invocation"]["inputs"] == body["inputs"]
+    policy = exported["execution"]["numericalPolicy"]
+    assert policy["missingValues"] == "sum_available_terms"
 
     observation["time"] = "2000-02-01T09:00:00Z"
     body["requestId"] = uuid4().hex
@@ -3312,6 +3344,18 @@ def test_per_polygon_csv_is_downloadable_for_the_submitting_owner(
     assert ready["status"] == "ready", ready
     result = ready["result"]
     assert result["kind"] == "featureTable" and result["featureCount"] == 1
+    stages = ready["progress"]["stages"]
+    assert [stage["phase"] for stage in stages] == [
+        "preparing",
+        "opening_inputs",
+        "measuring_polygons",
+        "finishing_csv",
+        "publishing_outputs",
+    ]
+    assert all(stage["endedAt"] and stage["description"] for stage in stages)
+    assert stages[2]["completed"] == stages[2]["total"] == 1
+    assert stages[2]["unit"] == "polygon"
+    assert stages[-1]["completed"] == stages[-1]["total"] == 2
     download = client.get(result["url"])
     assert download.status_code == 200
     (row,) = csv.DictReader(download.text.splitlines())

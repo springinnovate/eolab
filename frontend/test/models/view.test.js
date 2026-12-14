@@ -47,6 +47,8 @@ test("run detail distinguishes queue wait, elapsed calculation and time to all r
     }
     saved.completionEstimate = {lowerSeconds: null, upperSeconds: null}; h.view.render(h.state);
     assert.match(h.view.run.estimate.textContent, /Elapsed \d+ sec\./);
+    saved.completionEstimate = null; h.view.render(h.state);
+    assert.match(h.view.run.estimate.textContent, /^Elapsed \d+ sec\.$/);
     for (const status of ["cancelling", "failed", "cancelled", "ready"]) {
         saved.status = status; h.view.render(h.state); assert.equal(h.view.run.estimate.hidden, true);
     }
@@ -237,6 +239,35 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
     assert.deepEqual(h.actions, [["Run", run.jobId], ["Choose", model]]);
 });
 
+test("Data tools counts and finds Planning and only marks resumable setups as open", () => {
+    const doc = new SummaryControlDocument();
+    const section = doc.createElement("details");
+    const view = new ModelsView(doc, {libraryEntry: {section, keywords: "planning land use parcels"}});
+    const library = [model];
+    view.renderLibraryItems([
+        {...model, id: "habitat-condition"},
+        {...model, id: "polygon-flow-area"},
+        {...model, id: "temporal-period-map"},
+        {...model, version: "1.1.0"},
+    ], "");
+    assert.deepEqual(view.elements["library-items"].querySelectorAll("summary").map(node => node.textContent),
+        ["Raster & polygon calculations", "Time series", "Water", "Ecosystems"]);
+    view.renderLibraryItems(library, "PARCEL");
+    assert.equal(section.hidden, false);
+    assert.equal(view.elements["library-count"].textContent, "1 tool");
+    view.renderLibraryItems(library, "", model);
+    const items = view.elements["library-items"];
+    assert.equal(view.elements["library-count"].textContent, "2 tools");
+    assert.match(items.querySelector("button").getAttribute("aria-describedby"), /-open /);
+    view.renderLibraryItems(library, "", null, true);
+    assert.equal(section.hidden, true);
+    assert.equal(view.elements["library-count"].textContent, "1 tool");
+    assert.doesNotMatch(items.querySelector("button").getAttribute("aria-describedby"), /-open /);
+    view.renderLibraryItems(library, "parcel", null, true);
+    assert.equal(section.hidden, true);
+    assert.equal(view.elements["library-count"].textContent, "0 tools");
+});
+
 test("the period map leads Time series without changing discovery order or selecting a tool", () => {
     const h = fixture();
     const period = {...model, id: "temporal-period-map", title: "Create a raster from a time series"};
@@ -284,6 +315,10 @@ test("watershed and forest searches lead with the relevant calculations before i
         h.view.render(h.state);
         assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent), ["Trace water flow"]);
     }
+    h.state.query = "Water";
+    h.view.render(h.state);
+    assert.deepEqual(library.querySelectorAll("strong").map(node => node.textContent),
+        ["Trace water flow", "Runoff with more forest", "One statistic for the whole area"]);
     h.state.query = "  FoReSt ";
     h.view.render(h.state);
     assert.equal(library.querySelectorAll("button").length, 1);
@@ -680,6 +715,11 @@ test("run and history progress render descriptions as text and keep unknown tota
     assert.equal(h.view.run.status, status);
     assert.equal(status.textContent, "Checking <strong>habitat</strong>…");
     assert.equal(h.view.run.progress.hidden, false); assert.equal(h.view.run.progress.getAttribute("value"), null);
+    run.progress = {description: "Calculating raster statistics", completed: 2, total: null, unit: "polygons"};
+    h.view.render(h.state);
+    assert.equal(status.textContent, "Calculating raster statistics · 2 polygons completed");
+    assert.equal(h.view.run.progress.getAttribute("value"), null);
+    run.progress = {phase: "another_unfamiliar_stage", description: "Checking <strong>habitat</strong>"};
     h.state.page = "runs"; h.view.render(h.state);
     assert.equal(h.view.runCards.get(run.jobId).status, historyStatus);
     assert.equal(historyStatus.textContent, "Checking <strong>habitat</strong>… · 2026-10-08 00:00:00");

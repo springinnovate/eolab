@@ -1832,6 +1832,30 @@ class ProcessingService:
         invocation = read_model_invocation(row).model_dump(mode="json", by_alias=True)
         return {**invocation, "vectorInputNames": row["vector_input_names"]}
 
+    async def pin_provenance(
+        self, owner: str, identifier: str, artifact_id: str, model: str
+    ) -> tuple[dict[str, Any], tuple[CatalogUse, ...]]:
+        """Read the original recipe and inherited dataset permissions for a pinned result.
+
+        Args:
+            owner: Authenticated Processing session digest.
+            identifier: Owned calculation supplying this raster.
+            artifact_id: Selected result, including any output-specific permissions.
+            model: Expected temporal or heat calculation recipe.
+
+        Returns:
+            Validated recipe inputs and all catalog uses inherited by this output.
+
+        Raises:
+            ProcessingError: The calculation is unavailable, inaccessible or the wrong kind.
+        """
+        row = await asyncio.to_thread(self.jobs.get, identifier, owner)
+        uses = await self._job_inputs(row, artifact_id)
+        invocation = read_model_invocation(row)
+        if invocation.model.id != model:
+            raise ProcessingError("invalid_pin", "Choose a result from the active view.", 422)
+        return invocation.inputs, uses
+
     async def list_model_runs(
         self, owner: str, limit: int, cursor: str | None
     ) -> dict[str, Any]:

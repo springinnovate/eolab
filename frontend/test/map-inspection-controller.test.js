@@ -522,12 +522,30 @@ test("Open views lists only opened work and restores the original layer editor",
     t.after(() => h.controller.destroy());
     const retained = h.doc.querySelector("#retained-map-tasks");
     assert.equal(retained.hidden, true);
+    const toggle = h.doc.querySelector("#open-panels");
+    const popup = h.doc.querySelector("#open-panels-list");
+    const count = h.doc.querySelector("#open-panels-count");
     h.controller.showFilter("Iowa land cover");
     h.controller.showHistogram();
-    h.controller.setToolContext("models", {source: "Ecosystem Condition", scope: ""});
+    h.controller.showHistogram();
+    assert.equal(count.textContent, "2", "Reopening the histogram keeps a single panel");
+    assert.equal(h.doc.querySelector("#histogram-open").hidden, false);
+    assert.equal(popup.hidden, true);
+    toggle.click();
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(h.doc.activeElement, h.histogramTab);
+    assert.equal(h.histogramTab.getAttribute("aria-current"), "page");
+    const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
+    h.doc.dispatchEvent(escape);
+    assert.equal(popup.hidden, true);
+    assert.equal(h.doc.activeElement, toggle);
+    assert.equal(h.controller.activeTool, "histogram");
+    h.controller.setToolPage("models", {key: "runs", label: "Runs", available: () => true, restore: () => {}}, null);
     h.controller.showModels();
     const model = h.doc.querySelector("#map-inspection-tab-models");
     assert.equal(retained.hidden, false);
+    assert.equal(model.hidden, true, "View runs is a destination");
+    assert.equal(count.textContent, "2");
     assert.equal(h.controller.activeTool, "models");
     h.controller.showToolActions();
     h.controller.showAnnotations();
@@ -573,19 +591,35 @@ test("empty and failed streams remain understandable without opening unavailable
 test("launching a floating command returns to the task behind the directory", () => {
     const {doc, controller} = fixture();
     const ask = doc.querySelector("#open-ask-eolab");
+    ask.addEventListener("click", () => controller.returnFromDirectory());
     ask.click();
     assert.equal(controller.activeTool, "home", "Ask is independent of the task pages");
+    const heat = doc.querySelector("#open-heat-map");
+    heat.click();
+    controller.closeHeatMapPage();
+    ask.click();
+    assert.equal(controller.activeTool, "home", "Ask must not reopen the exited cutoff editor");
     controller.showHistogram(1);
     controller.showToolActions();
-    controller.returnFromDirectory();
+    ask.click();
     assert.equal(controller.activeTool, "histogram");
     assert.equal(doc.querySelector("#map-histogram-panel").hidden, false);
     controller.showPointInspection();
     controller.showToolActions();
-    controller.returnFromDirectory();
+    ask.click();
     assert.equal(controller.activeTool, "point");
     doc.querySelector("#map-task-back").click();
     assert.equal(controller.activeTool, "histogram");
+    heat.click();
+    controller.showToolActions();
+    ask.click();
+    assert.equal(controller.activeTool, "heat-map", "Ask restores cutoffs while Heat map is still active");
+    controller.showPointInspection();
+    controller.closeHeatMapPage();
+    ask.click();
+    assert.equal(controller.activeTool, "point", "Exit preserves the task in front of the heat map");
+    doc.querySelector("#map-task-back").click();
+    assert.equal(controller.activeTool, "histogram", "Back skips the closed editor in earlier history");
     controller.destroy();
 });
 
@@ -1412,9 +1446,14 @@ test("Planning retains its place while ordinary layer filters are edited", () =>
     h.controller.destroy();
 });
 
-test("Data tools keeps its visible tool title when alone and alongside another editor", () => {
+test("Data tools keeps the open setup reachable across View runs and another editor", () => {
     const h = fixture(), models = h.doc.querySelector("#models-panel"), tab = h.doc.querySelector("#map-inspection-tab-models");
+    let resumed = false;
+    const setup = {key: "setup:1", label: "Clip a raster", detail: "Unfinished setup · Rainfall", restore: () => { resumed = true; }};
+    h.controller.setToolPage("models", {key: "runs", label: "Runs", available: () => true, restore: () => {}}, setup);
     h.controller.showModels();
+    assert.equal(tab.textContent, "Clip a raster");
+    assert.equal(tab.getAttribute("aria-current"), null);
     const retainedTabs = h.doc.querySelector("#map-inspection-tabs");
     assert.equal(h.root.getAttribute("aria-label"), "Data tools");
     assert.equal(retainedTabs.hidden, false);
@@ -1430,6 +1469,7 @@ test("Data tools keeps its visible tool title when alone and alongside another e
     assert.equal(tab.parentElement.hidden, false);
     assert.equal(tab.hidden, false);
     tab.dispatchEvent(new Event("click"));
+    assert.equal(resumed, true);
     assert.equal(h.controller.activeTool, "models");
     assert.equal(h.root.getAttribute("aria-label"), "Data tools");
     tab.focus();

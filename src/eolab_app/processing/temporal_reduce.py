@@ -376,7 +376,7 @@ def _range_tiles(
     limits: RasterAggregateLimits,
     record_read: Callable[[], None],
 ) -> Iterator[tuple[Window, NDArray[np.float64], NDArray[np.uint64]]]:
-    """Assemble a map rectangle from reusable tiles in original cube coordinates.
+    """Read a range from prepared summaries and reuse tiles only for a known publication.
 
     Args:
         interval: Authorized observations with the prepared summary index.
@@ -398,14 +398,14 @@ def _range_tiles(
     identity = [
         "cube-range-v1",
         spec.source.model_dump(mode="json"),
-        first.catalog_updated,
+        first.catalog_publication_id,
         times,
         spec.reduction.reducer,
     ]
     left = spec.grid.window[0]
     with open_tile_cache(
         limits.tile_cache_path,
-        identity,
+        identity if first.catalog_publication_id else None,
         limits.tile_cache_capacity,
         limits.calculation_cache_ttl_seconds,
     ) as cache:

@@ -8,12 +8,13 @@ import {formatRangeDescription} from "./temporal-layer-name.js";
  * metric:"sum"|"mean"|"min"|"max",label:string,runLabel:string}} RangeChoice
  * Snapshot of the selected observations and statistic for one or more map areas. */
 
-/** @typedef {{id:string,output:{job:Object,file:Object},grid:import("../map-tiles.js").MapTileGrid,
- * choice:RangeChoice,lifetime:AbortController}} RangeResult Published calculation retained for analysis and display. */
+/** @typedef {{job:Object,file:Object}} RangeOutput Completed Processing run and its numeric statistic file. */
+/** @typedef {{id:string,output:RangeOutput,grid:import("../map-tiles.js").MapTileGrid,
+ * choice:RangeChoice,lifetime:RangeCalculation}} RangeResult Published calculation retained for analysis and display. */
 
 /** @typedef {{sourceKey:string,axis:import("./observation-axis.js").ObservationAxis,extent?:number[],revision:number,
  * start:string,end:string,metric:RangeChoice["metric"],active?:boolean,hidden?:boolean,choice?:RangeChoice|null,
- * result?:RangeResult|null,retired:Map<string,AbortController>,timer?:number,run?:AbortController|null,
+ * result?:RangeResult|null,retired:Map<string,RangeCalculation>,timer?:number,run?:RangeCalculation|null,
  * request?:{key:string,id?:string,offset?:number}|null,progress?:{message:string,done?:number,total?:number}|null,
  * message?:string,retryable?:boolean,displayRetry?:AbortController|null,displayError?:string}} RangeRow
  * Editable fields, latest valid choice and independent result lifetime for one cube variable. */
@@ -60,6 +61,57 @@ function visibleFraction(extent, bounds) {
     return width * height / ((east - west) * (north - south));
 }
 
+/** Share one calculation between the live preview and an explicitly requested pin. */
+class RangeCalculation {
+    /** Keep the display lifetime separate from the numeric file needed by a pin.
+     * @param {string} requestId Stable Processing request for this choice and grid.
+     * @param {AbortSignal} session End of the page or timeline lifetime.
+     * @param {(signal:AbortSignal)=>Promise<RangeOutput>} calculate Start the captured request.
+     */
+    constructor(requestId, session, calculate) {
+        this.requestId = requestId;
+        this.preview = new AbortController();
+        this.job = new AbortController();
+        this.signal = this.preview.signal;
+        this.jobSignal = AbortSignal.any([this.job.signal, session]);
+        this.calculate = calculate;
+        this.copying = false;
+    }
+
+    /** Start once, either at the pin click or when the preview debounce ends.
+     * @return {Promise<RangeOutput>} The same numeric output for both consumers.
+     * @throws {Error} If Processing fails or the request is cancelled.
+     */
+    output() {
+        return this.result ??= this.calculate(this.jobSignal);
+    }
+
+    /** Keep the requested file available until the server finishes copying it.
+     * @param {(source:{kind:"runArtifact",jobId:string,artifactId:string})=>Promise<Object>} copy Create a private pin.
+     * @return {Promise<Object>} Private pin metadata for this exact result.
+     * @throws {Error} If the calculation or copy fails or the page closes.
+     */
+    async withSource(copy) {
+        this.copying = true;
+        try {
+            const {job, file} = await this.output();
+            this.jobSignal.throwIfAborted();
+            return await copy({kind: "runArtifact", jobId: job.jobId, artifactId: file.artifactId});
+        } finally {
+            this.copying = false;
+            if (this.signal.aborted) this.job.abort();
+        }
+    }
+
+    /** Stop drawing this result and release its job unless a pin still needs it.
+     * @return {void}
+     */
+    abort() {
+        this.preview.abort();
+        if (!this.copying) this.job.abort();
+    }
+}
+
 /** Track each cube row’s selection, in-flight calculation and displayed range. */
 export class TimelineRange {
     /** Connect range edits to the Processing and map callbacks supplied by composition.
@@ -73,6 +125,7 @@ export class TimelineRange {
         this.root = root;
         this.c = controls;
         this.actions = actions;
+        this.session = new AbortController();
         /** @type {Map<string,RangeRow>} Selections retained independently by cube row and variable. */
         this.drafts = new Map();
         this.active = false;
@@ -124,9 +177,12 @@ export class TimelineRange {
         listen(controls.metric,"change", () => { this.draft.metric = controls.metric.value; this.#selectRange(); });
         listen(controls.retryRange, "click", () => { void this.#retryRange(); });
         root.ownerDocument.defaultView.addEventListener?.("pagehide", () => {
+            this.session.abort();
+            this.session = new AbortController();
             for (const draft of this.drafts.values()) this.release(draft);
         }, {signal});
         signal.addEventListener("abort", () => {
+            this.session.abort();
             for (const draft of this.drafts.values()) this.release(draft, false);
             this.drafts.clear();
         }, {once: true});
@@ -210,6 +266,7 @@ export class TimelineRange {
         this.c.view.value = this.active ? "range" : "single";
         this.c.feedback.hidden = !allowed || (!this.active && (!axis || Boolean(axis.rangeCache)));
         if (!this.active) {
+            this.actions.showPin?.("summary", null);
             this.c.retryRange.hidden = this.c.progress.hidden = true;
             this.c.rangeState.textContent = ""; this.c.rangePlan.textContent = "";
             this.c.rangeDetail.textContent = "Time-range summaries are unavailable for this variable.";
@@ -278,6 +335,12 @@ export class TimelineRange {
         const drawFailed = ready && ["incomplete", "error"].includes(this.mapPhase);
         const shown = ready && drawn && !publicationError && ["complete", "outside"].includes(this.mapPhase);
         c.feedback.dataset.ready = String(shown);
+        const calculation = draft.run ?? (ready ? draft.result.lifetime : null);
+        this.actions.showPin?.("summary", calculation ? {
+            key: this.layer.key, name: this.layer.timeline.name,
+            detail: draft.choice.runLabel.replace(/^./, letter => letter.toUpperCase()),
+            requestId: calculation.requestId, withSource: copy => calculation.withSource(copy),
+        } : null);
         if (error) c.rangeState.textContent = error;
         else if (running) c.rangeState.textContent = matching ? "Loading new areas…" : "Calculating…";
         else if (draft.message) c.rangeState.textContent = "Range not updated";
@@ -399,27 +462,13 @@ export class TimelineRange {
         const request = draft.request?.key === key && draft.request.id ? draft.request :
             {key, id: crypto.randomUUID(), offset: -new Date().getTimezoneOffset()};
         this.#cancelCalculation(draft);
-        const run = new AbortController();
-        Object.assign(draft, {run, request});
-        draft.timer = setTimeout(() => void this.calculateArea(draft, grid, choice, run), 200);
-    }
-
-    /** Replace a cube row only if its selection and viewport are still current.
-     * @param {RangeRow} draft Retained cube row.
-     * @param {import("../map-tiles.js").MapTileGrid} grid Complete requested rectangle.
-     * @param {RangeChoice} choice Selected observations, labels and statistic.
-     * @param {AbortController} run Job and output lifetime.
-     * @return {Promise<void>} Completion, cancellation or a retryable failure shown on the timeline.
-     */
-    async calculateArea(draft, grid, choice, run) {
-        let accepted = false;
-        try {
+        const run = new RangeCalculation(request.id, this.session.signal, signal => {
             const {bounds} = mapTileSelection(grid);
             const {width, height} = draft.axis.rangeCache;
             const megapixels = width * height * visibleFraction(draft.extent, bounds) / 1e6;
             const seconds = Math.ceil(2 + megapixels * (choice.metric === "min" || choice.metric === "max" ? 2 : 1));
-            const output = await this.actions.calculateRange({
-                ...draft.request, ...choice, bounds, estimate: {lowerSeconds: seconds, upperSeconds: seconds * 3},
+            return this.actions.calculateRange({
+                ...request, ...choice, bounds, estimate: {lowerSeconds: seconds, upperSeconds: seconds * 3},
             }, progress => {
                 if (progress.unavailable && draft.result?.lifetime === run) {
                     draft.result = null;
@@ -434,7 +483,23 @@ export class TimelineRange {
                 if (draft.run !== run) return;
                 draft.progress = progress;
                 if (this.draft === draft) this.update();
-            }, run.signal);
+            }, signal);
+        });
+        Object.assign(draft, {run, request});
+        draft.timer = setTimeout(() => void this.calculateArea(draft, grid, choice, run), 200);
+    }
+
+    /** Replace a cube row only if its selection and viewport are still current.
+     * @param {RangeRow} draft Retained cube row.
+     * @param {import("../map-tiles.js").MapTileGrid} grid Complete requested rectangle.
+     * @param {RangeChoice} choice Selected observations, labels and statistic.
+     * @param {RangeCalculation} run Calculation shared with any pin of this selection.
+     * @return {Promise<void>} Completion, cancellation or a retryable failure shown on the timeline.
+     */
+    async calculateArea(draft, grid, choice, run) {
+        let accepted = false;
+        try {
+            const output = await run.output();
             accepted = true;
             if (run.signal.aborted) return;
             await this.actions.showRange(draft.sourceKey, output, choice.runLabel, run.signal);

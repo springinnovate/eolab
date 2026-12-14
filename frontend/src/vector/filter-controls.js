@@ -132,7 +132,7 @@ export class VectorFilterControls {
     }
 
     /**
-     * Edit the chosen vector's current filter, discarding unapplied edits from a closed editor.
+     * Resume the open map filter for this layer or start editing its current filter.
      * @param {string} key Layer or composed analysis-target identity.
      * @param {Object|null} [action=null] Explicit analysis action supplied by composition.
      * @param {(filter:Object,isCurrent:()=>boolean)=>Promise<Object|null>} action.apply Apply the predicate while this attempt is current.
@@ -143,10 +143,17 @@ export class VectorFilterControls {
      * @param {string} [action.help] Description of the action's effect.
      * @param {string} [action.filterLabel] Name for the action's applied predicate.
      * @param {()=>void} [action.onClose] Release action-owned preparation when the panel closes or changes targets.
+     * @return {void}
      */
     open(key, action = null) {
         const target = this.getTarget(key);
         if (!target) return;
+        if (!this.host && action === null && this.action === null && this.key === key) {
+            this.opener = this.document.activeElement;
+            this.refresh();
+            this.inspection.showFilter(target.label);
+            return;
+        }
         if (this.key !== null) {
             this.action?.onClose?.();
             if (this.timer !== null) void this.#apply();

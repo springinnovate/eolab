@@ -252,6 +252,8 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
             descriptions, each containing non-whitespace text up to 200 characters.
             Missing phases use the client's generic running-state description.
             Native progress writers supply the measured work units separately.
+        describe_active_work: Format the current stage's private measurements
+            and the server time as a running description, never a run forecast.
     """
 
     id: str
@@ -329,6 +331,7 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     fixed_input_models: tuple[tuple[str, type[BaseModel]], ...] = ()
     input_adapters: tuple[tuple[str, TypeAdapter[Any]], ...] = ()
     progress_descriptions: tuple[tuple[str, str], ...] = ()
+    describe_active_work: Callable[[dict[str, Any], datetime], str] | None = None
     timed_stages: bool = False
     before_queue: (
         Callable[[Request, object | None], Awaitable[dict[str, Any] | None]] | None
@@ -393,7 +396,7 @@ OPERATIONS = MappingProxyType(
                     "calculate",
                     context.aggregate_limits,
                 ),
-                policy=lambda spec: RasterCalculatorPolicy(),
+                policy=RasterCalculatorPolicy.for_spec,
                 result=raster.describe_raster_result,
                 outcome=raster.describe_raster_outcome,
                 primary_input=None,
@@ -536,6 +539,15 @@ OPERATIONS = MappingProxyType(
                 ),
                 execution_inputs=zones.resolve_polygon_statistics_inputs,
                 requires_raster_grid=False,
+                timed_stages=True,
+                progress_descriptions=(
+                    ("preparing", "Checking the raster and polygon layer"),
+                    ("opening_inputs", "Opening the raster and selected polygons"),
+                    ("measuring_polygons", "Calculating raster statistics"),
+                    ("finishing_csv", "Finishing the statistics CSV"),
+                    ("publishing_outputs", "Checking and saving results"),
+                ),
+                describe_active_work=zones.describe_polygon_work,
                 policy=lambda spec: zones.PolygonStatisticsPolicy(),
                 result=lambda summary, artifact, policy: {
                     "featureCount": artifact["feature_count"]

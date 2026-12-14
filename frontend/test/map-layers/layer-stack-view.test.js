@@ -637,6 +637,8 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   const layers = [
     {...LAYERS[0], key: "catalog-shaped-id", datasetKind: "vector", sourceOrigin: "upload", isCustom: true, label: "Renamed study sites"},
     {...LAYERS[1], key: "local:upload:misleading", datasetKind: "vector", sourceOrigin: "catalog", isCustom: true},
+    {...LAYERS[0], key: "date", sourceOrigin: "sessionPin", isCustom: true, typeLabel: "Pinned · This session"},
+    {...LAYERS[0], key: "published-date", sourceOrigin: "sharedPin", isCustom: true, typeLabel: "Raster"},
   ];
   view.render(layers, null);
   const rows = doc.querySelector("#raster-layer-list").children;
@@ -644,6 +646,10 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   assert.equal(elementsByClass(rows[0], "map-layer-kind")[0].textContent, "Uploaded vector");
   assert.equal(elementsByClass(rows[1], "map-layer-kind")[0].textContent, "Vector");
   assert.match(elementsByClass(rows[0], "map-layer-kind")[0].title, /Your uploads/);
+  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Pinned · This session");
+  assert.equal(actionControl(rows[2], "menu-remove").textContent, "Unpin layer");
+  assert.equal(elementsByClass(rows[3], "map-layer-kind")[0].title, "Raster");
+  assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
 });
 
 test("full names stay on the card while More actions preserves disclosure and utility focus through refresh and reorder", () => {
@@ -1069,9 +1075,9 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const raster = {...LAYERS[0], datasetKind: "raster", capabilities: {calculations: true}, legend: {kind: "fixed", label: "Raster"}};
   const vector = {...LAYERS[1], datasetKind: "vector", capabilities: undefined, canFilter: true, canEditFieldDisplay: true, visible: false};
-  const opened = [], removals = [];
+  const opened = [], removals = [], downloads = [];
   view.bind({onInfo: layer => opened.push(layer.key), onEditFieldDisplay: key => opened.push(key),
-    onRemove: key => removals.push(key)});
+    onDownload: key => downloads.push(key), onRemove: key => removals.push(key)});
   view.render([raster, vector], null);
   const [rasterRow, vectorRow] = view.list.children;
   for (const row of [rasterRow, vectorRow]) {
@@ -1125,7 +1131,10 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   assert.equal(actionControl(rasterRow, "info").textContent, "Layer details");
   assert.equal(actionControl(rasterRow, "style").textContent, "Style", "layers without a swatch keep a visible Style action");
   assert.equal(actionControl(vectorRow, "info").textContent, "Layer details");
-  assert.throws(() => actionControl(vectorRow, "download"), /expected one download/);
+  const download = actionControl(vectorRow, "download");
+  assert.equal(download.textContent, "Download");
+  assert.match(download.getAttribute("aria-label"), /Download vector/);
+  assert.ok(!download.getAttribute("aria-haspopup"));
   actionControl(vectorRow, "name").dispatchEvent(new Event("click"));
   assert.equal(elementsByClass(rasterRow, "map-layer-details")[0].hidden, true);
   assert.equal(actionControl(rasterRow, "name").getAttribute("aria-expanded"), "false");
@@ -1136,6 +1145,12 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   editor.dispatchEvent(new Event("click"));
   assert.deepEqual(opened, [raster.key, vector.key, vector.key]);
   assert.throws(() => actionControl(rasterRow, "edit-field-display"));
+  download.dispatchEvent(new Event("click"));
+  assert.deepEqual(downloads, [vector.key]);
+  view.render([{...vector, filterActive: true}], null);
+  const filteredDownload = actionControl(view.list.children[0], "download");
+  assert.equal(filteredDownload.textContent, "Download whole layer");
+  assert.match(filteredDownload.getAttribute("aria-label"), /^Download whole layer: /);
 });
 
 test("More shares the chosen catalog view, temporal observation or drawing and omits private sources", () => {

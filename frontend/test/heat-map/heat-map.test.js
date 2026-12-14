@@ -30,6 +30,8 @@ test("24 cutoff comparisons preserve absolute values, direction, and all sources
     assert.deepEqual(doc.inputs.area,{kind:"selectedArea",selectedBounds:viewport.bounds});
     assert.deepEqual(doc.inputs.calculation.grid,{kind:"custom",crs:"EPSG:3857",pixelSize:[250,250]});
     assert.deepEqual(doc.inputs.calculation.layers.map(r=>r.source),rows.map(r=>r.source));
+    assert.ok(doc.inputs.calculation.layers.every(layer => layer.resampling === "overview"));
+    assert.match(doc.inputs.calculation.expression, /^sum_available\(/);
     assert.match(doc.inputs.calculation.expression,/\(r3>=-5\)/);
     assert.match(doc.inputs.calculation.expression,/\(r23<=23\)/);
     const depths=[0];for(const c of doc.inputs.calculation.expression) depths.push(depths.at(-1)+(c==="("?1:c===")"?-1:0));
@@ -54,9 +56,11 @@ test("24 cutoff comparisons preserve absolute values, direction, and all sources
 test("only the latest calculation paints, minimum changes reuse the result, and exit restores the ordinary map", async t => {
     const settle = startHeatMapClock(t);
     const submissions=[],pending=[],drawn=[],released=[],reads=[],modeChanges=[];
+    const pins = [];
     const api={discoverModels: async()=>[model],submitModelRun: req=>{submissions.push(req);return new Promise(done=>pending.push(done));},
         deleteModelRun: async id=>released.push(id)};
     const c=new HeatMapController({api,view:{render(){}},onModeChange:active=>modeChanges.push(active),viewport:()=>viewport,loadStatistics:async s=>{reads.push(s);return stats;},
+        showPin: (kind, selection) => pins.push(selection),
         publish:async({source:s})=>({layerName:s.jobId}),prepare:async()=>{},display:layers=>drawn.push(layers)});
     c.setAvailable(true);
     c.setLayers(Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})));
@@ -65,6 +69,7 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     c.edit("overall",50);c.edit("overall",95);await settle();
     assert.ok(Number.isFinite(c.updateStartedAt));assert.equal(c.lastUpdateMs,null);
     assert.equal(submissions.length,2);assert.match(submissions[1].inputs.calculation.expression,/r23>=95/);
+    assert.equal(pins.at(-1), null);
     const finish=(i,id)=>pending[i]({status:"ready",jobId:id,artifacts:{files:[{artifactId:"a",role:"result",mediaType:"image/tiff"}]}});
     finish(1,"new"); await nextTurn();
     const duration=c.lastUpdateMs;
@@ -73,6 +78,9 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     assert.equal(drawn.at(-1)[0].layerName,"new");assert.deepEqual(released,["obsolete"]);
     c.edit("minimum",5);await nextTurn();
     const styled=drawn.at(-1)[0];
+    assert.equal(pins.at(-1).name, "Heat map · 95th percentile");
+    assert.equal(pins.at(-1).detail, "At least 5 of 24 matching rasters");
+    assert.equal(pins.at(-1).sources[0].jobId, "new");
     assert.equal(styled.layerName,"new");
     assert.deepEqual(styled.styleDefinition.categories.map(r=>r.value),Array.from({length:20},(_,i)=>i+5));
     assert.equal(styled.styleDefinition.unmapped.opacity,0);
@@ -87,6 +95,7 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
     assert.equal(c.overall,95);
     assert.equal(c.lastUpdateMs,null);
     assert.deepEqual(modeChanges,[true,false]);
+    assert.equal(pins.at(-1), null);
 });
 
 test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted", async t => {
@@ -115,7 +124,8 @@ test("a single changed threshold reuses the aligned counts including on ties, an
     const next = rules.with(4, {...rules[4], cutoff:8, atMost:true});
     await calculateHeatCounts(api, model, next, viewport, previous, signal, ()=>{});
     assert.deepEqual(requests.at(-1).layers.map(layer => layer.source), [count.source, source(4)]);
-    assert.equal(requests.at(-1).expression, "r0-(r1>=4)+(r1<=8)");
+    assert.deepEqual(requests.at(-1).layers.map(layer => layer.resampling), ["nearest", "overview"]);
+    assert.equal(requests.at(-1).expression, "sum_available(r0,(r1<=8)-(r1>=4))");
     await calculateHeatCounts(api, model, next, {...viewport, pixelSize:500}, previous, signal, ()=>{});
     assert.equal(requests.at(-1).layers.length, 24);
     await calculateHeatCounts(api, model, next.slice(1), viewport, previous, signal, ()=>{});
@@ -134,12 +144,15 @@ test("a 300-layer count retires partial runs and GeoServer receives one category
     const count = await calculateHeatCounts(api, model, rules, viewport, null, signal, job=>released.push(job.jobId));
     assert.deepEqual(requests.slice(0,-1).map(req=>req.layers.length), [48,48,48,48,48,48,12]);
     assert.equal(requests.at(-1).layers.length,7);
+    assert.equal(requests.at(-1).expression, "sum_available(r0,r1,r2,r3,r4,r5,r6)");
+    assert.ok(requests.at(-1).layers.every(layer => layer.resampling === "nearest"));
     assert.equal(new Set(released).size,7); assert.ok(!released.includes(count.job.jobId));
     const {style,thresholds,legend} = heatMapStyle(300,136);
     assert.deepEqual(thresholds,[136,151,226,300]); assert.deepEqual(legend.labels,["136","300"]);
     assert.deepEqual(style.categories.map(c=>c.value),[1,2,3,4]);
     await classifyHeatCounts(api,model,{...count,viewport},thresholds,signal,()=>{});
     assert.deepEqual(requests.at(-1).layers.map(layer=>layer.source),[count.source]);
+    assert.equal(requests.at(-1).layers[0].resampling, "nearest");
     assert.match(requests.at(-1).expression,/r0>=300/);
 });
 
@@ -148,7 +161,7 @@ test("a 300-layer count retires partial runs and GeoServer receives one category
  * @param {number} [count] Number of raster inputs.
  * @return {{controller:HeatMapController, requests:Object[], frames:string[][], retired:string[],
  * home:Object, east:Object, move:(view:Object)=>Promise<void>, settle:()=>Promise<void>,
- * options:{fail:string|null,expiresIn:number,paintFailure:boolean,paint?:Promise<void>,submission?:Promise<void>}}}
+ * options:{fail:string|null|(string|null)[],expiresIn:number,paintFailure:boolean,paint?:Promise<void>,submission?:Promise<void>}}}
  * Public interactions and observable work.
  */
 function navigationFixture(t, count = 24) {
@@ -165,7 +178,8 @@ function navigationFixture(t, count = 24) {
             requests.push(request.inputs);
             const id = String(requests.length).padStart(32, "0");
             await options.submission;
-            if (options.fail) return {jobId: id, status: "failed", error: {code: options.fail, detail: "Run failed"}};
+            const failure = Array.isArray(options.fail) ? options.fail.shift() : options.fail;
+            if (failure) return {jobId: id, status: "failed", error: {code: failure, detail: "Run failed"}};
             return {status: "ready", jobId: id, expiresAt: new Date(Date.now() + options.expiresIn).toISOString(),
                 artifacts: {files: [{artifactId: id, role: "result", mediaType: "image/tiff"}]}};
         },
@@ -192,6 +206,40 @@ function navigationFixture(t, count = 24) {
     }
     return {controller, requests, frames, retired, home, east, move, settle, options};
 }
+
+test("empty groups in a large stack leave other counts intact and real failures visible", async t => {
+    const {controller, requests, frames, retired, options, home, move, settle} = navigationFixture(t, 97);
+    options.fail = ["no_shared_raster_coverage", null, null, null];
+    await settle();
+    assert.equal(controller.error, false);
+    assert.equal(requests.length, 4);
+    assert.equal(requests.at(-1).calculation.expression, "sum_available(r0,r1)");
+    assert.deepEqual(requests.at(-1).calculation.layers.map(layer => Number(layer.source.jobId)), [2, 3]);
+    assert.deepEqual(frames.at(-1), ["4".padStart(32, "0")]);
+    assert.deepEqual(retired.map(Number), [1, 2, 3]);
+
+    options.fail = "no_shared_raster_coverage";
+    await move({...home, pixelSize: home.pixelSize / 2});
+    assert.equal(controller.error, false);
+    assert.match(controller.message, /No data from the included rasters/);
+    assert.deepEqual(frames.at(-1), []);
+    options.fail = [null, "raster_read_failed"];
+    await move({...home, pixelSize: home.pixelSize / 4});
+    assert.equal(controller.error, true);
+    assert.match(controller.message, /Run failed/);
+    assert.deepEqual(retired.map(Number).slice(-2), [9, 8]);
+});
+
+test("a single covered group remains available until the map releases its counts", async t => {
+    const {controller, frames, retired, options, settle} = navigationFixture(t, 49);
+    options.fail = [null, "no_shared_raster_coverage"];
+    await settle();
+    assert.deepEqual(frames.at(-1).map(Number), [1]);
+    assert.deepEqual(retired.map(Number), [2]);
+    controller.exit();
+    await nextTurn();
+    assert.deepEqual(retired.map(Number), [2, 1]);
+});
 
 test("24-raster pans calculate only uncovered blocks and revisiting a resolution reuses counts", async t => {
     const {controller, requests, frames, retired, home, east, move, settle} = navigationFixture(t);
@@ -238,7 +286,7 @@ test("each visible batch uses its own counts on a one-layer edit and drops obsol
     for (const [i, {calculation}] of requests.slice(-2).entries()) {
         assert.deepEqual(calculation.layers.map(layer => layer.source),
             [{kind: "runArtifact", jobId: old[i], artifactId: old[i]}, source(7)]);
-        assert.equal(calculation.expression, "r0-(r1>=90)+(r1>=55)");
+        assert.equal(calculation.expression, "sum_available(r0,(r1>=55)-(r1>=90))");
     }
     assert.equal(retired.length, 3);
     controller.edit("minimum", "all");

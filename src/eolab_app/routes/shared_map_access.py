@@ -6,6 +6,9 @@ from fastapi import Request
 from pydantic import BaseModel, Field, SecretStr
 
 import httpx2
+from eolab_app.catalog.raster_pins import RasterPinCatalog
+from eolab_app.routes.browser_identity import existing_processing_owner
+from eolab_app.source_files import SourceFileError
 from eolab_app.catalog.data_permissions import (
     CatalogIdentity,
     CatalogSubject,
@@ -16,6 +19,7 @@ from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
 from eolab_app.saved_maps.models import (
     MapLayer,
     MapTemporalLayer,
+    MapPinnedLayer,
     SavedMapError,
     SavedMapView,
     SharedLayerDefinition,
@@ -43,18 +47,46 @@ class SharedMapAccess:
     """Check what a map creator can share and what a viewer can access through that map."""
 
     def __init__(
-        self, store: SavedMapStore, keys: CatalogKeyStore, lookup: ItemLookup
+        self, store: SavedMapStore, keys: CatalogKeyStore, lookup: ItemLookup,
+        pins: RasterPinCatalog | None = None,
     ) -> None:
         """Bind the site's saved-map store, active key groups, and internal item reader.
 
         Args:
             store: Owns published revisions and viewer sessions.
             keys: Provides the publisher's active catalog groups.
+            pins: Site-owned session and published rasters.
             lookup: Returns the current catalog record for an exact item identity.
         """
         self.store = store
         self.keys = keys
         self.lookup = lookup
+        self.pins = pins
+
+    def pin_inputs(self, view: SavedMapView, owner: str | None) -> tuple[CatalogIdentity, ...]:
+        """Recover the inputs that govern sharing each static layer.
+
+        Args:
+            view: Proposed or stored map, including hidden layers.
+            owner: Creator's session, or None when opening a published map.
+
+        Returns:
+            Original dataset identities from server records.
+
+        Raises:
+            SavedMapError: If a pin is missing, expired or private to another session.
+        """
+        inputs: dict[CatalogIdentity, None] = {}
+        for layer in view.layers:
+            if isinstance(layer, MapPinnedLayer):
+                if self.pins is None:
+                    raise SavedMapError(503, "Pinned layers are unavailable.")
+                try:
+                    record = self.pins.read(layer.pinId, owner)
+                except SourceFileError as error:
+                    raise SavedMapError(error.status, str(error)) from error
+                inputs.update(dict.fromkeys(record.datasets))
+        return tuple(inputs)
 
     async def require_layer_link_access(
         self, definition: SharedLayerDefinition, request: Request, *, creating: bool
@@ -121,7 +153,8 @@ class SharedMapAccess:
             self.keys.active_groups, request.cookies.get(SESSION_COOKIE)
         )
         try:
-            return await review_map(view, groups, self.lookup)
+            inputs = await asyncio.to_thread(self.pin_inputs, view, existing_processing_owner(request))
+            return await review_map(view, groups, self.lookup, inputs)
         except (httpx2.HTTPError, ValueError) as error:
             raise SavedMapError(
                 503, "Catalog licenses are unavailable. Try again shortly."
@@ -140,7 +173,8 @@ class SharedMapAccess:
         Raises:
             SavedMapError: If current permissions cannot be established for a guarded layer.
         """
-        for collection, item_id in catalog_layers(view):
+        inputs = await asyncio.to_thread(self.pin_inputs, view, None)
+        for collection, item_id in catalog_layers(view, inputs):
             try:
                 item = await self.lookup(collection, item_id)
             except (httpx2.HTTPError, ValueError) as error:

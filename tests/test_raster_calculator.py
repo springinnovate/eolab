@@ -1,12 +1,13 @@
 """Check raster calculator values, source alignment, and output masks with real TIFFs."""
 
+import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Callable
 import json
 import math
 from pathlib import Path
 import statistics
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from affine import Affine
 import fiona
@@ -29,12 +30,14 @@ from eolab_app.catalog.geotiff import build_stac_item
 from eolab_app.processing import raster_output
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.models import ProcessingError
+from eolab_app.processing.operation_context import OperationContext
 from eolab_app.processing.raster_calculator import (
     RasterCalculatorSources,
     calculate_raster,
     calculator_raster_sources,
     plan_calculator_grid,
     project_calculator_area,
+    resolve_calculator_sources,
 )
 from eolab_app.processing.raster_calculator_models import (
     CustomRasterGrid,
@@ -49,7 +52,8 @@ from eolab_app.processing.raster_expression import (
     evaluate_pixel_expression,
 )
 from eolab_app.raster import source_contract
-from eolab_app.raster.models import Wgs84Bounds
+from eolab_app.raster.models import AuthorizedRaster, Wgs84Bounds
+from eolab_app.raster.source_models import TemporalRasterSelection
 from eolab_app.raster.paired_statistics import read_raster_paired_statistics
 from eolab_app.raster.pixel import read_raster_pixel
 from eolab_app.raster.source_access import describe_raster_data
@@ -87,6 +91,10 @@ def test_pixel_formula_keeps_power_precedence_and_undefined_intermediates() -> N
         ("a < b", [0, 1, np.nan, 0, 1, np.nan]),
         ("(a >= 25) * (a < 100)", [0, 0, 1, 1, 0, np.nan]),
         ("a / b > 0", [np.nan, 1, np.nan, 0, 1, np.nan]),
+        ("sum_available((a<=25),(b>=25))", [1, 2, 1, 0, 1, 0]),
+        ("sum_available((a>=100),(b>=25))", [0, 1, 0, 0, 2, 0]),
+        ("sum_available((a>=25),(b>=25)-(b<=1))", [-1, 1, 1, 0, 2, -1]),
+        ("sum_available((a<=25), b / b)", [np.nan, 2, 1, 1, 1, 1]),
     ],
 )
 def test_pixel_thresholds_produce_numeric_masks(
@@ -107,6 +115,19 @@ def test_pixel_thresholds_produce_numeric_masks(
     root = compile_pixel_expression(formula, frozenset(samples))
     np.testing.assert_array_equal(
         evaluate_pixel_expression(root, samples, {}), expected
+    )
+
+
+def test_full_heat_map_batch_counts_only_available_samples() -> None:
+    """Fit 48 signed cutoffs in one formula and keep a valid zero distinct from NoData."""
+    samples = {
+        f"r{i}": np.array([-5.0, -5.0 if i % 2 else np.nan, -6.0, np.nan])
+        for i in range(48)
+    }
+    terms = ",".join(f"({name}>=-5)" for name in samples)
+    root = compile_pixel_expression(f"sum_available({terms})", frozenset(samples))
+    np.testing.assert_array_equal(
+        evaluate_pixel_expression(root, samples, {}), [48, 24, 0, np.nan]
     )
 
 
@@ -131,6 +152,10 @@ def test_pixel_thresholds_produce_numeric_masks(
         "area_stdev(a + 1)",
         "area_sum(b)",
         "area_count(a, a)",
+        "sum_available()",
+        "sum_available(a, 1)",
+        "sum_available(area_mean(a), a)",
+        "sum_available(a, a) + 1",
         "42",
     ],
 )
@@ -274,14 +299,72 @@ def test_match_grid_warps_shifted_projection_and_keeps_polygon_hole(
     assert not list(tmp_path.rglob("polygon-mask.tif"))
 
 
-def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
-    """Recalculate only an exposed block and retain empty coverage across attempts.
+def test_map_scale_counts_use_pyramid_values_and_masks_before_projection(
+    tmp_path: Path,
+) -> None:
+    """Compare each zoom with the stored averages and the original nearest samples.
+
+    Args:
+        tmp_path: Directory for a geographic pyramid and Web Mercator results.
+    """
+    values = np.zeros((8, 8), dtype="float32")
+    values[::4, ::4] = 40
+    source = write_source(
+        tmp_path / "elevation.tif", values, transform=from_origin(0, 0.08, 0.01, 0.01)
+    )
+    mask = np.full(values.shape, 255, dtype="uint8")
+    mask[4:, 4:] = 0
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True), rasterio.open(source, "r+") as dst:
+        dst.write_mask(mask)
+        dst.build_overviews([2, 4], rasterio.enums.Resampling.average)
+    sources = RasterCalculatorSources({"a": source}, None)
+    # Each 4x4 patch has one 40. Its 2x2 averages are 10, 0, 0, 0 and
+    # its 4x4 average is exactly the inclusive cutoff of 2.5.
+    for method, factor in [
+        ("nearest", 4),
+        ("overview", 4),
+        ("overview", 2),
+        ("overview", 1),
+    ]:
+        size = 1120 * factor
+        request = RasterCalculatorRequest(
+            calculation=RasterFormulaInput(
+                layers=(
+                    RasterFormulaLayer(alias="a", source=SOURCE, resampling=method),
+                ),
+                expression="a>=2.5",
+                grid=CustomRasterGrid(
+                    kind="custom", crs="EPSG:3857", pixelSize=(size, size)
+                ),
+            ),
+            selectedBounds=Wgs84Bounds(west=0, south=0, east=0.08, north=0.08),
+        )
+        plan = plan_calculator_grid(
+            sources, QueuedRasterCalculator(request=request, polygonArea=None)
+        )
+        directory = tmp_path / f"{method}-{factor}"
+        directory.mkdir()
+        result = calculate_raster(sources, plan, directory, RasterAggregateLimits())
+        expected = np.zeros((8 // factor, 8 // factor))
+        if method == "overview":
+            expected[:: 4 // factor, :: 4 // factor] = 1
+        expected[4 // factor :, 4 // factor :] = np.nan
+        with rasterio.open(directory / result.filename) as output:
+            np.testing.assert_array_equal(output.read(1), expected)
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_calculator_reuses_global_map_blocks_on_pan(
+    tmp_path: Path, partial: bool
+) -> None:
+    """Reuse complete and partial counts across pans until a new publication.
 
     Args:
         tmp_path: Catalog fixture, shared numerical cache and separate output attempts.
+        partial: Whether two disjoint inputs provide the first and second blocks.
     """
     values = np.ones((512, 1536), dtype="float32")
-    values[:, 512:1024] = 2
+    values[:, 512:1024] = np.nan if partial else 2
     values[:, 1024:] = np.nan
     source = write_source(
         tmp_path / "source.tif",
@@ -294,19 +377,45 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
     limits = RasterAggregateLimits(
         tile_cache_path=tmp_path / "tiles.sqlite", calculation_cache_capacity=1
     )
-    sources = RasterCalculatorSources({"a": source}, None, ["authorized", "a>=2", 250])
+    observation = TemporalRasterSelection(
+        collectionId="eolab-temporal-datasets",
+        itemId="rain",
+        variable="precipitation",
+        time="2000-02-01T00:00:00Z",
+    )
+    context = Mock(spec=OperationContext)
+    context.rasters = {"a": AuthorizedRaster(source, None, "first")}
+    layers = [RasterFormulaLayer(alias="a", source=observation, resampling="nearest")]
+    expression = "a>=2"
+    if partial:
+        # Only the second observation covers the middle block. The first
+        # block has a valid zero and the last has no data from either source.
+        second = write_source(
+            tmp_path / "second.tif",
+            np.full((512, 512), 2, dtype="float32"),
+            np.nan,
+            from_origin(128000, 128000, 250, 250),
+            "EPSG:3857",
+        )
+        context.rasters["b"] = AuthorizedRaster(second, None, "first")
+        later = observation.model_copy(
+            update={"time": observation.time.replace(hour=1)}
+        )
+        layers.append(RasterFormulaLayer(alias="b", source=later, resampling="nearest"))
+        expression = "sum_available((a>=2),(b<=2))"
     calculation = RasterFormulaInput(
-        layers=(RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),),
-        expression="a>=2",
+        layers=tuple(layers),
+        expression=expression,
         grid=CustomRasterGrid(kind="custom", crs="EPSG:3857", pixelSize=(250, 250)),
     )
 
-    def display(left: int, right: int) -> np.ndarray:
+    def display(left: int, right: int, attempt: str = "pan") -> NDArray[np.float64]:
         """Calculate map blocks and sample each block's first cell.
 
         Args:
             left: First visible block.
             right: Exclusive block at the right edge.
+            attempt: Separate output directory name for a repeated view.
 
         Returns:
             One output value per block.
@@ -321,10 +430,11 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
             calculation=calculation,
             selectedBounds=Wgs84Bounds(west=west, south=south, east=east, north=north),
         )
+        sources = asyncio.run(resolve_calculator_sources(context, request))
         plan = plan_calculator_grid(
             sources, QueuedRasterCalculator(request=request, polygonArea=None)
         )
-        directory = tmp_path / f"{left}-{right}"
+        directory = tmp_path / f"{attempt}-{left}-{right}"
         directory.mkdir()
         result = calculate_raster(sources, plan, directory, limits)
         with rasterio.open(directory / result.filename) as raster:
@@ -343,6 +453,17 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
             display(2, 3)
         assert empty.value.code == "no_shared_raster_coverage"
         assert evaluate.call_count == 3
+
+        with rasterio.open(source, "r+") as raster:
+            raster.write(np.full(values.shape, 3, dtype=values.dtype), 1)
+        context.rasters["a"] = AuthorizedRaster(source, None, "second")
+        np.testing.assert_array_equal(display(0, 1, "refreshed"), [1])
+        assert evaluate.call_count == 4
+
+        context.rasters["a"] = AuthorizedRaster(source, None)
+        for attempt in ("untagged", "repeat"):
+            np.testing.assert_array_equal(display(0, 1, attempt), [1])
+        assert evaluate.call_count == 6
 
 
 @pytest.mark.parametrize(
@@ -2590,6 +2711,10 @@ def test_published_raster_keeps_reference_longitudes(
     ("method", "pixel_size", "source_left", "expected"),
     [
         ("nearest", 0.02, 0, [[6, 12], [7, 16]]),
+        ("overview", 0.02, 0, [[6, 12], [7, 16]]),
+        # No pyramid. A virtual 1x1 sample at the source center gives 4.
+        # Warping the original directly to the shifted output center gives 3.
+        ("overview", 0.04, 0.004, [[4]]),
         ("mean", 0.02, 0, [[3, 9], [4, 7]]),
         ("min", 0.02, 0, [[2, 8], [3, 4]]),
         ("max", 0.02, 0, [[6, 12], [7, 16]]),
@@ -2684,6 +2809,8 @@ def test_bilinear_uses_source_neighbours_at_the_area_edge(tmp_path: Path) -> Non
     ("sample", "expression", "code"),
     [
         (-9999, "a", "no_shared_raster_coverage"),
+        (-9999, "sum_available(a,a)", "no_shared_raster_coverage"),
+        (1, "sum_available(a,a/0)", "no_valid_calculator_values"),
         (1, "a / 0", "no_valid_calculator_values"),
         (-9999, "area_max(a)", "no_shared_raster_coverage"),
         (-9999, "area_min(a)", "no_shared_raster_coverage"),

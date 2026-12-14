@@ -125,7 +125,7 @@ def test_initialization_creates_only_missing_eolab_resources() -> None:
             "name": "eolab-scan-source",
             "description": (
                 "Allow GeoServer to publish files from EOLab's "
-                "read-only scan mount, published results and cached temporal slices"
+                "read-only scan mount, published results and pinned rasters"
             ),
             "enabled": True,
             "regex": MOUNTED_SOURCE_URL_PATTERN,
@@ -350,12 +350,18 @@ def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> N
         "file:///scan-source/catalog.tif",
         f"file:///processing-data/results/{attempt}/coverage.tif",
         f"file:///processing-data/results/{attempt}/result.TIFF",
+        f"file:///vector-uploads/.raster-pins/{attempt}/data.tif",
     ):
         assert re.fullmatch(MOUNTED_SOURCE_URL_PATTERN, url)
     for url in (
         f"file:///processing-data/attempts/{attempt}/scratch.tif",
         f"file:///processing-data/results/{attempt}/../secret.tif",
         f"file:///processing-data/results/{attempt}/manifest.json",
+        f"file:///vector-uploads/.raster-pins/{attempt}/item.json",
+        f"file:///vector-uploads/.raster-pins/.pending-{attempt}/data.tif",
+        f"file:///vector-uploads/.raster-pins/{attempt}/../data.tif",
+        f"file:///vector-uploads/{attempt}/data.tif",
+        "file:///vector-uploads/.raster-pins/not-a-pin/data.tif",
         "file:///etc/passwd",
         "https://remote/raster.tif",
     ):

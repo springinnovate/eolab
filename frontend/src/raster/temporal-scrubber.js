@@ -15,6 +15,7 @@ export class TemporalScrubber {
      * @param {HTMLButtonElement} actions.openButton Map-corner button that reopens a collapsed timeline.
      * @param {()=>boolean} [actions.canCalculateRange] Whether this map offers the period-map tool.
      * @param {()=>import("../map-tiles.js").MapViewport|null} [actions.viewport] Visible area for timeline calculations.
+     * @param {(kind:string,selection:Object|null)=>void} [actions.showPin] Offer a drawn date or the requested range as a pin.
      * @param {(request:Object,report:Function,signal:AbortSignal)=>Promise<Object>} [actions.calculateRange] Run a cached range and report progress.
      * @param {(key:string,result:Object,label:string,signal:AbortSignal)=>Promise<void>} [actions.showRange] Display the result in the chosen cube row.
      * @param {(key:string)=>void} [actions.restoreObservation] Restore the observation in that cube row.
@@ -299,6 +300,10 @@ export class TemporalScrubber {
         c.jump.disabled = !axis;
         c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;
         c.time.disabled = !axis || (axis.count < 2 && t.time === axis.time(0));
+        this.actions.showPin?.("observation", !this.range.active && ready && drawn && !failed && !this.playing && !this.preview ? {
+            key: this.layer.key, name: t.name, detail: [[date, clock].filter(Boolean).join(" "), t.variableLabel].join(" · "),
+            source: {collectionId: t.collectionId, itemId: t.itemId, variable: t.variable, time: t.time},
+        } : null);
         c.play.disabled = !this.playing && (!axis || !ready || Boolean(failed) || (!next && axis.time(0) === t.time));
         const action = this.playing ? "Pause" : next ? "Play" : "Replay";
         c.play.setAttribute("aria-label", action); c.play.title = action;

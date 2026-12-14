@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 import {FakeRasterControlDocument} from "../../test-support/raster/fake-controls-document.js";
 import {ObservationAxis} from "../../src/raster/observation-axis.js";
+import {RasterPins} from "../../src/raster/pins.js";
 import {TemporalScrubber} from "../../src/raster/temporal-scrubber.js";
 
 const jan = ["2000-01-02T01:00:00.000Z", "2000-01-02T02:00:00.000Z", "2000-01-05T01:00:00.000Z"];
@@ -60,7 +61,9 @@ test("range edits count available observations and automatically display the lat
     const times = ["2021-01-01T00:00:00.000Z", "2023-01-01T00:00:00.000Z", "2024-01-01T00:00:00.000Z"];
     const requests = [], swaps = [];
     let complete, lifetime;
+    const pinViews = {};
     const {controls, widget, layer, calls, drawn, openButton} = fixture({
+        showPin: (kind, selection) => { pinViews[kind] = selection; },
         canCalculateRange: () => true,
         calculateRange: (request, report, signal) => {
             lifetime = signal;
@@ -73,6 +76,7 @@ test("range edits count available observations and automatically display the lat
     }, times, "calendar_year");
     t.after(() => widget.destroy());
     drawn(times[0]);
+    assert.equal(pinViews.observation.detail, "2020 · Rain");
     assert.equal(controls.rangeOption.disabled, true);
     assert.match(controls.rangeDetail.textContent, /Time-range summaries are unavailable/);
     layer.timeline.axis.rangeCache = {width: 1440, height: 720};
@@ -84,6 +88,7 @@ test("range edits count available observations and automatically display the lat
     controls.start.value = "2021"; controls.start.dispatchEvent(new Event("input"));
     controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
     assert.equal(controls.rangeState.textContent, "Calculating…");
+    assert.equal(pinViews.summary?.detail, "Mean value, 2021–2023", "Pin the requested range during the debounce");
     assert.match(controls.rangeDetail.textContent, /Map still shows 2020/);
     assert.equal(controls.calculate, undefined);
     assert.equal(controls.retryRange.hidden, true);
@@ -99,6 +104,7 @@ test("range edits count available observations and automatically display the lat
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(swaps, [["rain", "1", "mean value, 2021–2023"]], "Keep the submitted window even when its first year has no data");
     assert.equal(controls.rangeState.textContent, "Drawing range…");
+    assert.equal(pinViews.summary?.detail, "Mean value, 2021–2023", "A summary can be pinned before tiles arrive");
     assert.match(controls.rangeDetail.textContent, /Map still shows 2020/, "Publication is not a displayed frame");
     widget.setMapStatus({phase: "loading"}, new Map([["rain", {variable: "rain", range: {id: "1", label: "Mean"}}]]));
     assert.equal(controls.rangeState.textContent, "Drawing range…");
@@ -107,6 +113,8 @@ test("range edits count available observations and automatically display the lat
     assert.equal(controls.rangeState.textContent, "Outside visible map area");
     drawn(times[0], {range: {id: "1", label: "mean value, 2021–2023"}});
     assert.equal(controls.rangeState.textContent, "On map");
+    assert.equal(pinViews.summary.detail, "Mean value, 2021–2023");
+    assert.equal(pinViews.observation, null);
     controls.close.click();
     assert.equal(lifetime.aborted, false, "Collapsing the timeline keeps a visible range");
     openButton.click();
@@ -143,6 +151,89 @@ test("range edits count available observations and automatically display the lat
     t.mock.timers.tick(210);
     assert.equal(requests.length, 4, "Showing the layer resumes the latest valid selection");
     assert.equal(requests.at(-1).metric, "max");
+});
+
+test("an early pin finishes its own summary once, even when the next statistic draws first", async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
+    const requests = [], shown = [], added = [], writes = [], notices = [];
+    const stored = Promise.withResolvers();
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+        const body = JSON.parse(options.body);
+        writes.push([url, body]);
+        if (writes.length === 2) return Response.json({detail: "Try again."}, {status: 503});
+        await stored.promise;
+        return Response.json({pinId: String(writes.length).repeat(32), shared: false, metadata: {...body, grid: {}}});
+    });
+    const doc = new FakeRasterControlDocument();
+    for (const kind of ["observation", "summary", "heat"]) {
+        const label = doc.createElement("span");
+        label.textContent = "Pin " + kind;
+        doc.querySelector("#pin-" + kind).append(label);
+    }
+    const button = doc.querySelector("#pin-summary"), label = button.querySelector("span");
+    const preparing = doc.querySelector("#preparing-pins");
+    const pins = new RasterPins({doc, authoring: true, changed() {}, notify: (message, error) => notices.push({message, error}),
+        record: () => ({entry: {opacity: 0.55}, adapter: {exportSavedState: () => ({palette: "blue"})}}),
+        display: async (raster, lifecycle, presentation) => {
+            added.push({raster, presentation});
+            return {entry: {key: presentation.key}};
+        }});
+    const {widget, controls, layer} = fixture({
+        showPin: pins.offer.bind(pins), canCalculateRange: () => true,
+        calculateRange: (request, report, signal) => new Promise((resolve, reject) => {
+            requests.push({request, signal, resolve, reject});
+        }),
+        showRange: async (key, output) => { shown.push(output.job.jobId); },
+        restoreObservation() {},
+    }, ["2021-01-01T00:00:00.000Z", "2023-01-01T00:00:00.000Z"], "calendar_year");
+    t.after(() => widget.destroy());
+    layer.timeline.axis.rangeCache = {width: 10, height: 10};
+    widget.setLayers([layer]);
+    controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
+    assert.ok(!button.hidden && !button.disabled, "Pin summary is available immediately");
+    button.click();
+    assert.equal(label.textContent, "Preparing layer…");
+    assert.equal(button.disabled, true);
+    assert.match(preparing.children[0].textContent, /Sum, 2020–2022/);
+    button.click();
+    t.mock.timers.tick(210);
+    assert.equal(requests.length, 1);
+    assert.deepEqual([writes, added], [[], []]);
+    controls.metric.value = "mean"; controls.metric.dispatchEvent(new Event("change"));
+    assert.equal(button.disabled, false);
+    assert.equal(label.textContent, "Pin summary");
+    assert.equal(requests[0].signal.aborted, false);
+    t.mock.timers.tick(210);
+    requests[1].resolve({job: {jobId: "later"}, file: {artifactId: "mean"}});
+    requests[0].resolve({job: {jobId: "first"}, file: {artifactId: "sum"}});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(shown, ["later"]);
+    assert.deepEqual(writes, [["/api/raster-pins", {kind: "summary", name: "Weather", detail: "Sum, 2020–2022",
+        source: {kind: "runArtifact", jobId: "first", artifactId: "sum"}}]]);
+    assert.equal(requests[0].signal.aborted, false, "Keep the file until the copy completes");
+    stored.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(preparing.children.length, 0);
+    assert.equal(added.length, 1);
+    assert.equal(added[0].presentation.visible, false);
+    assert.equal(added[0].presentation.opacity, 0.55);
+    assert.equal(added[0].presentation.appearance.palette, "blue");
+    assert.equal(label.textContent, "Pin summary");
+    button.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(notices.at(-1).message, /Could not pin Mean value, 2020–2022.*Try again/);
+    assert.equal(notices.at(-1).error, true);
+    assert.equal(preparing.children.length, 0);
+    assert.equal(button.disabled, false);
+    button.click();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, 2, "Pinning a calculated summary reuses its file");
+    assert.equal(writes[1][1].source.artifactId, "mean");
+    assert.deepEqual(writes[2], writes[1]);
+    assert.equal(added[1].raster.label, "Mean value, 2020–2022 · Weather");
+    assert.equal(label.textContent, "Pinned");
+    assert.equal(button.disabled, true);
 });
 
 test("range navigation follows the latest edits, stops stale areas and keeps one live raster", async t => {
@@ -223,7 +314,9 @@ test("invalid dates cancel work and failures wait for an edit or a deliberate re
     t.mock.timers.enable({apis: ["setTimeout"]});
     const requests = [], shown = [];
     const delayedDisplay = Promise.withResolvers();
+    const pinViews = {};
     const {widget, controls, layer, drawn} = fixture({
+        showPin: (kind, selection) => { pinViews[kind] = selection; },
         canCalculateRange: () => true,
         calculateRange: (request, report, signal) => new Promise((resolve, reject) => {
             requests.push({...request, signal, report, resolve, reject});
@@ -246,10 +339,13 @@ test("invalid dates cancel work and failures wait for an edit or a deliberate re
     drawn(jan[0]);
     t.mock.timers.tick(210);
     assert.match(controls.rangeState.textContent, /Enter both ends/);
+    assert.equal(pinViews.summary, null);
     assert.equal(requests.length, 1, "Viewport updates cannot restart an invalid selection");
     controls.end.value = end; controls.end.dispatchEvent(new Event("input"));
+    const pinFailure = assert.rejects(pinViews.summary.withSource(() => assert.fail("No file to copy")), /Connection lost/);
     t.mock.timers.tick(210);
     requests[1].reject(new Error("Connection lost"));
+    await pinFailure;
     await new Promise(resolve => setImmediate(resolve));
     widget.setLayers([layer]);
     drawn(jan[0]);
@@ -257,8 +353,10 @@ test("invalid dates cancel work and failures wait for an edit or a deliberate re
     t.mock.timers.tick(210);
     assert.equal(requests.length, 2, "Status and same-area updates must not trigger a retry loop");
     assert.match(controls.rangeDetail.textContent, /Connection lost/);
+    assert.equal(pinViews.summary, null, "A failed range cannot pin the previous result");
     assert.equal(controls.retryRange.hidden, false);
     controls.retryRange.click();
+    assert.ok(pinViews.summary, "Retry immediately offers the requested summary again");
     t.mock.timers.tick(210);
     assert.equal(requests[2].id, requests[1].id, "An ambiguous submission keeps its idempotency key");
     requests[2].resolve({job: {jobId: "current"}});

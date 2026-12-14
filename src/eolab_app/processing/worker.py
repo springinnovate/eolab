@@ -369,7 +369,7 @@ class ProcessingWorker:
                     422,
                 ) from error
             result[name] = (
-                AuthorizedRaster(source.path, None, source.catalog_updated)
+                AuthorizedRaster(source.path, None, source.catalog_publication_id)
                 if isinstance(source, TemporalObservation)
                 else source
             )

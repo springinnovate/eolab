@@ -652,8 +652,9 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         Model identity, status, progress, errors, expiry and available result links.
-        Running progress includes an installed operation's stage description when
-        available. Unknown phases or unavailable operations omit the description;
+        Running progress includes an installed operation's stage description and
+        completed counts even when the total is unknown. Only the operation can
+        turn private measurements into text. Unknown phases omit the description;
         the response schema validates the resulting progress before delivery.
         Completed runs retain their file inventory if the operation has retired.
         Installed operations also describe their result using its recorded numerical
@@ -662,6 +663,7 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
     Raises:
         ProcessingError: If a completed file format disagrees with its installed operation.
     """
+
     summary = row["summary"]
     status = row["status"]
     if status == "ready" and row["expires_at"] <= datetime.now(timezone.utc):
@@ -670,10 +672,12 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
     progress = row["progress"]
     # Raster operations report blocks; other operations supply their own units.
     measured = {"phase": progress.get("phase")}
-    if "completed" in progress and progress.get("total", 0) > 0:
+    if "completed" in progress and (
+        progress.get("total") is None or progress["total"] > 0
+    ):
         measured.update(
             completed=progress["completed"],
-            total=progress["total"],
+            total=progress.get("total"),
             unit=progress["unit"],
         )
     if "completedBlocks" in progress and progress.get("totalBlocks", 0) > 0:
@@ -706,10 +710,19 @@ def serialize_model_job(row: dict[str, Any]) -> dict[str, Any]:
                 )
         if status == "running":
             measured["description"] = descriptions.get(measured["phase"])
-        stages = [
-            {**stage, "description": descriptions.get(stage["phase"])}
-            for stage in stages
-        ]
+            if (
+                operation is not None
+                and operation.describe_active_work is not None
+                and stages
+                and stages[-1].get("details") is not None
+            ):
+                measured["description"] = operation.describe_active_work(
+                    stages[-1], datetime.now(timezone.utc)
+                )
+        stages = [stage.copy() for stage in stages]
+        for stage in stages:
+            stage.pop("details", None)
+            stage["description"] = descriptions.get(stage["phase"])
     measured["stages"] = stages
     identifier = row["id"]
     result = None
