@@ -24,7 +24,8 @@ export function modelVectorSources(files, drawings) {
     for (const target of drawings) {
         const filter = target.filter;
         const selection = {kind: "localVector", key: target.key, filter};
-        sources.push({key: target.key, label: target.label, originLabels: {group: "Drawn polygons", label: "Drawing"}, geometryKind: "polygon",
+        sources.push({key: target.key, label: target.label, originLabels: {group: "Drawn polygons",
+            label: "When you run this tool, the server receives all polygons in this drawing with their names and notes, including those hidden by filters."}, geometryKind: "polygon",
             fields: ANNOTATION_FIELDS, scalarFields: ANNOTATION_FIELDS, numericFields: [], filter,
             selection, allSelection: {...selection, filter: EMPTY_VECTOR_FILTER},
             featureCounts: target.featureCounts});

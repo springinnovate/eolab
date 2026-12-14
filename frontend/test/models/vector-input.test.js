@@ -241,6 +241,7 @@ test("a scalar role can submit either real editor text field through an ordinary
         h.api.captureVectorInput = async collection => { captures.push(collection); return reference; };
         const controls = h.view.setup.inputs.features;
         choose(controls.source, drawing.key); choose(controls.fields.identifier, attribute);
+        assert.match(controls.description.textContent, /server.*all polygons.*names and notes.*hidden/);
         await h.controller.submit();
         assert.deepEqual(h.submitted[0].inputs.features, {selection: {kind: "capturedVector", reference, layerName: "features", filter: allFeatures}, fields: {identifier: attribute}});
         assert.deepEqual(captures[0].features[0].properties, {name: "North", note: "Wetland"});

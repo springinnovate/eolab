@@ -306,7 +306,7 @@ Use **Open scenarios** beside a saved tool, or copy that link for another partic
 <details>
 <summary>Which files stay private, what expires, and what a download includes</summary>
 
-A drawing stays on this device until you share its layer or save it through **Planning**. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
+This browser saves local drawings on this device. Analysis can send shapes to the server. When a Data tool uses a drawing layer, the server receives the polygons, names and notes, including ones hidden by the filter. The filter determines which features the tool uses. Running a tool does not share the drawing with other people. Sharing a layer or saving it through **Planning** creates a server copy. Anyone with a layer link, published map, or planning tool linked to a saved drawing can read all its saved polygons, including those hidden by a filter. Only the browser that created the saved drawing can edit them. A GeoJSON download includes every saved polygon in the layer.
 
 By default, the site keeps the 1,000 newest layer links. At that limit, creating a new link expires the oldest one. Opening a link or sharing the same settings again keeps its original place in that order. If a link expires, ask the sender to share the layer again. Anyone who already added the layer keeps it on their map.
 

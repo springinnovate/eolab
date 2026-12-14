@@ -403,6 +403,9 @@ class VectorInputView {
         this.description.textContent = state.capturedSource ? "Uses the selected features captured when this setup opened." : captured ? `Uses the original run's selection. ${this.ui.describeFilter(captured.filter)}` :
             source ? state.featureScope === "all" ? "All features are included, regardless of the layer's map filter or visibility."
                 : `Uses the layer's filter when you run the tool. ${this.ui.describeFilter(source.filter)}` : emptyLabel ? "" : "Add a vector dataset to Map layers to choose it here.";
+        if (!captured && !state.capturedSource && source?.selection?.kind === "localVector" && source.originLabels) {
+            this.description.textContent += " " + source.originLabels.label;
+        }
         this.status.textContent = state.selectionError || (unavailableFields.length ? `No eligible fields are available for: ${unavailableFields.join(", ")}.` : "");
         try { captureVectorInput(state, this.definition); return true; } catch { return false; }
     }
