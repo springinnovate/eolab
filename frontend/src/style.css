@@ -3127,6 +3127,66 @@ div.chart-tooltip {
   gap: 8px;
 }
 
+#application-update {
+  width: min(460px, calc(100vw - 24px));
+  padding: 22px;
+  background: var(--surface-2);
+}
+#application-update h2 { font-size: 17px; font-weight: 650; }
+#application-update p { margin: 12px 0 18px; color: var(--text-2); font-size: 1rem; line-height: 1.55; }
+#application-update bdi, #application-reloaded bdi {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+  font-weight: 600;
+}
+#application-update bdi { font-family: ui-monospace, Consolas, monospace; font-size: var(--font-size-ui); }
+#application-update button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 15px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: var(--brand);
+  color: var(--surface-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+#application-update button:hover { background: var(--brand-hover); }
+#application-update button:active { background: var(--brand-press); }
+@media (max-width: 410px) {
+  #application-update { padding: 19px; }
+  #application-update button { width: 100%; min-height: 44px; }
+}
+@media (pointer: coarse) {
+  #application-update button { min-height: 44px; }
+}
+
+#application-reloaded:popover-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inset: auto 0 54px;
+  margin-inline: auto;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  border: 1px solid var(--border-2);
+  border-radius: 5px;
+  box-shadow: var(--elevation-panel);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: var(--font-size-ui);
+  pointer-events: none;
+}
+#application-reloaded svg { color: var(--status-success); }
+@media (prefers-reduced-motion: no-preference) {
+  #application-reloaded:popover-open { animation: fade-reload-notice 180ms ease-out 1820ms forwards; }
+}
+@keyframes fade-reload-notice { to { opacity: 0; } }
+
 #shared-map-blockers {
   border-inline-start: 4px solid var(--status-danger);
   padding: 8px 12px;
