@@ -2,41 +2,84 @@
 
 EOLab puts satellite observations, climate projections and environmental models on one open-source web map. Track a hurricane hour by hour, find where earthquake and landslide hazards overlap or test a reforestation plan against a 50 mm storm.
 
-<table>
-  <tr>
-    <td width="49%" align="center" valign="top" nowrap>
-      <a href="#data-catalog" title="Jump to the data catalog section">
-        <p>Data catalog</p>
-        <img src="docs/images/eolab-nav-catalog.png" width="100%" alt="Search results and dataset details for projected heat through 2100">
-      </a>
-    </td>
-    <td width="2%"></td>
-    <td width="49%" align="center" valign="top" nowrap>
-      <a href="#modeling-platform" title="Jump to the modeling section">
-        <p>Modeling</p>
-        <img src="docs/images/eolab-nav-modeling.png" width="100%" alt="Amazon river basins and water models in Data tools">
-      </a>
-    </td>
-  </tr>
+<table align="left">
+  <tr><td align="center">
+    <a href="#data-catalog" title="Jump to the data catalog section">
+      <p>Data catalog</p>
+      <picture>
+        <source media="(max-width: 359px)" srcset="docs/images/eolab-nav-catalog.png" width="90">
+        <source media="(max-width: 409px)" srcset="docs/images/eolab-nav-catalog.png" width="110">
+        <source media="(max-width: 479px)" srcset="docs/images/eolab-nav-catalog.png" width="135">
+        <source media="(max-width: 559px), (min-width: 768px) and (max-width: 879px)" srcset="docs/images/eolab-nav-catalog.png" width="166">
+        <source media="(max-width: 660px)" srcset="docs/images/eolab-nav-catalog.png" width="195">
+        <source media="(max-width: 739px), (max-width: 960px) and (min-width: 880px)" srcset="docs/images/eolab-nav-catalog.png" width="220">
+        <source media="(max-width: 1109px)" srcset="docs/images/eolab-nav-catalog.png" width="250">
+        <source media="(max-width: 1199px)" srcset="docs/images/eolab-nav-catalog.png" width="295">
+        <source media="(max-width: 1279px)" srcset="docs/images/eolab-nav-catalog.png" width="340">
+        <img src="docs/images/eolab-nav-catalog.png" width="380" alt="Search results and dataset details for projected heat through 2100">
+      </picture>
+    </a>
+  </td></tr>
 </table>
-
-<table>
-  <tr>
-    <td width="49%" align="center" valign="top" nowrap>
-      <a href="#visualization-platform" title="Jump to the visualization section">
-        <p>Visualization</p>
-        <img src="docs/images/eolab-nav-visualization.png" width="100%" alt="Heat map of Nepal with thresholds for three rasters">
-      </a>
-    </td>
-    <td width="2%"></td>
-    <td width="49%" align="center" valign="top" nowrap>
-      <a href="#ask-eolab" title="Jump to the Ask EOLab section">
-        <p>Ask EOLab</p>
-        <img src="docs/images/eolab-nav-ask.png" width="100%" alt="Nairobi forest restoration question and modeled change in runoff">
-      </a>
-    </td>
-  </tr>
+<table align="right">
+  <tr><td align="center">
+    <a href="#modeling-platform" title="Jump to the modeling section">
+      <p>Modeling</p>
+      <picture>
+        <source media="(max-width: 359px)" srcset="docs/images/eolab-nav-modeling.png" width="90">
+        <source media="(max-width: 409px)" srcset="docs/images/eolab-nav-modeling.png" width="110">
+        <source media="(max-width: 479px)" srcset="docs/images/eolab-nav-modeling.png" width="135">
+        <source media="(max-width: 559px), (min-width: 768px) and (max-width: 879px)" srcset="docs/images/eolab-nav-modeling.png" width="166">
+        <source media="(max-width: 660px)" srcset="docs/images/eolab-nav-modeling.png" width="195">
+        <source media="(max-width: 739px), (max-width: 960px) and (min-width: 880px)" srcset="docs/images/eolab-nav-modeling.png" width="220">
+        <source media="(max-width: 1109px)" srcset="docs/images/eolab-nav-modeling.png" width="250">
+        <source media="(max-width: 1199px)" srcset="docs/images/eolab-nav-modeling.png" width="295">
+        <source media="(max-width: 1279px)" srcset="docs/images/eolab-nav-modeling.png" width="340">
+        <img src="docs/images/eolab-nav-modeling.png" width="380" alt="Amazon river basins and water models in Data tools">
+      </picture>
+    </a>
+  </td></tr>
 </table>
+<br clear="all">
+<table align="left">
+  <tr><td align="center">
+    <a href="#visualization-platform" title="Jump to the visualization section">
+      <p>Visualization</p>
+      <picture>
+        <source media="(max-width: 359px)" srcset="docs/images/eolab-nav-visualization.png" width="90">
+        <source media="(max-width: 409px)" srcset="docs/images/eolab-nav-visualization.png" width="110">
+        <source media="(max-width: 479px)" srcset="docs/images/eolab-nav-visualization.png" width="135">
+        <source media="(max-width: 559px), (min-width: 768px) and (max-width: 879px)" srcset="docs/images/eolab-nav-visualization.png" width="166">
+        <source media="(max-width: 660px)" srcset="docs/images/eolab-nav-visualization.png" width="195">
+        <source media="(max-width: 739px), (max-width: 960px) and (min-width: 880px)" srcset="docs/images/eolab-nav-visualization.png" width="220">
+        <source media="(max-width: 1109px)" srcset="docs/images/eolab-nav-visualization.png" width="250">
+        <source media="(max-width: 1199px)" srcset="docs/images/eolab-nav-visualization.png" width="295">
+        <source media="(max-width: 1279px)" srcset="docs/images/eolab-nav-visualization.png" width="340">
+        <img src="docs/images/eolab-nav-visualization.png" width="380" alt="Heat map of Nepal with thresholds for three rasters">
+      </picture>
+    </a>
+  </td></tr>
+</table>
+<table align="right">
+  <tr><td align="center">
+    <a href="#ask-eolab" title="Jump to the Ask EOLab section">
+      <p>Ask EOLab</p>
+      <picture>
+        <source media="(max-width: 359px)" srcset="docs/images/eolab-nav-ask.png" width="90">
+        <source media="(max-width: 409px)" srcset="docs/images/eolab-nav-ask.png" width="110">
+        <source media="(max-width: 479px)" srcset="docs/images/eolab-nav-ask.png" width="135">
+        <source media="(max-width: 559px), (min-width: 768px) and (max-width: 879px)" srcset="docs/images/eolab-nav-ask.png" width="166">
+        <source media="(max-width: 660px)" srcset="docs/images/eolab-nav-ask.png" width="195">
+        <source media="(max-width: 739px), (max-width: 960px) and (min-width: 880px)" srcset="docs/images/eolab-nav-ask.png" width="220">
+        <source media="(max-width: 1109px)" srcset="docs/images/eolab-nav-ask.png" width="250">
+        <source media="(max-width: 1199px)" srcset="docs/images/eolab-nav-ask.png" width="295">
+        <source media="(max-width: 1279px)" srcset="docs/images/eolab-nav-ask.png" width="340">
+        <img src="docs/images/eolab-nav-ask.png" width="380" alt="Nairobi forest restoration question and modeled change in runoff">
+      </picture>
+    </a>
+  </td></tr>
+</table>
+<br clear="all">
 
 ## Data catalog
 
