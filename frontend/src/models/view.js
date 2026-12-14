@@ -946,7 +946,7 @@ export class ModelsView {
         retry.setAttribute("aria-disabled", String(state.submitting));
         if (!state.submitting) retry.hidden = !state.pending;
         const message = wait?.message ?? (state.pending
-            ? `Couldn’t confirm whether “${state.pending.label}” started. Check run uses the same inputs.` : "");
+            ? `Couldn’t confirm whether “${state.pending.label}” started. Check run resends the same inputs. It opens the existing run or starts it if the first request never arrived.` : "");
         if (status.textContent !== message) status.textContent = message;
 
         const elapsed = this.elements["submission-elapsed"];
