@@ -12,6 +12,7 @@ import { VectorLayerBenchmarks } from "./plot-statistics.js";
  * @typedef {Object} ComparisonPresentation
  * @property {FieldPlot[]} plots One field per chart on the current page, sharing all available X coordinates.
  * @property {ReadonlyArray<Observation>} observations Full selection, in original order, including missing X or Y.
+ * @property {number} rangeCount Features in the displayed range before excluding missing values.
  * @property {string} xLabel Name of the chosen X field or Feature order.
  * @property {"numeric"|"ordinal"} xScale Coordinate semantics established by the selection owner.
  * @property {boolean} descending Whether the horizontal numeric scale runs right to left.
@@ -252,7 +253,10 @@ export class ComparisonPlotsView {
                 onPointSelect: point => this.onSelect(point.sourceIndex, plot.field),
             });
         }
-        const message = !plot.finiteCount ? "No selected features have values for both axes." :
+        const emptyMessage = state.rangeCount < fullCount
+            ? "No features in this range have values for both axes. Choose another range or plot all features."
+            : "No selected features have values for both axes.";
+        const message = !plot.finiteCount ? emptyMessage :
             !card.rendered ? VECTOR_PLOT_RANGE_MESSAGE : "";
         card.note.textContent = message;
         card.note.hidden = !message;
