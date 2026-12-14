@@ -20,10 +20,11 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
 
     /** Display this browser's grants unless a newer action has replaced the request.
      * @param {number} revision Identifies the dialog opening or key change that requested these grants.
+     * @param {{groups:string[],ask_enabled:boolean}} [confirmed] Permissions already read after key redemption.
      * @returns {Promise<{groups:string[],ask_enabled:boolean}|null>} Displayed permissions, or null for a stale reply.
      */
-    async function showBrowserAccess(revision) {
-        const access = await getBrowserKeyAccess();
+    async function showBrowserAccess(revision, confirmed) {
+        const access = confirmed ?? await getBrowserKeyAccess();
         if (!dialog.open || revision !== latestRevision) return null;
         const names = [...access.groups, ...(access.ask_enabled ? ["Ask EOLab"] : [])];
         groups.textContent = names.length ? "Active access: " + names.join(", ") : "";
@@ -63,9 +64,8 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         const revision = ++latestRevision;
         status.textContent = "Checking access…";
         try {
-            let group;
+            const redemption = block === null ? null : await redeemCatalogKey(block);
             if (block === null) await forgetCatalogAccess();
-            else group = await redeemCatalogKey(block);
             if (revision === latestRevision) value.value = "";
             const ask = await onAccessChanged();
             if (!dialog.open || revision !== latestRevision) return;
@@ -74,11 +74,11 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
                 focusQuestion();
                 return;
             }
-            const access = await showBrowserAccess(revision);
+            const access = await showBrowserAccess(revision, redemption?.access);
             if (!access) return;
             if (block === null) status.textContent = "Access keys forgotten in this browser.";
-            else if (!(group === null ? access.ask_enabled : access.groups.includes(group))) {
-                status.textContent = "Couldn’t confirm access in this browser. Allow cookies for this site, then enter the key again.";
+            else if (redemption.warning) {
+                status.textContent = redemption.warning;
                 value.focus();
             } else if (!focusQuestion) status.textContent = "Access saved in this browser.";
             else if (!ask) status.textContent = "Could not check Ask access. Close this dialog and choose Check access again.";

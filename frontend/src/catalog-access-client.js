@@ -32,13 +32,18 @@ function changeCatalogAccess(path, method, block) {
 }
 
 /**
- * Redeem the pasted key so the dialog can check the accepted permission.
+ * Redeem a pasted key and confirm the specific grant on a separate browser request.
  * @param {string} block Complete key including the BEGIN and END lines.
- * @returns {Promise<string|null>} Accepted folder group, or null for an Ask-only key.
- * @throws {Error} If redemption fails.
+ * @returns {Promise<{access:{groups:string[],ask_enabled:boolean},warning:string|null}>}
+ * Active browser permissions and a recovery message if the accepted grant is missing.
+ * @throws {Error} If the server rejects the key or permissions cannot be read.
  */
-export function redeemCatalogKey(block) {
-    return changeCatalogAccess(sessionPath, "POST", block);
+export async function redeemCatalogKey(block) {
+    const group = await changeCatalogAccess(sessionPath, "POST", block);
+    const access = await getBrowserKeyAccess();
+    const confirmed = group === null ? access.ask_enabled : access.groups.includes(group);
+    return {access, warning: confirmed ? null :
+        "Couldn’t confirm access in this browser. Allow cookies for this site, then enter the key again."};
 }
 
 /**
