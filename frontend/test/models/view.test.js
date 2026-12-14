@@ -877,11 +877,11 @@ test("result cards use captured YAML labels for unfamiliar models", () => {
 });
 
 test("time-series history distinguishes a clicked pixel from mixed area calculations", () => {
-    for (const mixed of [false, true]) {
+    for (const id of [seriesModel.id, "temporal-raster-stack"]) for (const mixed of [false, true]) {
         const h = fixture();
         const calculations = [{label: "stat-1", expression: "pixelValue(a)"}];
         if (mixed) calculations.push({label: "stat-2", expression: "mean(a)"});
-        const model = {...seriesModel, inputs: {area: {type: "summary_area", label: "Analysis area"},
+        const model = {...seriesModel, id, inputs: {area: {type: "summary_area", label: "Analysis area"},
             metrics: {type: "temporal_stack_metrics", label: "Statistics and clicked point"}}};
         const run = job({model, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: {...timeSeriesResult, calculations}});
         Object.assign(h.state, {page: "run", selectedRun: run.jobId, runs: [run],
@@ -897,6 +897,23 @@ test("time-series history distinguishes a clicked pixel from mixed area calculat
         const labels = h.view.run.result.children[0].children.map(node => node.textContent);
         assert.ok(labels.includes("Statistic: Pixel value"));
         assert.equal(labels.includes("Statistic: Mean"), mixed);
+    }
+});
+
+test("saved raster statistics keep names that resemble built-in statistics or row IDs", () => {
+    const h = fixture();
+    const calculations = [{label: "count", expression: "count(a > 10)"}, {label: "stat-2", expression: "mean(a)"}];
+    const model = {...seriesModel, id: "temporal-raster-stack",
+        inputs: {metrics: {type: "temporal_stack_metrics", label: "Statistics"}}};
+    const run = job({model, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: {...timeSeriesResult, calculations}});
+    Object.assign(h.state, {page: "run", selectedRun: run.jobId, runs: [run],
+        invocation: {model: {...model, definition: model}, parameters: {}, inputs: {metrics: {calculations}}}});
+    h.view.render(h.state);
+    const inputs = h.view.run.inputsBody.children[0].children.map(node => node.textContent);
+    const results = h.view.run.result.children[0].children.map(node => node.textContent);
+    for (const {label, expression} of calculations) {
+        assert.ok(inputs.includes(label + " · " + expression), inputs.join(" "));
+        assert.ok(results.includes("Statistic: " + label), results.join(" "));
     }
 });
 
