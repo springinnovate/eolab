@@ -43,11 +43,12 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         const button = new Control();
         button.id = markup.match(/id="([^"]+)"/)[1];
         button.setAttribute('aria-keyshortcuts', markup.match(/aria-keyshortcuts="([^"]+)"/)[1]);
-        button.textContent = contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? contents.trim();
+        button.textContent = markup.match(/aria-label="([^"]+)"/)?.[1] ?? contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? contents.trim();
         button.dataset.taskMode = mode;
         modeButtons.push(button);
     }
-    const directoryButtons = modeButtons.filter(button => button.id.startsWith('task-'));
+    const directoryButtons = [...modeButtons.filter(button => button.id.startsWith('task-')),
+        modeButtons.find(button => button.id === 'sampler-pan')];
     const document=new Control();document.querySelectorAll=()=>modeButtons;
     document.body = new Control();
     container.focus=()=>{document.activeElement=container;};

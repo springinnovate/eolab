@@ -34,7 +34,7 @@ function fixture(overrides = {}, viewOverride = null, visitorOptions = {}) {
     const storage = {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
     const tabContext = { label: "" };
     const controller = new ModelsController({api, jobs, view, storage, clock, ...visitorOptions, getContext: () => ({...context, vectors: context.vectors?.map(value => ({geometryKind: "polygon", ...value}))}),
-        onPageLocation: page => { tabContext.label = page.label; tabContext.page = page; },
+        onPageLocation: (page, setup) => { tabContext.label = page.label; tabContext.page = page; tabContext.setup = setup; },
         getCatalogItem: source => api.getCatalogItem(source),
         loadTemporalTimes: (...args) => api.loadTemporalTimes(...args),
         prepareVector: async source => ({selection: {...selection, filter: source.filter}, matched: 3, total: 8}), editVectorFilter: async request => { filterRequests.push(request); },
@@ -81,6 +81,7 @@ test("Raster clip captures every polygon group member and its own filter", async
     h.controller.refreshMapLayers();
     assert.equal(view.setup.run.disabled, false, "reopening both filtered views preserves the group");
     await h.controller.submit();
+    assert.equal(h.tabContext.setup, null, "Accepted runs leave the open panel list");
     assert.deepEqual(h.submitted[0].inputs.area, {
         kind: "polygonGroup", name: "River basins",
         members: [north, south].map(({label, selection}) => ({label, selection})),
@@ -289,6 +290,7 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     const openers = {library: doc.querySelector("#open-models"), setup: doc.querySelector("#resume-model-setup"),
         runs: doc.querySelector("#open-model-runs")};
     assert.equal(openers.setup.hidden, true);
+    assert.equal(h.tabContext.setup, null);
     openers.runs.click();
     assert.equal(h.controller.state.page, "runs");
     assert.equal(doc.activeElement, view.elements.heading);
@@ -308,11 +310,17 @@ test("Models navigation retains an unfinished setup and focuses actual model and
         assert.equal(h.tabContext.label, { library: "Data tools", setup: model.title, runs: "Runs" }[page]);
         assert.equal(doc.activeElement, page === "setup" ? view.elements["setup-heading"] : view.elements.heading);
         assert.equal(openers.setup.hidden, false);
+        assert.equal(h.tabContext.setup.key, setupVisit.key);
+        assert.match(h.tabContext.setup.detail, /My unfinished analysis/);
         assert.equal(h.controller.state.draft, draft);
         assert.equal(view.setup, setup);
         assert.equal(setup.label.value, "My unfinished analysis");
         assert.equal(setup.parameters.summary.value, "mean(a)");
     }
+    openers.library.click();
+    view.elements["library-items"].querySelector("button").click();
+    assert.equal(view.setup.label.value, "My unfinished analysis", "Choosing an open tool resumes its inputs");
+    assert.equal(view.setup.parameters.summary.value, "mean(a)");
     view.document.querySelector("#open-model-runs").click();
     await new Promise(resolve => setImmediate(resolve));
     view.runCards.get(saved.jobId).button.dispatchEvent(new Event("click"));
@@ -337,6 +345,10 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     h.controller.chooseModel(model);
     assert.equal(setupVisit.available(), false, "Choosing a new setup must retire the earlier draft");
     assert.equal(runVisit.available(), true);
+    openers.library.click();
+    view.elements.close.click();
+    assert.equal(h.tabContext.setup, null);
+    assert.equal(h.controller.state.page, "library");
     assert.equal(h.submitted.length, 0);
 });
 

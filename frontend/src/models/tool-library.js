@@ -177,7 +177,7 @@ export function groupToolChoices(library, search) {
 
 /** Draw a tool’s schematic. The adjacent label or caption provides its accessible equivalent.
  * @param {Document} doc Owning document.
- * @param {ToolGuide} guide Reviewed example for the recipe version.
+ * @param {{id:string}} guide Illustrated tool identifier in the local diagram collection.
  * @param {boolean} [large=false] Include the polygon totals legible at setup size.
  * @return {SVGSVGElement} Local vector artwork with no map or dataset access.
  */

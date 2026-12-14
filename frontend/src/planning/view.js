@@ -26,8 +26,13 @@ import { ScenarioView } from "./scenario-view.js";
 export class PlanningView {
     /** Build controls inside the existing Planning panel.
      * @param {Document} [documentContext=document] Owning browser document.
+     * @param {Object} [options={}] Workspace presentation supplied by composition.
+     * @param {SVGSVGElement} [options.diagram] Parcel illustration for the entry and library.
+     * @param {()=>void} [options.onDataTools] Return to the tool directory.
+     * @param {(context:{source:string,scope:string})=>void} [options.onContext] Describe the current work in Panels.
      */
-    constructor(documentContext = document) {
+    constructor(documentContext = document, {diagram, onDataTools, onContext} = {}) {
+        this.onContext = onContext;
         this.document = documentContext; this.panel = documentContext.querySelector("#planning-panel");
         this.openButton = documentContext.querySelector("#open-planning"); this.callbacks = null;
         this.interventionRows = new Map();
@@ -44,7 +49,22 @@ export class PlanningView {
         this.resume = this.button("Resume editing", () => this.callbacks.onResume());
         libraryActions.append(this.create, this.refresh, this.resume);
         this.tools = this.element("div", "", "planning-tool-list");
-        this.library.append(this.element("p", "Saved tools are available in this browser.", "planning-help"), libraryActions, this.tools);
+        if (diagram) {
+            this.openButton.prepend(diagram.cloneNode(true));
+            const figure = this.element("figure", "", "planning-illustration");
+            const caption = this.element("figcaption");
+            caption.append(this.element("span", "Parcels"), this.element("span", "One scenario"));
+            figure.append(diagram, caption);
+            this.library.append(figure);
+        }
+        this.create.classList.add("planning-primary");
+        this.library.append(this.element("p", "Choose an area, its parcels and the actions people can assign to them. Each scenario keeps its own choices.", "planning-help"),
+            libraryActions, this.element("h3", "Your planning tools"), this.tools);
+        if (onDataTools) {
+            const directory = this.button("Data tools", onDataTools);
+            directory.className = "task-back";
+            this.panel.append(directory);
+        }
         this.form = this.element("form", "", "planning-form");
         this.back = this.button("Your planning tools", () => this.callbacks.onLibrary());
         this.title = this.element("input"); this.title.type = "text"; this.title.maxLength = 160; this.title.required = true;
@@ -148,6 +168,10 @@ export class PlanningView {
             return;
         }
         this.heading.textContent = state.page === "editor" ? "Edit planning tool" : "Planning";
+        this.onContext?.({
+            source: state.page === "editor" ? draft.title.trim() || "New planning tool" : "Your planning tools",
+            scope: state.page === "editor" && state.dirty ? "Unsaved changes" : "",
+        });
         const {libraryStatus} = state;
         const refreshingList = state.page === "library" && libraryStatus.phase === "loading";
         const libraryError = state.page === "library" && libraryStatus.phase === "error" ? libraryStatus.message : "";
