@@ -1256,6 +1256,7 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         )
     populate_month(era5_archive, TEMPERATURE, (1, 20, 3))
     scanner, writer = create_scanner(root)
+    writer.write_session.stamp_temporal_items = True
     assert client.portal.call(scan, scanner)["errors"] == []
     boundary[4].state.additional_raster_items.update(
         (item_id, item) for (_, item_id), item in writer.write_session.items.items()

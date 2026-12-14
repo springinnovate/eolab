@@ -9,10 +9,16 @@ from eolab_app.catalog.models import CatalogItemSource, DescriptorSource
 from eolab_app.catalog.descriptors import DESCRIPTOR_SOURCE_KEY
 from pydantic import TypeAdapter
 from eolab_app.catalog.pgstac import catalog_item_source
+from eolab_app.catalog.stac_api import stamp_temporal_publications
 
 
 class RecordingCatalogSession:
-    """Record Collection and Item writes in memory."""
+    """Record Collection and Item writes in memory.
+
+    Attributes:
+        stamp_temporal_items: Simulate STAC publication for catalog consumers.
+            Leave disabled to inspect the scanner's original metadata.
+    """
 
     def __init__(self, item_error: Exception | None = None) -> None:
         """Configure an optional bulk-write failure.
@@ -24,6 +30,7 @@ class RecordingCatalogSession:
         self.items: dict[tuple[str, str], dict[str, Any]] = {}
         self.item_batches: list[list[dict[str, Any]]] = []
         self.item_error = item_error
+        self.stamp_temporal_items: bool = False
 
     async def __aenter__(self) -> "RecordingCatalogSession":
         """Return the open in-memory session.
@@ -60,8 +67,11 @@ class RecordingCatalogSession:
         self.item_batches.append(items)
         if self.item_error is not None:
             raise self.item_error
+        stored_items = (
+            stamp_temporal_publications(items) if self.stamp_temporal_items else items
+        )
         self.items.update(
-            ((item["collection"], item["id"]), item) for item in items
+            ((item["collection"], item["id"]), item) for item in stored_items
         )
 
 

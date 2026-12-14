@@ -38,7 +38,10 @@ def test_stac_proxy_omits_private_source_metadata(
     private_path = "file:///private/mounted-weather/dataset.yaml"
     item: dict[str, Any] = {
         "assets": {
-            "eolab:temporal-source": {"href": private_path},
+            "eolab:temporal-source": {
+                "href": private_path,
+                "eolab:publication_id": "private-publication",
+            },
         }
     }
     if not projected:
@@ -90,6 +93,7 @@ def test_stac_proxy_omits_private_source_metadata(
     assert response.headers["content-type"] == "application/geo+json"
     assert private_path not in response.text
     assert "eolab:temporal-source" not in response.text
+    assert "private-publication" not in response.text
     assert "eolab:vector-field-values" not in response.text
     assert "private vocabulary" not in response.text
     public_item = response.json()["features"][0] if is_search else response.json()

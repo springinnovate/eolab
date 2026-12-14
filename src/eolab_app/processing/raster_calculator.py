@@ -206,7 +206,7 @@ def _tile_identity(
 
     Returns:
         Path-free cache identity independent of viewport size, or None if a
-        source is private or the operation depends on the surrounding area.
+        source is private, lacks a publication ID or needs the surrounding area.
     """
     calculation = request.calculation
     grid = calculation.grid
@@ -226,8 +226,11 @@ def _tile_identity(
         raster = context.rasters[alias]
         if isinstance(reference, CatalogRasterRequest) and raster.source_signature:
             publications[alias] = raster.source_signature.to_catalog()
-        elif isinstance(reference, TemporalRasterSelection):
-            publications[alias] = raster.catalog_updated
+        elif (
+            isinstance(reference, TemporalRasterSelection)
+            and raster.catalog_publication_id
+        ):
+            publications[alias] = raster.catalog_publication_id
         else:
             return None
     return ["calculator-v1", calculation.model_dump(mode="json"), publications]

@@ -112,6 +112,7 @@ def temporal_boundary(
             observation_path(era5_archive, TEMPERATURE, 2, hour), 721, numpy.nan
         )
     scanner, writer = create_scanner(era5_archive)
+    writer.write_session.stamp_temporal_items = True
     assert asyncio.run(scan(scanner))["errors"] == []
 
     def catalog_response(request: httpx2.Request) -> httpx2.Response:

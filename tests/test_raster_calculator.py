@@ -1,12 +1,13 @@
 """Check raster calculator values, source alignment, and output masks with real TIFFs."""
 
+import asyncio
 from collections import Counter, defaultdict
 from collections.abc import Callable
 import json
 import math
 from pathlib import Path
 import statistics
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from affine import Affine
 import fiona
@@ -29,12 +30,14 @@ from eolab_app.catalog.geotiff import build_stac_item
 from eolab_app.processing import raster_output
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.models import ProcessingError
+from eolab_app.processing.operation_context import OperationContext
 from eolab_app.processing.raster_calculator import (
     RasterCalculatorSources,
     calculate_raster,
     calculator_raster_sources,
     plan_calculator_grid,
     project_calculator_area,
+    resolve_calculator_sources,
 )
 from eolab_app.processing.raster_calculator_models import (
     CustomRasterGrid,
@@ -49,7 +52,8 @@ from eolab_app.processing.raster_expression import (
     evaluate_pixel_expression,
 )
 from eolab_app.raster import source_contract
-from eolab_app.raster.models import Wgs84Bounds
+from eolab_app.raster.models import AuthorizedRaster, Wgs84Bounds
+from eolab_app.raster.source_models import TemporalRasterSelection
 from eolab_app.raster.paired_statistics import read_raster_paired_statistics
 from eolab_app.raster.pixel import read_raster_pixel
 from eolab_app.raster.source_access import describe_raster_data
@@ -329,7 +333,7 @@ def test_map_scale_counts_use_pyramid_values_and_masks_before_projection(
 
 
 def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
-    """Recalculate only an exposed block and retain empty coverage across attempts.
+    """Reuse temporal blocks across pans but recalculate them on a fresh publication.
 
     Args:
         tmp_path: Catalog fixture, shared numerical cache and separate output attempts.
@@ -348,19 +352,29 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
     limits = RasterAggregateLimits(
         tile_cache_path=tmp_path / "tiles.sqlite", calculation_cache_capacity=1
     )
-    sources = RasterCalculatorSources({"a": source}, None, ["authorized", "a>=2", 250])
+    observation = TemporalRasterSelection(
+        collectionId="eolab-temporal-datasets",
+        itemId="rain",
+        variable="precipitation",
+        time="2000-02-01T00:00:00Z",
+    )
+    context = Mock(spec=OperationContext)
+    context.rasters = {"a": AuthorizedRaster(source, None, "first")}
     calculation = RasterFormulaInput(
-        layers=(RasterFormulaLayer(alias="a", source=SOURCE, resampling="nearest"),),
+        layers=(
+            RasterFormulaLayer(alias="a", source=observation, resampling="nearest"),
+        ),
         expression="a>=2",
         grid=CustomRasterGrid(kind="custom", crs="EPSG:3857", pixelSize=(250, 250)),
     )
 
-    def display(left: int, right: int) -> np.ndarray:
+    def display(left: int, right: int, attempt: str = "pan") -> NDArray[np.float64]:
         """Calculate map blocks and sample each block's first cell.
 
         Args:
             left: First visible block.
             right: Exclusive block at the right edge.
+            attempt: Separate output directory name for a repeated view.
 
         Returns:
             One output value per block.
@@ -375,10 +389,11 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
             calculation=calculation,
             selectedBounds=Wgs84Bounds(west=west, south=south, east=east, north=north),
         )
+        sources = asyncio.run(resolve_calculator_sources(context, request))
         plan = plan_calculator_grid(
             sources, QueuedRasterCalculator(request=request, polygonArea=None)
         )
-        directory = tmp_path / f"{left}-{right}"
+        directory = tmp_path / f"{attempt}-{left}-{right}"
         directory.mkdir()
         result = calculate_raster(sources, plan, directory, limits)
         with rasterio.open(directory / result.filename) as raster:
@@ -397,6 +412,17 @@ def test_calculator_reuses_global_map_blocks_on_pan(tmp_path: Path) -> None:
             display(2, 3)
         assert empty.value.code == "no_shared_raster_coverage"
         assert evaluate.call_count == 3
+
+        with rasterio.open(source, "r+") as raster:
+            raster.write(np.full(values.shape, 3, dtype=values.dtype), 1)
+        context.rasters["a"] = AuthorizedRaster(source, None, "second")
+        np.testing.assert_array_equal(display(0, 1, "refreshed"), [1])
+        assert evaluate.call_count == 4
+
+        context.rasters["a"] = AuthorizedRaster(source, None)
+        for attempt in ("untagged", "repeat"):
+            np.testing.assert_array_equal(display(0, 1, attempt), [1])
+        assert evaluate.call_count == 6
 
 
 @pytest.mark.parametrize(
