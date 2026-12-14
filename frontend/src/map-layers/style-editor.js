@@ -69,8 +69,13 @@ export class MapLayerStyleEditor {
         this.onClose = () => this.close();
         this.onHidePanel = () => this.close({focusOpener: false});
         this.hidePanel.addEventListener("click", this.onHidePanel);
+        /** Leave Escape to a focused option so the native picker closes before the editor.
+         * @param {KeyboardEvent} event Key pressed in the document.
+         * @return {void}
+         */
         this.onKeydown = (event) => {
             if (event.key !== "Escape" || this.key === null ||
+                this.document.activeElement?.tagName === "OPTION" ||
                 !this.root.contains(this.document.activeElement)) return;
             event.preventDefault();
             event.stopImmediatePropagation();
