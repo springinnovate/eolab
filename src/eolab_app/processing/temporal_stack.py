@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 from typing import Any, Literal
 
 import rasterio
@@ -20,6 +21,22 @@ from eolab_app.processing.temporal_series_models import TemporalSeriesArtifact
 from eolab_app.processing.temporal_stack_models import TemporalStackSpec
 from eolab_app.raster.source_contract import RASTER_VALIDITY_POLICY
 from eolab_app.raster.temporal import ResolvedTemporalInterval
+
+
+def temporal_source_unit(expression: str, source_unit: str) -> str:
+    """Return the source unit for a direct pixel reading or an unmodified mean.
+
+    Args:
+        expression: Validated temporal formula over the raster named a.
+        source_unit: Measurement unit of the admitted temporal variable.
+
+    Returns:
+        The native unit for a pixel or mean, otherwise an empty string.
+        Other formulas can change the quantity or have their own scalar unit.
+    """
+    if re.fullmatch(r"\s*(?:mean|pixelValue)\s*\(\s*a\s*\)\s*", expression):
+        return source_unit
+    return ""
 
 
 def create_temporal_stack(
@@ -72,6 +89,10 @@ def create_temporal_stack(
                 *label_columns,
             )
         )
+        source_units = {
+            item.label: temporal_source_unit(item.expression, spec.sourceUnit)
+            for item in spec.metrics.calculations
+        }
         for observation, rows in calculate_temporal_observations(
             interval,
             spec.area,
@@ -92,7 +113,9 @@ def create_temporal_stack(
                         escape_spreadsheet_text(row["expression"]),
                         row["value"],
                         row["valueType"],
-                        row["unit"],
+                        escape_spreadsheet_text(
+                            row["unit"] or source_units[row["label"]]
+                        ),
                         row["state"],
                         json.dumps(row["aggregates"], allow_nan=False),
                         *label_values,

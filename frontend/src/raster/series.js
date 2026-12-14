@@ -52,17 +52,28 @@ function csvField(value) {
 /** Keep a user-entered CSV label from executing as a spreadsheet formula.
  * @param {string} text User label. @return {string} Literal spreadsheet text.
  */
-function spreadsheetText(text) { return /^[=+@\-\t\r\n]/.test(text) ? "'" + text : text; }
+function spreadsheetText(text) { return /^(?:\s*[=+@-]|[\t\r\n])/.test(text) ? "'" + text : text; }
+
+/** @typedef {{label:string, expression:string}} CapturedStatistic */
+/** @typedef {{job?:{result?:{calculations?:CapturedStatistic[]}}, calculationInputs:{calculations:CapturedStatistic[]}}} StatisticResult */
+
+/** Return the labels used by the saved time series or by an ordinary raster calculation.
+ * @param {StatisticResult} result Captured inputs and the corresponding result.
+ * @return {CapturedStatistic[]} Calculations in the order used for each observation.
+ */
+function capturedStatistics(result) {
+    return result.job?.result?.calculations ?? result.calculationInputs.calculations;
+}
 
 /** Find the captured formula supplying a statistic's exact expression.
  * Display identities can differ when another statistic reuses a completed result.
  * The captured job remains unchanged and retains its original formula labels.
- * @param {{calculationInputs:{calculations:{label:string,expression:string}[]}}|null|undefined} result Captured result, or none while waiting.
+ * @param {StatisticResult|null|undefined} result Captured result, or none while waiting.
  * @param {{expression:string}} formula Current statistic to display or export.
  * @return {string|undefined} Original formula label, or undefined when not calculated.
  */
 function getCapturedStatisticLabel(result, formula) {
-    return result?.calculationInputs.calculations.find(calculation => calculation.expression === formula.expression.trim())?.label;
+    return result ? capturedStatistics(result).find(calculation => calculation.expression === formula.expression.trim())?.label : undefined;
 }
 
 /** Include the precision and statistic name even when a user gives the row a custom name.
@@ -732,13 +743,16 @@ export class RasterSeriesController {
         if (this.sourceMode === "temporal") {
             if (area.busy || !area.temporalResult) return "";
             const rows = csvParse(area.temporalResult.csv);
+            const captured = capturedStatistics(area.temporalResult);
             /** Native JavaScript lookups keyed by UTC time, then captured calculation label.
              * @type {Map<string, Map<string, Record<string, string>>>}
              */
             const rowsByTime = new Map();
             for (const row of rows) {
                 if (!rowsByTime.has(row.time_utc)) rowsByTime.set(row.time_utc, new Map());
-                rowsByTime.get(row.time_utc).set(row.calculation, row);
+                const readings = rowsByTime.get(row.time_utc);
+                // Match the original order even when spreadsheet escaping changes the CSV text.
+                readings.set(captured[readings.size].label, row);
             }
             const statistics = this.formulas.map(formula => ({formula, label: getCapturedStatisticLabel(area.temporalResult, formula),
                 name: spreadsheetText(formula.label || formula.expression)}));

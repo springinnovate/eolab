@@ -3600,6 +3600,7 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     const clock = createManualClock();
     const documentContext = new FakeRasterControlDocument();
     const pairedView = new BivariateRasterControlsView(documentContext);
+    pairedView.populatePalettes();
     const controlsView = createFakeControlsView();
     for (const [adapter, method] of Object.entries({
         readBivariatePercentiles: "readPercentiles",
@@ -3667,10 +3668,14 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedReads, 1);
     assert.deepEqual(h.mapLayers.retainedRecords.map(record => record.state.rasterStyle), originals);
+    const previousPreview = pairedView.palette.style.getPropertyValue("--palette-preview");
     pairedView.sheetPalette.value = "steelRose";
     pairedView.sheetPalette.dispatchEvent(new Event("change"));
     assert.equal(pairedView.labels.paletteName, "steelRose");
     assert.equal(pairedView.palette.value, "steelRose", "the right chart follows the same live appearance");
+    const preview = pairedView.palette.style.getPropertyValue("--palette-preview");
+    assert.notEqual(preview, previousPreview);
+    assert.equal(preview, pairedView.sheetPalette.style.getPropertyValue("--palette-preview"));
     assert.equal(histogramOpens, beforeNavigation);
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedView.labels.yStyle.midpoint, 124);

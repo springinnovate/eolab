@@ -4,7 +4,7 @@ import test from "node:test";
 import {
     RasterAppearanceControlsView,
 } from "../../src/raster/appearance-controls-view.js";
-import { DEFAULT_RASTER_STYLE, validateRasterStyle } from "../../src/raster/style.js";
+import { DEFAULT_RASTER_STYLE, RASTER_COLOR_PALETTES, validateRasterStyle } from "../../src/raster/style.js";
 import {
     FakeRasterControlDocument,
 } from "../../test-support/raster/fake-controls-document.js";
@@ -122,6 +122,26 @@ test("appearance adapter owns style reads, direct presentation, and listeners", 
     view.reverseColorsButton.dispatchEvent(new Event("click"));
     assert.deepEqual(view.readStyle(), DEFAULT_RASTER_STYLE);
     assert.equal(received.length, 8);
+});
+
+test("palette choices preview the current stops, including edited colors and opacity", () => {
+    const view = new RasterAppearanceControlsView(new FakeRasterControlDocument());
+    view.populatePalettes(RASTER_COLOR_PALETTES);
+    const viridis = view.palette.children.find(option => option.value === "viridis");
+    const custom = view.palette.children.at(-1);
+    view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 25}, "blue-yellow-red");
+    assert.equal(viridis.style.getPropertyValue("--palette-preview"),
+        "linear-gradient(90deg, #440154 0%, #21918c 25%, #fde725 100%)");
+    assert.equal(view.palette.style.getPropertyValue("--palette-preview"),
+        "linear-gradient(90deg, #2b83ba 0%, #ffffbf 25%, #d7191c 100%)");
+
+    view.setPaletteName("custom");
+    view.renderLegend({...DEFAULT_RASTER_STYLE, minimumColor: "#dd4422", minimumOpacity: 0.5});
+    const preview = custom.style.getPropertyValue("--palette-preview");
+    assert.match(preview, /#dd442280 0%/);
+    assert.equal(view.palette.style.getPropertyValue("--palette-preview"), preview);
+    assert.ok(view.legend.style.backgroundImage.startsWith(preview));
+    assert.match(viridis.style.getPropertyValue("--palette-preview"), /#44015480 0%/);
 });
 
 test("appearance adapter requires its semantic subgroup root", () => {

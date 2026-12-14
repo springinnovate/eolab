@@ -1,3 +1,21 @@
+/** Record the colors drawn to a palette canvas in screen order for comparison with the SVG key.
+ * @return {{width:number,height:number,getContext:()=>Object,toDataURL:()=>string}} In-memory canvas whose image lists its pixels.
+ */
+export function createPaletteCanvas() {
+    const pixels = [];
+    const paint = {
+        fillStyle: "",
+        /** Record one cell of the key.
+         * @param {number} x Column from the left.
+         * @param {number} y Row from the top.
+         * @return {void}
+         */
+        fillRect(x, y) { pixels[y * canvas.width + x] = this.fillStyle; },
+    };
+    const canvas = {width: 0, height: 0, getContext: () => paint, toDataURL: () => pixels.join(",")};
+    return canvas;
+}
+
 /** Minimal DOM element used by focused raster-control adapter tests. */
 export class FakeRasterControlElement extends EventTarget {
     /** Display the element as a native popover without moving focus. @return {void} */
@@ -372,9 +390,10 @@ export class FakeRasterControlDocument extends EventTarget {
      * Create one fake HTML element.
      *
      * @param {string} tagName HTML tag used by native-control event binding.
-     * @return {FakeRasterControlElement} New fake element.
+     * @return {FakeRasterControlElement|ReturnType<typeof createPaletteCanvas>} New element or palette canvas.
      */
     createElement(tagName) {
+        if (tagName === "canvas") return createPaletteCanvas();
         const element = new FakeRasterControlElement("", this);
         element.tagName = tagName;
         return element;

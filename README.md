@@ -456,6 +456,10 @@ All browsers using the same access key share its limits. Set `EOLAB_ASK_KEY_CALL
 
 If a browser has several keys, each request uses the oldest issued key that still grants Ask access. The lowest internal key ID breaks a tie. Reaching a limit never switches the charge to another key. Both daily limits reset at midnight UTC. The rolling minute continues across midnight.
 
+Set `EOLAB_ASK_CONTEXT_TOKENS` to at most the model’s context window. The default is 32,768 tokens. The minimum of 12,000 leaves room for the instructions, lookup definitions and a short question. Ask reserves 2,500 tokens for output and 1,024 for provider overhead. It conservatively budgets one token per UTF-8 byte of the complete JSON request. Actual token usage and charges can differ.
+
+Before each request, Ask drops the oldest question and answer pairs as needed, then omits optional lookup descriptions and keywords. Your conversation stays visible. If the essential information still won’t fit, Ask suggests narrowing the question without using another call.
+
 Open **Choose a tool → Ask EOLab** to find datasets or tools while using the map. Drag the title to move the window or the lower right corner to resize it. You can also focus either control and use the arrow keys. Answers appear as they arrive. Use **Start of answer** and **End of answer** to move within a reply, or the arrows beside the answer number to switch replies. Closing the window keeps the conversation until the page is reloaded.
 
 The adviser receives the question, recent conversation, visible layer names and a description of the selection or map extent. Choose **Add to map** to display a recommended dataset or **View in Catalog** to inspect its details. **On map** takes you to the existing layer in Map layers. To open a recommended tool, choose **Open** followed by its name.
@@ -466,7 +470,9 @@ Saved calculation results inherit the access requirements of their original data
 
 For each catalog dataset in a shared map, **Review and publish** shows the license summary, a link to the full terms when available, and what viewers can do with that dataset. A red notice beside **Publish map** names any layers blocking publication, including hidden ones, and tells you whether to enter a catalog key or remove the layer.
 
-When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. After you save changes to a password-protected map, viewers enter the password again.
+When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. Viewers enter the password again after you save changes that keep the map protected.
+
+If a dataset fails to load while you edit a protected map, check **Unavailable layers** before saving. Removing the last dataset that requires a password lets you choose **Remove password and save**. Anyone with the link can then open the remaining map, including its saved drawings.
 
 </details>
 
