@@ -265,6 +265,8 @@ export class VectorFeatureInspectorController {
     #zoomRequest = null;
     /** @type {boolean} Whether the details page can request missing bounds. */
     #detailsActive = false;
+    /** @type {boolean} Whether the map is displaying inspection overlays. */
+    #highlightVisible = true;
     /** @type {FeatureSelection[]} */
     #selectionHistory = [];
     /** @type {number} Next history ID. Removed entries are never reused by a later selection. */
@@ -622,7 +624,7 @@ export class VectorFeatureInspectorController {
             this.status.textContent = "The selected layer or filter changed. Select the features again.";
             this.#publishSample("invalidated", [], this.status.textContent);
         }
-        this.#syncLassoHighlight(retainedTargets);
+        this.#syncHighlight(retainedTargets);
         this.#publishSelectionNavigation();
     }
 
@@ -1553,7 +1555,7 @@ export class VectorFeatureInspectorController {
         this.clearHighlight();
         this.#showingPointPreview = preview;
         if (target.publication && typeof feature.id === "string" && feature.id.length > 0) {
-            const highlightLayer = this.leaflet.tileLayer.wms(this.wmsUrl, {
+            this.highlightLayer = this.leaflet.tileLayer.wms(this.wmsUrl, {
                 layers: target.publication.layerName,
                 styles: `vector-highlight-${target.geometryKind}`,
                 format: "image/png",
@@ -1562,7 +1564,7 @@ export class VectorFeatureInspectorController {
                 featureid: feature.id,
                 maxZoom: 22,
             });
-            this.highlightLayer = highlightLayer.addTo(this.map);
+            this.#syncHighlight();
             return;
         }
         const lasso = this.#selectionDisplay !== null && !preview;
@@ -1580,17 +1582,29 @@ export class VectorFeatureInspectorController {
                     className: "lasso-feature-label", interactive: false, opacity: 1});
             }
         }
-        if (lasso) this.#syncLassoHighlight(this.getSelectionTargets());
-        else this.highlightLayer?.addTo(this.map);
+        this.#syncHighlight();
     }
 
-    /** Keep the inspected shape above the selection while its layer is visible and describe any display limits.
-     * @param {VectorSelectionTarget[]} targets Current selectable views, including hidden ones.
+    /** Hide or restore the inspected feature without changing the selected rows or history.
+     * @param {boolean} visible Whether to show inspection highlights on the map.
      * @return {void}
      */
-    #syncLassoHighlight(targets) {
-        if (this.#showingPointPreview || !this.#selectionDisplay) return;
-        const visible = targets.some(target => target.key === this.#selectionDisplay.key && target.visible);
+    setHighlightVisible(visible) {
+        this.#highlightVisible = visible;
+        this.#syncHighlight();
+    }
+
+    /** Show the inspected feature when allowed and keep a focused lasso shape above its selection.
+     * @param {VectorSelectionTarget[]} [targets] Current views if already read during a layer refresh.
+     * @return {void}
+     */
+    #syncHighlight(targets) {
+        if (!this.#highlightVisible || this.#showingPointPreview || !this.#selectionDisplay) {
+            if (this.highlightLayer) setMapOverlayVisible(this.map, this.highlightLayer, this.#highlightVisible);
+            return;
+        }
+        const visible = (targets ?? this.getSelectionTargets()).some(target =>
+            target.key === this.#selectionDisplay.key && target.visible);
         if (this.highlightLayer) {
             setMapOverlayVisible(this.map, this.highlightLayer, visible);
             if (visible) this.highlightLayer.bringToFront();

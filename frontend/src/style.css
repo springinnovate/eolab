@@ -483,6 +483,10 @@ h5 {
 }
 
 .map-panel-toggle[hidden], .map-filter-summary-group[hidden] { display: none; }
+/* Keep the ordinary map's sampling area and floating tools for when Heat map closes. */
+body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #map-place-search, #show-unavailable-map-layers) {
+  display: none;
+}
 .map-panel-toggle:hover { border-color: var(--text-3); background: var(--surface-hover); }
 .map-panel-toggle:active { background: var(--surface-selected); }
 
