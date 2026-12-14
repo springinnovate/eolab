@@ -140,6 +140,15 @@ function render(data) {
         (data.version ? " · " + data.version : "");
     byId("notice").textContent = data.message;
     byId("notice").hidden = !data.message;
+    const {recording} = data;
+    const file = byId("recording");
+    file.classList.toggle("failed", recording?.state === "Failed");
+    if (!recording) file.textContent = "Each test saves a separate recording in artifacts/testbench.";
+    else if (recording.state === "Failed") {
+        file.textContent = "Recording failed. Check disk space and write access before starting again. " + recording.file;
+    } else {
+        file.textContent = recording.state + " · " + recording.file;
+    }
     if (!dirty && revision !== data.revision) {
         rows.replaceChildren();
         data.groups.forEach(appendGroup);

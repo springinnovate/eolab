@@ -1,8 +1,8 @@
 /** Count only EOLab traffic, independently of how often the dashboard refreshes. */
 
-/** @typedef {import("./session.mjs").Transfer & {user:string, startedAt:number}} Pending */
+/** @typedef {import("./session.mjs").Transfer & {user:string, startedAt:number, revision:number}} Pending */
 
-/** @typedef {Pending & {time:number,ms:number,outcome:string,detail:string}} Result */
+/** @typedef {Pending & {time:number,ms:number,outcome:string,detail:string,failure:string|null}} Result */
 /** @typedef {{started:number,finished:number,sent:number,received:number}} Counters */
 
 /** Track finished reads and a rolling response-time sample for one route or the full test. */
@@ -51,8 +51,11 @@ export class Traffic {
     /** @type {Result[]} */
     recent = [];
 
-    /** @param {number} now Start of the first reporting interval. */
-    constructor(now) {
+    /** Start counters and optionally forward every result before the live log rolls over.
+     * @param {number} now Start of the first reporting interval.
+     * @param {(result:Result,traffic:Traffic)=>void} [onResult] Subscriber for this run only. */
+    constructor(now, onResult) {
+        this.onResult = onResult;
         this.previous = {now, started: 0, finished: 0, sent: 0, received: 0};
     }
 
@@ -60,10 +63,11 @@ export class Traffic {
      * Register one in-flight read before dispatch.
      * @param {string} user Group and user number, or the initial site check.
      * @param {number} now Start of the request.
+     * @param {number} [revision] User configuration when this request was started.
      * @returns {Pending} Mutable counters updated by the HTTP connection.
      */
-    begin(user, now) {
-        const request = {user, startedAt: now, path: "", status: 0, sent: 0, received: 0};
+    begin(user, now, revision = 0) {
+        const request = {user, revision, startedAt: now, path: "", status: 0, sent: 0, received: 0};
         this.active.add(request);
         return request;
     }
@@ -75,9 +79,10 @@ export class Traffic {
      * @param {number} now End time.
      * @param {"ok"|"failed"|"cancelled"} outcome Client result.
      * @param {string} detail Short summary without response bodies or cookies.
+     * @param {boolean} [timedOut] Whether a failed read exceeded its deadline.
      * @returns {void}
      */
-    finish(request, now, outcome, detail) {
+    finish(request, now, outcome, detail, timedOut = false) {
         this.active.delete(request);
         this.sent += request.sent;
         this.received += request.received;
@@ -89,7 +94,15 @@ export class Traffic {
             if (!this.routes.has(request.path)) this.routes.set(request.path, new Outcomes());
             this.routes.get(request.path).add(ms, outcome === "failed");
         }
-        this.recent.unshift({...request, time: Date.now(), ms, outcome, detail});
+        let failure = null;
+        if (outcome === "failed") {
+            if (timedOut) failure = "timeout";
+            else if (!request.status) failure = "transport";
+            else failure = request.status === 200 ? "response" : "http";
+        }
+        const result = {...request, time: Date.now(), ms, outcome, detail, failure};
+        this.onResult?.(result, this);
+        this.recent.unshift(result);
         if (this.recent.length > 50) this.recent.pop();
     }
 
@@ -107,16 +120,18 @@ export class Traffic {
 
     /** Sample rates over actual elapsed time, even after a delayed timer.
      * @param {number} now Current time.
-     * @returns {void} */
+     * @returns {{seconds:number,rates:Counters,totals:Counters}|null} Same interval as the live
+     * chart, or null if the next sample is not yet due. */
     sample(now) {
         const seconds = (now - this.previous.now) / 1000;
-        if (seconds < 1) return;
+        if (seconds < 1) return null;
         const totals = this.totals();
         const rates = {...totals};
         for (const key of Object.keys(totals)) rates[key] = (totals[key] - this.previous[key]) / seconds;
         this.history.push(rates);
         if (this.history.length > 60) this.history.shift();
         this.previous = {now, ...totals};
+        return {seconds, rates, totals};
     }
 
     /** Return run totals, timings by route, recent results and rates for the panel.

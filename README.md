@@ -211,6 +211,10 @@ Open [the local testbench](http://127.0.0.1:8765/). Check the destination and st
 
 The testbench sends real Catalog searches, pixel reads and sampling box requests using separate visitor sessions. It measures HTTP traffic including headers, excluding TLS overhead and control panel traffic. It leaves map drawing and model runs to your own browser. Run `node --test utils/testbench/testbench.test.mjs` to check the utility against a local fixture.
 
+Each test saves a local JSON Lines file in `artifacts/testbench/`. After **Stop**, wait for **Saved**. Files ending in `.partial` are still being written or incomplete. The recording includes UTC timestamps, group changes, traffic samples and individual requests. It omits cookies, request and response bodies, and search text. Repeated searches have matching tags within one test. Delete recordings when you no longer need them.
+
+Run `node utils/testbench/report.mjs` to summarize the latest completed test, or append a recording filename with its path to choose an earlier test. Match the revision numbers in the two tables to compare user counts and pace with each route’s median, 95th percentile and longest response time in milliseconds. These timings include failed requests and exclude cancellations. The initial health check runs before users start.
+
 ## License
 
 EOLab uses the [Apache License 2.0](LICENSE). Color palettes for comparing two rasters come from the [ESOS-C data viewer](https://github.com/springinnovate/esos-c-dataviewer) under the [same license](https://github.com/springinnovate/esos-c-dataviewer/blob/main/LICENSE).
