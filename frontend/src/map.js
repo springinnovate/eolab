@@ -238,7 +238,7 @@ function addFineMapZoom(leaflet, map) {
 }
 
 /**
- * Find the largest rectangle outside the open panels in canvas-relative pixels.
+ * Use the largest rectangle outside the open panels for navigation and map notices.
  * Panel layout boxes count as covered at every opacity. Closed panels have
  * empty layout boxes. For a fully covered canvas, return a point at its center.
  *
@@ -247,7 +247,7 @@ function addFineMapZoom(leaflet, map) {
  * @param {readonly HTMLElement[]} panels Floating panels above the canvas.
  * @return {import("leaflet").Bounds} Space available for map interaction.
  */
-function measureUncoveredMapArea(leaflet, container, panels) {
+function updateUncoveredMapArea(leaflet, container, panels) {
     const {left, top, right, bottom} = container.getBoundingClientRect();
     let areas = [{left, top, right, bottom}];
     for (const panel of panels) {
@@ -278,6 +278,8 @@ function measureUncoveredMapArea(leaflet, container, panels) {
     );
     const x = Math.ceil(uncovered.left - left);
     const y = Math.ceil(uncovered.top - top);
+    container.style.setProperty("--map-uncovered-inset",
+        `${y}px ${Math.ceil(right - uncovered.right)}px ${Math.ceil(bottom - uncovered.bottom)}px ${x}px`);
     return leaflet.bounds([x, y], [
         Math.max(x, Math.floor(uncovered.right - left)),
         Math.max(y, Math.floor(uncovered.bottom - top)),
@@ -348,7 +350,7 @@ function bindMiddleButtonPan(leaflet, map) {
  */
 function bindMapNavigation(leaflet, map, panels) {
     const container = map.getContainer();
-    let area = measureUncoveredMapArea(leaflet, container, panels);
+    let area = updateUncoveredMapArea(leaflet, container, panels);
     const zero = leaflet.point(0, 0);
     const getBoundsOffset = map._getBoundsOffset;
     /** Apply Leaflet 1.9.4's boundary rules to the uncovered rectangle.
@@ -406,7 +408,7 @@ function bindMapNavigation(leaflet, map, panels) {
      * @return {import("leaflet").Map} This map.
      */
     function setView(center, zoom, options) {
-        area = measureUncoveredMapArea(leaflet, container, panels);
+        area = updateUncoveredMapArea(leaflet, container, panels);
         const halfCanvas = map.getSize().divideBy(2);
         const shift = halfCanvas.subtract(area.getCenter());
         if (shift.equals(zero)) return map.setView(center, zoom, options);
@@ -447,7 +449,7 @@ function bindMapNavigation(leaflet, map, panels) {
     map.fitBounds = function (bounds, options = {}) {
         const extent = leaflet.latLngBounds(bounds);
         if (!extent.isValid()) throw new Error("Bounds are not valid.");
-        area = measureUncoveredMapArea(leaflet, container, panels);
+        area = updateUncoveredMapArea(leaflet, container, panels);
         const size = area.getSize();
         const inset = this.getSize().subtract(size).divideBy(2);
         const start = leaflet.point(options.paddingTopLeft ?? options.padding ?? [0, 0]);
@@ -465,7 +467,7 @@ function bindMapNavigation(leaflet, map, panels) {
     };
 
     observeMapViewportSize(map, panels, () => {
-        area = measureUncoveredMapArea(leaflet, container, panels);
+        area = updateUncoveredMapArea(leaflet, container, panels);
         map.panInsideBounds(map.options.maxBounds);
     });
     return {getCenter, getZoom: () => map.getZoom(), setView};
