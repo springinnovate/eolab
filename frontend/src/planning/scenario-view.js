@@ -75,7 +75,10 @@ export class ScenarioView {
         const {tool, scenarios, scenario, page, selected, assignments, excluded, busy, saving} = state;
         const blocked = busy || saving;
         this.root.setAttribute("aria-busy", String(blocked));
-        if (!this.root.hidden && tool) this.owner.heading.textContent = tool.title;
+        if (!this.root.hidden && tool) {
+            this.owner.heading.textContent = tool.title;
+            this.owner.onContext?.({source: scenario?.name ?? tool.title, scope: selected ? "Parcel " + selected.id.value : ""});
+        }
         this.back.disabled = saving;
         this.create.disabled = this.name.disabled = !tool || blocked;
         this.open.disabled = this.scenarios.disabled = !scenarios.length || blocked;

@@ -103,9 +103,11 @@ export class ModelsView {
     /** Bind the existing Models panel markup.
      * @param {Document} [documentContext=globalThis.document] Owning document.
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
+     * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
-    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration} = {}) {
+    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null} = {}) {
+        this.libraryEntry = libraryEntry;
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
@@ -814,45 +816,66 @@ export class ModelsView {
      * search and retain focus when discovery returns equivalent recipes.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
+     * @param {Object|null} [openModel=null] Recipe with an open setup in this workspace.
+     * @param {boolean} [selectionOnly=false] Offer only recipes compatible with the supplied selection.
      * @return {void}
      */
-    renderLibraryItems(library, query) {
+    renderLibraryItems(library, query, openModel = null, selectionOnly = false) {
         const search = query.trim().toLowerCase();
-        if (library === this.pickerLibrary && search === this.pickerSearch) return;
+        const extra = this.libraryEntry;
+        const showExtra = Boolean(extra && !selectionOnly && extra.keywords.includes(search));
+        if (extra) {
+            extra.section.hidden = !showExtra;
+            if (showExtra && search) extra.section.open = true;
+        }
+        if (library === this.pickerLibrary && search === this.pickerSearch &&
+            openModel === this.pickerOpenModel && showExtra === this.pickerExtra) return;
+        this.pickerOpenModel = openModel;
+        this.pickerExtra = showExtra;
         if (search !== this.pickerSearch) this.elements.panel.scrollTop = 0;
         this.pickerLibrary = library;
         this.pickerSearch = search;
         const groups = groupToolChoices(library, search);
-        const signature = JSON.stringify([search, ...groups]);
+        const signature = JSON.stringify([search, showExtra, selectionOnly, openModel?.id, openModel?.version, ...groups]);
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
-        this.collapsedTopics ??= new Set();
-        let count = 0;
+        this.topicVisibility ??= new Map();
+        const primaryTopic = showExtra && !search && groups.has("Raster & polygon calculations")
+            ? "Raster & polygon calculations" : null;
+        let count = showExtra ? 1 : 0;
         const sections = [];
         for (const [title, choices] of groups) {
             const section = this.element("details", "", "models-topic");
             const heading = this.element("summary", title);
             heading.append(this.element("span", String(choices.length)));
             section.append(heading);
-            section.open = Boolean(search) || !this.collapsedTopics.has(title);
-            if (!search) section.addEventListener("toggle", () => {
-                if (section.open) this.collapsedTopics.delete(title);
-                else this.collapsedTopics.add(title);
-            });
+            section.open = Boolean(search) || selectionOnly ||
+                (this.topicVisibility.get(title) ?? (primaryTopic === null || title === primaryTopic));
+            if (!search && !selectionOnly) {
+                section.addEventListener("toggle", () => this.topicVisibility.set(title, section.open));
+            }
             for (const {model, guide} of choices) {
                 const name = guide?.name ?? model.title;
                 const open = this.button("", () => this.handlers.onChoose(model), "task-row models-tool");
                 const description = this.element("span");
                 const result = this.element("small", guide?.result ?? model.description);
                 result.id = "models-tool-purpose-" + count++;
-                description.append(this.element("strong", name), result);
+                const title = this.element("strong", name);
+                const resumed = openModel?.id === model.id && openModel.version === model.version;
+                if (resumed) {
+                    const badge = this.element("span", "Open", "panel-open");
+                    badge.id = result.id + "-open";
+                    title.append(badge);
+                }
+                description.append(title, result);
                 if (guide) open.append(toolDiagram(this.document, guide));
                 open.append(description);
                 open.setAttribute("aria-label", name);
-                open.setAttribute("aria-describedby", result.id);
+                open.setAttribute("aria-describedby", resumed ? result.id + "-open " + result.id : result.id);
                 section.append(open);
             }
-            sections.push(section);
+            if (title === primaryTopic) sections.unshift(section);
+            else sections.push(section);
         }
         this.elements["library-items"].replaceChildren(...sections);
         this.elements["library-count"].textContent = count + (count === 1 ? " tool" : " tools");
@@ -886,10 +909,11 @@ export class ModelsView {
         const error = state.error || (state.page === "setup" ? "" : pageError || state.observationError) || "";
         this.elements.error.textContent = error; this.elements.error.hidden = !error;
         this.renderDeletions(state.deletions ?? []);
-        this.renderLibraryItems(state.library, state.query);
+        const openModel = state.setupOpen && !state.selectionLabel ? state.draft.model : null;
+        this.renderLibraryItems(state.library, state.query, openModel, Boolean(state.selectionLabel));
         this.elements["library-count"].hidden = state.page !== "library" || state.loading || Boolean(state.libraryError);
-        const noMatches = !this.elements["library-items"].children.length && !state.libraryError;
-        this.elements["show-all-tools"].hidden = !noMatches || !state.library.length || Boolean(state.loading);
+        const noMatches = !this.pickerExtra && !this.elements["library-items"].children.length && !state.libraryError;
+        this.elements["show-all-tools"].hidden = !noMatches || (!state.library.length && !this.libraryEntry) || Boolean(state.loading);
         let libraryStatus = noMatches ? "No matching tools." : "";
         if (state.noModelsSelected) libraryStatus = "This map has no data tools. Choose View runs to see earlier work.";
         if (state.missingModels) libraryStatus = "One of this map’s data tools is unavailable.";

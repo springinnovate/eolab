@@ -212,8 +212,14 @@
       const home = document.querySelector("#workspace-tool-actions");
       const showPanel = document.querySelector("#open-map-tools");
       if (!showPanel.hidden) showPanel.click();
-      if (home.hidden) document.querySelector("#map-tool-chooser").click();
       const button = document.getElementById(id);
+      const panels = document.querySelector("#open-panels");
+      if (button.closest("#open-panels-list")) {
+        if (panels.getAttribute("aria-expanded") === "false") panels.click();
+      } else {
+        if (panels.getAttribute("aria-expanded") === "true") panels.click();
+        if (home.contains(button) && home.hidden) document.querySelector("#map-tool-chooser").click();
+      }
       const more = button.closest("details");
       if (more && !more.open) more.querySelector("summary").click();
       button.scrollIntoView({block: "nearest"});
@@ -395,8 +401,9 @@
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults && storage.read() === null,
           "Restoring defaults left a custom preference");
         directoryButton("close-settings").click();
-        check(document.activeElement === document.querySelector("#task-directory-heading") && !menu.hidden && panel.hidden,
-          "Closing retained Settings did not restore home heading focus");
+        check(document.activeElement === document.querySelector("#map-tool-chooser") && menu.hidden && panel.hidden &&
+          document.querySelector("#map-inspection").dataset.activeTool === "histogram",
+          "Closing Settings did not restore the histogram and focus the chooser");
       } finally {
         unbind();
         storage.clear();
@@ -550,8 +557,13 @@
       dock.showPlanning();
       dock.showAnnotations();
       dock.showHistogram();
-      dock.setToolContext("models", {source: "Ecosystem Condition", scope: ""});
+      const setup = {key: "setup:1", label: "Ecosystem Condition", detail: "Unfinished setup", restore: () => {}};
+      dock.setToolPage("models", {...setup, available: () => true}, setup);
       dock.showModels();
+      const label = document.createRange();
+      label.selectNodeContents(back);
+      check(label.getBoundingClientRect().right <= back.getBoundingClientRect().right - parseFloat(getComputedStyle(back).paddingRight),
+        "Choose a tool does not fit beside Panels");
       back.focus();
       dock.beginMapClick({lat: 43, lng: -93});
       dock.showFeatureInspector({activate: false});
@@ -569,19 +581,21 @@
       filter.focus();
       filter.click();
       check(dock.activeTool === "filter" && home.hidden && isReachable(back), "Returning to the layer filter left the directory visible");
-      directoryButton("open-settings").click();
       dock.showRasterClips();
+      directoryButton("open-settings").click();
       const closeSettings = directoryButton("close-settings");
       closeSettings.focus();
       const browserBack = new KeyboardEvent("keydown", {key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true});
       check(closeSettings.dispatchEvent(browserBack) && document.activeElement === closeSettings,
         "The directory consumed the browser Back shortcut");
       closeSettings.click();
-      check(dock.activeTool === "home" && document.querySelector("#settings-panel").hidden && document.activeElement === title,
-        "Closing a retained task must keep the directory open and restore its keyboard focus");
+      check(dock.activeTool === "raster-clips" && document.querySelector("#settings-panel").hidden && document.activeElement === back,
+        "Closing Settings must restore the previous panel and focus the tool chooser");
+      back.click();
       directoryButton("map-inspection-tab-raster-clips").click();
       check(dock.activeTool === "raster-clips", "Closing Settings lost the separate raster download");
       dock.hideRasterClips();
+      back.click();
       const pendingClose = directoryButton("close-vector-inspector");
       pendingClose.focus();
       dock.hideFeatureInspector();
@@ -606,7 +620,7 @@
       const models = new ModelsController({
         api, jobs, view: new ModelsView(document), getContext: () => ({rasters: [raster], area}),
         onOpen: () => dock.showModels(), onClose: () => dock.hideModels(), closeVectorFilter() {},
-        onPageLocation: page => dock.setToolPage("models", page),
+        onPageLocation: (page, setup) => dock.setToolPage("models", page, setup),
       });
       const unsubscribe = dock.subscribeActiveTool(tool => models.setActive(tool === "models"));
       const heading = document.querySelector("#models-heading"), back = document.querySelector("#models-back");
@@ -652,11 +666,12 @@
         const destination = document.getElementById(previous.getAttribute("aria-labelledby"));
         check(destination?.textContent === "Back to " + model.title, "Back must identify the exact return destination for assistive technology");
         const chooser = document.querySelector("#map-tool-chooser"), hide = document.querySelector("#toggle-map-inspection-dock");
-        const [chooseBox, backBox, hideBox] = [chooser, previous, hide].map(button => button.getBoundingClientRect());
-        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= backBox.left && backBox.right <= hideBox.left &&
+        const [chooseBox, panelBox, backBox, hideBox] = [chooser, document.querySelector("#open-panels"), previous, hide]
+          .map(button => button.getBoundingClientRect());
+        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= panelBox.left && panelBox.right <= backBox.left && backBox.right <= hideBox.left && hideBox.right <= innerWidth &&
           Math.min(chooseBox.bottom, backBox.bottom, hideBox.bottom) > Math.max(chooseBox.top, backBox.top, hideBox.top) &&
-          [chooseBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
-          "Choose a tool, Back and Hide panel must fit in order on one row with usable targets");
+          [chooseBox, panelBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
+          "Choose a tool, Panels, Back and Hide panel must fit in order on one row with usable targets");
         previous.focus();
         await settleLayout();
         check(getComputedStyle(destination).opacity > 0 && isReachable(previous), "Focusing Back must reveal the destination");
@@ -793,7 +808,8 @@
         "The histogram lost its own adjacent close action");
       closeHistogram.focus();
       closeHistogram.click();
-      check(!closeHistogram.checkVisibility() && !home.hidden && document.activeElement === heading, "Closing the histogram lost home focus");
+      check(!closeHistogram.checkVisibility() && isReachable(document.activeElement) && inspection.activeTool === "settings",
+        "Closing a background histogram interrupted Settings or lost keyboard focus");
       directoryButton("close-settings").click();
       directoryButton("map-inspection-tab-filter").click();
       check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");

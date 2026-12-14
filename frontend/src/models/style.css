@@ -56,7 +56,7 @@
 .models-habitat-map-choice .models-help { flex-basis: 100%; }
 #models-library-count { float: right; color: var(--text-2); font-size: var(--font-size-support); margin-top: 5px; }
 #models-library { --library-inset: 19px; }
-.models-search, #models-library-items { margin-inline: calc(-1 * var(--library-inset)); }
+.models-search, #models-library-items, #models-library > .models-topic { margin-inline: calc(-1 * var(--library-inset)); }
 .models-search {
   display: flex; align-items: center; position: sticky; top: -17px; z-index: 1;
   background: var(--surface-1); padding: 6px var(--library-inset) 13px; margin-top: -6px;

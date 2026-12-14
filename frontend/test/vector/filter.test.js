@@ -87,6 +87,8 @@ test("reopening a filter uses changes accepted elsewhere instead of closed-edito
     controls.open("quakes");
     const input = controls.rules.children[0].children[2];
     input.value = ""; input.dispatchEvent(new Event("input"));
+    controls.open("quakes");
+    assert.equal(controls.rules.children[0].children[2].value, "", "Opening the same layer keeps unfinished edits");
     controls.close();
     target.filter = filter(2024);
     controls.open("quakes");
