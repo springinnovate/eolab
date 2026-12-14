@@ -7,8 +7,11 @@ import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
 import {redeemCatalogKey} from "../src/catalog-access-client.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
-test("Ask opens with guidance and separate controls for sending and resizing", async () => {
+test("AskEO opens with guidance and separate controls for sending and resizing", async () => {
     const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
+    const launcher = markup.match(/<button id="open-ask-eolab"[\s\S]*?<\/button>/)?.[0];
+    assert.match(launcher, /<strong>AskEO<\/strong>/);
+    assert.match(markup, /id="ask-eolab-heading">AskEO<\/span>/);
     const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.ok(greeting?.trim());
     assert.doesNotMatch(greeting, /<button\b/);
@@ -16,7 +19,7 @@ test("Ask opens with guidance and separate controls for sending and resizing", a
     assert.match(send, /type="submit"/);
     assert.match(send, /aria-label="Send question"/);
     assert.match(send, /<svg aria-hidden="true"/);
-    assert.match(markup, /<button id="ask-resize" type="button"[^>]*aria-label="Resize [^"]*arrow keys"/);
+    assert.match(markup, /<button id="ask-resize" type="button"[^>]*aria-label="Resize AskEO with the arrow keys"/);
 });
 
 /** Exercise the real key form and panel against deterministic same-origin replies.
@@ -61,9 +64,11 @@ async function exerciseConversation(context) {
     panel.setActive(true);
     await nextEvent();
     assert.ok(get("ask-form").hidden);
+    assert.equal(get("ask-status").textContent, "AskEO requires an access key.");
     get("ask-unlock").click();
     await nextEvent();
     assert.ok(get("catalog-key-dialog").open);
+    assert.equal(get("catalog-key-title").textContent, "AskEO access");
     get("catalog-key-value").value = "Ask key";
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
@@ -77,6 +82,7 @@ async function exerciseConversation(context) {
     await nextEvent();
     assert.deepEqual(submitted[0],{question:"Find rainfall.",history:[],workspace});
     const reply = get("ask-transcript").children[1];
+    assert.equal(reply.querySelector("h3").textContent, "AskEO");
     const paragraph = reply.querySelector("p");
     assert.equal(paragraph.querySelector("b"), null);
     assert.equal(paragraph.querySelector("sup")?.textContent, "[1]");
@@ -379,7 +385,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(get("ask-form").hidden, true);
     assert.equal(get("catalog-key-value").value, "");
     assert.match(get("catalog-key-groups").textContent, /basins/);
-    assert.match(get("catalog-key-status").textContent, /does not include Ask EOLab/);
+    assert.match(get("catalog-key-status").textContent, /does not include AskEO.*“Allow AskEO”/);
     assert.equal(doc.activeElement, get("catalog-key-value"));
     get("catalog-key-value").value = "Ask key";
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
@@ -388,7 +394,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(doc.activeElement, get("ask-question"));
     get("catalog-key-open").click();
     await nextEvent();
-    assert.match(get("catalog-key-groups").textContent, /basins, Ask EOLab/);
+    assert.match(get("catalog-key-groups").textContent, /basins, AskEO/);
     panel.destroy();
 });
 

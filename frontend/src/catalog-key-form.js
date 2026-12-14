@@ -28,7 +28,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     async function showBrowserAccess(revision, confirmed) {
         const access = confirmed ?? await getBrowserKeyAccess();
         if (!dialog.open || revision !== latestRevision) return null;
-        const names = [...access.groups, ...(access.ask_enabled ? ["Ask EOLab"] : [])];
+        const names = [...access.groups, ...(access.ask_enabled ? ["AskEO"] : [])];
         groups.textContent = names.length ? "Active access: " + names.join(", ") : "";
         forgetHelp.hidden = forget.hidden = !names.length;
         return access;
@@ -41,7 +41,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     async function openKeyDialog(onAskUnlocked = null) {
         const revision = ++latestRevision;
         focusQuestion = onAskUnlocked;
-        title.textContent = focusQuestion ? "Ask EOLab access" : catalogTitle;
+        title.textContent = focusQuestion ? "AskEO access" : catalogTitle;
         value.value = "";
         groups.textContent = "";
         recheck.hidden = forgetHelp.hidden = forget.hidden = true;
@@ -52,7 +52,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     }
 
     /** Return from the key dialog to a question after Ask confirms access.
-     * @param {{enabled:boolean,authorized:boolean}|null} ask Current Ask access check.
+     * @param {{enabled:boolean,authorized:boolean}|null} ask Current AskEO access check.
      * @returns {boolean} Whether the dialog closed and focus returned to Ask.
      */
     function returnToQuestion(ask) {
@@ -122,13 +122,13 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
                 status.textContent = redemption.warning;
                 value.focus();
             } else if (!focusQuestion) status.textContent = "Access saved in this browser.";
-            else if (!ask) status.textContent = "Could not check Ask access. Close this dialog and choose Check access again.";
-            else if (!ask.enabled) status.textContent = "Ask EOLab is not enabled on this site.";
+            else if (!ask) status.textContent = "Could not check AskEO access. Close this dialog and choose Check access again.";
+            else if (!ask.enabled) status.textContent = "AskEO is not enabled on this site.";
             else if (!access.ask_enabled && access.groups.length) {
-                status.textContent = "This key does not include Ask EOLab. Ask your administrator for a key with “Use Ask EOLab” enabled.";
+                status.textContent = "This key does not include AskEO. Ask your administrator for a key with “Allow AskEO” selected.";
                 value.focus();
             } else {
-                status.textContent = "Could not confirm Ask access. Check that this site can save cookies.";
+                status.textContent = "Could not confirm AskEO access. Check that this site can save cookies.";
             }
         } catch (error) {
             if (revision === latestRevision) status.textContent = error.message;

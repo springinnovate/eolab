@@ -48,7 +48,7 @@ async function readAnswer(response, preview) {
  * @param {Document} doc Map document containing the Ask page.
  * @param {Object} options Actions provided by browser composition.
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
- * @param {(focusQuestion:()=>void)=>Promise<void>} options.unlock Open key entry and return focus after confirmed Ask access.
+ * @param {(focusQuestion:()=>void)=>Promise<void>} options.unlock Open key entry and return focus after confirmed AskEO access.
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation, add its dataset or reveal its existing layer.
@@ -104,21 +104,21 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         accessRead = read;
         try {
             const response = await request("/api/ask/status", {cache:"no-store",signal:read.signal});
-            if (!response.ok) throw new Error("Could not check Ask access.");
+            if (!response.ok) throw new Error("Could not check AskEO access.");
             const access = await response.json();
             if (read.signal.aborted) return null;
             authorized = access.enabled && access.authorized;
             enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
-            if (!pending) status.textContent = !access.enabled ? "Ask EOLab is not enabled on this site." :
-                authorized ? "" : "Ask EOLab requires an access key.";
+            if (!pending) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
+                authorized ? "" : "AskEO requires an access key.";
             return access;
         } catch (error) {
             if (read.signal.aborted) return null;
             authorized = false;
             enterKey.hidden = true;
             retry.hidden = false;
-            status.textContent = "Couldn’t check Ask access.";
+            status.textContent = "Couldn’t check AskEO access.";
             return null;
         } finally {
             if (accessRead === read && !read.signal.aborted) {
@@ -269,7 +269,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         const content = doc.createElement("div");
         content.className = "ask-markdown";
         const user = appendMessage("You", prompt);
-        const answer = appendMessage("Ask EOLab", content);
+        const answer = appendMessage("AskEO", content);
         updateControls();
         status.textContent = "Waiting for an answer…";
         const answerNumber = navigation.begin(answer);
@@ -283,7 +283,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             if (!response.ok) {
                 const error = await response.json().catch(() => null);
                 const message = typeof error?.detail === "string" && error.detail ? error.detail :
-                    response.status === 403 ? "Enter an EOLab key with Ask access." : retryQuestion;
+                    response.status === 403 ? "Enter an EOLab key with AskEO access." : retryQuestion;
                 throw Object.assign(new Error(message), {status:response.status});
             }
             const reply = await readAnswer(response, preview => {

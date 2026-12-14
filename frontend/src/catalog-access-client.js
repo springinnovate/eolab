@@ -7,7 +7,7 @@ let pendingChange = Promise.resolve();
  * @param {string} path Same-origin catalog session endpoint.
  * @param {"POST"|"DELETE"} method Requested change.
  * @param {string} [block] Complete pasted key for redemption.
- * @returns {Promise<string|null|undefined>} Redeemed group, null for an Ask-only key or undefined for other changes.
+ * @returns {Promise<string|null|undefined>} Redeemed group, null for an AskEO-only key or undefined for other changes.
  * @throws {Error} If the server rejects the request or cannot be reached.
  */
 function changeCatalogAccess(path, method, block) {
@@ -66,7 +66,7 @@ export function forgetCatalogAccess() {
 }
 
 /**
- * Read the folder groups and Ask EOLab permission currently available to this browser.
+ * Read the folder groups and AskEO permission currently available to this browser.
  * @returns {Promise<{groups:string[],ask_enabled:boolean}>} Active key grants.
  * @throws {Error} If the groups cannot be retrieved.
  */

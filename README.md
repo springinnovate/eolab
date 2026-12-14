@@ -62,8 +62,8 @@ EOLab puts satellite observations, climate projections and environmental models 
 </table>
 <table align="right">
   <tr><td align="center">
-    <a href="#ask-eolab" title="Jump to the Ask EOLab section">
-      <p>Ask EOLab</p>
+    <a href="#askeo" title="Jump to the AskEO section">
+      <p>AskEO</p>
       <picture>
         <source media="(max-width: 359px)" srcset="docs/images/eolab-nav-ask.png" width="90">
         <source media="(max-width: 409px)" srcset="docs/images/eolab-nav-ask.png" width="110">
@@ -158,7 +158,7 @@ In **Style raster**, click the gradient to add a color stop. Drag a marker to mo
 
 ![Selected power plants appear in yellow. A scatterplot highlights the 852 MW plant commissioned in 2003 above a dotted line showing the worldwide mean.](docs/images/eolab-power-plants.jpg)
 
-## Ask EOLab
+## AskEO
 
 EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. From the agent’s answer, open a model, add a layer or inspect its catalog entry.
 
@@ -167,11 +167,11 @@ Ask “What other data would help?” for alternatives, or refer to a numbered s
 For the [Nairobi runoff comparison](#modeling-platform), the agent recommends HydroBASINS and explains why the annual rainfall layer on the map can’t supply a single storm’s rainfall total.
 
 <p align="center">
-  <a href="docs/images/eolab-ask-nairobi-question.png"><img src="docs/images/eolab-ask-nairobi-question.png" width="405" alt="Ask EOLab recommends a sub-basin and explains how to define where forest restoration would happen."></a>
-  <a href="docs/images/eolab-ask-nairobi-tools.png"><img src="docs/images/eolab-ask-nairobi-tools.png" width="405" alt="Ask EOLab explains how to interpret the runoff difference and offers buttons to add HydroBASINS or open either runoff tool."></a>
+  <a href="docs/images/eolab-ask-nairobi-question.png"><img src="docs/images/eolab-ask-nairobi-question.png" width="405" alt="AskEO recommends a sub-basin and explains how to define where forest restoration would happen."></a>
+  <a href="docs/images/eolab-ask-nairobi-tools.png"><img src="docs/images/eolab-ask-nairobi-tools.png" width="405" alt="AskEO explains how to interpret the runoff difference and offers buttons to add HydroBASINS or open either runoff tool."></a>
 </p>
 
-You can also ask who can open a file in **Your uploads** or what a shared map reveals. Ask EOLab sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
+You can also ask who can open a file in **Your uploads** or what a shared map reveals. AskEO sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
 
 ## Deploy EOLab
 

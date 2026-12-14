@@ -1279,7 +1279,7 @@
         inspection.returnFromDirectory();
         await settleLayout();
         check(bars.every(bar => bar.hidden) && !workbench.inert && submissions === runsAtExit,
-          "Opening Ask EOLab after exit must leave the data controls unlocked without restarting the heat map");
+          "Opening AskEO after exit must leave the data controls unlocked without restarting the heat map");
         by("toggle-catalog-workspace").click();
         check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
         by("toggle-map-layers").click();
