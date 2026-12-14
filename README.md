@@ -3,17 +3,17 @@
 EOLab puts satellite observations, climate projections and environmental models on one open-source web map. Track a hurricane hour by hour, find where earthquake and landslide hazards overlap or test a reforestation plan against a 50 mm storm.
 
 <p align="center">
-  <a href="#data-catalog"><picture><source
+  <a href="#data-catalog" title="Jump to the data catalog section"><picture><source
     media="(max-width: 699px)" srcset="docs/images/eolab-nav-catalog.png" width="408"><img
     src="docs/images/eolab-nav-catalog.png" width="49%" alt="Data catalog — search results and dataset details for projected heat through 2100"></picture></a>
-  <a href="#modeling-platform"><picture><source
+  <a href="#modeling-platform" title="Jump to the modeling section"><picture><source
     media="(max-width: 699px)" srcset="docs/images/eolab-nav-modeling.png" width="408"><img
     src="docs/images/eolab-nav-modeling.png" width="49%" alt="Modeling — Amazon river basins and the water models in Data tools"></picture></a>
   <br>
-  <a href="#visualization-platform"><picture><source
+  <a href="#visualization-platform" title="Jump to the visualization section"><picture><source
     media="(max-width: 699px)" srcset="docs/images/eolab-nav-visualization.png" width="408"><img
     src="docs/images/eolab-nav-visualization.png" width="49%" alt="Visualization — a heat map of Nepal and the cutoffs for three raster layers"></picture></a>
-  <a href="#ask-eolab"><picture><source
+  <a href="#ask-eolab" title="Jump to the Ask EOLab section"><picture><source
     media="(max-width: 699px)" srcset="docs/images/eolab-nav-ask.png" width="408"><img
     src="docs/images/eolab-nav-ask.png" width="49%" alt="Ask EOLab — the Nairobi forest restoration question and the modeled change in runoff"></picture></a>
 </p>
