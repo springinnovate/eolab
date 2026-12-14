@@ -1183,9 +1183,7 @@ function samplingComposition(h, drawings = []) {
     /** Refresh accepted source snapshots through the actual root's layer-change statements.
      * @return {void}
      */
-    const refresh = () => new Function("vectorSampling", "summarySampling",
-        main.match(/        vectorSampling\?\.refresh\(\);\s*summarySampling\?\.refresh\(\);/)[0])
-        (composed?.vectorSampling, composed?.summarySampling);
+    const refresh = () => composed?.summarySampling.refresh();
     const adapter = {
         describeSource: () => ({geometryKind: "polygon", selection: CATALOG_SELECTION, source: {collectionId: CATALOG_SELECTION.collectionId,
             itemId: CATALOG_SELECTION.itemId}, fields}),
@@ -1223,7 +1221,7 @@ function samplingComposition(h, drawings = []) {
     };
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
     const editor = main.slice(main.indexOf("    let modelFilterControls = null;"), main.indexOf("    models = new ModelsController({"));
-    const workflows = main.slice(main.indexOf("    vectorSampling = new VectorSamplingController({"),
+    const workflows = main.slice(main.indexOf("    summarySampling = new VectorSamplingController({"),
         main.indexOf("    const vectorStyleControls = new VectorStyleControls();"));
     const mapHandoff = main.slice(main.indexOf("        onSamplingAreaChange: "),
         main.indexOf("        onSamplingMethodChange: ")).trim().slice(0, -1);
@@ -1239,10 +1237,10 @@ function samplingComposition(h, drawings = []) {
         "createVectorSamplingArea", "VectorSelectionOverlay", "leafletMap", "L", "mapInspection", "mapLayerController",
         "vectorMapLayerAdapter", "annotations", "processingApi", "rasterSeries", "updateRasterSeriesArea",
         "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "polygonSamplingArea", "rasterClips", "resultLocator", "modelVectorSources", `
-        let vectorFilterControls, vectorSampling, summarySampling, modelArea, modelAreaDescription;
-        let clipAreaMode = "box", latestClipBox = null, selectedPolygonChoices = [];
+        let vectorFilterControls, summarySampling, modelArea, modelAreaDescription;
+        let latestClipBox = null;
         ${editor} ${workflows}
-        return {vectorFilterControls, vectorSampling, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
+        return {vectorFilterControls, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
         VectorSamplingController, VectorSamplingView, createArea, class {load() {} clear() {}}, viewport, leaflet, inspection,
         layers, adapter, {filterTarget: () => null, summaryTargets: () => drawings.map(layer => annotationSummaryTarget(layer.key, layer)),
             describeVectorLayers: () => drawings.map(layer => describeDrawingVectorLayer({...layer, label: layer.name}))},
@@ -1259,7 +1257,7 @@ function samplingComposition(h, drawings = []) {
             if (area?.selection) updateArea({kind: "catalogSelection", catalogSelection: area.selection}, area.label);
         }},
         {refreshMapArea() {}}, EMPTY_VECTOR_FILTER, annotationSummaryPolygons, polygonSamplingArea,
-        {setSelection: area => clipAreas.push(area)}, {setPolygon() {}}, modelVectorSources);
+        {setSamplingBox: area => clipAreas.push(area)}, {setPolygon() {}}, modelVectorSources);
     h.controller.onAreaChoice = (choice, explicit) => {
         if (!explicit) return;
         if (choice === "vector") void composed.summarySampling.use();
@@ -1280,66 +1278,28 @@ function samplingComposition(h, drawings = []) {
         },
         /** Release callbacks, source reads and the fake global document. @return {void} */
         close() {
-            composed.vectorFilterControls.destroy(); composed.vectorSampling.destroy(); composed.summarySampling.destroy();
+            composed.vectorFilterControls.destroy(); composed.summarySampling.destroy();
             globalThis.document = oldDocument;
         },
     };
 }
 
-test("a download accepts all 501 committed polygons in a shared layer through the model vector input", async () => {
-    const layer = {key: "local:annotation:survey", name: "Survey plots", filter: EMPTY_VECTOR_FILTER,
-        polygons: Array.from({length: 501}, (_, i) => ({id: String(i), name: String(i), note: "",
-            vertices: [[0, 0], [2, 0], [1, 2]]}))};
-    const h = fixture(), c = samplingComposition(h, [layer]);
-    try {
-        const selected = await c.vectorSampling.choose(layer.key);
-        assert.equal(selected?.matched, 501, c.vectorSampling.views[0].elements.status.textContent);
-        assert.deepEqual(c.clipAreas.at(-1), {kind: "catalogSelection",
-            catalogSelection: {kind: "localVector", key: layer.key, filter: EMPTY_VECTOR_FILTER}});
-        assert.deepEqual(c.uploaded, []);
-    } finally { c.close(); h.close(); }
-});
-
-test("the clip picker replaces a prior box with the filtered drawing and preserves independent statistics", async () => {
+test("retrieving a sampling box preserves independent polygon statistics", async () => {
     const layer = {key: "local:annotation:maui", name: "Maui drawings",
         polygons: [{name: "Maui", note: "", vertices: [[0, 0], [2, 0], [1, 2]]},
             {name: "Other", note: "", vertices: [[3, 0], [5, 0], [4, 2]]}],
         filter: {enabled: true, match: "all", rules: [{field: "name", operator: "eq", value: "Maui"}]}};
     const h = fixture(), c = samplingComposition(h, [layer]);
     try {
-        const layerOptions = c.vectorSampling.views[0].elements.layer.children;
-        assert.ok(layerOptions.some(option => option.textContent === "Maui drawings"));
         assert.deepEqual(c.uploaded, [], "listing layers performs no upload");
         await c.summarySampling.choose("countries");
         const capturedArea = h.controller.getSelectedArea();
         c.onSamplingAreaChange(box(0), {waitingForPolygons: false, invalidatedArea: null});
         c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
         assert.deepEqual(c.clipAreas, [box(0)], "unrelated histogram preparation preserves the clip draft");
-        c.onSamplingAreaChange(box(0), {waitingForPolygons: false, invalidatedArea: null});
-
-        const read = c.vectorSampling.choose(layer.key);
-        assert.equal(c.clipAreas.at(-1), null, "the old box cannot be submitted during drawing preparation");
-        c.onSamplingAreaChange(null, {waitingForPolygons: true, invalidatedArea: null});
-        const selected = await read;
-        const selectedArea = {kind: "catalogSelection", catalogSelection: {
-            kind: "localVector", key: layer.key, filter: layer.filter,
-        }};
-        assert.deepEqual(selected.selection, selectedArea.catalogSelection);
-        assert.deepEqual(c.clipAreas.at(-1), selectedArea);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
         assert.deepEqual(c.uploaded, []);
         assert.deepEqual(c.histogramAreas, []);
-        assert.match(c.vectorSampling.views[0].elements.status.textContent, /Sampling 1 of 2 features/);
-
-        layer.polygons[0].vertices[1] = [3, 0];
-        c.refresh(); await flush();
-        assert.deepEqual(c.uploaded, []);
-        assert.deepEqual(c.released, []);
-        assert.deepEqual(c.clipAreas.at(-1), selectedArea, "the filter stays live until submission");
-        layer.filter.rules[0].value = "Missing";
-        c.refresh(); await flush();
-        assert.equal(c.clipAreas.at(-1), null);
-        assert.match(c.vectorSampling.views[0].elements.status.textContent, /No polygons match this filter/);
         assert.deepEqual(h.controller.getSelectedArea(), capturedArea);
     } finally { c.close(); h.close(); }
 });
@@ -1389,7 +1349,7 @@ test("zooming to filtered features preserves statistics inputs and rejects obsol
         return new Promise(resolve => pendingExtents.push({input: JSON.parse(options.body), signal: options.signal, resolve}));
     };
     try {
-        await h.open(); h.view.actions.onArea("vector"); await c.vectorSampling.choose("countries"); await c.summarySampling.choose("countries"); await h.tick();
+        await h.open(); h.view.actions.onArea("vector"); await c.summarySampling.choose("countries"); await h.tick();
         const captured = h.view.state.area.area, initialCalls = h.requests.length;
         c.vectorFilterControls.open("countries");
         c.vectorFilterControls.zoomButton.dispatchEvent(new Event("click")); await flush();

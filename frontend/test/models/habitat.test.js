@@ -1722,7 +1722,7 @@ test("a saved feature pick identifies the source layer before adding it and keep
     assert.equal(add.textContent, "Add source layer and zoom to selected features");
     add.dispatchEvent(new Event("click")); await settle();
     assert.deepEqual(areas, [picked]);
-    assert.match(controls.mapStatus.textContent, /entire layer/);
+    assert.match(controls.mapStatus.textContent, /whole layer/);
 });
 
 test("changing the area, input mode or draft cancels only unfinished map additions", async t => {

@@ -1,7 +1,6 @@
 /** Present one map item's GeoTIFF choices and owned result beside its Download button. */
-import { processingDownloadUrl } from "./api.js";
 import { ACTIVE_JOB_STATES } from "./jobs.js";
-import { describeClipArea, describeJobProgress, formatDownloadBytes } from "./presentation.js";
+import { describeClipArea } from "./presentation.js";
 
 /** Anchor a nonmodal download dialog to the current button, including after map rows are rebuilt. */
 export class RasterDownloadSheet {
@@ -11,7 +10,7 @@ export class RasterDownloadSheet {
     constructor({document, map, list, scrollContainer, getButton}) {
         Object.assign(this, {document, map, list, scrollContainer, getButton});
         this.window = document.defaultView;
-        this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "cancel", "file-link", "new", "polygon-choice", "polygon-layer"]
+        this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "new", "polygon-choice", "polygon-layer"]
             .map(name => [name, document.getElementById(`raster-download-${name}`)]));
         this.radios = [...this.elements.areas.querySelectorAll("input")];
         this.key = null;
@@ -19,7 +18,7 @@ export class RasterDownloadSheet {
     }
 
     /** Connect local file actions to the session's clip controller.
-     * @param {{onChoice:(choice:string)=>void,onPolygonLayer:(key:string)=>void,onClose:(focus:boolean)=>void,onPrepare:()=>Promise<void>,onCancel:()=>Promise<void>,onNew:()=>void}} handlers Download actions.
+     * @param {{onChoice:(choice:string)=>void,onPolygonLayer:(key:string)=>void,onClose:(focus:boolean)=>void,onPrepare:()=>Promise<void>,onNew:()=>void}} handlers Download actions.
      * @return {void}
      */
     bind(handlers) {
@@ -32,7 +31,6 @@ export class RasterDownloadSheet {
             else handlers.onChoice(event.target.value);
         }, options);
         this.elements.prepare.addEventListener("click", () => void handlers.onPrepare(), options);
-        this.elements.cancel.addEventListener("click", () => void handlers.onCancel(), options);
         this.elements.new.addEventListener("click", handlers.onNew, options);
     }
 
@@ -124,25 +122,23 @@ export class RasterDownloadSheet {
         sheet.style.setProperty("--download-arrow-y", `${Math.max(9, Math.min(center - y, height - 9))}px`);
     }
 
-    /** Show the selected layer, actual area choices, file status and the owned GeoTIFF link.
+    /** Show the selected area and any earlier request that still needs confirmation.
      * @param {{source:Object,choice:string,areas:Object,viewportError:string,jobId:string|null}} draft Captured map-item context.
-     * @param {Object|null} job Job accepted for this row, when present in session history.
-     * @param {{pending:Object|null,blocked:boolean,submitting:boolean,cancelling:boolean,error:string}} state Shared submission state as applicable to this row.
+     * @param {Object|undefined} job Job accepted for this row, when present in session history.
+     * @param {{pending:Object|null,submitting:boolean,error:string}} state Session recovery and submission state.
      * @return {void}
-     * @throws {Error} If the server supplies an invalid result URL.
      */
-    render(draft, job, {pending, blocked, submitting, cancelling, error}) {
+    render(draft, job, {pending, submitting, error}) {
         const e = this.elements;
         e.source.textContent = draft.source.label;
-        const ready = job?.status === "ready" && !!job.result;
         const working = job && ACTIVE_JOB_STATES.has(job.status);
         e.areas.hidden = !!draft.jobId || !!pending;
         for (const radio of this.radios) {
             const area = draft.areas[radio.value];
             radio.checked = radio.value === draft.choice;
-            radio.disabled = (radio.value === "polygons" ? !draft.polygonChoices?.length : !area) || !!pending || blocked;
+            radio.disabled = (radio.value === "polygons" ? !draft.polygonChoices?.length : !area) || !!pending;
             const detail = radio.parentElement.querySelector("small");
-            if (radio.value === "box") detail.textContent = area ? describeClipArea(area) : "Set a sampling box on the map";
+            if (radio.value === "box") detail.textContent = area ? describeClipArea(area, {detailsOnly: true}) : "Set a sampling box on the map";
             if (radio.value === "polygons") {
                 const choice = draft.polygonChoices?.find(item => item.key === draft.polygonKey);
                 detail.textContent = choice ? choice.label + " · " + choice.count.toLocaleString() + (choice.count === 1 ? " polygon" : " polygons")
@@ -161,23 +157,15 @@ export class RasterDownloadSheet {
             }));
         }
         e["polygon-layer"].value = draft.polygonKey ?? "";
-        e.file.textContent = ready ? `${job.result.filename} · ${formatDownloadBytes(job.result.bytes)}` : "GeoTIFF · Original pixel values and resolution";
-        const status = blocked ? "Open Download raster under Choose a tool to check an earlier request."
-            : error || (pending ? submitting ? "Preparing your download…" : "Couldn’t confirm whether the download started."
-            : job ? job.error?.detail || (ready ? "File ready" : describeJobProgress(job))
-            : draft.jobId ? "This download is no longer available." : "");
+        e.file.hidden = !!draft.jobId && !pending;
+        e.file.textContent = pending ? `${pending.label} · ${describeClipArea(pending.area)}` : "GeoTIFF · Original resolution · Up to 1 GB";
+        const status = pending ? submitting ? "Preparing download…" : `Couldn’t confirm whether the download of “${pending.label}” started.`
+            : error || (draft.jobId && !job ? "This download is no longer available." : "");
         if (e.status.textContent !== status) e.status.textContent = status;
-        e.prepare.hidden = !!draft.jobId;
-        e.prepare.disabled = blocked || submitting || (!pending && !draft.areas[draft.choice]);
+        e.prepare.hidden = !!draft.jobId && !pending;
+        e.prepare.disabled = submitting || (!pending && !draft.areas[draft.choice]);
         e.prepare.textContent = pending ? submitting ? "Preparing…" : "Check download" : "Prepare GeoTIFF";
-        e.cancel.hidden = !working;
-        e.cancel.disabled = cancelling || job?.status === "cancelling";
-        e.new.hidden = !draft.jobId || !!working;
-        e["file-link"].hidden = !ready;
-        if (ready) {
-            e["file-link"].href = processingDownloadUrl(job.result.url, job.jobId, "result");
-            e["file-link"].download = job.result.filename;
-        } else e["file-link"].removeAttribute("href");
+        e.new.hidden = !draft.jobId || !!working || !!pending;
         this.position();
     }
 

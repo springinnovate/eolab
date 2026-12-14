@@ -289,13 +289,14 @@ export class TemporalScrubber {
         const next = this.#neighbor(1);
         if (this.playing && !next && !this.replay && !this.action && ready) this.pause();
         const [date, clock] = drawn ? dateParts(drawn.time, t.period, drawn.intervalStart) :
-            [frame?.outsideViewport && ready ? "Outside map area" : failed ? "Unavailable" : "Loading…", ""];
+            [frame?.outsideViewport && ready ? "Outside visible map area" : failed ? "Unavailable" : "Loading…", ""];
         c.onDate.textContent = date; c.onHour.textContent = clock; c.onHour.hidden = !clock;
         this.range.render(this.layer, drawn ? [date,clock].filter(Boolean).join(" ") : "",
             frame?.variable === t.variable ? frame.range : null,
             frame?.outsideViewport ? "outside" : this.phase);
         if (this.root.hidden) return;
-        c.jump.setAttribute("aria-label", "Jump to date. On map, " + [date, clock].filter(Boolean).join(" "));
+        const jumpLabel = drawn ? "Jump to date. On map, " : "Jump to date. ";
+        c.jump.setAttribute("aria-label", jumpLabel + [date, clock].filter(Boolean).join(" "));
         c.jump.disabled = !axis;
         c.back.disabled = !this.#neighbor(-1); c.forward.disabled = !next;
         c.time.disabled = !axis || (axis.count < 2 && t.time === axis.time(0));

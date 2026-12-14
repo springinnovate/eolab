@@ -56,8 +56,6 @@ test("RasterControlsView owns style values and semantic control events", () => {
         onSampleWindowRangeInput: (value) => received.push(["range", value]),
         onSampleWindowNumberInput: (value) => received.push(["number", value]),
         onSampleWindowNumberChange: (value) => received.push(["change", value]),
-        onClearSampleWindow: () => received.push(["whole"]),
-        onUseMapWindow: () => received.push(["box"]),
     });
     documentContext
         .querySelector("#raster-minimum-color")
@@ -87,71 +85,22 @@ test("RasterControlsView owns style values and semantic control events", () => {
     assert.deepEqual(received, [["style", true], ["range", "80"]]);
 });
 
-test("RasterControlsView exposes accessible explicit histogram-area choices", () => {
+test("RasterControlsView describes the active sampling area and box state", () => {
     const documentContext = new FakeRasterControlDocument();
     const view = new RasterControlsView(documentContext);
-    const received = [];
-    view.bind({
-        onStyleInput() {},
-        onStyleChange() {},
-        onPaletteChange() {},
-        onResetStyle() {},
-        onRetryStatistics() {},
-        onSampleWindowRangeInput() {},
-        onSampleWindowNumberInput() {},
-        onSampleWindowNumberChange() {},
-        onClearSampleWindow: () => received.push("whole"),
-        onUseMapWindow: () => received.push("box"),
-        onUseVectorArea: () => received.push("vector"),
-    });
     view.setSamplingAreaMode(
         "catalogSelection",
         "AOI · area.gpkg · boundary"
     );
     assert.equal(view.isSamplingBoxSelected(), false);
-    const wholeChoice = documentContext.querySelector(
-        "#clear-raster-sample-window"
-    );
-    const mapBoxChoice = documentContext.querySelector(
-        "#use-map-window-for-raster"
-    );
-    const vectorChoice = documentContext.querySelector("#use-vector-for-raster");
-    vectorChoice.checked = false;
-    wholeChoice.checked = true;
-    wholeChoice.dispatchEvent(new Event("change"));
-    wholeChoice.checked = false;
-    mapBoxChoice.checked = true;
-    mapBoxChoice.dispatchEvent(new Event("change"));
-    assert.equal(view.isSamplingBoxSelected(), true);
-    mapBoxChoice.checked = false;
-    vectorChoice.checked = true;
-    vectorChoice.dispatchEvent(new Event("change"));
-
-    assert.deepEqual(received, ["whole", "box", "vector"]);
     assert.equal(
         documentContext.querySelector("#raster-sampling-area-summary").textContent,
         "AOI · area.gpkg · boundary"
     );
-    view.setClearSampleWindowLabel("Clear selected histogram");
+    view.setSamplingAreaMode("selectedArea");
+    assert.equal(view.isSamplingBoxSelected(), true);
     view.setSamplingAreaMode("none");
-    assert.equal(
-        documentContext.querySelector("#raster-sampling-area-whole-label")
-            .textContent,
-        "Clear selected histogram"
-    );
-    for (const selector of [
-        "#clear-raster-sample-window",
-        "#use-map-window-for-raster",
-    ]) {
-        assert.equal(
-            documentContext.querySelector(selector).checked,
-            false
-        );
-    }
-    assert.throws(
-        () => view.setClearSampleWindowLabel(""),
-        /must not be blank/
-    );
+    assert.equal(view.isSamplingBoxSelected(), false);
 });
 
 test("composed controls present one catalog selection consistently", () => {
@@ -159,7 +108,8 @@ test("composed controls present one catalog selection consistently", () => {
     const view = new RasterControlsView(documentContext);
     for (const mode of ["vector", "catalogSelection"]) {
         view.setSamplingAreaMode(mode, "Vector selection · Peru");
-        assert.equal(documentContext.querySelector("#use-vector-for-raster").checked, true);
+        assert.equal(view.isSamplingBoxSelected(), false);
+        assert.equal(documentContext.querySelector("#raster-sampling-area-summary").textContent, "Vector selection · Peru");
     }
     assert.equal(view.setTemporaryAoiAvailability, undefined);
 });
@@ -207,11 +157,9 @@ test("RasterControlsView delegates retained histogram summaries", () => {
     assert.equal(documentContext.querySelector("#retry-raster-statistics").disabled, false);
 });
 
-test("RasterControlsView updates histogram availability without hiding vector-area editing", () => {
+test("RasterControlsView updates histogram availability independently of area status", () => {
     const documentContext = new FakeRasterControlDocument();
     const view = new RasterControlsView(documentContext);
-    const box = documentContext.querySelector("#use-map-window-for-raster");
-    const vector = documentContext.querySelector("#use-vector-for-raster");
     const histogram = documentContext.querySelector("#raster-histogram");
     const samplingStatus = documentContext.querySelector(
         "#raster-sample-window-status"
@@ -225,8 +173,6 @@ test("RasterControlsView updates histogram availability without hiding vector-ar
     view.setSampleWindowStatus("Selected geographic map window.");
     view.setControlsVisible(false);
 
-    assert.equal(box.disabled, true);
-    assert.equal(vector.disabled, false);
     assert.equal(histogram.hidden, true);
     assert.equal(histogram.getAttribute("aria-busy"), "true");
     assert.equal(
@@ -237,7 +183,6 @@ test("RasterControlsView updates histogram availability without hiding vector-ar
     assert.equal(appearance.hidden, false);
 
     view.setControlsVisible(true);
-    assert.equal(box.disabled, false);
     assert.equal(histogram.hidden, false);
     assert.equal(appearance.hidden, false);
     view.setRenderingControlsAvailable(true);
@@ -331,7 +276,6 @@ test("RasterControlsView exposes the current raster viewer controls", () => {
         "setSampleWindowSize",
         "setSampleWindowInvalid",
         "setSampleWindowStatus",
-        "setClearSampleWindowLabel",
         "setSamplingAreaMode",
         "showHistogramWidget",
         "setRenderingControlsAvailable",

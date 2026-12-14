@@ -19,21 +19,28 @@ export function formatDownloadBytes(bytes) {
     return `${(bytes / divisor).toFixed(1)} ${unit}`;
 }
 
-/** Describe a public plan or run area.
- * @param {Object|null} area Bounds, whole raster or selected polygon area with optional prepared bounds.
- * @return {string} Explicit geographic description for the clip.
+/** Describe the area chosen for a raster download, including its position when available.
+ * @param {Object|null} area Requested area or prepared area with geographic bounds.
+ * @param {{detailsOnly?:boolean}} [options] Show only the dimensions and location below an existing area label.
+ * @return {string} Area description for the download window or history.
  */
-export function describeClipArea(area) {
-    if (!area) return "Choose a sampling box, the entire raster or a polygon layer.";
+export function describeClipArea(area, {detailsOnly = false} = {}) {
+    if (!area) return "Choose an area.";
     if (area.kind === "wholeRaster") return "Entire raster";
-    if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
+    if (area.kind === "samplingBox") {
+        const {sideLengthKm, center} = area.samplingBox;
+        const details = `${sideLengthKm} × ${sideLengthKm} km · center ${center.latitude.toFixed(4)}°, ${center.longitude.toFixed(4)}°`;
+        return detailsOnly ? details : `Sampling box · ${details}`;
+    }
     if (area.kind === "polygonArea") return "Drawn polygons";
     if (area.kind === "catalogSelection" && !Array.isArray(area.bounds)) return "Selected polygons";
     const values = area.selectedBounds
         ? [area.selectedBounds.west, area.selectedBounds.south, area.selectedBounds.east, area.selectedBounds.north]
         : area.bounds;
-    const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? "Selected polygons" : "Sampling box";
-    return `${label} · W ${values[0].toFixed(4)}°, S ${values[1].toFixed(4)}°, E ${values[2].toFixed(4)}°, N ${values[3].toFixed(4)}°`;
+    const details = `W ${values[0].toFixed(4)}°, S ${values[1].toFixed(4)}°, E ${values[2].toFixed(4)}°, N ${values[3].toFixed(4)}°`;
+    if (detailsOnly) return details;
+    const label = area.kind === "polygons" ? "Drawn polygons" : area.kind === "catalogSelection" ? "Selected polygons" : "Visible map area";
+    return `${label} · ${details}`;
 }
 
 /** Format measured work without treating a running count as a total.

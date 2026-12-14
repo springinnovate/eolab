@@ -111,8 +111,8 @@ export function createCatalogSection(documentContext, label) {
 
 /**
  * Return the published file action for one Item Asset.
- * Catalog links carry only collection/Item/Asset identity. Directory geodatabases
- * have no download action because the attachment endpoint serves files.
+ * Map layers owns the primary raster download. The attachment endpoint serves
+ * individual files, so directory geodatabases have no file action.
  * @param {{collection:string,id:string}} item Owning Catalog identity.
  * @param {string} assetKey Asset key in that Item.
  * @param {{href:string,type?:string,"eolab:access"?:{kind:string}}} asset Public Asset.
@@ -122,7 +122,9 @@ export function catalogAssetReference(item, assetKey, asset) {
     const access = asset["eolab:access"]?.kind;
     if (access === "guarded" && !asset["eolab:license-access"]?.allowed?.downloads) return null;
     if (access === "catalog" || access === "guarded") {
-        if (asset.type?.split(";")[0].trim() === "application/vnd.esri.file-geodatabase") {
+        const mediaType = asset.type?.split(";")[0].trim();
+        if (mediaType === "application/vnd.esri.file-geodatabase" ||
+            (assetKey === "data" && mediaType === "image/tiff")) {
             return null;
         }
         const query = new URLSearchParams({

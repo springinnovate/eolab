@@ -581,7 +581,7 @@
       filter.focus();
       filter.click();
       check(dock.activeTool === "filter" && home.hidden && isReachable(back), "Returning to the layer filter left the directory visible");
-      dock.showRasterClips();
+      dock.showVectorTimeSeries();
       directoryButton("open-settings").click();
       const closeSettings = directoryButton("close-settings");
       closeSettings.focus();
@@ -589,12 +589,12 @@
       check(closeSettings.dispatchEvent(browserBack) && document.activeElement === closeSettings,
         "The directory consumed the browser Back shortcut");
       closeSettings.click();
-      check(dock.activeTool === "raster-clips" && document.querySelector("#settings-panel").hidden && document.activeElement === back,
+      check(dock.activeTool === "time-series" && document.querySelector("#settings-panel").hidden && document.activeElement === back,
         "Closing Settings must restore the previous panel and focus the tool chooser");
       back.click();
-      directoryButton("map-inspection-tab-raster-clips").click();
-      check(dock.activeTool === "raster-clips", "Closing Settings lost the separate raster download");
-      dock.hideRasterClips();
+      directoryButton("map-inspection-tab-time-series").click();
+      check(dock.activeTool === "time-series", "Closing Settings lost Compare features");
+      dock.hideVectorTimeSeries();
       back.click();
       const pendingClose = directoryButton("close-vector-inspector");
       pendingClose.focus();
@@ -776,16 +776,9 @@
       inspection.showFilter("Land cover");
       await settleLayout();
       check(isReachable(expandLeft) && isReachable(collapseRight) && isReachable(chooser), "One panel covers the other panel's controls");
-      inspection.showRasterClips();
-      await settleLayout();
-      const clipHeading = document.querySelector("#raster-clips-panel h2"), firstWord = document.createRange();
-      firstWord.setStart(clipHeading.firstChild, 0);
-      firstWord.setEnd(clipHeading.firstChild, "Download".length);
-      check(firstWord.getClientRects().length === 1 && isReachable(expandLeft) && isReachable(chooser),
-        "The tool heading breaks mid-word or covers the left panel tab");
+      check(!document.querySelector("#open-raster-clips, #map-inspection-tab-raster-clips, #raster-clips-panel"), "A second raster download tool is available");
       check(!document.querySelector("#map #raster-sample-window-range, #map-tools-toolbar #raster-sample-window-range, #raster-sampling-tool"),
         "The map still contains a box-width widget");
-      inspection.hideRasterClips();
       collapseRight.click();
       await settleLayout();
       check(document.activeElement === expandRight && !isReachable(chooser), "Hiding the task panel left its navigation active or lost focus");

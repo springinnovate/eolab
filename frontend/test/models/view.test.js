@@ -4,7 +4,7 @@ import { ModelsView } from "../../src/models/view.js";
 import { describeModelProgress } from "../../src/processing/presentation.js";
 import { captureModelSubmission, createModelDraft, modelSourceKey } from "../../src/models/inputs.js";
 import { SUMMARY_MARKUP, SummaryControlDocument } from "../../test-support/processing/summary-document.js";
-import { model, raster, area, invocation, job, clipModel, clipResult, statisticsResult, seriesModel, timeSeriesResult, fileManifest } from "../../test-support/models/fixtures.js";
+import { model, raster, area, selection, invocation, job, clipModel, clipResult, statisticsResult, seriesModel, timeSeriesResult, fileManifest } from "../../test-support/models/fixtures.js";
 
 /** Render the actual Models view over current application markup.
  * @return {Object} View, document, mutable state and action log.
@@ -751,7 +751,24 @@ test("area choices use histogram terminology and follow the map without Update c
     h.state.draft.inputs.area.areaMode = "viewport"; h.state.draft.inputs.area.area = area; h.view.render(h.state);
     assert.equal(h.view.setup.run.disabled, false); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /visible when you choose Run tool/);
     assert.equal(h.view.setup.inputs.area.areaDescription.hidden, false);
+    assert.match(h.view.setup.inputs.area.areaDescription.textContent, /^Visible map area · W 0\.0000°/);
     h.state.draft.inputs.area.area = null; h.view.render(h.state); assert.equal(h.view.setup.run.disabled, true);
+    for (const [filter, label] of [
+        [selection.filter, "Matching features"],
+        [{...selection.filter, enabled: false}, "Whole layer"],
+        [{...selection.filter, lasso: {type: "Polygon", coordinates: [[[0, 0], [0, 1], [1, 1], [0, 0]]]}}, "Selected polygons"],
+    ]) {
+        const area = {kind: "catalogSelection", catalogSelection: {...selection, filter}};
+        h.state.draft = createModelDraft(model, {rasters: [raster], area}, "polygon-source");
+        h.view.render(h.state);
+        assert.equal(labels().at(-1), label);
+    }
+
+    const drawing = {kind: "polygonArea", polygonArea: {id: "a".repeat(32), sha256: "b".repeat(64)}};
+    h.state.draft = createModelDraft(model, {rasters: [raster], area: drawing}, "drawn-polygons");
+    h.view.render(h.state);
+    assert.ok(labels().includes("Drawn polygons"));
+    assert.equal(h.view.setup.inputs.area.areaDescription.textContent, "Drawn polygons");
 });
 
 
@@ -830,6 +847,10 @@ test("clip setup shows supported areas and no summary formula", () => {
     const h = fixture(); h.state.draft = createModelDraft(clipModel, {rasters: [raster], area}, "clip"); h.view.render(h.state);
     assert.deepEqual(h.view.setup.inputs.area.source.children.map(option => option.textContent), ["Choose an area…", "Visible map area", "Sampling box"]);
     assert.deepEqual(h.view.setup.parameters, {}); assert.equal(h.view.setup.run.disabled, false);
+    const installed = {...clipModel, version: "1.1.0"};
+    h.state.draft = createModelDraft(installed, {rasters: [raster], area}, "installed-clip");
+    h.view.render(h.state);
+    assert.match(h.view.setup.introduction.root.querySelector("p").textContent, /visible map area, a sampling box or selected polygons/);
 });
 
 test("clip results offer a GeoTIFF with dimensions and expire correctly", () => {

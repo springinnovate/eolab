@@ -20,7 +20,6 @@ function fixture(canEditStyle = () => true) {
     doc.querySelector('#vector-time-series').hidden = true;
     doc.querySelector('#vector-feature-profile').hidden = true;
     doc.querySelector('#vector-filter-panel').hidden = true;
-    doc.querySelector('#raster-clips-panel').hidden = true;
     doc.querySelector('#models-panel').hidden = true;
     doc.querySelector('#planning-panel').hidden = true;
     doc.querySelector('#settings-panel').hidden = true;

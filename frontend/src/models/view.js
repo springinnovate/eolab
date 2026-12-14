@@ -1,5 +1,6 @@
 /** Present data tools, their editable setup and one run's results in Analysis. */
 import { interpolationLabels } from "../habitat-interpolation.js";
+import { describePolygonScope } from "../selected-area.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
@@ -27,19 +28,21 @@ function formatModelRunCreatedTime(job) {
 /** Describe the explicit area shown in setup and saved run details.
  * @param {Object|null} area Model area descriptor.
  * @param {Object<string,string>} [names] Original names of retained vector inputs.
+ * @param {string} [areaMode] Live setup choice when a sampling box is represented by bounds.
  * @return {string} Source, bounds rounded to four decimal places, or predicate description.
  */
-export function describeModelArea(area, names) {
+export function describeModelArea(area, names, areaMode) {
     if (!area) return "No analysis area selected.";
     if (area.kind === "wholeRaster") return "Entire raster";
     if (area.kind === "samplingBox") return `Sampling box · ${area.samplingBox.sideLengthKm} × ${area.samplingBox.sideLengthKm} km · center ${area.samplingBox.center.latitude.toFixed(4)}°, ${area.samplingBox.center.longitude.toFixed(4)}°`;
     if (area.kind === "selectedArea") {
         const b = Object.fromEntries(Object.entries(area.selectedBounds).map(([key, value]) =>
             [key, Number.isFinite(value) ? value.toFixed(4) : "—"]));
-        return `Sampling box · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
+        const label = areaMode === "samplingArea" ? "Sampling box" : "Visible map area";
+        return `${label} · W ${b.west}°, S ${b.south}°, E ${b.east}°, N ${b.north}°`;
     }
     if (area.kind === "catalogSelection") return `${savedVectorLayerName(area.selection, names)} · ${describeModelFilter(area.selection.filter, names)}`;
-    return "Saved polygon selection";
+    return "Drawn polygons";
 }
 
 /** Keep a missing raster visible only in the field that selected it.
@@ -436,12 +439,13 @@ export class ModelsView {
         if (!usesRasterOrVector) areaChoices.push({value: "viewport", label: "Visible map area"}, {value: "samplingArea", label: "Sampling box"});
         if (modelSupportsArea(input.type, {kind: "wholeRaster"})) areaChoices.splice(1, 0, {value: "whole", label: "Entire raster"});
         if (value.capturedArea?.kind === "polygonArea" && value.areaOrigin === "map" && modelSupportsArea(input.type, value.capturedArea)) {
-            areaChoices.push({value: "mapPolygons", label: "Polygons selected on map"});
+            areaChoices.push({value: "mapPolygons", label: "Drawn polygons"});
         }
         if (value.capturedArea && value.capturedArea.kind !== "wholeRaster" &&
             (value.areaOrigin === "run" || value.capturedArea.kind === "catalogSelection")) {
             const originalLabel = references && value.capturedArea.kind === "polygonArea" ? "Reference sites from original run" : "Area from original run";
-            areaChoices.push({value: "captured", label: value.areaOrigin === "run" ? originalLabel : "Selected features"});
+            const label = value.areaOrigin === "run" ? originalLabel : describePolygonScope(value.capturedArea.selection.filter);
+            areaChoices.push({value: "captured", label});
         }
         areaChoices.push(...value.vectors.map(source => ({value: `vector:${source.key}`, label: `${source.label} · Polygons`,
             group: source.originLabels?.group})));
@@ -473,7 +477,7 @@ export class ModelsView {
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
         let capturedHelp = "Uses the original area even if you move the map.";
         if (value.capturedArea?.kind === "polygonArea") {
-            capturedHelp = "Choose new polygons if the originals have expired.";
+            capturedHelp = "Choose the drawing again if its polygons have expired.";
         } else if (value.capturedArea?.kind === "catalogSelection") {
             capturedHelp = value.areaOrigin === "run"
                 ? "Choose the layer again to use its current filter."
@@ -482,7 +486,7 @@ export class ModelsView {
         controls.mapHelp.textContent = ({
             viewport: `Uses the area visible when you choose ${runLabel}.`,
             samplingArea: `Click the map in Raster histogram to move the box. ${runLabel} uses its latest size and position.`,
-            mapPolygons: `Uses the polygons selected on the map when you choose ${runLabel}.`,
+            mapPolygons: `Uses the drawn polygons that match the layer’s filter when you choose ${runLabel}.`,
             captured: capturedHelp,
         })[value.areaMode] ?? "";
         const vectorSource = value.vectors.find(source => source.key === value.vectorKey);
@@ -499,7 +503,7 @@ export class ModelsView {
         const wholeRaster = value.areaMode === "whole" && value.area?.kind === "wholeRaster";
         const needsVector = value.areaMode === "vector" && !vectorSource;
         controls.areaDescription.textContent = value.selectionError || (needsVector ? "" :
-            `${describeModelArea(value.area)}${value.areaMode === "captured" ? ` · ${value.areaDescription}` : ""}`);
+            `${describeModelArea(value.area, undefined, value.areaMode)}${value.areaMode === "captured" ? ` · ${value.areaDescription}` : ""}`);
         controls.areaDescription.hidden = !controls.areaDescription.textContent || value.areaMode === "vector" && Boolean(vectorSource) ||
             usesRasterOrVector && value.areaMode === "raster" || wholeRaster && !value.selectionError;
         const areaReady = usesRasterOrVector && value.areaMode === "raster" ? rasterReady : Boolean(value.area);
