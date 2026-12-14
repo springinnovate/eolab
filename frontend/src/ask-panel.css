@@ -1,5 +1,6 @@
 #ask-eolab-page {
-    position: fixed; inset: auto; margin: 0; padding: 0; overflow: hidden;
+    --ask-corner-size: 18px; --ask-edge-size: 10px; --ask-handle-outset: 6px;
+    position: fixed; inset: auto; margin: 0; padding: 0; overflow: clip; overflow-clip-margin: var(--ask-handle-outset);
     flex-direction: column; container: ask / size; overflow-wrap: anywhere;
     border: 1px solid var(--border-1); border-top: 3px solid var(--brand); border-radius: 6px;
     box-shadow: 0 4px 18px rgb(0 0 0 / 19%), var(--elevation-panel);
@@ -22,7 +23,7 @@
     flex: 1; min-width: 0; height: 35px; gap: 7px; color: var(--text-1); font-size: 16px;
     font-weight: 600; justify-content: start; white-space: nowrap; cursor: grab;
 }
-#ask-move, #ask-resize { user-select: none; touch-action: none; }
+#ask-move, [data-ask-resize] { user-select: none; touch-action: none; }
 #ask-eolab-page #ask-move:active { cursor: grabbing; }
 #ask-move svg:first-child { color: var(--text-3); width: 17px; margin-right: -2px; }
 #ask-move svg:nth-child(2) { color: var(--brand-hover); width: 19px; height: 19px; }
@@ -92,7 +93,25 @@
 }
 #ask-send svg { width: 22px; height: 22px; stroke-width: 2.3; }
 #ask-send:hover:enabled { background: var(--brand-press); }
-#ask-resize { position: absolute; bottom: 0; right: 0; width: 21px; height: 21px; cursor: nwse-resize; }
+/* Straddle the border so the handles leave room for the transcript scrollbar and title buttons. */
+[data-ask-resize] {
+    --offset: calc(-1 * var(--ask-handle-outset));
+    position: absolute; width: var(--ask-corner-size); height: var(--ask-corner-size);
+}
+[data-ask-resize~="top"] { top: var(--offset); }
+[data-ask-resize~="bottom"] { bottom: var(--offset); }
+[data-ask-resize~="left"] { left: var(--offset); }
+[data-ask-resize~="right"] { right: var(--offset); }
+[data-ask-resize="top"], [data-ask-resize="bottom"] {
+    left: 0; width: 100%; height: var(--ask-edge-size); cursor: ns-resize;
+}
+[data-ask-resize="left"], [data-ask-resize="right"] {
+    top: 0; height: 100%; width: var(--ask-edge-size); cursor: ew-resize;
+}
+[data-ask-resize="top right"], [data-ask-resize="bottom left"] { cursor: nesw-resize; }
+[data-ask-resize="top left"], #ask-resize { cursor: nwse-resize; }
+#ask-resize { bottom: 0; right: 0; width: 21px; height: 21px; }
+#ask-resize::before { content: ""; position: absolute; inset: 0 var(--offset) var(--offset) 0; }
 #ask-resize:focus-visible, #ask-end:focus-visible { outline-offset: -2px; }
 #ask-resize svg {
     position: absolute; right: 3px; bottom: 3px; stroke-width: 1.5; color: var(--text-3);
@@ -154,6 +173,7 @@ button.ask-map-action[data-action="add"]:is(:hover, :active) {
     #ask-edge-nav, #ask-form button { min-height: 44px; }
     #ask-eolab-page header button, #ask-answer-nav button { min-width: 40px; }
     #ask-send { width: 44px; }
+    #ask-eolab-page { --ask-corner-size: 24px; --ask-edge-size: 14px; }
     #ask-resize { width: 32px; height: 32px; }
     #ask-eolab-page footer { padding-bottom: 32px; }
 }

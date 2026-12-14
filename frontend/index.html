@@ -1847,10 +1847,17 @@
             </button>
             <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
           </form>
-          <button id="ask-resize" type="button" aria-label="Resize Ask EOLab with the arrow keys" title="Drag to resize or use the arrow keys">
-            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
-          </button>
         </footer>
+        <span data-ask-resize="top" aria-hidden="true"></span>
+        <span data-ask-resize="bottom" aria-hidden="true"></span>
+        <span data-ask-resize="left" aria-hidden="true"></span>
+        <span data-ask-resize="right" aria-hidden="true"></span>
+        <span data-ask-resize="top left" aria-hidden="true"></span>
+        <span data-ask-resize="top right" aria-hidden="true"></span>
+        <span data-ask-resize="bottom left" aria-hidden="true"></span>
+        <button id="ask-resize" type="button" data-ask-resize="bottom right" aria-label="Resize Ask EOLab with the arrow keys" title="Drag any edge or corner to resize, or use the arrow keys">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
+        </button>
       </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">
