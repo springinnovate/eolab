@@ -465,6 +465,25 @@ test("a list response before the queued close event updates the inline source wi
     }
 });
 
+test("repeated upload names identify the saved copy in each action and deletion prompt", async () => {
+    const uploads = ["14:22:00", "14:22:00", "13:00:00"].map((time, i) => ({
+        name: "Wetlands", id: String(i), created_at: "2026-11-15T" + time + "Z",
+    }));
+    const {dialog} = createDialog({list: async () => uploads, isOnMap: () => true});
+    await dialog.loadUploads();
+    const labels = dialog.rows.map(({row}) => row.children[0].textContent);
+    assert.equal(new Set(labels).size, 3);
+    for (const [index, {add, reveal, remove, upload}] of dialog.rows.entries()) {
+        const label = labels[index];
+        assert.ok(label.includes(new Date(upload.created_at).toLocaleString()));
+        for (const button of [add, reveal, remove]) assert.ok(button.attributes.get("aria-label").includes(label));
+        remove.dispatchEvent(new Event("click"));
+        assert.ok(dialog.confirmationText.textContent.includes(label));
+        dialog.keep.dispatchEvent(new Event("click"));
+        assert.equal(dialog.document.activeElement, remove);
+    }
+});
+
 test("deleting a file requires confirmation and preserves the map until server success", async () => {
     const upload = { id: "stored-upload", name: "Wetlands" };
     const deleted = [];

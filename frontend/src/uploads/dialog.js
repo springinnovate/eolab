@@ -91,7 +91,7 @@ export class UploadsDialog {
         this.keep.type = "button";
         this.keep.textContent = "Keep file";
         this.keep.addEventListener("click", () => {
-            const row = this.rows.find(row => row.upload.id === this.confirming.id);
+            const row = this.rows.find(row => row.upload.id === this.confirming.upload.id);
             this.confirming = null;
             this.confirmation.hidden = true;
             this.setBusy(false);
@@ -173,7 +173,7 @@ export class UploadsDialog {
         this.filePrompt = formats.length ? `Choose ${formats.join(" or ")}.` : "File uploads are turned off for this map.";
         this.formatHelp = this.filePrompt + (rasterUploads ? " A value of 1 includes a cell. Values of 0 and NoData exclude it." : "");
         this.fileHelp.textContent = this.formatHelp;
-        if (this.confirming && !this.allowedKinds.includes(this.confirming.kind)) {
+        if (this.confirming && !this.allowedKinds.includes(this.confirming.upload.kind)) {
             this.confirming = null;
             this.confirmation.hidden = true;
         }
@@ -288,10 +288,19 @@ export class UploadsDialog {
     /** Render stored uploads with separate map and file actions. @return {void} */
     renderUploads() {
         this.uploadList.replaceChildren();
-        this.rows = this.uploads.filter(upload => this.allowedKinds.includes(upload.kind)).map(upload => {
+        const files = this.uploads.filter(upload => this.allowedKinds.includes(upload.kind));
+        const counts = new Map();
+        for (const file of files) counts.set(file.name, (counts.get(file.name) ?? 0) + 1);
+        const copies = new Map();
+        this.rows = files.map(upload => {
+            const count = counts.get(upload.name);
+            const copy = (copies.get(upload.name) ?? 0) + 1;
+            copies.set(upload.name, copy);
+            const label = count === 1 ? upload.name
+                : `${upload.name} · File ${copy} of ${count} · Saved ${new Date(upload.created_at).toLocaleString()}`;
             const row = this.document.createElement("li");
             const name = this.document.createElement("strong");
-            name.textContent = upload.name;
+            name.textContent = label;
             const description = this.document.createElement("p");
             description.className = "upload-file-description";
             description.textContent = `${upload.kind === "raster" ? "Raster mask" : "Polygons"} · ${formatUploadBytes(upload.size_bytes)} · Expires ${new Date(upload.expires_at).toLocaleString()}`;
@@ -302,6 +311,7 @@ export class UploadsDialog {
             const reveal = this.document.createElement("button");
             reveal.type = "button";
             reveal.textContent = "Show in Map layers";
+            reveal.setAttribute("aria-label", `Show in Map layers: ${label}`);
             reveal.addEventListener("click", () => this.revealOnMap(upload.id));
             const included = this.document.createElement("span");
             included.className = "catalog-on-map"; included.textContent = "✓ On map";
@@ -316,10 +326,10 @@ export class UploadsDialog {
             const remove = this.document.createElement("button");
             remove.type = "button";
             remove.textContent = "Delete uploaded file";
-            remove.setAttribute("aria-label", `Delete uploaded file: ${upload.name}`);
+            remove.setAttribute("aria-label", `Delete uploaded file: ${label}`);
             remove.addEventListener("click", () => {
-                this.confirming = upload;
-                this.confirmationText.textContent = `Delete “${upload.name}” from the server? It will be removed from this map and cannot be reopened from saved maps. Calculations already submitted can finish. This cannot be undone.`;
+                this.confirming = {upload, label};
+                this.confirmationText.textContent = `Delete “${label}” from the server? It will be removed from this map and cannot be reopened from saved maps. Calculations already submitted can finish. This cannot be undone.`;
                 this.confirmation.hidden = false;
                 this.setBusy(false);
                 this.keep.focus();
@@ -327,7 +337,7 @@ export class UploadsDialog {
             actions.append(included, reveal, add, remove);
             row.append(name, description, actions);
             this.uploadList.append(row);
-            return { upload, row, add, reveal, included, remove };
+            return { upload, label, row, add, reveal, included, remove };
         });
         this.syncMapActions();
         this.filterUploads();
@@ -337,13 +347,13 @@ export class UploadsDialog {
      * @return {void}
      */
     syncMapActions() {
-        for (const {upload, add, reveal, included} of this.rows) {
+        for (const {upload, label, add, reveal, included} of this.rows) {
             const onMap = this.isOnMap(upload.id);
             included.hidden = !onMap;
             reveal.hidden = !onMap || !this.mapContents;
             add.textContent = onMap ? "Remove from map" : "Add to map";
             add.classList.toggle("layer-remove-action", onMap);
-            add.setAttribute("aria-label", `${add.textContent}: ${upload.name}`);
+            add.setAttribute("aria-label", `${add.textContent}: ${label}`);
         }
     }
 
@@ -382,10 +392,10 @@ export class UploadsDialog {
     /** Delete the confirmed file, then remove its map references after server success. @return {Promise<void>} Completion with failure retaining the file's list row and map layer. */
     async deleteSelectedUpload() {
         this.usageRequest = null;
-        const upload = this.confirming;
+        const {upload, label} = this.confirming;
         const hadConfirmationFocus = this.confirmation.contains(this.document.activeElement);
         this.setBusy(true);
-        this.message(`Deleting ${upload.name}…`);
+        this.message(`Deleting ${label}…`);
         try {
             await this.deleteFile(upload);
             this.onDeleted(upload.id);
@@ -393,7 +403,7 @@ export class UploadsDialog {
             this.confirming = null;
             this.confirmation.hidden = true;
             if (!await this.refreshUsage()) this.renderUploads();
-            this.message(`${upload.name} was removed from Your uploads.`);
+            this.message(`${label} was removed from Your uploads.`);
         } catch (error) {
             this.message(error.message, true);
         } finally {

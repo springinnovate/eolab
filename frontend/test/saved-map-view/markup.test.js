@@ -8,6 +8,9 @@ test("saved map controls expose share, reset, undo, and open dialog", async () =
   const markup = await readFile(markupUrl, "utf8");
 
   const footer = markup.match(/<footer class="panel-footer">([\s\S]*?)<\/footer>/)[1];
+  const notice = footer.match(/<p id="reset-drawing-notice"[^>]*>([\s\S]*?)<\/p>/)[1];
+  assert.match(notice, /Undo reset<\/strong> before you add a layer or leave this page/);
+  assert.doesNotMatch(notice, /leaving this page deletes/);
   assert.doesNotMatch(markup, /id="(?:map-options|undo-reset-map-view|copy-map-link)"/);
   assert.match(footer, /id="reset-map-view"[^>]*>.*?Reset map.*?Undo reset.*?<\/button>/s);
   assert.match(footer, /id="open-publish-map"[^>]*aria-haspopup="dialog"[^>]*>.*?Publish map\s*<\/button>/s);
