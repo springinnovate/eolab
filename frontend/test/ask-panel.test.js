@@ -111,7 +111,10 @@ async function exerciseConversation(context) {
     get("ask-question").value = "How about next year?";
     get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
-    assert.equal(submitted[1].history.length,2);
+    assert.deepEqual(submitted[1].history, [
+        {role:"user",text:"Find rainfall."},
+        {role:"assistant",text:"Rainfall <b>mm</b> [1]",datasets:[{collection:"water",id:"rain-17",position:1}]},
+    ]);
     assert.equal(get("ask-status").textContent,"Today's allowance is used.");
     assert.equal(get("ask-question").value,"How about next year?");
     assert.equal(get("ask-transcript").children.length,2);
@@ -126,6 +129,56 @@ async function exerciseConversation(context) {
 }
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
+
+test("Ask remembers only recent dataset positions and drops a late answer on map replacement", async () => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const submissions = [];
+    const references = [
+        {kind:"browser",id:"point",title:"Inspect a point"},
+        ...Array.from({length:9}, (_, index) => ({
+            kind:"dataset",collection:"census",id:String(2010 + index),title:"Population",
+        })),
+    ];
+    let finish;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}),
+        datasetAction: () => "add",
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            const body = JSON.parse(options.body);
+            submissions.push(body);
+            if (body.question === "Delayed") await new Promise(resolve => { finish = resolve; });
+            return new Response(JSON.stringify({type:"done",answer:"Population",references}) + "\n");
+        },
+    });
+    panel.setActive(true);
+    await nextEvent();
+    /** Send a question and let the panel process any immediate response.
+     * @param {string} text Text entered in the Ask form.
+     * @returns {Promise<void>}
+     */
+    async function send(text) {
+        get("ask-question").value = text;
+        get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+        await nextEvent();
+    }
+    for (let i = 1; i <= 7; i++) await send("Question " + i);
+    await send("Delayed");
+    const {history} = submissions.at(-1);
+    assert.equal(history.length, 12);
+    assert.equal(history[0].text, "Question 2");
+    assert.deepEqual(history.at(-1).datasets, Array.from({length:8}, (_, index) => ({
+        collection:"census",id:String(2010 + index),position:index + 2,
+    })));
+    panel.resetContext();
+    finish();
+    await nextEvent();
+    assert.equal(get("ask-transcript").children.length, 14);
+    await send("What other data would help?");
+    assert.deepEqual(submissions.at(-1).history, []);
+    panel.destroy();
+});
 
 test("Ask keeps a question ready to retry after gateway, network and invalid stream replies", async () => {
     const doc = new FakeRasterControlDocument();

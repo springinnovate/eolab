@@ -165,7 +165,8 @@ def create_ask_router(
         """Stream an answer with tool choices and citations from the same question.
 
         Args:
-            question: Current map context, conversation and visitor question.
+            question: Current map, recent messages with untrusted citation hints
+                and the visitor's question.
             request: Same-origin request carrying the browser's key session.
 
         Returns:
@@ -175,6 +176,7 @@ def create_ask_router(
             HTTPException: The browser did not provide a valid same-origin request.
         """
         lookups = discovery(question.workspace)
+        lookups.note_shown_datasets(question.history)
         updates = adviser.stream_answer(
             question,
             request.cookies.get(SESSION_COOKIE),
