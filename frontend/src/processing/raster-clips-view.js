@@ -62,8 +62,11 @@ export class RasterClipsView {
      */
     sourceName(job, sources) {
         const identity = job.source ?? Object.values(job.sources ?? {})[0];
-        return sources.find(item => identity && rasterSourceKey(item) === rasterSourceKey(identity))?.label
+        const name = sources.find(item => identity && rasterSourceKey(item) === rasterSourceKey(identity))?.label
             ?? job.result?.filename ?? identity?.itemId ?? "Raster download";
+        if (!identity?.variable) return name;
+        const time = identity.time.replace("T", " ").replace(/(?:\.000)?(?:Z|\+00:00)$/, " UTC");
+        return `${name} · ${identity.variable} · ${time}`;
     }
 
     /** Present other active or downloadable owned clips as compact recovery choices.
@@ -105,7 +108,8 @@ export class RasterClipsView {
         const oversized = job.status === "ready" && job.result?.bytes > RASTER_DOWNLOAD_MAX_BYTES;
         const status = this.element("p", oversized ? "This GeoTIFF exceeds 1 GB. Choose a smaller area." : describeJobProgress(job));
         status.setAttribute("role", "status");
-        if (!current) card.append(this.element("h3", this.sourceName(job, state.sources)));
+        const sourceName = this.sourceName(job, state.sources);
+        if (!current) card.append(this.element("h3", sourceName));
         card.append(status);
         if (job.area) card.append(this.element("p", describeClipArea(job.area)));
         if (job.status === "running" && job.progress.phase === "clipping" && job.progress.totalBlocks > 0) {
@@ -119,6 +123,7 @@ export class RasterClipsView {
         const details = this.element("details", "");
         const summary = this.element("summary", "Download details"); summary.setAttribute("data-download-action", `${job.jobId}-details`); details.append(summary);
         const identity = job.source ?? Object.values(job.sources ?? {})[0];
+        if (current && identity?.variable) details.append(this.element("p", sourceName));
         if (identity) details.append(this.element("p", identity.kind === "uploadedRaster" ? "Your uploads" : identity.kind === "runArtifact" ? "Tool result" : "Catalog"));
         if (job.grid) details.append(this.element("p", `${job.grid.width} × ${job.grid.height} pixels · ${describeClipCrs(job.grid.crs)}`),
             this.element("p", `GeoTIFF · original resolution · about ${formatDownloadBytes(job.grid.estimatedRawBytes)} uncompressed`));
@@ -135,6 +140,7 @@ export class RasterClipsView {
                 link.className = kind === "result" ? "primary-button" : "secondary-button";
                 link.href = processingDownloadUrl(url, job.jobId, kind);
                 link.setAttribute("download", "");
+                link.setAttribute("aria-label", label + " for " + sourceName);
                 link.setAttribute("data-download-action", `${job.jobId}-${kind}`);
                 (kind === "result" ? actions : details).append(link);
             }
@@ -143,6 +149,7 @@ export class RasterClipsView {
         const action = active ? "cancel" : "delete";
         const button = this.element("button", active ? "Cancel download" : "Delete result");
         button.type = "button";
+        button.setAttribute("aria-label", button.textContent + " for " + sourceName);
         button.className = "secondary-button";
         button.disabled = state.jobActions.has(job.jobId) || job.status === "cancelling";
         button.setAttribute("data-download-action", `${job.jobId}-${action}`);

@@ -405,6 +405,20 @@ test("job cards show the grid, progress, direct links and independent actions", 
     assert.match(describeJobProgress({ ...job, status:"running", progress:{phase:"creating_cog"} }),/Creating GeoTIFF/);
 });
 
+test("recent downloads distinguish observations after their layer is gone", () => {
+    const view = new RasterClipsView(new ClipControlDocument());
+    for (const date of ["2024-05-01", "2024-05-02"]) {
+        const job = {...ready, source: {collectionId: "eolab-temporal-datasets", itemId: "weather",
+            variable: "temperature", time: date + "T06:00:00Z"}};
+        const card = view.jobCard(job, {sources: [], jobActions: new Set()});
+        const heading = card.children[0].textContent;
+        assert.match(heading, /temperature/i);
+        assert.ok(heading.includes(date) && heading.includes("06:00") && heading.includes("UTC"));
+        const link = card.children.find(child => child.className === "downloads-actions").children[0];
+        assert.equal(link.getAttribute("aria-label"), "Download GeoTIFF for " + heading);
+    }
+});
+
 test("the limit uses the finished file for both the current and earlier downloads", async () => {
     const h = fixture({}, new Map(), true);
     h.open();
