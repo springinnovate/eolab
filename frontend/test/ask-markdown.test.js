@@ -21,7 +21,8 @@ test("format one answer while preserving citations, nested steps and dataset nam
         "2. Click a location", "   on the **map**.", "",
         "> Keep the *same* year.", "",
         "To compare", "two places, repeat step 2.",
-    ].join("\r\n"));
+        "", "Compare `[1]` with values[1] and [2021].",
+    ].join("\r\n"), 1);
     assert.equal(visibleText(answer.querySelector("h4")), "Read the histogram");
     assert.equal(visibleText(answer.querySelector("p")), "Use Raster histogram [1] for rainfall on rain_mm_2020.");
     assert.deepEqual(answer.querySelectorAll("strong").map(visibleText), ["Raster histogram", "Sampling box", "map"]);
@@ -29,7 +30,10 @@ test("format one answer while preserving citations, nested steps and dataset nam
     assert.equal(visibleText(answer.querySelector("ol").querySelector("ul").querySelector("code")), "Box width");
     assert.equal(visibleText(answer.querySelectorAll("li").at(-1)), "Click a location on the map.");
     assert.equal(visibleText(answer.querySelector("blockquote")), "Keep the same year.");
-    assert.equal(visibleText(answer.querySelectorAll("p").at(-1)), "To compare two places, repeat step 2.");
+    assert.equal(visibleText(answer.querySelectorAll("p").at(-2)), "To compare two places, repeat step 2.");
+    assert.equal(visibleText(answer.querySelectorAll("p").at(-1)), "Compare [1] with values[1] and [2021].");
+    assert.deepEqual(answer.querySelectorAll("sup").map(visibleText), ["[1]"]);
+    assert.equal(answer.querySelector("p").querySelector("sup").textContent, "[1]");
 });
 
 test("complete a streamed table and unfinished emphasis without duplicating earlier text", () => {
@@ -51,6 +55,7 @@ test("assistant text cannot create actions, markup, or external resources", () =
     const code = "<img src=x>\n**not bold**";
     renderAskMarkdown(answer, literal + "\n\n```html\n" + code);
     assert.equal(visibleText(answer.querySelector("p")), literal);
+    assert.equal(answer.querySelector("sup"), null);
     assert.equal(visibleText(answer.querySelector("pre").querySelector("code")), code);
     for (const tag of ["b", "button", "a", "img", "strong"]) assert.equal(answer.querySelector(tag), null);
 });

@@ -5,27 +5,33 @@ const HEADING = /^#{1,6}\s+(.+)$/;
 const FENCE = /^(`{3,}|~{3,})/;
 
 /**
- * Add emphasis, code and escaped punctuation without interpreting HTML, URLs or citations.
+ * Format inline text and raise numbered citations without creating links or interpreting HTML.
  * Incomplete delimiters stay literal until their closing half arrives.
  * @param {HTMLElement} parent Empty element for this text.
  * @param {string} text Paragraph, heading, list item or cell contents.
+ * @param {number} referenceCount Number of verified suggestion rows below this answer.
  * @returns {void}
  */
-function formatText(parent, text) {
+function formatText(parent, text, referenceCount) {
     const doc = parent.ownerDocument;
     /** @type {Array<string|HTMLElement>} */
     let parts = [];
     /** @type {Array<{marker:string, parts:Array<string|HTMLElement>}>} */
     const open = [];
     let start = 0;
-    for (const token of text.matchAll(/\\[\\`*_~|]|`[^`]+`|\*{1,3}|_{1,3}|~~/g)) {
-        const marker = token[0];
+    for (const token of text.matchAll(/\\[\\`*_~|]|`[^`]+`|\*{1,3}|_{1,3}|~~|(?<!\S)\[([1-9]\d*)\](?!\()/g)) {
+        const [marker, citationNumber] = token;
+        if (citationNumber && Number(citationNumber) > referenceCount) continue;
         const before = text[token.index - 1] ?? "";
         const after = text[token.index + marker.length] ?? "";
         if (marker.startsWith("_") && /\w/.test(before) && /\w/.test(after)) continue;
         if (token.index > start) parts.push(text.slice(start, token.index));
         start = token.index + marker.length;
-        if (marker.startsWith("\\")) {
+        if (citationNumber) {
+            const citation = doc.createElement("sup");
+            citation.textContent = marker;
+            parts.push(citation);
+        } else if (marker.startsWith("\\")) {
             parts.push(marker[1]);
         } else if (marker.startsWith("`")) {
             const code = doc.createElement("code");
@@ -69,9 +75,10 @@ function tableCells(line) {
  * @param {HTMLElement} container Answer body.
  * @param {string[]} lines Answer lines.
  * @param {number} start Header row index.
+ * @param {number} referenceCount Number of verified suggestions for citations in cells.
  * @returns {number} First line after the table.
  */
-function appendTable(container, lines, start) {
+function appendTable(container, lines, start, referenceCount) {
     const doc = container.ownerDocument;
     const viewport = doc.createElement("div");
     viewport.className = "ask-table";
@@ -86,7 +93,7 @@ function appendTable(container, lines, start) {
         const row = doc.createElement("tr");
         for (const value of tableCells(lines[index])) {
             const cell = doc.createElement(index === start ? "th" : "td");
-            formatText(cell, value);
+            formatText(cell, value, referenceCount);
             row.append(cell);
         }
         (index === start ? header : body).append(row);
@@ -99,9 +106,10 @@ function appendTable(container, lines, start) {
  * @param {HTMLElement} container Answer body.
  * @param {string[]} lines Answer lines.
  * @param {number} start First list item index.
+ * @param {number} referenceCount Number of verified suggestions for citations in steps.
  * @returns {number} First line after the list.
  */
-function appendList(container, lines, start) {
+function appendList(container, lines, start, referenceCount) {
     const doc = container.ownerDocument;
     /** @type {Array<{indent:number, tag:string, list:HTMLElement, item:HTMLElement}>} */
     const levels = [];
@@ -131,7 +139,7 @@ function appendList(container, lines, start) {
         while (/^\s+\S/.test(lines[index + 1] ?? "") && !LIST_ITEM.test(lines[index + 1])) {
             content.push(lines[++index].trim());
         }
-        formatText(item, content.join(" "));
+        formatText(item, content.join(" "), referenceCount);
     }
     return index;
 }
@@ -141,9 +149,10 @@ function appendList(container, lines, start) {
  * Only presentation elements are created. Verified recommendation controls live outside this body.
  * @param {HTMLElement} container The answer's dedicated .ask-markdown element.
  * @param {string} text All answer text received so far.
+ * @param {number} [referenceCount=0] Number of verified suggestion rows. Leave at zero while streaming.
  * @returns {void}
  */
-export function renderAskMarkdown(container, text) {
+export function renderAskMarkdown(container, text, referenceCount = 0) {
     const doc = container.ownerDocument;
     container.replaceChildren();
     const lines = text.split(/\r\n?|\n/);
@@ -165,14 +174,14 @@ export function renderAskMarkdown(container, text) {
             index++;
         } else if (heading) {
             const title = doc.createElement("h4");
-            formatText(title, heading[1].replace(/\s+#+$/, ""));
+            formatText(title, heading[1].replace(/\s+#+$/, ""), referenceCount);
             container.append(title);
             index++;
         } else if (LIST_ITEM.test(lines[index])) {
-            index = appendList(container, lines, index);
+            index = appendList(container, lines, index, referenceCount);
         } else if (line.includes("|") && lines[index + 1]?.includes("|") &&
             tableCells(lines[index + 1]).every(cell => /^:?-+:?$/.test(cell))) {
-            index = appendTable(container, lines, index);
+            index = appendTable(container, lines, index, referenceCount);
         } else {
             const quote = line.startsWith(">");
             const block = doc.createElement(quote ? "blockquote" : "p");
@@ -185,7 +194,7 @@ export function renderAskMarkdown(container, text) {
                 content.push(next);
                 index++;
             }
-            formatText(block, content.map(part => part.replace(/^> ?/, "")).join(" "));
+            formatText(block, content.map(part => part.replace(/^> ?/, "")).join(" "), referenceCount);
             container.append(block);
         }
     }

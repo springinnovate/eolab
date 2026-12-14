@@ -134,32 +134,18 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         if (active) for (const update of datasetUpdates) update();
     }
 
-    /** Put the map action before the independent Catalog button for a numbered dataset.
-     * @param {AskReference} ref Verified dataset recommendation.
-     * @param {number} number Citation number in this answer.
-     * @param {HTMLButtonElement} catalog Button that opens the dataset details.
-     * @returns {HTMLElement} Dataset heading, paired actions and local map error.
+    /** Keep the map action and any layer error beside the dataset's Catalog link.
+     * @param {HTMLElement} row Numbered reference containing the dataset name.
+     * @param {Extract<AskReference, {kind:"dataset"}>} ref Verified Catalog item.
+     * @returns {void}
      */
-    function createDatasetRow(ref, number, catalog) {
-        const row = doc.createElement("div");
-        row.className = "ask-dataset";
-        const heading = doc.createElement("h4");
-        const citation = doc.createElement("span");
-        citation.textContent = "[" + number + "]";
-        heading.append(citation, " " + ref.title);
-        const actions = doc.createElement("div");
-        actions.className = "ask-dataset-actions";
-        actions.setAttribute("role", "group");
-        actions.setAttribute("aria-label", ref.title);
+    function appendMapAction(row, ref) {
         const map = doc.createElement("button");
         map.type = "button";
-        map.className = "secondary-button ask-map-action";
-        catalog.textContent = "View in Catalog";
-        catalog.setAttribute("aria-label", "View in Catalog — " + ref.title);
-        actions.append(map, catalog);
+        map.className = "ask-map-action";
         const error = doc.createElement("p");
         error.setAttribute("role", "alert");
-        row.append(heading, actions, error);
+        row.append(map, error);
         let adding = false;
 
         /** Refresh the same button so focus survives a publication or layer change. @returns {void} */
@@ -188,7 +174,6 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         });
         datasetUpdates.push(updateMapAction);
         updateMapAction();
-        return row;
     }
 
     /** Append a question or an empty answer that will fill as text arrives.
@@ -205,7 +190,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         return section;
     }
 
-    /** Add verified actions and remember the displayed positions of up to eight datasets.
+    /** Show one row per verified reference and remember up to eight dataset positions for follow-ups.
+     * Dataset names open Catalog independently of the map action. Each tool has a single Open button.
      * @param {HTMLElement} section Completed assistant answer.
      * @param {AskReference[]} references Sources in citation order.
      * @returns {ShownDataset[]} Hints for matching future Catalog results on this map.
@@ -214,9 +200,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         /** @type {ShownDataset[]} */
         const datasets = [];
         references.forEach((ref, index) => {
+            const row = doc.createElement("div");
+            row.className = "ask-reference";
+            const citation = doc.createElement("span");
+            citation.textContent = "[" + (index + 1) + "]";
             const button = doc.createElement("button");
             button.type = "button";
-            button.className = "secondary-button";
+            row.append(citation, button);
             button.addEventListener("click", async () => {
                 button.disabled = true;
                 try { await openReference(ref, button, "open"); }
@@ -224,14 +214,28 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 finally { button.disabled = false; }
             });
             if (ref.kind === "dataset") {
-                section.append(createDatasetRow(ref, index + 1, button));
+                row.setAttribute("role", "group");
+                row.setAttribute("aria-label", ref.title);
+                button.className = "ask-catalog";
+                button.textContent = ref.title;
+                button.title = "View in Catalog";
+                button.setAttribute("aria-label", "View in Catalog — " + ref.title);
+                appendMapAction(row, ref);
                 if (datasets.length < maxDatasetsPerAnswer) {
                     datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
                 }
             } else {
-                button.textContent = "[" + (index + 1) + "] Open " + ref.title;
-                section.append(button);
+                button.className = "ask-tool";
+                button.dataset.askTool = ref.id;
+                button.setAttribute("aria-label", "Open " + ref.title);
+                const title = doc.createElement("span");
+                title.textContent = ref.title;
+                const open = doc.createElement("span");
+                open.className = "ask-open";
+                open.textContent = "Open";
+                button.append(title, open);
             }
+            section.append(row);
         });
         return datasets;
     }
@@ -277,7 +281,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 navigation.update();
             });
             turn.signal.throwIfAborted();
-            renderAskMarkdown(content, reply.answer);
+            renderAskMarkdown(content, reply.answer, reply.references.length);
             const datasets = appendReferences(answer, reply.references);
             history.push({role:"user",text}, {
                 role:"assistant", text:reply.answer, ...(datasets.length ? {datasets} : {}),
