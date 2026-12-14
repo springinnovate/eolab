@@ -1256,6 +1256,7 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         )
     populate_month(era5_archive, TEMPERATURE, (1, 20, 3))
     scanner, writer = create_scanner(root)
+    writer.write_session.stamp_temporal_items = True
     assert client.portal.call(scan, scanner)["errors"] == []
     boundary[4].state.additional_raster_items.update(
         (item_id, item) for (_, item_id), item in writer.write_session.items.items()
@@ -3343,6 +3344,18 @@ def test_per_polygon_csv_is_downloadable_for_the_submitting_owner(
     assert ready["status"] == "ready", ready
     result = ready["result"]
     assert result["kind"] == "featureTable" and result["featureCount"] == 1
+    stages = ready["progress"]["stages"]
+    assert [stage["phase"] for stage in stages] == [
+        "preparing",
+        "opening_inputs",
+        "measuring_polygons",
+        "finishing_csv",
+        "publishing_outputs",
+    ]
+    assert all(stage["endedAt"] and stage["description"] for stage in stages)
+    assert stages[2]["completed"] == stages[2]["total"] == 1
+    assert stages[2]["unit"] == "polygon"
+    assert stages[-1]["completed"] == stages[-1]["total"] == 2
     download = client.get(result["url"])
     assert download.status_code == 200
     (row,) = csv.DictReader(download.text.splitlines())

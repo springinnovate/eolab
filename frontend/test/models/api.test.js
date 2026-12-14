@@ -198,12 +198,13 @@ test("malformed model definitions and inconsistent progress are rejected", async
 test("timed job stages accept complete work intervals and reject inconsistent measurements", async () => {
     const stage = {phase: "publish", description: "Verifying files", startedAt: "2026-10-08T00:00:00Z",
         lastProgressAt: "2026-10-08T00:00:01Z", endedAt: null, completed: 1, total: 3, unit: "files"};
-    for (const change of [{}, {endedAt: "2026-10-08T00:00:02Z"}]) {
+    for (const change of [{}, {endedAt: "2026-10-08T00:00:02Z"}, {total: null, unit: "polygons"}]) {
         const stages = [{...stage, ...change}], h = fixture(() => job({progress: {stages}}));
         assert.deepEqual((await h.api.getJob(job().jobId)).progress.stages, stages);
     }
     for (const stages of [null, {}, [{...stage, lastProgressAt: "bad"}], [{...stage, endedAt: stage.startedAt}],
-        [{...stage, completed: 4}], [{...stage, unit: null}], [{...stage, description: " ".repeat(40)}]]) {
+        [{...stage, completed: 4}], [{...stage, total: null, completed: -1}], [{...stage, total: null, unit: null}],
+        [{...stage, unit: null}], [{...stage, description: " ".repeat(40)}]]) {
         const h = fixture(() => job({progress: {stages}}));
         await assert.rejects(h.api.getJob(job().jobId), /invalid model stage timings/);
     }

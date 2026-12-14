@@ -38,6 +38,16 @@ export function describeClipArea(area) {
     return `${label} · W ${values[0].toFixed(4)}°, S ${values[1].toFixed(4)}°, E ${values[2].toFixed(4)}°, N ${values[3].toFixed(4)}°`;
 }
 
+/** Format measured work without treating a running count as a total.
+ * @param {{completed?:number|null,total?:number|null,unit?:string|null}} stage Current or retained stage.
+ * @returns {string} Completed work and optional total, or empty for an unmeasured stage.
+ */
+export function describeStageCounts(stage) {
+    if (stage.total > 0) return `${stage.completed ?? 0} of ${stage.total} ${stage.unit ?? "units"}`;
+    if (stage.completed != null && stage.unit) return `${stage.completed} ${stage.unit} completed`;
+    return "";
+}
+
 /** Describe a model job's lifecycle or server-supplied stage and measured work.
  * Stages without a description use a generic running label. Counts describe
  * the current stage, never an estimated percentage of the whole run.
@@ -49,7 +59,8 @@ export function describeModelProgress(job) {
     if (status !== "running") return ({queued: "Queued", cancelling: "Cancelling…", ready: "Ready", failed: "Failed",
         cancelled: "Cancelled", interrupted: "Interrupted", expired: "Results expired", deleted: "Deleted"})[status] ?? status;
     const description = job.progress.description ?? "Running tool";
-    return job.progress.total > 0 ? `${description} · ${job.progress.completed ?? 0} of ${job.progress.total} ${job.progress.unit ?? "units"}` : `${description}…`;
+    const counts = describeStageCounts(job.progress);
+    return counts ? `${description} · ${counts}` : `${description}…`;
 }
 
 /** Round a completion interval outward, showing a single maximum when it could finish now.
@@ -66,20 +77,22 @@ function durationRange(lowerSeconds, upperSeconds) {
     return `${amount} ${name}${hi === 1 ? "" : "s"}`;
 }
 
-/** Describe queue or calculation time and the forecast through verified results.
+/** Describe queue or calculation time and any forecast through verified results.
  * @param {Object} job Owned status snapshot with an optional completion range.
  * @param {number} now Browser clock in epoch milliseconds.
- * @returns {string} Elapsed time and a whole-run estimate, or empty for other jobs.
+ * @param {{showElapsed?:boolean}} [options] Show measured run time even when no forecast is available.
+ * @returns {string} Elapsed time and any whole-run estimate, or empty for other jobs.
  */
-export function describeCompletionEstimate(job, now) {
+export function describeCompletionEstimate(job, now, {showElapsed = false} = {}) {
     const estimate = job.completionEstimate;
-    if (!estimate || !["queued", "running"].includes(job.status)) return "";
+    if (!["queued", "running"].includes(job.status)) return "";
+    if (!estimate && !(showElapsed && job.status === "running")) return "";
     const queued = job.status === "queued";
     const since = queued ? job.createdAt : job.progress.stages?.[0]?.startedAt;
     const elapsed = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
     const duration = elapsed >= 60 ? `${Math.floor(elapsed / 60)} min ${elapsed % 60} sec` : `${elapsed} sec`;
     const observed = Number.isFinite(elapsed) ? `${queued ? "In queue" : "Elapsed"} ${duration}. ` : "";
-    if (estimate.lowerSeconds === null) return observed.trim();
+    if (!estimate || estimate.lowerSeconds === null) return observed.trim();
     const range = durationRange(estimate.lowerSeconds, estimate.upperSeconds);
     const durationText = estimate.lowerSeconds === 0 ? `Within ${range}` : `About ${range}`;
     return observed + durationText + (queued ? " after the run starts." : " left.");

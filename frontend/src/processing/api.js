@@ -124,7 +124,7 @@ function validStageDescription(description) {
     return description == null || typeof description === "string" && Boolean(description.trim()) && [...description].length <= 200;
 }
 
-/** Validate the measured timestamps, counts and human-readable text of a recorded stage.
+/** Check a timed stage, allowing completed work while a filtered total is unknown.
  * @param {Object} stage Stage received from a Processing job snapshot.
  * @return {boolean} Whether it can be presented as an ordered timing record.
  */
@@ -132,8 +132,9 @@ function validTimedStage(stage) {
     if (!stage || typeof stage.phase !== "string" || !stage.phase || !validStageDescription(stage.description)) return false;
     const start = Date.parse(stage.startedAt), last = Date.parse(stage.lastProgressAt);
     return Number.isFinite(start) && last >= start && (stage.endedAt == null || Date.parse(stage.endedAt) >= last) &&
-        (stage.completed == null && stage.total == null || Number.isSafeInteger(stage.completed) && Number.isSafeInteger(stage.total) &&
-            stage.completed >= 0 && stage.completed <= stage.total && typeof stage.unit === "string" && stage.unit.length > 0);
+        (stage.completed == null && stage.total == null || Number.isSafeInteger(stage.completed) && stage.completed >= 0 &&
+            (stage.total == null || Number.isSafeInteger(stage.total) && stage.completed <= stage.total) &&
+            typeof stage.unit === "string" && stage.unit.length > 0);
 }
 
 /** Check a job's status, progress, results and download links before displaying it.

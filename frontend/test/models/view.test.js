@@ -47,6 +47,8 @@ test("run detail distinguishes queue wait, elapsed calculation and time to all r
     }
     saved.completionEstimate = {lowerSeconds: null, upperSeconds: null}; h.view.render(h.state);
     assert.match(h.view.run.estimate.textContent, /Elapsed \d+ sec\./);
+    saved.completionEstimate = null; h.view.render(h.state);
+    assert.match(h.view.run.estimate.textContent, /^Elapsed \d+ sec\.$/);
     for (const status of ["cancelling", "failed", "cancelled", "ready"]) {
         saved.status = status; h.view.render(h.state); assert.equal(h.view.run.estimate.hidden, true);
     }
@@ -680,6 +682,11 @@ test("run and history progress render descriptions as text and keep unknown tota
     assert.equal(h.view.run.status, status);
     assert.equal(status.textContent, "Checking <strong>habitat</strong>…");
     assert.equal(h.view.run.progress.hidden, false); assert.equal(h.view.run.progress.getAttribute("value"), null);
+    run.progress = {description: "Calculating raster statistics", completed: 2, total: null, unit: "polygons"};
+    h.view.render(h.state);
+    assert.equal(status.textContent, "Calculating raster statistics · 2 polygons completed");
+    assert.equal(h.view.run.progress.getAttribute("value"), null);
+    run.progress = {phase: "another_unfamiliar_stage", description: "Checking <strong>habitat</strong>"};
     h.state.page = "runs"; h.view.render(h.state);
     assert.equal(h.view.runCards.get(run.jobId).status, historyStatus);
     assert.equal(historyStatus.textContent, "Checking <strong>habitat</strong>… · 2026-10-08 00:00:00");
