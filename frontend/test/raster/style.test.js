@@ -73,6 +73,9 @@ test("palette and histogram-range edits preserve alpha and legends expose it", (
   assert.match(legend.gradient, /#ffffbf80 50%/);
   assert.match(legend.gradient, /#d7191cff 100%/);
   assert.match(legend.description, /0%, 50%, 100%/);
+  const fractional = buildRasterLegend({ ...style,
+    minimumOpacity: 0.004, midpointOpacity: 0.125, maximumOpacity: 0.996 });
+  assert.match(fractional.description, /0\.4%, 12\.5%, 99\.6%/);
   // Histogram colors remain readable even for transparent map values.
   assert.equal(getRasterStyleColor(style, 0), DEFAULT_RASTER_STYLE.minimumColor);
 });

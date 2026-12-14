@@ -1,25 +1,12 @@
 /** Edit the color, opacity and position of any stop on a continuous raster gradient. */
 import {requireRasterControl} from "./required-control.js";
 import {
-    getRasterStops, getRasterStyleColor, getRasterStyleOpacity, interpolateRasterColor, rampFraction, withRasterStops,
+    formatOpacityPercent, getRasterStops, getRasterStyleColor, getRasterStyleOpacity, interpolateRasterColor, rampFraction, withRasterStops,
 } from "./style.js";
 
 /** @typedef {import("./style.js").RasterStop} RasterStop */
 /** @typedef {import("./style.js").RasterStyle} RasterStyle */
 /** @typedef {{pointerId:number, x:number, value:number, low:number, high:number, width:number}} MarkerDrag */
-
-const opacityPercentFormat = new Intl.NumberFormat("en-US", {
-    style: "percent", useGrouping: false, maximumSignificantDigits: 17,
-});
-
-/**
- * Show the full saved opacity as a decimal percentage in a number input.
- * @param {number} opacity Fraction from zero through one.
- * @return {string} Input text without the percent sign already in the label.
- */
-export function formatOpacityPercent(opacity) {
-    return opacityPercentFormat.format(opacity).slice(0, -1);
-}
 
 /**
  * Convert percent text to a fraction before rounding it to a JavaScript number.

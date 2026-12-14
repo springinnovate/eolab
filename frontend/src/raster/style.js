@@ -384,6 +384,19 @@ export function applyRasterColorPalette(style, paletteName) {
 /** @typedef {"minimum"|"midpoint"|"maximum"} RasterColorStop Named gradient stop in a raster style. */
 
 const ordinalRules = new Intl.PluralRules("en", {type: "ordinal"});
+const opacityPercentFormat = new Intl.NumberFormat("en-US", {
+    style: "percent", useGrouping: false, maximumSignificantDigits: 17,
+});
+
+/**
+ * Show the full saved opacity as a decimal percentage in style controls and legends.
+ * @param {number} opacity Fraction from zero through one.
+ * @return {string} Decimal percentage without the percent sign.
+ */
+export function formatOpacityPercent(opacity) {
+    return opacityPercentFormat.format(opacity).slice(0, -1);
+}
+
 const labelList = new Intl.ListFormat("en");
 
 /**
@@ -501,7 +514,7 @@ export function buildRasterLegend(style, ranks = null) {
         description: "Color ramp: " + labelList.format(stops.map((stop, i) =>
             `${labels[i]} at ${stop.color}`)) + "." +
             (transparent ? ` Color opacity (${labels.join(", ")}): ` +
-                stops.map(stop => `${Math.round(stop.opacity * 100)}%`).join(", ") + "." : "") +
+                stops.map(stop => `${formatOpacityPercent(stop.opacity)}%`).join(", ") + "." : "") +
             overrides.map(entry => ` ${entry.label} (${entry.color}).`).join("")
     };
 }

@@ -32,6 +32,17 @@ const AXIS_TITLE_MAXIMUM_LINE_LENGTH = 40;
 const AXIS_TITLE_LINE_HEIGHT = 22;
 
 /**
+ * Keep the endpoint and midpoint labels distinct when the axis spans a narrow range.
+ * @param {{minimum:number,maximum:number}} axis Visible raster values on one axis.
+ * @return {number} Significant digits for the three ticks, keeping four for ordinary ranges.
+ */
+function pairedTickPrecision({minimum, maximum}) {
+    const step = (maximum - minimum) / 2;
+    const magnitude = Math.max(Math.abs(minimum), Math.abs(maximum));
+    return Math.min(17, Math.max(4, 2 + Math.floor(Math.log10(magnitude)) - Math.floor(Math.log10(step))));
+}
+
+/**
  * Size a square so equal ratios of pixel counts give equal changes in side length.
  * One pixel always occupies 35% of the bin width, even if every count is one.
  *
@@ -1001,6 +1012,8 @@ export class BivariateRasterControlsView {
             })
         );
         const axisLabels = [];
+        const xPrecision = pairedTickPrecision(xAxis);
+        const yPrecision = pairedTickPrecision(yAxis);
         for (const [fraction, value, anchor] of [
             [0, xAxis.valueAt(0), "start"],
             [0.5, xAxis.valueAt(0.5), "middle"],
@@ -1015,7 +1028,7 @@ export class BivariateRasterControlsView {
                 class: "raster-bivariate-axis",
             }));
             axisLabels.push([
-                formatHistogramMagnitude(value, 4),
+                formatHistogramMagnitude(value, xPrecision),
                 x,
                 plotBottom + 25,
                 anchor,
@@ -1035,7 +1048,7 @@ export class BivariateRasterControlsView {
                 class: "raster-bivariate-axis",
             }));
             axisLabels.push([
-                formatHistogramMagnitude(value, 4),
+                formatHistogramMagnitude(value, yPrecision),
                 HISTOGRAM_PLOT_X - 12,
                 y + 5,
                 "end",
