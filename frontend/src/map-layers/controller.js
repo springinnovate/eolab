@@ -56,6 +56,7 @@ function normalizeCustomLayerName(value) {
  * @property {(record:Object,boolean)=>void} [visibilityChanged] Observe
  * visibility after the neutral transition.
  * @property {(record:Object,number)=>void} [opacityChanged] Observe opacity.
+ * @property {(record:Object,label:string)=>void} [nameChanged] Persist a renamed or restored layer label in its owner.
  * @property {(record:Object)=>void} [orderChanged] Observe completed stack
  * movement when feature-owned presentation depends on drawing order.
  * @property {(record:Object,context?:{fitToBounds:boolean})=>void} [added]
@@ -1234,6 +1235,7 @@ export class MapLayerController {
         const customName = normalizeCustomLayerName(name);
         record.entry.customName = customName;
         record.entry.label = customName ?? record.entry.sourceName ?? record.adapter.label(record.entry.item);
+        record.adapter.nameChanged?.(record, record.entry.label);
         this.render({ key, action: "rename" });
         this.view.announceStatus?.(`Layer renamed to ${record.entry.label}.`);
     }

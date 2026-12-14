@@ -9,14 +9,14 @@ export class AnnotationSessionsController {
     /** Connect sharing to annotation editing through composition-supplied callbacks.
      * @param {Object} options Dependencies and layer callbacks.
      * @param {Document} options.document Browser document.
-     * @param {()=>Object[]} options.getLayers Device-saved own polygon collections.
+     * @param {()=>Object[]} options.getLayers Device-saved contributions. Each completed local save replaces the snapshot objects.
      * @param {()=>Promise<void>} options.saveLocalLayers Save unsaved local polygons before creating or joining a shared layer; reject if polygons could not be loaded or saved.
      * @param {(id:string)=>boolean} options.isLayerOnMap Whether a locally stored layer is currently attached to this map.
      * @param {(name:string,collection:Object,options?:Object)=>Promise<string>} options.createLayer Restore an author's polygons, optionally reusing a device layer.
      * @param {(id:string,data:Object)=>void} options.present Display collaborators and sharing status on one layer.
      * @param {(id:string)=>void} options.revealLayer Focus drawing controls.
      * @param {(id:string)=>void} options.removeLayer Remove a retained drawing through the map's Undo lifecycle.
-     * @param {(id:string)=>void} [options.drawAfterJoining] Resume a visitor's Draw polygon request after joining.
+     * @param {(id:string)=>void} [options.drawAfterJoining] Open the polygon editor after a visitor joins.
      * @param {Storage} [options.storage=globalThis.localStorage] Binding/revision persistence; no credentials or remote polygons.
      * @param {AnnotationSessionsApi} [options.api] Same-origin session API.
      * @param {Function} [options.createView] Dialog factory for presentation tests.
@@ -263,16 +263,17 @@ export class AnnotationSessionsController {
      * @param {Object} binding Shared-layer synchronization state.
      * @param {string} status User-facing save status.
      * @param {boolean} [error=false] Whether attention is required.
+     * @param {boolean} [confirmed=false] Whether the server acknowledged the latest saved polygons.
      * @return {void}
      */
-    display(binding, status, error = false) {
+    display(binding, status, error = false, confirmed = false) {
         const snapshot = binding.snapshot;
         this.present(binding.localId, { sessionId: binding.sessionId, name: snapshot?.name, contributors: snapshot?.contributors.map(person => ({
             ...person, own: person.id === snapshot.contributorId,
             color: person.id === snapshot.contributorId ? binding.pendingColor ?? person.color : person.color,
             polygonCount: snapshot.layers.filter(layer => layer.contributorId === person.id).reduce((sum, layer) => sum + layer.polygonCount, 0),
         })) ?? [], collections: [...binding.remote.values()].map(item => item.collection),
-        status, error, canContribute: !!binding.contributorId, code: snapshot?.joinCode ?? "", exportUrl: binding.contributorId ? `/api/annotation-sessions/${binding.sessionId}/export` : null });
+        status, error, confirmed, canContribute: !!binding.contributorId, code: snapshot?.joinCode ?? "", exportUrl: binding.contributorId ? `/api/annotation-sessions/${binding.sessionId}/export` : null });
     }
 
     /** Save your color choice for one layer and retry failed transfers with its usual refresh.
@@ -358,7 +359,7 @@ export class AnnotationSessionsController {
                 if (this.bindings.get(id) !== binding || !this.isLayerOnMap(id)) continue;
                 if (!binding.contributorId) {
                     binding.retryDelay = 5000; binding.nextAttempt = 0;
-                    this.display(binding, "Choose Add polygon to draw on this layer.");
+                    this.display(binding, "Choose Edit geometry to join this layer and draw.");
                     continue;
                 }
                 const saved = this.getLayers().find(layer => layer.id === id);
@@ -379,7 +380,9 @@ export class AnnotationSessionsController {
                 const own = snapshot.layers.find(layer => layer.contributorId === snapshot.contributorId);
                 if (own) own.polygonCount = collection.features.length;
                 else snapshot.layers.push({ contributorId: snapshot.contributorId, polygonCount: collection.features.length });
-                this.display(binding, binding.conflict ? "Changed in another tab. Your local edits are safe; download them before rejoining." : "Saved", !!binding.conflict);
+                const confirmed = !binding.conflict && binding.sent === text && this.getLayers().find(layer => layer.id === id) === saved;
+                this.display(binding, binding.conflict ? "Changed in another tab. Download your local edits before rejoining." :
+                    confirmed ? "Saved" : "Saving…", !!binding.conflict, confirmed);
             } catch (error) {
                 if (this.closed) return;
                 if (error.status === 409) binding.conflict = true;
