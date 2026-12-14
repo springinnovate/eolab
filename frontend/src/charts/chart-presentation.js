@@ -65,11 +65,11 @@ export function drawChartAxes(documentContext, chart, plot, horizontal, vertical
 }
 
 /** Create a hidden tooltip in an SVG chart or an HTML plot container.
- * SVG tooltips fit inside the chart width; HTML tooltips wrap using CSS. Both
- * use the same theme and show/hide contract. Call after the SVG viewBox is set.
+ * SVG tooltips fit the chart width and keep their font size in CSS pixels.
+ * HTML tooltips wrap using CSS. Call after the SVG viewBox is set.
  * @param {Document} documentContext Owning document.
  * @param {SVGSVGElement|HTMLElement} host Chart or positioned plot container.
- * @return {{element:SVGElement|HTMLElement,show:(text:string,anchorX?:number)=>void,hide:()=>void}} Tooltip and its display operations.
+ * @return {{element:SVGElement|HTMLElement,show:(text:string,anchor?:number|DOMRectReadOnly)=>void,hide:()=>void}} Tooltip and its display operations.
  */
 export function createChartTooltip(documentContext, host) {
     const svg = host.namespaceURI === SVG_NAMESPACE;
@@ -82,17 +82,29 @@ export function createChartTooltip(documentContext, host) {
         element,
         /** Show exact caller-formatted text beside an inspected value.
          * @param {string} text Tooltip text, with newlines separating rows.
-         * @param {number} [anchorX=0] SVG anchor in chart pixels; HTML placement stays in CSS.
+         * @param {number|DOMRectReadOnly} [anchor=0] Horizontal position in a pixel-sized SVG,
+         * or bounds of a mark in a scaled SVG's viewBox. HTML placement stays in CSS.
          * @return {void}
          */
-        show(text, anchorX = 0) {
+        show(text, anchor = 0) {
             if (svg) {
-                const chartWidth = Number(host.getAttribute("viewBox").split(/\s+/)[2]);
+                const viewBoxWidth = Number(host.getAttribute("viewBox").split(/\s+/)[2]);
+                const chartWidth = typeof anchor === "number" ? viewBoxWidth : host.clientWidth || viewBoxWidth;
+                const unitsPerPixel = viewBoxWidth / chartWidth;
                 const width = Math.min(360, chartWidth - 8);
                 const lines = text.split("\n");
-                element.replaceChildren(createSvgElement(documentContext, "rect", {width, height: 10 + lines.length * 16, rx: 3}),
+                const height = 10 + lines.length * 16;
+                const center = typeof anchor === "number" ? anchor : (anchor.x + anchor.width / 2) / unitsPerPixel;
+                const x = Math.max(4, Math.min(center - width / 2, chartWidth - width - 4));
+                let y = 4;
+                if (typeof anchor !== "number") {
+                    const above = anchor.y / unitsPerPixel - height - 4;
+                    y = above >= 4 ? above : (anchor.y + anchor.height) / unitsPerPixel + 4;
+                }
+                element.replaceChildren(createSvgElement(documentContext, "rect", {width, height, rx: 3}),
                     ...lines.map((line, index) => createSvgElement(documentContext, "text", {x: 8, y: 16 + index * 16}, line)));
-                element.setAttribute("transform", `translate(${Math.max(4, Math.min(anchorX - width / 2, chartWidth - width - 4))} 4)`);
+                const scale = unitsPerPixel === 1 ? "" : `scale(${unitsPerPixel}) `;
+                element.setAttribute("transform", `${scale}translate(${x} ${y})`);
             } else element.textContent = text;
             element.removeAttribute("hidden");
         },

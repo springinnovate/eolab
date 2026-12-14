@@ -1966,7 +1966,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   font-weight: 700;
 }
 
-.raster-histogram-tooltip,
 .chart-tooltip {
   --chart-tooltip-background: rgb(20 20 20 / 92%);
   --chart-tooltip-color: var(--surface-2);
@@ -1974,12 +1973,10 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   pointer-events: none;
 }
 
-.raster-histogram-tooltip[hidden],
 .chart-tooltip[hidden] {
   display: none;
 }
 
-.raster-histogram-tooltip rect,
 .chart-tooltip rect {
   fill: var(--chart-tooltip-background);
   stroke: var(--chart-tooltip-color);
@@ -1987,7 +1984,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   vector-effect: non-scaling-stroke;
 }
 
-.raster-histogram-tooltip text,
 .chart-tooltip text {
   fill: var(--chart-tooltip-color);
 }
