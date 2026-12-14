@@ -4648,29 +4648,11 @@ article.raster-histogram-summary {
 .sampler-heading, .sampler-label { display: flex; align-items: center; }
 .sampler-label { flex-wrap: wrap; gap: 7px; }
 .sampler-heading { justify-content: space-between; }
-.sampler-label kbd, #sampler-pan kbd {
-  display: inline-flex; align-items: center; justify-content: center; flex: none;
-  min-width: 16px; height: 16px; padding: 0 3px;
-  border: 1px solid var(--border-1); border-radius: var(--radius);
-  color: var(--text-3); font: 500 11px/1 var(--font-sans);
-}
-#sampler-pan { color: var(--text-3); font: 400 12px/1.2 var(--font-sans); }
-#sampler-pan {
-  position: relative; display: inline-flex; align-items: center; gap: 5px; order: 1;
-  padding: 0; border: 0; background: transparent; white-space: nowrap;
-}
-#sampler-pan:enabled { cursor: pointer; }
-#sampler-pan::before { content: ""; position: absolute; inset: -4px 0 -4px -4px; }
+#sampler-pan { order: 1; font-size: 12px; white-space: nowrap; }
 #sampler-pan:enabled:is(:hover, :focus-visible) { color: var(--brand-hover); }
-:is(.task-row, #sampler-pan):enabled:is(:hover, :focus-visible) kbd { color: var(--brand-hover); border-color: var(--brand); }
-.pan-compact, [data-active-tool="pan"] #sampler-pan { display: none; }
-@container map-inspection (max-width: 340px) {
-  .map-inspection-panels .pan-full { display: none; }
-  .map-inspection-panels .pan-compact { display: inline; }
-}
+[data-active-tool="pan"] #sampler-pan { display: none; }
 @container map-inspection (max-width: 315px) {
   .sampler-heading:has(.raster-bivariate-controls:not([hidden])) { column-gap: 4px; }
-  .sampler-heading:has(.raster-bivariate-controls:not([hidden])) .pan-compact { display: none; }
 }
 .task-row small, .task-description { margin: 0; color: var(--text-2); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .task-row::after { content: "›"; margin-inline-start: auto; padding-inline: 3px; font-size: 18px; color: var(--text-2); }
