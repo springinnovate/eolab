@@ -522,6 +522,19 @@ test("paired bins keep their map colors and grow with pixel count", () => {
   const color = getBivariateColorForValues("steelRose", PRESENTATION.xStyle, PRESENTATION.yStyle, 6.5, 4.5);
   const square = view.histogram.children.find(child => child.style.fill === color);
   assert.equal(Number(square.getAttribute("width")), 13.125 * 0.35);
+  assert.equal(view.histogram.classList.contains("has-dark-plot"), false);
+
+  const mixed = pairedStatistics(1);
+  mixed.histogram.counts[23][31] = 1;
+  mixed.histogram.xMarginalCounts[31] = mixed.histogram.yMarginalCounts[23] = 1;
+  mixed.pairedSampleCount = 2;
+  view.renderStatistics(mixed, PRESENTATION);
+  const yellow = view.histogram.children.find(child => child.style.fill === "#ffff89");
+  assert.ok(yellow, "Keep the pale yellow map color for the single pixel at X 31, Y 23");
+  assert.ok(view.histogram.classList.contains("has-dark-plot"), "Pale yellow needs a dark background");
+  const dark = view.histogram.children.find(child => child.style.fill === "#7a4f09");
+  assert.ok(dark.classList.contains("raster-bivariate-outlined-square"));
+  assert.equal(yellow.classList.contains("raster-bivariate-outlined-square"), false);
 });
 
 test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {

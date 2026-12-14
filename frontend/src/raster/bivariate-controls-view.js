@@ -1,4 +1,5 @@
 /** Focused presentation for bivariate map controls and paired histograms. */
+import { lab } from "d3";
 import { createChartTooltip } from "../charts/chart-presentation.js";
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { PairedHistogramControls } from "./paired-histogram-controls.js";
@@ -608,6 +609,7 @@ export class BivariateRasterControlsView {
 
     /**
      * Draw the visible paired bins at their map colors with square size showing pixel count.
+     * Choose the plot background from the visible colors and outline squares that blend into it.
      * Refresh the marginal histograms, axes and inspection targets together.
      * @return {void}
      */
@@ -775,6 +777,8 @@ export class BivariateRasterControlsView {
             );
         }
 
+        const darkSquares = [];
+        const lightSquares = [];
         histogram.counts.forEach((row, yBin) => {
             row.forEach((count, xBin) => {
                 const xInterval = xIntervals[xBin], yInterval = yIntervals[yBin];
@@ -797,13 +801,18 @@ export class BivariateRasterControlsView {
                     height: side,
                     "aria-hidden": "true",
                 });
-                square.style.fill = getBivariateColorForValues(
+                const color = getBivariateColorForValues(
                     presentation.paletteName,
                     presentation.xStyle,
                     presentation.yStyle,
                     xValue,
                     yValue
                 );
+                square.style.fill = color;
+                // At about 55 on the Lab lightness scale, white and charcoal give similar contrast.
+                if (lab(color).l < 55) darkSquares.push(square);
+                else lightSquares.push(square);
+
                 // Keep the full bin available for inspection, even for a single pixel.
                 const cell = svgElement(this.documentContext, "rect", {
                     x: left, y: top, width, height,
@@ -860,6 +869,13 @@ export class BivariateRasterControlsView {
                 children.push(square, cell);
             });
         });
+
+        // Choose the background that needs fewer outlines, counting each visible bin once.
+        const darkPlot = lightSquares.length > 0 && lightSquares.length >= darkSquares.length;
+        this.histogram.classList.toggle("has-dark-plot", darkPlot);
+        for (const square of darkPlot ? darkSquares : lightSquares) {
+            square.classList.add("raster-bivariate-outlined-square");
+        }
 
         histogram.xMarginalCounts.forEach((count, xBin) => {
             const interval = xIntervals[xBin];
