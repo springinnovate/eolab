@@ -51,9 +51,10 @@ function featureColor(style, value) {
 /**
  * Connect real saved-map and vector owners to controlled Catalog, styling and WMS transports.
  * @param {number} automaticBoundary Classification returned for the original source.
+ * @param {Object} [catalogItem] Current Catalog defaults when reopening the map.
  * @return {Object} Controllers, staged records and observable external-boundary calls.
  */
-function createVectorRestoreFixture(automaticBoundary) {
+function createVectorRestoreFixture(automaticBoundary, catalogItem = CATALOG_ITEM) {
   const publication = createNamedMapFixture();
   const records = [], classifications = [], styleCalls = [], filterCalls = [];
   const adapter = createVectorMapLayerAdapter({
@@ -110,7 +111,7 @@ function createVectorRestoreFixture(automaticBoundary) {
     },
     catalogItems: { get: async identity => {
       assert.deepEqual(identity, { collection: CATALOG_ITEM.collection, id: CATALOG_ITEM.id });
-      return structuredClone(CATALOG_ITEM);
+      return structuredClone(catalogItem);
     } },
     catalogVisualization: { prepare: async item => item, stage, clear: () => { records.length = 0; } },
     exportTemporal: () => null, restoreTemporal: async () => { assert.fail("Unexpected temporal source"); },
@@ -131,6 +132,20 @@ function createVectorRestoreFixture(automaticBoundary) {
   return { openLayers, save: () => publication.saveEdits(controller), adapter, stage, records, view,
     classifications, styleCalls, filterCalls };
 }
+
+test("a new Catalog default cannot replace saved colors, thresholds or opacity", async () => {
+  const item = structuredClone(CATALOG_ITEM);
+  item.properties["eolab:vector_style"] = { ...graduatedStyle(20), opacity: 0.2 };
+  const f = createVectorRestoreFixture(50, item);
+  await f.openLayers([{
+    catalogItem: { collection: item.collection, id: item.id },
+    visible: true, opacity: 0.8, style: { kind: "vector", definition: graduatedStyle(70) },
+  }]);
+  const restored = f.records[0];
+  assert.equal(restored.entry.opacity, 0.8);
+  assert.equal(featureColor(JSON.parse(restored.state.layer.wmsParams.vector_style), 45), "#440154");
+  assert.deepEqual(f.classifications, []);
+});
 
 for (const { boundary, automatic, value, color } of [
   { boundary: 80, automatic: 50, value: 60, color: "#440154" },

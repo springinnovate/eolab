@@ -33,6 +33,24 @@ test("tile recovery updates and clears warnings without republishing layers or r
     controller.destroy();
 });
 
+test("initial opacity applies on first display and leaves retained and saved views alone", async () => {
+    const controller = new MapLayerController({leafletMap: createMap(), view: createView()});
+    const item = catalogItem("sites"), key = getCatalogItemKey(item);
+    const adapter = createAdapter("Vector", async () => ({initialOpacity: 0}));
+    try {
+        await controller.show(item, adapter);
+        assert.equal(controller.getRecord(key).entry.opacity, 0);
+        assert.equal(controller.getLeafletLayer(key).opacity, 0);
+        controller.setOpacity(key, 0.7);
+        await controller.show(item, adapter);
+        assert.equal(controller.getRecord(key).entry.opacity, 0.7);
+        const saved = await controller.stage(item, adapter, { key: "saved", opacity: 0.6 });
+        assert.equal(saved.record.entry.opacity, 0.6);
+    } finally {
+        controller.destroy();
+    }
+});
+
 test("only new catalog views copy inspector defaults and prefill the import template", async () => {
     const controller = new MapLayerController({leafletMap: createMap(), view: createView()});
     const item = {...catalogItem("parcels"), properties: {
