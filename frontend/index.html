@@ -663,7 +663,10 @@
               <span id="rendering-observed-verb">Sampled</span>
               <time id="rendering-observed-at"></time>
             </p>
-            <div class="app-version">EOLab <span id="app-version"></span></div>
+            <div class="app-version">
+              <span>EOLab <span id="app-version"></span></span>
+              <button type="button" class="cookies-link" id="version-cookie-info" aria-haspopup="dialog" aria-controls="cookie-info">How we use cookies</button>
+            </div>
           </div>
         </details>
         </div>
@@ -892,7 +895,7 @@
         <div class="workspace-tool-actions-group">
           <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Find a place</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
-          <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Panel fading</button>
+          <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
         </div>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
@@ -931,9 +934,17 @@
           <button id="task-parent" class="task-back task-parent" type="button" hidden>Selected features</button>
           <section id="settings-panel" role="region" aria-labelledby="settings-heading" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
-              <h2 id="settings-heading">Panel fading</h2>
-              <button id="close-settings" class="open-view-close" type="button" aria-label="Close Panel fading">×</button>
+              <h2 id="settings-heading">Settings</h2>
+              <button id="close-settings" class="open-view-close" type="button" aria-label="Close Settings">×</button>
             </header>
+            <div id="workspace-choice" hidden>
+              <label class="panel-fade-toggle">
+                <input id="remember-workspace" type="checkbox" aria-describedby="workspace-help workspace-effect">
+                Remember your workspace
+              </label>
+              <p id="workspace-help">Save your map view, layers, styles and panel settings in this browser and restore them on your next visit.</p>
+              <p id="workspace-effect" role="status"></p>
+            </div>
             <label class="panel-fade-toggle"><input id="enable-panel-fading" type="checkbox">Fade panels when idle</label>
             <fieldset id="panel-fade-options">
               <legend class="visually-hidden">Panel fading</legend>
@@ -2242,6 +2253,10 @@
     </section>
 
     </main>
+    <div id="workspace-outcome" popover="manual">
+      <p role="status" id="workspace-result"></p>
+      <button type="button" class="workspace-tool-action" id="review-workspace-choice" aria-controls="settings-panel">Settings</button>
+    </div>
     <section class="heat-mode-bar" aria-label="Heat map mode below the map" hidden></section>
 
     <dialog id="models-clear-dialog" class="models-clear-dialog" aria-labelledby="models-clear-title" aria-describedby="models-clear-warning models-clear-progress">
@@ -2284,6 +2299,46 @@
     </dialog>
 
     <dialog id="shared-layer-details" class="saved-map-view-dialog shared-layer-details" aria-labelledby="catalog-inspector-heading"></dialog>
+
+    <dialog class="saved-map-view-dialog" id="workspace-question" aria-labelledby="workspace-heading" aria-describedby="workspace-summary workspace-privacy workspace-location">
+      <form method="dialog">
+        <h2 id="workspace-heading">Remember your workspace?</h2>
+        <p id="workspace-summary">EOLab can save your map view, layers, styles and panel settings in this browser and restore them on your next visit.</p>
+        <p id="workspace-privacy">Anyone using this browser profile can reopen it.</p>
+        <p id="workspace-location">Change this anytime under <strong>Settings</strong> in the tools panel.</p>
+        <div class="saved-map-view-dialog-actions">
+          <button type="button" class="cookies-link" id="prompt-cookie-info" aria-haspopup="dialog" aria-controls="cookie-info">How we use cookies</button>
+          <button value="no" class="secondary-button" autofocus>No thanks</button>
+          <button value="yes" class="secondary-button">Remember workspace</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="saved-map-view-dialog" id="cookie-info" aria-labelledby="cookie-heading">
+      <form method="dialog">
+        <h2 id="cookie-heading">How we use cookies</h2>
+        <section>
+          <h3>Access to your work</h3>
+          <p>Opening a map sets two cookies. One identifies your browser for uploads, drawings and planning scenarios. It lasts a year. The other identifies your private model runs and lasts at least seven days. EOLab renews both when you return.</p>
+        </section>
+        <section>
+          <h3>Access keys and passwords</h3>
+          <p>A cookie remembers Catalog or Ask access for a year after your last visit, unless your key expires or is revoked. For password-protected maps, a cookie keeps the map unlocked for this browser session.</p>
+        </section>
+        <section>
+          <h3>Your workspace</h3>
+          <p>If you turn on <strong>Remember your workspace</strong>, EOLab saves your map view, layers, styles and panel settings in this browser. Turn it off in Settings to remove the saved copy. Your open map stays as it is.</p>
+        </section>
+        <section>
+          <h3>Before you clear site data</h3>
+          <p>Download anything you want to keep. Clearing cookies can remove access to private uploads and runs. Clearing all site data can also delete drawings saved only in this browser.</p>
+        </section>
+        <div class="saved-map-view-dialog-actions">
+          <button type="button" class="secondary-button" id="cookie-settings">Workspace settings</button>
+          <button class="secondary-button" autofocus>Close</button>
+        </div>
+      </form>
+    </dialog>
 
     <dialog
       class="saved-map-view-dialog"
