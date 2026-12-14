@@ -214,7 +214,6 @@ export function initializeDataSources(doc, onSelect) {
     const shortcut = doc.querySelector("#toggle-catalog-workspace");
     const picker = doc.querySelector("#choose-data-source");
     const label = doc.querySelector("#data-source-name");
-    const mobileLabel = doc.querySelector("#mobile-source-name");
     const close = doc.querySelector("#close-add-data");
     const menu = doc.querySelector("#data-source-options");
     const choices = Array.from(menu.querySelectorAll("button"));
@@ -234,7 +233,7 @@ export function initializeDataSources(doc, onSelect) {
             choice.autofocus = current;
             if (current) {
                 shortcut.value = name;
-                label.textContent = mobileLabel.textContent = choice.textContent;
+                label.textContent = choice.textContent;
                 close.setAttribute("aria-label", `Hide ${choice.textContent.toLowerCase()}`);
             }
         }
