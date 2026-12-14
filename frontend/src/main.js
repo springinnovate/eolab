@@ -1208,6 +1208,7 @@ async function initializeCatalog(
         ["raster-series", document.querySelector("#raster-series-box-controls")],
     ]);
     const histogramMode = document.querySelector("#raster-bivariate-controls");
+    const histogramAxes = document.querySelector("#raster-bivariate-axes");
     const histogramHeaders = new Map([
         ["histogram-placement", document.querySelector("#histogram-placement-header")],
         ["histogram", document.querySelector("#histogram-result-header")],
@@ -1239,6 +1240,7 @@ async function initializeCatalog(
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
         const header = histogramHeaders.get(activeSamplingTool);
         if (header && histogramMode.parentElement !== header) header.append(histogramMode);
+        if (header && samplingEditor.nextElementSibling !== histogramAxes) slot.append(histogramAxes);
         if (header && histogramAreaPicker.element.parentElement !== slot) slot.prepend(histogramAreaPicker.element);
         const samplingPolygons = Boolean(header && histogramAreaPicker.usesPolygons);
         histogramAreaPicker.element.hidden = !visitorAvailability.histogramBox;

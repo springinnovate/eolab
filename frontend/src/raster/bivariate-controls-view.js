@@ -245,6 +245,14 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-comparison-mode"
         );
+        this.axisPicker = requireRasterControl(documentContext, "#raster-bivariate-axes");
+        this.xRaster = requireRasterControl(documentContext, "#raster-bivariate-x");
+        this.yRaster = requireRasterControl(documentContext, "#raster-bivariate-y");
+        this.axisSignature = null;
+        /** Send the chosen horizontal layer to the viewer. @return {void} */
+        this.chooseX = () => this.handlers.onBivariateAxisChange("x", this.xRaster.value);
+        /** Send the chosen vertical layer to the viewer. @return {void} */
+        this.chooseY = () => this.handlers.onBivariateAxisChange("y", this.yRaster.value);
         this.status = requireRasterControl(
             documentContext,
             "#raster-bivariate-status"
@@ -381,6 +389,8 @@ export class BivariateRasterControlsView {
     bind(handlers) {
         this.handlers = handlers;
         this.mode.addEventListener("change", this.boundModeChange);
+        this.xRaster.addEventListener("change", this.chooseX);
+        this.yRaster.addEventListener("change", this.chooseY);
         this.palette.addEventListener("change", this.boundPaletteChange);
         this.sheetPalette.addEventListener("change", this.boundPaletteChange);
         this.swapButton.addEventListener("click", this.boundSwap);
@@ -397,6 +407,8 @@ export class BivariateRasterControlsView {
     unbind() {
         this.#clearZoom();
         this.mode.removeEventListener("change", this.boundModeChange);
+        this.xRaster.removeEventListener("change", this.chooseX);
+        this.yRaster.removeEventListener("change", this.chooseY);
         this.palette.removeEventListener("change", this.boundPaletteChange);
         this.sheetPalette.removeEventListener("change", this.boundPaletteChange);
         this.swapButton.removeEventListener("click", this.boundSwap);
@@ -448,20 +460,43 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Present whether the explicit bivariate choice can currently start.
+     * Offer distinct continuous rasters for comparison and explain unavailable choices.
      *
-     * @param {boolean} canEnter Whether the raster pair supports numeric comparison.
+     * @param {{key:string,label:string,unit:string,categorical:boolean}[]} choices Raster layers in map order.
+     * @param {string[]} keys Selected layer keys in X/Y order, empty without a valid pair.
      * @param {string} guidance Explanation of eligibility or the active comparison.
-     * @param {boolean} hasPair Whether two visible catalog rasters are candidates.
      * @return {void}
      */
-    setAvailability(canEnter, guidance, hasPair) {
-        this.root.hidden = !hasPair;
+    setAvailability(choices, keys, guidance) {
+        const canEnter = keys.length === 2;
+        this.root.hidden = choices.length < 2;
         this.mode.disabled = !canEnter;
         if (!canEnter) this.mode.checked = false;
+        this.axisPicker.hidden = !this.mode.checked;
         this.root.title = guidance;
         this.status.textContent = guidance;
         this.status.classList.toggle("visually-hidden", canEnter);
+        // Keep a native menu open during unrelated map updates.
+        const signature = JSON.stringify([choices, keys]);
+        if (signature === this.axisSignature) return;
+        this.axisSignature = signature;
+        if (canEnter) {
+            const [x, y] = keys.map(key => choices.find(layer => layer.key === key).label);
+            this.swapButton.setAttribute("aria-label", `Swap X/Y, X axis ${x} with Y axis ${y}`);
+        }
+        for (const [index, menu] of [this.xRaster, this.yRaster].entries()) {
+            const otherAxis = index === 0 ? "Y" : "X";
+            menu.replaceChildren(...choices.map(layer => {
+                const option = this.documentContext.createElement("option");
+                const inUse = layer.key === keys[1 - index];
+                option.value = layer.key;
+                option.disabled = layer.categorical || inUse;
+                option.textContent = formatRasterLabelWithUnit(layer.label, layer.unit) +
+                    (layer.categorical ? " (categorical)" : inUse ? " · " + otherAxis + " axis" : "");
+                return option;
+            }));
+            menu.value = keys[index] ?? "";
+        }
     }
 
     /** Stage a comparison while the user is choosing the first sampling square.
@@ -472,6 +507,7 @@ export class BivariateRasterControlsView {
         if (placingBox === this.placingBox) return;
         this.placingBox = placingBox;
         this.mode.checked = !this.panel.hidden;
+        this.axisPicker.hidden = !this.mode.checked;
     }
 
     /** @return {boolean} Whether the user chose a paired histogram for the square about to be placed. */
@@ -487,6 +523,7 @@ export class BivariateRasterControlsView {
      */
     renderMode(state) {
         if (!this.placingBox || !this.panel.hidden || state.active) this.mode.checked = state.active;
+        this.axisPicker.hidden = !this.mode.checked;
         this.panel.hidden = !state.active;
         this.statisticsPanel.hidden = !state.active;
         if (!state.active) {
@@ -502,10 +539,6 @@ export class BivariateRasterControlsView {
         this.statisticsYLabel.textContent = state.yLabel;
         this.rangeControls.x.label.textContent = formatRasterLabelWithUnit(state.xLabel, state.xUnit);
         this.rangeControls.y.label.textContent = formatRasterLabelWithUnit(state.yLabel, state.yUnit);
-        this.swapButton.setAttribute(
-            "aria-label",
-            `Swap X axis ${state.xLabel} with Y axis ${state.yLabel}`
-        );
         this.#renderLegend(state);
     }
 
@@ -1317,6 +1350,7 @@ export class BivariateRasterControlsView {
 
     /** Apply the comparison choice to the open result, or leave it staged until placement. @return {void} */
     #handleModeChange() {
+        this.axisPicker.hidden = !this.mode.checked;
         if (this.placingBox && this.panel.hidden) return;
         this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }

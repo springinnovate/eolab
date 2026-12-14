@@ -94,6 +94,9 @@ class FakeBivariateDocument {
     const selectors = [
       "#raster-bivariate-controls",
       "#raster-comparison-mode",
+      "#raster-bivariate-axes",
+      "#raster-bivariate-x",
+      "#raster-bivariate-y",
       "#raster-bivariate-status",
       "#raster-bivariate-panel",
       "#raster-bivariate-palette",
@@ -475,26 +478,46 @@ test("bivariate histogram wraps long raster basenames clear of Y ticks", () => {
 test("the placement header stages a paired comparison only while two usable rasters are available", () => {
   const view = new BivariateRasterControlsView(new FakeBivariateDocument());
   const changes = [];
-  view.bind({onBivariateModeChange: mode => changes.push(mode)});
+  const selections = [];
+  const elevation = {key: "z", label: "Elevation", unit: "m", categorical: false};
+  const cover = {key: "c", label: "Cover", unit: "", categorical: true};
+  const choices = [elevation, cover,
+    {key: "a", label: "Rain", unit: "mm", categorical: false},
+    {key: "b", label: "Slope", unit: "", categorical: false}];
+  view.bind({onBivariateModeChange: mode => changes.push(mode),
+    onBivariateAxisChange: (axis, key) => selections.push([axis, key])});
   view.renderMode({active: false});
   view.setBoxPlacement(true);
-  view.setAvailability(false, "Add a second raster.", false);
+  view.setAvailability([elevation], [], "Add a second raster.");
   assert.equal(view.root.hidden, true);
-  view.setAvailability(true, "Compare two rasters.", true);
+  view.setAvailability(choices, ["z", "a"], "Compare two rasters.");
   assert.equal(view.root.hidden, false);
+  assert.equal(view.axisPicker.hidden, true);
   view.mode.checked = true;
   view.mode.dispatchEvent(new Event("change"));
   view.renderMode({active: false});
   assert.equal(view.compareNextBox, true);
+  assert.equal(view.axisPicker.hidden, false);
+  assert.deepEqual([view.xRaster.value, view.yRaster.value], ["z", "a"]);
+  assert.deepEqual(view.xRaster.children.map(option => [option.textContent, option.disabled]), [
+    ["Elevation (m)", false], ["Cover (categorical)", true], ["Rain (mm) · Y axis", true], ["Slope", false]]);
+  assert.equal(view.yRaster.children[0].disabled, true);
+  view.yRaster.value = "b";
+  view.yRaster.dispatchEvent(new Event("change"));
+  assert.deepEqual(selections, [["y", "b"]]);
   assert.deepEqual(changes, [], "Choosing 2D before placement must not sample the whole overlap");
   view.setBoxPlacement(false);
   assert.equal(view.mode.checked, false);
-  view.setAvailability(false, "Categorical layers cannot be compared.", true);
+  assert.equal(view.axisPicker.hidden, true);
+  view.setAvailability([elevation, cover], [], "Categorical layers cannot be compared.");
   assert.equal(view.root.hidden, false);
   assert.equal(view.mode.disabled, true);
   assert.equal(view.status.classList.contains("visually-hidden"), false);
-  view.setAvailability(false, "Add a second raster.", false);
+  view.setAvailability([elevation], [], "Add a second raster.");
   assert.equal(view.root.hidden, true);
+  view.unbind();
+  view.xRaster.dispatchEvent(new Event("change"));
+  assert.equal(selections.length, 1);
   view.unbind();
 });
 
@@ -706,7 +729,7 @@ test("2D percentiles stay visible beneath the histogram and markers cannot inter
   assert.match(section, /<section[^>]*id="raster-bivariate-style-ranges"[^>]*aria-label="Percentiles and colors"/);
   assert.doesNotMatch(section, /<details[^>]*id="raster-bivariate-style-ranges"|calculate-bivariate-|raster-bivariate-axis-controls/);
   assert.ok(section.indexOf('id="raster-bivariate-style-ranges"') > section.indexOf("</svg>"));
-  for (const id of ['raster-bivariate-palette', 'swap-raster-bivariate-axes', 'raster-bivariate-legend']) {
+  for (const id of ['raster-bivariate-palette', 'raster-bivariate-legend']) {
     assert.ok(section.includes(`id="${id}"`));
     assert.equal(markup.split(`id="${id}"`).length, 2);
     assert.ok(section.indexOf(`id="${id}"`) > section.indexOf('id="raster-bivariate-style-ranges"'));
