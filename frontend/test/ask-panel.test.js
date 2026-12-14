@@ -392,6 +392,12 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     await nextEvent();
     assert.equal(get("catalog-key-dialog").open, false);
     assert.equal(doc.activeElement, get("ask-question"));
+    assert.equal(get("ask-unlock").hidden, false);
+    assert.equal(get("ask-unlock").textContent, "Manage access keys");
+    get("ask-unlock").click();
+    await nextEvent();
+    assert.equal(get("catalog-key-forget").hidden, false);
+    get("catalog-key-close").click();
     get("catalog-key-open").click();
     await nextEvent();
     assert.match(get("catalog-key-groups").textContent, /basins, AskEO/);

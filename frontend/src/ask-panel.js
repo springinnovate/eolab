@@ -87,6 +87,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         greeting.hidden = !authorized || !empty;
         transcript.hidden = answerNav.hidden = empty;
         form.hidden = !authorized;
+        enterKey.textContent = authorized ? "Manage access keys" : "Enter access key";
         send.hidden = send.disabled = Boolean(pending);
         question.readOnly = Boolean(pending);
         cancel.hidden = !pending;
@@ -108,7 +109,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             const access = await response.json();
             if (read.signal.aborted) return null;
             authorized = access.enabled && access.authorized;
-            enterKey.hidden = !access.enabled || authorized;
+            enterKey.hidden = !access.enabled;
             retry.hidden = true;
             if (!pending) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
                 authorized ? "" : "AskEO requires an access key.";

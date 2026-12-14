@@ -4,7 +4,7 @@
  * In authoring mode, Catalog search and results remain available. The selected
  * Item opens next to results when space permits. The same inspector opens
  * inside Map layers for a retained view and returns to its originating row.
- * A supplied dialog presents only included-layer metadata in a shared viewer.
+ * Shared maps present dataset and layer details in a dialog.
  */
 
 /**
@@ -24,6 +24,7 @@
  * of the pane being shown.
  * @property {HTMLElement|null} [returnFocusTarget=null] Result control to focus
  * when returning from details, if it still exists in the current results.
+ * @property {string} [backLabel] Return action for a result opened from another panel.
  * @property {boolean} [fromMapLayers=false] Present details in the retained layer list.
  * @property {() => HTMLElement|null} [getLayerOpener] Find the originating row after a list refresh.
  */
@@ -169,7 +170,7 @@ export function initializeCatalogPaneControls(
                 (fromMapLayers ? mapLayersPane : elements.layout).append(elements.inspectorPane);
             }
             elements.inspectorPane.classList.toggle("is-retained-layer", fromMapLayers);
-            const backLabel = fromMapLayers || detailsDialog ? "Back to Map layers" : "Back to catalog results";
+            const backLabel = fromMapLayers ? "Back to Map layers" : options.backLabel ?? "Back to catalog results";
             elements.closeItemDetails.setAttribute("aria-label", backLabel);
             elements.closeItemDetails.title = backLabel;
             returnFocusTarget = options.returnFocusTarget ?? null;

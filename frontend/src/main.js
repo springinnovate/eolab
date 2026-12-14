@@ -2880,9 +2880,10 @@ async function initializeCatalog(
      * button when the Item is already present in the current page.
      * @param {HTMLElement|null} [returnFocusTarget=null] Control to focus on close,
      * defaulting to the matching Catalog result button.
+     * @param {string} [backLabel] Name the panel that will regain focus when opened outside Catalog.
      * @return {void}
      */
-    function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null) {
+    function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null, backLabel = undefined) {
         catalogMapActions.applyAssessment(item);
         const itemButton = requestedButton ??
             catalogState.resultViews.get(getCatalogItemKey(item))?.detailsButton ?? null;
@@ -2908,7 +2909,7 @@ async function initializeCatalog(
         }
         updateCatalogMapAction(item);
         catalogPaneControls.showInspector({
-            moveFocus: true, returnFocusTarget: returnFocusTarget ?? itemButton,
+            moveFocus: true, returnFocusTarget: returnFocusTarget ?? itemButton, backLabel,
         });
     }
 
@@ -2960,7 +2961,7 @@ async function initializeCatalog(
                 onUnlock: async (block, requestedItem) => {
                     const {access, warning} = await redeemCatalogKey(block);
                     void askPanel.refreshAccess();
-                    if (!access) return warning + " Choose Enter access key under More catalog actions to check again.";
+                    if (!access) return warning + " Under More catalog actions, choose Refresh results to check this dataset.";
                     if (warning) return warning;
                     await refreshCatalogAccess(requestedItem);
                     return null;
@@ -3241,7 +3242,7 @@ async function initializeCatalog(
                     return;
                 }
                 dataSources.open("catalog");
-                selectCatalogItem(item, null, button);
+                selectCatalogItem(item, null, button, "Back to AskEO");
                 return;
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
