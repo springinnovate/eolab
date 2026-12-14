@@ -36,7 +36,7 @@ test("version five shares drawing view definitions with the server without copyi
   assert.equal(createSavedMapView(renamed).layers[1].customName, null);
 });
 
-test("saved maps round-trip calculated vectors and raster uploads without values or credentials", () => {
+test("saved maps round-trip calculated vectors, raster uploads and run results without values or credentials", () => {
   const fields = [{version: 1, name: "Density", expression: "'Population' / 'Area km2'", numericText: false}];
   const presentation = {isCustom: true, visible: true, opacity: 1, calculatedFields: fields,
     fieldFormats: {Density: {displayName: "Population density", format: "number", decimals: 1, unit: "people/km²"},
@@ -49,6 +49,10 @@ test("saved maps round-trip calculated vectors and raster uploads without values
     {...presentation, uploadId: "11111111-1111-4111-8111-111111111111"},
     {uploadId: "22222222-2222-4222-8222-222222222222", visible: false, opacity: 0.5,
       style: savedMapCandidate().layers[0].style},
+    {runArtifact: {jobId: "a".repeat(32), artifactId: "c".repeat(32)}, visible: true, opacity: 0.6,
+      style: savedMapCandidate().layers[0].style},
+    {runArtifact: {jobId: "a".repeat(32), artifactId: "d".repeat(32)}, visible: false, opacity: 1,
+      style: {kind: "vector", definition: {fillColor: "#123456"}}},
   ]});
   assert.deepEqual(parseSavedMapView(serializeSavedMapView(view)), view);
   for (const mutate of [
@@ -68,6 +72,12 @@ test("saved maps round-trip calculated vectors and raster uploads without values
     value => { value.layers[2].fieldFormats = null; },
     value => { value.layers[3].fieldFormats = {cost: {format: "currency", currency: "USD"}}; },
     value => { value.layers[1].runArtifact.jobId = "../private"; },
+    value => { value.layers[4].runArtifact.path = "private/file.tif"; },
+    value => { value.layers[4].runArtifact.artifactId = "../private"; },
+    value => { value.layers[4].runArtifact.layerName = "results"; },
+    value => { value.layers[4].filter = presentation.filter; },
+    value => { value.layers[5].calculatedFields = fields; },
+    value => { value.layers[5].runArtifact.geometry = {}; },
   ]) {
     const invalid = structuredClone(view); mutate(invalid);
     assert.throws(() => parseSavedMapView(JSON.stringify(invalid)));

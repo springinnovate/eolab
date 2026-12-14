@@ -234,9 +234,13 @@ export class ModelOutputLayers {
              * @return {Object} Committed appearance. @throws {Error} If incompatible or unavailable.
              */
             applySavedState: (_record, candidate) => this.applyAppearance(state.key, candidate),
-            /** Keep identities and appearance for a fresh authorized Undo. @return {Object} No display bytes or credentials. */
-            copyLayerForUndo: () => ({kind: "model-output-preview", jobId: state.jobId, artifactId: state.file.artifactId,
-                appearance: structuredClone(state.appearance)}),
+            /** Copy the run reference and vector style for Undo or workspace restore.
+             * @return {Object} A detached view without geometry or credentials.
+             */
+            copyLayerForUndo() {
+                return {kind: "model-output-preview", jobId: state.jobId, artifactId: state.file.artifactId,
+                    appearance: structuredClone(this.exportSavedState())};
+            },
             /** Release display memory after its map layer is detached. @return {void} */
             removed: () => { state.layer.release(); this.layers.delete(state.key); this.schedule(); this.onChange(); },
         };
@@ -250,16 +254,21 @@ export class ModelOutputLayers {
         return vectorStyleLegend(state.appearance);
     }
 
-    /** Reauthorize an Undo or additional view from the server, preserving its copied presentation.
+    /** Reopen a remembered, removed or duplicated result after checking its run and file type.
      * @param {Object} snapshot Shared map-view identity and copied presentation.
      * @param {()=>boolean} isCurrent Whether the map action is still current.
      * @return {Promise<void>} Completion after a fresh authorized preview.
-     * @throws {Error} If the run or file is unavailable.
+     * @throws {Error} If the run or file is unavailable, mismatched or cannot be displayed.
      */
     async restore(snapshot, isCurrent) {
-        const job = await this.api.getJob(snapshot.local.jobId);
-        const file = job.artifacts?.files.find(value => value.artifactId === snapshot.local.artifactId);
-        if (!file) throw new Error("This result is no longer available. Run the tool again.");
+        const {jobId, artifactId, layerName, appearance} = snapshot.local;
+        const job = await this.api.getJob(jobId);
+        const file = job.artifacts?.files.find(value => value.artifactId === artifactId);
+        const mediaType = layerName ? "application/geopackage+sqlite3" :
+            appearance?.kind === "raster" ? "image/tiff" : "application/geo+json";
+        if (job.jobId !== jobId || !file || (appearance && file.mediaType !== mediaType)) {
+            throw new Error("This result is no longer available. Run the tool again.");
+        }
         if (isCurrent()) await this.show(job, file, snapshot, isCurrent);
     }
 

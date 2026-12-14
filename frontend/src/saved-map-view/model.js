@@ -325,8 +325,18 @@ export function requireIndependentLayerFilter(filter) {
     }
 }
 
+/** Identify raster and GeoJSON results saved only in this browser's workspace.
+ * Only GeoPackage results can carry named vector layers in published maps.
+ * @param {Object} layer Saved layer candidate.
+ * @return {boolean} Whether the reference identifies a whole run file.
+ */
+export function isWorkspaceOnlyResult(layer) {
+    return Boolean(layer.runArtifact && !Object.hasOwn(layer.runArtifact, "layerName"));
+}
+
 /**
- * Validate a catalog, temporal or private-upload reference and its saved appearance.
+ * Validate a layer's source reference and saved appearance.
+ * Run results identify a file, plus its layer name for GeoPackages only.
  * Upload identifiers locate data; they never grant another browser access.
  * isCustom preserves the card's presentation without changing its source identity.
  * When absent, restoration uses the source owner's ordinary presentation.
@@ -343,6 +353,8 @@ function validateLayer(candidate) {
     const isPin = Object.hasOwn(candidate, "pinId");
     const isTemporal = Object.hasOwn(candidate, "temporalSource");
     const isArtifact = Object.hasOwn(candidate, "runArtifact");
+    const workspaceResult = isWorkspaceOnlyResult(candidate);
+    const allowVectorFields = !isTemporal && !isPin && !workspaceResult;
     requireExactKeys(
         candidate,
         [isPin ? "pinId" : isTemporal ? "temporalSource" : isUpload ? "uploadId" : isArtifact ? "runArtifact" : "catalogItem", "visible", "opacity", "style",
@@ -350,10 +362,10 @@ function validateLayer(candidate) {
             ...(Object.hasOwn(candidate, "isCustom") ? ["isCustom"] : []),
             ...(isUpload && Object.hasOwn(candidate, "isDuplicate") ? ["isDuplicate"] : []),
             ...(Object.hasOwn(candidate, "customName") ? ["customName"] : []),
-            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "filter") ? ["filter"] : []),
-            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "filterViewId") ? ["filterViewId"] : []),
-            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "calculatedFields") ? ["calculatedFields"] : []),
-            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "fieldFormats") ? ["fieldFormats"] : [])],
+            ...(allowVectorFields && Object.hasOwn(candidate, "filter") ? ["filter"] : []),
+            ...(allowVectorFields && Object.hasOwn(candidate, "filterViewId") ? ["filterViewId"] : []),
+            ...(allowVectorFields && Object.hasOwn(candidate, "calculatedFields") ? ["calculatedFields"] : []),
+            ...(allowVectorFields && Object.hasOwn(candidate, "fieldFormats") ? ["fieldFormats"] : [])],
         "Saved layer"
     );
     let customName;
@@ -384,12 +396,13 @@ function validateLayer(candidate) {
     } else if (isArtifact) {
         const source = candidate.runArtifact;
         requirePlainObject(source, "Run result");
-        requireExactKeys(source, ["jobId", "artifactId", "layerName"], "Run result");
+        requireExactKeys(source, workspaceResult ? ["jobId", "artifactId"] : ["jobId", "artifactId", "layerName"], "Run result");
         if (typeof source.jobId !== "string" || !/^[0-9a-f]{32}$/.test(source.jobId) ||
             typeof source.artifactId !== "string" || !/^[0-9a-f]{32}$/.test(source.artifactId)) {
             throw new SavedMapViewValidationError("Run result identifiers are invalid.");
         }
-        identity = {runArtifact: Object.freeze({...source, layerName: requireBoundedString(source.layerName, 256, "Vector layer name")})};
+        identity = {runArtifact: Object.freeze(workspaceResult ? {...source} :
+            {...source, layerName: requireBoundedString(source.layerName, 256, "Vector layer name")})};
     } else if (isUpload) {
         if (typeof candidate.uploadId !== "string" ||
             !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(candidate.uploadId)) {
@@ -421,7 +434,7 @@ function validateLayer(candidate) {
             "Saved layer style kind must be raster or vector."
         );
     }
-    if ((isArtifact || Object.hasOwn(candidate, "calculatedFields")) && candidate.style.kind !== "vector") {
+    if ((identity.runArtifact?.layerName || Object.hasOwn(candidate, "calculatedFields")) && candidate.style.kind !== "vector") {
         throw new SavedMapViewValidationError("Calculated fields and vector run results require a vector style.");
     }
     if (Object.hasOwn(candidate, "fieldFormats") && candidate.style.kind !== "vector") {

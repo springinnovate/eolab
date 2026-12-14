@@ -4,6 +4,7 @@ import { resolveVisitorControls } from "../visitor-controls.js";
 
 import {
     createSavedMapView,
+    isWorkspaceOnlyResult,
     parseSavedMapView,
     serializeSavedMapView,
     IncompatibleSavedMap,
@@ -77,8 +78,8 @@ export class SavedMapViewController {
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Reopen a private or published pin with current browser access.
      * @param {(record:Object)=>string|null} [configuration.thumbnail] Capture a styled preview URL for a raster.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreUpload Open this browser's upload with its saved appearance and return its map key, or null after supersession.
-     * @param {(record:Object)=>Object|null} [configuration.exportArtifact] Export a private vector result reference and view definitions.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restoreArtifact] Reauthorize and restore a private vector result through its run owner.
+     * @param {(record:Object)=>Object|null} [configuration.exportArtifact] Export a run file reference and the layer's saved appearance.
+     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restoreArtifact] Reauthorize and restore a private result through its run owner.
      * @param {(record:Object)=>Object|null} configuration.exportTemporal Export a temporal selection and raster appearance, or null for another layer kind.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreTemporal Retain an independent temporal row with saved appearance; return its key, including unavailable observations shown with a row error, or null after supersession.
      * @param {Object|null} [configuration.publicationApi] Same-site named-map API client.
@@ -695,7 +696,7 @@ export class SavedMapViewController {
         this.view.unbind();
     }
 
-    /** Export one retained layer through its ordinary portable definition.
+    /** Export one retained layer that can be used outside the personal workspace.
      * Runtime map keys are omitted; independent callers retain their own bindings.
      * @param {string} key Retained map view key.
      * @return {Object} Detached source identity, filter, fields and appearance.
@@ -704,7 +705,7 @@ export class SavedMapViewController {
     exportLayer(key) {
         const record = this.mapLayers.retainedRecords.find(value => value.entry.key === key);
         const layer = record ? this.#exportRetainedLayer(record) : null;
-        if (!layer) throw new Error("Choose an available layer to save.");
+        if (!layer || isWorkspaceOnlyResult(layer)) throw new Error("Choose an available layer to save.");
         return structuredClone(layer);
     }
 
@@ -861,7 +862,7 @@ export class SavedMapViewController {
 
     /** Export a retained record with its source reference and map-specific presentation.
      * @param {Object} record Neutral retained-layer record.
-     * @return {Object|null} Portable view, or null for an unsaved local source.
+     * @return {Object|null} Saved view, or null for an unsaved local source.
      * @throws {Error} If the source owner's saved state cannot be exported.
      */
     #exportRetainedLayer(record) {
@@ -894,7 +895,8 @@ export class SavedMapViewController {
         this.view.showEditorPins?.(choices);
     }
 
-    /** Select the exact layers reviewed and sent to storage. Unchecked pins stay private.
+    /** Select the exact layers reviewed and published. Omit workspace-only results
+     * after restoring the positions of unavailable layers so the order stays intact.
      * @param {Object} snapshot Captured map with all available layers.
      * @param {Object[]} choices Selectable rows indexed into the captured map.
      * @param {string[]|undefined} selected Checked identities, or defaults for a headless client.
@@ -904,6 +906,7 @@ export class SavedMapViewController {
     #publicationView(snapshot, choices, selected, visitorControls) {
         const rows = new Map(choices.map(row => [row.index, row]));
         const layers = snapshot.layers.flatMap((layer, index) => {
+            if (isWorkspaceOnlyResult(layer)) return [];
             const row = rows.get(index);
             if (!row) return [layer];
             if (!(selected?.includes(row.id) ?? !row.session)) return [];
@@ -918,7 +921,7 @@ export class SavedMapViewController {
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
      * @param {Object} [options] Omit options for storage, which always excludes private session pins.
-     * @param {Object[]} [options.choices] Collect publication rows, including private pins for explicit review.
+     * @param {Object[]} [options.choices] Collect publication rows for eligible rasters, including private pins for review.
      * @param {boolean} [options.forUndo=false] Include session pins for one reset undo in this tab.
      * @param {VisitorWorkspace|null} [options.visitor] Save only private additions to this shared map.
      * @return {Readonly<Object>} Validated portable map document.
@@ -934,7 +937,7 @@ export class SavedMapViewController {
             if (session && !choices && !forUndo) continue;
             const layer = this.#exportRetainedLayer(record);
             if (!layer || (visitor && !allowsVisitorLayer(layer, visitor.controls))) continue;
-            if (choices && layer.style?.kind === "raster") {
+            if (choices && layer.style?.kind === "raster" && !isWorkspaceOnlyResult(layer)) {
                 const index = retainedLayers.length;
                 choices.push({id: pin?.pinId ?? "raster-" + index, index, session, pin,
                     name: record.entry.customName ?? pin?.metadata.name ?? record.entry.label,
