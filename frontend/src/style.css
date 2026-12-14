@@ -3267,7 +3267,7 @@ div.chart-tooltip {
     border: 0;
 }
 
-#publish-map-dialog label {
+#publish-map-fields > label, #publish-map-result > label {
     display: grid;
     gap: 0.3rem;
 }
@@ -3306,27 +3306,80 @@ div.chart-tooltip {
     display: none;
 }
 
-:is(#published-map-editor, #publish-map-dialog) .visitor-control-options {
+.visitor-control-options {
+    container-type: inline-size;
     min-width: 0;
-    padding: 0.35rem 0.65rem 0.55rem;
+    margin: 0;
+    padding: 0;
+    background: var(--surface-2);
     border: 1px solid var(--border-1);
     border-radius: var(--radius);
 }
-:is(#published-map-editor, #publish-map-dialog) .visitor-control-options label {
+.visitor-control-options label {
     display: flex;
-    align-items: baseline;
-    gap: 0.4rem;
-    margin: 0.25rem 0;
+    align-items: center;
+    gap: 9px;
+    min-height: 29px;
+    padding: 2px 7px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
 }
-.visitor-control-options :is([data-visitor-inspection-children], [data-visitor-workspace-children], [data-visitor-model-children]) {
-    min-width: 0;
+.visitor-control-options input {
+    flex: none;
+    width: 16px;
+    height: 16px;
     margin: 0;
-    padding: 0 0 0 1.1rem;
+    accent-color: var(--brand);
+}
+.visitor-control-options label:has(:disabled) { cursor: not-allowed; }
+.visitor-section label:is(:hover, :focus-within):has(:enabled) { background: var(--surface-hover); }
+.visitor-control-options .visitor-all {
+    padding: 10px 14px;
+    background: var(--surface-selected);
+    border-bottom: 1px solid var(--border-1);
+    font-weight: 600;
+}
+.visitor-all:has(input:not(:checked):not(:indeterminate)) { background: var(--surface-hover); }
+.visitor-all:hover { background: color-mix(in srgb, var(--brand) 14%, var(--surface-2)); }
+.visitor-count {
+    margin-left: auto;
+    min-width: 5.5em;
+    text-align: right;
+    white-space: nowrap;
+    font-size: var(--font-size-support);
+    font-variant-numeric: tabular-nums;
+    font-weight: 400;
+    color: var(--text-2);
+}
+.visitor-control-options :indeterminate + .visitor-count { color: var(--brand-hover); font-weight: 600; }
+.visitor-section {
+    min-width: 0;
+    margin: 0 7px 0 24px;
+    padding: 6px 0;
     border: 0;
 }
-
-:is(#published-map-editor, #publish-map-dialog) .visitor-panel-initial {
-    margin-left: 1.1rem;
+.visitor-section + .visitor-section { border-top: 1px solid var(--border-3); }
+.visitor-section > label { min-height: 33px; font-weight: 600; }
+.visitor-items {
+    margin: 1px 0 4px 14px;
+    padding-left: 8px;
+    border-left: 1px solid var(--border-1);
+}
+.visitor-panel { display: flex; flex-wrap: wrap; }
+.visitor-panel label:first-child { flex: 1 0 auto; }
+.visitor-panel label + label { color: var(--text-2); font-size: var(--font-size-ui); }
+@container (max-width: 390px) {
+    .visitor-control-options .visitor-all { padding: 9px 8px; gap: 7px; }
+    .visitor-section { margin-left: 14px; }
+    .visitor-items { padding-left: 4px; }
+    .visitor-panel { display: block; }
+    .visitor-panel label + label { margin-left: 17px; }
+}
+@media (max-width: 400px) {
+    #publish-map-form { padding-inline: 10px; }
+}
+@media (pointer: coarse) {
+    .visitor-control-options label { min-height: 44px; }
 }
 
 .shared-layer-details .catalog-inspector:not([hidden]) {
