@@ -33,6 +33,7 @@ DOCUMENTATION_SUFFIXES = {
     ".avif",
 }
 REPRODUCIBILITY_FILES = {
+    "deployment/install-gdal.sh",
     "Dockerfile.app",
     ".dockerignore",
     "pyproject.toml",
@@ -44,6 +45,7 @@ REPRODUCIBILITY_FILES = {
     "deployment/beneficiaries-source.json",
 }
 PROCESSING_FILES = {
+    "deployment/install-gdal.sh",
     "deployment/build-pyflwdir.py",
     "pyproject.toml",
     "deployment/build-beneficiaries.py",

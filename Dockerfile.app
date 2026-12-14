@@ -48,9 +48,8 @@ RUN npm run build \
 FROM python:3.12.14-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS gdal-builder
 
 WORKDIR /build
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends g++ libgdal-dev=3.10.3+dfsg-1 \
-    && rm -rf /var/lib/apt/lists/*
+COPY deployment/install-gdal.sh ./
+RUN sh install-gdal.sh build
 COPY deployment/application-*-requirements.txt ./
 COPY deployment/build-beneficiaries.py deployment/beneficiaries-source.json deployment/build-pyflwdir.py ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
@@ -59,7 +58,6 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
     && test -s numpy-requirements.txt \
     && python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
         -r numpy-requirements.txt \
-    && test "$(gdal-config --version)" = "3.10.3" \
     && python -m pip wheel --no-cache-dir --no-deps --no-build-isolation \
         --require-hashes --wheel-dir /wheels -r application-gdal-requirements.txt \
     && SETUPTOOLS_SCM_PRETEND_VERSION_FOR_ECOSHARD=0.7.0+g6bd106862a2c \
@@ -86,9 +84,8 @@ WORKDIR /app
 
 RUN python -c "import platform, sys; sys.exit(0 if platform.machine() == 'x86_64' else 'Reviewed application wheels require Linux amd64')"
 
-RUN apt-get update \
-    && apt-get install --yes --no-install-recommends libexpat1 libgdal36=3.10.3+dfsg-1 \
-    && rm -rf /var/lib/apt/lists/*
+COPY deployment/install-gdal.sh /app/build-inputs/
+RUN sh /app/build-inputs/install-gdal.sh runtime
 
 RUN addgroup --system eolab \
     && adduser --system --ingroup eolab --home /app eolab

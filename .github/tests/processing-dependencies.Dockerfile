@@ -1,11 +1,10 @@
 # The cache ends before any application sources or tests are copied.
 FROM python:3.12.14-slim-trixie@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea AS base
 WORKDIR /suite
-RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 libgdal36=3.10.3+dfsg-1 \
-    && rm -rf /var/lib/apt/lists/*
+COPY deployment/install-gdal.sh /build-inputs/
 
 FROM base AS builder
-RUN apt-get update && apt-get install -y --no-install-recommends g++ libgdal-dev=3.10.3+dfsg-1
+RUN sh /build-inputs/install-gdal.sh build
 COPY deployment/application-*-requirements.txt /build-inputs/
 RUN python -m pip install --no-cache-dir --only-binary=:all: --require-hashes \
         -r /build-inputs/application-build-requirements.txt \
@@ -23,6 +22,7 @@ RUN python /build-inputs/build-pyflwdir.py /model-wheels \
     && python -m pip install --no-deps --no-index /model-wheels/*.whl
 
 FROM base
+RUN sh /build-inputs/install-gdal.sh runtime
 COPY --from=builder /usr/local/ /usr/local/
 RUN python -c "from nhi_terrestrial_integrity_modeling.prepared_runner import run_habitat_condition"
 RUN python -m venv --system-site-packages /test-venv \
