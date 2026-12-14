@@ -150,8 +150,7 @@ show vector features for context. Only rasters count toward the total.
 ## Areas and selections
 
 Name the exact area whenever it changes the answer. Use **Drawn polygons**
-for shapes someone drew and **Combined polygon area** when several polygons
-form one analysis area. Keep the same name in setup, results, download
+for shapes someone drew. Keep the same name in setup, results, download
 history and accessible names. For example, a captured **Visible map area**
 keeps that name after the person moves the map.
 

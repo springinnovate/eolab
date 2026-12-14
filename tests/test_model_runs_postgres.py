@@ -14,7 +14,6 @@ import sqlite3
 import httpx2
 import numpy
 import rasterio
-from rasterio.features import geometry_mask
 from rasterio.warp import transform as project_coordinates
 from pathlib import Path
 from typing import Any, Iterator
@@ -2671,25 +2670,12 @@ def test_model_origin_size_and_metadata_limits(model_boundary: Any, store: Any) 
         )
 
 
-@pytest.mark.parametrize(
-    ("model_id", "second_source"),
-    [
-        ("raster-summary", None),
-        ("raster-clip", None),
-        ("raster-clip", "catalog"),
-        ("raster-clip", "drawing"),
-        ("raster-clip", "filtered"),
-        ("raster-clip", "all-empty"),
-        ("raster-clip", "missing"),
-    ],
-)
+@pytest.mark.parametrize("model_id", ["raster-summary", "raster-clip"])
 def test_model_vector_filter_preserves_catalog_selection(
     model_boundary: Any,
     boundary: Any,
     tmp_path: Path,
     model_id: str,
-    second_source: str | None,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Clip or summarize selected original polygons and record the exact sources.
 
@@ -2698,22 +2684,15 @@ def test_model_vector_filter_preserves_catalog_selection(
         model_boundary: Model API and worker with the neutral selection reader.
         boundary: Existing vector-selection/catalog API fixture.
         tmp_path: Mounted fixture root.
-        second_source: Optional second group member from a catalog layer or a drawing.
-        monkeypatch: Withdraw the second catalog member during admission or worker execution.
     """
     client, worker, _ = model_boundary
     source_client = boundary[0]
     path = tmp_path / "selection.gpkg"
-    west = (
-        rectangle(0.1, 9.1, 0.55, 9.55)
-        if second_source
-        else rectangle(0.1, 9.1, 0.9, 9.9)
-    )
     write_geopackage_layer(
         path,
         "mask",
         crs="EPSG:4326",
-        geometry=west,
+        geometry=rectangle(0.1, 9.1, 0.9, 9.9),
     )
     selection = register_selection(source_client, path)
     selection["filter"] = {
@@ -2724,29 +2703,6 @@ def test_model_vector_filter_preserves_catalog_selection(
         ],
     }
     area = {"kind": "catalogSelection", "selection": selection}
-    documents = {}
-    if second_source:
-        east = rectangle(0.35, 9.35, 0.9, 9.9)
-        if second_source == "drawing":
-            east_selection, documents = drawing_input(east)
-        else:
-            path = tmp_path / "east.gpkg"
-            write_geopackage_layer(path, "mask", crs="EPSG:4326", geometry=east)
-            east_selection = register_selection(source_client, path)
-            if second_source in {"filtered", "all-empty"}:
-                east_selection["filter"]["rules"] = [
-                    {"field": "secret", "operator": "eq", "value": "absent"}
-                ]
-            if second_source == "all-empty":
-                selection["filter"] = east_selection["filter"]
-        area = {
-            "kind": "polygonGroup",
-            "name": "Selected basins",
-            "members": [
-                {"label": "West basin", "selection": selection},
-                {"label": "East basin", "selection": east_selection},
-            ],
-        }
     body = model_request(
         client,
         model_id,
@@ -2755,54 +2711,15 @@ def test_model_vector_filter_preserves_catalog_selection(
             "area": area,
         },
     )
-    if second_source == "missing":
-        with monkeypatch.context() as catalog:
-            catalog.delitem(
-                source_client.app.state.vector_items, east_selection["itemId"]
-            )
-            rejected = post_model_run(client, body, documents)
-            assert rejected.status_code == 422
-            assert rejected.json()["detail"]["code"] == "source_unavailable"
-    job = submit(client, body, documents)
+    job = submit(client, body)
     status_url = f"/api/processing/jobs/{job['jobId']}"
-    with monkeypatch.context() as catalog:
-        if second_source == "missing":
-            catalog.delitem(
-                source_client.app.state.vector_items, east_selection["itemId"]
-            )
-        assert client.portal.call(worker.run_once)
-        if second_source == "missing":
-            assert client.get(status_url).status_code == 403
+    assert client.portal.call(worker.run_once)
     status = client.get(status_url).json()
-    if second_source in {"all-empty", "missing"}:
-        assert status["status"] == "failed", status
-        assert status["error"]["code"] == (
-            "no_overlap" if second_source == "all-empty" else "selection_unavailable"
-        )
-        if second_source == "missing":
-            assert "East basin" in status["error"]["detail"]
-        return
     assert status["status"] == "ready", status
     capture = parse_yaml(
         client.get(f"/api/processing/jobs/{job['jobId']}/run-yaml").content, run=True
     )
     assert capture["invocation"]["inputs"]["area"] == area
-    if second_source:
-        with rasterio.open(boundary[2]) as source:
-            expected = geometry_mask(
-                [west] if second_source == "filtered" else [west, east],
-                out_shape=source.shape,
-                transform=source.transform,
-                invert=True,
-                all_touched=True,
-            )
-            expected_values = source.read(1)[expected]
-        assert status["result"]["validPixels"] == numpy.count_nonzero(expected)
-        with rasterio.MemoryFile(client.get(status["result"]["url"]).content) as file:
-            with file.open() as clip:
-                numpy.testing.assert_array_equal(
-                    clip.read(1, masked=True).compressed(), expected_values
-                )
 
 
 @pytest.mark.parametrize("model_id", ["raster-summary", "raster-clip"])

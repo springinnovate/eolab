@@ -600,7 +600,7 @@ def test_saved_model_input_endpoint_preserves_ownership_and_expiry() -> None:
         assert client.get(path).status_code == 410
 
 
-@pytest.mark.parametrize("kind", ["selectedArea", "catalogSelection", "polygonGroup"])
+@pytest.mark.parametrize("kind", ["selectedArea", "catalogSelection"])
 def test_clip_recipe_records_explicit_area_inputs(
     installed_models: ModelRegistry, kind: str
 ) -> None:
@@ -608,7 +608,7 @@ def test_clip_recipe_records_explicit_area_inputs(
 
     Args:
         installed_models: Read-only source of validated recipe templates.
-        kind: Supported box, filtered polygon layer or polygon group area.
+        kind: A selected box or a filtered polygon layer.
     """
     from eolab_app.processing.clip_models import ClipJobRequest
     from eolab_app.processing.model_run_contracts import ModelInvocation
@@ -636,30 +636,10 @@ def test_clip_recipe_records_explicit_area_inputs(
     }
     if kind == "catalogSelection":
         body["inputs"]["area"] = {"kind": kind, "selection": selection}
-    elif kind == "polygonGroup":
-        body["inputs"]["area"] = {
-            "kind": kind,
-            "name": "AOI layers",
-            "members": [
-                {"label": "Countries", "selection": selection},
-                {
-                    "label": "Watersheds",
-                    "selection": {**selection, "itemId": "watersheds"},
-                },
-            ],
-        }
     request, invocation = build_model_calculation_request(
         ModelRunRequest.model_validate(body), installed_models
     )
     assert isinstance(request, ClipJobRequest)
-    if kind == "polygonGroup":
-        from eolab_app.processing.model_operations import get_model_operation
-
-        selections = get_model_operation("raster.clip.v1").vector_selections(request)
-        assert [
-            source.model_dump(mode="json", by_alias=True)
-            for source in selections.values()
-        ] == [member["selection"] for member in body["inputs"]["area"]["members"]]
     assert invocation.parameters == {} and invocation.inputs == body["inputs"]
     assert (
         ModelInvocation.model_validate_json(invocation.model_dump_json(by_alias=True))
@@ -672,7 +652,6 @@ def test_clip_recipe_records_explicit_area_inputs(
     [
         {"kind": "wholeRaster"},
         {"kind": "polygonArea", "reference": {"id": "a" * 32, "checksum": "b" * 64}},
-        {"kind": "polygonGroup", "name": "No members", "members": []},
     ],
 )
 def test_clip_model_rejects_unsupported_area_kinds(

@@ -82,7 +82,6 @@ import { addMapCoordinateGuide } from "./map-coordinate-guide.js";
 import { MapLayerStyleEditor } from "./map-layers/style-editor.js";
 import { MapLayerController } from "./map-layers/controller.js";
 import { MapLayerStackView } from "./map-layers/layer-stack-view.js";
-import { MapPolygonGroups } from "./map-layers/polygon-groups.js";
 import { OnMapLegend } from "./map-layers/on-map-legend.js";
 import { buildLegendSwatch } from "./map-layers/legend-view.js";
 import { LeafletLayerSet } from "./map-layers/leaflet-layer-set.js";
@@ -151,7 +150,6 @@ import { VectorTimeSeriesController } from "./vector/time-series.js";
 import { VectorSamplingController, createVectorSamplingArea } from "./vector/sampling.js";
 import { VectorSamplingView } from "./vector/sampling-view.js";
 import { modelVectorSources, bindModelVectorInputs, readLocalVectorInput } from "./model-vector-sources.js";
-import { eligibleVectorSources } from "./models/vector-input.js";
 import { ModelsController } from "./models/controller.js";
 import { describeRasterSource, outputRasterSource } from "./raster-source-api.js";
 import { ModelOutputLayers } from "./model-output-preview/controller.js";
@@ -971,7 +969,6 @@ async function initializeCatalog(
     let vectorFieldCalculator = null;
     let latestClipBox = null;
     let summarySampling = null;
-    let polygonGroups = null;
     let selectingMapClick = false;
     let rasterClickSelected = false;
     let latestHistogramPresentation = null;
@@ -1095,7 +1092,6 @@ async function initializeCatalog(
             vectorFilterControls?.refresh();
             vectorFieldCalculator?.refresh();
             summarySampling?.refresh();
-            polygonGroups?.updateLayers(getPolygonGroupLayers());
             models?.refreshMapLayers();
             if (!layers.some((layer) =>
                 layer.capabilities?.statistics && layer.visible
@@ -1682,7 +1678,8 @@ async function initializeCatalog(
     function spatialPolygonLayers(withCounts = false) {
         return getSamplingPolygonTargets().map(layer => {
             const record = mapLayerController.getRecord(layer.key);
-            const id = polygonViewId(layer.key);
+            const id = record.filterViewId ??= (layer.key.startsWith("local:annotation:")
+                ? layer.key.slice("local:annotation:".length) : crypto.randomUUID());
             if (!withCounts) return {...layer, id};
             const status = record.adapter.describeFilter?.(record).status;
             const total = layer.polygons?.length;
@@ -1815,22 +1812,12 @@ async function initializeCatalog(
                 selection: source.selection, filter: record.adapter.exportFilterState(record),
             };
         });
-    /** Return the saved identity of one polygon view, shared by spatial filters and polygon groups.
-     * @param {string} key Current Map contents row key.
-     * @return {string} View UUID retained when the map reopens.
-     */
-    function polygonViewId(key) {
-        const record = mapLayerController.getRecord(key);
-        return record.filterViewId ??= (key.startsWith("local:annotation:")
-            ? key.slice("local:annotation:".length) : crypto.randomUUID());
-    }
     /** Return only polygons for area-based map analysis. @return {Object[]} Compatible map sources. */
     const getPolygonTargets = () => getVectorTargets().filter(source => source.geometryKind === "polygon");
     /** List current vector inputs with their fields, filters and committed feature counts.
      * @return {import("./models/vector-input.js").VectorInputSource[]} Available model choices.
      */
-    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? [])
-        .map(source => source.geometryKind === "polygon" ? {...source, viewId: polygonViewId(source.key)} : source);
+    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? []);
     /** Capture the same private vector sources for a download or a model submission.
      * @param {Object} inputs Detached input choices to bind before saving a retry.
      * @param {(id:string)=>void} acquired Record each local document for cleanup.
@@ -1855,11 +1842,6 @@ async function initializeCatalog(
         if (!source.featureCounts.matched) throw new Error("No polygons match this filter. Add a polygon or change the conditions.");
         return {selection: source.selection, ...source.featureCounts};
     }
-    /** List the layers a model can use as members of a polygon boundary group.
-     * @return {import("./map-layers/polygon-groups.js").PolygonGroupLayer[]} Eligible keys and display names.
-     */
-    const getPolygonGroupLayers = () => eligibleVectorSources({geometry: "polygon"}, getModelVectorSources())
-        .map(({viewId, key, label}) => ({key: viewId, mapKey: key, label}));
     /** List retained source layers and committed drawings for the polygon pickers.
      * @return {Object[]} Independent vector descriptors and drawing snapshots.
      */
@@ -1947,7 +1929,7 @@ async function initializeCatalog(
             if (job.status === "deleted") mapLayerController.forgetUnavailableRemoval(snapshot => snapshot.local?.jobId === job.jobId);
         },
         /** Supply original-source choices and current map areas independently of rendering.
-         * @return {Object} Original raster and vector choices, polygon groups, drawings, area and map bounds.
+         * @return {Object} Original raster and vector choices, drawings, area and map bounds.
          */
         getContext: () => {
             const viewport = leafletMap.getBounds();
@@ -1957,7 +1939,6 @@ async function initializeCatalog(
                     .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible})),
                 temporalDatasets: temporalDatasets(layers),
                 vectors: getModelVectorSources(),
-                polygonGroups: polygonGroups?.snapshot() ?? [],
                 area: modelArea, areaDescription: modelAreaDescription,
                 viewportBounds: {west: viewport.getWest(), south: viewport.getSouth(), east: viewport.getEast(), north: viewport.getNorth()},
             };
@@ -2007,13 +1988,6 @@ async function initializeCatalog(
         onPageLocation: (page, setup) => mapInspection.setToolPage("models", page, setup),
         onClose: () => { mapInspection.hideModels(); leafletMap.getContainer().focus(); },
     });
-    if (!isSharedViewer && editableMapSlug === null) {
-        polygonGroups = new MapPolygonGroups(document.querySelector("#map-polygon-groups"), {
-            storage: new SavedMapViewLocalStorage(undefined, "eolab.polygon-groups.v1"),
-            onChange: () => models.refreshMapLayers(),
-        });
-        polygonGroups.updateLayers(getPolygonGroupLayers());
-    }
     mapInspection.subscribeActiveTool(tool => models.setActive(tool === "models"));
     models.start();
     mapLayerController.onGroupAction = async id => {

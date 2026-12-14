@@ -339,10 +339,6 @@ def historical_catalog_inputs(
     if operation == "raster.clip.v1":
         plan = ClipSpec.model_validate(specification)
         rasters = (plan.source,)
-        if plan.area.polygonGroup:
-            selections.extend(
-                member.selection for member in plan.area.polygonGroup.members
-            )
     else:
         plan = AggregateSpec.model_validate(specification)
         rasters = tuple(plan.sources.values())

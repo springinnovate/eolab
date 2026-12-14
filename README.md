@@ -147,8 +147,6 @@ In **Map layers**, open the raster’s **More actions** (•••) menu and cho
 
 In **Data tools**, choose **Clip a raster**. Pick a raster and an area, such as **Visible map area**, **Sampling box** or **Selected polygons**. EOLab captures the visible map area when you choose **Run tool**. When the run finishes, download **Clipped raster** from **View runs**. The GeoTIFF keeps the source pixel size and values.
 
-To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
-
 <details>
 <summary>See the finished biomass clip and GeoTIFF download</summary>
 
