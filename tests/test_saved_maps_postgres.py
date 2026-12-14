@@ -198,6 +198,9 @@ def test_shared_map_publication_and_viewer_permissions(
     map_access = SharedMapAccess(store, keys, lookup)
     app.include_router(create_catalog_keys_router(keys, "site-admin-test"))
     app.include_router(create_saved_maps_router(store, map_access))
+    app.include_router(
+        create_saved_maps_admin_router(store, "site-admin-test", map_access)
+    )
     app.add_middleware(
         CatalogPermissionMiddleware,
         keys=keys,
@@ -336,6 +339,42 @@ def test_shared_map_publication_and_viewer_permissions(
         assert guest.get(url + "/edit").status_code == 403
         assert guest.delete(url + "/edit?revision=1").status_code == 403
         assert author.get(url + "/edit", headers=editor).is_success
+        public_revision = {**candidate, "view": public["view"], "revision": 1}
+        silent = author.put(url + "/edit", headers=editor, json=public_revision)
+        assert silent.status_code == 409, silent.text
+        assert "password" in silent.json()["detail"]
+        admin_url = "/api/admin/saved-maps/partner-map"
+        admin = {
+            "auth": ("admin", "site-admin-test"),
+            "headers": {"X-EOLab-Admin": "1"},
+        }
+        assert author.put(admin_url, json=public_revision, **admin).status_code == 409
+        unchanged = author.get(admin_url, **admin).json()
+        assert unchanged["revision"] == 1
+        assert unchanged["passwordProtected"] is True
+        public_review = author.post(BASE + "/review", json=public["view"]).json()
+        removal = {
+            **public_revision,
+            "sharing": {
+                "confirmed": True,
+                "remove_password": True,
+                "review_id": public_review["review_id"],
+            },
+        }
+        for invalid in (
+            {"confirmed": False},
+            {"remove_password": False},
+            {"review_id": review["review_id"]},
+            {"password": "conflicting choice"},
+        ):
+            rejected = author.put(
+                url + "/edit",
+                headers=editor,
+                json={**removal, "sharing": {**removal["sharing"], **invalid}},
+            )
+            assert rejected.status_code == 409
+        assert guest.get(url).is_success
+        assert guest.get(data + "view", headers=context).is_success
         assert (
             guest.post(
                 BASE, json={**candidate, "slug": "another-map", "sharing": consent}
@@ -396,6 +435,39 @@ def test_shared_map_publication_and_viewer_permissions(
             == 403
         )
         assert guest.get(data + "downloads", headers=context).status_code == 403
+        assert author.put(admin_url, json=removal, **admin).status_code == 409
+        released = author.put(admin_url, json={**removal, "revision": 2}, **admin)
+        assert released.status_code == 200, released.text
+        assert released.json()["passwordProtected"] is False
+        assert guest.get(url).json()["view"] == public["view"]
+        assert guest.get(data + "view", headers=context).status_code == 403
+        assert (
+            author.put(url + "/edit", headers=editor, json=removal).status_code == 409
+        )
+        restricted_revision = {
+            **candidate,
+            "revision": 3,
+            "sharing": {"confirmed": True, "review_id": revised["review_id"]},
+        }
+        needs_password = author.put(
+            url + "/edit", headers=editor, json=restricted_revision
+        )
+        assert needs_password.status_code == 422
+        assert guest.get(url).is_success
+        restored = author.put(
+            url + "/edit",
+            headers=editor,
+            json={
+                **restricted_revision,
+                "sharing": {**consent, "review_id": revised["review_id"]},
+            },
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["passwordProtected"] is True
+        assert guest.get(url).status_code == 401
+        assert guest.post(
+            url + "/unlock", json={"password": consent["password"]}
+        ).is_success
         rule["shared_maps"] = "disabled"
         blocked = author.post(BASE + "/review", json=candidate["view"]).json()
         assert [

@@ -303,6 +303,7 @@ function applyAppGlobalConfiguration(appGlobalConfiguration) {
         {
             disclosure: document.querySelector("#system-state"),
             stateText: document.querySelector("#system-state-text"),
+            datasetCount: document.querySelector("#catalog-dataset-count"),
             stateAnnouncement: document.querySelector("#catalog-state-announcement")
         },
         "Catalog: connecting"
@@ -376,6 +377,7 @@ function initializeRenderingDiagnostics() {
                 "#rendering-latest-get-map"
             ),
             failures: document.querySelector("#rendering-failures"),
+            failureCount: document.querySelector("#rendering-failure-count"),
             garbageCollection: document.querySelector(
                 "#rendering-garbage-collection"
             ),
@@ -756,6 +758,7 @@ async function initializeCatalog(
     const catalogSystemStateElements = {
         disclosure: document.querySelector("#system-state"),
         stateText: document.querySelector("#system-state-text"),
+        datasetCount: document.querySelector("#catalog-dataset-count"),
         stateAnnouncement: document.querySelector(
             "#catalog-state-announcement"
         )
@@ -2893,8 +2896,9 @@ async function initializeCatalog(
             const resultCountLabel = formatCatalogResultCount(itemCollection);
             applyCatalogSystemState(
                 catalogSystemStateElements,
-                `Catalog: connected · ${itemCountLabel}`,
-                "is-connected"
+                "Catalog connected",
+                "is-connected",
+                itemCountLabel
             );
             catalogMessageElement.textContent = `${resultCountLabel} available.`;
             catalogSummaryElement.textContent = resultCountLabel;
@@ -3476,7 +3480,7 @@ async function startApplication() {
     document.querySelector(".map-layer-source-actions").hidden = isSharedViewer;
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
-        document.querySelector("#copy-map-link").hidden = true;
+        document.querySelector("#open-publish-map").hidden = true;
         if (isSharedViewer) document.querySelector(".map-layers-empty-state").textContent = "No layers to show.";
         if (editableMapSlug !== null) {
             document.querySelector("#published-map-editor").hidden = false;
@@ -3485,12 +3489,6 @@ async function startApplication() {
                 window.addEventListener("hashchange", () => window.location.reload());
             }
         }
-    } else {
-        document.querySelector("#copy-map-link-label").textContent = "Publish map";
-        document.querySelector("#copy-map-link").title = "Publish a map for others to explore";
-        document.querySelector("#copy-map-link svg").innerHTML =
-            '<path d="m12 5-3-1-6 3v14l6-3 6 3 6-3v-6M9 4v14m6-5v8"></path>' +
-            '<path d="M15 3h6v6m0-6-8 8"></path>';
     }
     /** @type {AppGlobalConfiguration} */
     let appGlobalConfiguration;

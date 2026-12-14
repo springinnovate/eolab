@@ -477,10 +477,18 @@ class CreateSavedMap(MapDocumentPart):
 
 
 class SavedMap(CreateSavedMap):
-    """Stored map with its creation time and revision for concurrent editing."""
+    """Stored map, including the password requirement for this exact revision.
+
+    Attributes:
+        createdAt: Original publication time.
+        revision: Revision required for the next edit.
+        passwordProtected: Whether visitors need a password to open this revision,
+            independent of any session that has already unlocked it.
+    """
 
     createdAt: datetime
     revision: Annotated[int, Field(ge=1, strict=True)] = 1
+    passwordProtected: bool
 
 
 class SavedMapEditToken(MapDocumentPart):

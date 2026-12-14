@@ -214,135 +214,6 @@
         </header>
         </div>
 
-        <section
-          class="eomap-workspace-region operational-status-region"
-          id="eomap-operational-status-region"
-          aria-label="Operational status"
-        >
-        <p
-          class="operational-status-notice visually-hidden"
-          id="catalog-state-announcement"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        ></p>
-        <p
-          class="operational-status-notice visually-hidden"
-          id="rendering-state-announcement"
-          role="status"
-          aria-live="polite"
-          aria-atomic="true"
-        ></p>
-        <div
-          class="workspace-region-body operational-status-body"
-          id="eomap-operational-status-body"
-          aria-hidden="true"
-          hidden
-        >
-        <details class="system-state catalog-system-state" id="system-state">
-          <summary>
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="system-state-text">Catalog: loading configuration</span>
-          </summary>
-          <div
-            class="system-state-details-body catalog-system-state-body"
-            role="region"
-            aria-label="Catalog scanning controls"
-            tabindex="0"
-          >
-            <section class="scan-card" aria-labelledby="scan-heading">
-              <div class="catalog-toolbar">
-                <strong id="scan-heading">Catalog folders</strong>
-                <button class="secondary-button" id="start-scan" type="button">Scan folders</button>
-              </div>
-              <p class="scan-locations-description">Includes subfolders.</p>
-              <ul id="scan-locations" class="scan-locations">
-                <li>Loading folders…</li>
-              </ul>
-              <div id="scan-status-recovery" hidden>
-                <p id="scan-status-warning" class="scan-status" role="status"></p>
-                <button class="secondary-button" id="retry-scan-status" type="button"
-                  aria-describedby="scan-status-warning">Retry status check</button>
-              </div>
-              <details id="scan-status-disclosure" class="scan-status-disclosure">
-                <summary id="scan-status-summary">No scan has run since startup</summary>
-                <div class="scan-status-details">
-                  <p id="scan-status" class="scan-status" role="status"></p>
-                  <progress id="scan-progress" max="1" value="0" hidden></progress>
-                  <p id="scan-counts" class="scan-counts"></p>
-                  <p id="scan-reconciliation" class="scan-reconciliation" hidden></p>
-                  <section id="scan-timing" class="scan-timing" aria-labelledby="scan-timing-heading" hidden>
-                    <h4 id="scan-timing-heading">Scan timing</h4>
-                    <dl id="scan-timing-values"></dl>
-                    <p>Workers run in parallel, so their combined time can exceed elapsed time. Estimated metadata wait is worker time minus CPU time.</p>
-                  </section>
-                  <details id="scan-errors-disclosure" class="scan-errors-disclosure" hidden>
-                    <summary id="scan-errors-summary">Error details</summary>
-                    <ul id="scan-errors" class="scan-errors"></ul>
-                  </details>
-                </div>
-              </details>
-            </section>
-          </div>
-        </details>
-        <details class="system-state rendering-diagnostics" id="rendering-diagnostics">
-          <summary>
-            <span class="status-dot" aria-hidden="true"></span>
-            <span id="rendering-state-text">Rendering: Checking</span>
-          </summary>
-          <div
-            class="system-state-details-body rendering-diagnostics-body"
-            role="region"
-            aria-label="GeoServer rendering metrics"
-            tabindex="0"
-          >
-            <dl class="rendering-diagnostics-grid">
-              <div>
-                <dt>WMS GetMap requests</dt>
-                <dd id="rendering-requests">—</dd>
-              </div>
-              <div>
-                <dt>Latest WMS GetMap</dt>
-                <dd id="rendering-latest-get-map">—</dd>
-              </div>
-              <div>
-                <dt>Recent GetMap failures</dt>
-                <dd id="rendering-failures">—</dd>
-              </div>
-            </dl>
-            <details class="rendering-resources"><summary>Server resources</summary>
-            <dl class="rendering-diagnostics-grid">
-              <div>
-                <dt>Java heap</dt>
-                <dd id="rendering-heap">—</dd>
-              </div>
-              <div>
-                <dt>GeoServer process CPU</dt>
-                <dd id="rendering-cpu">—</dd>
-              </div>
-              <div>
-                <dt>Garbage collection</dt>
-                <dd id="rendering-garbage-collection">—</dd>
-              </div>
-              <div>
-                <dt>Java threads</dt>
-                <dd id="rendering-threads">—</dd>
-              </div>
-              <div>
-                <dt>GeoServer uptime</dt>
-                <dd id="rendering-uptime">—</dd>
-              </div>
-            </dl>
-            </details>
-            <p id="rendering-observed" class="rendering-observed" hidden>
-              <span id="rendering-observed-verb">Sampled</span>
-              <time id="rendering-observed-at"></time>
-            </p>
-          </div>
-        </details>
-        </div>
-        </section>
-
         <div
           class="panel-content workspace-disclosures"
           id="eomap-tools-workbench"
@@ -626,64 +497,161 @@
         </div>
 
         <footer class="panel-footer">
-          <details id="map-options" class="map-options">
-            <summary title="Options for this map">
-              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 7h-9m3 10H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
-              Map options
-            </summary>
-            <div class="map-options-menu">
-            <button
-              class="secondary-button saved-map-view-action"
-              id="reset-map-view"
-              type="button"
-              title="Restore the starting layers and map view"
-            >
+          <button id="reset-map-view" type="button" title="Restore the starting layers and map view">
+            <span id="reset-map-label">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.8-6.5L3 8m0-6v6h6"/></svg>
               Reset map
-            </button>
-            <button
-              class="secondary-button saved-map-view-action"
-              id="undo-reset-map-view"
-              type="button"
-              hidden
-            >
+            </span>
+            <span id="undo-reset-label" aria-hidden="true">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m9 14-6-6 6-6M3 8h12a6 6 0 0 1 0 12h-3"/></svg>
               Undo reset
-            </button>
-            <button
-              class="secondary-button saved-map-view-action"
-              id="copy-map-link"
-              type="button"
-              title="Copy a link to this map view"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
-                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
-              </svg>
-              <span id="copy-map-link-label">Copy map link</span>
-            </button>
-              <span id="app-version"></span>
-            </div>
-          </details>
-            <button
-              class="secondary-button"
-              id="toggle-operational-status"
-              type="button"
-              aria-label="Catalog &amp; rendering"
-              title="Scan the catalog and check map rendering"
-              aria-controls="eomap-operational-status-body"
-              aria-expanded="false"
-            >
-              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
-              Catalog &amp; rendering
-            </button>
+            </span>
+          </button>
+          <button id="open-publish-map" type="button" aria-haspopup="dialog" aria-controls="publish-map-dialog">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M12 2v13M7 7l5-5 5 5"/></svg>
+            Publish map
+          </button>
+          <button id="toggle-operational-status" type="button"
+            aria-label="Catalog &amp; rendering"
+            title="Scan the catalog and check map rendering"
+            aria-controls="eomap-operational-status-body" aria-expanded="false">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+            <span>Catalog &amp; rendering</span>
+            <svg class="map-panel-icon status-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
         </footer>
+
+        <section
+          class="eomap-workspace-region operational-status-region"
+          id="eomap-operational-status-region"
+          aria-label="Operational status"
+        >
+        <p
+          class="operational-status-notice visually-hidden"
+          id="catalog-state-announcement"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
+        <p
+          class="operational-status-notice visually-hidden"
+          id="rendering-state-announcement"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+        ></p>
+        <div
+          class="workspace-region-body operational-status-body"
+          id="eomap-operational-status-body"
+          aria-hidden="true"
+          hidden
+        >
+        <details class="system-state catalog-system-state" id="system-state">
+          <summary>
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="system-state-text">Catalog: loading configuration</span>
+            <span class="status-count" id="catalog-dataset-count"></span>
+          </summary>
+          <div
+            class="system-state-details-body catalog-system-state-body"
+            role="region"
+            aria-label="Catalog scanning controls"
+            tabindex="0"
+          >
+            <section class="scan-card" aria-labelledby="scan-heading">
+              <div class="catalog-toolbar">
+                <strong id="scan-heading">Catalog folders</strong>
+                <button class="secondary-button" id="start-scan" type="button">Scan folders</button>
+              </div>
+              <p class="scan-locations-description">Includes subfolders.</p>
+              <ul id="scan-locations" class="scan-locations">
+                <li>Loading folders…</li>
+              </ul>
+              <div id="scan-status-recovery" hidden>
+                <p id="scan-status-warning" class="scan-status" role="status"></p>
+                <button class="secondary-button" id="retry-scan-status" type="button"
+                  aria-describedby="scan-status-warning">Retry status check</button>
+              </div>
+              <details id="scan-status-disclosure" class="scan-status-disclosure">
+                <summary id="scan-status-summary">No scan has run since startup</summary>
+                <div class="scan-status-details">
+                  <p id="scan-status" class="scan-status" role="status"></p>
+                  <progress id="scan-progress" max="1" value="0" hidden></progress>
+                  <p id="scan-counts" class="scan-counts"></p>
+                  <p id="scan-reconciliation" class="scan-reconciliation" hidden></p>
+                  <section id="scan-timing" class="scan-timing" aria-labelledby="scan-timing-heading" hidden>
+                    <h4 id="scan-timing-heading">Scan timing</h4>
+                    <dl id="scan-timing-values"></dl>
+                    <p>Workers run in parallel, so their combined time can exceed elapsed time. Estimated metadata wait is worker time minus CPU time.</p>
+                  </section>
+                  <details id="scan-errors-disclosure" class="scan-errors-disclosure" hidden>
+                    <summary id="scan-errors-summary">Error details</summary>
+                    <ul id="scan-errors" class="scan-errors"></ul>
+                  </details>
+                </div>
+              </details>
+            </section>
+          </div>
+        </details>
+        <details class="system-state rendering-diagnostics" id="rendering-diagnostics">
+          <summary>
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="rendering-state-text">Rendering: Checking</span>
+            <span class="status-count" id="rendering-failure-count" title="Recent failed map requests"></span>
+          </summary>
+          <div
+            class="system-state-details-body rendering-diagnostics-body"
+            role="region"
+            aria-label="GeoServer rendering metrics"
+            tabindex="0"
+          >
+            <dl class="rendering-diagnostics-grid">
+              <div>
+                <dt>WMS GetMap requests</dt>
+                <dd id="rendering-requests">—</dd>
+              </div>
+              <div>
+                <dt>Latest WMS GetMap</dt>
+                <dd id="rendering-latest-get-map">—</dd>
+              </div>
+              <div>
+                <dt>Recent GetMap failures</dt>
+                <dd id="rendering-failures">—</dd>
+              </div>
+            </dl>
+            <details class="rendering-resources"><summary>Server resources</summary>
+            <dl class="rendering-diagnostics-grid">
+              <div>
+                <dt>Java heap</dt>
+                <dd id="rendering-heap">—</dd>
+              </div>
+              <div>
+                <dt>GeoServer process CPU</dt>
+                <dd id="rendering-cpu">—</dd>
+              </div>
+              <div>
+                <dt>Garbage collection</dt>
+                <dd id="rendering-garbage-collection">—</dd>
+              </div>
+              <div>
+                <dt>Java threads</dt>
+                <dd id="rendering-threads">—</dd>
+              </div>
+              <div>
+                <dt>GeoServer uptime</dt>
+                <dd id="rendering-uptime">—</dd>
+              </div>
+            </dl>
+            </details>
+            <p id="rendering-observed" class="rendering-observed" hidden>
+              <span id="rendering-observed-verb">Sampled</span>
+              <time id="rendering-observed-at"></time>
+            </p>
+            <div class="app-version">EOLab <span id="app-version"></span></div>
+          </div>
+        </details>
+        </div>
+        </section>
         <div id="workspace-lock-notice" class="workspace-lock-notice" hidden>
           <p>Exit heat map mode to add or change data layers.</p>
         </div>
@@ -2347,6 +2315,7 @@
     <dialog id="shared-map-review" class="saved-map-view-dialog" aria-labelledby="shared-map-review-heading" aria-describedby="shared-map-blocker-reasons">
       <form>
         <h2 id="shared-map-review-heading">Review datasets shared by this map</h2>
+        <p id="shared-map-password-warning" data-remove-password hidden>Anyone with the map link will be able to open this map without a password and see its remaining layers, including any saved drawings.</p>
         <ul data-datasets></ul>
         <div data-restricted>
           <label><input name="confirmed" type="checkbox"> I have permission to share the listed datasets with anyone who has the map link and password.</label>
@@ -2378,8 +2347,9 @@
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
         <p>Visitors get this view and its styles, including hidden layers.</p>
-        <p>Uploaded polygons and raster masks stay private to this browser.</p>
-        <p>Visitors see the latest drawings saved in Planning. Only the browser that created a drawing can edit it.</p>
+        <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
+        <p>Only the browser that created a personal drawing can edit it. Visitors see its latest saved polygons, including those hidden by filters.</p>
+        <p>On collaborative layers, visitors can join and edit their own polygons.</p>
         <fieldset id="publish-map-fields">
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
@@ -2475,7 +2445,7 @@
           <label><input type="radio" name="raster-download-area" value="viewport"><span>Visible map area<small>Area visible when you opened this window</small></span></label>
           <label><input type="radio" name="raster-download-area" value="whole"><span>Entire raster<small>Full extent at the original resolution</small></span></label>
           <label><input type="radio" name="raster-download-area" value="box"><span>Sampling box<small></small></span></label>
-          <label><input type="radio" name="raster-download-area" value="polygons"><span>Selected polygons<small></small></span></label>
+          <label><input type="radio" name="raster-download-area" value="polygons"><span><span id="raster-download-polygon-label">Selected polygons</span><small></small></span></label>
           <label id="raster-download-polygon-choice" hidden>Polygon layer <select id="raster-download-polygon-layer"></select></label>
         </fieldset>
         <p id="raster-download-file"></p>

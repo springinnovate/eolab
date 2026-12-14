@@ -187,7 +187,7 @@ export class SavedMapApiClient {
     /**
      * Load a published map and its revision with the current editor's credentials.
      * @param {string} slug Fixed map URL name.
-     * @return {Promise<Object>} Validated map with a required revision.
+     * @return {Promise<Object>} Validated map with its revision and current password requirement.
      * @throws {Error} If unauthorized, absent, unavailable or malformed.
      */
     async getForEditing(slug) {
@@ -199,7 +199,7 @@ export class SavedMapApiClient {
      * Save a replacement configuration only against the revision opened for editing.
      * @param {string} slug Fixed URL name.
      * @param {Object} candidate Map labels, view, opened revision and any required sharing confirmation.
-     * @return {Promise<Object>} Updated map and new revision.
+     * @return {Promise<Object>} Updated map with its new revision and password requirement.
      * @throws {Error} If validation, authorization, revision matching or storage fails.
      */
     async update(slug, candidate) {
@@ -243,7 +243,7 @@ export class SavedMapApiClient {
      * Use the editor endpoint and credential selected by the page's URL.
      * @param {string} slug Validated map name.
      * @param {RequestInit} options Read or revision-checked update.
-     * @return {Promise<Object>} Validated map and revision.
+     * @return {Promise<Object>} Validated map, revision and password requirement.
      * @throws {Error} If the private token is malformed or the request fails.
      */
     async #requestEdit(slug, options) {
@@ -265,7 +265,8 @@ export class SavedMapApiClient {
      * @param {string} slug Expected record identity.
      * @param {"map"|"publication"|"edit"} [responseType="map"] Whether to read
      * an ordinary map, a newly issued private token, or its editing revision.
-     * @return {Promise<Object>} Canonical labels and view, with the requested token or revision.
+     * @return {Promise<Object>} Canonical labels and view, with the publication token or editing
+     * revision and password status when requested.
      * @throws {Error} For HTTP, timeout, size, JSON or response-contract failures.
      */
     async #request(path, options, slug, responseType = "map") {
@@ -275,12 +276,15 @@ export class SavedMapApiClient {
         if (responseType === "edit" && (!Number.isSafeInteger(record.revision) || record.revision < 1)) {
             throw new Error("Saved-map service returned an invalid revision. Reload before editing.");
         }
+        if (responseType === "edit" && typeof record.passwordProtected !== "boolean") {
+            throw new Error("Couldn’t check whether this map has a password. Reload before editing.");
+        }
         if (responseType === "publication" &&
             (typeof record.editToken !== "string" || !MAP_EDIT_TOKEN_PATTERN.test(record.editToken))) {
             throw new Error("The map was published, but its private edit link could not be read. Ask a site administrator for a new link.");
         }
         return { ...fields, view: parseSavedMapView(JSON.stringify(record.view)),
-            ...(responseType === "edit" ? { revision: record.revision } : {}),
+            ...(responseType === "edit" ? { revision: record.revision, passwordProtected: record.passwordProtected } : {}),
             ...(responseType === "publication" ? { editToken: record.editToken } : {}) };
     }
 
