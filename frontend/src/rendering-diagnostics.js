@@ -428,6 +428,7 @@ export function buildRenderingDiagnosticsViewModel(diagnostics, dropped = null) 
         announcements.push("Slow render");
     }
     const state = dropped ? "pressure" : diagnostics.state;
+    const ready = state === "ready" && !queue.running;
     const highHeap = state === "high_heap";
     const pressure = state === "pressure";
     const statusText = pressure ? reasons.join(" · ") : highHeap ? "High heap usage" : "";
@@ -438,9 +439,9 @@ export function buildRenderingDiagnosticsViewModel(diagnostics, dropped = null) 
     return {
         state, signal, statusText,
         announcement: announcements.join(". ") || statusText ||
-            (queue.waiting ? "Map requests are waiting" : "Rendering ready"),
+            (queue.waiting ? "Map requests are waiting" : ready ? "Rendering ready" : "Map rendering in progress"),
         notice: pressure ? statusText.replace("Queue full", "Map rendering queue full") : "",
-        ready: state === "ready" && !queue.running,
+        ready,
         running: String(queue.running),
         waiting: `${queue.waiting}/${queue.capacity}`,
         heapPercent: `${Math.round(heap.usedPercent)}%`,

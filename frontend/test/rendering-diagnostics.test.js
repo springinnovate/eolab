@@ -299,6 +299,19 @@ test("diagnostics clear stale values and only announce changes to causes", () =>
   assert.equal(elements.notice.hidden, true);
   assert.equal(elements.numbers.hidden, false);
   assert.equal(elements.stateAnnouncement.textContent, "Rendering ready");
+
+  apply(buildRenderingDiagnosticsViewModel(sample({ waiting: 1, running: 4 }, "queued")));
+  assert.equal(elements.stateAnnouncement.textContent, "Map requests are waiting");
+  const waitingWrites = elements.stateAnnouncement.writes;
+  for (const running of [4, 2]) {
+    apply(buildRenderingDiagnosticsViewModel(sample({ running })));
+    assert.equal(elements.ready.hidden, true);
+    assert.equal(elements.stateAnnouncement.textContent, "Map rendering in progress");
+  }
+  assert.equal(elements.stateAnnouncement.writes, waitingWrites + 1);
+  apply(ready);
+  assert.equal(elements.stateAnnouncement.textContent, "Rendering ready");
+  assert.equal(elements.stateAnnouncement.writes, waitingWrites + 2);
 });
 
 test("diagnostic formatters always show explicit units", () => {
