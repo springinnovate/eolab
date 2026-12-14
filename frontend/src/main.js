@@ -2953,7 +2953,9 @@ async function initializeCatalog(
                 onDetails: selectCatalogItem,
                 onMapAction: item => catalogMapActions.toggle(item),
                 onUnlock: async (block, requestedItem) => {
-                    await redeemCatalogKey(block);
+                    const {warning} = await redeemCatalogKey(block);
+                    if (warning) throw new Error(warning);
+                    void askPanel.refreshAccess();
                     await refreshCatalogAccess(requestedItem);
                 },
                 onStyle: item => catalogMapActions.style(item),

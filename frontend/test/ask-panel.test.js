@@ -4,6 +4,7 @@ import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
 import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
+import {redeemCatalogKey} from "../src/catalog-access-client.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
 test("Ask opens with guidance and separate controls for sending and resizing", async () => {
@@ -338,6 +339,10 @@ test("Catalog confirms the redeemed permission, even with an unrelated grant alr
     ]) {
         group = accepted;
         access = {groups,ask_enabled:ask};
+        const result = await redeemCatalogKey("Inline key");
+        if (saved) assert.equal(result.warning, null);
+        else assert.match(result.warning, /cookies.*again/i);
+        assert.deepEqual(result.access, access);
         get("catalog-key-value").value = "Example key";
         get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
         await nextEvent();
