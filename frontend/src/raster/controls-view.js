@@ -542,7 +542,7 @@ export class RasterControlsView {
     }
 
     /**
-     * Render the ESOS-C-compatible 2D histogram and colored marginals.
+     * Show paired pixel counts as map-colored squares alongside the two marginal histograms.
      *
      * @param {Object} statistics Validated paired-statistics response.
      * @param {Object} presentation Current X/Y labels, styles, and palette.
