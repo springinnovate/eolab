@@ -161,6 +161,14 @@ test("changed controls remain current without overwriting a focused formula edit
     assert.equal(h.document.querySelector("#raster-series-recover").hidden, false);
     h.document.activeElement = null; h.draw();
     assert.equal(expression.value, "mean(a)", "unfocused inputs reflect the supplied state");
+
+    const name = inputs.find(input => input.dataset.field === "label");
+    h.state.statistics[0].label = "Percent above 10"; h.draw();
+    name.focus();
+    h.state.statistics[0].label = "Percent above 25"; h.draw();
+    assert.equal(name.value, "Percent above 25", "tabbing from Threshold focuses the name before the next frame");
+    name.value = "My percentage"; h.draw();
+    assert.equal(name.value, "My percentage", "preserve an in-progress name edit");
 });
 
 test("retry is available only for failed work, not ordinary pending inputs", () => {
