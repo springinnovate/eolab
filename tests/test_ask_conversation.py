@@ -7,6 +7,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx2
 from fastapi import FastAPI
@@ -26,6 +27,7 @@ from eolab_app.ask import (
 )
 from eolab_app.catalog_keys import SESSION_COOKIE, CatalogKeyStore, KeyRequest
 from eolab_app.ask_discovery import AskDiscovery
+from eolab_app.processing.model_definitions import ModelRegistry
 from eolab_app.routes.ask import create_ask_router
 
 
@@ -41,6 +43,21 @@ def provider_event(kind: str, **fields: Any) -> bytes:
     """
     data = json.dumps({"type": kind, **fields}, ensure_ascii=False)
     return f"event: {kind}\r\ndata: {data}\r\n\r\n".encode()
+
+
+def provider_map_context(message: dict[str, Any]) -> dict[str, Any]:
+    """Read the current map as untrusted context in a simulated provider request.
+
+    Args:
+        message: Map message immediately before the visitor's question.
+
+    Returns:
+        Decoded workspace and the tools available for this question.
+    """
+    assert message["role"] == "user"
+    prefix = "Map context for this question: "
+    assert message["content"].startswith(prefix)
+    return json.loads(message["content"].removeprefix(prefix))
 
 
 @pytest.mark.parametrize("long_history", [False, True])
@@ -149,6 +166,7 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
                 async for update in adviser.stream_answer(
                     question,
                     "browser-secret",
+                    AsyncMock(return_value=[]),
                     (AskFunction("metadata", "Read units.", NoArguments, read),),
                 )
             ]
@@ -181,7 +199,7 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
 
 
 def test_request_size_boundary() -> None:
-    """Accept the last available byte, reject one more and allow a new task."""
+    """Budget the full tool inventory, reject one extra byte and allow a new task."""
     requests: list[bytes] = []
     reservations: list[str | None] = []
 
@@ -197,7 +215,7 @@ def test_request_size_boundary() -> None:
         requests.append(request.content)
         message = {
             "type": "message",
-            "content": [{"type": "output_text", "text": "OK"}],
+            "content": [{"type": "output_text", "text": "Try [[T1]]."}],
         }
         return httpx2.Response(
             200,
@@ -213,16 +231,15 @@ def test_request_size_boundary() -> None:
             transport=httpx2.MockTransport(provider)
         ) as client:
             settings = AskSettings("secret", "test", 5, context_tokens=12000)
+            models = ModelRegistry.load_installed().list_models()
+            library = AsyncMock(return_value={"models": models})
             app = FastAPI()
             app.include_router(
                 create_ask_router(
                     AskAdviser(settings, client, reservations.append),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
-                        workspace,
-                        client,
-                        "http://catalog",
-                        lambda: pytest.fail("unexpected lookup"),
+                        workspace, client, "http://catalog", library
                     ),
                 )
             )
@@ -234,7 +251,30 @@ def test_request_size_boundary() -> None:
                     "question": "Find rainfall",
                     "workspace": {"layers": ['雨 "mm"']},
                 }
-                assert browser.post(path, json=data).status_code == 200
+                first = browser.post(path, json=data)
+                assert first.status_code == 200
+                (action,) = first.json()["references"]
+                assert action["id"] == "histogram-placement"
+                context, question = json.loads(requests[0])["input"]
+                assert question["content"] == data["question"]
+                workspace = provider_map_context(context)
+                assert workspace["layers"] == data["workspace"]["layers"]
+                tools = workspace["tools"]
+                assert {t["title"] for t in tools if "version" not in t} == {
+                    "Raster histogram",
+                    "Inspect point",
+                }
+                assert {
+                    (t["title"], t["version"]) for t in tools if "version" in t
+                } == {
+                    (model["title"], model["version"])
+                    for model in models
+                    if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
+                }
+                assert all(t.keys() <= {"reference", "title", "version"} for t in tools)
+                assert len({t["reference"] for t in tools}) == len(tools)
+                assert "list_tools" not in requests[0].decode()
+                library.assert_awaited_once()
                 limit = settings.context_tokens - 2500 - 1024
                 data["question"] += "?" * (limit - len(requests[0]))
                 assert browser.post(path, json=data).status_code == 200
@@ -258,6 +298,21 @@ def test_request_size_boundary() -> None:
                 assert (
                     json.loads(requests[-1])["input"][-1]["content"] == data["question"]
                 )
+                # The same citation cannot open a tool on a map that disables it.
+                library.reset_mock()
+                data["workspace"] = {
+                    "histogram": False,
+                    "inspect_point": False,
+                    "run_models": False,
+                    "catalog": False,
+                }
+                disabled = browser.post(path, json=data)
+                assert disabled.status_code == 200
+                assert disabled.json()["references"] == []
+                hidden = json.loads(requests[-1])["input"][-2]
+                assert provider_map_context(hidden)["tools"] == []
+                library.assert_not_awaited()
+                assert len(requests) == len(reservations) == 4
 
     asyncio.run(exercise())
 
@@ -381,8 +436,8 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                 output = [
                     {
                         "type": "function_call",
-                        "name": "list_tools",
-                        "arguments": "{}",
+                        "name": "describe_tool",
+                        "arguments": json.dumps({"reference": "T1"}),
                         "call_id": "c1",
                     }
                 ]
@@ -405,15 +460,25 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                 "response.completed", response={"status": "completed", "output": output}
             )
 
-        def provider(_: httpx2.Request) -> httpx2.Response:
-            """Keep each HTTP response so the test can verify connection cleanup.
+        def provider(request: httpx2.Request) -> httpx2.Response:
+            """Check the offered tool before streaming its verified action.
 
             Args:
-                _: Outbound Responses API request.
+                request: Outbound Responses API request.
 
             Returns:
                 A stream controlled by the simulated browser.
             """
+            inputs = json.loads(request.content)["input"]
+            context = provider_map_context(inputs[0])
+            assert context["tools"][0] == {
+                "title": "Raster histogram",
+                "reference": "T1",
+            }
+            if not responses:
+                assert "0, 0, 2, 6" not in request.content.decode()
+            else:
+                assert "0, 0, 2, 6" in json.loads(inputs[-1]["output"])["guidance"]
             response = httpx2.Response(200, content=provider_stream())
             responses.append(response)
             return response
@@ -541,7 +606,13 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
 def test_denied_turn_cannot_contact_provider(
     key: str, grant: bool, expected: int
 ) -> None:
-    """Reject unavailable configuration, absent access and exhausted budgets before spending."""
+    """Reject unavailable configuration, absent access and exhausted budgets before spending.
+
+    Args:
+        key: Simulated server configuration, empty when Ask is disabled.
+        grant: Whether the visitor has access but has used up the allowance.
+        expected: HTTP error returned before any provider request.
+    """
 
     def reserve(_: str | None) -> None:
         """Raise the denial this test case expects from the real admission boundary."""
@@ -552,16 +623,14 @@ def test_denied_turn_cannot_contact_provider(
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(lambda _: pytest.fail("provider called"))
         ) as provider:
+            library = AsyncMock(return_value={"models": []})
             app = FastAPI()
             app.include_router(
                 create_ask_router(
                     AskAdviser(AskSettings(key, "test", 2), provider, reserve),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
-                        workspace,
-                        provider,
-                        "http://catalog",
-                        lambda: pytest.fail("catalog called"),
+                        workspace, provider, "http://catalog", library
                     ),
                 )
             )
@@ -572,6 +641,7 @@ def test_denied_turn_cannot_contact_provider(
                     ).status_code
                     == 403
                 )
+                library.assert_not_awaited()
                 reply = browser.post(
                     "/api/ask/messages",
                     headers={"X-EOLab-Ask": "1"},
@@ -580,6 +650,8 @@ def test_denied_turn_cannot_contact_provider(
                 assert reply.status_code == expected
                 assert reply.json()["detail"]
                 assert "no-store" in reply.headers["cache-control"]
+                if not key:
+                    library.assert_not_awaited()
 
     asyncio.run(exercise())
 
@@ -844,7 +916,9 @@ def test_cancel_while_reserving(ask_store: CatalogKeyStore) -> None:
                     (key.key.id,),
                 )
                 updates = adviser.stream_answer(
-                    AskQuestion(question="Which tool?"), browser
+                    AskQuestion(question="Which tool?"),
+                    browser,
+                    AsyncMock(return_value=[]),
                 )
                 task = asyncio.create_task(anext(updates))
                 await asyncio.wait_for(started.wait(), 3)

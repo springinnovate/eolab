@@ -140,7 +140,7 @@ class SearchDatasets(LookupArguments):
 
 
 class DescribeReference(LookupArguments):
-    """Select a reference returned by a discovery function in this turn."""
+    """Select a reference from this question's tool list or Catalog results."""
 
     reference: Annotated[str, Field(min_length=1, max_length=32)]
 
@@ -282,7 +282,7 @@ def _omit_lookup_notes(result: dict[str, Any]) -> dict[str, Any]:
         itself be named "description".
     """
     compact = {k: v for k, v in result.items() if k not in ("description", "keywords")}
-    for key in ("matches", "tools", "bands", "fields"):
+    for key in ("matches", "bands", "fields"):
         if key in result:
             compact[key] = [_omit_lookup_notes(record) for record in result[key]]
     if "variables" in result:
@@ -318,19 +318,13 @@ class AskDiscovery:
         """List read operations available to the model for this map.
 
         Returns:
-            Tool lookups and, when the map offers Catalog access, dataset lookups.
+            Setup details for the supplied tool list and, when the map offers
+            Catalog access, dataset lookups.
         """
         tools = (
             AskFunction(
-                "list_tools",
-                "List available browser tools and installed Processing recipes.",
-                LookupArguments,
-                self.tools,
-                _omit_lookup_notes,
-            ),
-            AskFunction(
                 "describe_tool",
-                "Read accepted inputs, settings, and outputs for a tool reference.",
+                "Read setup, outputs and guidance for a tool in the map context.",
                 DescribeReference,
                 self.tool,
                 _omit_lookup_notes,
@@ -574,24 +568,6 @@ class AskDiscovery:
             for key, details in self.tool_details.items()
         ]
 
-    async def tools(self, _: LookupArguments) -> dict[str, Any]:
-        """List available tools with descriptions for choosing a setup.
-
-        Args:
-            _: Empty arguments supplied by list_tools.
-
-        Returns:
-            Current inventory with descriptions and installed recipe identities.
-        """
-        results = await self.tool_inventory()
-        for row in results:
-            key = row["reference"]
-            ref = self.references[key]
-            row["description"] = self.tool_details[key]["description"]
-            if ref.kind == "model":
-                row.update(kind=ref.kind, id=ref.id)
-        return {"tools": results}
-
     async def tool(self, args: DescribeReference) -> dict[str, Any]:
         """Describe an available setup and how to interpret its results.
 
@@ -604,7 +580,9 @@ class AskDiscovery:
         """
         details = self.tool_details.get(args.reference)
         if details is None:
-            return {"error": "Choose an available reference from list_tools."}
+            return {
+                "error": "Choose a tool reference from this question's map context."
+            }
         ref = self.references[args.reference]
         guidance = _TOOL_GUIDANCE.get((ref.id, ref.version))
         if not guidance:

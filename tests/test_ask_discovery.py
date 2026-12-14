@@ -23,7 +23,6 @@ from eolab_app.ask_discovery import (
     CATALOG_PAGE_SIZE,
     AskDiscovery,
     DescribeReference,
-    LookupArguments,
     SearchDatasets,
 )
 from eolab_app.catalog.data_permissions import (
@@ -99,17 +98,19 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             return httpx2.Response(200, json=item)
         payload = json.loads(req.content)
         assert len(req.content) <= 32768 - 2500 - 1024
-        assert len(payload["input"]) == 1 + 2 * round_number
+        context, question, *exchanges = payload["input"]
+        assert "Calculate a raster statistic within an area" in context["content"]
+        assert question["content"] == "Which data describes rainfall here?"
+        assert len(exchanges) == 2 * round_number
         for index in range(round_number):
-            call, result = payload["input"][1 + 2 * index : 3 + 2 * index]
+            call, result = exchanges[2 * index : 2 + 2 * index]
             assert call["call_id"] == result["call_id"] == str(index)
             assert result["type"] == "function_call_output"
         assert "private-file" not in req.content.decode()
         calls = [
             ("search_catalog", {"query": "precip", "kind": "raster"}),
-            ("describe_dataset", {"reference": "D1"}),
-            ("list_tools", {}),
-            ("describe_tool", {"reference": "T2"}),
+            ("describe_dataset", {"reference": "D2"}),
+            ("describe_tool", {"reference": "T1"}),
         ]
         instructions = payload["instructions"]
         for function_name, _ in calls:
@@ -120,7 +121,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             dataset = lookup["matches"][0] if round_number == 1 else lookup
             if large_notes:
                 assert dataset["bands"] == [{"unit": "mm", "scale": 0.01, "offset": -2}]
-                assert dataset["reference"] == "D1"
+                assert dataset["reference"] == "D2"
                 assert dataset["access"]["allowed"]["view"]
                 assert dataset["access"]["analyze"] == "key_required"
                 if round_number == 2:
@@ -163,7 +164,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
                     "content": [
                         {
                             "type": "output_text",
-                            "text": "Use rainfall [[D1]] with the area statistic [[T2]].",
+                            "text": "Use rainfall [[D2]] with the area statistic [[T1]].",
                         }
                     ],
                 }
@@ -197,6 +198,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
                         workspace=workspace,
                     ),
                     None,
+                    discovery.tool_inventory,
                     discovery.functions(),
                 )
             ]
@@ -259,7 +261,6 @@ def test_complementary_inputs_in_one_answer() -> None:
         },
     }
     calls = [
-        ("list_tools", {}),
         ("describe_tool", {"reference": "T1"}),
         ("search_catalog", {"query": "site", "kind": "vector"}),
         ("search_catalog", {"query": "population", "kind": "raster"}),
@@ -311,7 +312,17 @@ def test_complementary_inputs_in_one_answer() -> None:
                 calls.append(("search_catalog", {"cursor": cursor}))
         else:
             assert "Flow starting area" not in request.content.decode()
-            assert "Map downstream areas" not in request.content.decode()
+            context = body["input"][0]
+            assert context["role"] == "user"
+            assert json.loads(
+                context["content"].removeprefix("Map context for this question: ")
+            )["tools"] == [
+                {
+                    "title": "Map downstream areas and summarize raster values",
+                    "reference": "T1",
+                    "version": "5.0.0",
+                }
+            ]
         if len(results) < len(calls):
             name, args = calls[len(results)]
             output = {
@@ -321,7 +332,7 @@ def test_complementary_inputs_in_one_answer() -> None:
                 "call_id": str(len(results)),
             }
         else:
-            _, tool, empty, first, projects, last = results
+            tool, empty, first, projects, last = results
             guidance = tool.get("guidance", "")
             for field in (*tool["inputs"].values(), *tool["parameters"].values()):
                 assert field["label"] in guidance
@@ -381,7 +392,7 @@ def test_complementary_inputs_in_one_answer() -> None:
             (reply,) = [
                 update
                 async for update in adviser.stream_answer(
-                    question, "visitor", discovery.functions()
+                    question, "visitor", discovery.tool_inventory, discovery.functions()
                 )
             ]
             answer = discovery.cited_answer(reply)
@@ -406,12 +417,8 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
         library = AsyncMock(return_value={"models": models})
         async with httpx2.AsyncClient() as client:
             full = AskDiscovery(AskWorkspace(), client, "http://catalog", library)
-            listed = (await full.tools(LookupArguments()))["tools"]
             inventory = await full.tool_inventory()
-            assert inventory == [
-                {k: row[k] for k in ("reference", "title", "version") if k in row}
-                for row in listed
-            ]
+            assert inventory == await full.tool_inventory()
             citations = " ".join(f"[[{row['reference']}]]" for row in inventory)
             refs = full.cited_answer(AskAnswer(answer=citations)).references
             assert {ref.id for ref in refs if ref.kind == "browser"} == {
@@ -423,7 +430,7 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 for model in models
                 if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
             }
-            assert all("guidance" not in row for row in listed)
+            assert all("guidance" not in row for row in inventory)
             restricted = AskDiscovery(
                 AskWorkspace(
                     catalog=False,
@@ -456,7 +463,7 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             assert action.version == details["version"]
             original = next(model for model in models if model["id"] == action.id)
             library.return_value = {"models": [{**original, "version": "99.0.0"}]}
-            (new,) = (await restricted.tools(LookupArguments()))["tools"]
+            (new,) = await restricted.tool_inventory()
             assert new["reference"] != key
             assert "error" in await restricted.tool(args)
             assert not restricted.cited_answer(reply).references
@@ -501,7 +508,7 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
                 discovery = AskDiscovery(
                     workspace, client, "http://catalog", installed_tools
                 )
-                tools = (await discovery.tools(LookupArguments()))["tools"]
+                tools = await discovery.tool_inventory()
                 assert "0, 0, 2, 6" not in json.dumps(tools)
                 histogram = next(t for t in tools if t["title"] == "Raster histogram")
                 key = histogram["reference"]
@@ -518,7 +525,7 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
                 assert [ref.id for ref in reply.references] == ["histogram-placement"]
                 if enabled:
                     calculator = next(
-                        t for t in tools if t.get("id") == "raster-calculator"
+                        t for t in tools if t["title"] == "Raster calculator"
                     )
                     setup = await discovery.tool(
                         DescribeReference(reference=calculator["reference"])
@@ -643,11 +650,8 @@ def test_stale_results_map_choices_and_pagination() -> None:
                 "http://catalog",
                 installed_tools,
             )
-            assert {f.name for f in hidden.functions()} == {
-                "list_tools",
-                "describe_tool",
-            }
-            assert (await hidden.tools(LookupArguments()))["tools"] == []
+            assert {f.name for f in hidden.functions()} == {"describe_tool"}
+            assert await hidden.tool_inventory() == []
             assert "error" in await hidden.tool(DescribeReference(reference="T1"))
             assert not hidden.cited_answer(AskAnswer(answer="Try [[T1]].")).references
             discovery = AskDiscovery(
