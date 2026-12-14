@@ -10,11 +10,11 @@ from eolab_app.diagnostics.tracker import (
     RECENT_GET_MAP_LIMIT,
     GetMapSnapshot,
 )
+from eolab_app.rendering.ports import RenderQueueSnapshot
 
 
-BUSY_HEAP_PERCENT = 75.0
-BUSY_CPU_PERCENT = 80.0
-DEGRADED_HEAP_PERCENT = 90.0
+SLOW_RENDER_SECONDS = 2.0
+RECENT_RENDER_SECONDS = 3.0
 
 
 class _StrictModel(BaseModel):
@@ -74,6 +74,25 @@ class GetMapDiagnostics(_StrictModel):
     )
 
 
+class QueueDiagnostics(_StrictModel):
+    """Distinct operations in this EOLab process, sampled on every poll.
+
+    The drop counter resets at startedAt. Render times exclude queue wait and
+    inspections. Only an active or recently finished slow render raises an alert.
+    """
+
+    started_at: datetime = Field(alias="startedAt")
+    observed_at: datetime = Field(alias="observedAt")
+    running: int = Field(ge=0)
+    waiting: int = Field(ge=0)
+    capacity: int = Field(ge=0)
+    dropped: int = Field(ge=0)
+    latest_render_seconds: FiniteFloat | None = Field(alias="latestRenderSeconds", ge=0)
+    slow_render_seconds: FiniteFloat | None = Field(
+        alias="slowRenderSeconds", gt=SLOW_RENDER_SECONDS,
+    )
+
+
 class RenderingMetrics(_StrictModel):
     """Allowlisted rendering metrics exposed to the browser."""
 
@@ -85,12 +104,13 @@ class RenderingMetrics(_StrictModel):
     threads: ThreadDiagnostics
     uptime_seconds: FiniteFloat = Field(alias="uptimeSeconds", ge=0)
     requests: GetMapDiagnostics
+    queue: QueueDiagnostics
 
 
 class AvailableRenderingDiagnostics(_StrictModel):
     """Complete current diagnostics for an available rendering service."""
 
-    state: Literal["ready", "busy", "degraded"]
+    state: Literal["ready", "queued", "high_heap", "pressure"]
     observed_at: datetime = Field(alias="observedAt")
     metrics: RenderingMetrics
 
@@ -98,7 +118,7 @@ class AvailableRenderingDiagnostics(_StrictModel):
 class UnavailableRenderingDiagnostics(_StrictModel):
     """Stable response when current rendering diagnostics cannot be trusted."""
 
-    state: Literal["unavailable"] = "unavailable"
+    state: Literal["unavailable", "down"]
     observed_at: datetime = Field(alias="observedAt")
     metrics: None = None
 
@@ -113,6 +133,8 @@ def build_available_rendering_diagnostics(
     observed_at: datetime,
     jvm_metrics: JvmMetrics,
     request_snapshot: GetMapSnapshot,
+    queue: RenderQueueSnapshot,
+    high_heap: bool,
 ) -> AvailableRenderingDiagnostics:
     """Classify validated observations into the browser response model.
 
@@ -120,25 +142,29 @@ def build_available_rendering_diagnostics(
         observed_at: UTC time at which the internal probes began.
         jvm_metrics: Validated allowlisted JVM measurements.
         request_snapshot: Current bounded WMS GetMap observations.
+        queue: Distinct upstream work at response time.
+        high_heap: Whether separate JVM observations show sustained pressure.
 
     Returns:
-        Complete ready, busy, or degraded rendering diagnostics.
+        Current delivery pressure, load or readiness and their measurements.
     """
     heap_used_percent = (
         jvm_metrics.heap_used_bytes / jvm_metrics.heap_max_bytes * 100
     )
     process_cpu_load_percent = jvm_metrics.process_cpu_load_ratio * 100
+    longest = queue.longest_running_seconds or 0.0
     if (
-        request_snapshot.latest_failed
-        or heap_used_percent >= DEGRADED_HEAP_PERCENT
+        queue.latest_age_seconds is not None
+        and queue.latest_age_seconds < RECENT_RENDER_SECONDS
     ):
-        state = "degraded"
-    elif (
-        request_snapshot.active > 0
-        or heap_used_percent >= BUSY_HEAP_PERCENT
-        or process_cpu_load_percent >= BUSY_CPU_PERCENT
-    ):
-        state = "busy"
+        longest = max(longest, queue.latest_render_seconds or 0.0)
+    slow_render = longest if longest > SLOW_RENDER_SECONDS else None
+    if (queue.capacity > 0 and queue.waiting == queue.capacity) or slow_render:
+        state = "pressure"
+    elif high_heap:
+        state = "high_heap"
+    elif queue.waiting:
+        state = "queued"
     else:
         state = "ready"
 
@@ -161,6 +187,16 @@ def build_available_rendering_diagnostics(
             ),
             threads=ThreadDiagnostics(live=jvm_metrics.live_threads),
             uptime_seconds=jvm_metrics.uptime_seconds,
+            queue=QueueDiagnostics(
+                started_at=queue.started_at,
+                observed_at=queue.observed_at,
+                running=queue.running,
+                waiting=queue.waiting,
+                capacity=queue.capacity,
+                dropped=queue.dropped,
+                latest_render_seconds=queue.latest_render_seconds,
+                slow_render_seconds=slow_render,
+            ),
             requests=GetMapDiagnostics(
                 active_get_map=request_snapshot.active,
                 concurrency_limit=request_snapshot.concurrency_limit,

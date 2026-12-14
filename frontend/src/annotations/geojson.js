@@ -107,7 +107,7 @@ function importPolygonVertices(geometry, context) {
     if (!Array.isArray(rings) || rings.length === 0) throw new Error(`${context}: Polygon must contain an exterior ring.`);
     if (rings.length > 1) throw new Error(`${context}: polygon has holes. Shared layers support polygons with one exterior ring without holes.`);
     const ring = rings[0];
-    if (!Array.isArray(ring) || ring.length < 4) throw new Error(`${context}: polygon must have at least 3 vertices and a repeated closing coordinate.`);
+    if (!Array.isArray(ring) || ring.length < 4) throw new Error(`${context}: a polygon needs at least 3 points. Repeat the first point at the end.`);
     if (ring.length > MAX_POLYGON_VERTICES + 1) throw new Error(`${context}: polygon exceeds the ${MAX_POLYGON_VERTICES}-vertex limit.`);
     for (const point of ring) {
         if (!Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)) {

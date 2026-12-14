@@ -153,6 +153,8 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.match(h.filterContext.textContent, /kind matches forest/);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     h.tools.setEditing(true);assert.equal(h.map.dragEnabled,true);
+    assert.equal(h.tools.requestMode('pixel'), false);
+    assert.equal(h.tools.requestMode('box'), false);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     for (const button of h.directoryButtons) {
         assert.equal(button.disabled, true);
@@ -165,7 +167,7 @@ test('map modes coordinate through callbacks and restore panning after lasso and
         'Returning to a page must leave an unfinished polygon in control of the pointer');
     h.tools.setEditing(false);
     assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:true});
-    h.tools.requestMode('lasso');
+    assert.equal(h.tools.requestMode('lasso'), true);
     assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
     assert.ok(pan, 'A person can leave lasso for Pan from Choose a tool');
@@ -260,6 +262,21 @@ test('lasso outlines follow their own layer through visibility changes and a pen
     assert.deepEqual([...h.attached], outlines, 'Showing the layer restores the same outlines');
     assert.equal(reads, 1);
 
+    h.tools.setPanOnly(true);
+    assert.equal(h.map.dragEnabled, true);
+    assert.equal(h.tools.mode, 'pan');
+    assert.deepEqual(h.actions.at(-1), {rasterValues:false, featurePicking:false, histogramBox:false});
+    for (const key of ['1', '2', '3', 'Escape']) assert.equal(pressKey(h.document, key).defaultPrevented, false);
+    h.document.dispatchEvent(Object.assign(new Event('keydown'), {key:'p'}));
+    h.tools.requestMode('lasso');
+    assert.deepEqual(h.inspectionRequests, ['lasso'], 'No other tool opened during pan-only navigation');
+    h.tools.setAvailability(resolveVisitorControls());
+    h.tools.refresh();
+    assert.equal(h.attached.size, 0, 'Refreshing layers leaves the selection hidden');
+    h.tools.setPanOnly(false);
+    assert.equal(h.tools.mode, 'pan');
+    assert.deepEqual([...h.attached], outlines, 'Restore the original lasso and selected features without reading again');
+    h.tools.requestMode('lasso');
     h.select.value = source.key;
     h.tools.refresh();
     const second = h.tools.select(source, polygon);
@@ -468,7 +485,7 @@ test('clearing Features or revisiting history during a drag releases the pointer
     assert.match(h.status.textContent, /2 features selected in Earlier selection/);
 });
 
-test('Escape cancels a stroke and pending read while retaining the previous completed selection',async()=>{
+test('Escape and pan-only navigation cancel pending work and keep the last completed selection',async()=>{
     const h=fixture();h.tools.requestMode('lasso');await h.tools.select(h.getTargets()[0],polygon);
     const previous=h.tools.highlight;
     h.tools.beginStroke(pointer(10,10));h.tools.moveStroke(pointer(30,10));
@@ -487,6 +504,15 @@ test('Escape cancels a stroke and pending read while retaining the previous comp
     assert.equal(h.tools.mode, 'pan');
     assert.equal(signal.aborted,true);finish({matched:99,geometry:null});await pending;
     assert.equal(h.tools.highlight,previous);assert.doesNotMatch(h.status.textContent,/99/);
+    h.tools.requestMode('lasso');
+    const replacement = h.tools.select(h.getTargets()[0], polygon);
+    h.tools.setPanOnly(true);
+    assert.equal(signal.aborted, true);
+    finish({matched:42, geometry:null});
+    await replacement;
+    h.tools.setPanOnly(false);
+    assert.equal(h.tools.highlight, previous);
+    assert.match(h.status.textContent, /2 features selected/);
 });
 
 test('counts stay exact without a highlight and zero matches clear earlier highlighted features',async()=>{

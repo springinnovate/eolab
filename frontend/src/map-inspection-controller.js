@@ -54,6 +54,7 @@ export class MapInspectionController {
         this.toolActions = documentContext.querySelector("#workspace-tool-actions");
         this.panShortcut = documentContext.querySelector("#sampler-pan");
         this.mapToolsButton = documentContext.querySelector("#map-tool-chooser");
+        this.heatMapExitHint = documentContext.querySelector("#heat-map-exit-hint");
         this.homeHeading = documentContext.querySelector("#task-directory-heading");
         this.backButton = documentContext.querySelector("#map-task-back");
         this.backDestination = documentContext.querySelector("#map-task-back-to");
@@ -120,7 +121,7 @@ export class MapInspectionController {
                 tab: documentContext.querySelector("#map-inspection-tab-planning") },
             { name: "models", label: "Data tools", panel: documentContext.querySelector("#models-panel"),
                 tab: documentContext.querySelector("#map-inspection-tab-models") },
-            { name: "settings", label: "Panel fading", panel: this.settingsPanel },
+            { name: "settings", label: "Settings", panel: this.settingsPanel },
             { name: "raster-series", label: "Raster statistics", panel: this.rasterSeries, raster: true, resultTab: true,
                 tab: documentContext.querySelector("#open-raster-series-dock") },
             { name: "annotations", label: "Polygons", panel: this.annotations,
@@ -178,10 +179,7 @@ export class MapInspectionController {
         this.toolAttentionTimer = null;
         this.onClose = () => this.closeHistogram();
         /** Open Settings from Tools and move keyboard focus into its panel. @return {void} */
-        this.onOpenSettings = () => {
-            this.#showTool("settings");
-            this.settingsPanel.focus();
-        };
+        this.onOpenSettings = () => this.showSettings();
         /** Close Settings, restore the preceding view and focus the Tools chooser. @return {void} */
         this.onCloseSettings = () => {
             this.#hideTool("settings");
@@ -228,8 +226,12 @@ export class MapInspectionController {
         this.document.addEventListener("keydown", this.onPanelEscape, true);
         this.document.addEventListener("pointerdown", this.onLeavePanels);
         this.document.addEventListener("focusin", this.onLeavePanels);
+        /** Leave Escape to a focused option so the native picker closes before the panel.
+         * @param {KeyboardEvent} event Key pressed in the document.
+         * @return {void}
+         */
         this.onKeydown = (event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || this.document.activeElement?.tagName === "OPTION") return;
             if (this.activeTool === "settings" && this.settingsPanel.contains(this.document.activeElement)) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -289,14 +291,19 @@ export class MapInspectionController {
         (target || this.homeHeading).focus();
     }
 
-    /** Return to the tool chooser on explicit exit and forget every visit to the closed cutoff editor.
+    /** Keep navigation on the cutoff editor until exit, including while the dock is hidden.
+     * @return {boolean} Whether Heat map owns the dock.
+     */
+    get #heatMapOpen() { return this.activeTool === "heat-map"; }
+
+    /** Return to the chooser without reopening a hidden dock or adding Heat map to Back history.
      * @return {void}
      */
     closeHeatMapPage() {
-        this.#history = this.#history.filter(visit => visit.name !== "heat-map");
-        // Leaving an open editor for the chooser would otherwise record a fresh visit.
-        if (this.activeTool === "heat-map") this.activeTool = "home";
-        this.showToolActions("#open-heat-map");
+        this.activeTool = "home";
+        this.#renderDock();
+        const launcher = this.document.querySelector("#open-heat-map");
+        (this.minimized ? this.expandButton : launcher.hidden ? this.homeHeading : launcher).focus();
     }
 
     /** Restore the previous tool when a directory command opens outside the panel.
@@ -351,7 +358,7 @@ export class MapInspectionController {
      * @return {void}
      */
     #rememberCurrent() {
-        if (this.#returningTo || !this.activeTool || this.activeTool === "home") return;
+        if (this.#returningTo || !this.activeTool || this.activeTool === "home" || this.#heatMapOpen) return;
         const page = this.tools.find(tool => tool.name === this.activeTool)?.page ?? null;
         const mode = this.#mapModes?.current() ?? null;
         const visit = { name: this.activeTool, page, mode, fromFeatures: this.fromFeatures };
@@ -395,6 +402,7 @@ export class MapInspectionController {
      * @return {MapTaskVisit|undefined} Restorable destination, if any.
      */
     #previousVisit(includeCurrent = false) {
+        if (this.#heatMapOpen) return undefined;
         const key = this.tools.find(tool => tool.name === this.activeTool)?.page?.key;
         const mode = this.#mapModes?.current() ?? null;
         return this.#history.findLast(visit =>
@@ -467,6 +475,7 @@ export class MapInspectionController {
      * @return {void}
      */
     #visitPage(name) {
+        if (this.#heatMapOpen && name !== "heat-map") return;
         const moveFocus = this.root.contains(this.document.activeElement);
         this.#leaveFor(name);
         this.fromFeatures = this.#returningTo?.fromFeatures ??
@@ -575,6 +584,13 @@ export class MapInspectionController {
 
     /** Hide Data tools while its controller retains setup and run observation. @return {void} */
     hideModels() { this.#hideTool("models"); }
+
+    /** Open Settings from Tools or the workspace notice and focus its controls. @return {void} */
+    showSettings() {
+        if (this.#heatMapOpen) return;
+        this.#showTool("settings");
+        this.settingsPanel.focus();
+    }
 
     /** Reveal Planning while retaining peer tools and their settings. @return {void} */
     showPlanning() { this.#showTool("planning"); }
@@ -885,6 +901,11 @@ export class MapInspectionController {
     #activateTool(name) {
         const tool = this.#tool(name);
         if (tool.panel.hidden) return;
+        // Late results can update their retained panels without taking over the map.
+        if (this.#heatMapOpen) {
+            this.#renderDock();
+            return;
+        }
         this.#leaveFor(name);
         const focusFromPage = this.activeTool !== name && this.root.contains(this.document.activeElement);
         if (this.#returningTo) this.fromFeatures = this.#returningTo.fromFeatures;
@@ -1038,7 +1059,8 @@ export class MapInspectionController {
         this.refreshBackButton();
         this.panels.hidden = this.minimized || home;
         this.toolActions.hidden = this.minimized || !home;
-        this.mapToolsButton.hidden = home;
+        this.mapToolsButton.hidden = home || this.#heatMapOpen;
+        this.heatMapExitHint.hidden = !this.#heatMapOpen;
         this.homeHeading.hidden = !home;
         this.parentButton.hidden = !this.fromFeatures || this.feature.hidden;
         for (const [name, panel] of this.taskPages) panel.hidden = this.minimized || name !== this.activeTool;
@@ -1061,8 +1083,8 @@ export class MapInspectionController {
             : { source: "", scope: "" });
         this.dockContext.textContent = [context.source, context.scope].filter(Boolean).join(" · ");
         const expandWasFocused = this.document.activeElement === this.expandButton;
-        this.toolbar.hidden = this.minimized;
-        this.expandButton.hidden = !this.minimized;
+        this.toolbar.hidden = this.minimized || this.#heatMapOpen;
+        this.expandButton.hidden = !this.minimized || this.#heatMapOpen;
         if (!this.minimized && expandWasFocused) this.collapseButton.focus();
         let count = 0;
         for (const { name, panel, tab, context, detail, badge, page, switchTarget } of this.tools) {
@@ -1087,7 +1109,7 @@ export class MapInspectionController {
         }
         const active = this.minimized ? null : this.activeTool;
         this.#renderResultNavigation();
-        this.retainedTasks.hidden = count === 0;
+        this.retainedTasks.hidden = this.#heatMapOpen || count === 0;
         this.panelCount.textContent = String(count);
         this.panelButton.setAttribute("aria-label", `Panels ${count}`);
         if (!count || this.minimized || active !== this.reportedActiveTool) this.#showPanelList(false);

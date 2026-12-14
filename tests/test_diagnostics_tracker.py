@@ -23,7 +23,6 @@ def test_get_map_tracker_records_a_bounded_window_and_failures() -> None:
     assert snapshot.latest_seconds >= 0
     assert snapshot.recent_failures == 1
     assert snapshot.recent_window_size == 2
-    assert snapshot.latest_failed is True
 
 
 def test_get_map_tracker_retains_only_the_latest_hundred_outcomes() -> None:
@@ -54,7 +53,6 @@ def test_get_map_tracker_excludes_abandoned_requests_from_outcomes() -> None:
     assert snapshot.latest_seconds is None
     assert snapshot.recent_failures == 0
     assert snapshot.recent_window_size == 0
-    assert snapshot.latest_failed is False
 
 
 def test_get_map_tracker_requires_the_configured_capacity_contract() -> None:

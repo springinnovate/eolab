@@ -154,6 +154,7 @@ export class MapLayerStackView {
         this.lasso = {key:null, keys:[], count:0};
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
+        this.dataUndo.title = "Undo within 4 seconds";
         this.dataUndo.addEventListener("click", () => {
             if (this.dataUndo.getAttribute("aria-disabled") !== "true") {
                 this.handlers?.onUndoRemove(this.latestRemoval, {focusRestoredLayer: false});
@@ -351,6 +352,7 @@ export class MapLayerStackView {
         message.append(name, status, error);
         const undo = this.#button("", `Undo removal of ${label}`, key, "undo-removal",
             () => this.handlers?.onUndoRemove(removal));
+        undo.title = "Undo within 4 seconds";
         const undoLabel = this.documentContext.createElement("span");
         undo.append(undoLabel);
         const dismiss = this.#button("×", `Dismiss Undo for ${label}`, key, "dismiss-removal",

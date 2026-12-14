@@ -190,6 +190,22 @@ test("a map offers only its enabled file types for new uploads and stored files"
     }
 });
 
+test("full storage explains hidden files, retained inputs and pending uploads without offering impossible deletion", async () => {
+    const masks = Array.from({length: 5}, (_, i) => ({id: String(i), name: "Mask " + i, kind: "raster"}));
+    const {dialog} = createDialog({availability: {polygonUploads: true, rasterUploads: false, mapContents: true}});
+    dialog.list = async () => storageSummary(masks);
+    await dialog.open();
+    assert.equal(dialog.rows.length, 0);
+    assert.match(dialog.empty.textContent, /raster masks/i);
+    assert.match(dialog.quotaHelp.textContent, /Your uploads.*own map/);
+    for (const retained_files of [0, 5]) {
+        dialog.list = async () => storageSummary([], {used_files: 5, retained_files});
+        await dialog.loadUploads();
+        assert.doesNotMatch(dialog.quotaHelp.textContent, /delete an uploaded file/i);
+        assert.match(dialog.quotaHelp.textContent, retained_files ? /calculations finish/ : /upload.*finish/);
+    }
+});
+
 test("an admission failure keeps the file and name editable and displays the server explanation", async () => {
     let mapCalls = 0;
     const { dialog, file } = await setup(async () => new Response(JSON.stringify({ detail: "Upload a GeoPackage with exactly one layer." }), { status: 422 }),
@@ -539,7 +555,7 @@ test("reopening saved upload identifiers uses the current browser's credentials 
 
 test("shared usage names the configured service and blocks new files at 100 slots", async () => {
     const uploads = Array.from({length: 99}, (_, index) => ({id: String(index), name: `File ${index}`}));
-    const {dialog} = createDialog({appTitle: "Resilience"});
+    const {dialog} = createDialog({appTitle: "Regional EOLab"});
     dialog.list = async () => storageSummary(uploads, {max_files: 100});
     await dialog.open();
     assert.equal(dialog.trigger.textContent, "Upload a file");
@@ -559,7 +575,7 @@ test("shared usage names the configured service and blocks new files at 100 slot
     assert.equal(dialog.rows[0].remove.disabled, false);
     assert.equal(dialog.cancel.disabled, false);
     const notice = dialog.dialog.children.find(child => child.textContent.startsWith("Only this browser"));
-    assert.equal(notice.textContent, "Only this browser can access your uploads. Resilience processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.");
+    assert.equal(notice.textContent, "Only this browser can access your uploads. Regional EOLab processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.");
     assert.match(dialog.fileHelp.textContent, /100 MiB per file/);
 });
 

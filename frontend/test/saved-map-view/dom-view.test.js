@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { SavedMapViewDomView } from "../../src/saved-map-view/dom-view.js";
-import { VISITOR_CONTROL_PARENTS } from "../../src/visitor-controls.js";
+import { resolveVisitorControls, VISITOR_CONTROL_PARENTS } from "../../src/visitor-controls.js";
 
-/** Build the minimal semantic DOM required by the shared-map view. */
-function viewFixture() {
+/** Build the minimal semantic DOM required by the shared-map view.
+ * @param {boolean} [privateEditor] Whether the page was opened with a private edit link.
+ * @return {{view:SavedMapViewDomView,elements:Map<string,Object>}} View and test controls.
+ */
+function viewFixture(privateEditor = false) {
   function element() {
     const listeners = new Map();
     const attributes = new Map();
@@ -14,6 +17,7 @@ function viewFixture() {
       value: "",
       hidden: false,
       disabled: false,
+      indeterminate: false,
       dataset: {},
       open: false,
       children: [],
@@ -28,6 +32,8 @@ function viewFixture() {
           (listeners.get(type) ?? []).filter((handler) => handler !== listener),
         );
       },
+      /** @param {string} name Attribute name. @return {string|undefined} Stored value. */
+      getAttribute(name) { return attributes.get(name); },
       setAttribute(name, value) { attributes.set(name, value); },
       removeAttribute(name) {
         attributes.delete(name);
@@ -54,10 +60,11 @@ function viewFixture() {
   }
 
   const selectors = new Map([
-    ["#copy-map-link", element()],
-    ["#copy-map-link-label", element()],
+    ["#open-publish-map", element()],
     ["#reset-map-view", element()],
-    ["#undo-reset-map-view", element()],
+    ["#reset-drawing-notice", element()],
+    ["#reset-map-label", element()],
+    ["#undo-reset-label", element()],
     ["#show-unavailable-map-layers", element()],
     ["#unavailable-map-layers-label", element()],
     ["#saved-map-view-dialog", element()],
@@ -71,40 +78,57 @@ function viewFixture() {
     querySelector: (selector) => selectors.get(selector),
     createElement: () => element(),
   };
-  for (const name of ["editor", "editor-heading", "edit-title", "edit-subtitle", "edit-url", "save", "cancel", "edit-status"]) {
+  for (const name of ["editor", "editor-heading", "edit-title", "edit-subtitle", "edit-url", "save", "cancel", "edit-status",
+    "delete", "delete-dialog", "delete-target", "deleted"]) {
     selectors.set(`#published-map-${name}`, element());
   }
-  for (const name of ["dialog", "form", "fields", "title", "subtitle", "slug", "preview", "status",
+  for (const name of ["dialog", "form", "fields", "title", "subtitle", "slug", "preview", "status", "excluded-drawings",
     "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
     selectors.set(`#publish-map-${name}`, element());
   }
   selectors.set("#visitor-control-options", { content: { cloneNode: () => ({}) } });
   for (const selector of ["#publish-map-visitor-controls", "#published-map-visitor-controls"]) {
     const controls = element();
-    const children = element();
-    const workspaceChildren = element();
-    const modelChildren = element(), modelList = element(), modelStatus = element();
+    const summary = element(), modelList = element(), modelStatus = element();
     controls.ownerDocument = documentContext;
     const inputs = new Map(Object.keys(VISITOR_CONTROL_PARENTS).map(id => [id, { ...element(), checked: false, dataset: { visitorControl: id } }]));
     const panels = new Map(["catalog", "mapContents"].map(id => [id, { checked: false, dataset: { visitorPanelOpen: id } }]));
+    const all = element();
+    const groups = [all, ...["workspacePanels", "inspectAndSelect", "runModels"].map(id => inputs.get(id))];
+    const modelInputs = () => modelList.children.map(label => label.children[0]);
+    for (const group of groups) {
+      group.dataset.visitorGroup = group === all ? "all" : "";
+      group.nextElementSibling = element();
+      group.closest = () => ({querySelectorAll: () => {
+        if (group === all) return [all, ...inputs.values(), ...panels.values(), ...modelInputs()];
+        const parent = group.dataset.visitorControl;
+        const members = [...inputs.values()].filter(input => VISITOR_CONTROL_PARENTS[input.dataset.visitorControl] === parent);
+        if (parent === "workspacePanels") members.push(...panels.values());
+        if (parent === "runModels") members.push(...modelInputs());
+        return [group, ...members];
+      }});
+    }
+    controls.toggle = input => {
+      input.checked = !input.checked;
+      input.indeterminate = false;
+      controls.dispatch("change", {target: input});
+    };
     controls.querySelectorAll = query => query === "input[data-visitor-panel-open]" ? panels.values()
-      : query === "input[data-visitor-model-id]" ? modelList.children.map(label => label.children[0]) : inputs.values();
-    controls.querySelector = query => query === "[data-visitor-inspection-children]" ? children
-      : query === "[data-visitor-workspace-children]" ? workspaceChildren
-        : query === "[data-visitor-model-children]" ? modelChildren
-        : query === "[data-visitor-model-list]" ? modelList
-        : query === "[data-visitor-model-status]" ? modelStatus
-        : inputs.get(query.match(/data-visitor-control="(\w+)"/)[1]);
+      : query === "input[data-visitor-group]" ? groups
+      : query === "input[data-visitor-model-id]" ? modelInputs() : inputs.values();
+    controls.querySelector = query => query === "[data-visitor-summary]" ? summary
+      : query === '[data-visitor-group="all"]' ? all
+      : query === "[data-visitor-model-list]" ? modelList
+      : query === "[data-visitor-model-status]" ? modelStatus
+      : inputs.get(query.match(/data-visitor-control="(\w+)"/)[1]);
     selectors.set(selector, controls);
   }
-  selectors.get("#undo-reset-map-view").hidden = true;
   return {
     elements: selectors,
     view: new SavedMapViewDomView(documentContext, {
+      privateEditor,
       locationContext: { href: "https://viewer.example/" },
       clipboard: null,
-      setTimer: () => 1,
-      clearTimer: () => {},
     }),
   };
 }
@@ -130,6 +154,71 @@ test("the layer link opens the personal map and is selectable when clipboard acc
   assert.match(elements.get("#saved-map-view-dialog-summary").textContent, /Copy this link/);
 });
 
+test("a publisher can clear all visitor options, enable only Lasso, then select its group or everything", async () => {
+  const {view, elements} = viewFixture();
+  let saved;
+  view.bind({onPublish: fields => { saved = fields.visitorControls; }});
+  const warning = elements.get("#publish-map-excluded-drawings");
+  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([]), [], ["North", "<Park>"]);
+  assert.equal(warning.hidden, false);
+  assert.match(warning.textContent, /North.*<Park>.*Share layer link/);
+  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([{id: "clip", title: "Clip"}]));
+  assert.equal(warning.hidden, true);
+  assert.equal(warning.textContent, "");
+  const controls = elements.get("#publish-map-visitor-controls");
+  const all = controls.querySelector('[data-visitor-group="all"]');
+  const inspect = controls.querySelector('[data-visitor-control="inspectAndSelect"]');
+  const lasso = controls.querySelector('[data-visitor-control="lasso"]');
+  const submit = () => elements.get("#publish-map-form").dispatch("submit", {preventDefault() {}});
+  assert.equal(all.checked, true);
+  controls.toggle(all);
+  submit();
+  assert.ok(Object.values(saved.choices).every(value => !value));
+  assert.deepEqual(saved.initialPanels, {catalog: false, mapContents: false});
+  assert.deepEqual(saved.modelIds, []);
+  controls.toggle(lasso);
+  submit();
+  assert.deepEqual(Object.keys(saved.choices).filter(id => saved.choices[id]).sort(), ["inspectAndSelect", "lasso"]);
+  assert.equal(resolveVisitorControls(saved).lasso, true);
+  assert.equal(inspect.indeterminate, true);
+  assert.equal(inspect.nextElementSibling.textContent, "1 of 4 on");
+  assert.equal(all.nextElementSibling.textContent, "1 of 13 on");
+  controls.toggle(inspect);
+  submit();
+  assert.deepEqual(Object.keys(saved.choices).filter(id => saved.choices[id]).sort(),
+    ["featurePicking", "histogramBox", "inspectAndSelect", "lasso", "rasterValues"]);
+  assert.equal(inspect.nextElementSibling.textContent, "All on");
+  assert.equal(all.indeterminate, true);
+  controls.toggle(inspect);
+  controls.toggle(lasso);
+  controls.toggle(lasso);
+  assert.equal(inspect.nextElementSibling.textContent, "Off");
+  assert.equal(all.indeterminate, false);
+  assert.equal(all.checked, false);
+  controls.toggle(lasso);
+  controls.toggle(all);
+  submit();
+  assert.ok(Object.values(saved.choices).every(Boolean));
+  assert.deepEqual(saved.initialPanels, {catalog: true, mapContents: true});
+  assert.deepEqual(saved.modelIds, ["clip"]);
+});
+
+test("clearing the form also clears tools that load after the publisher selects one option", async () => {
+  const {view, elements} = viewFixture();
+  let saved, finish;
+  view.bind({onPublish: fields => { saved = fields.visitorControls; }});
+  const opening = view.showPublicationForm({title: "Map", subtitle: ""}, new Promise(resolve => { finish = resolve; }));
+  const controls = elements.get("#publish-map-visitor-controls");
+  controls.toggle(controls.querySelector('[data-visitor-group="all"]'));
+  controls.toggle(controls.querySelector('[data-visitor-control="heatMap"]'));
+  finish([{id: "clip", title: "Clip"}]);
+  await opening;
+  elements.get("#publish-map-form").dispatch("submit", {preventDefault() {}});
+  assert.deepEqual(saved.modelIds, []);
+  assert.equal(saved.choices.runModels, false);
+  assert.equal(saved.choices.heatMap, true);
+});
+
 test("published-map editing shows fixed URL, explicit save, busy state and retained errors", () => {
   const { view, elements } = viewFixture();
   const el = name => elements.get(`#published-map-${name}`);
@@ -137,35 +226,36 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   view.bind({ onSavePublishedMap: fields => { submitted = fields; } });
   const visitorControls = { version: 1, choices: { inspectAndSelect: false, featurePicking: true, lasso: false, polygonUploads: false } };
   const controls = el("visitor-controls");
-  const children = controls.querySelector("[data-visitor-inspection-children]");
-  const [parent, rasterValues, featurePicking, histogramBox, lasso] = [...controls.querySelectorAll()];
+  const parent = controls.querySelector('[data-visitor-control="inspectAndSelect"]');
+  const featurePicking = controls.querySelector('[data-visitor-control="featurePicking"]');
   view.showPublishedMapEditor({ title: "Amazon", subtitle: "Habitat", slug: "amazon", view: { visitorControls } }, true, []);
   assert.equal(el("editor").hidden, false);
+  assert.equal(el("delete").hidden, true);
   assert.match(el("editor-heading").textContent, /Amazon/);
   assert.equal(el("edit-url").href, "/maps/amazon");
-  assert.deepEqual([parent.checked, rasterValues.checked, featurePicking.checked, histogramBox.checked, lasso.checked],
-    [false, false, true, false, false]);
-  assert.equal(children.disabled, true);
-  parent.checked = true;
-  controls.querySelector('[data-visitor-control="styleEditing"]').checked = true;
-  controls.dispatch("change");
-  assert.equal(children.disabled, false);
+  assert.equal(parent.checked, false);
+  assert.equal(featurePicking.checked, false, "an inactive saved child does not grant access");
+  controls.toggle(featurePicking);
+  controls.toggle(controls.querySelector('[data-visitor-control="styleEditing"]'));
+  assert.equal(parent.indeterminate, true);
   el("edit-title").value = "New title";
   el("editor").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "Habitat", visitorControls: { version: 1,
     choices: { inspectAndSelect: true, rasterValues: false, featurePicking: true, histogramBox: false, lasso: false,
-      workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: true,
+      workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: false,
       styleEditing: true, heatMap: false, runModels: false }, modelIds: [],
       initialPanels: { catalog: false, mapContents: false } } });
-  view.setPublishedMapSaving(true);
+  view.setPublishedMapBusy(true);
+  assert.equal(el("delete").disabled, true);
   assert.equal(el("cancel").hidden, true);
   assert.equal(el("edit-title").disabled, true);
   assert.equal(controls.disabled, true);
   view.showPublishedMapEditStatus("Save failed");
-  view.setPublishedMapSaving(false);
+  view.setPublishedMapBusy(false);
+  assert.equal(el("delete").disabled, false);
   assert.equal(el("edit-title").value, "New title");
   assert.equal(controls.disabled, false);
-  assert.equal(parent.checked && featurePicking.checked, true);
+  assert.equal(parent.indeterminate && featurePicking.checked, true);
   assert.equal(el("edit-status").textContent, "Save failed");
   view.showPublishedMapEditor({ title: "Amazon", subtitle: "", slug: "amazon", view: {} }, false, []);
   assert.equal(el("save").disabled, false);
@@ -173,53 +263,76 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   view.unbind();
 });
 
-test("the editor keeps individual and missing model choices when Run models is turned off and back on", async () => {
+test("a private editor confirms the saved map identity even with an unsaved title", async () => {
+  const {view, elements} = viewFixture(true);
+  const el = name => elements.get(`#published-map-${name}`);
+  let deletions = 0;
+  view.bind({onDeletePublishedMap: () => { deletions++; }});
+  await view.showPublishedMapEditor({title: "Amazon", slug: "rain", subtitle: "", view: {}}, true, Promise.resolve([]));
+  el("edit-title").value = "Other title";
+  assert.equal(el("delete").hidden, false);
+  el("delete").click();
+  assert.equal(el("delete-dialog").open, true);
+  assert.match(el("delete-target").textContent, /Amazon.*\/maps\/rain/);
+  el("delete-dialog").close("cancel");
+  assert.equal(deletions, 0);
+  assert.equal(el("edit-title").value, "Other title");
+  el("delete").click();
+  el("delete-dialog").close("delete");
+  assert.equal(deletions, 1);
+  view.showPublishedMapDeleted();
+  assert.equal(el("editor").hidden, true);
+  assert.equal(el("deleted").hidden, false);
+  view.unbind();
+  el("delete-dialog").close("delete");
+  assert.equal(deletions, 1);
+});
+
+test("the editor preserves selected and missing tools during discovery and clears them on explicit group changes", async () => {
   const {view, elements} = viewFixture();
   let saved;
   view.bind({onSavePublishedMap: fields => { saved = fields.visitorControls; }});
   const controls = elements.get("#published-map-visitor-controls");
   const parent = controls.querySelector('[data-visitor-control="runModels"]');
-  const group = controls.querySelector("[data-visitor-model-children]");
   const list = controls.querySelector("[data-visitor-model-list]");
   const status = controls.querySelector("[data-visitor-model-status]");
   const models = [{id: "summary", title: "Summary"}, {id: "clip", title: "Clip"}, {id: "clip", title: "Clip"}];
   const record = {title: "Area", slug: "area", subtitle: "", view: {
-    visitorControls: {version: 1, choices: {runModels: false}, modelIds: ["clip", "missing"]},
+    visitorControls: {version: 1, choices: {runModels: true}, modelIds: ["clip", "missing"]},
   }};
   let finishDiscovery;
   const opening = view.showPublishedMapEditor(record, true, new Promise(resolve => { finishDiscovery = resolve; }));
   assert.match(status.textContent, /Loading/);
   elements.get("#published-map-editor").dispatch("submit", {preventDefault() {}});
   assert.deepEqual(saved.modelIds, ["clip", "missing"], "saving other changes preserves the stored selection during discovery");
+  controls.toggle(controls.querySelectorAll("input[data-visitor-model-id]")[0]);
   finishDiscovery(models);
   await opening;
-  assert.equal(group.disabled, true);
+  assert.equal(parent.indeterminate, true);
   const inputs = controls.querySelectorAll("input[data-visitor-model-id]");
   assert.deepEqual(inputs.map(input => [input.dataset.visitorModelId, input.checked]),
-    [["summary", false], ["clip", true], ["missing", true]]);
+    [["summary", false], ["clip", false], ["missing", true]]);
   assert.match(list.children[2].children.slice(1).join(""), /missing.*unavailable/);
   assert.match(status.textContent, /Selected tools/);
-  parent.checked = true;
-  controls.dispatch("change");
-  assert.equal(group.disabled, false);
-  inputs[0].checked = true;
-  inputs[1].checked = false;
-  parent.checked = false;
-  controls.dispatch("change");
+  controls.toggle(parent);
+  assert.ok(inputs.every(input => input.checked));
+  controls.toggle(parent);
+  elements.get("#published-map-editor").dispatch("submit", {preventDefault() {}});
+  assert.deepEqual(saved.modelIds, []);
+  assert.equal(saved.choices.runModels, false);
+  controls.toggle(inputs[0]);
+  controls.toggle(inputs[2]);
   elements.get("#published-map-editor").dispatch("submit", {preventDefault() {}});
   assert.deepEqual(saved.modelIds, ["summary", "missing"]);
-  assert.equal(saved.choices.runModels, false);
+  assert.equal(saved.choices.runModels, true);
   await view.showPublishedMapEditor({...record, view: {visitorControls: saved}}, true, Promise.resolve(null));
   assert.match(status.textContent, /saved choices/i);
-  parent.checked = true;
-  controls.dispatch("change");
   elements.get("#published-map-editor").dispatch("submit", {preventDefault() {}});
   assert.deepEqual(saved.modelIds, ["summary", "missing"]);
   assert.equal(saved.choices.runModels, true);
   await view.showPublishedMapEditor({...record, view: {}}, true, Promise.resolve(null));
   assert.match(parent.validationMessage, /Turn off Data tools/);
-  parent.checked = false;
-  controls.dispatch("change");
+  controls.toggle(parent);
   assert.equal(parent.validationMessage, "");
 });
 
@@ -235,6 +348,8 @@ test("sharing review names every blocker beside the action and clears them on th
     ["#shared-map-blockers", doc.createElement("div")],
     ["#shared-map-blocker-reasons", doc.createElement("ul")],
     ["[data-restricted]", doc.createElement("div")],
+    ["[data-remove-password]", doc.createElement("p")],
+    ["#shared-map-review-heading", doc.createElement("h2")],
     ["[data-password-label]", doc.createElement("label")],
     ['button[type="submit"]', doc.createElement("button")],
     ["[data-cancel]", doc.createElement("button")],
@@ -252,7 +367,7 @@ test("sharing review names every blocker beside the action and clears them on th
   const reasons = controls.get("#shared-map-blocker-reasons");
   const fields = controls.get("[data-restricted]");
   const submit = controls.get('button[type="submit"]');
-  const blocked = view.reviewMapSharing(review, false);
+  const blocked = view.reviewMapSharing(review, false, false);
   assert.deepEqual(reasons.children.map(item => item.textContent), [
     "Routes — Sharing is turned off.", "Wetlands — Enter a sharing key.",
   ]);
@@ -266,7 +381,7 @@ test("sharing review names every blocker beside the action and clears them on th
   controls.get("[data-cancel]").onclick();
   assert.equal(await blocked, null);
 
-  const allowed = view.reviewMapSharing({ ...review, datasets: [eligible] }, false);
+  const allowed = view.reviewMapSharing({ ...review, datasets: [eligible] }, false, false);
   assert.equal(notice.hidden, true);
   assert.equal(reasons.children.length, 0);
   assert.equal(submit.disabled, false);
@@ -277,13 +392,33 @@ test("sharing review names every blocker beside the action and clears them on th
   password.value = "test map password";
   form.onsubmit({ preventDefault() {} });
   assert.deepEqual(await allowed, { confirmed: true, review_id: "review", password: "test map password" });
+
+  const publicReview = {datasets: [], password_required: false, review_id: "public"};
+  const warning = controls.get("[data-remove-password]");
+  const removal = view.reviewMapSharing(publicReview, true, true);
+  assert.equal(warning.hidden, false);
+  assert.equal(submit.textContent, "Remove password and save");
+  assert.equal(fields.hidden, true);
+  assert.equal(password.required, false);
+  form.onsubmit({preventDefault() {}});
+  assert.deepEqual(await removal, {confirmed: true, review_id: "public", remove_password: true});
+
+  for (const protectedMap of [false, true]) {
+    const edit = view.reviewMapSharing({...review, datasets: [eligible]}, true, protectedMap);
+    assert.equal(warning.hidden, true);
+    assert.equal(password.required, !protectedMap);
+    assert.equal(controls.get("[data-password-label]").textContent.includes("leave blank"), protectedMap);
+    assert.equal(submit.textContent, "Save map");
+    controls.get("[data-cancel]").onclick();
+    assert.equal(await edit, null);
+  }
 });
 
 test("publication dialog shows separate public and private links after a successful save", async () => {
   const { view, elements } = viewFixture();
   const el = name => elements.get(`#publish-map-${name}`);
   let submitted;
-  view.bind({ onCopy() {}, onReset() {}, onUndo() {}, onPublish: fields => { submitted = fields; } });
+  view.bind({ onPublish: fields => { submitted = fields; } });
   let finishPrevious, finishDiscovery;
   const previous = view.showPublicationForm({ title: "Previous", subtitle: "" }, new Promise(resolve => { finishPrevious = resolve; }));
   el("close").click();
@@ -294,18 +429,17 @@ test("publication dialog shows separate public and private links after a success
   assert.equal(controls.querySelector('[data-visitor-control="polygonUploads"]').checked, true);
   const rasterUploads = controls.querySelector('[data-visitor-control="rasterUploads"]');
   assert.equal(rasterUploads.checked, true);
-  rasterUploads.checked = false;
+  controls.toggle(rasterUploads);
   assert.match(runModels.validationMessage, /Loading/);
-  runModels.checked = false;
-  controls.dispatch("change");
+  controls.toggle(runModels);
   assert.equal(runModels.validationMessage, "");
-  runModels.checked = true;
-  controls.dispatch("change");
-  const [parent, ...children] = [...controls.querySelectorAll()].slice(0, 5);
+  controls.toggle(runModels);
+  const parent = controls.querySelector('[data-visitor-control="inspectAndSelect"]');
+  const children = [...controls.querySelectorAll("input[data-visitor-control]")]
+    .filter(input => VISITOR_CONTROL_PARENTS[input.dataset.visitorControl] === "inspectAndSelect");
   assert.ok(children.every(input => input.checked));
-  parent.checked = false;
-  controls.dispatch("change");
-  assert.equal(controls.querySelector("[data-visitor-inspection-children]").disabled, true);
+  controls.toggle(parent);
+  assert.ok(children.every(input => !input.checked && !input.disabled));
   el("title").value = "Peru & Brazil";
   el("title").dispatch("input");
   assert.equal(el("slug").value, "peru-brazil");
@@ -322,10 +456,10 @@ test("publication dialog shows separate public and private links after a success
   el("subtitle").value = "";
   el("form").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "", slug: "my-map", visitorControls: { version: 1,
-    choices: { inspectAndSelect: false, rasterValues: true, featurePicking: true, histogramBox: true, lasso: true,
-      workspacePanels: true, catalog: false, mapContents: true, polygonUploads: true, rasterUploads: false,
+    choices: { inspectAndSelect: false, rasterValues: false, featurePicking: false, histogramBox: false, lasso: false,
+      workspacePanels: true, catalog: true, mapContents: true, polygonUploads: true, rasterUploads: false,
       styleEditing: true, heatMap: true, runModels: true }, modelIds: ["raster-clip"],
-      initialPanels: { catalog: false, mapContents: true } } });
+      initialPanels: { catalog: true, mapContents: true } } });
   view.setPublicationBusy(true);
   assert.equal(el("fields").disabled, true);
   view.showPublicationError("Name already taken");
@@ -333,7 +467,7 @@ test("publication dialog shows separate public and private links after a success
   assert.equal(el("status").textContent, "Name already taken");
   assert.equal(el("slug").value, "my-map");
   assert.equal(parent.checked, false);
-  assert.ok(children.every(input => input.checked));
+  assert.ok(children.every(input => !input.checked));
   const editToken = "b".repeat(64);
   const publicLink = "https://viewer.example/maps/my-map";
   const editLink = `${publicLink}/edit#${editToken}`;
@@ -352,13 +486,10 @@ test("publication dialog shows separate public and private links after a success
   el("dialog").close();
   assert.equal(el("edit-link").value, "");
   assert.equal(el("open-editor").href, undefined);
-  view.clipboard = null;
-  view.location.href = editLink;
-  assert.deepEqual(await view.copyNamedMapLink("my-map"), { copied: false, url: "https://viewer.example/maps/my-map" });
   view.unbind();
 });
 
-test("author forms retain unavailable child and initial-open choices and reset them for a different map", () => {
+test("opening a panel enables just that panel, clearing it also clears opening, and new publications reset", async () => {
   const { view, elements } = viewFixture();
   let submitted;
   view.bind({ onSavePublishedMap: fields => { submitted = fields; } });
@@ -368,17 +499,19 @@ test("author forms retain unavailable child and initial-open choices and reset t
   const visitorControls = { version: 1, choices: { workspacePanels: false, catalog: true, mapContents: false },
     initialPanels: { catalog: true, mapContents: true } };
   view.showPublishedMapEditor({ title: "First", subtitle: "", slug: "first", view: { visitorControls } }, true, []);
-  assert.equal(controls.querySelector("[data-visitor-workspace-children]").disabled, true);
-  assert.equal(choice("catalog").checked, true);
-  assert.equal(catalogOpen.checked, true);
-  assert.equal(contentsOpen.checked, true);
-  assert.equal(contentsOpen.disabled, true);
-  choice("workspacePanels").checked = true;
-  controls.dispatch("change");
-  assert.equal(controls.querySelector("[data-visitor-workspace-children]").disabled, false);
-  assert.equal(catalogOpen.disabled, false);
+  assert.equal(choice("catalog").checked, false);
+  assert.equal(catalogOpen.checked, false);
+  assert.equal(contentsOpen.checked, false);
+  controls.toggle(contentsOpen);
+  assert.equal(choice("mapContents").checked, true);
+  controls.toggle(choice("mapContents"));
+  assert.equal(contentsOpen.checked, false);
+  controls.toggle(choice("catalog"));
+  assert.equal(catalogOpen.checked, false);
+  controls.toggle(catalogOpen);
+  assert.equal(choice("workspacePanels").nextElementSibling.textContent, "2 of 6 on");
   elements.get("#published-map-editor").dispatch("submit", { preventDefault() {} });
-  assert.deepEqual(submitted.visitorControls.initialPanels, visitorControls.initialPanels);
+  assert.deepEqual(submitted.visitorControls.initialPanels, {catalog: true, mapContents: false});
   assert.equal(submitted.visitorControls.choices.workspacePanels, true);
   assert.equal(submitted.visitorControls.choices.mapContents, false);
   view.showPublishedMapEditStatus("The map has changed since it was opened.");
@@ -390,11 +523,13 @@ test("author forms retain unavailable child and initial-open choices and reset t
   assert.equal(contentsOpen.checked, true);
   view.showPublicationForm({ title: "New", subtitle: "" }, []);
   const publish = elements.get("#publish-map-visitor-controls");
-  publish.querySelector('[data-visitor-control="catalog"]').checked = true;
+  publish.toggle(publish.querySelector('[data-visitor-control="catalog"]'));
   elements.get("#publish-map-close").click();
   assert.equal(elements.get("#publish-map-dialog").open, false);
-  view.showPublicationForm({ title: "New", subtitle: "" }, []);
-  assert.equal(publish.querySelector('[data-visitor-control="catalog"]').checked, false);
+  await view.showPublicationForm({ title: "New", subtitle: "" }, Promise.resolve([]));
+  assert.equal(publish.querySelector('[data-visitor-control="catalog"]').checked, true);
+  assert.equal(publish.querySelector('[data-visitor-control="runModels"]').disabled, true);
+  assert.equal(publish.querySelector('[data-visitor-group="all"]').checked, true);
   view.unbind();
 });
 
@@ -466,29 +601,36 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   const { elements, view } = viewFixture();
   const actions = [];
   view.bind({
-    onCopy: () => actions.push("copy"),
-    onReset: () => actions.push("reset"),
-    onUndo: () => actions.push("undo"),
+    onOpenPublication: () => actions.push("publish"),
+    onResetOrUndo: () => actions.push("map action"),
   });
 
-  elements.get("#copy-map-link").click();
-  elements.get("#reset-map-view").click();
-  view.showUndoReset();
-  elements.get("#undo-reset-map-view").click();
-
-  assert.deepEqual(actions, ["copy", "reset", "undo"]);
-  assert.equal(elements.get("#reset-map-view").hidden, true);
-  assert.equal(elements.get("#undo-reset-map-view").hidden, false);
-  view.hideUndoReset();
-  assert.equal(elements.get("#reset-map-view").hidden, false);
-  assert.equal(elements.get("#undo-reset-map-view").hidden, true);
+  const reset = elements.get("#reset-map-view");
+  const publish = elements.get("#open-publish-map");
+  publish.click();
+  reset.click();
+  view.setResetUndoAvailable(true, true);
+  assert.equal(elements.get("#reset-drawing-notice").hidden, false);
+  assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "true");
+  assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "false");
+  assert.match(reset.title, /before adding a layer/);
+  reset.click();
+  view.setResetUndoAvailable(false);
+  assert.equal(elements.get("#reset-drawing-notice").hidden, true);
+  assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "false");
+  assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "true");
+  assert.deepEqual(actions, ["publish", "map action", "map action"]);
 
   view.setBusy(true);
-  for (const selector of [
-    "#copy-map-link", "#reset-map-view", "#undo-reset-map-view",
-  ]) {
-    assert.equal(elements.get(selector).disabled, true);
+  for (const button of [publish, reset]) {
+    assert.equal(button.disabled, true);
+    assert.equal(button.getAttribute("aria-busy"), "true");
   }
+  view.setBusy(false);
+  view.unbind();
+  reset.click();
+  publish.click();
+  assert.equal(actions.length, 3);
 });
 
 test("unavailable saved layers remain reachable after closing the dialog and remove only on an explicit action", () => {

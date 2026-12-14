@@ -11,6 +11,12 @@ import {
 const RESTORE_CONCURRENCY = 4;
 const REMEMBER_DEBOUNCE_MILLISECONDS = 350;
 
+/**
+ * Private drawing recovery for one reset. Restore the previous drawings while the
+ * map still owns the request, or discard them when the user adds a new layer.
+ * @typedef {{restore:(isCurrent:()=>boolean)=>Promise<void>, discard:()=>void}} DrawingReset
+ */
+
 /** Save map settings and restore portable layers through their source owners. */
 export class SavedMapViewController {
     /**
@@ -37,11 +43,13 @@ export class SavedMapViewController {
      * Check isCurrent after awaiting readiness before changing retained layers.
      * @param {(record:Object)=>Object|null} [configuration.exportAnnotation] Export a live layer reference through composition.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restoreAnnotation] Restore a live layer and return its map key.
+     * @param {()=>string[]} [configuration.deviceDrawingNames] Names of on-map drawings excluded from publishing.
      * @param {(record:Object)=>Object|null} [configuration.exportDrawing] Export a linked drawing reference and view, or null for another layer kind.
+     * @param {(isCurrent:()=>boolean)=>Promise<DrawingReset|null>} [configuration.resetPersonalDrawings] Set aside personal drawings while this tab still owns the reset.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
      * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Display a published raster.
+     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Reopen a private or published pin with current browser access.
      * @param {(record:Object)=>string|null} [configuration.thumbnail] Capture a styled preview URL for a raster.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreUpload Open this browser's upload with its saved appearance and return its map key, or null after supersession.
      * @param {(record:Object)=>Object|null} [configuration.exportArtifact] Export a private vector result reference and view definitions.
@@ -80,6 +88,8 @@ export class SavedMapViewController {
         exportAnnotation = () => null,
         restoreAnnotation = async () => { throw new Error("Shared layers are unavailable."); },
         exportDrawing = () => null,
+        deviceDrawingNames = () => [],
+        resetPersonalDrawings = async () => null,
         stageDrawing = async () => { throw new Error("Saved drawings are unavailable."); },
         exportUpload,
         restoreUpload,
@@ -129,6 +139,8 @@ export class SavedMapViewController {
         this.exportAnnotation = exportAnnotation;
         this.restoreAnnotation = restoreAnnotation;
         this.exportDrawing = exportDrawing;
+        this.deviceDrawingNames = deviceDrawingNames;
+        this.resetPersonalDrawings = resetPersonalDrawings;
         this.stageDrawing = stageDrawing;
         this.exportUpload = exportUpload;
         this.restoreUpload = restoreUpload;
@@ -145,6 +157,7 @@ export class SavedMapViewController {
         this.namedMapSlug = namedMapSlug;
         this.editPublishedMap = editPublishedMap;
         this.editRevision = null;
+        this.editPasswordProtected = false;
         this.allowPublishing = allowPublishing;
         this.publicationDefaults = publicationDefaults;
         this.listPublisherModels = listPublisherModels;
@@ -163,7 +176,8 @@ export class SavedMapViewController {
         this.rememberTimer = null;
         this.rememberPending = false;
         this.keepUnsupportedMap = false;
-        this.undoView = null;
+        /** @type {{view:Object, retained:WeakSet<object>, drawings:DrawingReset|null}|null} Previous view and private recovery actions. */
+        this.resetUndo = null;
         this.destroyed = false;
         this.initialView = initialViewport === null
             ? null
@@ -177,33 +191,14 @@ export class SavedMapViewController {
                 layers: [],
             });
         this.view.bind({
-            onCopy: () => void (this.allowPublishing ? this.openPublicationDialog() : this.copyMapLink()),
+            onOpenPublication: () => { if (this.allowPublishing) void this.openPublicationDialog(); },
             onPublish: fields => void this.publishMap(fields),
-            onReset: () => void this.resetView(),
-            onUndo: () => void this.undoReset(),
+            onResetOrUndo: () => void (this.resetUndo === null ? this.resetView() : this.undoReset()),
             onSavePublishedMap: fields => void this.savePublishedMapChanges(fields),
+            onDeletePublishedMap: () => void this.deletePublishedMap(),
             onShowUnavailableLayers: () => this.showUnavailableLayers(),
             onRemoveUnavailableLayer: index => this.removeUnavailableLayer(index),
         });
-    }
-
-    /**
-     * Copy the original published map URL so recipients see the author’s starting view.
-     *
-     * @return {Promise<void>} Completion after copy or fallback presentation.
-     */
-    async copyMapLink() {
-        if (this.busy || this.destroyed || this.namedMapSlug === null) return;
-        this.#setBusy(true);
-        try {
-            const result = await this.view.copyNamedMapLink(this.namedMapSlug);
-            if (result.copied) this.view.showCopied();
-            else this.view.showCopyFallback(result.url);
-        } catch (error) {
-            this.view.showError(asError(error), "copy");
-        } finally {
-            this.#setBusy(false);
-        }
     }
 
     /**
@@ -215,8 +210,10 @@ export class SavedMapViewController {
         this.#setBusy(true);
         try {
             this.publicationChoices = [];
-            this.publishingView = this.#snapshotCurrentView(this.publicationChoices);
-            return this.view.showPublicationForm(this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices);
+            this.publishingView = this.#snapshotCurrentView({choices: this.publicationChoices});
+            return this.view.showPublicationForm(
+                this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices, this.deviceDrawingNames()
+            );
         } catch (error) {
             this.view.showError(asError(error), "publish");
         } finally {
@@ -247,7 +244,7 @@ export class SavedMapViewController {
         this.view.setPublicationBusy(true);
         try {
             const view = this.#publicationView(this.publishingView, this.publicationChoices, selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view, false);
+            const sharing = await this.#reviewSharing(view);
             if (sharing === null) {
                 this.view.showPublicationError("");
                 return;
@@ -265,7 +262,8 @@ export class SavedMapViewController {
 
     /**
      * Read the named map and report how many layers have been checked as it opens.
-     * A missing record is reported to the visitor without reading personal storage.
+     * Keep unavailable dataset references in a protected draft so an unrelated edit
+     * cannot remove the password when a layer fails to load.
      * @return {Promise<void>} Completion after restoring the map or reporting its failure.
      */
     async openNamedMap() {
@@ -286,6 +284,7 @@ export class SavedMapViewController {
             let checked = 0;
             this.view.showLayerProgress(checked, total);
             const report = await this.#restore(saved.view, generation, {
+                preserveProtectedSources: this.editPublishedMap && saved.passwordProtected,
                 onLayerChecked: () => this.view.showLayerProgress(++checked, total),
             });
             if (report === null || this.destroyed || generation !== this.restoreGeneration) return;
@@ -294,6 +293,7 @@ export class SavedMapViewController {
                 const complete = report.loaded === report.total && report.details.length === 0;
                 this.editorModelRequest = this.#loadPublisherModels();
                 this.editRevision = saved.revision;
+                this.editPasswordProtected = saved.passwordProtected;
                 this.view.showPublishedMapEditor(saved, complete, this.editorModelRequest);
             }
         } catch (error) {
@@ -306,7 +306,8 @@ export class SavedMapViewController {
 
     /**
      * Save changes at the existing map URL and show newly shared pins in the editor.
-     * Failures preserve the draft and revision; no shared polygon writes are performed.
+     * Confirm any password removal before saving. Cancellation or failure preserves
+     * the draft and revision. This operation does not write shared polygons.
      * @param {{title:string,subtitle:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
      * Updated headings, visitor choices and any session pin IDs to publish.
      * @return {Promise<void>} Completion after saved confirmation or an actionable error.
@@ -314,12 +315,13 @@ export class SavedMapViewController {
     async savePublishedMapChanges({ visitorControls, selectedLayers, ...fields }) {
         if (!this.editPublishedMap || this.editRevision === null || this.busy || this.destroyed) return;
         this.#setBusy(true);
-        this.view.setPublishedMapSaving(true);
+        this.view.setPublishedMapBusy(true);
+        this.view.showPublishedMapEditStatus("Saving changes for everyone…");
         try {
             const choices = [];
-            const snapshot = this.#snapshotCurrentView(choices);
+            const snapshot = this.#snapshotCurrentView({choices});
             const view = this.#publicationView(snapshot, choices.filter(row => row.session), selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view, true);
+            const sharing = await this.#reviewSharing(view);
             if (sharing === null) {
                 this.view.showPublishedMapEditStatus("");
                 return;
@@ -339,27 +341,52 @@ export class SavedMapViewController {
             }
             this.refreshEditorPins();
             this.editRevision = saved.revision;
+            this.editPasswordProtected = saved.passwordProtected;
             this.applyMapHeading(saved.title, saved.subtitle);
             this.view.showPublishedMapEditor(saved, true, this.editorModelRequest);
             this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.");
         } catch (error) {
             this.view.showPublishedMapEditStatus(asError(error).message);
         } finally {
-            this.view.setPublishedMapSaving(false);
+            this.view.setPublishedMapBusy(false);
             this.#setBusy(false);
         }
     }
 
     /**
-     * Obtain current provider terms before the creator commits this view.
-     * @param {Object} view Captured map document.
-     * @param {boolean} editing Whether the existing password can be retained.
-     * @return {Promise<Object|undefined|null>} Restricted consent, undefined for public sharing, or null on cancel.
+     * Delete the confirmed map revision without saving any draft changes.
+     * Keep the draft on failure and stop further writes after deletion.
+     * @return {Promise<void>} Completion after showing the outcome in the editor.
      */
-    async #reviewSharing(view, editing) {
+    async deletePublishedMap() {
+        if (!this.editPublishedMap || this.editRevision === null || this.busy || this.destroyed) return;
+        this.#setBusy(true);
+        this.view.setPublishedMapBusy(true);
+        this.view.showPublishedMapEditStatus("Deleting map…");
+        try {
+            await this.publicationApi.deletePublishedMap(this.namedMapSlug, this.editRevision);
+            this.editRevision = null;
+            this.view.showPublishedMapDeleted();
+        } catch (error) {
+            this.view.showPublishedMapEditStatus(asError(error).message, { focus: true });
+        } finally {
+            this.view.setPublishedMapBusy(false);
+            this.#setBusy(false);
+        }
+    }
+
+    /**
+     * Review current provider terms and any loss of password protection, even for
+     * a map with only drawings left.
+     * @param {Object} view Captured map document.
+     * @return {Promise<Object|undefined|null>} Access confirmation, undefined for unchanged
+     * public access, or null on cancel.
+     * @throws {Error} If the server cannot review the datasets.
+     */
+    async #reviewSharing(view) {
         const review = await this.publicationApi.review(view);
-        if (!review.datasets.length) return undefined;
-        return this.view.reviewMapSharing(review, editing);
+        if (!review.datasets.length && !this.editPasswordProtected) return undefined;
+        return this.view.reviewMapSharing(review, this.editPublishedMap, this.editPasswordProtected);
     }
 
     /**
@@ -430,18 +457,25 @@ export class SavedMapViewController {
     }
 
     /**
-     * Coalesce persistence after a composition-owned layer or viewport change.
+     * Remember map changes and retire reset undo when a new layer joins the map.
      *
-     * The current complete view is validated immediately before storage. A
-     * newer change or restore invalidates any older scheduled snapshot.
+     * A reset can leave local layers in place. Only a new retained layer ends undo,
+     * so panning, browsing and failed additions leave the previous map recoverable.
+     * Recheck after a restore finishes, before scheduling the next storage write.
      *
      * @return {void}
      */
     scheduleRemember() {
-        if (this.destroyed || this.storage === null) return;
+        if (this.destroyed) return;
         if (this.busy) {
             this.rememberPending = true;
             return;
+        }
+        const undo = this.resetUndo;
+        if (undo && this.mapLayers.retainedRecords.some(record => !undo.retained.has(record))) {
+            this.resetUndo = null;
+            this.view.setResetUndoAvailable(false);
+            undo.drawings?.discard();
         }
         this.#queueRemember();
     }
@@ -475,7 +509,8 @@ export class SavedMapViewController {
     showUnavailableLayers() {
         if (this.busy || this.destroyed) return;
         this.view.showUnavailableLayers(this.unavailableLayers.map(({index, layer, origin}) => ({index,
-            label: layer.customName ?? layer.catalogItem?.id ?? (layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result"),
+            label: layer.customName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
+                (layer.pinId ? "Pinned raster" : layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result"),
             sourceSite: origin === this.viewerOrigin ? null : origin,
             fields: (layer.calculatedFields ?? []).map(field => field.name)})));
     }
@@ -496,6 +531,8 @@ export class SavedMapViewController {
 
     /**
      * Restore the opening shared map, or reset the authoring map with one-step undo.
+     * The previous view and all personal drawings stay recoverable in this tab
+     * until a layer is added. Only the empty map goes into remembered map settings.
      *
      * @return {Promise<void>} Completion after the atomic restore transaction.
      */
@@ -504,24 +541,31 @@ export class SavedMapViewController {
             await this.restoreStartupView();
             return;
         }
-        if (this.busy || this.destroyed || this.initialView === null) return;
+        if (this.busy || this.destroyed || this.initialView === null || this.resetUndo) return;
         this.#cancelScheduledRemember();
         const restoreGeneration = this.restoreGeneration + 1;
         this.restoreGeneration = restoreGeneration;
         this.#setBusy(true);
+        let drawings = null;
         try {
-            const previousView = this.#snapshotCurrentView();
+            const previousView = this.#snapshotCurrentView({forUndo: true});
+            const retained = new WeakSet(this.mapLayers.retainedRecords);
+            const isCurrent = () => !this.destroyed && restoreGeneration === this.restoreGeneration;
+            if (!this.editPublishedMap) drawings = await this.resetPersonalDrawings(isCurrent);
+            if (!isCurrent()) return;
             const report = await this.#restore(
                 this.initialView,
                 restoreGeneration
             );
             if (report === null) return;
-            this.undoView = previousView;
+            this.resetUndo = {view: previousView, retained, drawings};
             this.keepUnsupportedMap = false;
+            this.view.setResetUndoAvailable(true, drawings !== null);
+            if (drawings) this.viewport.restore(this.initialView.viewport);
             this.storage?.write(serializeSavedMapView(this.initialView));
-            this.view.showUndoReset();
             this.rememberPending = true;
         } catch (error) {
+            if (drawings && !this.resetUndo) await drawings.restore(() => !this.destroyed);
             this.view.showError(asError(error), "reset");
         } finally {
             this.#setBusy(false);
@@ -529,29 +573,38 @@ export class SavedMapViewController {
     }
 
     /**
-     * Restore and consume the validated view captured immediately before reset.
+     * Restore the previous map and its private drawings without reviving earlier Undo cards.
      * Report any layers that can no longer be opened, including deleted uploads.
      * Local persistence failures do not interrupt the restored map or its controls.
      *
      * @return {Promise<void>} Completion after the atomic restore transaction.
      */
     async undoReset() {
-        if (this.busy || this.destroyed || this.undoView === null) return;
+        if (this.busy || this.destroyed || this.resetUndo === null) return;
         this.#cancelScheduledRemember();
-        const savedMapView = this.undoView;
+        const {view: savedMapView, drawings} = this.resetUndo;
         const restoreGeneration = this.restoreGeneration + 1;
         this.restoreGeneration = restoreGeneration;
         this.#setBusy(true);
         try {
             const report = await this.#restore(savedMapView, restoreGeneration);
             if (report === null) return;
-            this.undoView = null;
+            if (drawings) {
+                const isCurrent = () => !this.destroyed && restoreGeneration === this.restoreGeneration;
+                await drawings.restore(isCurrent);
+                if (!isCurrent()) return;
+            }
+            this.resetUndo = null;
+            this.view.setResetUndoAvailable(false);
+            // The layer list and drawing warning both change the uncovered map area.
+            // Center the saved location after the panel reaches its final height.
+            if (drawings || report.loaded > 0) this.viewport.restore(savedMapView.viewport);
             try {
-                this.storage?.write(serializeSavedMapView(savedMapView));
+                // Only the in-memory undo view may contain private session pins.
+                this.storage?.write(serializeSavedMapView(this.#snapshotCurrentView()));
             } catch {
                 // A live map can exceed the save limit and still be restored by undo.
             }
-            this.view.hideUndoReset();
             if (report.loaded !== report.total || report.details.length > 0) this.view.showResults(report);
             this.rememberPending = true;
         } catch (error) {
@@ -787,25 +840,28 @@ export class SavedMapViewController {
      * Every exported layer records whether its card is Catalog or Custom.
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
-     * @param {Object[]|null} [choices] Collect publication rows and include session pins only for explicit review.
+     * @param {Object} [options] Omit options for storage, which always excludes private session pins.
+     * @param {Object[]} [options.choices] Collect publication rows, including private pins for explicit review.
+     * @param {boolean} [options.forUndo=false] Include session pins for one reset undo in this tab.
      * @return {Readonly<Object>} Validated portable map document.
      * @throws {Error} If a layer cannot be exported or the saved document is invalid.
      */
-    #snapshotCurrentView(choices = null) {
+    #snapshotCurrentView({choices, forUndo = false} = {}) {
         const records = this.mapLayers.retainedRecords;
         const viewport = this.viewport.snapshot();
         const retainedLayers = [];
         for (const record of records) {
             const pin = this.pinForRecord(record);
             const session = Boolean(pin && !pin.shared);
-            if (session && !choices) continue;
+            if (session && !choices && !forUndo) continue;
             const layer = this.#exportRetainedLayer(record);
             if (!layer) continue;
             if (choices && layer.style?.kind === "raster") {
                 const index = retainedLayers.length;
                 choices.push({id: pin?.pinId ?? "raster-" + index, index, session, pin,
-                    name: pin ? record.entry.customName ?? pin.metadata.name : record.entry.label,
-                    detail: pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
+                    name: record.entry.customName ?? pin?.metadata.name ?? record.entry.label,
+                    detail: layer.uploadId ? "Private raster mask. Visitors can see the layer name and style but can’t open the file."
+                        : pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
                     thumbnail: this.thumbnail(record)});
             }
             retainedLayers.push(layer);
@@ -871,11 +927,12 @@ export class SavedMapViewController {
      * @param {number} restoreGeneration Current restoration generation.
      * @param {Object} [options] Restoration timing and progress feedback.
      * @param {boolean} [options.privateStartup=false] Apply remembered appearance before preparing layers and retain unavailable Catalog views for the next startup.
+     * @param {boolean} [options.preserveProtectedSources=false] Keep missing layers that can require a password until the editor removes them.
      * @param {()=>void} [options.onLayerChecked] Report one completed layer check, including failures, while this map is still opening.
      * @return {Promise<{loaded:number,total:number,details:string[]}|null>}
      * Per-layer restoration report, or null after supersession.
      */
-    async #restore(savedMapView, restoreGeneration, { privateStartup = false, onLayerChecked } = {}) {
+    async #restore(savedMapView, restoreGeneration, { privateStartup = false, preserveProtectedSources = false, onLayerChecked } = {}) {
         /** @type {()=>boolean} Whether this map still owns its restore and progress. */
         const isCurrent = () => !this.destroyed && restoreGeneration === this.restoreGeneration;
         const restoreReady = this.beforeRestore(isCurrent);
@@ -946,7 +1003,8 @@ export class SavedMapViewController {
         }
         this.unavailableLayers = preparations.flatMap((result, index) => {
             const layer = savedMapView.layers[index];
-            return !result.key && !result.staged && !result.removed && ((privateStartup && layer.catalogItem) || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId)
+            const keepSource = preserveProtectedSources && (layer.catalogItem || layer.temporalSource || layer.pinId);
+            return !result.key && !result.staged && !result.removed && (keepSource || (privateStartup && layer.catalogItem) || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId)
                 ? [{index, layer: structuredClone(layer), origin: savedMapView.viewer.origin}] : [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
@@ -1117,7 +1175,7 @@ export class SavedMapViewController {
         this.view.setBusy(busy);
         if (!busy && this.rememberPending) {
             this.rememberPending = false;
-            this.#queueRemember();
+            this.scheduleRemember();
         }
     }
 

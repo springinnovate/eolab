@@ -33,11 +33,19 @@ ACTIONS: tuple[ViewerUse, ...] = ("view", "analyze", "downloads")
 
 
 class MapSharingConfirmation(BaseModel):
-    """Record permission to share the reviewed datasets and an optional new password."""
+    """Record the publisher's decision about the reviewed map.
+
+    Attributes:
+        confirmed: Consent to the access described by the current review.
+        review_id: Digest of the reviewed datasets, permissions and terms.
+        password: New password for a restricted map, omitted to keep the existing one.
+        remove_password: Explicit approval to open the map to anyone with its link.
+    """
 
     confirmed: bool = Field(strict=True)
     review_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     password: SecretStr | None = Field(default=None, max_length=256)
+    remove_password: bool = Field(default=False, strict=True)
 
 
 class MapPublicationRequest(CreateSavedMap):
@@ -298,10 +306,11 @@ def prepare_publication(
     Args:
         review: Disclosure freshly computed for the submitted map.
         grants: Allowed layers and operations corresponding to that disclosure.
-        confirmation: Publisher acknowledgement, disclosure ID and optional new password.
+        confirmation: Publisher's acknowledgement of the specific disclosure and any
+            request to set, replace or remove the map password.
 
     Returns:
-        Permissions and password verifier to store with the revision.
+        Permissions, password verifier and any explicit removal approval for this revision.
 
     Raises:
         SavedMapError: If sharing is disallowed, the terms changed, or the supplied password is invalid.
@@ -312,10 +321,22 @@ def prepare_publication(
             403, "These datasets cannot be shared: " + ", ".join(blocked)
         )
     if not review.password_required:
-        return ReviewedMapSharing([], None)
+        if confirmation is None:
+            return ReviewedMapSharing([], None)
+        if (
+            not confirmation.remove_password
+            or not confirmation.confirmed
+            or confirmation.password is not None
+            or not compare_digest(review.review_id, confirmation.review_id)
+        ):
+            raise SavedMapError(
+                409, "Review who can open this map before removing its password."
+            )
+        return ReviewedMapSharing([], None, remove_password=True)
     if (
         not confirmation
         or not confirmation.confirmed
+        or confirmation.remove_password
         or not compare_digest(review.review_id, confirmation.review_id)
     ):
         raise SavedMapError(

@@ -198,6 +198,9 @@ def test_shared_map_publication_and_viewer_permissions(
     map_access = SharedMapAccess(store, keys, lookup)
     app.include_router(create_catalog_keys_router(keys, "site-admin-test"))
     app.include_router(create_saved_maps_router(store, map_access))
+    app.include_router(
+        create_saved_maps_admin_router(store, "site-admin-test", map_access)
+    )
     app.add_middleware(
         CatalogPermissionMiddleware,
         keys=keys,
@@ -334,7 +337,44 @@ def test_shared_map_publication_and_viewer_permissions(
             == 403
         )
         assert guest.get(url + "/edit").status_code == 403
+        assert guest.delete(url + "/edit?revision=1").status_code == 403
         assert author.get(url + "/edit", headers=editor).is_success
+        public_revision = {**candidate, "view": public["view"], "revision": 1}
+        silent = author.put(url + "/edit", headers=editor, json=public_revision)
+        assert silent.status_code == 409, silent.text
+        assert "password" in silent.json()["detail"]
+        admin_url = "/api/admin/saved-maps/partner-map"
+        admin = {
+            "auth": ("admin", "site-admin-test"),
+            "headers": {"X-EOLab-Admin": "1"},
+        }
+        assert author.put(admin_url, json=public_revision, **admin).status_code == 409
+        unchanged = author.get(admin_url, **admin).json()
+        assert unchanged["revision"] == 1
+        assert unchanged["passwordProtected"] is True
+        public_review = author.post(BASE + "/review", json=public["view"]).json()
+        removal = {
+            **public_revision,
+            "sharing": {
+                "confirmed": True,
+                "remove_password": True,
+                "review_id": public_review["review_id"],
+            },
+        }
+        for invalid in (
+            {"confirmed": False},
+            {"remove_password": False},
+            {"review_id": review["review_id"]},
+            {"password": "conflicting choice"},
+        ):
+            rejected = author.put(
+                url + "/edit",
+                headers=editor,
+                json={**removal, "sharing": {**removal["sharing"], **invalid}},
+            )
+            assert rejected.status_code == 409
+        assert guest.get(url).is_success
+        assert guest.get(data + "view", headers=context).is_success
         assert (
             guest.post(
                 BASE, json={**candidate, "slug": "another-map", "sharing": consent}
@@ -395,6 +435,39 @@ def test_shared_map_publication_and_viewer_permissions(
             == 403
         )
         assert guest.get(data + "downloads", headers=context).status_code == 403
+        assert author.put(admin_url, json=removal, **admin).status_code == 409
+        released = author.put(admin_url, json={**removal, "revision": 2}, **admin)
+        assert released.status_code == 200, released.text
+        assert released.json()["passwordProtected"] is False
+        assert guest.get(url).json()["view"] == public["view"]
+        assert guest.get(data + "view", headers=context).status_code == 403
+        assert (
+            author.put(url + "/edit", headers=editor, json=removal).status_code == 409
+        )
+        restricted_revision = {
+            **candidate,
+            "revision": 3,
+            "sharing": {"confirmed": True, "review_id": revised["review_id"]},
+        }
+        needs_password = author.put(
+            url + "/edit", headers=editor, json=restricted_revision
+        )
+        assert needs_password.status_code == 422
+        assert guest.get(url).is_success
+        restored = author.put(
+            url + "/edit",
+            headers=editor,
+            json={
+                **restricted_revision,
+                "sharing": {**consent, "review_id": revised["review_id"]},
+            },
+        )
+        assert restored.status_code == 200, restored.text
+        assert restored.json()["passwordProtected"] is True
+        assert guest.get(url).status_code == 401
+        assert guest.post(
+            url + "/unlock", json={"password": consent["password"]}
+        ).is_success
         rule["shared_maps"] = "disabled"
         blocked = author.post(BASE + "/review", json=candidate["view"]).json()
         assert [
@@ -519,7 +592,7 @@ def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:
 def test_private_edit_link_checks_map_access_and_revision(
     store: SavedMapStore, slug: str
 ) -> None:
-    """Save at the public URL with a map-scoped credential and current revision.
+    """Save and delete only the map and revision authorized by its private link.
 
     Args:
         store: Empty disposable PostgreSQL store.
@@ -542,10 +615,18 @@ def test_private_edit_link_checks_map_access_and_revision(
     for unauthorized in ({}, {"Authorization": "Bearer " + "0" * 64}):
         assert client.get(editor_url, headers=unauthorized).status_code == 403
         assert (
+            client.delete(editor_url + "?revision=1", headers=unauthorized).status_code
+            == 403
+        )
+        assert (
             client.put(editor_url, headers=unauthorized, json=changes).status_code
             == 403
         )
     assert client.get(other_editor_url, headers=headers).status_code == 403
+    assert (
+        client.delete(other_editor_url + "?revision=1", headers=headers).status_code
+        == 403
+    )
     assert (
         client.put(
             other_editor_url, headers=headers, json={**second, "revision": 1}
@@ -557,6 +638,15 @@ def test_private_edit_link_checks_map_access_and_revision(
     assert client.post(admin_url + "/edit-link", headers=headers).status_code == 401
     assert client.delete(admin_url, headers=headers).status_code == 401
     assert client.put(url, headers=headers, json=changes).status_code == 405
+    assert client.delete(url, headers=headers).status_code == 405
+    assert client.delete(editor_url, headers=headers).status_code == 422
+    assert (
+        client.delete(
+            editor_url + "?revision=1",
+            headers={**headers, "Origin": "https://elsewhere.example"},
+        ).status_code
+        == 403
+    )
     assert (
         client.put(
             editor_url,
@@ -580,6 +670,24 @@ def test_private_edit_link_checks_map_access_and_revision(
         ).status_code
         == 422
     )
+    assert client.delete(editor_url + "?revision=1", headers=headers).status_code == 409
+    assert client.get(url).json() == saved.json()
+    deleted = client.delete(editor_url + "?revision=2", headers=headers)
+    assert deleted.status_code == 204 and not deleted.content
+    assert client.get(url).status_code == 404
+    assert client.get(editor_url, headers=headers).status_code == 403
+    assert client.delete(editor_url + "?revision=2", headers=headers).status_code == 403
+    assert client.post(admin_url + "/restore", headers=headers).status_code == 401
+    assert (
+        client.post(
+            admin_url + "/restore",
+            auth=("admin", "test-admin-password"),
+            headers={"X-EOLab-Admin": "1"},
+        ).status_code
+        == 204
+    )
+    assert client.delete(editor_url + "?revision=2", headers=headers).status_code == 409
+    assert client.get(url).json() == {**saved.json(), "revision": 4}
     assert client.get(BASE + "/second-map").json()["title"] == second["title"]
 
 
@@ -610,6 +718,10 @@ def test_admin_can_replace_and_revoke_private_edit_links(store: SavedMapStore) -
     assert new_headers != old_headers
     assert client.get(editor_url, headers=old_headers).status_code == 403
     assert (
+        client.delete(editor_url + "?revision=1", headers=old_headers).status_code
+        == 403
+    )
+    assert (
         client.put(
             editor_url,
             headers=old_headers,
@@ -630,6 +742,10 @@ def test_admin_can_replace_and_revoke_private_edit_links(store: SavedMapStore) -
     assert client.delete(admin_url + "/edit-link", **admin).status_code == 204
     assert client.delete(admin_url + "/edit-link", **admin).status_code == 204
     assert client.get(editor_url, headers=new_headers).status_code == 403
+    assert (
+        client.delete(editor_url + "?revision=3", headers=new_headers).status_code
+        == 403
+    )
     assert (
         client.put(
             editor_url, headers=new_headers, json={**request, "revision": 3}

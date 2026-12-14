@@ -638,6 +638,10 @@ test("five prepared frames play in order and closing the timeline cancels the qu
     assert.ok(prepared.every(frame => frame.signal.aborted));
     assert.equal(openButton.hidden, false);
     assert.equal(root.ownerDocument.activeElement, openButton);
+    widget.setSuspended(true);
+    assert.equal(openButton.hidden, true);
+    widget.setSuspended(false);
+    assert.equal(openButton.hidden, false, "A collapsed timeline stays collapsed on return");
     widget.setLayers([{key: "ordinary", visible: true, opacity: 1}, {...layer, visible: false}]);
     assert.equal(openButton.hidden, true); assert.equal(root.hidden, true);
     widget.setLayers([{...layer, opacity: 0}]); assert.equal(openButton.hidden, true);
@@ -647,6 +651,14 @@ test("five prepared frames play in order and closing the timeline cancels the qu
     openButton.click(); assert.equal(root.hidden, false); assert.equal(openButton.hidden, true);
     assert.equal(root.ownerDocument.activeElement, controls.close);
     assert.equal(controls.play.getAttribute("aria-label"), "Play");
+    controls.play.click();
+    widget.setSuspended(true);
+    widget.setLayers([layer]);
+    assert.equal(root.hidden, true);
+    assert.equal(openButton.hidden, true);
+    widget.setSuspended(false);
+    assert.equal(root.hidden, false);
+    assert.equal(controls.play.getAttribute("aria-label"), "Play", "Returning leaves playback paused");
 });
 
 test("only newly visible time cubes reopen a hidden timeline while other cubes stay visible", t => {

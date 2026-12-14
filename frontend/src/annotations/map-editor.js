@@ -1,8 +1,21 @@
 /** Leaflet drawing gestures and visible editing-mode instructions. */
+import { geoArea } from "d3";
+import { MAX_ANNOTATION_NAME_LENGTH, MAX_ANNOTATION_NOTE_LENGTH } from "./model.js";
 import { updatePolygonLabel } from "./polygon-label.js";
 
 const EDGE_INSERTION_DISTANCE_PIXELS = 10;
 const VERTEX_HANDLE_CLEARANCE_PIXELS = 14;
+
+/** Estimate the smaller spherical area independent of the direction points were drawn.
+ * @param {number[][]} vertices Open ring of longitude and latitude pairs.
+ * @return {string} Approximate hectares or an empty label before three points.
+ */
+export function drawingArea(vertices) {
+    if (vertices.length < 3) return "";
+    const area = geoArea({type: "Polygon", coordinates: [[...vertices, vertices[0]]]});
+    const hectares = Math.min(area, 4 * Math.PI - area) * 6371008.8 ** 2 / 10000;
+    return `≈ ${hectares.toLocaleString(undefined, {maximumSignificantDigits: 4})} ha`;
+}
 
 /** Render one polygon draft and forward editing gestures to its owner. */
 export class AnnotationMapEditor {
@@ -15,19 +28,23 @@ export class AnnotationMapEditor {
      * @param {(point:number[])=>void} options.onAdd Add a longitude/latitude vertex.
      * @param {(index:number,point:number[])=>void} options.onInsert Insert a vertex before the index.
      * @param {(index:number,point:number[])=>void} options.onMove Move a vertex.
-     * @param {(index:number)=>void} options.onDelete Delete a vertex or the first-vertex polygon.
-     * @param {(drawAnother:boolean)=>void} options.onSave Save the complete polygon, optionally starting another.
-     * @param {()=>void} options.onCloseOutline Close the outline without saving the draft.
-     * @param {()=>void} options.onCancel Discard the current draft.
-     * @param {(name:string,note:string)=>void} options.onTextChange Update private draft text without saving.
+     * @param {(index:number)=>void} options.onDelete Remove one vertex.
+     * @param {()=>void} options.onSave Close and save a new polygon or save edits.
+     * @param {()=>void} options.onCancel Discard a draft or exit after completion.
+     * @param {(name:string,note:string)=>void} options.onTextChange Update polygon text.
+     * @param {()=>void} options.onCommitText Commit completed polygon text on blur.
+     * @param {()=>void} options.onUndoClose Resume the most recent outline.
+     * @param {(redo:boolean)=>void} options.onHistory Undo or redo a point.
+     * @param {(name:string)=>void} options.onRename Rename this personal drawing.
      */
-    constructor({ leaflet, map, labelLayout, onAdd, onInsert, onMove, onDelete, onSave, onCancel, onCloseOutline, onTextChange }) {
+    constructor({ leaflet, map, labelLayout, onAdd, onInsert, onMove, onDelete, onSave, onCancel, onTextChange,
+        onCommitText, onUndoClose, onHistory, onRename }) {
         this.leaflet = leaflet;
         this.map = map;
         this.onInsert = onInsert;
         this.onMove = onMove;
         this.onDelete = onDelete;
-        this.onCloseOutline = onCloseOutline;
+        this.onSave = onSave;
         this.onCancel = onCancel;
         this.draft = null;
         this.polygonDrag = null;
@@ -42,48 +59,90 @@ export class AnnotationMapEditor {
         this.strip.className = "annotation-editor-strip";
         this.strip.setAttribute("aria-label", "Polygon editor");
         this.strip.hidden = true;
+        const header = this.row("annotation-drawing-header");
+        this.swatch = this.document.createElement("span");
+        this.swatch.className = "annotation-drawing-swatch";
         this.heading = this.document.createElement("strong");
-        this.heading.textContent = "Layer editing";
+        this.rename = this.iconButton("Rename layer", "M15 4l5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14Z", () => {
+            this.layerInput.value = this.layerName;
+            this.heading.hidden = this.rename.hidden = true;
+            this.layerInput.hidden = false;
+            this.layerInput.focus();
+            this.layerInput.select();
+        });
+        this.layerInput = this.document.createElement("input");
+        this.layerInput.setAttribute("aria-label", "Layer name");
+        this.layerInput.maxLength = MAX_ANNOTATION_NAME_LENGTH;
+        this.layerInput.hidden = true;
+        this.layerInput.addEventListener("blur", () => {
+            this.layerInput.hidden = true;
+            this.heading.hidden = false;
+            this.rename.hidden = !this.options.personal;
+            if (this.draft) onRename(this.layerInput.value);
+        });
+        this.metrics = this.document.createElement("span");
+        this.metrics.className = "annotation-drawing-metric";
+        this.history = this.row("annotation-drawing-history");
+        this.undo = this.iconButton("Undo last point", "M9 5 3 11l6 6M3 11h12a6 6 0 0 1 6 6v2", () => onHistory(false));
+        this.redo = this.iconButton("Redo last point", "m15 5 6 6-6 6m6-6H9a6 6 0 0 0-6 6v2", () => onHistory(true));
+        this.history.append(this.undo, this.redo);
+        this.status = this.document.createElement("span");
+        this.status.className = "annotation-drawing-status";
+        this.status.setAttribute("role", "status");
+        this.undoClose = this.button("Undo close", onUndoClose);
+        header.append(this.swatch, this.heading, this.rename, this.layerInput, this.metrics, this.history, this.status, this.undoClose);
+        this.disclosure = this.document.createElement("p");
+        this.disclosure.className = "annotation-drawing-disclosure";
         this.instruction = this.document.createElement("p");
         this.instruction.setAttribute("role", "status");
         this.error = this.document.createElement("p");
         this.error.className = "annotation-error";
         this.error.setAttribute("role", "alert");
-        const actions = this.document.createElement("div");
-        actions.className = "annotation-actions";
-        this.save = this.button("Save", () => onSave(false));
-        this.saveAndDraw = this.button("Save and draw another", () => onSave(true));
-        this.cancel = this.button("Cancel", onCancel);
-        this.remove = this.button("Delete polygon", () => onDelete(0));
-        actions.append(this.save, this.cancel, this.saveAndDraw, this.remove);
-        const help = this.document.createElement("details");
-        const summary = this.document.createElement("summary");
-        summary.textContent = "Drawing help";
-        const text = this.document.createElement("p");
-        text.textContent = "Left-click to add vertices. Hover near an edge and click the preview to insert a vertex. Drag a vertex to reshape, or drag inside the polygon to move it. Drag outside the polygon to pan. Scroll to zoom. Right-click a gray vertex to delete it. Click the blue first vertex to close the outline without saving; right-click it to delete the polygon and return to inspection. Keyboard: Tab to a vertex, Insert to add one on its next edge, arrows to move it, Delete to remove it, Enter on the first vertex closes the outline. Save commits the shape, name and notes together. Ctrl/Cmd+Enter saves; Escape cancels all edits.";
-        help.append(summary, text);
+        this.problem = this.document.createElement("p");
+        this.problem.className = "annotation-error";
+        this.problem.setAttribute("role", "alert");
+        this.fields = this.row("annotation-drawing-fields");
         const nameField = this.document.createElement("label");
-        nameField.className = "annotation-field";
-        const nameLabel = this.document.createElement("span");
-        nameLabel.textContent = "Name";
+        nameField.textContent = "Polygon name";
         this.polygonName = this.document.createElement("input");
         this.polygonName.type = "text";
-        this.polygonName.maxLength = 160;
-        nameField.append(nameLabel, this.polygonName);
-        const noteField = this.document.createElement("label");
-        noteField.className = "annotation-field";
-        const noteLabel = this.document.createElement("span");
-        noteLabel.textContent = "Notes (optional)";
+        this.polygonName.maxLength = MAX_ANNOTATION_NAME_LENGTH;
+        nameField.append(this.polygonName);
+        this.noteField = this.document.createElement("label");
+        this.noteField.textContent = "Notes";
         this.polygonNote = this.document.createElement("textarea");
         this.polygonNote.rows = 2;
-        this.polygonNote.maxLength = 10000;
-        noteField.append(noteLabel, this.polygonNote);
-        this.polygonName.addEventListener("input", () => onTextChange(this.polygonName.value, this.polygonNote.value));
-        this.polygonNote.addEventListener("input", () => onTextChange(this.polygonName.value, this.polygonNote.value));
-        this.strip.append(this.heading, nameField, noteField, this.instruction, actions, this.error, help);
+        this.polygonNote.maxLength = MAX_ANNOTATION_NOTE_LENGTH;
+        this.noteField.append(this.polygonNote);
+        this.notes = this.iconButton("Add notes", "M20 15a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2Zm-12-5h7m-3.5-3.5v7", () => {
+            this.showNotes(this.noteField.hidden);
+            if (!this.noteField.hidden) this.polygonNote.focus();
+        });
+        this.area = this.document.createElement("span");
+        this.area.className = "annotation-drawing-metric";
+        this.fields.append(nameField, this.notes, this.area);
+        for (const field of [this.polygonName, this.polygonNote]) {
+            field.addEventListener("input", () => onTextChange(this.polygonName.value, this.polygonNote.value));
+            field.addEventListener("blur", () => { if (this.draft?.review) onCommitText(); });
+        }
+        const actions = this.row("annotation-drawing-actions");
+        this.save = this.button("Save changes", onSave);
+        this.cancel = this.button("Cancel", onCancel);
+        actions.append(this.instruction, this.save, this.cancel);
+        this.strip.append(header, this.disclosure, this.fields, this.noteField, this.error, this.problem, actions);
         this.strip.addEventListener("keydown", event => {
-            if (event.key === "Enter" && (event.ctrlKey || event.metaKey || event.target === this.polygonName)) {
-                event.preventDefault(); event.stopPropagation(); onSave(false);
+            if (event.key.startsWith("Arrow")) event.stopPropagation();
+            if (event.key !== "Enter" || event.isComposing) return;
+            if (event.target === this.layerInput || this.draft?.review && event.target === this.polygonName) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.target.blur();
+                this.map.getContainer().focus({preventScroll: true});
+            } else if (event.ctrlKey || event.metaKey || event.target === this.polygonName) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (this.draft?.review) onCommitText();
+                else onSave();
             }
         });
         map.getContainer().append(this.strip);
@@ -91,9 +150,11 @@ export class AnnotationMapEditor {
         leaflet.DomEvent.disableScrollPropagation(this.strip);
         this.click = event => {
             if (!this.draft || this.polygonDrag || this.suppressClick) return;
+            const point = [event.latlng.lng, event.latlng.lat];
+            if (this.draft.review) { onAdd(point); return; }
             const insertion = this.findEdgeInsertion(this.map.latLngToContainerPoint(event.latlng));
             if (insertion) this.onInsert(insertion.index, insertion.position);
-            else if (!this.draft.outlineClosed) onAdd([event.latlng.lng, event.latlng.lat]);
+            else if (this.draft.isNew) onAdd(point);
         };
         this.previewEdge = event => this.showEdgePreview(event);
         this.clearPreview = () => this.clearEdgePreview();
@@ -101,7 +162,22 @@ export class AnnotationMapEditor {
         map.getContainer().addEventListener("pointerleave", this.clearPreview);
         map.on("movestart zoomstart", this.clearPreview);
         this.keydown = event => {
-            if (this.draft && event.key === "Escape") {
+            if (!this.draft || event.isComposing) return;
+            if (event.key === "Escape" && event.target === this.layerInput) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.layerInput.value = this.layerName;
+                this.layerInput.blur();
+                this.rename.focus();
+                return;
+            }
+            if (this.draft.isNew && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" &&
+                !event.target.closest?.("input, textarea, [contenteditable]")) {
+                event.preventDefault();
+                onHistory(event.shiftKey);
+            }
+            if (event.key === "Escape") {
+                if (event.target.closest?.("input, textarea") && !this.strip.contains(event.target)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 onCancel();
@@ -143,16 +219,117 @@ export class AnnotationMapEditor {
         updatePolygonLabel(shape, polygon, this.style, this.document, "tooltipPane");
     }
 
+    /** Build a compact strip row.
+     * @param {string} className Row role for layout.
+     * @return {HTMLDivElement} Empty row.
+     */
+    row(className) {
+        const row = this.document.createElement("div");
+        row.className = className;
+        return row;
+    }
+
+    /** Label a compact command for both keyboard and pointer users.
+     * @param {string} label Accessible command.
+     * @param {string} path Static 24-unit SVG path.
+     * @param {()=>void} action Editor command.
+     * @return {HTMLButtonElement} Icon button.
+     */
+    iconButton(label, path, action) {
+        const button = this.button("", action);
+        button.className = "annotation-icon-button";
+        button.title = label;
+        button.setAttribute("aria-label", label);
+        const icon = this.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        icon.setAttribute("aria-hidden", "true");
+        icon.setAttribute("viewBox", "0 0 24 24");
+        const stroke = this.document.createElementNS("http://www.w3.org/2000/svg", "path");
+        stroke.setAttribute("d", path);
+        icon.append(stroke);
+        button.append(icon);
+        return button;
+    }
+
+    /** Show or collapse the optional polygon note.
+     * @param {boolean} open Whether the note field should be visible.
+     * @return {void}
+     */
+    showNotes(open) {
+        this.noteField.hidden = !open;
+        this.notes.title = open ? "Hide notes" : this.polygonNote.value ? "Edit notes" : "Add notes";
+        this.notes.setAttribute("aria-label", this.notes.title);
+        this.notes.setAttribute("aria-expanded", String(open));
+    }
+
+    /** Update persistence feedback without changing the focused field or map geometry.
+     * @param {string} status Short save state.
+     * @param {string} problem Device or sharing error.
+     * @return {void}
+     */
+    showSaveStatus(status, problem) {
+        this.status.textContent = status;
+        this.problem.textContent = problem;
+    }
+
+    /** Show actions and hints for placing, reviewing or deliberately editing a polygon.
+     * @param {import("./model.js").PolygonDraft} draft Current editor state.
+     * @param {boolean} changed Whether to reset fields for a new state.
+     * @return {void}
+     */
+    renderStrip(draft, changed) {
+        const {isNew, polygon, review = false} = draft;
+        const {personal, shared, linked, canRedo, canPickPolygon} = this.options;
+        const n = polygon.vertices.length;
+        const action = shared ? "Close and share" : "Close polygon";
+        this.heading.textContent = this.layerName;
+        this.heading.title = this.layerName;
+        this.swatch.style.backgroundColor = this.style.color;
+        this.rename.hidden = !personal || !this.layerInput.hidden;
+        this.status.hidden = this.undoClose.hidden = !review;
+        this.fields.hidden = isNew;
+        if (changed) {
+            this.showSaveStatus(review ? "Saving…" : "", "");
+            this.showNotes(!isNew && !!polygon.note);
+        }
+        if (changed || this.document.activeElement !== this.polygonName) this.polygonName.value = polygon.name;
+        if (changed || this.document.activeElement !== this.polygonNote) this.polygonNote.value = polygon.note;
+        this.history.hidden = !isNew;
+        this.undo.disabled = !n;
+        this.redo.disabled = !canRedo;
+        const area = drawingArea(polygon.vertices);
+        this.metrics.hidden = !isNew;
+        this.metrics.textContent = n ? `${n} ${n === 1 ? "point" : "points"}${area ? " · " + area : ""}` : "";
+        this.area.textContent = area;
+        this.disclosure.hidden = !shared && !linked;
+        const audience = shared ? "Everyone in this layer" : "Anyone with the link";
+        this.disclosure.textContent = isNew ? `${audience} can see this polygon when you close it.` :
+            review ? `${audience} can see the name and notes.` : `${audience} can see saved changes.`;
+        this.save.hidden = review || (isNew && n < 3);
+        this.save.textContent = isNew ? action : "Save changes";
+        this.cancel.textContent = review ? "Done drawing" : "Cancel";
+        const click = this.leaflet.Browser?.mobile ? "Tap" : "Click";
+        this.instruction.textContent = review ? `${click} the map to start another polygon.` :
+            !isNew ? "Drag points to reshape the polygon." :
+            !n && canPickPolygon && shared ? `${click} one of your polygons to edit it or ${click.toLowerCase()} elsewhere to draw.` :
+            !n && canPickPolygon ? `${click} a polygon to edit it or an empty spot to draw.` :
+            !n ? `${click} the map to start a polygon.` :
+                n === 1 ? "Add at least two more points." : n === 2 ? "Add at least one more point." :
+                    `${click} the first point to close.`;
+    }
+
     /**
      * Draw editable vertices and a draggable polygon interior; leave outside-map gestures available.
      * @param {import("./model.js").PolygonDraft|null} draft Polygon draft, or null to return to inspection.
      * @param {string} [message=""] Validation error to show beside the controls.
      * @param {import("./model.js").AnnotationStyle|null} [style=this.style] Draft fill color and label appearance; the editing border remains distinct.
      * @param {string} [layerName=this.layerName] Destination layer's display name.
-     * @param {string|null} [contributor=this.contributor] Current contributor display name; null uses imported metadata.
+     * @param {string|null} [contributor=this.contributor] Contributor name or null for imported metadata.
+     * @param {{shared:boolean,linked:boolean,personal:boolean,canRedo:boolean,canPickPolygon:boolean}} [options=this.options] Drawing permissions and point history.
      * @return {void}
      */
-    render(draft, message = "", style = this.style, layerName = this.layerName, contributor = this.contributor) {
+    render(draft, message = "", style = this.style, layerName = this.layerName, contributor = this.contributor, options = this.options) {
+        this.options = options;
+        const changed = draft !== this.draft;
         this.contributor = contributor;
         this.style = style;
         this.layerName = layerName;
@@ -162,8 +339,6 @@ export class AnnotationMapEditor {
             this.restoreDoubleClickZoom = this.map.doubleClickZoom.enabled();
             this.map.doubleClickZoom.disable();
             this.previousFocus = this.document.activeElement;
-            this.polygonName.value = draft.polygon.name;
-            this.polygonNote.value = draft.polygon.note;
         }
         if (leaving && this.restoreDoubleClickZoom) this.map.doubleClickZoom.enable();
         this.finishPolygonDrag(true);
@@ -172,6 +347,7 @@ export class AnnotationMapEditor {
         this.map.getContainer().classList.toggle("is-editing-annotation", !!draft);
         this.clearEdgePreview();
         this.drawing.clearLayers();
+        this.outline = null;
         this.labelLayout.schedule();
         this.vertexMarkers = [];
         this.error.textContent = message;
@@ -184,22 +360,23 @@ export class AnnotationMapEditor {
             }
             return;
         }
+        this.renderStrip(draft, changed);
+        if (draft.review) {
+            if (changed) this.map.getContainer().focus({preventScroll: true});
+            return;
+        }
         this.drawing.addTo(this.map);
-        this.heading.textContent = `${draft.isNew ? "Drawing" : "Editing"} in ${layerName}`;
         const vertices = draft.polygon.vertices;
-        this.saveAndDraw.hidden = !draft.isNew;
-        this.remove.disabled = vertices.length === 0;
-        this.instruction.textContent = vertices.length === 0 ? "Click on the map to start a polygon."
-            : vertices.length < 3 ? `${vertices.length} ${vertices.length === 1 ? "vertex" : "vertices"} — click to add more; drag to adjust.`
-            : draft.outlineClosed ? "Outline closed. Drag vertices to reshape, or click an edge to add one."
-                : "Click the first blue vertex to close the polygon. Drag vertices or the polygon to adjust.";
         const latlngs = vertices.map(([lng, lat]) => [lat, lng]);
         if (vertices.length > 0) {
             const draggable = vertices.length >= 3;
-            const options = { color: "#087fbe", fillColor: style?.color ?? "#087fbe", weight: 2, smoothFactor: 0, fillOpacity: 0.15, dashArray: "5 4",
+            const options = { color: "#087fbe", fillColor: style?.color ?? "#087fbe", weight: 2, smoothFactor: 0, fillOpacity: 0.15, dashArray: draggable && draft.isNew ? "5 4" : null,
                 interactive: draggable, bubblingMouseEvents: false, className: "annotation-draft-polygon" };
             const shape = draggable ? this.leaflet.polygon(latlngs, options) : this.leaflet.polyline(latlngs, options);
             shape.addTo(this.drawing);
+            this.outline = draggable && draft.isNew ? this.leaflet.polyline(latlngs, {
+                color: options.color, weight: options.weight, smoothFactor: 0, interactive: false,
+            }).addTo(this.drawing) : null;
             if (draggable) {
                 this.updateDraftLabel(shape);
                 const element = shape.getElement();
@@ -219,7 +396,8 @@ export class AnnotationMapEditor {
             }
         }
         vertices.forEach((point, index) => this.addVertexMarker(point, index));
-        if (entering) this.focusTextField("name");
+        if (entering && !draft.isNew) this.focusTextField("name");
+        else if (changed) this.map.getContainer().focus({preventScroll: true});
     }
 
     /**
@@ -229,17 +407,23 @@ export class AnnotationMapEditor {
      * @return {void}
      */
     addVertexMarker(point, index) {
+        const close = index === 0 && this.draft.isNew && this.draft.polygon.vertices.length >= 3;
+        const radius = close ? (this.leaflet.Browser.mobile ? 22 : 17) : 8;
         const marker = this.leaflet.marker([point[1], point[0]], {
             draggable: true, keyboard: true, bubblingMouseEvents: false,
-            zIndexOffset: 1000,
-            icon: this.leaflet.divIcon({ className: `annotation-vertex${index === 0 ? " is-first" : ""}`,
-                iconSize: [18, 18], iconAnchor: [9, 9], html: "" }),
+            zIndexOffset: close ? 1100 : 1000,
+            icon: this.leaflet.divIcon({ className: `annotation-vertex${index === 0 ? " is-first" : ""}${close ? " is-closable" : ""}`,
+                iconSize: [radius * 2, radius * 2], iconAnchor: [radius, radius], html: "" }),
         }).addTo(this.drawing);
         this.vertexMarkers.push(marker);
         const element = marker.getElement();
-        element.setAttribute("aria-label", index === 0 ? "First vertex: activate to close outline; Delete removes polygon" : `Vertex ${index + 1}`);
-        element.title = index === 0 ? "Click to close the outline without saving. Right-click to delete polygon." : "Drag to move. Right-click to delete vertex.";
-        marker.on("click", event => { this.leaflet.DomEvent.stopPropagation(event); if (index === 0) this.onCloseOutline(); });
+        element.setAttribute("aria-label", close ? this.save.textContent : `Point ${index + 1}`);
+        if (close) element.setAttribute("data-action", this.save.textContent);
+        else element.title = "Drag to move. Right-click to remove this point.";
+        marker.on("click", event => {
+            this.leaflet.DomEvent.stopPropagation(event);
+            if (close) this.onSave();
+        });
         marker.on("contextmenu", event => {
             this.leaflet.DomEvent.stop(event.originalEvent);
             this.onDelete(index);
@@ -251,7 +435,7 @@ export class AnnotationMapEditor {
             this.drawing.eachLayer(layer => {
                 if (layer.setLatLngs) {
                     layer.setLatLngs(this.draft.polygon.vertices.map(([lng, lat]) => [lat, lng]));
-                    if (this.draft.polygon.vertices.length >= 3) {
+                    if (layer !== this.outline && this.draft.polygon.vertices.length >= 3) {
                         this.updateDraftLabel(layer);
                     }
                 }
@@ -263,7 +447,9 @@ export class AnnotationMapEditor {
             this.onMove(index, [position.lng, position.lat]);
         });
         element.addEventListener("keydown", event => {
-            if (event.key === "Delete" || event.key === "Backspace") {
+            if (close && (event.key === "Enter" || event.key === " ")) {
+                event.preventDefault(); event.stopPropagation(); this.onSave();
+            } else if (event.key === "Delete" || event.key === "Backspace") {
                 event.preventDefault(); event.stopPropagation(); this.onDelete(index);
             } else if (event.key === "Insert") {
                 event.preventDefault(); event.stopPropagation();
@@ -324,6 +510,7 @@ export class AnnotationMapEditor {
         const positions = drag.projected.map(point => this.map.unproject(point.add(offset), drag.zoom));
         this.draft.polygon.vertices = positions.map(point => [point.lng, point.lat]);
         drag.shape.setLatLngs(positions);
+        this.outline?.setLatLngs(positions);
         this.updateDraftLabel(drag.shape);
         this.labelLayout.schedule();
         positions.forEach((point, index) => this.vertexMarkers[index].setLatLng(point));
@@ -387,7 +574,7 @@ export class AnnotationMapEditor {
      * @return {void}
      */
     showEdgePreview(event) {
-        if (!this.draft || this.polygonDrag || event.buttons !== 0 || event.pointerType === "touch" ||
+        if (!this.draft || this.draft.review || this.polygonDrag || event.buttons !== 0 || event.pointerType === "touch" ||
             event.target.closest(".annotation-vertex, .annotation-editor-strip, .leaflet-control")) {
             this.clearEdgePreview();
             return;
@@ -418,6 +605,7 @@ export class AnnotationMapEditor {
      * @return {void}
      */
     focusTextField(field, selectName = true) {
+        if (field === "note") this.showNotes(true);
         const input = field === "note" ? this.polygonNote : this.polygonName;
         input.focus({ preventScroll: true });
         if (field === "name" && selectName) input.select();

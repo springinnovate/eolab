@@ -18,6 +18,9 @@ const LAYER_ICONS = {
 
 /** Map-tool controls and lasso drawing, independent of raster and vector implementations. */
 export class MapInteractionTools {
+    /** @type {boolean} Keep map navigation available while inspection controls and overlays are hidden. */
+    #panOnly = false;
+
     /**
      * Activate an allowed starting mode and connect the task directory, keyboard shortcuts and map gestures.
      * @param {Object} options Map and UI dependencies.
@@ -165,13 +168,14 @@ export class MapInteractionTools {
     /** Activate a requested map mode, focusing the map for Pan or opening the chosen inspection.
      * @param {MapMode} mode Requested map action.
      * @param {boolean} [fromShortcut=false] Whether the P shortcut requested inspection while another task may be open.
-     * @return {void}
+     * @return {boolean} Whether the request reached the tool, including tools that manage their own pointer.
      */
     requestMode(mode, fromShortcut = false) {
-        if (this.editing || !this.isModeAvailable(mode)) return;
-        if (this.onModeRequested(mode, fromShortcut) === false) return;
+        if (this.#panOnly || this.editing || !this.isModeAvailable(mode)) return false;
+        if (this.onModeRequested(mode, fromShortcut) === false) return true;
         this.#activateMode(mode);
         if (mode === 'pan') this.container.focus({preventScroll: true});
+        return true;
     }
 
     /** Apply effective choices and return to Pan if the current mode is no longer available.
@@ -183,11 +187,23 @@ export class MapInteractionTools {
         this.#activateMode(this.isModeAvailable(this.mode) ? this.mode : 'pan');
     }
 
+    /** Leave the pointer on Pan and hide completed selections while another display owns the map.
+     * Switching to Pan cancels an unfinished stroke or selection read.
+     * @param {boolean} enabled Whether to suspend inspection gestures and shortcuts.
+     * @return {void}
+     */
+    setPanOnly(enabled) {
+        this.#panOnly = enabled;
+        this.#activateMode('pan');
+        this.#syncOutlineVisibility();
+    }
+
     /** Determine whether a mode has an enabled action.
      * @param {string} mode Requested tool.
      * @return {boolean} True for Pan or an enabled inspection mode.
      */
     isModeAvailable(mode) {
+        if (this.#panOnly) return mode === 'pan';
         switch (mode) {
             case 'pan': return true;
             case 'pixel': return this.availability.rasterValues || this.availability.featurePicking;
@@ -209,7 +225,7 @@ export class MapInteractionTools {
         this.resumeButton.disabled = this.editing;
         for (const button of this.directoryButtons) {
             button.hidden = !this.isModeAvailable(button.dataset.taskMode);
-            button.disabled = this.editing || button.hidden;
+            button.disabled = this.#panOnly || this.editing || button.hidden;
         }
         this.container.classList.toggle('is-lasso-active', mode === 'lasso' && !this.editing);
         this.container.classList.toggle('leaflet-crosshair', ['pixel','box','lasso'].includes(mode) && !this.editing);
@@ -354,12 +370,12 @@ export class MapInteractionTools {
         ui['display-note'].textContent = note;
     }
 
-    /** Show the submitted and completed outlines according to each one's own layer toggle.
+    /** Show outlines for visible layers when inspection is available.
      * @return {void}
      */
     #syncOutlineVisibility() {
         if (this.outline) {
-            const visible = this.targets.some(target => target.key === this.outlineViewKey && target.visible);
+            const visible = !this.#panOnly && this.targets.some(target => target.key === this.outlineViewKey && target.visible);
             setMapOverlayVisible(this.map, this.outline, visible);
             if (this.highlight) setMapOverlayVisible(this.map, this.highlight, visible);
         }

@@ -1,27 +1,14 @@
 const RENDERING_DIAGNOSTICS_STATES = Object.freeze(
-    new Set(["ready", "busy", "degraded", "unavailable"])
+    new Set(["ready", "queued", "high_heap", "pressure", "down", "unavailable"])
 );
 const RECENT_GET_MAP_LIMIT = 100;
 
-export const RENDERING_DIAGNOSTICS_EXPANDED_POLL_MILLISECONDS = 5000;
-export const RENDERING_DIAGNOSTICS_COLLAPSED_POLL_MILLISECONDS = 60000;
-
-const STATE_LABELS = Object.freeze({
-    ready: "Ready",
-    busy: "Busy",
-    degraded: "Degraded",
-    unavailable: "Unavailable"
-});
-const STATE_CLASSES = Object.freeze([
-    "is-ready",
-    "is-busy",
-    "is-degraded",
-    "is-unavailable"
-]);
+export const RENDERING_DIAGNOSTICS_EXPANDED_POLL_MILLISECONDS = 1000;
+export const RENDERING_DIAGNOSTICS_COLLAPSED_POLL_MILLISECONDS = 15000;
 
 /**
  * @typedef {Object} RenderingDiagnostics
- * @property {"ready"|"busy"|"degraded"|"unavailable"} state Server-owned
+ * @property {"ready"|"queued"|"high_heap"|"pressure"|"down"|"unavailable"} state Server-owned
  * rendering state.
  * @property {string} observedAt UTC time when EOLab sampled the metrics.
  * @property {Object|null} metrics Allowlisted current metrics, or null when
@@ -116,7 +103,7 @@ export function parseRenderingDiagnostics(document) {
     }
     const observedAt = requireUtcTimestamp(response.observedAt);
 
-    if (response.state === "unavailable") {
+    if (response.state === "unavailable" || response.state === "down") {
         if (response.metrics !== null) {
             throw new Error("Unavailable rendering diagnostics must not include metrics.");
         }
@@ -132,6 +119,19 @@ export function parseRenderingDiagnostics(document) {
     );
     const threads = requireObject(metrics.threads, "metrics.threads");
     const requests = requireObject(metrics.requests, "metrics.requests");
+    const queue = requireObject(metrics.queue, "metrics.queue");
+    const capacity = requireInteger(queue.capacity, "metrics.queue.capacity");
+    const concurrencyLimit = requireInteger(requests.concurrencyLimit, "metrics.requests.concurrencyLimit", 1);
+    const waiting = requireInteger(queue.waiting, "metrics.queue.waiting", 0, capacity);
+    const slow = queue.slowRenderSeconds === null ? null :
+        requireFiniteNumber(queue.slowRenderSeconds, "metrics.queue.slowRenderSeconds");
+    const pressure = (capacity > 0 && waiting === capacity) || slow !== null;
+    if ((response.state === "ready" && waiting) || (response.state === "queued" && !waiting)) {
+        throw new Error("Waiting count does not match the rendering state.");
+    }
+    if ((slow !== null && slow <= 2) || pressure !== (response.state === "pressure")) {
+        throw new Error("Queue pressure does not match the reported measurements.");
+    }
     const heapUsedBytes = requireInteger(
         heap.usedBytes,
         "metrics.heap.usedBytes"
@@ -207,16 +207,22 @@ export function parseRenderingDiagnostics(document) {
                 metrics.uptimeSeconds,
                 "metrics.uptimeSeconds"
             ),
+            queue: {
+                observedAt: requireUtcTimestamp(queue.observedAt),
+                startedAt: requireUtcTimestamp(queue.startedAt),
+                running: requireInteger(queue.running, "metrics.queue.running", 0, concurrencyLimit),
+                waiting, capacity,
+                dropped: requireInteger(queue.dropped, "metrics.queue.dropped"),
+                latestRenderSeconds: queue.latestRenderSeconds === null ? null :
+                    requireFiniteNumber(queue.latestRenderSeconds, "metrics.queue.latestRenderSeconds"),
+                slowRenderSeconds: slow
+            },
             requests: {
                 activeGetMap: requireInteger(
                     requests.activeGetMap,
                     "metrics.requests.activeGetMap"
                 ),
-                concurrencyLimit: requireInteger(
-                    requests.concurrencyLimit,
-                    "metrics.requests.concurrencyLimit",
-                    1
-                ),
+                concurrencyLimit,
                 completedGetMap: requireInteger(
                     requests.completedGetMap,
                     "metrics.requests.completedGetMap"
@@ -360,6 +366,9 @@ function unavailableMetricValues() {
         requests: "—",
         latestGetMap: "—",
         failures: "—",
+        queue: "—",
+        latest: "—",
+        dropped: "—",
         garbageCollection: "—",
         threads: "—",
         uptime: "—"
@@ -367,30 +376,85 @@ function unavailableMetricValues() {
 }
 
 /**
- * Build fixed display copy from one validated diagnostics document.
+ * Blend green through amber to orange at the last free waiting place.
+ *
+ * @param {number} waiting Distinct queued operations below capacity.
+ * @param {number} capacity Configured waiting places.
+ * @return {string} CSS color for the summary dot, ring and tint.
+ */
+function queueColor(waiting, capacity) {
+    if (!waiting) return "var(--status-success)";
+    const blend = waiting / (capacity - 1);
+    return blend <= 0.5
+        ? `color-mix(in srgb, var(--status-success), var(--status-amber) ${blend * 200}%)`
+        : `color-mix(in srgb, var(--status-amber), var(--max-orange) ${blend * 200 - 100}%)`;
+}
+
+/**
+ * Show hundredths without rounding a slow render down to the threshold.
+ * @param {number} duration Dispatch time in seconds.
+ * @return {string} Display duration with units.
+ */
+function renderTime(duration) {
+    return `${(duration > 2 ? Math.max(duration, 2.01) : duration).toFixed(2)} s`;
+}
+
+/**
+ * Build the summary and details for one validated diagnostics document.
  *
  * @param {RenderingDiagnostics} diagnostics Validated server diagnostics.
- * @return {Object} Complete browser-safe diagnostics view model.
+ * @param {number|null} dropped New drops since this browser's previous check, if known.
+ * @return {Object} Current browser-safe readings and announcement.
  */
-export function buildRenderingDiagnosticsViewModel(diagnostics) {
-    const baseViewModel = {
-        state: diagnostics.state,
-        stateClass: `is-${diagnostics.state}`,
-        statusText: `Rendering: ${STATE_LABELS[diagnostics.state]}`,
-        observedAt: diagnostics.observedAt,
-        observedAtText: formatObservedAt(diagnostics.observedAt),
-        observedAtVerb:
-            diagnostics.state === "unavailable" ? "Checked" : "Sampled"
-    };
-    if (diagnostics.state === "unavailable") {
-        return { ...baseViewModel, values: unavailableMetricValues() };
+export function buildRenderingDiagnosticsViewModel(diagnostics, dropped = null) {
+    const { metrics, observedAt } = diagnostics;
+    if (!metrics) {
+        return buildUnavailableRenderingDiagnosticsViewModel(diagnostics.state, observedAt);
     }
-
-    const { heap, cpu, garbageCollection, threads, requests } =
-        diagnostics.metrics;
+    const { heap, cpu, garbageCollection, threads, requests, queue } = metrics;
+    const full = queue.capacity > 0 && queue.waiting === queue.capacity;
+    const reasons = [];
+    const announcements = [];
+    if (full) {
+        reasons.push("Queue full");
+        announcements.push("Map rendering queue full");
+    }
+    if (dropped) {
+        reasons.push(`${dropped} map request${dropped === 1 ? "" : "s"} dropped`);
+        announcements.push("Map requests dropped");
+    }
+    if (queue.slowRenderSeconds !== null) {
+        reasons.push(`Slow render (${renderTime(queue.slowRenderSeconds)})`);
+        announcements.push("Slow render");
+    }
+    const state = dropped ? "pressure" : diagnostics.state;
+    const ready = state === "ready" && !queue.running;
+    const highHeap = state === "high_heap";
+    const pressure = state === "pressure";
+    const statusText = pressure ? reasons.join(" · ") : highHeap ? "High heap usage" : "";
+    const signal = dropped
+        ? "color-mix(in srgb, var(--status-pressure), var(--status-offline) 28%)"
+        : pressure ? "var(--status-pressure)"
+        : highHeap ? "var(--max-orange)" : queueColor(queue.waiting, queue.capacity);
     return {
-        ...baseViewModel,
+        state, signal, statusText,
+        announcement: announcements.join(". ") || statusText ||
+            (queue.waiting ? "Map requests are waiting" : ready ? "Rendering ready" : "Map rendering in progress"),
+        notice: pressure ? statusText.replace("Queue full", "Map rendering queue full") : "",
+        ready,
+        running: String(queue.running),
+        waiting: `${queue.waiting}/${queue.capacity}`,
+        heapPercent: `${Math.round(heap.usedPercent)}%`,
+        heapSignal: heap.usedPercent >= 75 ? "var(--status-warning)" : "var(--brand)",
+        observedAt,
+        observedAtText: formatObservedAt(observedAt),
+        observedAtVerb: `Queue checked ${formatObservedAt(queue.observedAt)} · JVM sampled`,
+        flags: { queue: full, dropped: Boolean(dropped), latest: queue.latestRenderSeconds > 2 },
         values: {
+            queue: `${queue.waiting} of ${queue.capacity} waiting · ${queue.running} of ${requests.concurrencyLimit} slots in use`,
+            latest: queue.latestRenderSeconds === null ? "None recorded" :
+                `${renderTime(queue.latestRenderSeconds)} without queue time`,
+            dropped: dropped === null ? "—" : String(dropped),
             heap:
                 `${formatDiagnosticBytes(heap.usedBytes)} used / ` +
                 `${formatDiagnosticBytes(heap.committedBytes)} committed / ` +
@@ -418,41 +482,58 @@ export function buildRenderingDiagnosticsViewModel(diagnostics) {
 }
 
 /**
- * Build the generic state used when EOLab's summary endpoint cannot be read.
- *
- * @return {Object} Complete unavailable diagnostics view model.
+ * Clear all measurements after a failed check or confirmed WMS outage.
+ * @param {"unavailable"|"down"} state Result of the availability check.
+ * @param {string|null} observedAt UTC check time, absent for client errors.
+ * @return {Object} Summary and recovery guidance without stale metrics.
  */
-export function buildUnavailableRenderingDiagnosticsViewModel() {
+export function buildUnavailableRenderingDiagnosticsViewModel(state = "unavailable", observedAt = null) {
+    const down = state === "down";
+    const statusText = down ? "GeoServer is down" : "Rendering status unknown";
     return {
-        state: "unavailable",
-        stateClass: "is-unavailable",
-        statusText: "Rendering: Unavailable",
-        observedAt: null,
-        observedAtText: null,
-        observedAtVerb: null,
+        state, statusText, announcement: statusText, notice: statusText,
+        signal: down ? "var(--status-offline)" : "var(--status-unknown)",
+        message: down ? "Map images can’t load until GeoServer is back online."
+            : "Couldn’t get a current reading. Checking again automatically.",
+        observedAt,
+        observedAtText: observedAt && formatObservedAt(observedAt),
+        observedAtVerb: "Checked",
         values: unavailableMetricValues()
     };
 }
 
 /**
- * Apply diagnostics and expose non-ready announcements outside collapsed details.
+ * Update the open summary and closed footer without opening either disclosure.
+ * Announce cause changes separately from fluctuating measurements.
  *
  * @param {Object} elements Diagnostics elements resolved by the page owner.
  * @param {Object} viewModel Safe display state built by this module.
  * @return {void}
  */
 export function applyRenderingDiagnosticsViewModel(elements, viewModel) {
-    const stateChanged =
-        elements.stateText.textContent !== viewModel.statusText;
-    elements.disclosure.classList.remove(...STATE_CLASSES);
-    elements.disclosure.classList.add(viewModel.stateClass);
-    elements.stateText.textContent = viewModel.statusText;
-    elements.stateAnnouncement.classList.toggle(
-        "visually-hidden",
-        viewModel.state === "ready"
-    );
-    if (stateChanged) {
-        elements.stateAnnouncement.textContent = viewModel.statusText;
+    const { region, stateAnnouncement, notice, stateText } = elements;
+    const missing = Boolean(viewModel.message);
+    region.dataset.rendering = viewModel.state;
+    region.style.setProperty("--signal", viewModel.signal);
+    region.style.setProperty("--heap-signal", viewModel.heapSignal ?? "");
+    stateText.textContent = viewModel.statusText;
+    stateText.hidden = !viewModel.statusText;
+    notice.textContent = viewModel.notice;
+    notice.hidden = !viewModel.notice;
+    if (stateAnnouncement.textContent !== viewModel.announcement) {
+        stateAnnouncement.textContent = viewModel.announcement;
+    }
+    elements.numbers.hidden = elements.grid.hidden = elements.resources.hidden = missing;
+    elements.noReading.hidden = !missing;
+    elements.noReading.textContent = viewModel.message ?? "";
+    elements.ready.hidden = !viewModel.ready;
+    elements.slots.hidden = Boolean(viewModel.ready);
+    elements.running.textContent = viewModel.running ?? "";
+    elements.waiting.textContent = viewModel.waiting ?? "";
+    elements.heapPercent.textContent = viewModel.heapPercent ?? "";
+    elements.heapFill.style.width = viewModel.heapPercent ?? "0%";
+    for (const name of ["queue", "latest", "dropped"]) {
+        elements.values[name].parentElement.classList.toggle("flagged", Boolean(viewModel.flags?.[name]));
     }
     for (const [metricName, metricValue] of Object.entries(viewModel.values)) {
         elements.values[metricName].textContent = metricValue;
@@ -477,7 +558,8 @@ export class RenderingDiagnosticsPoller {
      * Create a visibility-aware, non-overlapping diagnostics poller.
      *
      * @param {Function} loadDiagnostics Async loader accepting an AbortSignal.
-     * @param {Function} onDiagnostics Receives each current valid sample.
+     * @param {(sample:RenderingDiagnostics, dropped:number|null)=>void} onDiagnostics
+     *     Receives the current sample and new drops since the previous check.
      * @param {Function} onUnavailable Receives request or contract failures.
      * @param {Object} options Injectable timing implementation.
      * @param {Object} options.clock Object providing setTimeout and clearTimeout.
@@ -494,6 +576,9 @@ export class RenderingDiagnosticsPoller {
         this.clock = clock;
         this.pageVisible = null;
         this.expanded = null;
+        this.loading = false;
+        this.followUp = false;
+        this.previousQueue = null;
         this.timeoutId = null;
         this.abortController = null;
         this.requestSequence = 0;
@@ -507,23 +592,27 @@ export class RenderingDiagnosticsPoller {
      *
      * @param {Object} mode Current polling mode.
      * @param {boolean} mode.pageVisible Whether the document is visible.
-     * @param {boolean} mode.expanded Whether diagnostics details are expanded.
+     * @param {boolean} mode.expanded Whether Catalog & rendering is open.
+     * @param {boolean} [mode.loading] Whether map layers are loading.
      * @return {void}
      */
-    setMode({ pageVisible, expanded }) {
+    setMode({ pageVisible, expanded, loading = false }) {
         if (
             this.stopped ||
-            (pageVisible === this.pageVisible && expanded === this.expanded)
+            (pageVisible === this.pageVisible && expanded === this.expanded && loading === this.loading)
         ) {
             return;
         }
         const wasVisible = this.pageVisible === true;
         const wasExpanded = this.expanded === true;
+        const loadChanged = loading !== this.loading;
+        this.loading = loading;
         this.pageVisible = pageVisible;
         this.expanded = expanded;
         this.#clearTimeout();
 
         if (!pageVisible) {
+            this.previousQueue = null;
             this.refreshWhenIdle = false;
             this.requestSequence += 1;
             this.abortController?.abort();
@@ -531,11 +620,11 @@ export class RenderingDiagnosticsPoller {
         }
 
         const refreshNow =
-            !this.hasPolled || !wasVisible || (expanded && !wasExpanded);
+            !this.hasPolled || !wasVisible || (expanded && !wasExpanded) || loadChanged;
         if (refreshNow) {
             if (this.abortController === null) {
                 void this.#poll();
-            } else if (!wasVisible) {
+            } else if (!wasVisible || (loadChanged && !loading)) {
                 this.refreshWhenIdle = true;
             }
             return;
@@ -583,7 +672,7 @@ export class RenderingDiagnosticsPoller {
         ) {
             return;
         }
-        const delay = this.expanded
+        const delay = this.expanded || this.loading || this.followUp
             ? RENDERING_DIAGNOSTICS_EXPANDED_POLL_MILLISECONDS
             : RENDERING_DIAGNOSTICS_COLLAPSED_POLL_MILLISECONDS;
         this.timeoutId = this.clock.setTimeout(() => {
@@ -605,21 +694,29 @@ export class RenderingDiagnosticsPoller {
         const abortController = new AbortController();
         const requestSequence = ++this.requestSequence;
         this.abortController = abortController;
+        const deadline = this.clock.setTimeout(() => abortController.abort(), 5000);
         try {
             const diagnostics = await this.loadDiagnostics(
                 abortController.signal
             );
             if (requestSequence === this.requestSequence) {
-                this.onDiagnostics(diagnostics);
+                const queue = diagnostics.metrics?.queue;
+                const previous = this.previousQueue;
+                const comparable = queue && previous && queue.startedAt === previous.startedAt;
+                const dropped = comparable && queue.dropped >= previous.dropped
+                    ? queue.dropped - previous.dropped : null;
+                this.previousQueue = queue;
+                this.followUp = diagnostics.state !== "ready" || queue.running > 0 || dropped > 0;
+                this.onDiagnostics(diagnostics, dropped);
             }
-        } catch (error) {
-            if (
-                error.name !== "AbortError" &&
-                requestSequence === this.requestSequence
-            ) {
+        } catch {
+            if (requestSequence === this.requestSequence) {
+                this.previousQueue = null;
+                this.followUp = true;
                 this.onUnavailable();
             }
         } finally {
+            this.clock.clearTimeout(deadline);
             if (this.abortController === abortController) {
                 this.abortController = null;
             }

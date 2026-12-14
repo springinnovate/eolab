@@ -23,7 +23,7 @@ import { RasterSamplingAreaControlsView } from "../../src/raster/sampling-area-c
 import { MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM } from "../../src/raster/geometry.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 import { BivariateRasterControlsView } from "../../src/raster/bivariate-controls-view.js";
-import { buildRasterLegend, DEFAULT_RASTER_STYLE, deriveRasterStyleFromStatistics } from "../../src/raster/style.js";
+import { applyRasterColorPalette, buildRasterLegend, DEFAULT_RASTER_STYLE, deriveRasterStyleFromStatistics } from "../../src/raster/style.js";
 import { buildRasterStyleEnvironment } from "../../src/raster/wms.js";
 import { normalizeCategoricalRasterStyle } from "../../src/raster/categorical-style.js";
 import { createSavedMapView, parseSavedMapView, serializeSavedMapView } from "../../src/saved-map-view/model.js";
@@ -403,8 +403,14 @@ function createFakeControlsView() {
         setUnivariateHistogramVisible(isVisible) {
             this.univariateHistogramVisible = isVisible;
         },
-        setBivariateAvailability(canEnter, guidance, hasPair) {
-            this.bivariateAvailability = { canEnter, guidance, hasPair };
+        /** Capture the layers, axis assignments and comparison hint shown to the user.
+         * @param {{key:string,label:string,unit:string,categorical:boolean}[]} choices Layers in map order.
+         * @param {string[]} keys X and Y keys, or no keys when unavailable.
+         * @param {string} guidance Help for the comparison checkbox.
+         * @return {void}
+         */
+        setBivariateAvailability(choices, keys, guidance) {
+            this.bivariateAvailability = { canEnter: keys.length === 2, guidance, hasPair: choices.length >= 2, choices, keys };
         },
         readBivariatePercentiles(axis) {
             return this.bivariatePercentiles?.[axis] ?? { lower: 5, middle: 50, upper: 95, rescale: false };
@@ -860,6 +866,12 @@ test("inspection summaries describe bounded raster participation and asynchronou
     assert.equal(snapshots.at(-1).source, "Top 2 of 17 visible rasters");
     assert.match(snapshots.at(-1).scope, /2D/);
     assert.equal(h.controlsView.layerHistograms.length, 2);
+    const last = h.mapLayers.retainedRecords.at(-1).entry;
+    h.controlsView.handlers.onBivariateAxisChange("y", last.key);
+    await flushPromises();
+    assert.equal(h.controlsView.pairedPresentation.yLabel, last.label);
+    assert.ok(h.controlsView.layerHistograms.some(card => card.key === last.key));
+    assert.equal(snapshots.at(-1).source, "2 of 17 visible rasters");
     h.controlsView.handlers.onBivariateModeChange("overlay");
     await flushPromises();
     assert.equal(h.controlsView.layerHistograms.length, 16);
@@ -1214,6 +1226,32 @@ test("style category changes preserve map scope and never display unmatched cach
     h.destroy();
 });
 
+test("the sidecar palette reaches the first map tiles, legend and Reset style", async () => {
+    const statistics = createDeferred();
+    const h = visibleLayerFixture(() => statistics.promise);
+    try {
+        const item = createRasterItem("rainfall");
+        item.properties = {"eolab:metadata": {title: "Rainfall", annotations: {raster_palette: "dry-wet"}}};
+        await h.viewer.show(item);
+        const [record] = h.mapLayers.retainedRecords;
+        const initial = applyRasterColorPalette(DEFAULT_RASTER_STYLE, "dry-wet");
+        assert.equal(record.state.layer.wmsParams.env, buildRasterStyleEnvironment(initial));
+        h.viewer.openStyle(record.entry.key);
+        assert.equal(h.controlsView.paletteName, "dry-wet");
+        h.controlsView.setPaletteName("plum");
+        h.controlsView.handlers.onPaletteChange();
+        const sample = createLayerStatistics(item);
+        statistics.resolve(sample);
+        await flushPromises();
+        assert.equal(record.state.paletteName, "plum", "late statistics keep the manual choice");
+        h.controlsView.handlers.onResetStyle();
+        const reset = deriveRasterStyleFromStatistics(initial, sample);
+        assert.equal(h.controlsView.paletteName, "dry-wet");
+        assert.equal(record.state.layer.wmsParams.env, buildRasterStyleEnvironment(reset));
+        assert.equal(record.adapter.snapshot(record).legend.gradient, buildRasterLegend(reset).gradient);
+    } finally { h.destroy(); }
+});
+
 test("raster adapter exports and reapplies only validated portable appearance", async () => {
     const statistics = createDeferred();
     const h = visibleLayerFixture(() => statistics.promise);
@@ -1225,7 +1263,7 @@ test("raster adapter exports and reapplies only validated portable appearance", 
     assert.equal(exported.appearanceVersion, 1);
     assert.equal(exported.mode, "continuous");
     assert.deepEqual(exported.continuous.definition, record.state.rasterStyle);
-    assert.equal(exported.continuous.paletteName, "blue-yellow-red");
+    assert.equal(exported.continuous.paletteName, "viridis");
     assert.equal(exported.categorical, null);
     assert.equal(
         record.adapter.checkSavedStateCompatibility(record, exported),
@@ -1768,7 +1806,8 @@ test("Reverse colors commits only the editing view and survives percentile edits
         h.viewer.selectWholeRaster();
         await flushPromises();
         h.viewer.openStyle(key);
-        const before = { ...appearance.readStyle(), minimumOpacity: 0.25, midpointOpacity: 0.5, maximumOpacity: 0.75,
+        const before = { ...applyRasterColorPalette(appearance.readStyle(), "blue-yellow-red"),
+            minimumOpacity: 0.25, midpointOpacity: 0.5, maximumOpacity: 0.75,
             rangeOverrides: [{minimum: -5.5, maximum: 1, color: "#ff00ff", opacity: 0.375}] };
         appearance.setStyle(before, "blue-yellow-red");
         h.controlsView.handlers.onStyleInput(false);
@@ -2239,11 +2278,11 @@ test('visible raster histograms follow order, skip vectors and never follow the 
     assert.deepEqual(h.controlsView.layerHistograms.map(s => s.label), ['first.tif', 'second.tif']);
     h.mapLayers.setVisible(firstKey, false);
     assert.deepEqual(h.controlsView.layerHistograms.map(s => s.label), ['second.tif']);
-    h.controlsView.paletteName = 'viridis';
+    h.controlsView.paletteName = 'plum';
     h.controlsView.handlers.onPaletteChange();
     assert.equal(h.mapLayers.getRecord(firstKey).entry.visible, false);
-    assert.equal(h.mapLayers.getRecord(firstKey).state.paletteName, 'viridis');
-    assert.equal(h.mapLayers.getRecord(secondKey).state.paletteName, 'blue-yellow-red');
+    assert.equal(h.mapLayers.getRecord(firstKey).state.paletteName, 'plum');
+    assert.equal(h.mapLayers.getRecord(secondKey).state.paletteName, 'viridis');
     const vector = { collection: 'vectors', id: 'volcanoes' };
     await h.mapLayers.show(vector, {
         label: () => 'volcanoes.gpkg', publish: async () => ({}), createState: () => ({}),
@@ -2692,7 +2731,7 @@ test('2D click requests both axes even when neither published extent contains th
     h.destroy();
 });
 
-test('active 2D analysis follows the top raster pair and exposes X Y badges', async () => {
+test('2D keeps the chosen axes on reorder and updates samples, colors and badges on selection', async () => {
     const pairedRequests = [];
     const pointRequests = [];
     const renderingSelections = [];
@@ -2760,9 +2799,18 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
     assert.equal(pointRequests.length, 2);
     assert.deepEqual(h.controlsView.pairedHighlight, {xValue: 4, yValue: 9});
 
+    const readsBeforeReorder = pairedRequests.length;
+    h.mapLayers.reorder(bottom.key, 0);
+    await flushPromises();
+    assert.equal(h.controlsView.activeLayer.label, bottom.label);
+    assert.deepEqual(h.controlsView.bivariateAvailability.keys, [middle.key, top.key]);
     h.mapLayers.reorder(bottom.key, 1);
     await flushPromises();
     assert.equal(h.controlsView.bivariateMode.active, true);
+    assert.equal(pairedRequests.length, readsBeforeReorder,
+        'Reordering the map must not change a valid comparison');
+    h.controlsView.handlers.onBivariateAxisChange('x', bottom.key);
+    await flushPromises();
     assert.deepEqual(
         h.mapLayers.snapshots().map((layer) => [
             layer.item.id.replace(/^geotiff-/, ''),
@@ -2771,6 +2819,10 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
         [['top', 'Y'], ['bottom', 'X'], ['middle', null]],
     );
     assert.deepEqual(pairedRequests.at(-1), ['bottom', 'top']);
+    h.viewer.exploreAt({lng: -74, lat: 41});
+    await flushPromises();
+    assert.deepEqual(pointRequests.slice(-2), ['geotiff-bottom', 'geotiff-top']);
+    assert.deepEqual(h.controlsView.pairedHighlight, {xValue: 4, yValue: 9});
     assert.deepEqual(
         new Set(renderingSelections.at(-1)),
         new Set([top.key, bottom.key]),
@@ -2789,9 +2841,9 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
             layer.item.id.replace(/^geotiff-/, ''),
             layer.roleBadge?.label ?? null,
         ]),
-        [['top', null], ['bottom', 'Y'], ['middle', 'X']],
+        [['top', null], ['bottom', 'X'], ['middle', 'Y']],
     );
-    assert.deepEqual(pairedRequests.at(-1), ['middle', 'bottom']);
+    assert.deepEqual(pairedRequests.at(-1), ['bottom', 'middle']);
     assert.deepEqual(
         new Set(renderingSelections.at(-1)),
         new Set([middle.key, bottom.key]),
@@ -2803,6 +2855,35 @@ test('active 2D analysis follows the top raster pair and exposes X Y badges', as
     assert.ok(h.mapLayers.snapshots().every((layer) => layer.roleBadge === null));
     assert.equal(h.mapLayers.getLeafletLayer(bottom.key).opacity, 0.4);
     h.destroy();
+});
+
+test("late results cannot replace a new pair after a menu choice or categorical change", async t => {
+    const pending = createDeferred();
+    let firstSignal;
+    const h = visibleLayerFixture(undefined, {
+        loadPairedStatistics: async (_x, _y, _area, signal) => {
+            if (firstSignal) return pairedStatistics();
+            firstSignal = signal;
+            return pending.promise;
+        },
+    });
+    t.after(() => h.destroy());
+    for (const name of ["low", "middle", "high"]) await h.viewer.show(createRasterItem(name));
+    const [high, middle, low] = h.mapLayers.retainedRecords;
+    h.controlsView.handlers.onBivariateModeChange("bivariate");
+    await flushPromises();
+    h.controlsView.handlers.onBivariateAxisChange("y", low.entry.key);
+    await flushPromises();
+    assert.equal(firstSignal.aborted, true);
+    pending.resolve({...pairedStatistics(), pairedSampleCount: 99});
+    await flushPromises();
+    assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
+    assert.equal(h.controlsView.pairedPresentation.yLabel, low.entry.label);
+    high.adapter.applySavedState(high, {...high.adapter.exportSavedState(high),
+        mode: "categorical", categorical: categoricalAppearance()});
+    await flushPromises();
+    assert.deepEqual(h.controlsView.bivariateAvailability.keys, [middle.entry.key, low.entry.key]);
+    assert.equal(h.controlsView.pairedPresentation.xLabel, middle.entry.label);
 });
 
 test('visible policy keeps 2D explicit and restores ordinary opacity when a pair is hidden', async () => {
@@ -3039,6 +3120,11 @@ test('a vector AOI drives both histogram modes and invalidation cannot fall back
     }
     h.controlsView.handlers.onBivariateModeChange('bivariate');await flushPromises();
     assert.deepEqual(pairedAreas.at(-1).catalogSelection, aoi.selection);
+    const beforeChange = pairedAreas.length;
+    h.controlsView.handlers.onBivariateAxisChange("y", h.mapLayers.snapshots().at(-1).key);
+    await flushPromises();
+    assert.equal(pairedAreas.length, beforeChange + 1);
+    assert.deepEqual(pairedAreas.at(-1).catalogSelection, aoi.selection);
     assert.deepEqual(h.viewer.getSelectedArea().catalogSelection, aoi.selection);
     h.viewer.exploreAt({lng:-74,lat:41}); await flushPromises();
     assert.deepEqual(h.viewer.getSelectedArea().catalogSelection, aoi.selection);
@@ -3149,6 +3235,7 @@ test("published styles survive histogram, palette, category and paired actions w
         Promise.resolve(createLayerStatistics(item)), {clock}, {styleEditingEnabled: false,
         onBivariateRenderingChange: keys => renderingSelections.push(keys)});
     try {
+        await h.viewer.show(createRasterItem("third"));
         await h.viewer.show(createRasterItem("first"));
         await h.viewer.show(createRasterItem("second"));
         await flushPromises();
@@ -3176,14 +3263,17 @@ test("published styles survive histogram, palette, category and paired actions w
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
         assert.equal(h.viewer.openStyle(y.entry.key), false);
         actions.onBivariatePaletteChange("different");
-        actions.onBivariateSwapAxes();
+        await actions.onBivariateSwapAxes();
+        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge?.label), ["Y", "X", undefined]);
+        actions.onBivariateAxisChange("x", h.mapLayers.snapshots()[2].key);
+        await flushPromises();
         h.controlsView.bivariatePercentiles.x = {lower: 25, middle: 50, upper: 75, rescale: true};
         actions.onBivariatePercentileInput("x");
         clock.flush();
         assert.equal(Number(h.controlsView.bivariateRanges.x.values.lower), 8, "The 25th percentile is still available");
         assert.equal(h.controlsView.bivariateRanges.x.settings.rescale, false);
         assert.deepEqual(renderingSelections, []);
-        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge.label), ["X", "Y"]);
+        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge?.label), ["Y", undefined, "X"]);
         assert.equal(layer.parameters.env, ordinary);
         assert.equal(layer.opacity, 0.35);
         assert.equal(h.mapLayers.snapshots()[0].effectiveOpacity, 0.35);
@@ -3199,12 +3289,14 @@ test("published styles survive histogram, palette, category and paired actions w
 
 test("placing the first square in 2D reads just that box for the visible pair", async () => {
     const pairedAreas = [];
+    const pairs = [];
     const ordinaryAreas = [];
-    const h = visibleLayerFixture(async (item, area) => {
+    const h = visibleLayerFixture(async (item, area, _signal, _fetch, codes) => {
         ordinaryAreas.push({id: item.id, area});
-        return createLayerStatistics(item, area);
+        return createCategoryStatistics(item, area, codes);
     }, {
-        loadPairedStatistics: async (_x, _y, area) => {
+        loadPairedStatistics: async (x, y, area) => {
+            pairs.push([x.id, y.id]);
             pairedAreas.push(area);
             return pairedStatistics();
         },
@@ -3214,7 +3306,20 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         assert.equal(h.controlsView.bivariateAvailability.hasPair, false);
         await h.viewer.show(createRasterItem("second"));
         assert.equal(h.controlsView.bivariateAvailability.hasPair, true);
+        await h.viewer.show(createRasterItem("third"));
+        await h.viewer.show(createRasterItem("categories"));
+        const [category, third, second, first] = h.mapLayers.snapshots();
+        editCategoricalAppearance(h, category.key);
+        assert.equal(h.controlsView.bivariateAvailability.canEnter, true,
+            "A categorical layer above continuous rasters must not block 2D");
+        assert.deepEqual(h.controlsView.bivariateAvailability.keys, [third.key, second.key]);
         h.controlsView.compareNextBox = true;
+        await h.controlsView.handlers.onBivariateSwapAxes();
+        assert.deepEqual(h.controlsView.bivariateAvailability.keys, [second.key, third.key]);
+        await h.controlsView.handlers.onBivariateSwapAxes();
+        h.controlsView.handlers.onBivariateAxisChange("x", first.key);
+        h.controlsView.handlers.onBivariateAxisChange("y", category.key);
+        h.controlsView.handlers.onBivariateAxisChange("y", first.key);
         h.viewer.setSamplingBoxPointerEnabled(true, {explicit: true});
         assert.deepEqual(pairedAreas, []);
         h.viewer.exploreAt({lng: 4, lat: 2}, {histogram: true});
@@ -3224,6 +3329,7 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         assert.equal(area.kind, "samplingBox");
         assert.deepEqual(area.samplingBox.center, {longitude: 4, latitude: 2});
         assert.deepEqual(pairedAreas, [area]);
+        assert.deepEqual(pairs, [["geotiff-first", "geotiff-second"]]);
         assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
         assert.equal(ordinaryAreas.some(read => read.area.kind === "samplingBox"), false);
         h.viewer.exploreAt({lng: 8, lat: 3}, {histogram: true});
@@ -3235,9 +3341,13 @@ test("placing the first square in 2D reads just that box for the visible pair", 
         h.controlsView.handlers.onBivariateModeChange("overlay");
         await flushPromises();
         const boxReads = ordinaryAreas.filter(read => read.area.kind === "samplingBox");
-        assert.deepEqual(boxReads.map(read => read.id).sort(), ["geotiff-first", "geotiff-second"]);
+        assert.deepEqual(boxReads.map(read => read.id).sort(),
+            ["geotiff-categories", "geotiff-first", "geotiff-second", "geotiff-third"]);
         for (const read of boxReads) assert.deepEqual(read.area, latest);
-        for (const card of h.controlsView.layerHistograms) assert.deepEqual(card.statistics.samplingBox, latest.samplingBox);
+        for (const card of h.controlsView.layerHistograms) {
+            if (card.key === category.key) assert.ok(card.categorical);
+            else assert.deepEqual(card.statistics.samplingBox, latest.samplingBox);
+        }
         assert.deepEqual(h.viewer.getSelectedArea(), latest);
         assert.doesNotMatch(h.controlsView.sampleWindowStatus, /paired/i);
     } finally { h.destroy(); }
@@ -3315,7 +3425,7 @@ test("selecting 2D opens paired analysis without a map interaction", async () =>
     assert.equal(pixelRequests.length, 0);
     assert.match(
         controlsView.bivariateAvailability.guidance,
-        /X and Y use combined colors at full opacity/
+        /The map combines their colors at full opacity/
     );
     assert.equal(controlsView.appearanceEnabled, false);
     assert.equal(controlsView.univariateHistogramVisible, false);
@@ -3474,6 +3584,7 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     const clock = createManualClock();
     const documentContext = new FakeRasterControlDocument();
     const pairedView = new BivariateRasterControlsView(documentContext);
+    pairedView.populatePalettes();
     const controlsView = createFakeControlsView();
     for (const [adapter, method] of Object.entries({
         readBivariatePercentiles: "readPercentiles",
@@ -3541,10 +3652,14 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedReads, 1);
     assert.deepEqual(h.mapLayers.retainedRecords.map(record => record.state.rasterStyle), originals);
+    const previousPreview = pairedView.palette.style.getPropertyValue("--palette-preview");
     pairedView.sheetPalette.value = "steelRose";
     pairedView.sheetPalette.dispatchEvent(new Event("change"));
     assert.equal(pairedView.labels.paletteName, "steelRose");
     assert.equal(pairedView.palette.value, "steelRose", "the right chart follows the same live appearance");
+    const preview = pairedView.palette.style.getPropertyValue("--palette-preview");
+    assert.notEqual(preview, previousPreview);
+    assert.equal(preview, pairedView.sheetPalette.style.getPropertyValue("--palette-preview"));
     assert.equal(histogramOpens, beforeNavigation);
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.equal(pairedView.labels.yStyle.midpoint, 124);
@@ -3936,6 +4051,7 @@ test("WMS activation adopts the existing renderer-neutral analysis session", asy
 
     await viewer.show(MOUNTED_GEOTIFF_ITEM);
 
+    assert.match(wmsLayers[0].wmsParams.env, /cmin:#ffffcc;cmed:#fd8d3c;cmax:#800026/);
     assert.equal(statisticsRequests, 1);
     assert.equal(wmsLayers.length, 1);
     assert.equal(viewer.isDisplayed, true);
@@ -6522,6 +6638,19 @@ test("monthly snapshots and means use their covered month, including the year be
     mean.properties["cube:variables"].temperature["eolab:time_support"] = "mean_rate";
     const row = await h.viewer.showTemporal(mean, {variable: "temperature", time});
     assert.equal(row.entry.label, "Weather · Temperature (mean value, December 2021)");
+    const extremes = temporalItem();
+    extremes.properties["cube:variables"] = {
+        high: {description: "Temperature", unit: "K", "eolab:time_support": "maximum"},
+        low: {description: "Temperature", unit: "K", "eolab:time_support": "minimum"},
+    };
+    const high = await h.viewer.showTemporal(extremes, {variable: "high", time});
+    assert.match(high.entry.label, /Temperature.*maximum.*period ending 1 Jan 2022, 00:00 UTC/i);
+    const choices = h.temporalViews.at(-1).state.variables;
+    assert.match(choices[0].label, /maximum/i);
+    assert.match(choices[1].label, /minimum/i);
+    extremes.properties["eolab:time_labels"] = "calendar_month";
+    const low = await h.viewer.showTemporal(extremes, {variable: "low", time});
+    assert.match(low.entry.label, /Temperature.*minimum.*December 2021/i);
 });
 
 test("temporal time changes retain the row and style while late publication cannot replace the new frame", async () => {
@@ -6630,17 +6759,45 @@ test("independent temporal views preserve explicit saved selections and reset ra
         assert.equal(first.state.item.source.variable, "rain");
         assert.equal(fixture.controlsView.bivariateMode.active, false);
         assert.deepEqual(first.adapter.snapshot(first).legend.labels, [0, 50, 100]);
-        assert.equal(first.adapter.renderDescriptor(first).styleEnvironment, buildRasterStyleEnvironment(DEFAULT_RASTER_STYLE));
+        const rainStyle = applyRasterColorPalette(DEFAULT_RASTER_STYLE, "blues");
+        assert.equal(first.adapter.renderDescriptor(first).styleEnvironment, buildRasterStyleEnvironment(rainStyle));
         assert.equal(first.state.rasterStyleWasEdited, false);
         const suggestedRange = {minimum: 1147, midpoint: 1151, maximum: 1155};
         rainfall.resolve({...createLayerStatistics(first.state.item), suggestedRange, percentiles: {p05: 1147, p50: 1151, p95: 1155}});
         await flushPromises();
         assert.deepEqual(first.adapter.snapshot(first).legend.labels, [1147, 1151, 1155]);
         assert.equal(first.adapter.renderDescriptor(first).styleEnvironment,
-            buildRasterStyleEnvironment({...DEFAULT_RASTER_STYLE, ...suggestedRange}));
+            buildRasterStyleEnvironment({...rainStyle, ...suggestedRange}));
         assert.equal(second.state.item.source.variable, "temperature");
         assert.equal(first.state.item.capabilities.calculations, true);
     } finally {fixture.destroy();}
+});
+
+test("compatible timeline variables share the range and retain manual colors across variables and dates", async () => {
+    const fixture = temporalFixture();
+    try {
+        const item = temporalItem();
+        item.properties["cube:variables"] = {
+            water: {description: "Flood depth", unit: "m"},
+            land: {description: "Elevation", unit: "m"},
+        };
+        const record = await fixture.viewer.showTemporal(item);
+        await flushPromises();
+        const {handlers} = fixture.temporalViews[0];
+        assert.equal(record.state.paletteName, "blues");
+        const range = record.adapter.snapshot(record).legend.labels;
+        await handlers.onVariableChange("land");
+        assert.equal(record.state.paletteName, "terrain");
+        assert.deepEqual(record.adapter.snapshot(record).legend.labels, range);
+        fixture.viewer.openStyle(record.entry.key);
+        fixture.controlsView.setPaletteName("plum");
+        fixture.controlsView.handlers.onPaletteChange();
+        await handlers.onVariableChange("water");
+        await handlers.onTimeChange("2020-01-01T02:00:00Z");
+        assert.equal(record.state.paletteName, "plum");
+        fixture.controlsView.handlers.onResetStyle();
+        assert.equal(record.state.paletteName, "blues");
+    } finally { fixture.destroy(); }
 });
 
 test("timeline selections reuse the row, consume only admitted prepared times and browse actual month boundaries", async () => {

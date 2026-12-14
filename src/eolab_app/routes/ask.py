@@ -162,10 +162,11 @@ def create_ask_router(
 
     @router.post("/messages", status_code=200, response_class=AskResponse)
     async def answer_question(question: AskQuestion, request: Request) -> AskResponse:
-        """Stream a private answer and the tools this visitor can open.
+        """Stream an answer with tool choices and citations from the same question.
 
         Args:
-            question: Current map context, conversation and visitor question.
+            question: Current map, recent messages with untrusted citation hints
+                and the visitor's question.
             request: Same-origin request carrying the browser's key session.
 
         Returns:
@@ -175,8 +176,12 @@ def create_ask_router(
             HTTPException: The browser did not provide a valid same-origin request.
         """
         lookups = discovery(question.workspace)
+        lookups.note_shown_datasets(question.history)
         updates = adviser.stream_answer(
-            question, request.cookies.get(SESSION_COOKIE), lookups.functions()
+            question,
+            request.cookies.get(SESSION_COOKIE),
+            lookups.tool_inventory,
+            lookups.functions(),
         )
         response = AskResponse(updates, lookups)
         get_browser_owner_hash(request, response, mutation_header="X-EOLab-Ask")

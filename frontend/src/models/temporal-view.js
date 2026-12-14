@@ -2,7 +2,7 @@
 import { modelSourceKey } from "./inputs.js";
 import { getTemporalStatistics, temporalSelectionError, captureTemporalReduction, hasWholeHourBoundaries } from "./temporal-inputs.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
-import { observationLabel, observationMonthLabel } from "../observation-period.js";
+import { observationDisplayPeriod, observationLabel, observationMonthLabel, observationVariableLabel } from "../observation-period.js";
 
 /** Format an available observation label without using the browser's timezone.
  * @param {string} time Catalog timestamp.
@@ -87,7 +87,7 @@ export class TemporalModelInputsView {
                 temporal.item.properties.title : dataset.label}))], temporal.datasetKey);
         const variables = Object.entries(temporal.item?.properties["cube:variables"] ?? {});
         this.options(this.variable, [{value: "", label: "Choose a variable…"}, ...variables.map(([id, value]) => ({value: id,
-            label: `${value.description} (${value.unit})`}))], temporal.variable);
+            label: `${observationVariableLabel(value, id)} (${value.unit})`}))], temporal.variable);
         this.variable.disabled = !temporal.item;
         const variable = temporal.item?.properties["cube:variables"][temporal.variable];
         const precipitation = reduction.reducer === "precipitation_total";
@@ -118,7 +118,8 @@ export class TemporalModelInputsView {
         }
         this.refresh.disabled = temporal.loading || !temporal.datasetKey;
         this.availability.hidden = !temporal.datasetKey;
-        const label = time => observationLabel(time, period, choices.interval_starts?.[time]) ?? formatUtcTime(time);
+        const displayPeriod = observationDisplayPeriod(period, variable);
+        const label = time => observationLabel(time, displayPeriod, choices.interval_starts?.[time]) ?? formatUtcTime(time);
         this.coverage.textContent = temporal.loading ? "Loading observations…" : temporal.datesError ? temporal.datesError : !choices ? "Choose a variable to see available observations." :
             choices.times.length === 1 ? `1 observation · ${label(choices.times[0])}` :
             choices.times.length ? `${choices.times.length.toLocaleString()} observations in ${observationMonthLabel(choices.month, period)}. First: ${label(choices.times[0])}. Last: ${label(choices.times.at(-1))}.` :

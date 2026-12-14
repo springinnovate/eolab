@@ -8,6 +8,29 @@ import { rasterSourceReference } from "../raster-source.js";
 import { interpolationInput } from "../habitat-interpolation.js";
 import { PendingModelInputs } from "./model-inputs.js";
 
+/** Give a saved time series the names captured at submission, keeping duplicate labels distinct.
+ * The model requires unique labels of at most 80 characters. Local statistic IDs stay in the recovery record.
+ * @param {{label:string,expression:string}[]} calculations Formulas in their original order.
+ * @param {string[]} names Display names submitted with these formulas.
+ * @return {{label:string,expression:string}[]} Named calculations for the model and its CSV.
+ */
+function namedTemporalCalculations(calculations, names) {
+    const labels = calculations.map(({expression}, index) =>
+        Array.from(names[index].trim() || expression).slice(0, 80).join(""));
+    const used = new Set();
+    return calculations.map(({expression}, index) => {
+        const name = labels[index];
+        let label = name;
+        // Reserve every original name before assigning a suffix to any duplicate.
+        for (let copy = 2; used.has(label) || (label !== name && labels.includes(label)); copy++) {
+            const suffix = " (" + copy + ")";
+            label = Array.from(name).slice(0, 80 - suffix.length).join("") + suffix;
+        }
+        used.add(label);
+        return {label, expression};
+    });
+}
+
 /** A prepared Earth Engine dataset offered in Ecosystem Condition setup.
  * @typedef {Object} HabitatDatasetSource
  * @property {string} id Configured source dataset alias.
@@ -417,13 +440,14 @@ export class ProcessingApiClient {
 
     /** Submit temporal formulas as one model run, or batch independent raster requests.
      * Each caller retains its independent promise, retry key and cancellation lifecycle.
-     * @param {Object} submission Captured calculation intent and stable requestId.
+     * @param {Object} submission Captured calculation intent, stable requestId and optional temporal calculationNames.
      * @return {Promise<Object>} Owned job with progress and results as the worker produces them.
      * @throws {ProcessingRequestError|Error} If admission fails or the response is invalid.
      */
     async submitCalculation(submission) {
         if (submission.kind === "temporal") {
-            const {area, source, calculations, pixelPoint, model, requestId, utcOffsetMinutes} = submission;
+            const {area, source, calculationNames, pixelPoint, model, requestId, utcOffsetMinutes} = submission;
+            const calculations = calculationNames ? namedTemporalCalculations(submission.calculations, calculationNames) : submission.calculations;
             return this.submitModelRun({requestId, model, label: "Temporal raster stack", utcOffsetMinutes, parameters: {}, inputs: {
                 source, area: area.kind === "catalogSelection" ? {kind: area.kind, selection: area.catalogSelection}
                     : area.kind === "polygonArea" ? {kind: area.kind, reference: area.polygonArea} : area,
@@ -607,7 +631,8 @@ export class ProcessingApiClient {
     }
 
     /** Read a temporal stack's owned CSV without converting exact scalar text.
-     * The current writer supplies chronological observations and named formula rows.
+     * Each interval carries its start even when the archive omits calendar precision.
+     * Instantaneous observations keep their original time.
      * @param {Object} job Completed, validated temporal stack job.
      * @param {AbortSignal} [signal] Cancellation when the requested plot changes.
      * @return {Promise<{csv:string, observations:{time:string,period?:string,start?:string,rows:Object[]}[]}>} Original download and grouped rows with prepared-stack coverage.
@@ -619,11 +644,16 @@ export class ProcessingApiClient {
         if (!response.ok) throw new ProcessingRequestError("The temporal result is unavailable or has expired. Calculate again.", response.status);
         const csv = await response.text();
         const observations = new Map();
-        const expressions = new Map(job.result.calculations.map(value => [value.label, value.expression]));
         for (const row of csvParse(csv)) {
-            if (!observations.has(row.time_utc)) observations.set(row.time_utc, {time: row.time_utc, rows: [],
-                ...(row.time_labels ? {period: row.time_labels, start: row.interval_start_utc} : {})});
-            observations.get(row.time_utc).rows.push({label: row.calculation, expression: expressions.get(row.calculation),
+            if (!observations.has(row.time_utc)) {
+                const start = row.interval_start_utc;
+                const period = row.time_labels || (start && start !== row.interval_end_utc ? "explicit" : undefined);
+                observations.set(row.time_utc, {time: row.time_utc, rows: [], ...(period ? {period, start} : {})});
+            }
+            // Each observation follows the saved formula order. CSV names and expressions can carry spreadsheet escapes.
+            const rows = observations.get(row.time_utc).rows;
+            const {label, expression} = job.result.calculations[rows.length];
+            rows.push({label, expression,
                 value: row.value === "" ? null : row.value, valueType: row.value_type, unit: row.unit,
                 state: row.state, aggregates: JSON.parse(row.aggregates)});
         }

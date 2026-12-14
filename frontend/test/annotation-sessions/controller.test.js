@@ -351,6 +351,25 @@ test("restored shared layers retain export identity through missing metadata and
     } finally { controller.destroy(); }
 });
 
+test("blocked browser storage reports unavailable shared layers without stopping map startup", async () => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const messages = [];
+    Object.defineProperty(globalThis, "localStorage", {
+        configurable: true, get: () => { throw new DOMException("Storage blocked", "SecurityError"); },
+    });
+    try {
+        const controller = new AnnotationSessionsController({
+            createView: () => ({ message: text => messages.push(text) }),
+        });
+        await controller.start({ refreshImmediately: false });
+        assert.deepEqual(messages, ["Could not restore shared layers: Storage blocked"]);
+        assert.throws(() => controller.saveBindings(), /Storage blocked/);
+    } finally {
+        if (original) Object.defineProperty(globalThis, "localStorage", original);
+        else delete globalThis.localStorage;
+    }
+});
+
 test("local storage failures prevent create, join and contribute requests and remain visible in the dialog", async () => {
     for (const mode of ["create", "join", "contribute"]) {
         for (const message of ["Saved polygons could not be opened", "Browser storage is full"]) {
@@ -429,6 +448,28 @@ test("changed contributor names refresh authorship without downloading unchanged
         await controller.refresh();
         assert.equal(downloads, 1);
         assert.equal(events.filter(event => event[0] === "display").at(-1)[2].collections[0].features[0].properties.contributor, "Maria Updated");
+    } finally { controller.destroy(); }
+});
+
+test("a delayed reply cannot confirm an intervening polygon or rename", async () => {
+    let uploads = 0;
+    const {controller, local, events} = setup(async (_path, method) => {
+        if (method !== "PUT") return snapshot();
+        if (++uploads === 1) {
+            local[0] = structuredClone(local[0]);
+            local[0].collection.features[0].properties.name = "South bank";
+        }
+        return {revision: uploads};
+    });
+    local.push({id: "local", collection: {type: "FeatureCollection", name: "Watersheds",
+        features: [{id: "first", properties: {name: "Polygon 1"}}]}});
+    bind(controller);
+    try {
+        await controller.refresh();
+        assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, false);
+        await controller.refresh();
+        assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, true);
+        assert.equal(uploads, 2);
     } finally { controller.destroy(); }
 });
 

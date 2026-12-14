@@ -400,22 +400,29 @@ test("removing an unavailable saved layer preserves the order of remaining live 
   assert.deepEqual(afterBothRemoved.layers.map(layer => layer.catalogItem.id), ["B", "D"]);
 });
 
-test("published drafts ignore personal autosave and only write on explicit save", async () => {
+test("published drafts ignore personal autosave and write only on explicit save or deletion", async () => {
   const view = createView(), storage = createStorage("private"), submissions = [], headings = [];
   view.showPublishedMapEditor = (saved, complete) => { view.editor = { saved, complete }; };
   view.showPublishedMapEditStatus = message => { view.editStatus = message; };
-  view.setPublishedMapSaving = saving => { view.saving = saving; };
+  view.setPublishedMapBusy = busy => { view.editorBusy = busy; };
   let position = emptySavedMap(10, 20, 6).viewport;
   const loaded = { slug: "amazon", title: "Original", subtitle: "", revision: 1, view: emptySavedMap(10, 20, 6) };
   const visitorControls = { version: 1, choices: { inspectAndSelect: false, lasso: true,
     workspacePanels: false, catalog: true, mapContents: true }, initialPanels: { catalog: true, mapContents: false } };
   let finishDiscovery;
+  const deletions = [];
+  let finishDeletion;
   const controller = createController({ view, storage, editPublishedMap: true, namedMapSlug: "amazon",
     listPublisherModels: () => new Promise(resolve => { finishDiscovery = resolve; }),
     viewerVersion: "0.6.0", viewerOrigin: loaded.view.viewer.origin,
     publicationApi: {
       async review() { return { datasets: [] }; },
       async getForEditing(slug) { assert.equal(slug, "amazon"); return loaded; },
+      async deletePublishedMap(slug, revision) {
+        deletions.push({slug, revision});
+        if (deletions.length === 1) throw new Error("Deletion failed");
+        await new Promise(resolve => { finishDeletion = resolve; });
+      },
       async update(slug, request) {
         submissions.push({ slug, request });
         if (submissions.length === 1) throw new Error("Storage unavailable");
@@ -439,7 +446,7 @@ test("published drafts ignore personal autosave and only write on explicit save"
   assert.equal(submissions.length, 0);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
   assert.match(view.editStatus, /Storage unavailable/);
-  assert.equal(view.saving, false);
+  assert.equal(view.editorBusy, false);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
   assert.match(view.editStatus, /since it was opened/);
   assert.equal(submissions[1].request.revision, 1);
@@ -451,6 +458,24 @@ test("published drafts ignore personal autosave and only write on explicit save"
   assert.ok(submissions.every(({ request }) => request.view.visitorControls === visitorControls));
   assert.deepEqual(headings.at(-1), ["Changed again", ""]);
   assert.match(view.editStatus, /Saved/);
+  view.showPublishedMapDeleted = () => { view.deleted = true; };
+  view.handlers.onDeletePublishedMap();
+  await flushAsyncWork();
+  assert.match(view.editStatus, /Deletion failed/);
+  assert.equal(view.editorBusy, false);
+  assert.equal(view.deleted, undefined);
+  const deleting = controller.deletePublishedMap();
+  assert.equal(view.editorBusy, true);
+  assert.equal(view.busy.at(-1), true);
+  await controller.savePublishedMapChanges({ title: "During deletion" });
+  await controller.deletePublishedMap();
+  finishDeletion();
+  await deleting;
+  assert.equal(view.deleted, true);
+  await controller.savePublishedMapChanges({ title: "After deletion" });
+  await controller.deletePublishedMap();
+  assert.deepEqual(deletions, [{slug: "amazon", revision: 3}, {slug: "amazon", revision: 3}]);
+  assert.equal(submissions.length, 4);
   finishDiscovery([]);
   await opening;
   controller.destroy();
@@ -461,7 +486,7 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   const view = createView(), submissions = [], records = [];
   view.showPublishedMapEditor = (saved, complete) => { view.complete = complete; };
   view.showPublishedMapEditStatus = message => { view.editStatus = message; };
-  view.setPublishedMapSaving = () => {};
+  view.setPublishedMapBusy = () => {};
   const available = { catalogItem: { collection: "c", id: "available" },
     visible: false, opacity: 0.5, style: { kind: "vector", definition: {} } };
   const saved = { ...emptySavedMap(10, 20, 6), layers: [
@@ -489,6 +514,58 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   assert.equal(submissions[0].request.revision, 1);
   assert.deepEqual(submissions[0].request.view.layers, keepAvailableLayer ? [{ ...available, isCustom: false }] : []);
   assert.match(view.editStatus, /Saved/);
+});
+
+test("a protected map retains a missing source until the editor deliberately removes it and confirms public access", async () => {
+  const view = createView(), submissions = [], reviews = [];
+  const original = emptySavedMap(10, 20, 6);
+  const missing = { catalogItem: { collection: "c", id: "restricted" },
+    visible: false, opacity: 0.5, style: { kind: "vector", definition: {} } };
+  const protectedReview = { datasets: [{ title: "Boundaries" }], password_required: true, review_id: "restricted" };
+  const publicReview = { datasets: [], password_required: false, review_id: "public" };
+  let decision = { confirmed: true, review_id: protectedReview.review_id };
+  view.reviewMapSharing = async (review, editing, passwordProtected) => {
+    reviews.push({review, editing, passwordProtected});
+    return decision;
+  };
+  const controller = createController({ view, editPublishedMap: true, namedMapSlug: "amazon",
+    viewerVersion: "0.6.0", viewerOrigin: original.viewer.origin,
+    publicationApi: {
+      getForEditing: async () => ({title: "Map", subtitle: "", revision: 1, passwordProtected: true,
+        view: {...original, layers: [missing]}}),
+      review: async snapshot => snapshot.layers.length ? protectedReview : publicReview,
+      async update(slug, request) {
+        submissions.push(request);
+        return {...request, slug, revision: request.revision + 1, passwordProtected: request.view.layers.length > 0};
+      },
+    },
+    viewport: {restore() {}, snapshot: () => original.viewport},
+    mapLayers: {retainedRecords: [], commitStaged() {}},
+    catalogVisualization: {clear() {}},
+    catalogItems: {async get() { throw new Error("Catalog temporarily unavailable"); }},
+  });
+  await controller.openNamedMap();
+  assert.equal(view.error, null);
+  const edit = { title: "New title", subtitle: "" };
+  await controller.savePublishedMapChanges(edit);
+  assert.equal(submissions.length, 1, view.editStatus);
+  assert.deepEqual(submissions[0].view.layers, [missing]);
+  assert.deepEqual(reviews[0], {review: protectedReview, editing: true, passwordProtected: true});
+  view.handlers.onShowUnavailableLayers();
+  assert.equal(view.unavailableLayers[0].label, "restricted");
+  view.handlers.onRemoveUnavailableLayer(view.unavailableLayers[0].index);
+  decision = null;
+  await controller.savePublishedMapChanges(edit);
+  assert.deepEqual(reviews[1], {review: publicReview, editing: true, passwordProtected: true});
+  assert.equal(submissions.length, 1, "Back must leave the published map unchanged");
+  decision = { confirmed: true, review_id: publicReview.review_id, remove_password: true };
+  await controller.savePublishedMapChanges(edit);
+  assert.deepEqual(submissions[1].sharing, decision);
+  assert.equal(submissions[1].revision, 2);
+  assert.deepEqual(submissions[1].view.layers, []);
+  await controller.savePublishedMapChanges(edit);
+  assert.equal(reviews.length, 3, "the map no longer has a password to remove");
+  assert.equal(submissions[2].sharing, undefined);
 });
 
 test("a title-only edit keeps a newly published pin visible until the editor hides it", async () => {
@@ -534,10 +611,13 @@ test("only checked pins reach review and publication, independently of the map e
   const controller = createController({...author.author, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
     viewport: {snapshot: () => original.viewport}, mapLayers: {retainedRecords: records},
     pinForRecord: record => record.pin, thumbnail: record => "/preview/" + record.entry.key,
+    exportUpload: record => record.upload ?? null,
+    deviceDrawingNames: () => ["North", "Wetlands"],
     publicationApi: {review: async snapshot => { reviewed.push(snapshot); return {datasets: []}; },
       create: async candidate => { author.record.view = candidate.view; return candidate; }}});
-  view.showPublicationForm = (_, models, choices) => { view.choices = choices; };
+  view.showPublicationForm = (_, models, choices, excluded) => { view.choices = choices; view.excluded = excluded; };
   await controller.openPublicationDialog();
+  assert.deepEqual(view.excluded, ["North", "Wetlands"]);
   assert.deepEqual(view.choices.map(row => row.thumbnail), ["/preview/a", "/preview/b", "/preview/c"]);
   assert.deepEqual(view.choices.map(row => row.name), ["Rain a", "Rainfall", "Rain c"]);
   const fields = {title: "Rain", slug: "rain", subtitle: ""};
@@ -552,6 +632,13 @@ test("only checked pins reach review and publication, independently of the map e
   assert.equal(published[0].customName, "Rain a");
   assert.deepEqual(published[0].style, style);
   assert.equal(records[0].entry.visible, false);
+
+  records.push({entry: {key: "private", item: null, label: "Mask", customName: "Basin mask", isCustom: true},
+    upload: {uploadId: "11111111-1111-4111-8111-111111111111", visible: true, opacity: 1, customName: "Basin mask", style}});
+  await controller.openPublicationDialog();
+  const mask = view.choices.at(-1);
+  assert.equal(mask.name, "Basin mask");
+  assert.match(mask.detail, /private.*name and style.*(can’t|cannot) open/i);
 });
 
 test("publication captures once and preserves that view while correcting a duplicate name", async () => {
@@ -594,10 +681,9 @@ test("publication captures once and preserves that view while correcting a dupli
   await opening;
 });
 
-test("named URLs take precedence over private state, restore basemap and copy the original link", async () => {
+test("named URLs take precedence over private state and restore the published basemap", async () => {
   const view = createView(), storage = createStorage("private"), loaded = [], headings = [], basemaps = [], visitorChoices = [];
   let position;
-  view.copyNamedMapLink = async slug => { view.namedCopy = slug; return { copied: true }; };
   const visitorControls = { version: 1, choices: { inspectAndSelect: false, rasterValues: true,
     workspacePanels: true, catalog: false, mapContents: true }, initialPanels: { catalog: false, mapContents: true } };
   const saved = { ...emptySavedMap(10, 20, 6), basemap: "none", visitorControls };
@@ -612,8 +698,6 @@ test("named URLs take precedence over private state, restore basemap and copy th
   });
   await controller.restoreStartupView();
   position = emptySavedMap(0, 0, 2).viewport;
-  await controller.copyMapLink();
-  assert.equal(view.namedCopy, "amazon");
   await controller.resetView();
   assert.deepEqual(position, saved.viewport);
   assert.deepEqual(loaded, ["amazon", "amazon"]);
@@ -865,10 +949,8 @@ function createView() {
     showPublishedMap(slug) { this.published = slug; },
     showPublicationError(message) { this.publicationError = message; },
     showPublishedMapEditor() {},
-    setPublishedMapSaving() {},
+    setPublishedMapBusy() {},
     showPublishedMapEditStatus(message) { this.editStatus = message; },
-    showCopied() { this.copied = true; },
-    showCopyFallback(url) { this.copyFallback = url; },
     showResults(result) { this.result = result; },
     setUnavailableLayerCount(count) { this.unavailableCount = count; },
     showUnavailableLayers(layers) { this.unavailableLayers = layers; },
@@ -878,8 +960,8 @@ function createView() {
       this.error = error;
       this.errorOperation = operation;
     },
-    showUndoReset() { this.undoVisible = true; },
-    hideUndoReset() { this.undoVisible = false; },
+    /** @param {boolean} available Whether the footer offers Undo reset. @return {void} */
+    setResetUndoAvailable(available) { this.undoVisible = available; },
   };
 }
 
@@ -1317,30 +1399,6 @@ test("destroyed saved map restoration never commits its detached batch", async (
   assert.deepEqual(view.progress, [[0, 1]], "a destroyed map cannot report later progress");
 });
 
-test("saved map controller exposes the URL when clipboard access is denied", async () => {
-  const view = createView();
-  view.copyNamedMapLink = async (slug) => ({
-    copied: false,
-    url: `https://viewer.example/maps/${slug}`,
-  });
-  const controller = createController({
-    view, namedMapSlug: "survey", restoreSharedMap: true,
-    viewport: { snapshot: () => ({
-      center: { latitude: 0, longitude: 0 }, zoom: 2,
-    }) },
-    mapLayers: { retainedRecords: [] },
-    catalogVisualization: {},
-    catalogItems: {},
-    viewerVersion: "0.2.0",
-    viewerOrigin: "https://viewer.example",
-  });
-
-  await controller.copyMapLink();
-
-  assert.equal(view.copyFallback, "https://viewer.example/maps/survey");
-  assert.equal(view.copied, undefined);
-});
-
 test("startup silently restores a valid remembered map through the transaction", async () => {
   const remembered = emptySavedMap(-15, 35, 6);
   const storage = createStorage(serializeSavedMapView(remembered));
@@ -1630,6 +1688,48 @@ test("remembered map persistence coalesces complete validated snapshots", async 
   ]);
 });
 
+test("reset undo restores a private pin only in the tab and reports an expired pin", async () => {
+  const storage = createStorage(), view = createView(), timers = createTimers();
+  const initial = emptySavedMap(0, 0, 2);
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const pin = {pinId: "a".repeat(32), shared: false, metadata: {name: "Rainfall", detail: "July"}};
+  const record = {pin, entry: {key: "rain", item: null, customName: "Summer rain", isCustom: true, visible: false, opacity: 0.4},
+    adapter: {exportSavedState: () => style}};
+  const records = [record], restored = [];
+  let expired = false;
+  const controller = createController({view, storage, initialViewport: initial.viewport,
+    viewerVersion: "1", viewerOrigin: initial.viewer.origin,
+    viewport: {snapshot: () => initial.viewport, restore() {}},
+    catalogVisualization: {clear() { records.length = 0; }},
+    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    pinForRecord: candidate => candidate.pin,
+    restorePin: async (layer, isCurrent) => {
+      if (expired) throw new Error("This pin has expired.");
+      assert.equal(isCurrent(), true);
+      restored.push(layer);
+      records.push(record);
+      return record.entry.key;
+    },
+    setTimer: timers.setTimer.bind(timers), clearTimer: timers.clearTimer.bind(timers),
+  });
+  await controller.resetView();
+  assert.equal(records.length, 0);
+  await controller.undoReset();
+  assert.deepEqual(restored, [{pinId: pin.pinId, customName: "Summer rain", isCustom: true, visible: false, opacity: 0.4, style}]);
+  assert.equal(records.length, 1);
+  timers.runOnly();
+  expired = true;
+  await controller.resetView();
+  await controller.undoReset();
+  assert.equal(records.length, 0);
+  assert.match(view.result.details.join(" "), /expired/);
+  timers.runOnly();
+  assert.ok(storage.writes.length >= 4);
+  for (const write of storage.writes) assert.deepEqual(JSON.parse(write).layers, []);
+  controller.destroy();
+});
+
 test("reset and one-step undo reuse complete validated restore documents", async () => {
   const initialViewport = {
     center: { latitude: 0, longitude: 0 }, zoom: 2,
@@ -1650,6 +1750,11 @@ test("reset and one-step undo reuse complete validated restore documents", async
     setLegendIncluded(key, value) { this.retainedRecords.find(record => record.entry.key === key).entry.legendIncluded = value; },
     commitStaged(staged) {
       this.retainedRecords = staged.map(({ record }) => record);
+      // Replacing the empty state with a layer changes the center of the uncovered map.
+      if (staged.length) {
+        const { center, zoom } = currentViewport;
+        currentViewport = { center: { ...center, latitude: center.latitude + 0.85 }, zoom };
+      }
       calls.push(["commit", this.retainedRecords.map(({ entry }) => entry.item.id)]);
     },
   };
@@ -1681,8 +1786,26 @@ test("reset and one-step undo reuse complete validated restore documents", async
   const savedMap = emptySavedMap(1, 2, 3);
   const storage = createStorage();
   const timers = createTimers();
+  const drawingActions = [];
+  /** Simulate the center shift when the drawing warning changes the panel height.
+   * @param {boolean} available Whether the footer offers Undo reset.
+   * @param {boolean} [hasDrawings=false] Whether the deletion warning is visible.
+   * @return {void}
+   */
+  view.setResetUndoAvailable = (available, hasDrawings = false) => {
+    view.undoVisible = available;
+    const {center, zoom} = currentViewport;
+    currentViewport = {center: {...center, latitude: center.latitude + (hasDrawings ? 0.5 : -0.5)}, zoom};
+  };
   const controller = createController({
     view,
+    resetPersonalDrawings: async () => {
+      drawingActions.push("reset");
+      return {
+        restore: async () => { drawingActions.push("restore"); },
+        discard: () => { drawingActions.push("discard"); },
+      };
+    },
     viewport: {
       snapshot: () => currentViewport,
       restore(viewport) {
@@ -1716,6 +1839,7 @@ test("reset and one-step undo reuse complete validated restore documents", async
 
   assert.deepEqual(currentViewport, initialViewport);
   assert.deepEqual(mapLayers.retainedRecords, []);
+  assert.deepEqual(drawingActions, ["reset"]);
   assert.equal(view.undoVisible, true);
   assert.deepEqual(JSON.parse(storage.serialized).layers, []);
 
@@ -1729,9 +1853,11 @@ test("reset and one-step undo reuse complete validated restore documents", async
     "programmatic restore events must not consume reset undo",
   );
 
-  await controller.undoReset();
+  view.handlers.onResetOrUndo();
+  await flushAsyncWork();
 
   assert.deepEqual(currentViewport, workingViewport);
+  assert.deepEqual(drawingActions, ["reset", "restore"]);
   assert.deepEqual(
     mapLayers.retainedRecords.map(({ entry }) => entry.item),
     [item],
@@ -1761,6 +1887,16 @@ test("reset and one-step undo reuse complete validated restore documents", async
     true,
     "reset undo remains available until it is used or replaced",
   );
+
+  mapLayers.retainedRecords.push(originalRecord);
+  assert.deepEqual(drawingActions, ["reset", "restore", "reset"]);
+  controller.scheduleRemember();
+  assert.equal(view.undoVisible, false, "adding a layer immediately ends the previous reset");
+  assert.deepEqual(drawingActions, ["reset", "restore", "reset", "discard"]);
+  mapLayers.retainedRecords.pop();
+  controller.scheduleRemember();
+  await controller.undoReset();
+  assert.deepEqual(mapLayers.retainedRecords, [], "removing that layer cannot revive the old map");
 });
 
 test("shared map links exclude private local annotation contents", async () => {

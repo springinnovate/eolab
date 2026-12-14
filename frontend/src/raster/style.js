@@ -38,7 +38,7 @@ import { DEFAULT_RASTER_PERCENTILES, estimateRasterHistogramPercentile } from ".
 /** Maximum range rows in one WMS appearance, in addition to the optional exact value. */
 export const MAX_RASTER_COLOR_RANGES = 16;
 
-/** Default three-stop raster style shown before statistics are available. */
+/** Three-stop template for the editor and for applying a source's starting palette. */
 export const DEFAULT_RASTER_STYLE = Object.freeze({
     minimum: 0,
     midpoint: 50,
@@ -51,7 +51,7 @@ export const DEFAULT_RASTER_STYLE = Object.freeze({
     maximumOpacity: 1
 });
 
-/** Named palette applied to newly created and explicitly reset raster styles. */
+/** Palette matching the template before a raster is selected. */
 export const DEFAULT_RASTER_PALETTE_NAME = "blue-yellow-red";
 
 /** Named color palettes available from the raster appearance controls. */
@@ -91,6 +91,36 @@ export const RASTER_COLOR_PALETTES = Object.freeze({
         minimumColor: "#1a9850",
         midpointColor: "#fee08b",
         maximumColor: "#8c510a"
+    }),
+    "dry-wet": Object.freeze({
+        label: "Dry–wet",
+        minimumColor: "#914612",
+        midpointColor: "#f7f2df",
+        maximumColor: "#006d71"
+    }),
+    blues: Object.freeze({
+        label: "Blues",
+        minimumColor: "#dceff9",
+        midpointColor: "#50a6d4",
+        maximumColor: "#073a78"
+    }),
+    greens: Object.freeze({
+        label: "Greens",
+        minimumColor: "#eef5c6",
+        midpointColor: "#77ba64",
+        maximumColor: "#00553f"
+    }),
+    plum: Object.freeze({
+        label: "Plum",
+        minimumColor: "#f3eaf7",
+        midpointColor: "#b17ac3",
+        maximumColor: "#501762"
+    }),
+    "rust-indigo": Object.freeze({
+        label: "Rust–indigo",
+        minimumColor: "#b74315",
+        midpointColor: "#f5f3ee",
+        maximumColor: "#504198"
     })
 });
 

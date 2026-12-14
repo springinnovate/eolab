@@ -19,6 +19,12 @@ const READY_DIAGNOSTICS_DOCUMENT = {
   state: "ready",
   observedAt: "2026-08-21T20:15:30Z",
   metrics: {
+    queue: {
+      observedAt: "2026-08-21T20:15:34Z",
+      startedAt: "2026-08-21T19:00:00Z",
+      running: 0, waiting: 0, capacity: 64, dropped: 0,
+      latestRenderSeconds: 0.61, slowRenderSeconds: null,
+    },
     heap: {
       usedBytes: 768 * 1024 ** 2,
       committedBytes: 2 * 1024 ** 3,
@@ -72,6 +78,14 @@ test("rendering diagnostics parser accepts the unavailable variant", () => {
 
 test("rendering diagnostics parser rejects malformed or partial metrics", () => {
   const invalidDocuments = [
+    sample({ waiting: 1 }),
+    sample({ waiting: 0 }, "queued"),
+    sample({ waiting: 65 }),
+    sample({ running: 5 }),
+    sample({ dropped: -1 }),
+    sample({ observedAt: "yesterday" }),
+    sample({ slowRenderSeconds: 2 }, "pressure"),
+    sample({ latestRenderSeconds: -1 }),
     { ...READY_DIAGNOSTICS_DOCUMENT, state: "warming" },
     { ...READY_DIAGNOSTICS_DOCUMENT, observedAt: "yesterday" },
     {
@@ -182,116 +196,122 @@ test("loadRenderingDiagnostics rejects unavailable and malformed responses", asy
   );
 });
 
-test("rendering diagnostics view model gives every state visible text", () => {
-  for (const [state, label] of [
-    ["ready", "Ready"],
-    ["busy", "Busy"],
-    ["degraded", "Degraded"],
-  ]) {
-    const viewModel = buildRenderingDiagnosticsViewModel({
-      ...READY_DIAGNOSTICS_DOCUMENT,
-      state,
-    });
-    assert.equal(viewModel.stateClass, `is-${state}`);
-    assert.equal(viewModel.statusText, `Rendering: ${label}`);
-  }
+/**
+ * Sample one queue while keeping unrelated WMS callers and JVM readings fixed.
+ * @param {object} queue Fields changed on this poll.
+ * @param {string} state Server classification.
+ * @return {object} Browser response fixture.
+ */
+function sample(queue, state = "ready") {
+  return {
+    ...READY_DIAGNOSTICS_DOCUMENT,
+    state,
+    metrics: {
+      ...READY_DIAGNOSTICS_DOCUMENT.metrics,
+      queue: { ...READY_DIAGNOSTICS_DOCUMENT.metrics.queue, ...queue },
+    },
+  };
+}
 
-  const unavailable = buildRenderingDiagnosticsViewModel({
-    state: "unavailable",
-    observedAt: "2026-08-21T20:15:30Z",
-    metrics: null,
-  });
-  assert.equal(unavailable.stateClass, "is-unavailable");
-  assert.equal(unavailable.statusText, "Rendering: Unavailable");
-  assert.equal(unavailable.values.heap, "—");
-  assert.equal(unavailable.observedAtVerb, "Checked");
+test("only pressure, downtime and unknown status appear below the closed bar", () => {
+  const full = sample({ waiting: 64, running: 4, slowRenderSeconds: 2.001 }, "pressure");
+  const model = buildRenderingDiagnosticsViewModel(parseRenderingDiagnostics(full), 3);
+  assert.equal(model.statusText, "Queue full · 3 map requests dropped · Slow render (2.01 s)");
+  assert.equal(model.notice, "Map rendering queue full · 3 map requests dropped · Slow render (2.01 s)");
+  assert.equal(model.values.dropped, "3");
+  assert.equal(model.values.queue, "64 of 64 waiting · 4 of 4 slots in use");
+  assert.equal(model.waiting, "64/64");
+  assert.match(model.signal, /status-pressure/);
+  for (const [state, text] of [["down", "GeoServer is down"], ["unavailable", "Rendering status unknown"]]) {
+    const unavailable = buildRenderingDiagnosticsViewModel(parseRenderingDiagnostics({
+      state, observedAt: READY_DIAGNOSTICS_DOCUMENT.observedAt, metrics: null,
+    }));
+    assert.equal(unavailable.notice, text);
+    assert.equal(unavailable.values.heap, "—");
+    assert.equal(unavailable.observedAtVerb, "Checked");
+  }
+  for (const state of ["ready", "queued", "high_heap"]) {
+    const view = buildRenderingDiagnosticsViewModel(sample({ waiting: state === "queued" ? 12 : 0 }, state));
+    assert.equal(view.notice, "");
+  }
+});
+
+test("volume shades the dot without treating an ordinary render as pressure", () => {
+  const idle = buildRenderingDiagnosticsViewModel(READY_DIAGNOSTICS_DOCUMENT);
+  assert.equal(idle.ready, true);
+  assert.equal(idle.signal, "var(--status-success)");
+  const active = buildRenderingDiagnosticsViewModel(sample({ running: 2, capacity: 0 }));
+  assert.equal(active.running, "2");
+  assert.equal(active.ready, false);
+  assert.equal(active.notice, "");
+  assert.equal(active.signal, idle.signal);
+  const queued = buildRenderingDiagnosticsViewModel(sample({ waiting: 63, running: 2 }, "queued"));
+  assert.match(queued.signal, /max-orange\) 100%/);
+  assert.equal(queued.heapPercent, "19%");
 });
 
 test("rendering diagnostics view model names units and metric origins", () => {
-  const viewModel = buildRenderingDiagnosticsViewModel(
-    READY_DIAGNOSTICS_DOCUMENT,
-  );
-
-  assert.deepEqual(viewModel, {
-    state: "ready",
-    stateClass: "is-ready",
-    statusText: "Rendering: Ready",
-    observedAt: "2026-08-21T20:15:30Z",
-    observedAtText: "2026-08-21 20:15:30 UTC",
-    observedAtVerb: "Sampled",
-    values: {
-      heap: "768 MiB used / 2 GiB committed / 4 GiB max (18.8%)",
-      cpu: "21.3%",
-      requests: "2 active · render limit 4 · 1,234 completed",
-      latestGetMap: "842 ms",
-      failures: "2 / 67 recent GetMaps",
-      garbageCollection: "13 collections · 238 ms total",
-      threads: "44 live",
-      uptime: "1 d 2 h",
-    },
+  const viewModel = buildRenderingDiagnosticsViewModel(READY_DIAGNOSTICS_DOCUMENT);
+  assert.equal(viewModel.observedAtText, "2026-08-21 20:15:30 UTC");
+  assert.equal(viewModel.observedAtVerb, "Queue checked 2026-08-21 20:15:34 UTC · JVM sampled");
+  assert.deepEqual(viewModel.values, {
+    queue: "0 of 64 waiting · 0 of 4 slots in use",
+    latest: "0.61 s without queue time",
+    dropped: "—",
+    heap: "768 MiB used / 2 GiB committed / 4 GiB max (18.8%)",
+    cpu: "21.3%",
+    requests: "2 active · render limit 4 · 1,234 completed",
+    latestGetMap: "842 ms",
+    failures: "2 / 67 recent GetMaps",
+    garbageCollection: "13 collections · 238 ms total",
+    threads: "44 live",
+    uptime: "1 d 2 h",
   });
 });
 
-test("generic unavailability never displays stale metric values", () => {
-  assert.deepEqual(buildUnavailableRenderingDiagnosticsViewModel(), {
-    state: "unavailable",
-    stateClass: "is-unavailable",
-    statusText: "Rendering: Unavailable",
-    observedAt: null,
-    observedAtText: null,
-    observedAtVerb: null,
-    values: {
-      heap: "—",
-      cpu: "—",
-      requests: "—",
-      latestGetMap: "—",
-      failures: "—",
-      garbageCollection: "—",
-      threads: "—",
-      uptime: "—",
-    },
-  });
-});
-
-test("diagnostics DOM state replaces values without repeating announcements", () => {
+test("diagnostics clear stale values and only announce changes to causes", () => {
   const elements = createDiagnosticsElements();
-  const ready = buildRenderingDiagnosticsViewModel(
-    READY_DIAGNOSTICS_DOCUMENT,
-  );
-  applyRenderingDiagnosticsViewModel(elements, ready);
-
-  assert.equal(elements.disclosure.classList.contains("is-ready"), true);
-  assert.equal(elements.stateText.textContent, "Rendering: Ready");
-  assert.equal(elements.stateAnnouncement.textContent, "Rendering: Ready");
+  const apply = model => applyRenderingDiagnosticsViewModel(elements, model);
+  const ready = buildRenderingDiagnosticsViewModel(READY_DIAGNOSTICS_DOCUMENT);
+  apply(ready);
+  assert.equal(elements.ready.hidden, false);
+  assert.equal(elements.notice.hidden, true);
+  assert.equal(elements.stateAnnouncement.textContent, "Rendering ready");
   assert.equal(elements.values.heap.textContent, ready.values.heap);
-  assert.equal(elements.observed.hidden, false);
   assert.equal(elements.observedAt.dateTime, ready.observedAt);
 
-  const busy = buildRenderingDiagnosticsViewModel({
-    ...READY_DIAGNOSTICS_DOCUMENT,
-    state: "busy",
-  });
-  applyRenderingDiagnosticsViewModel(elements, busy);
-  assert.equal(elements.disclosure.classList.contains("is-ready"), false);
-  assert.equal(elements.disclosure.classList.contains("is-busy"), true);
-  assert.equal(elements.stateAnnouncement.textContent, "Rendering: Busy");
-
-  elements.stateAnnouncement.textContent = "announcement unchanged";
-  applyRenderingDiagnosticsViewModel(elements, busy);
-  assert.equal(
-    elements.stateAnnouncement.textContent,
-    "announcement unchanged",
-  );
-
-  const unavailable = buildUnavailableRenderingDiagnosticsViewModel();
-  applyRenderingDiagnosticsViewModel(elements, unavailable);
-  assert.equal(elements.disclosure.classList.contains("is-ready"), false);
-  assert.equal(elements.disclosure.classList.contains("is-unavailable"), true);
-  assert.equal(elements.stateText.textContent, "Rendering: Unavailable");
+  for (const duration of [2.35, 3.15]) {
+    apply(buildRenderingDiagnosticsViewModel(sample({ slowRenderSeconds: duration }, "pressure")));
+    assert.equal(elements.notice.hidden, false);
+    assert.equal(elements.notice.textContent, "Slow render (" + duration + " s)");
+  }
+  assert.equal(elements.stateAnnouncement.writes, 2);
+  apply(buildUnavailableRenderingDiagnosticsViewModel());
+  assert.equal(elements.notice.textContent, "Rendering status unknown");
+  assert.equal(elements.region.dataset.rendering, "unavailable");
+  assert.equal(elements.numbers.hidden, true);
   assert.equal(elements.values.heap.textContent, "—");
+  assert.equal(elements.heapFill.style.width, "0%");
   assert.equal(elements.observed.hidden, true);
   assert.equal(elements.observedAt.textContent, "");
   assert.equal(Object.hasOwn(elements.observedAt, "dateTime"), false);
+  apply(ready);
+  assert.equal(elements.notice.hidden, true);
+  assert.equal(elements.numbers.hidden, false);
+  assert.equal(elements.stateAnnouncement.textContent, "Rendering ready");
+
+  apply(buildRenderingDiagnosticsViewModel(sample({ waiting: 1, running: 4 }, "queued")));
+  assert.equal(elements.stateAnnouncement.textContent, "Map requests are waiting");
+  const waitingWrites = elements.stateAnnouncement.writes;
+  for (const running of [4, 2]) {
+    apply(buildRenderingDiagnosticsViewModel(sample({ running })));
+    assert.equal(elements.ready.hidden, true);
+    assert.equal(elements.stateAnnouncement.textContent, "Map rendering in progress");
+  }
+  assert.equal(elements.stateAnnouncement.writes, waitingWrites + 1);
+  apply(ready);
+  assert.equal(elements.stateAnnouncement.textContent, "Rendering ready");
+  assert.equal(elements.stateAnnouncement.writes, waitingWrites + 2);
 });
 
 test("diagnostic formatters always show explicit units", () => {
@@ -312,17 +332,48 @@ test("diagnostic formatters always show explicit units", () => {
   assert.equal(formatDiagnosticUptime(93780), "1 d 2 h");
 });
 
-test("rendering warnings stay visible and recovery remains a polite hidden announcement", () => {
-  const elements = createDiagnosticsElements();
-  for (const state of ["busy", "degraded", "unavailable", "ready"]) {
-    const model = state === "unavailable"
-      ? buildUnavailableRenderingDiagnosticsViewModel()
-      : buildRenderingDiagnosticsViewModel({ ...READY_DIAGNOSTICS_DOCUMENT, state });
-    applyRenderingDiagnosticsViewModel(elements, model);
-    assert.equal(elements.stateAnnouncement.classList.contains("visually-hidden"), state === "ready");
-    assert.equal(elements.stateAnnouncement.textContent, model.statusText);
-    assert.equal(elements.disclosure.open, undefined, "Status updates must not force details open");
-  }
+test("poll on load, report new drops once, then return to idle after recovery", async () => {
+  const clock = createFakeClock();
+  const drops = [];
+  const samples = [sample({ dropped: 10 }), sample({ dropped: 10, running: 2 }),
+    sample({ dropped: 13 }), sample({ dropped: 13 }),
+    sample({ startedAt: "2026-08-21T20:14:30Z", dropped: 1 })];
+  const poller = new RenderingDiagnosticsPoller(
+    async () => samples.shift(),
+    (_, count) => drops.push(count),
+    () => assert.fail("Expected a sample"), { clock },
+  );
+  const mode = { pageVisible: true, expanded: false };
+  poller.setMode(mode);
+  await flushPromises();
+  poller.setMode({ ...mode, loading: true });
+  await flushPromises();
+  assert.equal(clock.nextTimerAt(), 1000);
+  poller.setMode(mode);
+  await flushPromises();
+  assert.equal(clock.nextTimerAt(), 1000);
+  clock.advanceTo(1000);
+  await flushPromises();
+  assert.equal(clock.nextTimerAt(), 16000);
+  clock.advanceTo(16000);
+  await flushPromises();
+  assert.deepEqual(drops, [null, 0, 3, 0, null]);
+  poller.stop();
+});
+
+test("a stalled poll clears old readings and continues checking while collapsed", async () => {
+  const clock = createFakeClock();
+  let failures = 0;
+  const poller = new RenderingDiagnosticsPoller(
+    signal => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    () => assert.fail("Expected the request to time out"), () => failures++, { clock },
+  );
+  poller.setMode({ pageVisible: true, expanded: false });
+  clock.advanceTo(5000);
+  await flushPromises();
+  assert.equal(failures, 1);
+  assert.equal(clock.nextTimerAt(), 6000);
+  poller.stop();
 });
 
 test("diagnostics poll immediately, slowly while collapsed, and quickly while open", async () => {
@@ -355,6 +406,7 @@ test("diagnostics poll immediately, slowly while collapsed, and quickly while op
   poller.setMode({ pageVisible: true, expanded: true });
   await flushPromises();
   assert.equal(requests.length, 3);
+  assert.equal(clock.nextTimerAt() - clock.time, 1000);
   assert.equal(
     clock.nextTimerAt(),
     RENDERING_DIAGNOSTICS_COLLAPSED_POLL_MILLISECONDS +
@@ -466,54 +518,27 @@ function createFakeClock() {
 }
 
 function createDiagnosticsElements() {
-  const classNames = new Set();
-  const announcementClasses = new Set(["visually-hidden"]);
-  const element = (textContent = "") => ({
-    textContent,
+  const element = () => ({
+    textContent: "",
+    parentElement: { classList: { toggle() {} } },
     hidden: false,
-    removeAttribute(name) {
-      delete this[name === "datetime" ? "dateTime" : name];
-    },
+    removeAttribute(name) { delete this[name === "datetime" ? "dateTime" : name]; },
   });
   return {
-    disclosure: {
-      classList: {
-        add(...names) {
-          for (const name of names) classNames.add(name);
-        },
-        remove(...names) {
-          for (const name of names) classNames.delete(name);
-        },
-        contains(name) {
-          return classNames.has(name);
-        },
-      },
-    },
-    stateText: element("Rendering: Checking"),
+    region: { dataset: {}, style: { setProperty() {} } },
+    stateText: element(), notice: element(), numbers: element(), grid: element(),
+    resources: element(), noReading: element(), ready: element(), slots: element(),
+    running: element(), waiting: element(), heapPercent: element(), heapFill: { style: {} },
     stateAnnouncement: {
-      ...element(),
-      classList: {
-        toggle(name, force) {
-          if (force) announcementClasses.add(name);
-          else announcementClasses.delete(name);
-        },
-        contains(name) {
-          return announcementClasses.has(name);
-        },
-      },
+      writes: 0,
+      get textContent() { return this.text; },
+      set textContent(value) { this.writes++; this.text = value; },
     },
-    observed: element(),
-    observedVerb: element(),
-    observedAt: element(),
+    observed: element(), observedVerb: element(), observedAt: element(),
     values: {
-      heap: element(),
-      cpu: element(),
-      requests: element(),
-      latestGetMap: element(),
-      failures: element(),
-      garbageCollection: element(),
-      threads: element(),
-      uptime: element(),
+      heap: element(), cpu: element(), requests: element(), latestGetMap: element(),
+      failures: element(), queue: element(), latest: element(), dropped: element(),
+      garbageCollection: element(), threads: element(), uptime: element(),
     },
   };
 }

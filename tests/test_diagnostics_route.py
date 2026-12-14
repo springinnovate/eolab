@@ -50,7 +50,16 @@ def test_rendering_diagnostics_exposes_only_the_safe_summary(
     response_document = first_response.json()
     assert response_document["state"] == "ready"
     assert response_document["observedAt"].endswith("Z")
+    queue = response_document["metrics"]["queue"]
+    assert queue["observedAt"].endswith("Z")
+    assert queue["startedAt"].endswith("Z")
     assert response_document["metrics"] == {
+        "queue": {
+            "observedAt": queue["observedAt"],
+            "startedAt": queue["startedAt"],
+            "running": 0, "waiting": 0, "capacity": 64, "dropped": 0,
+            "latestRenderSeconds": None, "slowRenderSeconds": None,
+        },
         "heap": {
             "usedBytes": 268_435_456,
             "committedBytes": 536_870_912,
@@ -70,7 +79,10 @@ def test_rendering_diagnostics_exposes_only_the_safe_summary(
             "recentWindowSize": 0,
         },
     }
-    assert second_response.json() == response_document
+    second = second_response.json()
+    assert second["metrics"]["queue"]["observedAt"] >= queue["observedAt"]
+    assert second["observedAt"] == response_document["observedAt"]
+    assert second["metrics"]["queue"]["startedAt"] == queue["startedAt"]
     assert len(requests) == 2
 
 
@@ -82,7 +94,7 @@ def test_rendering_diagnostics_exposes_only_the_safe_summary(
                 "eolab_jvm_process_cpu_load_ratio 0.125",
                 "eolab_jvm_process_cpu_load_ratio 0.9",
             ),
-            "busy",
+            "ready",
         ),
         (
             VALID_GEOSERVER_METRICS.replace(
@@ -92,7 +104,7 @@ def test_rendering_diagnostics_exposes_only_the_safe_summary(
                 "eolab_jvm_heap_committed_bytes 536870912",
                 "eolab_jvm_heap_committed_bytes 1073741824",
             ),
-            "degraded",
+            "ready",
         ),
     ),
     ids=("high-cpu", "high-heap"),
@@ -103,7 +115,7 @@ def test_rendering_diagnostics_classifies_resource_pressure(
     metrics_document: str,
     version_file_path: Path,
 ) -> None:
-    """Distinguish a responsive but busy or degraded renderer from downtime."""
+    """Do not warn on a single resource spike."""
 
     def diagnostics_response(request: httpx2.Request) -> httpx2.Response:
         if request.url.port == 9404:

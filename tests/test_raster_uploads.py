@@ -2,6 +2,8 @@
 
 import hashlib
 from pathlib import Path
+import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -12,13 +14,18 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
-from eolab_app.raster_uploads import RasterUploadStore
+from eolab_app.execution import bounded_process
+from eolab_app.raster_uploads import RasterUploadStore, inspect_raster_mask
 from eolab_app.routes.browser_identity import COOKIE
 from eolab_app.routes.raster_uploads import create_raster_uploads_router
 from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.routes.vector_uploads import create_vector_uploads_router
-from eolab_app.upload_storage import UploadStorage
-from eolab_app.vector_uploads import VectorUploadStore
+from eolab_app.upload_storage import PendingUpload, UploadStorage
+from eolab_app.vector_uploads import (
+    VectorUploadStore,
+    convert_geojson,
+    inspect_geopackage,
+)
 from raster_source_support import LocalReadSlots
 from test_vector_uploads import HEADERS, write_layer
 
@@ -30,6 +37,8 @@ def mask_bytes(
     dtype: str = "uint8",
     count: int = 1,
     crs: str | None = "EPSG:4326",
+    bigtiff: str = "NO",
+    endianness: str = "NATIVE",
 ) -> bytes:
     """Write a small real mask containing a candidate reference and a NoData cell.
 
@@ -39,6 +48,8 @@ def mask_bytes(
         dtype: Native data type for admission tests.
         count: Number of bands to write.
         crs: Declared spatial reference, or None for an invalid mask.
+        bigtiff: Request BigTIFF with YES or classic TIFF with NO.
+        endianness: TIFF byte order selected by the writer.
 
     Returns:
         Complete GeoTIFF bytes after the native writer closes.
@@ -58,6 +69,8 @@ def mask_bytes(
         transform=from_origin(-4, 4, 1, 1),
         nodata=255,
         compress="deflate",
+        bigtiff=bigtiff,
+        endianness=endianness,
     ) as dataset:
         dataset.write(values)
     return path.read_bytes()
@@ -94,16 +107,22 @@ def upload_client(
     return TestClient(application, base_url="https://testserver")
 
 
+@pytest.mark.parametrize("bigtiff", ["YES", "NO"])
+@pytest.mark.parametrize("endianness", ["LITTLE", "BIG"])
 def test_binary_mask_is_private_immutable_and_visible_in_shared_inventory(
-    tmp_path: Path,
+    tmp_path: Path, bigtiff: str, endianness: str
 ) -> None:
     """Admit a mask once and preserve its bytes, privacy and combined usage metadata.
 
     Args:
         tmp_path: Disposable upload storage and GeoTIFF fixture.
+        bigtiff: File format requested from the TIFF writer.
+        endianness: Byte order of the uploaded mask.
     """
     storage = UploadStorage(tmp_path / "uploads")
-    body = mask_bytes(tmp_path / "reference.tif")
+    body = mask_bytes(
+        tmp_path / "reference.tif", bigtiff=bigtiff, endianness=endianness
+    )
     with upload_client(storage) as client:
         response = client.post(
             "/api/raster-uploads",
@@ -181,11 +200,11 @@ def test_compressed_mask_is_checked_against_decoded_size(tmp_path: Path) -> None
 def test_unavailable_inspection_releases_staging_for_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep scheduler failures private and accept the original when capacity recovers.
+    """Reject disguised files before scheduling and retry valid masks after an outage.
 
     Args:
         tmp_path: Isolated upload volume and real binary mask fixture.
-        monkeypatch: Fail only the first request's scheduling boundary.
+        monkeypatch: Make native worker scheduling unavailable during admission.
     """
     from eolab_jobs.scheduling import RequestSchedulerUnavailable
 
@@ -196,6 +215,15 @@ def test_unavailable_inspection_releases_staging_for_retry(
             unavailable.setattr(
                 LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
             )
+            disguised = client.post(
+                "/api/raster-uploads?name=Mask.tif",
+                headers={**HEADERS, "Content-Type": "image/tiff"},
+                content=b"plain text",
+            )
+            assert disguised.status_code == 422, disguised.text
+            assert disguised.headers["cache-control"] == "private, no-store"
+            assert str(tmp_path) not in disguised.text
+            assert list(storage.root.glob("*/.pending-*")) == []
             rejected = client.post(
                 "/api/raster-uploads?name=Mask", headers=HEADERS, content=body
             )
@@ -262,6 +290,48 @@ def test_polygons_and_rasters_share_slots_and_deletion_frees_one(
             content=raster,
         )
         assert replacement.status_code == 201, replacement.text
+
+
+def test_workers_reject_files_if_linux_cannot_limit_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject valid uploads if the child cannot enforce its memory ceiling.
+
+    Args:
+        tmp_path: Staged files for each native inspection entry point.
+        monkeypatch: Simulate Linux resource limits without changing the test process.
+    """
+    mask, layer, document = (tmp_path / name for name in ("a.tif", "a.gpkg", "a.json"))
+    mask_bytes(mask)
+    original = write_layer(layer)
+    body = b'{"type":"Polygon","coordinates":[[[0,0],[1,0],[0,1],[0,0]]]}'
+    document.write_bytes(body)
+    pending = PendingUpload(
+        "a" * 64,
+        "vector",
+        tmp_path,
+        document,
+        len(body),
+        hashlib.sha256(body).hexdigest(),
+    )
+    resource = Mock(RLIMIT_AS=9, RLIM_INFINITY=-1)
+    resource.getrlimit.side_effect = [(-1, -1), (1024**3, -1), (1024**3, 1024**3)]
+    resource.setrlimit.side_effect = OSError("limit unavailable")
+    monkeypatch.setitem(sys.modules, "resource", resource)
+    monkeypatch.setattr(bounded_process, "sys", SimpleNamespace(platform="linux"))
+    result = Mock()
+    convert_geojson(result, pending, 1024**2)
+    assert result.put.call_args.args[0][0] == 422
+    assert document.read_bytes() == body
+    inspect_geopackage(result, layer, len(original))
+    assert isinstance(result.put.call_args.args[0], str)
+    inspect_raster_mask(result, mask, 1024**2, 1024**2)
+    assert result.put.call_count == 3
+    assert isinstance(result.put.call_args.args[0], str)
+    assert [call.args for call in resource.setrlimit.call_args_list] == [
+        (resource.RLIMIT_AS, (limit, limit))
+        for limit in (2 * 1024**3, 1024**3, 1024**3)
+    ]
 
 
 def test_native_blocks_are_bounded_before_pixel_decoding(tmp_path: Path) -> None:

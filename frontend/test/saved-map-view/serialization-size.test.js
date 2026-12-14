@@ -143,8 +143,8 @@ test("undo restores an oversized live map and completes its controls without rep
   const controller = new SavedMapViewController({
     view: {
       bind() {}, setBusy() {}, setUnavailableLayerCount() {},
-      showUndoReset() { undoVisible = true; },
-      hideUndoReset() { undoVisible = false; },
+      /** @param {boolean} available Whether the footer offers Undo reset. @return {void} */
+      setResetUndoAvailable(available) { undoVisible = available; },
       showError(error) { assert.fail(error.message); },
     },
     viewport: { snapshot: () => oversized.viewport, restore() {} },

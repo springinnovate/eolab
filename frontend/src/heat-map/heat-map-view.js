@@ -176,13 +176,23 @@ export class HeatMapView {
     showRow(row, card, state) {
         const get = s => card.querySelector(s), cutoff = heatCutoff(row, state.overall), unit = row.valueUnit ?? "";
         const label = row.custom ? "Custom" : "Default";
-        const rank = row.custom && row.unit === "value" ? "" : " " + heatPercentileLabel(row.custom ? row.percentile : state.overall);
-        const sample = rank && cutoff !== null && row.stats.estimated
-            ? ` · estimated from ${row.stats.validSampleCount.toLocaleString()} valid ${row.stats.validSampleCount === 1 ? "pixel" : "pixels"}` : "";
+        const enteredValue = row.custom && row.unit === "value";
+        const percentile = row.custom ? row.percentile : state.overall;
+        const rank = enteredValue ? "" : " " + heatPercentileLabel(percentile);
+        let estimate = "";
+        if (!enteredValue && cutoff !== null) {
+            const stats = row.stats;
+            if (stats.estimated) {
+                estimate = ` · estimated from ${stats.validSampleCount.toLocaleString()} valid ${stats.validSampleCount === 1 ? "pixel" : "pixels"}`;
+            } else if (stats.sampleMinimum !== stats.sampleMaximum && stats.histogram.integerBinWidth !== 1 &&
+                ![0, 5, 50, 95, 100].includes(percentile)) {
+                estimate = " · estimated from the histogram";
+            }
+        }
         get(".raster-histogram-summary-name").textContent = row.label;
         get(".raster-histogram-summary-status").textContent = (row.included ? "" : "Excluded · ") + label + rank +
             (cutoff === null ? " · " + (row.failure ?? (row.stats ? "No valid values" : "Waiting for histogram")) :
-                " · " + (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, 4, unit) + sample);
+                " · " + (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, 17, unit) + estimate);
         const check = get('[type="checkbox"]'); check.checked = row.included; check.setAttribute("aria-label", "Include " + row.label);
         const open = state.openKey === row.key;
         get(".raster-histogram-summary-select").setAttribute("aria-expanded", String(open));

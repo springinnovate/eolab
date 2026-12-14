@@ -99,7 +99,8 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     const catalogState = requireMarkupPosition("system-state");
     const renderingState = requireMarkupPosition("rendering-diagnostics");
 
-    assert.ok(panel.start < operationalStatus.start);
+    const toggle = requireElementRange("toggle-operational-status");
+    assert.ok(panel.start < toggle.start && toggle.end < operationalStatus.start);
     assert.ok(operationalStatus.start < catalogState);
     assert.ok(catalogState < renderingState);
     assert.ok(renderingState < operationalStatus.end);
@@ -110,8 +111,10 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
         panel.source,
-        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Catalog &amp; rendering\s*<\/button>/s
+        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>/s
     );
+    assert.match(toggle.source, /<svg[^>]*aria-hidden="true".*?<\/svg>.*?Catalog &amp; rendering.*?<svg[^>]*class="map-panel-icon status-chevron"/s);
+    assert.match(requireElementRange("eomap-operational-status-body").source, /id="app-version"/);
     assert.match(
         panel.source,
         /id="eomap-operational-status-body"[^>]*aria-hidden="true"[^>]*hidden/s
@@ -247,10 +250,14 @@ test("the left style sheet works alongside the independently retained inspection
     assert.ok(colorMode.end < requireMarkupPosition("vector-label-enabled"));
     const histogram = requireElementRange("map-histogram-panel");
     const pairedStyle = requireElementRange("raster-bivariate-style-ranges");
+    const axes = requireElementRange("raster-bivariate-axes");
+    assert.ok(axes.start > histogram.start && axes.end < requireMarkupPosition("raster-bivariate-statistics"));
+    for (const id of ["raster-bivariate-x", "raster-bivariate-y", "swap-raster-bivariate-axes", "raster-bivariate-zoom"]) {
+        assert.match(axes.source, new RegExp(`id="${id}"`));
+    }
     assert.ok(pairedStyle.start > histogram.start && pairedStyle.end < histogram.end);
     for (const id of [
         "raster-bivariate-panel", "raster-bivariate-palette", "raster-bivariate-legend",
-        "swap-raster-bivariate-axes",
     ]) {
         assert.match(pairedStyle.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(editor.source, new RegExp(`id="${id}"`));
@@ -276,7 +283,7 @@ test("Map contents has one heading and collapse control with no nested list widg
     const stack = requireElementRange("raster-layer-stack");
     assert.doesNotMatch(rendering.source, /<h[1-6]\b|workspace-region-heading/);
     assert.match(rendering.source, /aria-labelledby="toggle-map-layers"/);
-    assert.match(rendering.source, /Your map has no layers\. Choose Add data or draw a polygon\./);
+    assert.match(rendering.source, /Your map has no layers\. Choose Add data to get started\./);
     assert.match(stack.source, /id="raster-layer-list" aria-label="Map layers"/);
     assert.match(stack.source, /id="raster-layer-stack-status"[^>]*role="status"/s);
     assert.doesNotMatch(stack.source, /aria-expanded|aria-controls/);
@@ -544,12 +551,13 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
         assert.ok(command.source.includes(`aria-keyshortcuts="${key}"`));
         assert.ok(command.source.includes(`<strong>${label}</strong>`));
-        assert.ok(command.source.includes(`<kbd aria-hidden="true">${key}</kbd>`));
+        assert.doesNotMatch(command.source, /<kbd\b/);
     }
     const heatMap = requireElementRange("open-heat-map");
     assert.ok(heatMap.source.includes("<small>See how many rasters meet their cutoffs at each location.</small>"));
     const shortcut = requireElementRange("sampler-pan");
     assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
+    assert.match(shortcut.source, />\s*Pan map\s*<\/button>/);
     assert.doesNotMatch(shortcut.source, /aria-label=/);
     assert.match(shortcut.source, /data-task-mode="pan"/);
     assert.equal(countMarkupId("task-pan-map"), 0);
@@ -689,7 +697,7 @@ test("Map layers puts the visibility and sort toolbar above the scrolling list",
     const listBody = requireElementRange("eomap-map-layers-body");
     assert.ok(layers.start < toolbar.start && toolbar.end < listBody.start);
     assert.doesNotMatch(listBody.source, /class="layer-columns"|Drawing order · top layer is in front/);
-    assert.doesNotMatch(requireElementRange("map-options").source, /map-layers-(show-all|hide-all|sort)/);
+    assert.doesNotMatch(MARKUP.match(/<footer class="panel-footer">.*?<\/footer>/s)[0], /map-layers-(show-all|hide-all|sort)/);
     for (const [id, text] of [
         ["map-layers-show-all", "Show all"], ["map-layers-hide-all", "Hide all"],
     ]) {
@@ -709,7 +717,7 @@ test("Map layers puts the visibility and sort toolbar above the scrolling list",
     }
 });
 
-test("Add data owns uploads and memberships, and Map layers owns new drawings", () => {
+test("Add data owns uploads, new drawings and shared layer memberships", () => {
     const layers = requireElementRange("eomap-map-layers-region");
     const annotations = requireElementRange("annotations-panel");
     const inspection = requireElementRange("map-inspection-panels");
@@ -723,13 +731,17 @@ test("Add data owns uploads and memberships, and Map layers owns new drawings", 
     assert.doesNotMatch(layers.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="create-annotation-layer"/);
     assert.match(uploads.source, /id="upload-polygons"[^>]*>Upload a file<\/button>/);
-    assert.match(layers.source, /id="draw-private-polygon"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*New drawing layer\s*<\/button>/s);
+    const drawings = requireElementRange("source-drawings");
+    assert.match(drawings.source, /id="draw-private-polygon"[^>]*>New drawing layer<\/button>/);
+    assert.doesNotMatch(layers.source, /id="draw-private-polygon"/);
     assert.doesNotMatch(layers.source, /Import polygons|id="(?:import-annotation-geojson|annotation-geojson-file)"/);
     assert.ok(annotations.start > inspection.start && annotations.end < inspection.end);
     for (const id of ["annotation-save-status", "annotation-panel-content"]) {
         assert.match(annotations.source, new RegExp(`id="${id}"`));
         assert.doesNotMatch(layers.source, new RegExp(`id="${id}"`));
     }
-    assert.match(annotations.source, /<details class="annotation-help"><summary>Help<\/summary>/);
+    assert.doesNotMatch(annotations.source, /<details class="annotation-help"/);
+    assert.match(annotations.source, /hidden polygons, names and notes/);
+    assert.match(annotations.source, /View polygons/);
     assert.doesNotMatch(MARKUP, /id="annotation-tools"/);
 });

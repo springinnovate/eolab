@@ -278,6 +278,20 @@ test("raster histogram hover styles emphasize only the active bar", () => {
   assert.match(stylesheet, /\.raster-histogram-threshold-target\s*\{[^}]*pointer-events:\s*all/s);
 });
 
+test("histogram labels and tooltips distinguish rare pixels from zero and full coverage", () => {
+  const {chart, documentContext} = createChart();
+  const statistics = {...RASTER_STATISTICS, validSampleCount: 65536,
+    histogram: {edges: [-0.5, 0.5, 1.5, 2.5], counts: [65535, 0, 1], integerBinWidth: 1}};
+  renderRasterHistogramChart(chart, statistics, DEFAULT_RASTER_STYLE, documentContext);
+  const bars = chart.children.filter(child => child.classNames.includes("raster-histogram-bar"));
+  const tooltip = chart.children.find(child => child.classNames.includes("chart-tooltip"));
+  for (const [index, share] of [">99.99%", "0.00%", "<0.01%"].entries()) {
+    assert.ok(bars[index].attributes.get("aria-label").includes(share + " of the valid sample"));
+    bars[index].dispatchEvent(new Event("pointermove"));
+    assert.ok(tooltip.children[2].textContent.includes(share + " of sample"));
+  }
+});
+
 test("log bar heights preserve signed bin positions, hover counts and style marker coordinates", () => {
   const {chart, documentContext} = createChart();
   const statistics = { ...RASTER_STATISTICS, validSampleCount: 10,

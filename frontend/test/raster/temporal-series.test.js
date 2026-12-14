@@ -69,8 +69,8 @@ function fixture({view: realView = null, server = new Map(), saved = new Map(), 
      * @return {Promise<void>} Input dispatch and its lifecycle callbacks have settled.
      */
     const tick = async () => { for (const [id, timer] of [...timers]) if (timer.delay <= 700) { timers.delete(id); timer.callback(); } await flush(); };
-    const finish = async (id, status, csvResult = null) => {
-        server.set(id, {...server.get(id), status, csvResult, result: status === "ready" ? {kind: "timeSeries"} : null});
+    const finish = async (id, status, csvResult = null, calculations = undefined) => {
+        server.set(id, {...server.get(id), status, csvResult, result: status === "ready" ? {kind: "timeSeries", calculations, url: `/api/processing/jobs/${id}/result`} : null});
         await jobs.refresh(); await flush();
     };
     const close = () => { calculations.destroy(); requests.destroy(); jobs.destroy(); };
@@ -433,6 +433,49 @@ test("completed statistics plot each prepared observation at its covered start a
     const [row] = h.view.state.rows;
     assert.deepEqual([row.label, row.xValue, row.key, row.value], ["2024", Date.parse(start), end, 24]);
     assert.equal(csvParse(h.controller.exportCsv())[0].interval_end_utc, end);
+});
+
+test("a maximum without calendar labels plots the covered interval rather than an instant at its end", async t => {
+    const h = fixture({variables: {temperature: {description: "Temperature", unit: "K", "eolab:time_support": "maximum"}}});
+    t.after(h.close);
+    await h.controller.chooseTimeRange(DATASET.key);
+    h.view.actions.onTemporalEdit({periodMode: "month", startTime: "2024-05-01T00:00", endTime: "2024-06-01T00:00"});
+    h.controller.updateSamplingForPanelVisibility(true); await h.tick();
+    const job = [...h.server.values()][0], calculations = h.submitted[0].calculations;
+    const start = "2024-05-31T00:00:00+00:00", end = "2024-06-01T00:00:00+00:00";
+    const csv = csvFormat([{time_utc: end, interval_start_utc: start, interval_end_utc: end,
+        calculation: calculations[0].label, expression: calculations[0].expression, value: "285", unit: "K", state: "ok", aggregates: "[]"}]);
+    const reader = new ProcessingApiClient(async () => new Response(csv), null);
+    const result = await reader.readTemporalStackRows({...job, result: {url: `/api/processing/jobs/${job.jobId}/result`, calculations}});
+    await h.finish(job.jobId, "ready", result);
+    const [row] = h.view.state.rows;
+    assert.equal(row.key, end);
+    assert.equal(row.xValue, Date.parse(start));
+    assert.match(row.label, /2024-05-31.*2024-06-01.*end excluded/);
+});
+
+test("saved labels with spreadsheet prefixes retain the original result after a local rename", async () => {
+    const h = fixture();
+    try {
+        await h.controller.chooseTimeRange(DATASET.key);
+        h.view.actions.onTemporalEdit({periodMode: "month", startTime: "2000-01-01T00:00", endTime: "2000-02-01T00:00"});
+        h.view.actions.onEditFormula(1, {label: "=Canopy temperature"});
+        h.controller.updateSamplingForPanelVisibility(true); await h.tick();
+        const job = [...h.server.values()][0];
+        const calculations = [{label: "=Canopy temperature", expression: "mean(a)"}];
+        const csv = csvFormat([{time_utc: "2000-01-01T00:00:00Z", calculation: "'=Canopy temperature",
+            expression: "mean(a)", value: "298.5", unit: "K", state: "ok", aggregates: "[]"}]);
+        const reader = new ProcessingApiClient(async () => new Response(csv), null);
+        h.api.readTemporalStackRows = reader.readTemporalStackRows.bind(reader);
+        await h.finish(job.jobId, "ready", null, calculations);
+        assert.equal(h.view.state.rows[0].value, 298.5);
+        assert.equal(csvParse(h.controller.exportCsv())[0].calculation, "'=Canopy temperature");
+        h.view.actions.onEditFormula(1, {label: "Canopy average"}); await h.tick();
+        const [row] = csvParse(h.controller.exportCsv());
+        assert.deepEqual([row.calculation, row.value, row.unit], ["Canopy average", "298.5", "K"]);
+        assert.equal(h.submitted.length, 1);
+        assert.equal(calculations[0].label, "=Canopy temperature");
+    } finally { h.close(); }
 });
 
 test("completed temporal statistics can be repeated without another run or download and keep exact CSV rows", async () => {
