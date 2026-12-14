@@ -378,6 +378,9 @@ test("editing a preset updates rows and CSV without replacing an explicit name",
     const h = fixture();
     h.controller.addFormula("area-threshold");
     h.controller.editFormula(2, {expression: "areaha(a > 25)"});
+    h.controller.addFormula("percent");
+    h.controller.editFormula(3, {threshold: 25});
+    h.controller.editFormula(3, {expression: "max(a)"});
     h.controller.editFormula(1, {label: "My statistic"});
     h.controller.editFormula(1, {expression: "sum(a)"});
     await h.open();
@@ -386,6 +389,8 @@ test("editing a preset updates rows and CSV without replacing an explicit name",
     assert.equal(h.view.state.statistics[1].rows[0].statisticLabel, "Area above 25");
     assert.match(h.controller.exportCsv(), /"Area above 25","areaha\(a > 25\)"/);
     assert.match(h.controller.exportCsv(), /"My statistic","sum\(a\)"/);
+    assert.equal(h.view.state.statistics[2].rows[0].statisticLabel, "Maximum");
+    assert.match(h.controller.exportCsv(), /"Maximum","max\(a\)"/);
     h.close();
 });
 
