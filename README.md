@@ -441,7 +441,7 @@ In `/admin-eolab`, open **Catalog access keys**, choose a scanned folder group a
 
 Select **Allow Ask EOLab** when issuing a key for the adviser. Choose **No folders** for a recipient working with public data, or select a folder group to grant both permissions.
 
-To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day (default 100). Zero stops spending.
+To enable the adviser, set the server's `EOLAB_OPENAI_API_KEY` secret and `EOLAB_OPENAI_MODEL` to a Responses API model that supports function calling. Set `EOLAB_ASK_DAILY_CALLS` to the site's allowance of provider requests per UTC day (default 10,000). Zero stops spending.
 
 All browsers using the same access key share its limits. Set `EOLAB_ASK_KEY_CALLS_PER_MINUTE` for any rolling 60 seconds (default 16) and `EOLAB_ASK_KEY_DAILY_CALLS` for each UTC day (default 32). Both must be positive integers. One question can use up to eight provider requests, including follow-ups after lookups. Each attempt counts even if it fails or you cancel it. Requests blocked by a limit cost nothing. You can edit and resend the question when the limit clears.
 

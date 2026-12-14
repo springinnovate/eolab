@@ -255,7 +255,7 @@ class Settings:
     jobs_max_timeout_seconds: float = 300
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = ""
-    ask_daily_calls: int = 100
+    ask_daily_calls: int = 10_000
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
 
@@ -591,7 +591,9 @@ def load_settings(
         admin_password=os.environ.get("ADMIN_PASSWORD", ""),
         openai_api_key=os.environ.get("EOLAB_OPENAI_API_KEY", "").strip(),
         openai_model=os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
-        ask_daily_calls=int(os.environ.get("EOLAB_ASK_DAILY_CALLS", "100")),
+        ask_daily_calls=int(
+            os.environ.get("EOLAB_ASK_DAILY_CALLS", Settings.ask_daily_calls)
+        ),
         ask_key_calls_per_minute=int(
             os.environ.get(
                 "EOLAB_ASK_KEY_CALLS_PER_MINUTE", Settings.ask_key_calls_per_minute

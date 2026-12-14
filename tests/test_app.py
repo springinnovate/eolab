@@ -75,7 +75,21 @@ def test_configuration_endpoint_reads_environment(
     monkeypatch: pytest.MonkeyPatch,
     version_file_path: Path,
 ) -> None:
-    """Expose the deployment environment through the public configuration."""
+    """Check Ask defaults and overrides while keeping server settings private.
+
+    Args:
+        configured_environment: Complete baseline environment fixture.
+        monkeypatch: Isolates deployment settings for this test.
+        version_file_path: Version file for the test application.
+    """
+    monkeypatch.delenv("EOLAB_ASK_DAILY_CALLS", raising=False)
+    monkeypatch.delenv("EOLAB_ASK_KEY_CALLS_PER_MINUTE", raising=False)
+    monkeypatch.delenv("EOLAB_ASK_KEY_DAILY_CALLS", raising=False)
+    defaults = load_settings(version_file_path)
+    assert defaults.ask_daily_calls == 10_000
+    assert defaults.ask_key_calls_per_minute == 16
+    assert defaults.ask_key_daily_calls == 32
+
     monkeypatch.setenv("APP_TITLE", "WWF EOLab")
     monkeypatch.setenv("CATALOG_URL", "https://catalog.example.test")
     monkeypatch.setenv("EOLAB_OPENAI_API_KEY", "test-only-provider-credential")
