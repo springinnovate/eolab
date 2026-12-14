@@ -63,6 +63,8 @@ test("real shell controls expose linked role filters and preserve intervention i
     const document = new SummaryControlDocument(), view = new PlanningView(document), events = [];
     view.bind({onOpen: () => events.push("open"), onClose: () => events.push("close"), onFilter: role => events.push(role), onIntervention: (...values) => events.push(values), onSave: () => events.push("save")});
     const state = editorState(); view.render(state, new Map());
+    const guidance = view.form.children.map(child => child.textContent).join(" ");
+    assert.match(guidance, /link.*browser.*scenarios.*private/i);
     assert.equal(view.title.value, state.draft.title); assert.equal(view.aoi.value, "custom"); assert.equal(view.parcels.value, "custom");
     assert.equal(view.aoiSummary.textContent, "Region is north"); assert.equal(view.parcelSummary.textContent, "Region is north");
     view.openButton.dispatchEvent(new Event("click")); view.aoiFilter.dispatchEvent(new Event("click")); view.parcelFilter.dispatchEvent(new Event("click"));

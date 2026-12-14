@@ -95,7 +95,11 @@ export class PlanningView {
         this.saveButton = this.element("button", "Save planning tool", "planning-action planning-primary"); this.saveButton.type = "submit";
         this.saveStatus = this.element("span", "", "planning-help");
         const saveActions = this.element("div", "", "planning-actions"); saveActions.append(this.saveButton, this.saveStatus);
-        this.form.append(this.back, this.field("planning-title", "Planning tool name", this.title), areaGroup, interventions, saveActions);
+        const saveHelp = this.element("p", "Anyone with the scenarios link can open the latest saved tool. " +
+            "Use this browser to edit it. Participants’ scenarios stay private.", "planning-help");
+        saveHelp.id = "planning-save-help";
+        this.saveButton.setAttribute("aria-describedby", saveHelp.id);
+        this.form.append(this.back, this.field("planning-title", "Planning tool name", this.title), areaGroup, interventions, saveHelp, saveActions);
         this.form.addEventListener("submit", event => { event.preventDefault(); this.callbacks.onSave(); });
         this.panel.append(header, this.error, this.message, this.library, this.form);
         this.openListener = () => this.callbacks.onOpen();

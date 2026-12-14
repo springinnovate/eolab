@@ -323,7 +323,7 @@ export class PlanningController {
             draft.interventions = structuredClone(record.interventions);
             this.savedLayers = new Map(record.layers.map(layer => [layer.id, layer.definition]));
             this.savedFingerprint = documentFingerprint(this.documentFromRecord(record));
-            this.state.message = "Planning tool saved for this browser."; void this.loadLibrary();
+            this.state.message = "Planning tool saved. The scenarios link opens the latest saved version."; void this.loadLibrary();
         } catch (error) {
             if (!this.destroyed && generation === this.generation) {
                 this.state.message = "";
