@@ -188,16 +188,17 @@ class Publication(ContractModel):
 
 
 class CuratedMetadata(ContractModel):
-    """Carry the same public annotation envelope on an Item or one Asset.
+    """Describe the public metadata for a catalog item or one of its assets.
 
-    Lists retain source order; absent lists/maps become empty. Optional values
-    remain null or absent. ``annotations`` preserves JSON scalar, array, object
-    and null values, including zero and false. Authors must exclude private
-    locations/secrets from these deliberately public values. Category, risk,
-    status and study IDs are exact author-supplied labels for search; they are
-    not restricted to the resilience workbook's vocabulary. ``doi`` and
-    ``citation`` describe the dataset/resource itself, separately from related
-    papers in ``publications``.
+    Authors choose the categories, risks, statuses and study IDs used in
+    searches. EOLab preserves each label as supplied. ``doi`` and
+    ``citation`` describe the dataset or resource. Related papers have
+    separate entries in ``publications``.
+
+    Lists retain source order. Missing lists and mappings default to empty
+    collections. Other optional values can be null or absent. ``annotations``
+    preserves all JSON values, including zero, false and null. Keep private
+    paths and secrets out of public metadata.
     """
 
     version: Literal[1] = 1
