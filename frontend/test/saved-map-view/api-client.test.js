@@ -81,9 +81,16 @@ test("private editing sends the fragment as a bearer token only to its editor AP
   assert.deepEqual(incomplete, { slug: "amazon", token: "" });
   const incompleteClient = new SavedMapApiClient(() => assert.fail("must not fetch"), incomplete.token);
   await assert.rejects(incompleteClient.getForEditing("amazon"), /private edit link is incomplete/);
+  await assert.rejects(incompleteClient.deletePublishedMap("amazon", 1), /private edit link is incomplete/);
+  const admin = new SavedMapApiClient(() => assert.fail("must not fall back to the admin API"));
+  await assert.rejects(admin.deletePublishedMap("amazon", 1), /private edit link/);
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {
     calls.push({ url, ...options });
+    if (options.method === "DELETE") {
+      return url.endsWith("?revision=2") ? new Response(null, {status: 204})
+        : Response.json({detail: "Reload before deleting."}, {status: 409});
+    }
     return Response.json({ ...record, revision: options.method === "PUT" ? 2 : 1 });
   }, privateMapEditFromLocation(location).token);
   assert.equal((await client.getForEditing("amazon")).revision, 1);
@@ -97,6 +104,16 @@ test("private editing sends the fragment as a bearer token only to its editor AP
   assert.deepEqual(JSON.parse(calls[1].body), { ...record, revision: 1 });
   assert.equal(calls[2].url, "/api/saved-maps/amazon");
   assert.equal(calls[2].headers, undefined);
+  await assert.rejects(client.deletePublishedMap("amazon", 1), /Reload before deleting/);
+  await client.deletePublishedMap("amazon", 2);
+  const deletion = calls.at(-1);
+  assert.equal(deletion.url, "/api/saved-maps/amazon/edit?revision=2");
+  assert.equal(deletion.method, "DELETE");
+  assert.equal(deletion.redirect, "error");
+  assert.equal(deletion.cache, "no-store");
+  assert.equal(deletion.credentials, "same-origin");
+  assert.deepEqual(deletion.headers, {Authorization: `Bearer ${editToken}`});
+  assert.equal(deletion.body, undefined);
 });
 
 test("browser fetch is called without rebinding its receiver to the API client", async () => {
