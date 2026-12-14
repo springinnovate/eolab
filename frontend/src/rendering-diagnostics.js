@@ -7,10 +7,10 @@ export const RENDERING_DIAGNOSTICS_EXPANDED_POLL_MILLISECONDS = 5000;
 export const RENDERING_DIAGNOSTICS_COLLAPSED_POLL_MILLISECONDS = 60000;
 
 const STATE_LABELS = Object.freeze({
-    ready: "Ready",
-    busy: "Busy",
-    degraded: "Degraded",
-    unavailable: "Unavailable"
+    ready: "Rendering ready",
+    busy: "Rendering: Busy",
+    degraded: "Rendering: Degraded",
+    unavailable: "Rendering: Unavailable"
 });
 const STATE_CLASSES = Object.freeze([
     "is-ready",
@@ -360,6 +360,7 @@ function unavailableMetricValues() {
         requests: "—",
         latestGetMap: "—",
         failures: "—",
+        failureCount: "",
         garbageCollection: "—",
         threads: "—",
         uptime: "—"
@@ -376,7 +377,7 @@ export function buildRenderingDiagnosticsViewModel(diagnostics) {
     const baseViewModel = {
         state: diagnostics.state,
         stateClass: `is-${diagnostics.state}`,
-        statusText: `Rendering: ${STATE_LABELS[diagnostics.state]}`,
+        statusText: STATE_LABELS[diagnostics.state],
         observedAt: diagnostics.observedAt,
         observedAtText: formatObservedAt(diagnostics.observedAt),
         observedAtVerb:
@@ -405,6 +406,8 @@ export function buildRenderingDiagnosticsViewModel(diagnostics) {
                 requests.latestGetMapSeconds === null
                     ? "None recorded"
                     : formatDiagnosticSeconds(requests.latestGetMapSeconds),
+            failureCount: `${requests.recentGetMapFailures.toLocaleString("en-US")} failed ` +
+                (requests.recentGetMapFailures === 1 ? "request" : "requests"),
             failures:
                 `${requests.recentGetMapFailures.toLocaleString("en-US")} / ` +
                 `${requests.recentWindowSize.toLocaleString("en-US")} recent GetMaps`,
@@ -426,7 +429,7 @@ export function buildUnavailableRenderingDiagnosticsViewModel() {
     return {
         state: "unavailable",
         stateClass: "is-unavailable",
-        statusText: "Rendering: Unavailable",
+        statusText: STATE_LABELS.unavailable,
         observedAt: null,
         observedAtText: null,
         observedAtVerb: null,

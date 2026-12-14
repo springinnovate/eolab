@@ -31,6 +31,8 @@ function viewFixture(privateEditor = false) {
           (listeners.get(type) ?? []).filter((handler) => handler !== listener),
         );
       },
+      /** @param {string} name Attribute name. @return {string|undefined} Stored value. */
+      getAttribute(name) { return attributes.get(name); },
       setAttribute(name, value) { attributes.set(name, value); },
       removeAttribute(name) {
         attributes.delete(name);
@@ -57,10 +59,10 @@ function viewFixture(privateEditor = false) {
   }
 
   const selectors = new Map([
-    ["#copy-map-link", element()],
-    ["#copy-map-link-label", element()],
+    ["#open-publish-map", element()],
     ["#reset-map-view", element()],
-    ["#undo-reset-map-view", element()],
+    ["#reset-map-label", element()],
+    ["#undo-reset-label", element()],
     ["#show-unavailable-map-layers", element()],
     ["#unavailable-map-layers-label", element()],
     ["#saved-map-view-dialog", element()],
@@ -101,15 +103,12 @@ function viewFixture(privateEditor = false) {
         : inputs.get(query.match(/data-visitor-control="(\w+)"/)[1]);
     selectors.set(selector, controls);
   }
-  selectors.get("#undo-reset-map-view").hidden = true;
   return {
     elements: selectors,
     view: new SavedMapViewDomView(documentContext, {
       privateEditor,
       locationContext: { href: "https://viewer.example/" },
       clipboard: null,
-      setTimer: () => 1,
-      clearTimer: () => {},
     }),
   };
 }
@@ -316,7 +315,7 @@ test("publication dialog shows separate public and private links after a success
   const { view, elements } = viewFixture();
   const el = name => elements.get(`#publish-map-${name}`);
   let submitted;
-  view.bind({ onCopy() {}, onReset() {}, onUndo() {}, onPublish: fields => { submitted = fields; } });
+  view.bind({ onPublish: fields => { submitted = fields; } });
   let finishPrevious, finishDiscovery;
   const previous = view.showPublicationForm({ title: "Previous", subtitle: "" }, new Promise(resolve => { finishPrevious = resolve; }));
   el("close").click();
@@ -385,9 +384,6 @@ test("publication dialog shows separate public and private links after a success
   el("dialog").close();
   assert.equal(el("edit-link").value, "");
   assert.equal(el("open-editor").href, undefined);
-  view.clipboard = null;
-  view.location.href = editLink;
-  assert.deepEqual(await view.copyNamedMapLink("my-map"), { copied: false, url: "https://viewer.example/maps/my-map" });
   view.unbind();
 });
 
@@ -499,29 +495,34 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   const { elements, view } = viewFixture();
   const actions = [];
   view.bind({
-    onCopy: () => actions.push("copy"),
-    onReset: () => actions.push("reset"),
-    onUndo: () => actions.push("undo"),
+    onOpenPublication: () => actions.push("publish"),
+    onResetOrUndo: () => actions.push("map action"),
   });
 
-  elements.get("#copy-map-link").click();
-  elements.get("#reset-map-view").click();
-  view.showUndoReset();
-  elements.get("#undo-reset-map-view").click();
-
-  assert.deepEqual(actions, ["copy", "reset", "undo"]);
-  assert.equal(elements.get("#reset-map-view").hidden, true);
-  assert.equal(elements.get("#undo-reset-map-view").hidden, false);
-  view.hideUndoReset();
-  assert.equal(elements.get("#reset-map-view").hidden, false);
-  assert.equal(elements.get("#undo-reset-map-view").hidden, true);
+  const reset = elements.get("#reset-map-view");
+  const publish = elements.get("#open-publish-map");
+  publish.click();
+  reset.click();
+  view.setResetUndoAvailable(true);
+  assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "true");
+  assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "false");
+  assert.match(reset.title, /before adding a layer/);
+  reset.click();
+  view.setResetUndoAvailable(false);
+  assert.equal(elements.get("#reset-map-label").getAttribute("aria-hidden"), "false");
+  assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "true");
+  assert.deepEqual(actions, ["publish", "map action", "map action"]);
 
   view.setBusy(true);
-  for (const selector of [
-    "#copy-map-link", "#reset-map-view", "#undo-reset-map-view",
-  ]) {
-    assert.equal(elements.get(selector).disabled, true);
+  for (const button of [publish, reset]) {
+    assert.equal(button.disabled, true);
+    assert.equal(button.getAttribute("aria-busy"), "true");
   }
+  view.setBusy(false);
+  view.unbind();
+  reset.click();
+  publish.click();
+  assert.equal(actions.length, 3);
 });
 
 test("unavailable saved layers remain reachable after closing the dialog and remove only on an explicit action", () => {

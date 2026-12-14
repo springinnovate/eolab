@@ -184,16 +184,16 @@ test("loadRenderingDiagnostics rejects unavailable and malformed responses", asy
 
 test("rendering diagnostics view model gives every state visible text", () => {
   for (const [state, label] of [
-    ["ready", "Ready"],
-    ["busy", "Busy"],
-    ["degraded", "Degraded"],
+    ["ready", "Rendering ready"],
+    ["busy", "Rendering: Busy"],
+    ["degraded", "Rendering: Degraded"],
   ]) {
     const viewModel = buildRenderingDiagnosticsViewModel({
       ...READY_DIAGNOSTICS_DOCUMENT,
       state,
     });
     assert.equal(viewModel.stateClass, `is-${state}`);
-    assert.equal(viewModel.statusText, `Rendering: ${label}`);
+    assert.equal(viewModel.statusText, label);
   }
 
   const unavailable = buildRenderingDiagnosticsViewModel({
@@ -215,7 +215,7 @@ test("rendering diagnostics view model names units and metric origins", () => {
   assert.deepEqual(viewModel, {
     state: "ready",
     stateClass: "is-ready",
-    statusText: "Rendering: Ready",
+    statusText: "Rendering ready",
     observedAt: "2026-08-21T20:15:30Z",
     observedAtText: "2026-08-21 20:15:30 UTC",
     observedAtVerb: "Sampled",
@@ -225,6 +225,7 @@ test("rendering diagnostics view model names units and metric origins", () => {
       requests: "2 active · render limit 4 · 1,234 completed",
       latestGetMap: "842 ms",
       failures: "2 / 67 recent GetMaps",
+      failureCount: "2 failed requests",
       garbageCollection: "13 collections · 238 ms total",
       threads: "44 live",
       uptime: "1 d 2 h",
@@ -246,6 +247,7 @@ test("generic unavailability never displays stale metric values", () => {
       requests: "—",
       latestGetMap: "—",
       failures: "—",
+      failureCount: "",
       garbageCollection: "—",
       threads: "—",
       uptime: "—",
@@ -261,8 +263,9 @@ test("diagnostics DOM state replaces values without repeating announcements", ()
   applyRenderingDiagnosticsViewModel(elements, ready);
 
   assert.equal(elements.disclosure.classList.contains("is-ready"), true);
-  assert.equal(elements.stateText.textContent, "Rendering: Ready");
-  assert.equal(elements.stateAnnouncement.textContent, "Rendering: Ready");
+  assert.equal(elements.stateText.textContent, "Rendering ready");
+  assert.equal(elements.stateAnnouncement.textContent, "Rendering ready");
+  assert.equal(elements.values.failureCount.textContent, "2 failed requests");
   assert.equal(elements.values.heap.textContent, ready.values.heap);
   assert.equal(elements.observed.hidden, false);
   assert.equal(elements.observedAt.dateTime, ready.observedAt);
@@ -288,6 +291,7 @@ test("diagnostics DOM state replaces values without repeating announcements", ()
   assert.equal(elements.disclosure.classList.contains("is-ready"), false);
   assert.equal(elements.disclosure.classList.contains("is-unavailable"), true);
   assert.equal(elements.stateText.textContent, "Rendering: Unavailable");
+  assert.equal(elements.values.failureCount.textContent, "");
   assert.equal(elements.values.heap.textContent, "—");
   assert.equal(elements.observed.hidden, true);
   assert.equal(elements.observedAt.textContent, "");
@@ -511,6 +515,7 @@ function createDiagnosticsElements() {
       requests: element(),
       latestGetMap: element(),
       failures: element(),
+      failureCount: element(),
       garbageCollection: element(),
       threads: element(),
       uptime: element(),

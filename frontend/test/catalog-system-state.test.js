@@ -23,6 +23,7 @@ test("Catalog state replaces visual classes and announces only changes", () => {
       },
     },
     stateText: { textContent: "Catalog: searching" },
+    datasetCount: { textContent: "" },
     stateAnnouncement: {
       textContent: "",
       classList: {
@@ -34,28 +35,19 @@ test("Catalog state replaces visual classes and announces only changes", () => {
     },
   };
 
-  applyCatalogSystemState(
-    elements,
-    "Catalog: connected · 42 datasets",
-    "is-connected",
-  );
-
+  applyCatalogSystemState(elements, "Catalog connected", "is-connected", "42 datasets");
   assert.equal(classNames.has("is-warning"), false);
   assert.equal(classNames.has("is-connected"), true);
   assert.equal(announcementClasses.has("visually-hidden"), true);
-  assert.equal(elements.stateText.textContent, "Catalog: connected · 42 datasets");
-  assert.equal(
-    elements.stateAnnouncement.textContent,
-    "Catalog: connected · 42 datasets",
-  );
+  assert.equal(elements.stateText.textContent, "Catalog connected");
+  assert.equal(elements.datasetCount.textContent, "42 datasets");
+  assert.equal(elements.stateAnnouncement.textContent, "Catalog connected · 42 datasets");
 
   elements.stateAnnouncement.textContent = "announcement unchanged";
-  applyCatalogSystemState(
-    elements,
-    "Catalog: connected · 42 datasets",
-    "is-connected",
-  );
+  applyCatalogSystemState(elements, "Catalog connected", "is-connected", "42 datasets");
   assert.equal(elements.stateAnnouncement.textContent, "announcement unchanged");
+  applyCatalogSystemState(elements, "Catalog connected", "is-connected", "1 matching dataset");
+  assert.equal(elements.stateAnnouncement.textContent, "Catalog connected · 1 matching dataset");
 
   applyCatalogSystemState(
     elements,
@@ -66,6 +58,7 @@ test("Catalog state replaces visual classes and announces only changes", () => {
   assert.equal(classNames.has("is-warning"), true);
   assert.equal(announcementClasses.has("visually-hidden"), false);
   assert.equal(elements.stateAnnouncement.textContent, "Catalog: unavailable");
+  assert.equal(elements.datasetCount.textContent, "");
 
   applyCatalogSystemState(elements, "Catalog: connecting");
   assert.equal(announcementClasses.has("visually-hidden"), true);
@@ -97,7 +90,8 @@ test("Catalog scan controls use a native system-state disclosure", () => {
   assert.ok(catalogStart >= 0);
   assert.ok(catalogStart < scanStart);
   assert.ok(scanStart < renderingStart);
-  assert.ok(renderingStart < panelContentStart);
+  assert.ok(panelContentStart < markup.indexOf('<footer class="panel-footer">'));
+  assert.ok(markup.indexOf('<footer class="panel-footer">') < catalogStart);
   assert.match(
     catalogDisclosureMarkup,
     /<summary>\s*<span class="status-dot" aria-hidden="true"><\/span>\s*<span id="system-state-text">Catalog:/,
@@ -112,7 +106,7 @@ test("Catalog scan controls use a native system-state disclosure", () => {
   assert.match(catalogDisclosureMarkup, /id="scan-status-disclosure"/);
   assert.match(catalogDisclosureMarkup, /id="scan-errors-disclosure"/);
   assert.doesNotMatch(
-    markup.slice(panelContentStart),
+    markup.slice(panelContentStart, catalogStart),
     /<section class="scan-card"/,
   );
 });
