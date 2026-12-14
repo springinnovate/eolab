@@ -216,17 +216,18 @@ function createLayoutFixture() {
     operationalRegion.addDescendant(operationalBody);
 
     const catalogTab = new FakeLayoutElement({ "aria-expanded": "false" });
+    const closeCatalog = new FakeLayoutElement();
     const sourceMenu = new FakeLayoutElement();
     const catalogRegion = new FakeLayoutElement();
     const catalogContent = new FakeLayoutElement();
     catalogRegion.addDescendant(catalogContent);
-    const renderingTab = new FakeLayoutElement({ "aria-expanded": "true" });
+    const layersHeading = new FakeLayoutElement();
     const renderingRegion = new FakeLayoutElement();
     const renderingContent = new FakeLayoutElement();
     renderingRegion.addDescendant(renderingContent);
     catalogRegion.hidden = true;
 
-    for (const child of [catalogTab, sourceMenu, catalogRegion, renderingTab, renderingRegion]) workbench.addDescendant(child);
+    for (const child of [catalogTab, closeCatalog, sourceMenu, catalogRegion, layersHeading, renderingRegion]) workbench.addDescendant(child);
     footer.addDescendant(operationalToggle);
     for (const child of [collapsePanel, operationalRegion, workbench, footer, notice]) panel.addDescendant(child);
     const elements = new Map([
@@ -246,7 +247,8 @@ function createLayoutFixture() {
         ["#toggle-catalog-workspace", catalogTab],
         ["#data-source-options", sourceMenu],
         ["#eomap-catalog-region", catalogRegion],
-        ["#toggle-map-layers", renderingTab],
+        ["#close-add-data", closeCatalog],
+        ["#map-layers-heading", layersHeading],
         ["#eomap-map-layers-region", renderingRegion],
         ["#eomap-map-layers-body", renderingContent],
     ]);
@@ -267,7 +269,7 @@ function createLayoutFixture() {
         panel,
         renderingContent,
         renderingRegion,
-        renderingTab,
+        layersHeading,
         schedule(callback, delay) {
             timers.push({ callback, delay });
         },
@@ -325,7 +327,7 @@ for (const kind of ["uploaded raster", "generated vector"]) {
             await restoreRaster({key: "undo", label: "Restored raster", index: 0,
                 local: {uploadId: "upload", appearance: {kind: "raster"}}}, () => true);
             assert.equal(fixture.catalogRegion.hidden, false, "Undo from Add data keeps the chosen source visible");
-            assert.equal(fixture.renderingRegion.hidden, true);
+            assert.equal(fixture.renderingRegion.hidden, false);
         }
         layout.destroy();
     });
@@ -378,12 +380,12 @@ test("opening operational details keeps the selected left destination through co
     assert.equal(fixture.operationalBody.hidden, false);
     assert.ok(fixture.document.activeElement === fixture.catalogTab);
     assert.equal(fixture.catalogTab.getAttribute("aria-expanded"), "true");
-    assert.equal(fixture.renderingTab.getAttribute("aria-expanded"), "false");
+    assert.equal(fixture.renderingRegion.hidden, false, "Map layers stays visible beside Add data");
     layout.setControlPanelCollapsed(true);
     assert.equal(fixture.app.classList.contains("is-control-panel-collapsed"), true);
     layout.setControlPanelCollapsed(false);
     assert.equal(fixture.catalogTab.getAttribute("aria-expanded"), "true");
-    assert.equal(fixture.renderingTab.getAttribute("aria-expanded"), "false");
+    assert.equal(fixture.layersHeading.hidden, false);
     layout.destroy();
 });
 
@@ -428,7 +430,7 @@ test("unavailable workspaces reject remembered state, clicks and composition req
             layout.setControlPanelCollapsed(true);
             for (const [name, allowed, toggle, region] of [
                 ["catalog", allowAddData, fixture.catalogTab, fixture.catalogRegion],
-                ["map-layers", allowMapContents, fixture.renderingTab, fixture.renderingRegion],
+                ["map-layers", allowMapContents, fixture.layersHeading, fixture.renderingRegion],
             ]) {
                 layout.showWorkspace(name, true);
                 assert.equal(toggle.hidden, !allowed);
@@ -463,14 +465,13 @@ test("published initial disclosures override storage and available collapsed pan
             });
             assert.equal(reads, 0);
             assert.equal(fixture.panel.inert, !catalog && !mapContents);
-            const startsInCatalog = catalog && !mapContents;
-            assert.equal(fixture.catalogRegion.hidden, !startsInCatalog);
-            assert.equal(fixture.renderingRegion.hidden, startsInCatalog);
+            assert.equal(fixture.catalogRegion.hidden, !catalog);
+            assert.equal(fixture.renderingRegion.hidden, false);
             layout.showWorkspace("catalog", true);
             layout.showWorkspace("map-layers", true);
-            assert.equal(fixture.catalogRegion.hidden, true);
+            assert.equal(fixture.catalogRegion.hidden, false);
             assert.equal(fixture.renderingRegion.hidden, false);
-            assert.equal(fixture.document.activeElement, fixture.renderingTab);
+            assert.equal(fixture.document.activeElement, fixture.layersHeading);
             layout.destroy();
         }
     }
@@ -485,7 +486,7 @@ test("changing map options keeps an available destination and moves focus out of
     layout.showWorkspace("catalog");
     fixture.document.activeElement = fixture.catalogContent;
     layout.setWorkspaceOptions({ allowAddData: false, allowMapContents: true });
-    assert.equal(fixture.document.activeElement, fixture.renderingTab);
+    assert.equal(fixture.document.activeElement, fixture.layersHeading);
     assert.equal(fixture.catalogRegion.hidden, true);
     layout.setControlPanelCollapsed(true);
     const menuOpener = fixture.document.querySelector("#open-map-layer-actions");
@@ -508,7 +509,8 @@ test("changing map options keeps an available destination and moves focus out of
     assert.equal(fixture.openPanel.textContent, "Show map panel");
     fixture.catalogTab.focus();
     layout.setWorkspaceOptions({ allowAddData: true, allowMapContents: true });
-    assert.equal(fixture.renderingRegion.hidden, true, "enabling Map layers preserves the selected Add data destination");
+    assert.equal(fixture.renderingRegion.hidden, false, "enabling layers shows both columns");
+    assert.equal(fixture.catalogRegion.hidden, false);
     assert.equal(fixture.document.activeElement, fixture.catalogTab, "enabling a peer does not steal focus");
     assert.ok(fixture.timers.every(timer => timer.delay === CONTROL_PANEL_TRANSITION_MILLISECONDS));
     layout.destroy();
@@ -548,28 +550,35 @@ test("inspection layout changes only the changed shell attributes without schedu
     layout.destroy();
 });
 
-test("Map layers starts selected and its controls remain present when Add data opens", () => {
+test("Map layers stays visible when Add data opens and closes", () => {
     const fixture = createLayoutFixture();
     const controller = new EomapLayoutController({documentContext: fixture.document,
         invalidateMapSize() {}, schedule: fixture.schedule});
     assert.equal(fixture.renderingRegion.hidden, false);
     assert.equal(fixture.renderingRegion.getAttribute("aria-hidden"), "false");
-    assert.equal(fixture.renderingTab.getAttribute("aria-expanded"), "true");
+    assert.equal(fixture.layersHeading.hidden, false);
     assert.equal(fixture.catalogRegion.hidden, true);
     assert.equal(fixture.catalogTab.getAttribute("aria-expanded"), "false");
     assert.equal(fixture.app.classList.contains("is-expanded-map-layers-workspace"), true);
     fixture.catalogTab.dispatchEvent(new Event("click"));
-    assert.equal(fixture.renderingTab.hidden, false);
+    assert.equal(fixture.layersHeading.hidden, false);
     assert.equal(fixture.catalogTab.hidden, false);
     assert.equal(fixture.catalogRegion.hidden, false);
-    assert.equal(fixture.renderingRegion.hidden, true);
+    assert.equal(fixture.renderingRegion.hidden, false);
+    const close = fixture.document.querySelector("#close-add-data");
+    assert.equal(close.hidden, false);
+    close.focus();
+    close.dispatchEvent(new Event("click"));
+    assert.equal(close.hidden, true);
+    assert.equal(fixture.catalogRegion.hidden, true);
+    assert.equal(fixture.document.activeElement, fixture.catalogTab);
     controller.destroy();
 });
 
-test("the chosen destination persists and prior panel preferences still open an available page", () => {
-    for (const [catalogOpen, mapLayersOpen, destination, collapsed] of [
-        [false, false, "map-layers", true], [false, true, "map-layers", false],
-        [true, false, "catalog", false], [true, true, "map-layers", false],
+test("Add data visibility persists independently of the permanent layer list", () => {
+    for (const [catalogOpen, mapLayersOpen, collapsed] of [
+        [false, false, true], [false, true, false],
+        [true, false, false], [true, true, false],
     ]) {
         let saved = JSON.stringify({catalogOpen, mapLayersOpen});
         const storage = {read: () => saved, write: value => { saved = value; }};
@@ -578,19 +587,19 @@ test("the chosen destination persists and prior panel preferences still open an 
             invalidateMapSize() {}, schedule: fixture.schedule, workspaceStorage: storage});
         assert.equal(saved, JSON.stringify({catalogOpen, mapLayersOpen}), "startup keeps the previous preference");
         assert.equal(fixture.panel.inert, collapsed);
-        assert.equal(fixture.catalogRegion.hidden, destination !== "catalog");
-        assert.equal(fixture.renderingRegion.hidden, destination !== "map-layers");
-        const next = destination === "catalog" ? "map-layers" : "catalog";
-        controller.showWorkspace(next);
+        assert.equal(fixture.catalogRegion.hidden, !catalogOpen);
+        assert.equal(fixture.renderingRegion.hidden, false);
+        controller.showWorkspace("map-layers");
+        fixture.catalogTab.dispatchEvent(new Event("click"));
         assert.equal(fixture.panel.inert, false);
-        assert.equal(saved, JSON.stringify({catalogOpen: next === "catalog", mapLayersOpen: next === "map-layers"}));
+        assert.equal(saved, JSON.stringify({catalogOpen: !catalogOpen, mapLayersOpen: true}));
         controller.destroy();
         const restored = createLayoutFixture();
         const reloaded = new EomapLayoutController({documentContext: restored.document,
             invalidateMapSize() {}, schedule: restored.schedule, workspaceStorage: storage});
         reloaded.notifyLayoutChange();
-        assert.equal(restored.catalogRegion.hidden, next !== "catalog");
-        assert.equal(restored.renderingRegion.hidden, next !== "map-layers");
+        assert.equal(restored.catalogRegion.hidden, catalogOpen);
+        assert.equal(restored.renderingRegion.hidden, false);
         assert.equal(restored.document.activeElement, null);
         reloaded.destroy();
     }
@@ -621,7 +630,7 @@ test("missing, invalid, or unavailable panel storage preserves defaults", () => 
     controller.destroy();
 });
 
-test("switching destinations preserves content and only changed allocations invalidate the map", () => {
+test("toggling Add data preserves content and only changed allocations invalidate the map", () => {
     const fixture = createLayoutFixture();
     let invalidations = 0;
     const controller = new EomapLayoutController({documentContext: fixture.document,
@@ -629,11 +638,11 @@ test("switching destinations preserves content and only changed allocations inva
     fixture.renderingContent.scrollTop = 120;
     fixture.catalogRegion.scrollTop = 240;
     fixture.catalogTab.dispatchEvent(new Event("click"));
-    fixture.catalogTab.dispatchEvent(new Event("click"));
+    controller.showWorkspace("catalog");
     assert.equal(fixture.catalogRegion.hidden, false);
-    assert.equal(fixture.renderingRegion.hidden, true);
+    assert.equal(fixture.renderingRegion.hidden, false);
     assert.equal(fixture.catalogRegion.scrollTop, 240);
-    fixture.renderingTab.dispatchEvent(new Event("click"));
+    fixture.catalogTab.dispatchEvent(new Event("click"));
     assert.equal(fixture.catalogRegion.hidden, true);
     assert.equal(fixture.renderingRegion.hidden, false);
     assert.equal(fixture.renderingContent.scrollTop, 120);
@@ -654,12 +663,12 @@ test("explicit destination requests reopen the panel while retaining focus and s
     controller.showWorkspace("map-layers");
     assert.equal(fixture.panel.inert, false);
     assert.equal(fixture.renderingRegion.hidden, false);
-    assert.equal(fixture.catalogRegion.hidden, true);
+    assert.equal(fixture.catalogRegion.hidden, false);
     assert.equal(fixture.renderingContent.scrollTop, 240);
-    assert.equal(fixture.renderingTab.focused, false);
+    assert.equal(fixture.layersHeading.focused, false);
     const count = fixture.timers.length;
     controller.showWorkspace("map-layers", true);
-    assert.equal(fixture.document.activeElement, fixture.renderingTab);
+    assert.equal(fixture.document.activeElement, fixture.layersHeading);
     assert.equal(fixture.timers.length, count);
     assert.throws(() => controller.showWorkspace("statistics"), /Unknown EOMap workspace: statistics/);
     controller.destroy();
@@ -749,7 +758,6 @@ test("whole sidebar collapse preserves workspace state, inertness, and focus", (
         invalidateMapSize: () => invalidationCount += 1,
         schedule: fixture.schedule,
     });
-    fixture.renderingTab.dispatchEvent(new Event("click"));
     fixture.collapsePanel.dispatchEvent(new Event("click"));
 
     assert.equal(fixture.panel.classList.contains("is-collapsed"), true);
@@ -820,7 +828,21 @@ test("locking the data panel preserves its destination and blocks the compact la
     layout.destroy();
 });
 
-test("Escape inside the active destination hides the sidebar and focuses its opener", () => {
+test("Escape dismisses Add data before hiding Map layers", () => {
+    const fixture = createLayoutFixture();
+    const layout = new EomapLayoutController({
+        documentContext: fixture.document, invalidateMapSize() {}, schedule: fixture.schedule,
+    });
+    layout.showWorkspace("catalog", true);
+    fixture.document.dispatchEvent(new FakeKeyboardEvent("Escape"));
+    assert.equal(fixture.catalogRegion.hidden, true);
+    assert.equal(fixture.renderingRegion.hidden, false);
+    assert.equal(fixture.document.activeElement, fixture.catalogTab);
+    assert.equal(fixture.panel.inert, false);
+    layout.destroy();
+});
+
+test("Escape in Map layers alone hides the sidebar and focuses its opener", () => {
     const fixture = createLayoutFixture();
     const controller = new EomapLayoutController({
         documentContext: fixture.document,
@@ -835,7 +857,7 @@ test("Escape inside the active destination hides the sidebar and focuses its ope
     assert.equal(escapeEvent.defaultPrevented, true);
     assert.equal(fixture.panel.classList.contains("is-collapsed"), true);
     assert.equal(fixture.document.activeElement, fixture.openPanel);
-    assert.equal(fixture.renderingTab.getAttribute("aria-expanded"), "true");
+    assert.equal(fixture.layersHeading.hidden, false);
     assert.equal(fixture.catalogTab.getAttribute("aria-expanded"), "false");
     assert.equal(fixture.catalogRegion.hidden, true);
     assert.equal(fixture.timers.length, 1);
@@ -879,7 +901,6 @@ test("destroy detaches every workspace-layout listener", () => {
     });
     controller.destroy();
 
-    fixture.renderingTab.dispatchEvent(new Event("click"));
     fixture.operationalToggle.dispatchEvent(new Event("click"));
     fixture.collapsePanel.dispatchEvent(new Event("click"));
     fixture.openPanel.dispatchEvent(new Event("click"));

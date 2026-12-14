@@ -249,17 +249,19 @@
           aria-label="Map panels"
         >
           <nav class="workspace-destinations" aria-label="Map panel">
-            <button id="toggle-map-layers" class="workspace-disclosure" type="button" aria-controls="eomap-map-layers-region" aria-expanded="true">
+            <h2 id="map-layers-heading" tabindex="-1">
               <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
               Map layers <span id="map-layer-counts">0</span>
-            </button>
+            </h2>
             <div class="add-data-actions" id="add-data-actions">
               <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" value="catalog"
-                aria-controls="eomap-catalog-region" aria-expanded="false" title="Search catalog">
-                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
+                aria-controls="eomap-catalog-region" aria-expanded="false">
+                <span class="add-data-label">
+                  <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
+                </span>
+                <span id="data-source-name">Catalog</span>
               </button>
-              <button id="choose-data-source" class="data-source-toggle" type="button" popovertarget="data-source-options" hidden>
-                <span id="data-source-name">Catalog</span><span class="visually-hidden">, choose a data source</span>
+              <button id="choose-data-source" class="data-source-toggle" type="button" popovertarget="data-source-options" aria-label="Choose a data source" hidden>
                 <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
               </button>
               <div popover="auto" id="data-source-options" role="group" aria-label="Data sources">
@@ -270,6 +272,13 @@
               </div>
             </div>
           </nav>
+          <div class="add-data-heading">
+            <span id="mobile-source-name">Catalog</span>
+            <button id="close-add-data" type="button" aria-controls="eomap-catalog-region" aria-label="Hide catalog" hidden>
+              <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
+              <span aria-hidden="true">×</span>
+            </button>
+          </div>
           <section hidden
             class="catalog-panel eomap-workspace-region"
             id="eomap-catalog-region"
@@ -463,7 +472,7 @@
             class="eomap-workspace-region map-layers-region"
             id="eomap-map-layers-region"
             role="region"
-            aria-labelledby="toggle-map-layers"
+            aria-labelledby="map-layers-heading"
             aria-controls="map"
             aria-hidden="false"
           >

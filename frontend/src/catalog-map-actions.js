@@ -152,7 +152,7 @@ export class CatalogMapActionRegistry {
  * @property {{kind:"raster"|"vector",metadata:Object|undefined}|null} visualization Current rendering assessment.
  * @property {boolean} supported Whether the Item has a map visualization adapter.
  * @property {boolean} retained Whether the Item is in Map layers, even if hidden.
- * @property {{key:string,label:string,count:number}|null} removalTarget Topmost matching view and the number of matches.
+ * @property {{key:string,label:string,count:number,visible:boolean}|null} removalTarget Topmost matching view and the number of matches.
  * @property {boolean} canZoom Whether the Item has usable map bounds.
  * @property {boolean} canStyle Whether the visitor can edit this retained Item's appearance.
  * @property {{item:Object,key:string,buttonText:string,statusText:string}|null} pendingAction In-flight action for this composite identity.
@@ -174,7 +174,7 @@ export class CatalogMapActions {
      * the current selection when coordinating inspector metadata and analysis.
      *
      * @param {Object} commands Narrow commands supplied by browser composition.
-     * @param {(item:Object)=>{key:string,label:string,count:number}|null} commands.removalTarget Read the topmost matching view and count.
+     * @param {(item:Object)=>{key:string,label:string,count:number,visible:boolean}|null} commands.removalTarget Read the topmost matching view and count.
      * @param {(item:Object)=>Promise<Object>} commands.prepare Assess a vector or pass through a raster.
      * @param {(item:Object)=>Promise<Object|null>} commands.show Publish the prepared Item; null means canceled.
      * @param {(item:Object)=>void} commands.remove Remove with the existing Undo behavior.
