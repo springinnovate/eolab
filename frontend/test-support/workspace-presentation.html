@@ -1556,6 +1556,37 @@
         check(isReachable(document.querySelector("#raster-layer-list .is-just-added")) &&
           isReachable(search) && document.activeElement === search,
           "The new layer and the focused catalog search must be visible together");
+        const place = document.querySelector("#map-place-search");
+        place.hidden = false;
+        place.showPopover();
+        const searchBounds = place.getBoundingClientRect();
+        const sidebarBounds = document.querySelector("#control-panel").getBoundingClientRect();
+        check(!searchBounds.width || searchBounds.left >= sidebarBounds.right || searchBounds.top >= sidebarBounds.bottom,
+          "Find a place must not cover the catalog or layer list");
+        if (innerWidth >= 960) {
+          document.querySelector("#toggle-map-inspection-dock").click();
+          const map = createSingleWorldMap(L, {
+            initialView: {latitude: 0, longitude: 0, zoom: 2},
+            basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
+          });
+          const legend = new OnMapLegend(L, map, {
+            toggleButton: document.querySelector("#toggle-map-legend"), onInclusion() {}, onChange() {},
+          });
+          try {
+            await settleLayout();
+            const panel = document.querySelector("#control-panel").getBoundingClientRect();
+            for (const control of [legend.root, place]) {
+              const rect = control.getBoundingClientRect();
+              check(rect.left >= panel.right && rect.right <= innerWidth && isReachable(control),
+                "The attached catalog must leave the legend and place search reachable on the map");
+            }
+          } finally {
+            legend.remove();
+            map.remove();
+          }
+        }
+        place.hidePopover();
+        place.hidden = true;
         closeData.click();
         inspection.destroy();
         layout.destroy();

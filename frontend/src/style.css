@@ -3009,7 +3009,7 @@ div.chart-tooltip {
 /* The map extends under the workspace. Its Leaflet controls stay in the exposed area. */
 #map .leaflet-control-container {
   position: absolute;
-  inset: 0;
+  inset: 0 0 0 var(--map-controls-left, 0px);
   z-index: 1000;
   pointer-events: none;
 }
@@ -3020,10 +3020,7 @@ div.chart-tooltip {
   .map-frame {
     --map-controls-max-width: calc(100vw - 2 * var(--workspace-edge) - var(--map-controls-left, 0px) - var(--inspection-space) - 20px);
   }
-  #map .leaflet-control-container {
-    left: var(--map-controls-left, 0px);
-    right: var(--inspection-space);
-  }
+  #map .leaflet-control-container { right: var(--inspection-space); }
   #map > #raster-first-sample-hint,
   #temporal-scrubber {
     left: calc((100% + var(--map-controls-left, 0px) - var(--inspection-space)) / 2);
@@ -6072,6 +6069,11 @@ article.raster-histogram-summary {
 @media (min-width: 960px) and (max-width: 1199px) {
   #app[data-inspection-expanded="false"]:not(.is-control-panel-collapsed) {
     --tools-clearance: var(--map-tools-height, 0px);
+    .map-frame {
+      --map-controls-left: calc(var(--active-workspace-width) + var(--workspace-edge) + 4px);
+      --map-controls-max-width: calc(100vw - var(--map-controls-left) - 20px);
+      --map-controls-top-clearance: calc(var(--workspace-edge) + var(--panel-toggle-size) + 6px);
+    }
   }
   #app[data-inspection-expanded="true"] {
     --layer-column-width: min(370px, calc(50vw - 180px));
@@ -6661,12 +6663,26 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-place-search-results small { color: var(--text-2); }
 .map-place-search-pin { fill: var(--brand); stroke: var(--surface-2); }
 @media (max-width: 1199px) {
-  .map-place-search { left: 10px; }
+  .map-place-search { left: calc(var(--map-controls-left, 0px) + 10px); }
 }
 @media (pointer: coarse) {
   .map-place-search { --place-search-bottom-gap: 64px; }
   .map-place-search input, .map-place-search form button, .map-place-search-results button { min-height: 44px; }
   .map-place-search input { font-size: 16px; }
+}
+
+/* When the open workspace fills the map, keep floating controls off the results.
+   Their visibility preferences take effect again as soon as there is space. */
+#app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed) {
+  @media (max-width: 959px) {
+    :is(#map-place-search, #toggle-place-search) { display: none; }
+  }
+  @media (max-width: 1449px) {
+    &[data-inspection-expanded="true"] {
+      :is(.on-map-legend, #map-place-search, #toggle-place-search, #toggle-map-legend) { display: none; }
+      #map .leaflet-control-container { left: 0; }
+    }
+  }
 }
 
 /* Coordinate guide is a map-owned overlay; its marks never capture input. */
