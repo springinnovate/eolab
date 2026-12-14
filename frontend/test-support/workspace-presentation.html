@@ -533,6 +533,10 @@
       const setup = {key: "setup:1", label: "Ecosystem Condition", detail: "Unfinished setup", restore: () => {}};
       dock.setToolPage("models", {...setup, available: () => true}, setup);
       dock.showModels();
+      const label = document.createRange();
+      label.selectNodeContents(back);
+      check(label.getBoundingClientRect().right <= back.getBoundingClientRect().right - parseFloat(getComputedStyle(back).paddingRight),
+        "Choose a tool does not fit beside Panels");
       back.focus();
       dock.beginMapClick({lat: 43, lng: -93});
       dock.showFeatureInspector({activate: false});

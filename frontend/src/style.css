@@ -4187,7 +4187,7 @@ article.raster-histogram-summary {
 @container map-inspection (max-width: 355px) {
   .map-tools-header { gap: 3px; padding-inline: 4px; }
   #map-tool-chooser, #open-panels { padding-inline: 5px; }
-  #map-tool-chooser svg, #task-directory-heading svg { display: none; }
+  #map-tool-chooser svg, #task-directory-heading svg, #open-panels svg { display: none; }
   #map-task-back { font-size: 0; gap: 0; min-width: 32px; }
 }
 @media (pointer: coarse) {
