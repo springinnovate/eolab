@@ -2104,7 +2104,7 @@ async function initializeCatalog(
         if (record && isCurrent()) mapLayerController.reorder(snapshot.key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
     }
     savedMapViewController = new SavedMapViewController({
-        view: new SavedMapViewDomView(),
+        view: new SavedMapViewDomView(document, { privateEditor: privateMapEdit !== null }),
         viewport: createSavedMapLeafletViewport(leafletMap.visibleView),
         mapLayers: mapLayerController,
         catalogVisualization,

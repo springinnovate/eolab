@@ -4,8 +4,11 @@ import test from "node:test";
 import { SavedMapViewDomView } from "../../src/saved-map-view/dom-view.js";
 import { VISITOR_CONTROL_PARENTS } from "../../src/visitor-controls.js";
 
-/** Build the minimal semantic DOM required by the shared-map view. */
-function viewFixture() {
+/** Build the minimal semantic DOM required by the shared-map view.
+ * @param {boolean} [privateEditor] Whether the page was opened with a private edit link.
+ * @return {{view:SavedMapViewDomView,elements:Map<string,Object>}} View and test controls.
+ */
+function viewFixture(privateEditor = false) {
   function element() {
     const listeners = new Map();
     const attributes = new Map();
@@ -71,7 +74,8 @@ function viewFixture() {
     querySelector: (selector) => selectors.get(selector),
     createElement: () => element(),
   };
-  for (const name of ["editor", "editor-heading", "edit-title", "edit-subtitle", "edit-url", "save", "cancel", "edit-status"]) {
+  for (const name of ["editor", "editor-heading", "edit-title", "edit-subtitle", "edit-url", "save", "cancel", "edit-status",
+    "delete", "delete-dialog", "delete-target", "deleted"]) {
     selectors.set(`#published-map-${name}`, element());
   }
   for (const name of ["dialog", "form", "fields", "title", "subtitle", "slug", "preview", "status",
@@ -101,6 +105,7 @@ function viewFixture() {
   return {
     elements: selectors,
     view: new SavedMapViewDomView(documentContext, {
+      privateEditor,
       locationContext: { href: "https://viewer.example/" },
       clipboard: null,
       setTimer: () => 1,
@@ -141,6 +146,7 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   const [parent, rasterValues, featurePicking, histogramBox, lasso] = [...controls.querySelectorAll()];
   view.showPublishedMapEditor({ title: "Amazon", subtitle: "Habitat", slug: "amazon", view: { visitorControls } }, true, []);
   assert.equal(el("editor").hidden, false);
+  assert.equal(el("delete").hidden, true);
   assert.match(el("editor-heading").textContent, /Amazon/);
   assert.equal(el("edit-url").href, "/maps/amazon");
   assert.deepEqual([parent.checked, rasterValues.checked, featurePicking.checked, histogramBox.checked, lasso.checked],
@@ -157,12 +163,14 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
       workspacePanels: false, catalog: false, mapContents: false, polygonUploads: false, rasterUploads: true,
       styleEditing: true, heatMap: false, runModels: false }, modelIds: [],
       initialPanels: { catalog: false, mapContents: false } } });
-  view.setPublishedMapSaving(true);
+  view.setPublishedMapBusy(true);
+  assert.equal(el("delete").disabled, true);
   assert.equal(el("cancel").hidden, true);
   assert.equal(el("edit-title").disabled, true);
   assert.equal(controls.disabled, true);
   view.showPublishedMapEditStatus("Save failed");
-  view.setPublishedMapSaving(false);
+  view.setPublishedMapBusy(false);
+  assert.equal(el("delete").disabled, false);
   assert.equal(el("edit-title").value, "New title");
   assert.equal(controls.disabled, false);
   assert.equal(parent.checked && featurePicking.checked, true);
@@ -171,6 +179,31 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   assert.equal(el("save").disabled, false);
   assert.match(el("edit-status").textContent, /Review the map before saving/);
   view.unbind();
+});
+
+test("a private editor confirms the saved map identity even with an unsaved title", async () => {
+  const {view, elements} = viewFixture(true);
+  const el = name => elements.get(`#published-map-${name}`);
+  let deletions = 0;
+  view.bind({onDeletePublishedMap: () => { deletions++; }});
+  await view.showPublishedMapEditor({title: "Amazon", slug: "rain", subtitle: "", view: {}}, true, Promise.resolve([]));
+  el("edit-title").value = "Other title";
+  assert.equal(el("delete").hidden, false);
+  el("delete").click();
+  assert.equal(el("delete-dialog").open, true);
+  assert.match(el("delete-target").textContent, /Amazon.*\/maps\/rain/);
+  el("delete-dialog").close("cancel");
+  assert.equal(deletions, 0);
+  assert.equal(el("edit-title").value, "Other title");
+  el("delete").click();
+  el("delete-dialog").close("delete");
+  assert.equal(deletions, 1);
+  view.showPublishedMapDeleted();
+  assert.equal(el("editor").hidden, true);
+  assert.equal(el("deleted").hidden, false);
+  view.unbind();
+  el("delete-dialog").close("delete");
+  assert.equal(deletions, 1);
 });
 
 test("the editor keeps individual and missing model choices when Run models is turned off and back on", async () => {

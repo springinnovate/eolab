@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -572,6 +572,32 @@ def create_saved_maps_router(
         return await asyncio.to_thread(
             store.update_saved_map, slug, payload, edit_token=edit_token
         )
+
+    @router.delete("/{slug}/edit", status_code=204)
+    def delete_published_map(
+        slug: Slug,
+        revision: Annotated[int, Query(ge=1)],
+        request: Request,
+        edit_token: Annotated[str, Depends(require_map_edit_token)],
+    ) -> Response:
+        """Delete the map opened with a private edit link, allowing admin recovery.
+
+        Args:
+            slug: Fixed URL name of the published map.
+            revision: Map revision the editor confirmed for deletion.
+            request: Incoming request used to check the origin of the write.
+            edit_token: Bearer token from the private edit link.
+
+        Returns:
+            Empty response after the shared and edit links stop working.
+
+        Raises:
+            HTTPException: If the request came from another site.
+            SavedMapError: If the link is inactive, the revision changed, or storage fails.
+        """
+        require_same_site_map_write(request, "Delete the map from this site.")
+        store.delete_edited_map(slug, edit_token=edit_token, revision=revision)
+        return Response(status_code=204)
 
     return router
 
