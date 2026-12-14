@@ -484,7 +484,7 @@ export function buildRasterLegend(style, ranks = null) {
  * @param {number} position Interpolation fraction from zero through one.
  * @return {string} Interpolated six-digit hex color.
  */
-function interpolateRasterColor(startColor, endColor, position) {
+export function interpolateRasterColor(startColor, endColor, position) {
     const start = Number.parseInt(startColor.slice(1), 16);
     const end = Number.parseInt(endColor.slice(1), 16);
     const channels = [16, 8, 0].map((shift) => Math.round(

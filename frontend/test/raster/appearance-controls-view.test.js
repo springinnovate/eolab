@@ -330,6 +330,13 @@ test("add, sort and remove color stops without separating each value from its ap
     view.setEnabled(false);
     assert.ok(before.disabled && after.disabled && choices.children.every(button => button.disabled));
     view.setEnabled(true);
+    // A rounded midpoint in raster units must not shift a half-channel or the opacity percentage.
+    view.setStyle({...style, minimum: 0.05, minimumColor: "#eb8d6e", minimumOpacity: 0.275,
+        midpoint: 0.09816814959049225, midpointColor: "#ffffbf"}, "custom");
+    choices.children[0].click();
+    after.click();
+    assert.equal(opacity.value, "63.75");
+    assert.equal(color.value, "#f5c697");
     view.unbind();
     const previous = edits.length;
     after.click();

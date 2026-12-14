@@ -173,10 +173,7 @@ def test_categorical_style_bounds_category_count_and_utf8_bytes() -> None:
         {"value": value, "label": str(value), "color": "#000000"}
         for value in range(256)
     ]
-    assert (
-        len(parse_raster_style(_style(categories=categories)).categories)
-        == 256
-    )
+    assert len(parse_raster_style(_style(categories=categories)).categories) == 256
     with pytest.raises(PublishedLayerRequestError):
         parse_raster_style(_style(categories=[*categories, categories[0]]))
     oversized = _style(
@@ -185,9 +182,7 @@ def test_categorical_style_bounds_category_count_and_utf8_bytes() -> None:
     with pytest.raises(PublishedLayerRequestError):
         parse_raster_style(oversized)
     with pytest.raises(PublishedLayerRequestError):
-        parse_raster_style_json(
-            " " * MAX_RASTER_STYLE_BYTES + json.dumps(_style())
-        )
+        parse_raster_style_json(" " * MAX_RASTER_STYLE_BYTES + json.dumps(_style()))
 
 
 @pytest.mark.parametrize(
@@ -222,9 +217,9 @@ def test_categorical_json_roundtrip_preserves_safe_integer_extremes() -> None:
             for value in [-9_007_199_254_740_991, 9_007_199_254_740_991]
         ]
     )
-    assert parse_raster_style_json(
-        json.dumps(candidate)
-    ) == parse_raster_style(candidate)
+    assert parse_raster_style_json(json.dumps(candidate)) == parse_raster_style(
+        candidate
+    )
 
 
 def test_categorical_sld_keeps_exact_literals_without_executable_labels() -> None:
