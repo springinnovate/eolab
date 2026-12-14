@@ -1634,7 +1634,20 @@
                 <p class="raster-bivariate-status" id="raster-bivariate-status" role="status"></p>
               </section>
             </div>
-            <div id="histogram-result-controls"></div>
+            <div id="histogram-result-controls">
+              <div id="raster-bivariate-axes" role="group" aria-label="Rasters to compare" hidden>
+                <div class="raster-bivariate-palette-controls">
+                  <label for="raster-bivariate-x">X axis<span class="visually-hidden"> (horizontal)</span></label>
+                  <select id="raster-bivariate-x"></select>
+                  <label for="raster-bivariate-y">Y axis<span class="visually-hidden"> (vertical)</span></label>
+                  <select id="raster-bivariate-y"></select>
+                </div>
+                <div class="paired-zoom-actions">
+                  <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
+                  <div class="paired-zoom-actions" id="raster-bivariate-zoom"></div>
+                </div>
+              </div>
+            </div>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
               <p class="raster-histogram-empty" id="raster-histogram-empty">
@@ -1647,10 +1660,9 @@
               data-eomap-region="raster-interpretation"
               aria-labelledby="raster-bivariate-statistics-heading" hidden>
               <div class="raster-histogram-heading">
-                <h3 id="raster-bivariate-statistics-heading">Paired raster histogram</h3>
+                <h3 class="visually-hidden" id="raster-bivariate-statistics-heading">Paired raster histogram</h3>
                 <button class="secondary-button" id="retry-raster-paired-statistics"
                   type="button" hidden>Retry</button>
-                <div class="paired-zoom-actions" id="raster-bivariate-zoom"></div>
               </div>
               <div class="paired-histogram-frame">
                 <div id="raster-bivariate-sliders"></div>
@@ -1667,7 +1679,6 @@
                       <span>Color combination</span>
                       <select id="raster-bivariate-palette"></select>
                     </label>
-                    <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
                   </div>
 
                   <fieldset class="raster-percentile-controls raster-bivariate-range">
