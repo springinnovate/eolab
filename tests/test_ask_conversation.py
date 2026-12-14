@@ -118,7 +118,7 @@ def test_provider_loop_and_followup(long_history: bool) -> None:
             assert payload["input"][-1] == {
                 "type": "function_call_output",
                 "call_id": "c1",
-                "output": '{"units": "mm"}',
+                "output": '{"units":"mm"}',
             }
             output = [
                 {

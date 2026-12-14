@@ -232,6 +232,8 @@ class AskFunction:
         read: Return the result for this question and visitor.
         compact_result: Optionally omit secondary detail from an existing result
             without repeating the lookup or changing its references.
+        omit_empty_fields: Return a shorter result with all known values intact.
+            Try this before removing any descriptions from the conversation.
     """
 
     name: str
@@ -239,6 +241,7 @@ class AskFunction:
     arguments: type[BaseModel]
     read: Callable[[BaseModel], Awaitable[dict[str, Any]]]
     compact_result: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    omit_empty_fields: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
     def definition(self) -> dict[str, Any]:
         """Describe the function and its argument schema for the Responses API."""
@@ -367,7 +370,7 @@ class _LookupDetail:
 
     Attributes:
         item: The function output in the current question's input list.
-        compact: Return the evidence without optional detail, using the original result.
+        compact: Omit empty fields or optional notes from the original result.
     """
 
     item: dict[str, str]
@@ -431,7 +434,8 @@ class AskAdviser:
             request: Provider fields and this question's inputs. If a continuation
                 cannot fit, disable further lookups for this last attempt.
             history: Private copy of recent messages, oldest first.
-            details: Lookup results that still have optional detail, oldest first.
+            details: Available reductions in order, empty fields before notes
+                and older notes before newer ones.
 
         Returns:
             The exact UTF-8 JSON to send. Budget one token per byte as a conservative
@@ -475,7 +479,9 @@ class AskAdviser:
                     history.pop(0)
             elif details:
                 detail = details.pop(0)
-                detail.item["output"] = json.dumps(detail.compact(), ensure_ascii=False)
+                detail.item["output"] = json.dumps(
+                    detail.compact(), ensure_ascii=False, separators=(",", ":")
+                )
             else:
                 break
 
@@ -648,13 +654,22 @@ class AskAdviser:
                     else:
                         LOG.info("Ask EOLab lookup %s", tool.name)
                         result = await tool.read(args)
+                        if tool.omit_empty_fields:
+                            details.insert(
+                                0,
+                                _LookupDetail(
+                                    result_item, partial(tool.omit_empty_fields, result)
+                                ),
+                            )
                         if tool.compact_result:
                             details.append(
                                 _LookupDetail(
                                     result_item, partial(tool.compact_result, result)
                                 )
                             )
-                result_item["output"] = json.dumps(result, ensure_ascii=False)
+                result_item["output"] = json.dumps(
+                    result, ensure_ascii=False, separators=(",", ":")
+                )
                 inputs.append(result_item)
             except (httpx2.HTTPError, ValueError, KeyError, TypeError):
                 raise AskError(502, "Ask EOLab didn’t receive a reply.") from None

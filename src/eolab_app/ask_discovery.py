@@ -299,6 +299,27 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     return details
 
 
+def _omit_empty_match_fields(result: dict[str, Any]) -> dict[str, Any]:
+    """Free space for coverage descriptions by skipping unknown search fields.
+
+    Args:
+        result: One search page or a lookup error.
+
+    Returns:
+        The same cursor and matches without null metadata. Preserve every
+        known value, including access restrictions and zero measurements.
+    """
+    if "matches" not in result:
+        return result
+    return {
+        **result,
+        "matches": [
+            {key: value for key, value in match.items() if value is not None}
+            for match in result["matches"]
+        ],
+    }
+
+
 def _omit_lookup_notes(result: dict[str, Any]) -> dict[str, Any]:
     """Remove optional prose from a tool or dataset lookup when space runs short.
 
@@ -310,6 +331,7 @@ def _omit_lookup_notes(result: dict[str, Any]) -> dict[str, Any]:
         Only known record fields are optional. A variable or tool input can
         itself be named "description".
     """
+    result = _omit_empty_match_fields(result)
     compact = {k: v for k, v in result.items() if k not in ("description", "keywords")}
     for key in ("matches", "bands", "fields"):
         if key in result:
@@ -409,6 +431,7 @@ class AskDiscovery:
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
+                    omit_empty_fields=_omit_empty_match_fields,
                 ),
                 AskFunction(
                     "describe_dataset",
@@ -512,7 +535,9 @@ class AskDiscovery:
 
         Returns:
             Current title, reference and evidence, with earlier citation
-            positions only when the collection and item both match.
+            positions only when the collection and item both match. The
+            browser reference retains its kind. These lookups return only
+            datasets, so the provider needs no repeated kind field.
         """
         props = item["properties"]
         ref = AskReference(
@@ -525,7 +550,7 @@ class AskDiscovery:
         )
         match = {
             "reference": self._reference(ref),
-            **ref.model_dump(exclude_none=True),
+            **ref.model_dump(include={"id", "collection", "title"}),
             **dataset_details(item, summary=summary),
         }
         if shown := self._shown_datasets.get((item["collection"], item["id"])):

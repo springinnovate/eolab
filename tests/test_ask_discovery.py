@@ -422,25 +422,43 @@ def test_complementary_inputs_in_one_answer() -> None:
     asyncio.run(exercise())
 
 
-def test_catalog_inventory_with_late_match() -> None:
-    """Cite every year of flood data with its measurement and coverage intact."""
-    records = [
-        {
+@pytest.mark.parametrize(
+    ("years", "expected_pages", "has_grid"),
+    [(57, 2, True), (120, 4, True), (224, 7, False)],
+)
+def test_catalog_inventory_with_late_match(
+    years: int, expected_pages: int, has_grid: bool
+) -> None:
+    """Cite every year of flood data with its measurement and coverage intact.
+
+    Args:
+        years: Number of annual records to retain in one answer.
+        expected_pages: Expected Catalog lookups before the answer.
+        has_grid: Include dated grids or use short records with identical titles.
+    """
+    records = []
+    for year in range(2021 - years, 2021):
+        record: dict[str, Any] = {
             "collection": "eolab-mounted-geotiffs",
             "id": f"flood-{year}",
-            "bbox": [-180, -90, 180, 90],
-            "properties": {
+            "assets": {"data": {"raster:bands": [{"unit": "%"}]}},
+        }
+        if has_grid:
+            record["bbox"] = [-180, -90, 180, 90]
+            record["properties"] = {
                 "title": f"Peak annual flooded area in {year}",
                 "description": "Global river floods, including protected catchments.",
                 "datetime": f"{year}-01-01T00:00:00Z",
                 "eolab:time_basis": "observation",
                 "proj:epsg": 4326,
                 "proj:transform": [0.25, 0, -180, 0, -0.25, 90],
-            },
-            "assets": {"data": {"raster:bands": [{"unit": "%"}]}},
-        }
-        for year in range(1964, 2021)
-    ]
+            }
+        else:
+            record["properties"] = {
+                "title": "Flood risk",
+                "description": "Global river floods",
+            }
+        records.append(record)
     settings = AskSettings("test", "test", 8)
     calls: list[str | None] = []
     page_sizes: list[int] = []
@@ -530,8 +548,9 @@ def test_catalog_inventory_with_late_match() -> None:
             assert [ref.id for ref in answer.references] == [
                 row["id"] for row in records
             ]
-            assert page_sizes == [32, 32]
-            assert len(calls) == 3
+            assert all(ref.kind == "dataset" for ref in answer.references)
+            assert page_sizes == [32] * expected_pages
+            assert len(calls) == expected_pages + 1
 
     asyncio.run(exercise())
 
