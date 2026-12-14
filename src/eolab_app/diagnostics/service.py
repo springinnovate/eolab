@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -18,11 +19,33 @@ from eolab_app.diagnostics.models import (
     build_available_rendering_diagnostics,
 )
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
+from eolab_app.rendering.ports import RenderQueueSnapshot
 
 
 DIAGNOSTICS_CACHE_SECONDS = 5.0
 DIAGNOSTICS_RESPONSE_LIMIT_BYTES = 65_536
 DIAGNOSTICS_STREAM_CHUNK_BYTES = 8_192
+
+
+class _WmsDown(RenderingDiagnosticsError):
+    """The WMS endpoint explicitly reported it cannot serve requests."""
+
+
+def _confirmed_outage(error: BaseException | None) -> bool:
+    """Identify WMS service errors or a refused connection through HTTP wrappers.
+
+    Args:
+        error: Failed WMS probe, independent of any exporter failure.
+
+    Returns:
+        True only for explicit service unavailability or connection refusal.
+        Timeouts, malformed XML and name resolution errors remain unknown.
+    """
+    while error is not None:
+        if isinstance(error, (_WmsDown, ConnectionRefusedError)):
+            return True
+        error = error.__cause__
+    return False
 
 
 @dataclass(frozen=True)
@@ -31,6 +54,8 @@ class _CachedJvmObservation:
 
     observed_at: datetime
     metrics: JvmMetrics | None
+    down: bool = False
+    high_heap: bool = False
 
 
 async def _read_bounded_response(
@@ -85,6 +110,7 @@ class RenderingDiagnosticsService:
         metrics_url: str,
         geoserver_url: str,
         request_tracker: GetMapRequestTracker,
+        queue_snapshot: Callable[[], RenderQueueSnapshot],
     ) -> None:
         """Initialize the diagnostics sampler and its short-lived cache.
 
@@ -93,11 +119,13 @@ class RenderingDiagnosticsService:
             metrics_url: Internal JVM metrics endpoint.
             geoserver_url: Internal GeoServer root URL.
             request_tracker: EOLab proxy's bounded GetMap observation tracker.
+            queue_snapshot: Read current upstream work independently of the probes.
         """
         self._client = client
         self._metrics_url = metrics_url
         self._capabilities_url = f"{geoserver_url.rstrip('/')}/eolab/wms"
         self._request_tracker = request_tracker
+        self._queue_snapshot = queue_snapshot
         self._cache_lock = asyncio.Lock()
         self._cached_observation: _CachedJvmObservation | None = None
         self._cache_expires_at = 0.0
@@ -111,6 +139,7 @@ class RenderingDiagnosticsService:
         observation = await self._get_jvm_observation()
         if observation.metrics is None:
             return UnavailableRenderingDiagnostics(
+                state="down" if observation.down else "unavailable",
                 observed_at=observation.observed_at,
             )
 
@@ -118,6 +147,8 @@ class RenderingDiagnosticsService:
             observation.observed_at,
             observation.metrics,
             self._request_tracker.snapshot(),
+            self._queue_snapshot(),
+            observation.high_heap,
         )
 
     async def _get_jvm_observation(self) -> _CachedJvmObservation:
@@ -142,9 +173,10 @@ class RenderingDiagnosticsService:
             ):
                 return self._cached_observation
             observed_at = datetime.now(timezone.utc)
+            down = False
             try:
-                metrics_task = asyncio.create_task(self._load_metrics_document())
                 readiness_task = asyncio.create_task(self._probe_wms_readiness())
+                metrics_task = asyncio.create_task(self._load_metrics_document())
                 probe_tasks = (metrics_task, readiness_task)
                 try:
                     metrics_document, _ = await asyncio.gather(*probe_tasks)
@@ -159,9 +191,25 @@ class RenderingDiagnosticsService:
                 UnicodeDecodeError,
             ):
                 metrics = None
+                if not readiness_task.cancelled():
+                    down = _confirmed_outage(readiness_task.exception())
+            # Count independent JVM samples only, never browser polls of the cache.
+            previous = self._cached_observation
+            high_heap = False
+            if metrics and previous and previous.metrics:
+                usage = metrics.heap_used_bytes / metrics.heap_max_bytes
+                prior = previous.metrics
+                high_heap = (
+                    usage >= 0.80
+                    if previous.high_heap
+                    else usage >= 0.85
+                    and prior.heap_used_bytes / prior.heap_max_bytes >= 0.85
+                )
             observation = _CachedJvmObservation(
                 observed_at=observed_at,
                 metrics=metrics,
+                down=down,
+                high_heap=high_heap,
             )
             self._cached_observation = observation
             self._cache_expires_at = current_time + DIAGNOSTICS_CACHE_SECONDS
@@ -217,6 +265,8 @@ class RenderingDiagnosticsService:
             },
             headers={"accept": "application/xml"},
         ) as response:
+            if response.status_code in {502, 503}:
+                raise _WmsDown("WMS is unavailable")
             if not response.is_success:
                 raise RenderingDiagnosticsError(
                     "The internal WMS service is unavailable"

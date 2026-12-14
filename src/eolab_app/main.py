@@ -831,6 +831,7 @@ def create_app(
         app_global_configuration.geoserver_metrics_internal_url,
         app_global_configuration.geoserver_internal_url,
         get_map_request_tracker,
+        render_queue.snapshot,
     )
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

@@ -344,14 +344,13 @@ function applyMapHeading(title, subtitle) {
 }
 
 /**
- * Bind the rendering diagnostics disclosure and visibility-aware poller.
+ * Bind diagnostics to the outer panel and page visibility.
  *
- * @return {void}
+ * @return {(loading:boolean)=>void} Update polling when map loading changes.
  */
 function initializeRenderingDiagnostics() {
-    const disclosureElement = document.querySelector(
-        "#rendering-diagnostics"
-    );
+    const panel = document.querySelector("#eomap-operational-status-body");
+    const disclosure = document.querySelector("#rendering-diagnostics");
     const stateTextElement = document.querySelector("#rendering-state-text");
     const stateAnnouncementElement = document.querySelector(
         "#rendering-state-announcement"
@@ -364,7 +363,18 @@ function initializeRenderingDiagnostics() {
         "#rendering-observed-at"
     );
     const diagnosticsElements = {
-        disclosure: disclosureElement,
+        region: document.querySelector("#eomap-operational-status-region"),
+        notice: document.querySelector("#rendering-notice"),
+        numbers: disclosure.querySelector(".rendering-numbers"),
+        grid: disclosure.querySelector(".rendering-diagnostics-grid"),
+        resources: disclosure.querySelector(".rendering-resources"),
+        noReading: disclosure.querySelector("#rendering-no-reading"),
+        ready: disclosure.querySelector("#rendering-ready"),
+        slots: disclosure.querySelector("#rendering-slots"),
+        running: disclosure.querySelector("#running-count"),
+        waiting: disclosure.querySelector("#waiting-count"),
+        heapPercent: disclosure.querySelector("#heap-percent"),
+        heapFill: disclosure.querySelector(".heap-fill"),
         stateText: stateTextElement,
         stateAnnouncement: stateAnnouncementElement,
         observed: observedElement,
@@ -378,7 +388,9 @@ function initializeRenderingDiagnostics() {
                 "#rendering-latest-get-map"
             ),
             failures: document.querySelector("#rendering-failures"),
-            failureCount: document.querySelector("#rendering-failure-count"),
+            queue: disclosure.querySelector("#queue-detail"),
+            latest: disclosure.querySelector("#latest-render"),
+            dropped: disclosure.querySelector("#dropped-count"),
             garbageCollection: document.querySelector(
                 "#rendering-garbage-collection"
             ),
@@ -389,10 +401,10 @@ function initializeRenderingDiagnostics() {
 
     const poller = new RenderingDiagnosticsPoller(
         loadRenderingDiagnostics,
-        (diagnostics) => {
+        (diagnostics, dropped) => {
             applyRenderingDiagnosticsViewModel(
                 diagnosticsElements,
-                buildRenderingDiagnosticsViewModel(diagnostics)
+                buildRenderingDiagnosticsViewModel(diagnostics, dropped)
             );
         },
         () => {
@@ -403,21 +415,28 @@ function initializeRenderingDiagnostics() {
         }
     );
 
+    let loading = false;
     /**
-     * Match polling frequency to page visibility and disclosure state.
+     * Match polling frequency to page visibility, map activity and panel state.
      *
      * @return {void}
      */
     function synchronizePollingMode() {
         poller.setMode({
             pageVisible: document.visibilityState === "visible",
-            expanded: disclosureElement.open
+            expanded: !panel.hidden,
+            loading
         });
     }
 
-    disclosureElement.addEventListener("toggle", synchronizePollingMode);
+    new MutationObserver(synchronizePollingMode).observe(panel, { attributeFilter: ["hidden"] });
     document.addEventListener("visibilitychange", synchronizePollingMode);
     synchronizePollingMode();
+    return active => {
+        if (loading === active) return;
+        loading = active;
+        synchronizePollingMode();
+    };
 }
 
 /**
@@ -732,6 +751,7 @@ function renderCatalogItemInspector(
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
  * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
+ * @param {(loading:boolean)=>void} [onMapLoadingChange] Report viewport activity to the page.
  * @return {Promise<Function>} Function that reloads the active catalog search.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
@@ -745,7 +765,8 @@ async function initializeCatalog(
     onCatalogWorkspaceRequested = () => {},
     onLayoutChange = () => {},
     onWorkspaceOptionsChange = () => {},
-    onDataPanelLockChange = () => {}
+    onDataPanelLockChange = () => {},
+    onMapLoadingChange = () => {}
 ) {
     if (
         typeof onRenderingWorkspaceRequested !== "function" ||
@@ -1041,6 +1062,7 @@ async function initializeCatalog(
      */
     function presentMapStatus(status, displayed) {
         mapRenderStatus.update(status);
+        onMapLoadingChange(["preparing", "loading", "retrying"].includes(status.phase));
         const observations = new Map();
         for (const [key, frame] of displayed) {
             if (frame.observation) observations.set(key, frame.outsideViewport
@@ -3510,7 +3532,7 @@ async function startApplication() {
     document.querySelector("#app").hidden = false;
     bindPanelFadeSettings(document.querySelector("#app"),
         new SavedMapViewLocalStorage(undefined, "eolab.panel-fading.v1"));
-    if (!isSharedViewer) initializeRenderingDiagnostics();
+    const onMapLoadingChange = isSharedViewer ? undefined : initializeRenderingDiagnostics();
     const leafletMap = initializeMap(appGlobalConfiguration);
     layoutController = new EomapLayoutController({
         documentContext: document,
@@ -3550,7 +3572,8 @@ async function startApplication() {
         () => layoutController.showWorkspace("catalog"),
         () => layoutController.notifyLayoutChange(),
         options => layoutController.setWorkspaceOptions(options),
-        locked => layoutController.setDataPanelLocked(locked)
+        locked => layoutController.setDataPanelLocked(locked),
+        onMapLoadingChange
     );
     if (!isSharedViewer) await initializeScanner(refreshCatalog);
 }

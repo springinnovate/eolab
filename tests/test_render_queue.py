@@ -108,6 +108,7 @@ def test_cancelled_active_request_retains_capacity_until_response() -> None:
             await active
         waiting = asyncio.create_task(queue.run(second))
         await asyncio.sleep(0)
+        assert queue.snapshot().running == 1
         assert not first.cancelled
         assert not second.started.is_set()
         first.release.set()
@@ -134,12 +135,45 @@ def test_wait_timeout_never_dispatches_expired_work() -> None:
             await queue.run(expired)
         first.release.set()
         await active
+        assert queue.snapshot().dropped == 1
         assert starts == ["first"]
         expired.release.set()
         assert (await queue.run(expired)).content == b"expired"
         await queue.close()
 
     asyncio.run(asyncio.wait_for(scenario(), 3))
+
+
+def test_render_clock_excludes_queue_wait_and_inspections(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep inspection capacity but time only actual map dispatches."""
+    now = 0.0
+    monkeypatch.setattr("eolab_app.rendering.render_queue.perf_counter", lambda: now)
+
+    async def scenario() -> None:
+        """Wait ten seconds for an inspection and then render for one second."""
+        nonlocal now
+        queue = GeoServerRenderQueue(1)
+        inspection = ControlledRender("inspection", [])
+        image = ControlledRender("image", [])
+        first = asyncio.create_task(queue.run(inspection, is_map=False))
+        await inspection.started.wait()
+        second = asyncio.create_task(queue.run(image))
+        await asyncio.sleep(0)
+        now = 10.0
+        assert queue.snapshot().longest_running_seconds is None
+        inspection.release.set()
+        await first
+        await image.started.wait()
+        assert queue.snapshot().latest_render_seconds is None
+        now = 11.0
+        assert queue.snapshot().longest_running_seconds == 1.0
+        image.release.set()
+        await second
+        assert queue.snapshot().latest_render_seconds == 1.0
+
+    asyncio.run(scenario())
 
 
 def test_execution_deadline_releases_capacity() -> None:
@@ -205,6 +239,9 @@ def test_duplicate_burst_uses_one_waiting_slot_and_cancels_individually() -> Non
         await asyncio.sleep(0)
         with pytest.raises(RenderQueueUnavailableError, match="busy"):
             await queue.run(other, request_key="different tile")
+        snapshot = queue.snapshot()
+        assert (snapshot.running, snapshot.waiting, snapshot.capacity) == (1, 1, 1)
+        assert snapshot.dropped == 1
         duplicates[0].cancel()
         with pytest.raises(asyncio.CancelledError):
             await duplicates[0]
@@ -215,6 +252,8 @@ def test_duplicate_burst_uses_one_waiting_slot_and_cancels_individually() -> Non
         responses = await asyncio.gather(*duplicates[1:])
         assert all(response.content == b"shared" for response in responses)
         assert starts == ["blocker", "shared"]
+        drained = queue.snapshot()
+        assert (drained.running, drained.waiting, drained.dropped) == (0, 0, 1)
         # Completed results are not a new application-level tile cache.
         await queue.run(shared, request_key="same tile")
         assert starts == ["blocker", "shared", "shared"]

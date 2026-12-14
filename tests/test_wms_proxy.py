@@ -425,19 +425,21 @@ def test_feature_inspection_authorizes_every_coalesced_caller() -> None:
                 request: Callable[[], Awaitable[httpx2.Response]],
                 *,
                 request_key: str | None = None,
+                is_map: bool = True,
             ) -> httpx2.Response:
                 """Signal the second admitted caller before yielding to its read.
 
                 Args:
                     request: Authorized deferred upstream operation.
                     request_key: Prepared query identity supplied by the route.
+                    is_map: Whether the route requested a map image.
 
                 Returns:
                     Response from the real shared queue.
                 """
                 if started.is_set():
                     second_admission.set()
-                return await super().run(request, request_key=request_key)
+                return await super().run(request, request_key=request_key, is_map=is_map)
 
         queue = ObservedQueue(1)
 
@@ -980,7 +982,7 @@ def test_wms_proxy_allows_bounded_png_rendering(
     assert exception_response.status_code == 200
     assert exception_response.headers["content-type"] == "application/xml"
     failure_document = failure_diagnostics.json()
-    assert failure_document["state"] == "degraded"
+    assert failure_document["state"] == "ready"
     assert failure_document["metrics"]["requests"] | {"latestGetMapSeconds": None} == {
         "activeGetMap": 0,
         "concurrencyLimit": 2,
