@@ -612,10 +612,12 @@ test("only checked pins reach review and publication, independently of the map e
     viewport: {snapshot: () => original.viewport}, mapLayers: {retainedRecords: records},
     pinForRecord: record => record.pin, thumbnail: record => "/preview/" + record.entry.key,
     exportUpload: record => record.upload ?? null,
+    deviceDrawingNames: () => ["North", "Wetlands"],
     publicationApi: {review: async snapshot => { reviewed.push(snapshot); return {datasets: []}; },
       create: async candidate => { author.record.view = candidate.view; return candidate; }}});
-  view.showPublicationForm = (_, models, choices) => { view.choices = choices; };
+  view.showPublicationForm = (_, models, choices, excluded) => { view.choices = choices; view.excluded = excluded; };
   await controller.openPublicationDialog();
+  assert.deepEqual(view.excluded, ["North", "Wetlands"]);
   assert.deepEqual(view.choices.map(row => row.thumbnail), ["/preview/a", "/preview/b", "/preview/c"]);
   assert.deepEqual(view.choices.map(row => row.name), ["Rain a", "Rainfall", "Rain c"]);
   const fields = {title: "Rain", slug: "rain", subtitle: ""};

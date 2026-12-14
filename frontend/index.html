@@ -2444,11 +2444,12 @@
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
         <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
-        <p>Visitors get this view and its styles, including hidden layers.</p>
+        <p>Visitors get the included layers and their styles, even when hidden.</p>
         <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
-        <p>Only the browser that created a personal drawing can edit it. Visitors see its latest saved polygons, including those hidden by filters.</p>
+        <p>Visitors see the latest saved polygons in linked drawings, including those hidden by filters. Only the browser that created a personal drawing can edit it.</p>
         <p>On collaborative layers, visitors can join and edit their own polygons.</p>
         <fieldset id="publish-map-fields">
+          <p id="publish-map-excluded-drawings" class="models-help" hidden></p>
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
           <label>Map URL ending<input id="publish-map-slug" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" spellcheck="false" aria-describedby="publish-map-preview"></label>
