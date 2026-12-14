@@ -248,7 +248,7 @@
     },
     "CuratedMetadata": {
       "additionalProperties": false,
-      "description": "Carry the same public annotation envelope on an Item or one Asset.\n\nLists retain source order; absent lists/maps become empty. Optional values\nremain null or absent. ``annotations`` preserves JSON scalar, array, object\nand null values, including zero and false. Authors must exclude private\nlocations/secrets from these deliberately public values. Category, risk,\nstatus and study IDs are exact author-supplied labels for search; they are\nnot restricted to the resilience workbook's vocabulary. ``doi`` and\n``citation`` describe the dataset/resource itself, separately from related\npapers in ``publications``.",
+      "description": "Describe the public metadata for a catalog item or one of its assets.\n\nAuthors choose the categories, risks, statuses and study IDs used in\nsearches. EOLab preserves each label as supplied. ``doi`` and\n``citation`` describe the dataset or resource. Related papers have\nseparate entries in ``publications``.\n\nLists retain source order. Missing lists and mappings default to empty\ncollections. Other optional values can be null or absent. ``annotations``\npreserves all JSON values, including zero, false and null. Keep private\npaths and secrets out of public metadata.",
       "properties": {
         "version": {
           "const": 1,
