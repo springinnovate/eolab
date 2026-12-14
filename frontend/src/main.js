@@ -3058,13 +3058,12 @@ async function initializeCatalog(
             if (!resultStream.isLoading) {
                 pageObserver.observe(loadSentinelElement);
             }
-        } catch (catalogError) {
+        } catch {
             if (searchSequence !== catalogState.searchSequence) {
                 return;
             }
             pageObserver.unobserve(loadSentinelElement);
-            streamStatusElement.textContent =
-                `Couldn’t load more results: ${catalogError.message}`;
+            streamStatusElement.textContent = "Couldn’t load more results. Choose Retry to try again.";
             retryPageButton.hidden = false;
         }
     }
@@ -3164,7 +3163,7 @@ async function initializeCatalog(
                 "is-warning"
             );
             catalogMessageElement.textContent = "";
-            catalogSummaryElement.textContent = catalogError.message || "Catalog search failed.";
+            catalogSummaryElement.textContent = "Couldn’t search the Catalog. Open More catalog actions (•••) and choose Refresh results.";
             streamStatusElement.textContent = "";
         } finally {
             if (searchSequence === catalogState.searchSequence) {
@@ -3195,12 +3194,11 @@ async function initializeCatalog(
             }
             appendCatalogPage(itemCollection, false);
             observeNextCatalogPage();
-        } catch (catalogError) {
+        } catch {
             if (searchSequence !== catalogState.searchSequence) {
                 return;
             }
-            streamStatusElement.textContent =
-                `Couldn’t load more results: ${catalogError.message}`;
+            streamStatusElement.textContent = "Couldn’t load more results. Choose Retry to try again.";
             retryPageButton.hidden = false;
         } finally {
             if (searchSequence === catalogState.searchSequence) {

@@ -72,6 +72,16 @@ test("Catalog state replaces visual classes and announces only changes", () => {
   assert.equal(elements.stateAnnouncement.textContent, "Catalog: connecting");
 });
 
+test("search errors point to the recovery actions that are present in the Catalog", () => {
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(markup, /aria-label="More catalog actions"[\s\S]*?id="refresh-catalog"[^>]*>Refresh results/);
+  assert.match(markup, /id="retry-catalog-page"[^>]*>Retry/);
+  assert.match(source, /Couldn’t search the Catalog.*More catalog actions.*Refresh results/);
+  assert.match(source, /Couldn’t load more results.*Retry/);
+  assert.doesNotMatch(source, /catalogSummaryElement.textContent = catalogError|load more results.*catalogError/);
+});
+
 test("Catalog scan controls use a native system-state disclosure", () => {
   const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const catalogStart = markup.indexOf(
