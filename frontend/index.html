@@ -26,6 +26,26 @@
       <p id="map-startup-message" role="status">Loading map settings…</p>
       <button id="retry-map-startup" class="secondary-button" type="button" hidden>Reload map</button>
     </section>
+    <dialog id="application-update" class="saved-map-view-dialog" role="alertdialog" closedby="none"
+      aria-labelledby="application-update-heading" aria-describedby="application-update-reason">
+      <h2 id="application-update-heading">Reload EOLab to continue</h2>
+      <p id="application-update-reason">The server is now running version <bdi></bdi>.<br>
+        This tab is still using the previous version.</p>
+      <div class="saved-map-view-dialog-actions">
+        <button type="button">
+          <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>
+          </svg>
+          Reload
+        </button>
+      </div>
+    </dialog>
+    <div id="application-reloaded" popover="manual" role="status" aria-atomic="true">
+      <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/>
+      </svg>
+      <span>EOLab reloaded to version <bdi></bdi></span>
+    </div>
     <template id="heat-mode-controls">
       <div class="map-filter-information"><strong class="map-filter-layer">Heat map mode</strong>
         <span class="map-filter-summary"></span></div>

@@ -25,6 +25,7 @@ import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION 
  */
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { watchApplicationVersion } from "./application-version.js";
 import {
     buildCatalogItemDetails,
     CatalogResultStream,
@@ -3458,7 +3459,8 @@ async function initializeScanner(refreshCatalog) {
 }
 
 /**
- * Open the map after loading its settings. Offer a page reload if the request fails.
+ * Open the map and watch for server updates after loading its settings.
+ * Offer a page reload if the settings request fails.
  * Following another private edit link reloads its credentials and saved draft
  * together, discarding unsaved changes as ordinary page navigation does.
  *
@@ -3537,6 +3539,8 @@ async function startApplication() {
     }
     layoutController.registerPanelActivitySource(document.querySelector("#map-inspection"),
         listener => mapInspection.subscribeClickResultActivity(listener));
+    // Show any reload confirmation above the map panels already in the browser's top layer.
+    watchApplicationVersion(appGlobalConfiguration.appVersion, browserSessionStorage());
     const refreshCatalog = await initializeCatalog(
         appGlobalConfiguration,
         leafletMap,
