@@ -4,7 +4,7 @@ import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
-import { renderModelResult, updateModelFileActions, describeAreaStatistic } from "./result-view.js";
+import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculation } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
@@ -701,11 +701,28 @@ export class ModelsView {
             r.invocation = invocation; r.datasetLabels = state.habitatDatasetLabels;
             const list = this.element("dl");
             const integration = this.getSetupIntegration(invocation.model.definition);
-            for (const [name, input] of Object.entries(invocation.model.definition.inputs)) {
+            const definitions = Object.entries(invocation.model.definition.inputs);
+            const metricsName = definitions.find(([, input]) => input.type === "temporal_stack_metrics")?.[0];
+            const metrics = metricsName && invocation.inputs[metricsName];
+            const point = metrics?.pixelPoint;
+            const pixelOnly = point && metrics.calculations.every(({expression}) =>
+                !/\b(?:count|sum|mean|stdev|min|max|areaha)\s*\(/.test(expression));
+            for (const [name, input] of definitions) {
                 const value = invocation.inputs[name];
                 const owned = integration?.describeInput?.(invocation, name);
                 if (owned != null) {
                     for (const row of owned) list.append(this.element("dt", row.label), this.element("dd", row.value));
+                    continue;
+                }
+                if (pixelOnly && input.type === "summary_area") continue;
+                if (input.type === "temporal_stack_metrics") {
+                    if (point) list.append(this.element("dt", "Clicked pixel"),
+                        this.element("dd", `latitude ${point.latitude}°, longitude ${point.longitude}°`));
+                    for (const calculation of value.calculations) {
+                        const label = describeSeriesCalculation(calculation);
+                        list.append(this.element("dt", "Statistic"), this.element("dd", label === calculation.expression
+                            ? label : `${label} · ${calculation.expression}`));
+                    }
                     continue;
                 }
                 if (input.type === "habitat_input_map") {

@@ -850,6 +850,30 @@ test("result cards use captured YAML labels for unfamiliar models", () => {
     }
 });
 
+test("time-series history distinguishes a clicked pixel from mixed area calculations", () => {
+    for (const mixed of [false, true]) {
+        const h = fixture();
+        const calculations = [{label: "stat-1", expression: "pixelValue(a)"}];
+        if (mixed) calculations.push({label: "stat-2", expression: "mean(a)"});
+        const model = {...seriesModel, inputs: {area: {type: "summary_area", label: "Analysis area"},
+            metrics: {type: "temporal_stack_metrics", label: "Statistics and clicked point"}}};
+        const run = job({model, status: "ready", expiresAt: "2099-01-01T00:00:00Z", result: {...timeSeriesResult, calculations}});
+        Object.assign(h.state, {page: "run", selectedRun: run.jobId, runs: [run],
+            invocation: {model: {...model, definition: model}, parameters: {}, inputs: {
+                area: {kind: "wholeRaster"}, metrics: {calculations, pixelPoint: {longitude: -63, latitude: -4}},
+            }}});
+        h.view.render(h.state);
+        const inputs = h.view.run.inputsBody.children[0].children.map(node => node.textContent).join(" ");
+        assert.match(inputs, /Clicked pixel.*latitude -4°.*longitude -63°/);
+        assert.match(inputs, /Pixel value/);
+        assert.doesNotMatch(inputs, /Saved polygon selection|stat-1/);
+        assert.equal(inputs.includes("Entire raster"), mixed);
+        const labels = h.view.run.result.children[0].children.map(node => node.textContent);
+        assert.ok(labels.includes("Statistic: Pixel value"));
+        assert.equal(labels.includes("Statistic: Mean"), mixed);
+    }
+});
+
 test("time-series runs show saved coverage, their statistic and the ordinary CSV download", () => {
     const h = fixture(), artifacts = fileManifest();
     artifacts.files = [{...artifacts.files[0], name: timeSeriesResult.name, label: timeSeriesResult.label,
