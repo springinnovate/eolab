@@ -43,9 +43,9 @@ AS $function$
     ) AS scalar_values(scalar);
 $function$;
 
--- Project the v1 envelope's explicit public fields. Publication IDs are internal
--- associations; supplied study_ids remain ordinary searchable text.
--- Unknown fields cannot silently enter the projection with a future schema.
+-- Search public classifications and measurement names even on Items without
+-- a curated envelope. Exclude proposals, classification evidence, publication
+-- IDs, and any unlisted fields. Keep study_ids as ordinary searchable text.
 CREATE OR REPLACE FUNCTION pgstac.eolab_item_metadata_text(item_content jsonb)
 RETURNS text
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE STRICT
@@ -58,7 +58,17 @@ AS $function$
             envelope->'license', envelope->'attribution', envelope->'doi',
             envelope->'citation', envelope->'categories', envelope->'risks',
             envelope->'statuses', envelope->'study_ids', envelope->'study_time',
-            envelope->'annotations'
+            envelope->'annotations',
+            CASE WHEN (envelope->'discovery'->'needs_review') IS DISTINCT FROM 'true'::jsonb
+                THEN jsonb_build_array(
+                    envelope->'discovery'->'related_risks',
+                    envelope->'discovery'->'contributions',
+                    envelope->'discovery'->'scope',
+                    envelope->'discovery'->'measurements',
+                    envelope->'discovery'->'product_families',
+                    envelope->'discovery'->'scenarios'
+                )
+            END
         ) AS value FROM envelopes
         UNION ALL
         SELECT jsonb_build_array(
@@ -70,7 +80,19 @@ AS $function$
             COALESCE(envelope->'publications', '[]'::jsonb)
         ) AS publication
         UNION ALL
-        SELECT jsonb_build_array(asset->'title', asset->'description')
+        SELECT jsonb_build_array(
+            jsonb_path_query_array(item_content, '$.properties."cube:variables".keyvalue().key', '{}', true),
+            jsonb_path_query_array(item_content, '$.properties."cube:variables".*.description'),
+            jsonb_path_query_array(item_content, '$.properties."table:columns"[*].name'),
+            jsonb_path_query_array(item_content, '$.properties."table:columns"[*].description'),
+            jsonb_path_query_array(item_content, '$.properties."eolab:field_formats".*.displayName')
+        )
+        UNION ALL
+        SELECT jsonb_build_array(
+            asset->'title', asset->'description',
+            jsonb_path_query_array(asset, '$."raster:bands"[*].name'),
+            jsonb_path_query_array(asset, '$."raster:bands"[*].description')
+        )
         FROM jsonb_each(COALESCE(item_content->'assets', '{}'::jsonb)) AS assets(key, asset)
         WHERE key NOT IN ('eolab:temporal-source', 'eolab:vector-field-values',
                           'eolab:asset-source', 'eolab:descriptor-source')
@@ -109,7 +131,7 @@ AS $function$
 $function$;
 
 COMMENT ON FUNCTION pgstac.eolab_item_metadata_text(jsonb) IS
-'Search supplied Item/Asset metadata scalar values and Asset titles/descriptions; exclude private source fields, URLs and internal publication IDs. Preserve JSON string operands when used as a pgSTAC queryable wrapper. Ordinary Item upserts and deletes maintain the expression indexes.';
+'Search public curated text, reviewed classifications, Asset text and measurement names and descriptions. Exclude private sources, URLs and internal publication IDs. Preserve JSON string operands for pgSTAC comparisons. Ordinary Item upserts and deletes maintain the expression indexes.';
 COMMENT ON FUNCTION pgstac.eolab_item_metadata_labels(jsonb, text) IS
 'Return unique lowercase labels from one curated field across the Item and its Assets for exact case-insensitive CQL2 array membership.';
 
@@ -147,7 +169,18 @@ $queryables$;
 
 -- pgSTAC generates indexes only for direct properties. These application-owned
 -- expressions match its CQL2 compilation while leaving partition policy intact.
-CREATE INDEX IF NOT EXISTS eolab_items_metadata_text_trgm_idx ON pgstac.items
+-- Replacing an immutable function does not refresh its expression index.
+-- Retire the previous projection and cached counts once, in this transaction.
+DO $upgrade$
+BEGIN
+    IF to_regclass('pgstac.eolab_items_metadata_text_trgm_idx') IS NOT NULL THEN
+        DROP INDEX pgstac.eolab_items_metadata_text_trgm_idx;
+        DELETE FROM pgstac.search_wheres;
+    END IF;
+END;
+$upgrade$;
+
+CREATE INDEX IF NOT EXISTS eolab_items_discovery_text_trgm_idx ON pgstac.items
 USING GIN ((upper(pgstac.eolab_item_metadata_text(content))) gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS eolab_items_categories_idx ON pgstac.items
 USING GIN (pgstac.to_text_array(pgstac.eolab_item_metadata_labels(content, 'categories')));

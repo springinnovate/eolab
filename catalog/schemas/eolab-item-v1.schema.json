@@ -356,6 +356,17 @@
           "title": "Risks",
           "type": "array"
         },
+        "discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiscoveryMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "statuses": {
           "items": {
             "pattern": "\\S",
@@ -402,6 +413,85 @@
         }
       },
       "title": "CuratedMetadata",
+      "type": "object"
+    },
+    "DiscoveryMetadata": {
+      "additionalProperties": false,
+      "description": "Classify a dataset or supporting file for discovery across products.\n\nUse risks for the hazards measured directly and related_risks for\nassociated hazards. Contributions describe roles such as hazard, exposure,\nvulnerability and mitigation. Scope describes documented geographic coverage.\nProduct families link separate datasets such as historical and future\nscenarios. Measurements describe quantities in the data.\n\nEvidence records public reasons for these classifications. Set needs_review\non proposed classifications to keep this block out of search and counts\nuntil reviewed. The surrounding curated labels remain independent.",
+      "properties": {
+        "related_risks": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Related Risks",
+          "type": "array"
+        },
+        "contributions": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Contributions",
+          "type": "array"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": [
+                "global",
+                "near-global",
+                "regional",
+                "local"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope"
+        },
+        "measurements": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Measurements",
+          "type": "array"
+        },
+        "product_families": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Product Families",
+          "type": "array"
+        },
+        "scenarios": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Scenarios",
+          "type": "array"
+        },
+        "evidence": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "needs_review": {
+          "default": false,
+          "title": "Needs Review",
+          "type": "boolean"
+        }
+      },
+      "title": "DiscoveryMetadata",
       "type": "object"
     },
     "ExternalAsset": {

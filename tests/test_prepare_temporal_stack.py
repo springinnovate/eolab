@@ -146,6 +146,13 @@ def test_build_and_select_annual_archive(
     manifest = annual_manifest(root)
     stack = yaml.safe_load(manifest.read_text())
     stack["description"] = "Annual rainfall aggregated to the Sparky grid."
+    stack["metadata"] = {
+        "categories": ["Climate"],
+        "risks": ["Flood", "Drought"],
+        "keywords": ["precipitation"],
+        "discovery": {"product_families": ["Rain Atlas"], "scope": "local"},
+        "annotations": {"missing": None},
+    }
     write_frame(root / "rain_2025.tif", 25)
     # A decimal-resolution window ending at 180 can round its east edge upward.
     for path in root.glob("*.tif"):
@@ -180,6 +187,15 @@ def test_build_and_select_annual_archive(
     assert asyncio.run(scan(manager))["errors"] == []
     ((key, item),) = writer.write_session.items.items()
     assert item["properties"]["description"] == stack["description"]
+    metadata = item["properties"]["eolab:metadata"]
+    assert metadata["title"] == stack["title"]
+    assert metadata["description"] == stack["description"]
+    assert metadata["risks"] == ["Flood", "Drought"]
+    assert metadata["categories"] == ["Climate"]
+    assert item["properties"]["keywords"] == ["precipitation"]
+    assert metadata["discovery"]["product_families"] == ["Rain Atlas"]
+    assert metadata["discovery"]["scope"] == "local"
+    assert metadata["annotations"] == {"missing": None}
     assert item["properties"]["eolab:time_labels"] == "calendar_year"
     assert item["bbox"] == pytest.approx([179.6, 0, 180, 1])
     ref = dict(collectionId=key[0], itemId=key[1], variable="rain")

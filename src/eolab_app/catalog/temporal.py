@@ -19,6 +19,10 @@ from rasterio.crs import CRS
 from rasterio.transform import array_bounds
 
 from eolab_app.catalog.collections import TEMPORAL_COLLECTION_ID
+from eolab_app.catalog.descriptor_contract import (
+    TemporalDatasetMetadata,
+    public_metadata_fields,
+)
 from eolab_app.catalog.models import DatasetCandidate
 from eolab_app.raster.geographic_bounds import (
     covers_full_longitude_turn,
@@ -36,8 +40,8 @@ class ArchiveSource(BaseModel):
     catalog: str = Field(min_length=1)
 
 
-class ArchiveDescription(BaseModel):
-    """Identify a temporal dataset and supply its catalog text and date labels.
+class ArchiveDescription(TemporalDatasetMetadata):
+    """Describe a time series, its optional curated metadata and its date labels.
 
     The title and optional description are searchable STAC Item properties.
     Snapshot labels use year, month, day or timestamp. Calendar aggregates use
@@ -45,11 +49,6 @@ class ArchiveDescription(BaseModel):
     identified by their ending timestamp.
     """
 
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    id: str = Field(pattern=r"\S")
-    title: str = Field(pattern=r"\S")
-    description: str | None = None
     source: ArchiveSource
     time_labels: (
         Literal[
@@ -521,6 +520,11 @@ def build_temporal_items(
     bbox = list(normalize_wgs84_bounds(bounds))
     west, south, east, north = bbox
     reference_system = crs.to_epsg() or crs.to_wkt()
+    catalog_text = archive.description.model_dump(
+        include={"title", "description"}, exclude_none=True
+    )
+    if metadata := archive.description.metadata:
+        catalog_text = public_metadata_fields(metadata.model_copy(update=catalog_text))
     return (
         {
             "type": "Feature",
@@ -544,9 +548,7 @@ def build_temporal_items(
             },
             "bbox": bbox,
             "properties": {
-                **archive.description.model_dump(
-                    include={"title", "description"}, exclude_none=True
-                ),
+                **catalog_text,
                 "datetime": None,
                 "start_datetime": utc_timestamp(cast(int, support_start)),
                 "end_datetime": utc_timestamp(cast(int, support_end)),

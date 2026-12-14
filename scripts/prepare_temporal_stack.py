@@ -18,6 +18,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 import rasterio
 import yaml
 
+if __name__ == "__main__":
+    # A direct invocation from the checkout uses the scanner's authoring contract.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from eolab_app.catalog.descriptor_contract import TemporalDatasetMetadata
+
 
 class ManifestLoader(yaml.SafeLoader):
     """Read a reviewed stack without silently replacing repeated fields."""
@@ -86,12 +92,9 @@ class Variable(StackFields):
     ]
 
 
-class Stack(StackFields):
-    """Supply a dataset's catalog title, optional description and observations to index."""
+class Stack(TemporalDatasetMetadata):
+    """Supply public catalog metadata and reviewed observations for a time series."""
 
-    id: str = Field(pattern=r"\S")
-    title: str = Field(pattern=r"\S")
-    description: str | None = None
     variable: Variable
     observations: list[Observation] = Field(min_length=1)
 
@@ -541,7 +544,7 @@ def build_stack(manifest: Path, check: bool) -> None:
             )
         dataset_descriptor = {
             **stack.model_dump(
-                include={"id", "title", "description"}, exclude_none=True
+                include={"id", "title", "description", "metadata"}, exclude_unset=True
             ),
             "time_labels": stack.variable.period,
             "source": {"format": "temporal_cog", "catalog": catalog.name},

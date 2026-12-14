@@ -311,6 +311,9 @@ def test_local_assets_reject_nonportable_locations(path: str) -> None:
         {"source": {"format": "new-reader"}},
         {"source": {"format": "geotiff", "layer": "unexpected"}},
         {"metadata": {"title": None}},
+        {"metadata": {"title": "Flood", "discovery": {"scope": "world bbox"}}},
+        {"metadata": {"title": "Flood", "discovery": {"scenarios": [" "]}}},
+        {"metadata": {"title": "Flood", "discovery": {"needs_review": "no"}}},
         {"unrecognized": "typo"},
     ],
 )

@@ -71,14 +71,15 @@ Search each required input separately. All words per query must match.
 For more choices look beyond shown matches. Explain what each adds.
 Stay on a named source or say why you cannot verify it.
 
-For lists and counts set group_by. Omit query for all records. Include
-time series. Try synonyms as alternatives. Preserve scope on follow-ups.
-Use inventory totals directly. State filters, omissions and unclassified
-counts. Never add overlapping risk or category groups. World bounds alone
+For counts and lists set group_by. Omit query for all records. Include
+time series. Try synonyms. Preserve filters on follow-ups. Report totals,
+filters, omissions and unclassified counts. Never add overlapping groups.
+Distinguish dataset total from family group_count, risks from related_risks
+and asset labels from dataset labels. Use documented scope. World bounds
 cannot prove global coverage. Separate global, near-global and unknown.
-Examples are a sample. For lists also search without group_by and follow
-next_cursor as cursor alone. Count each collection/item once. Flag partial
-searches. Keywords alone cannot prove completeness.
+Examples are samples. List via pages without group_by, passing next_cursor
+as cursor alone. Count each collection/item once. Flag partial searches.
+Keywords alone cannot prove completeness.
 
 Use describe_dataset to check units (counts vs density), observation dates,
 coverage and native grid spacing. File times do not prove observation dates.

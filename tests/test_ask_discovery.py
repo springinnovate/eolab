@@ -68,6 +68,19 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
         "properties": {
             "title": "Seasonal precipitation",
             "description": description,
+            "eolab:metadata": {
+                "risks": ["Flood", "Drought"],
+                "categories": ["Climate"],
+                "keywords": ["rainfall"],
+                "discovery": {
+                    "related_risks": ["Heat"],
+                    "contributions": ["Hazard"],
+                    "scope": "regional",
+                    "product_families": ["Rain Atlas"],
+                    "evidence": ["Published station list"],
+                },
+                "annotations": {"internal": "unrelated-note"},
+            },
             "datetime": "2025-03-04T00:00:00Z",
             "eolab:time_basis": "source-modified",
             "proj:transform": [3, 12, 0, 4, -5, 0],
@@ -79,6 +92,10 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             "notes": {
                 "href": "file:///private-file",
                 "raster:bands": [{"unit": "private-file"}],
+                "eolab:metadata": {
+                    "risks": ["Water scarcity"],
+                    "discovery": {"needs_review": True, "scope": "global"},
+                },
             },
         },
     }
@@ -86,6 +103,9 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
         item["assets"]["data"]["raster:bands"][0].update(
             description="Extra detail " * 3000, scale=0.01, offset=-2
         )
+        item["properties"]["eolab:metadata"]["discovery"]["evidence"] = [
+            "Source notes " * 3000
+        ]
         item["properties"][RULES_KEY] = [
             FolderRule(view="public", groups=("private-group",)).model_dump()
         ]
@@ -137,9 +157,25 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
                 assert dataset["access"]["analyze"] == "key_required"
                 if round_number == 2:
                     assert "description" not in dataset
+                    assert "evidence" not in dataset["discovery"]
             else:
                 assert dataset.get("bands") == [{"unit": "mm"}]
                 assert dataset["description"] == description
+            assert dataset.get("risks") == ["Flood", "Drought"]
+            assert dataset["categories"] == ["Climate"]
+            assert dataset["discovery"]["product_families"] == ["Rain Atlas"]
+            assert dataset["discovery"]["scope"] == "regional"
+            assert dataset["discovery"]["related_risks"] == ["Heat"]
+            notes = dataset["asset_metadata"]["notes"]
+            assert notes["risks"] == ["Water scarcity"]
+            assert notes["discovery"] == {"needs_review": True}
+            assert "unrelated-note" not in req.content.decode()
+            if not large_notes:
+                assert dataset["keywords"] == ["rainfall"]
+                if round_number == 2:
+                    assert dataset["discovery"]["evidence"] == [
+                        "Published station list"
+                    ]
             assert dataset["observation_dates"] is None
             assert dataset["coverage_bbox"] == item["bbox"]
             assert dataset["resolution"] == {
@@ -458,6 +494,16 @@ def test_catalog_inventory_with_late_match(
                 "title": "Flood risk",
                 "description": "Global river floods",
             }
+        if has_grid:
+            record["properties"]["eolab:metadata"] = {
+                "risks": ["Flood"],
+                "categories": ["Disaster risk"],
+                "keywords": ["inundation", "floodplain"],
+                "discovery": {
+                    "product_families": ["Global flood study"],
+                    "measurements": ["Annual maximum flooded fraction"],
+                },
+            }
         records.append(record)
     settings = AskSettings("test", "test", 8)
     calls: list[str | None] = []
@@ -507,6 +553,8 @@ def test_catalog_inventory_with_late_match(
                 "call_id": str(len(calls)),
             }
         else:
+            if has_grid and years == 120:
+                assert any(page.get("labels_omitted") for page in pages)
             refs = [
                 f"[[{match['reference']}]]"
                 for page in pages
@@ -563,11 +611,27 @@ def test_catalog_inventory_filters_and_groups() -> None:
         "bbox": [-180, -90, 180, 90],
         "properties": {
             "title": "Flood",
-            "eolab:metadata": {"categories": ["Water", "Climate"]},
+            "eolab:metadata": {
+                "categories": ["Water", "Climate"],
+                "discovery": {
+                    "product_families": ["River Atlas", "river atlas"],
+                    "contributions": ["Hazard", "Exposure"],
+                    "scope": "near-global",
+                },
+            },
             RULES_KEY: [FolderRule(groups=("private-group",)).model_dump()],
         },
         "assets": {
-            "paper": {"eolab:metadata": {"categories": ["water", "Hazards"]}},
+            "paper": {
+                "eolab:metadata": {
+                    "categories": ["water", "Hazards"],
+                    "discovery": {
+                        "product_families": ["Supplement only"],
+                        "scenarios": ["SSP3-7.0"],
+                        "scope": "local",
+                    },
+                }
+            },
             "eolab:descriptor-source": {
                 "href": "file:///private-location",
                 "eolab:metadata": {"categories": ["private-category"]},
@@ -578,18 +642,39 @@ def test_catalog_inventory_filters_and_groups() -> None:
         "collection": "eolab-temporal-datasets",
         "id": "same",
         "bbox": [-180, -90, 0, 180, 90, 50],
-        "properties": {"title": "Flood"},
+        "properties": {
+            "title": "Flood",
+            "eolab:metadata": {
+                "risks": ["River flood"],
+                "discovery": {
+                    "product_families": ["ISIMIP3b"],
+                    "scenarios": ["Historical", "SSP3-7.0"],
+                    "measurements": ["Flooded fraction"],
+                    "related_risks": ["Extreme precipitation"],
+                },
+            },
+        },
     }
     local = {
         "collection": "eolab-mounted-vectors",
         "id": "levees",
         "bbox": [-180, -85, 180, 85],
-        "properties": {"title": "Levees"},
+        "properties": {
+            "title": "Levees",
+            "eolab:metadata": {
+                "discovery": {"product_families": ["River Atlas"], "scope": "local"}
+            },
+        },
     }
     article = {
         "collection": "eolab-described-nonspatial",
         "id": "paper",
-        "properties": {"title": "Paper"},
+        "properties": {
+            "title": "Paper",
+            "eolab:metadata": {
+                "discovery": {"product_families": ["Draft"], "needs_review": True}
+            },
+        },
     }
     records = [world, cube, local, article]
     requests: list[dict[str, Any]] = []
@@ -643,6 +728,23 @@ def test_catalog_inventory_filters_and_groups() -> None:
                 "vector": 1,
                 "nonspatial": 1,
             }
+            families = await search(SearchDatasets(group_by="family"))
+            assert families["total"] == 4 and families["unclassified"] == 1
+            assert families["groups"] == {"river atlas": 2, "isimip3b": 1}
+            assert families["group_count"] == 2
+            assert families["multiple_groups"] == 0
+            scopes = await search(SearchDatasets(group_by="scope"))
+            assert scopes["groups"] == {"near-global": 1, "local": 1}
+            assert scopes["unclassified"] == 2
+            roles = await search(SearchDatasets(group_by="contribution"))
+            assert roles["groups"] == {"hazard": 1, "exposure": 1}
+            assert roles["multiple_groups"] == 1
+            scenarios = await search(SearchDatasets(group_by="scenario"))
+            assert scenarios["groups"] == {"historical": 1, "ssp3-7.0": 1}
+            measures = await search(SearchDatasets(group_by="measurement"))
+            assert measures["groups"] == {"flooded fraction": 1}
+            risks = await search(SearchDatasets(group_by="risk"))
+            assert risks["groups"] == {"river flood": 1}
             records.clear()
             empty = await search(
                 SearchDatasets(
@@ -666,7 +768,7 @@ def test_catalog_inventory_filters_and_groups() -> None:
             assert "error" in await search(
                 SearchDatasets(group_by="kind", cursor="page-1")
             )
-            assert len(requests) == 8
+            assert len(requests) == 20
 
     asyncio.run(exercise())
 

@@ -53,6 +53,28 @@
           "risks": [
             "Flood"
           ],
+          "discovery": {
+            "related_risks": [
+              "Extreme precipitation"
+            ],
+            "contributions": [
+              "Hazard"
+            ],
+            "scope": "regional",
+            "measurements": [
+              "Annual flood depth"
+            ],
+            "product_families": [
+              "River Atlas"
+            ],
+            "scenarios": [
+              "Historical"
+            ],
+            "evidence": [
+              "Study methods describe modeled annual depth for the northern basin."
+            ],
+            "needs_review": false
+          },
           "statuses": [
             "Partial match"
           ],

@@ -396,6 +396,12 @@ def test_explicit_rescan_extends_the_same_item_and_is_idempotent(
         db.execute(
             "UPDATE coverage SET units = 'kelvin' WHERE variable = ?", (TEMPERATURE,)
         )
+    descriptor = era5_archive / "dataset.yaml"
+    descriptor.write_text(
+        descriptor.read_text(encoding="utf-8")
+        + "metadata:\n  risks: [Heat]\n  discovery:\n    product_families: [ERA5]\n",
+        encoding="utf-8",
+    )
     updated_items = AsyncMock()
     manager.items_updated = updated_items
     for _ in range(2):
@@ -403,6 +409,9 @@ def test_explicit_rescan_extends_the_same_item_and_is_idempotent(
         assert status["failed"] == 0
         assert status["catalogItemsAlreadyPresent"] == 1
         assert set(writer.write_session.items) == {ITEM_KEY}
+        metadata = writer.write_session.items[ITEM_KEY]["properties"]["eolab:metadata"]
+        assert metadata["risks"] == ["Heat"]
+        assert metadata["discovery"]["product_families"] == ["ERA5"]
         assert (
             writer.write_session.items[ITEM_KEY]["properties"]["end_datetime"]
             == "2000-02-01T03:00:00Z"
@@ -677,6 +686,7 @@ def test_failed_refresh_preserves_prior_item_and_missing_descriptor_removes_it(
         ("grid", "Unsupported raster grid"),
         ("off-pole", "positive height"),
         ("catalog-escape", "escapes its directory"),
+        ("nested-title", "title and description at the top level"),
         ("interval", "Invalid time or interval"),
         ("duplicate", "Duplicate observation"),
         ("variable", "Variable metadata differs"),
@@ -693,7 +703,14 @@ def test_invalid_external_metadata_is_reported_without_publishing_an_item(
         failure: Metadata fault introduced into the fixture.
         message: Useful detail expected from the owning input boundary.
     """
-    if failure == "catalog-escape":
+    if failure == "nested-title":
+        descriptor = era5_archive / "dataset.yaml"
+        descriptor.write_text(
+            descriptor.read_text(encoding="utf-8")
+            + "metadata:\n  title: Other title\n",
+            encoding="utf-8",
+        )
+    elif failure == "catalog-escape":
         descriptor = era5_archive / "dataset.yaml"
         descriptor.write_text(
             descriptor.read_text().replace("catalog.sqlite", "../outside.sqlite"),
