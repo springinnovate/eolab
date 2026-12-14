@@ -977,7 +977,7 @@ def test_temporal_point_formulas_ignore_area_and_read_only_the_selected_cell(
 def test_temporal_stack_csv_preserves_named_results_and_path_free_provenance(
     interval: ResolvedTemporalInterval, tmp_path: Path, time_labels: str | None
 ) -> None:
-    """Write ordered real-TIFF results without losing values, states or coverage.
+    """Check exported values, units, states and coverage against real TIFF results.
 
     Args:
         interval: Gapped observations with a selected pixel that is NoData on one date.
@@ -1043,6 +1043,13 @@ def test_temporal_stack_csv_preserves_named_results_and_path_free_provenance(
     with result_path.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert artifact.row_count == len(rows) == 15
+    expected_units = {
+        "Point": "K",
+        "Area mean": "K",
+        "Difference": "",
+        "Positive hectares": "ha",
+        "Division by zero": "",
+    }
     for exported, (observation, result) in zip(rows, expected, strict=True):
         assert {
             key: value for key, value in exported.items() if key != "aggregates"
@@ -1056,7 +1063,7 @@ def test_temporal_stack_csv_preserves_named_results_and_path_free_provenance(
             "expression": result["expression"],
             "value": result["value"] if result["value"] is not None else "",
             "value_type": result["valueType"] or "",
-            "unit": result["unit"] or "",
+            "unit": expected_units[result["label"]],
             "state": result["state"],
         }
         assert json.loads(exported["aggregates"]) == result["aggregates"]
