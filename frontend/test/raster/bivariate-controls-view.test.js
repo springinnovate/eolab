@@ -261,7 +261,7 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   requests[0].resolve(window);
   await Promise.resolve();
   assert.match(view.statisticsStatus.textContent, /3 of 9 paired pixels/);
-  assert.match(view.histogramSummary.textContent, /3 pixels \(33\.3%\)/);
+  assert.match(view.histogramSummary.textContent, /3 pixels \(33\.33%\)/);
   assert.equal(view.axes.y.maximum, 24);
   view.highlightPair(32, 24);
   assert.match(view.histogramSummary.textContent, /^Selected bin/);
@@ -292,7 +292,7 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   reset.dispatchEvent(new Event("click"));
   assert.equal(view.axes.y.maximum, 32);
   assert.equal(view.cells.size, 1);
-  assert.match(view.histogramSummary.textContent, /9 pixels \(100\.0%\)/);
+  assert.match(view.histogramSummary.textContent, /9 pixels \(100\.00%\)/);
   assert.ok(reset.disabled);
   y.inputs[0].value = "1";
   y.inputs[0].dispatchEvent(new Event("input"));
@@ -444,7 +444,7 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   Object.defineProperty(keyboardEvent, "key", { value: "Enter" });
   cell.dispatchEvent(keyboardEvent);
   assert.equal(cell.classList.contains("is-selected"), true);
-  assert.match(view.histogramSummary.textContent, /100\.0%/);
+  assert.match(view.histogramSummary.textContent, /100\.00%/);
 
   view.highlightPair(6.5, 4.5);
   assert.equal(cell.classList.contains("is-sampled"), true);
@@ -505,7 +505,18 @@ test("paired bins keep their map colors and grow with pixel count", () => {
   const sparse = view.cells.get("0:4");
   assert.equal(sparse.getAttribute("width"), "13.125");
   sparse.dispatchEvent(new Event("focus"));
-  assert.match(view.histogramSummary.textContent, /7\.7%/);
+  assert.match(view.histogramSummary.textContent, /1 pixel \(7\.69%\)/);
+
+  const rare = pairedStatistics(5039);
+  rare.sampleWidth = rare.sampleHeight = 71;
+  rare.pairedSampleCount = rare.histogram.yMarginalCounts[4] = 5041;
+  rare.histogram.counts[4][0] = rare.histogram.xMarginalCounts[0] = 2;
+  view.renderStatistics(rare, PRESENTATION);
+  assert.match(view.histogramSummary.textContent, /99\.96%/);
+  const cell = view.cells.get("0:4");
+  cell.dispatchEvent(new Event("focus"));
+  assert.match(view.histogramSummary.textContent, /2 pixels \(0\.04%\)/);
+  assert.match(cell.getAttribute("aria-label"), /2 pixels \(0\.04%\)/);
 
   view.renderStatistics(pairedStatistics(1), {...PRESENTATION, paletteName: "steelRose"});
   const color = getBivariateColorForValues("steelRose", PRESENTATION.xStyle, PRESENTATION.yStyle, 6.5, 4.5);

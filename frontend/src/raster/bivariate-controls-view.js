@@ -76,11 +76,13 @@ function formatRange(minimum, maximum, unit) {
  *
  * @param {number} count Pixels represented by the cell or marginal bin.
  * @param {number} sampleCount Total valid paired pixels.
- * @return {string} Pixel count and percentage matching 1D hover language.
+ * @param {boolean} [compact=false] Put the share in parentheses in cell descriptions.
+ * @return {string} Count and share of all valid pairs at the same precision in every readout.
  */
-function formatPairedSampleCount(count, sampleCount) {
-    const percentage = count / sampleCount * 100;
-    return `${count.toLocaleString()} pixels · ${percentage.toFixed(2)}% of sample`;
+function formatPairedSampleCount(count, sampleCount, compact = false) {
+    const pixels = `${count.toLocaleString()} ${count === 1 ? "pixel" : "pixels"}`;
+    const share = `${(count / sampleCount * 100).toFixed(2)}%`;
+    return compact ? `${pixels} (${share})` : `${pixels} · ${share} of sample`;
 }
 
 /**
@@ -1265,14 +1267,13 @@ export class BivariateRasterControlsView {
      */
     #cellDescription(xBin, yBin, count) {
         const histogram = this.statistics.histogram;
-        const percentage = count / this.statistics.pairedSampleCount * 100;
         return `${this.labels.xLabel} ${formatRange(
             histogram.xEdges[xBin],
             histogram.xEdges[xBin + 1], this.labels.xUnit
         )}; ${this.labels.yLabel} ${formatRange(
             histogram.yEdges[yBin],
             histogram.yEdges[yBin + 1], this.labels.yUnit
-        )}; ${count.toLocaleString()} pixels (${percentage.toFixed(2)}%).`;
+        )}; ${formatPairedSampleCount(count, this.statistics.pairedSampleCount, true)}.`;
     }
 
     /**
@@ -1285,7 +1286,6 @@ export class BivariateRasterControlsView {
      */
     #compactCellDescription(xBin, yBin, count) {
         const histogram = this.statistics.histogram;
-        const percentage = count / this.statistics.pairedSampleCount * 100;
         return `X ${formatHistogramBinRange(
             histogram.xEdges[xBin],
             histogram.xEdges[xBin + 1], this.labels.xUnit
@@ -1293,7 +1293,7 @@ export class BivariateRasterControlsView {
             histogram.yEdges[yBin],
             histogram.yEdges[yBin + 1], this.labels.yUnit
         )} · ` +
-            `${count.toLocaleString()} pixels (${percentage.toFixed(1)}%)`;
+            formatPairedSampleCount(count, this.statistics.pairedSampleCount, true);
     }
 
     /**
