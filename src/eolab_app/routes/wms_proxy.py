@@ -422,6 +422,7 @@ def create_wms_proxy_router(
                 queued_request = render_queue.run(
                     send_layer_request,
                     request_key=layer_request_key,
+                    is_map=operation == "getmap",
                 )
                 if operation == "getmap":
                     result = await forward_geoserver_get_map(
