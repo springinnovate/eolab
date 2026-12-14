@@ -54,6 +54,7 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(areas.at(-1), "polygons");
     assert.equal(get("histogram-polygon-layer-choice").hidden, false);
     assert.equal(reads.length, 0, "a mixed point pick first asks which polygon layer to use");
+    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (3 across 2 layers)");
     get("histogram-polygon-layer").value = "Basins";
     get("histogram-polygon-layer").dispatchEvent(new Event("change"));
     await nextTurn();
@@ -81,13 +82,16 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
     features.setSample({method: "click", state: "empty", observations: []});
     const polygons = document.getElementById("histogram-area-polygons");
     assert.equal(polygons.disabled, false, "committing a nonempty drawing makes it available");
+    assert.equal(polygons.textContent, "Matching polygons (2)");
     polygons.dispatchEvent(new Event("click"));
     await nextTurn();
     assert.deepEqual(samples.at(-1).featureIds, ["west", "east"]);
+    assert.equal(document.getElementById("histogram-area-scope").textContent, "Survey · 2 matching polygons combined");
     features.setSample({method: "lasso", state: "ready", sourceId: "survey", selection: {...selection, featureIds: ["east"]},
         observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
     await picker.openPolygons("survey");
     assert.deepEqual(samples.at(-1).featureIds, ["east"]);
+    assert.equal(polygons.textContent, "Selected polygons (1)");
     picker.setActive(true);
     features.setSample({method: "click", state: "empty", observations: []});
     assert.equal(picker.usesPolygons, false, "an empty pick leaves committed drawings available for an explicit choice");
