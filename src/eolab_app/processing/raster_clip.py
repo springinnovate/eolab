@@ -9,13 +9,12 @@ from pathlib import Path
 import time
 from typing import Any, Literal
 
-from affine import Affine
 import numpy
 from numpy.typing import NDArray
 import rasterio
 from eolab_app.execution.bounded_process import ProcessResultWriter
 from rasterio.shutil import copy as copy_raster
-from rasterio.windows import Window, intersect, transform as window_transform, union
+from rasterio.windows import Window, transform as window_transform
 
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.artifacts import write_progress as _progress
@@ -43,50 +42,22 @@ from eolab_app.raster.source_contract import (
 
 def _select_clip_area(
     dataset: RasterDataset, area: ClipArea
-) -> tuple[Window, tuple[SelectedRasterArea, ...]]:
-    """Locate the native clip window and the selections that contribute coverage.
+) -> tuple[Window, SelectedRasterArea | None]:
+    """Return the native clip window and the area to mask inside it.
 
     Args:
         dataset: Validated open native raster.
         area: Immutable whole-grid, bounds or polygon selection.
 
     Returns:
-        Integral native window and one mask source per intersecting selection.
-        An entire raster uses its full window and an empty tuple of mask sources.
+        The source window and its prepared selection. A whole-raster download
+        uses the full grid and no selection mask.
 
     Raises:
-        ProcessingError: If no member overlaps the grid or a mask cannot be prepared.
+        ProcessingError: If the area misses the grid or its mask cannot be prepared.
     """
     if area.kind == "wholeRaster":
-        return Window(0, 0, dataset.width, dataset.height), ()
-    if area.polygonGroup is not None:
-        areas = []
-        for member, source in zip(
-            area.polygonGroup.members, area.resolvedGroup, strict=True
-        ):
-            try:
-                areas.append(
-                    select_area(
-                        dataset,
-                        "catalogSelection",
-                        area.bounds,
-                        geometries=(),
-                        max_coordinates=None,
-                        resolved=source,
-                    )
-                )
-            except ProcessingError as error:
-                if error.code != "no_overlap":
-                    raise ProcessingError(
-                        error.code,
-                        f"Could not use {member.label}. {error.detail}",
-                        error.status,
-                    ) from error
-        if not areas:
-            raise ProcessingError(
-                "no_overlap", "The polygon group does not overlap this raster."
-            )
-        return union(*(selection.source_window for selection in areas)), tuple(areas)
+        return Window(0, 0, dataset.width, dataset.height), None
     selection = select_area(
         dataset,
         area.kind,
@@ -96,52 +67,14 @@ def _select_clip_area(
         resolved=area.resolved,
         sampling_box=area.samplingBox,
     )
-    return selection.source_window, (selection,)
-
-
-def _clip_mask(
-    selections: tuple[SelectedRasterArea, ...],
-    window: Window,
-    transform: Affine,
-    shape: tuple[int, int],
-) -> NDArray[numpy.bool_]:
-    """Include each pixel touched by at least one polygon on this native block.
-
-    Args:
-        selections: Prepared source windows and their original-source mask readers.
-        window: Current block window in native raster coordinates.
-        transform: Native grid coordinate transform.
-        shape: Rows and columns of the part of the block being written.
-
-    Returns:
-        Boolean block mask with overlaps included once and uncovered pixels excluded.
-
-    Raises:
-        ValueError: If a mask reader cannot read or project the source geometry.
-    """
-    affine = window_transform(window, transform)
-    included = None
-    for selection in selections:
-        if not intersect(window, selection.source_window):
-            continue
-        mask = pixels_inside_area(
-            selection.projected_geometries,
-            out_shape=shape,
-            transform=affine,
-            all_touched=True,
-        )
-        if included is None:
-            included = mask
-        else:
-            included |= mask
-    return numpy.zeros(shape, dtype=bool) if included is None else included
+    return selection.source_window, selection
 
 
 def _read_clip_block(
     source: RasterDataset,
     native_window: Window,
     intersection: Window,
-    selections: tuple[SelectedRasterArea, ...],
+    selection: SelectedRasterArea | None,
     *,
     skip_empty_polygon_blocks: bool,
 ) -> tuple[NDArray[numpy.generic], NDArray[numpy.bool_]]:
@@ -151,14 +84,13 @@ def _read_clip_block(
         source: Open raster with the admitted grid, band type and NoData policy.
         native_window: Complete source block in the raster's native coordinates.
         intersection: The part of that block inside the output rectangle.
-        selections: All-touched polygon mask sources, or an empty tuple for the
-            entire raster.
+        selection: Prepared area for all-touched masking, or None for the entire raster.
         skip_empty_polygon_blocks: Skip original raster reads outside the
             selected vector features. Box clips traverse all their crop blocks.
 
     Returns:
         Values in the source band type and a boolean validity mask. Pixels
-        outside every selection receive the source NoData value or zero. A
+        outside the selection receive the source NoData value or zero. A
         wholly excluded vector-selection block needs no source pixel or mask read.
 
     Raises:
@@ -167,9 +99,14 @@ def _read_clip_block(
     """
     fill_value = source.nodata if source.nodata is not None else 0
     selected = None
-    if selections:
+    if selection is not None:
         shape = (int(intersection.height), int(intersection.width))
-        selected = _clip_mask(selections, intersection, source.transform, shape)
+        selected = pixels_inside_area(
+            selection.projected_geometries,
+            out_shape=shape,
+            transform=window_transform(intersection, source.transform),
+            all_touched=True,
+        )
         if skip_empty_polygon_blocks and not selected.any():
             return numpy.full(shape, fill_value, dtype=source.dtypes[0]), selected
     native = read_native_raster_block(source, native_window)
@@ -271,7 +208,7 @@ def create_clip(
     ):
         with open_raster_data(raster_data) as source:
             _validate_supported_raster(source, raster_data)
-            window, selections = _select_clip_area(source, spec.area)
+            window, selection = _select_clip_area(source, spec.area)
             blocks = iter_source_block_indexes(window, source.block_shapes[0])
             block_count = spec.grid.nativeBlocks
             profile = dict(
@@ -337,10 +274,7 @@ def create_clip(
                     **source_tags,
                 )
                 last_progress = 0.0
-                skip_empty_polygon_blocks = spec.area.kind in {
-                    "catalogSelection",
-                    "polygonGroup",
-                }
+                skip_empty_polygon_blocks = spec.area.kind == "catalogSelection"
                 for index, (row, column) in enumerate(blocks):
                     native_window = source.block_window(1, row, column)
                     intersection = native_window.intersection(window)
@@ -348,7 +282,7 @@ def create_clip(
                         source,
                         native_window,
                         intersection,
-                        selections,
+                        selection,
                         skip_empty_polygon_blocks=skip_empty_polygon_blocks,
                     )
                     valid_count += int(numpy.count_nonzero(valid))

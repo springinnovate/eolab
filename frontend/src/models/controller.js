@@ -2,7 +2,7 @@
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
-import { createModelDraft, captureModelSubmission, modelRunNameError, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, isRunRasterAvailable, getModelRasterFields, getModelRasterSources, isModelSpatialInput, updateClipPolygonGroup } from "./inputs.js";
+import { createModelDraft, captureModelSubmission, modelRunNameError, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, isRunRasterAvailable, getModelRasterFields, getModelRasterSources, isModelSpatialInput } from "./inputs.js";
 import { getTemporalStatistics } from "./temporal-inputs.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { eligibleVectorSources } from "./vector-input.js";
@@ -582,9 +582,9 @@ export class ModelsController {
         this.editDraft({});
     }
 
-    /** Choose a map area, individual layer, polygon group or captured area for one input.
+    /** Choose the source of an analysis area and refresh the setup controls.
      * @param {string} name Input name declared by the recipe.
-     * @param {string} mode Area mode or `polygonGroup:` group choice.
+     * @param {string} mode Area source chosen in the setup form.
      * @return {void}
      */
     chooseArea(name, mode) {
@@ -592,13 +592,9 @@ export class ModelsController {
         const input = draft.inputs[name];
         if (input.filterEditing) this.closeVectorFilter();
         this.vectorSelectionRequests.get(name)?.abort(); this.vectorSelectionRequests.delete(name); input.selecting = false;
-        const group = mode.startsWith("polygonGroup:");
-        input.areaMode = group ? "polygonGroup" : mode;
+        input.areaMode = mode;
         input.vectorInfo = null; input.vectorKey = ""; input.selectionError = ""; this.state.error = "";
-        if (group) {
-            input.polygonGroupId = mode.slice("polygonGroup:".length);
-            updateClipPolygonGroup(input);
-        } else if (mode === "whole") input.area = {kind: "wholeRaster"};
+        if (mode === "whole") input.area = {kind: "wholeRaster"};
         else if (mode === "captured") input.area = structuredClone(input.capturedArea);
         else if (["viewport", "samplingArea", "mapPolygons"].includes(mode)) { this.refreshMapArea(); return; }
         else input.area = null;
@@ -812,10 +808,6 @@ export class ModelsController {
             if (!isModelSpatialInput(type)) continue;
             const previous = input.vectors.find(source => source.key === input.vectorKey);
             input.vectors = structuredClone(eligibleVectorSources({geometry: "polygon"}, context.vectors ?? []));
-            if (type === "clip_area") {
-                input.polygonGroups = context.polygonGroups ?? [];
-                if (input.areaMode === "polygonGroup") updateClipPolygonGroup(input);
-            }
             const selected = input.vectors.find(source => source.key === input.vectorKey);
             if (input.vectorKey && !selected) {
                 if (input.filterEditing) this.closeVectorFilter();

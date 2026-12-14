@@ -359,8 +359,6 @@ test("saved input descriptions use recipe labels instead of operation-specific w
         "Trial orchard · note is not missing AND Intersects Stream buffers");
     const unnamed = {kind: "catalogSelection", selection: {...second, filter: crosses({kind: "drawing", polygonArea: null})}};
     assert.equal(describeModelArea(unnamed, vectorInputNames), "Trial orchard · Intersects polygon layer");
-    const group = {kind: "polygonGroup", name: "Survey", members: [first, second].map(selection => ({selection, label: "features"}))};
-    assert.match(describeModelArea(group, vectorInputNames), /Stream buffers, Trial orchard/);
 });
 
 test("repeated vector cards keep independent controls, accessible numbering and focus through adding and removing", async t => {

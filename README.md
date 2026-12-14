@@ -147,8 +147,6 @@ In **Map layers**, select **Download** on the raster you want. Choose **Visible 
 
 In **Data tools**, choose **Clip a raster**, select a raster, and set the area to the visible map, a sampling box, or selected polygons. Choose **Run tool**. When it finishes, download **Clipped raster** from **View runs**. The GeoTIFF keeps the source pixel size and values.
 
-To clip to several polygon layers, open **Map layers → Polygon groups → New polygon group**. Name the group and select its layers. In **Clip a raster**, choose the group under **Analysis area**. The clip uses the combined area of the features selected by each layer's filter, including layers hidden on the map.
-
 <details>
 <summary>See the finished biomass clip and GeoTIFF download</summary>
 
