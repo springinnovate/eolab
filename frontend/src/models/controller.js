@@ -1135,29 +1135,56 @@ export class ModelsController {
             else {
                 this.state.invocation = invocation;
                 this.state.maskNames = new Map();
-                void this.loadRunMaskNames(invocation, revision);
+                this.state.rasterTitles = new Map();
+                void this.loadRunRasterNames(invocation, revision);
             }
         } catch (error) { if (revision === this.revision) this.state.invocationError = `This run is unavailable: ${error.message}`; }
         this.render();
         void this.loadRunDatasetLabels(revision);
     }
 
-    /** Label private raster masks without delaying the saved inputs or changing a duplicate run.
+    /** Label Catalog rasters by their saved identity, independently of map renames and uploads.
+     * @param {Map<string,Object>} sources Distinct Catalog raster references by source key.
+     * @param {number} revision Navigation revision that opened this run.
+     * @return {Promise<void>} Completion after titles render or this view is superseded.
+     */
+    async loadRunRasterTitles(sources, revision) {
+        const titles = new Map();
+        await Promise.all([...sources].map(async ([key, source]) => {
+            try {
+                const item = await this.getCatalogItem(source);
+                if (item.properties?.title) titles.set(key, item.properties.title);
+            } catch {
+                // An unavailable item keeps its saved collection and item IDs.
+            }
+        }));
+        if (!titles.size || revision !== this.revision || this.destroyed) return;
+        this.state.rasterTitles = titles;
+        this.render();
+    }
+
+    /** Label raster inputs without delaying the saved inputs or changing a duplicate run.
      * @param {Object} invocation Saved request and its path-free sources.
      * @param {number} revision Navigation revision that opened this run.
-     * @return {Promise<void>} Completion after names render or this view is superseded.
+     * @return {Promise<void>} Completion of upload naming. Catalog titles load independently.
      */
-    async loadRunMaskNames(invocation, revision) {
-        if (!this.listUploads) return;
+    async loadRunRasterNames(invocation, revision) {
         const ids = new Set();
-        for (const value of Object.values(invocation.inputs)) {
+        const sources = new Map();
+        for (const [name, value] of Object.entries(invocation.inputs)) {
+            const type = invocation.model.definition.inputs[name]?.type;
             const rows = [value, ...(value?.layers ?? []), ...(value?.predictors ?? []), ...(value?.responses ?? [])];
             for (const row of rows) {
                 const source = row?.source ?? row;
                 if (source?.kind === "uploadedRaster") ids.add(source.uploadId);
+                else if (source?.collectionId && source.itemId &&
+                    (row !== value || value.kind === "raster" || type === "raster" || type === "optional_raster")) {
+                    sources.set(modelSourceKey(source), source);
+                }
             }
         }
-        if (!ids.size) return;
+        if (sources.size) void this.loadRunRasterTitles(sources, revision);
+        if (!ids.size || !this.listUploads) return;
         try {
             const {uploads} = await this.listUploads();
             if (revision !== this.revision || this.destroyed) return;
@@ -1475,7 +1502,9 @@ export class ModelsController {
             detail: "Unfinished setup · " + (draft.label.trim() || "Untitled run"),
             restore: () => this.navigate("setup"),
         } : null);
-        const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
+        const savedModel = this.state.invocation?.model;
+        const runAllowed = this.#allowsModel(savedModel?.id ?? job?.model.id);
+        const missingSetup = Boolean(savedModel && !this.#findSetupVersion(savedModel));
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,
             library: this.librarySelection ? this.state.library.filter(model => this.selectionInput(model, this.librarySelection)) : this.state.library,
@@ -1484,7 +1513,8 @@ export class ModelsController {
             actionMessage: action?.message ?? "", error: this.state.error || action?.error || "",
             setupInputMaps: this.#allowsModel(this.state.draft?.model.id) ? this.habitatInputMaps : null,
             runInputMaps: runAllowed ? this.habitatInputMaps : null,
-            noModelsSelected: this.allowedModelIds?.size === 0, duplicateRestricted: !runAllowed,
+            noModelsSelected: this.allowedModelIds?.size === 0, duplicateRestricted: !runAllowed || missingSetup,
+            repeatInRasterStatistics: runAllowed && missingSetup && savedModel.id === "temporal-raster-stack",
             deletions: [...this.deletions.values()], outputPreviews: Object.fromEntries((job?.artifacts?.files ?? [])
             .map(file => [file.artifactId, this.outputState(job.jobId, file.artifactId, file)]))});
     }
