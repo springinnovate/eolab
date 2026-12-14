@@ -198,7 +198,9 @@ def test_shared_map_publication_and_viewer_permissions(
     map_access = SharedMapAccess(store, keys, lookup)
     app.include_router(create_catalog_keys_router(keys, "site-admin-test"))
     app.include_router(create_saved_maps_router(store, map_access))
-    app.include_router(create_saved_maps_admin_router(store, "site-admin-test", map_access))
+    app.include_router(
+        create_saved_maps_admin_router(store, "site-admin-test", map_access)
+    )
     app.add_middleware(
         CatalogPermissionMiddleware,
         keys=keys,
@@ -335,20 +337,20 @@ def test_shared_map_publication_and_viewer_permissions(
             == 403
         )
         assert guest.get(url + "/edit").status_code == 403
-        edit = author.get(url + "/edit", headers=editor)
-        assert edit.is_success
+        assert author.get(url + "/edit", headers=editor).is_success
         public_revision = {**candidate, "view": public["view"], "revision": 1}
         silent = author.put(url + "/edit", headers=editor, json=public_revision)
         assert silent.status_code == 409, silent.text
         assert "password" in silent.json()["detail"]
-        assert edit.json()["passwordProtected"] is True
         admin_url = "/api/admin/saved-maps/partner-map"
         admin = {
             "auth": ("admin", "site-admin-test"),
             "headers": {"X-EOLab-Admin": "1"},
         }
         assert author.put(admin_url, json=public_revision, **admin).status_code == 409
-        assert author.get(admin_url, **admin).json()["revision"] == 1
+        unchanged = author.get(admin_url, **admin).json()
+        assert unchanged["revision"] == 1
+        assert unchanged["passwordProtected"] is True
         public_review = author.post(BASE + "/review", json=public["view"]).json()
         removal = {
             **public_revision,
