@@ -143,7 +143,7 @@ import { createVectorMapLayerAdapter } from "./vector/map-layer-adapter.js";
 import { PolygonGeometryEditor } from "./vector/geometry-editor.js";
 import "./vector/geometry-editor.css";
 import { UploadsDialog } from "./uploads/dialog.js";
-import { getUpload, getRasterUpload } from "./uploads/api.js";
+import { getUpload, getRasterUpload, getUploadStorageSummary } from "./uploads/api.js";
 import { VectorStyleControls } from "./vector/style-controls.js";
 import { describeVectorLabels } from "./vector/style.js";
 import { VectorTimeSeriesController } from "./vector/time-series.js";
@@ -1934,6 +1934,7 @@ async function initializeCatalog(
         if (area.polygonArea) void processingApi.discardPolygonArea(area.polygonArea.id).catch(() => {});
     };
     models = new ModelsController({
+        listUploads: getUploadStorageSummary,
         api: processingApi, jobs: processingJobs, storage: browserSessionStorage(),
         view: new ModelsView(document, {libraryEntry: isSharedViewer ? null : {
             section: document.querySelector("#planning-tools"),
