@@ -56,13 +56,19 @@ test("admin editing uses a separate authenticated API, fixed slug and revision",
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {
     calls.push({ url, ...options });
-    return new Response(JSON.stringify({ ...record, revision: options.method === "PUT" ? 2 : 1 }));
+    return new Response(JSON.stringify({ ...record, revision: options.method === "PUT" ? 2 : 1, passwordProtected: options.method === "GET" }));
   });
   assert.equal(editableMapSlugFromPath("/admin-eolab/maps/amazon/edit"), "amazon");
   assert.equal(editableMapSlugFromPath("/maps/amazon"), null);
   assert.equal(editableMapSlugFromPath("/?edit=amazon"), null);
-  assert.equal((await client.getForEditing("amazon")).revision, 1);
-  assert.equal((await client.update("amazon", { ...record, slug: "cannot-rename", revision: 1 })).revision, 2);
+  const opened = await client.getForEditing("amazon");
+  assert.equal(opened.revision, 1);
+  assert.equal(opened.passwordProtected, true);
+  const sharing = { confirmed: true, remove_password: true, review_id: "a".repeat(64) };
+  const updated = await client.update("amazon", { ...record, slug: "cannot-rename", revision: 1, sharing });
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.passwordProtected, false);
+  assert.deepEqual(JSON.parse(calls[1].body).sharing, sharing);
   assert.equal(calls[0].url, "/api/admin/saved-maps/amazon");
   assert.equal(calls[1].method, "PUT");
   assert.equal(calls[1].headers["X-EOLab-Admin"], "1");
@@ -70,6 +76,8 @@ test("admin editing uses a separate authenticated API, fixed slug and revision",
   assert.equal(JSON.parse(calls[1].body).revision, 1);
   const malformed = new SavedMapApiClient(async () => new Response(JSON.stringify(record)));
   await assert.rejects(malformed.getForEditing("amazon"), /revision/);
+  const missingStatus = new SavedMapApiClient(async () => Response.json({...record, revision: 1}));
+  await assert.rejects(missingStatus.getForEditing("amazon"), /password/i);
   await assert.rejects(client.update("amazon", record), /Reload/);
 });
 
@@ -84,7 +92,7 @@ test("private editing sends the fragment as a bearer token only to its editor AP
   const calls = [];
   const client = new SavedMapApiClient(async (url, options) => {
     calls.push({ url, ...options });
-    return Response.json({ ...record, revision: options.method === "PUT" ? 2 : 1 });
+    return Response.json({ ...record, revision: options.method === "PUT" ? 2 : 1, passwordProtected: true });
   }, privateMapEditFromLocation(location).token);
   assert.equal((await client.getForEditing("amazon")).revision, 1);
   assert.equal((await client.update("amazon", { ...record, revision: 1 })).revision, 2);

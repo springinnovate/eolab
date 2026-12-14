@@ -453,7 +453,9 @@ Saved calculation results inherit the access requirements of their original data
 
 For each catalog dataset in a shared map, **Review and publish** shows the license summary, a link to the full terms when available, and what viewers can do with that dataset. A red notice beside **Publish map** names any layers blocking publication, including hidden ones, and tells you whether to enter a catalog key or remove the layer.
 
-When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. After you save changes to a password-protected map, viewers enter the password again.
+When a map needs a password, confirm you have permission to share the listed datasets with anyone who has the map link and password. Set a **Map password**, then send the **Shared map link** and password to the people you choose. Keep the **Private edit link** for yourself. Viewers enter the password again after you save changes that keep the map protected.
+
+If a dataset fails to load while you edit a protected map, check **Unavailable layers** before saving. Removing the last dataset that requires a password lets you choose **Remove password and save**. Anyone with the link can then open the remaining map, including its saved drawings.
 
 </details>
 
