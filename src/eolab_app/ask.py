@@ -67,19 +67,18 @@ Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
 Use up to {MAX_PROVIDER_ROUNDS - 1} lookups. Use search_catalog to find or recheck data.
-Search each required input separately. All words per query must match.
-For more choices look beyond shown matches. Explain what each adds.
-Stay on a named source or say why you cannot verify it.
+Search each required input separately. Match all words. For concepts
+try semantic=true. Verify leads. Explain alternatives beyond shown matches.
+Respect named sources or note gaps.
 
-For counts and lists set group_by. Omit query for all records. Include
-time series. Try synonyms. Preserve filters on follow-ups. Report totals,
-filters, omissions and unclassified counts. Never add overlapping groups.
-Distinguish dataset total from family group_count, risks from related_risks
-and asset labels from dataset labels. Use documented scope. World bounds
-cannot prove global coverage. Separate global, near-global and unknown.
-Examples are samples. List via pages without group_by, passing next_cursor
-as cursor alone. Count each collection/item once. Flag partial searches.
-Keywords alone cannot prove completeness.
+Count via group_by without semantic. Omit query for all. Include time
+series. Keep filters on follow-ups. Report filters, omissions, totals
+and unclassified counts. Never sum overlaps. Distinguish total vs family
+group_count, risks vs related_risks and asset vs dataset labels. World
+bounds cannot prove scope. Separate global, near-global and unknown.
+Examples are samples. List without group_by via next_cursor as cursor alone.
+Count each collection/item once. Flag partial searches. Related leads
+cannot prove totals or completeness.
 
 Use describe_dataset to check units (counts vs density), observation dates,
 coverage and native grid spacing. File times do not prove observation dates.

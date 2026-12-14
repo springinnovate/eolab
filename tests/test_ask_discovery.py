@@ -830,6 +830,203 @@ def test_catalog_inventory_interruption(ending: str) -> None:
     asyncio.run(exercise())
 
 
+def test_semantic_pages_use_public_evidence_and_current_access() -> None:
+    """Keep literal pages first and rank distinct public records across the Catalog."""
+    raster = "eolab-mounted-geotiffs"
+    temporal = "eolab-temporal-datasets"
+    direct = {
+        "collection": raster,
+        "id": "shared",
+        "properties": {
+            "title": "Blue carbon",
+            "eolab:metadata": {"keywords": ["Blue carbon", "Saltmarsh"]},
+        },
+    }
+    series = {
+        "collection": temporal,
+        "id": "shared",
+        "properties": {
+            "title": "Estuaries",
+            "cube:variables": {"mass": {"description": "Saltmarsh", "unit": "t"}},
+            RULES_KEY: [FolderRule(groups=("private-group",)).model_dump()],
+        },
+    }
+    hidden = {
+        "collection": raster,
+        "id": "hidden",
+        "properties": {
+            "title": "Unrelated",
+            "eolab:metadata": {
+                "discovery": {"needs_review": True, "measurements": ["Saltmarsh"]},
+                "annotations": {"notes": "Saltmarsh"},
+            },
+        },
+        "assets": {
+            "eolab:descriptor-source": {"title": "Saltmarsh"},
+            "data": {"href": "file:///private-saltmarsh"},
+        },
+    }
+    layers = [
+        {
+            "collection": raster,
+            "id": str(n),
+            "properties": {"title": "Estuaries"},
+            "assets": {
+                "data": {"raster:bands": [{"description": "Saltmarsh biomass"}]}
+            },
+        }
+        for n in range(10)
+    ]
+    # A direct term plus a companion keyword outranks the companion by itself.
+    layers[8]["properties"]["eolab:metadata"] = {
+        "discovery": {"measurements": ["Carbon storage"]}
+    }
+    records = [direct, hidden, *layers, series]
+    scans = 0
+
+    def catalog(request: httpx2.Request) -> httpx2.Response:
+        """Serve overlapping pages and resolve ranked identities in reverse order.
+
+        Args:
+            request: Internal STAC search request.
+
+        Returns:
+            One page containing public and server-only fields.
+        """
+        nonlocal scans
+        body = json.loads(request.content)
+        links = []
+        if "filter" in body:
+            rows = [direct] if "collections" not in body else []
+            if rows and "token" not in body:
+                links = [{"rel": "next", "body": {"token": "literal"}}]
+        elif "ids" in body:
+            rows = [
+                row
+                for row in reversed(records)
+                if row["id"] in body["ids"] and row["collection"] in body["collections"]
+            ]
+        elif body.get("token") == "tail":
+            rows = records[1:]
+        else:
+            scans += 1
+            rows = records[:3]
+            links = [{"rel": "next", "body": {"token": "tail"}}]
+        return httpx2.Response(200, json={"features": rows, "links": links})
+
+    async def exercise() -> None:
+        """Verify semantic pagination, kind restrictions, per-turn refresh and privacy."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(catalog)
+        ) as client:
+            discovery = AskDiscovery(
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                installed_tools,
+                UPLOAD_POLICY,
+                context_tokens=12_000,
+            )
+            search = discovery.search
+            assert "error" in await search(SearchDatasets(semantic=True))
+            assert "error" in await search(
+                SearchDatasets(query="blue carbon", semantic=True, group_by="kind")
+            )
+            first = await search(SearchDatasets(query="blue carbon", semantic=True))
+            assert [row["id"] for row in first["matches"]] == ["shared"]
+            assert "error" in await search(
+                SearchDatasets(cursor=first["next_cursor"], semantic=True)
+            )
+            second = await search(SearchDatasets(cursor=first["next_cursor"]))
+            assert [m["id"] for m in second["matches"]] == ["8", *map(str, range(7))]
+            assert all(m["related"] for m in second["matches"])
+            assert "total" not in second and "private" not in json.dumps(second)
+            assert "hidden" not in json.dumps(second)
+            # Retire one of the remaining candidates between the two page reads.
+            records.remove(layers[9])
+            third = await search(SearchDatasets(cursor=second["next_cursor"]))
+            assert third["next_cursor"] is None
+            related = second["matches"] + third["matches"]
+            assert {m["id"] for m in related} == {"shared", *map(str, range(9))}
+            assert len(related) == 10
+            assert len({m["reference"] for m in related}) == 10
+            match = next(m for m in related if m["collection"] == temporal)
+            assert not match["access"]["allowed"]["analyze"]
+            assert match["reference"] != first["matches"][0]["reference"]
+            assert match["variables"]["mass"]["unit"] == "t"
+            temporal_only = await search(
+                SearchDatasets(
+                    query=["saltmarsh", "tidal"], kind="temporal", semantic=True
+                )
+            )
+            assert temporal_only["matches"] == [match]
+            assert scans == 1
+            records.remove(series)
+            refreshed = AskDiscovery(
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+            )
+            result = await refreshed.search(
+                SearchDatasets(query="saltmarsh", kind="temporal", semantic=True)
+            )
+            assert not result["matches"] and scans == 2
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_semantic_scan_failure_preserves_literal_hits(cancelled: bool) -> None:
+    """Discard incomplete rankings and propagate cancellation.
+
+    Args:
+        cancelled: Cancel the visitor request instead of breaking the Catalog token.
+    """
+
+    def catalog(request: httpx2.Request) -> httpx2.Response:
+        """Return a literal hit or interrupt the additional scan.
+
+        Args:
+            request: Catalog POST containing the original search or an index page.
+
+        Returns:
+            Public search results, with an unusable continuation on the scan.
+
+        Raises:
+            asyncio.CancelledError: Simulate a visitor disconnect.
+        """
+        filtered = "filter" in json.loads(request.content)
+        if not filtered and cancelled:
+            raise asyncio.CancelledError
+        row = {
+            "collection": "eolab-mounted-vectors",
+            "id": "1",
+            "properties": {"title": "Flood"},
+        }
+        return httpx2.Response(
+            200,
+            json={"features": [row], "links": [] if filtered else [{"rel": "next"}]},
+        )
+
+    async def exercise() -> None:
+        """Check the distinction between exact results and an incomplete extension."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(catalog)
+        ) as client:
+            discovery = AskDiscovery(
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+            )
+            args = SearchDatasets(query="flood", semantic=True)
+            if cancelled:
+                with pytest.raises(asyncio.CancelledError):
+                    await discovery.search(args)
+            else:
+                result = await discovery.search(args)
+                assert result["related_incomplete"] is True
+                assert [m["title"] for m in result["matches"]] == ["Flood"]
+                assert result["next_cursor"] is None
+
+    asyncio.run(exercise())
+
+
 def test_tool_inventory_and_actions_follow_installed_versions() -> None:
     """Offer only launchable tools, keeping setup and examples out of the inventory."""
 

@@ -164,6 +164,8 @@ In **Style raster**, click the gradient to add a color stop. Drag a marker to mo
 
 EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. From the agent’s answer, open a model, add a layer or inspect its catalog entry.
 
+Try “Which datasets could help assess food security?” AskEO can suggest related measurements such as crop yields and soil moisture even when the catalog uses different wording. Check the suggested datasets for relevance. For an exact count, specify the catalog labels or search terms to count.
+
 Ask “What other data would help?” for alternatives, or refer to a numbered source in a recent answer to ask about that dataset. Opening a different map starts a new conversation.
 
 For the [Nairobi runoff comparison](#modeling-platform), the agent recommends HydroBASINS and explains why the annual rainfall layer on the map can’t supply a single storm’s rainfall total.
