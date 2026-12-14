@@ -288,6 +288,7 @@ test("fit and pan limits reserve the complete footprints of faded panels", () =>
   map.fitBounds(SINGLE_WORLD_BOUNDS, options);
 
   assert.equal(calls.fitView.maxZoom, 9);
+  assert.equal(map.getContainer().style.getPropertyValue("--map-uncovered-inset"), "0px 100px 0px 350px");
   assert.ok(calls.fitView.paddingTopLeft.equals(leaflet.point(235, 20)));
   assert.ok(calls.fitView.paddingBottomRight.equals(leaflet.point(255, 40)));
   // The 550 px clear area is centered on the fitted location.
@@ -297,6 +298,7 @@ test("fit and pan limits reserve the complete footprints of faded panels", () =>
 
   inspection.right = inspection.left;
   map.fitBounds(SINGLE_WORLD_BOUNDS, options);
+  assert.equal(map.getContainer().style.getPropertyValue("--map-uncovered-inset"), "0px 0px 0px 350px");
   assert.ok(calls.fitView.paddingTopLeft.equals(leaflet.point(185, 20)));
   assert.ok(calls.fitView.paddingBottomRight.equals(leaflet.point(205, 40)));
 });

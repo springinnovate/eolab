@@ -5,6 +5,9 @@ import { revealLoadedRasterFrame } from "./raster-frame.js";
 
 /** @typedef {import("./raster-frame.js").MapFrame} MapFrame */
 /** @typedef {import("./raster-frame.js").ViewportFrame} ViewportFrame */
+/** A visible published row. Only its first render after attachment counts as an addition.
+ * @typedef {{key:string,label:string,added:boolean}} RenderedLayer
+ */
 
 const INDIVIDUAL_RENDERING_TILE_RETRY_LIMIT = 1;
 
@@ -16,8 +19,10 @@ export class LeafletLayerSet {
      * @param {{removeLayer:(layer:Object)=>void}} leafletMap Leaflet map.
      * @param {{update:(layers:Object[],options?:{keepPreviousFrame:boolean,views:Map<string,MapFrame>})=>void,clear:()=>void,prepare:(layers:Object[],signal:AbortSignal)=>Promise<void>,drawnView:(key:string)=>MapFrame|undefined}|null}
      * [compositeRenderer=null] Optional ordinary-map composite renderer.
-     * @param {{onStatus:(status:import('./tile-recovery.js').MapTileStatus,displayed:Map<string,ViewportFrame>)=>void,onLayerStatus:(key:string,status:import('./tile-recovery.js').MapTileStatus)=>void}|null}
-     * [tileStatus=null] Independent grid progress and the frames drawn or outside the viewport.
+     * @param {{onStatus:(status:import('./tile-recovery.js').MapTileStatus,displayed:Map<string,ViewportFrame>)=>void,
+     * onLayerStatus:(key:string,status:import('./tile-recovery.js').MapTileStatus)=>void,
+     * onSelection?:(layers:RenderedLayer[],independent:boolean)=>void}|null}
+     * [tileStatus=null] Current published rows, independent grid progress and the frames drawn or outside the viewport.
      */
     constructor(leafletMap, compositeRenderer = null, tileStatus = null) {
         this.leafletMap = leafletMap;
@@ -225,7 +230,7 @@ export class LeafletLayerSet {
     /**
      * Synchronize complete top-first descriptors with the current strategy.
      *
-     * @param {Array<{key:string,visible:boolean,available?:boolean,opacity:number,descriptor:Object|null,observation?:{variable:string,time:string,intervalStart?:string}|null}>}
+     * @param {Array<{key:string,label:string,visible:boolean,available?:boolean,opacity:number,descriptor:Object|null,observation?:{variable:string,time:string,intervalStart?:string}|null}>}
      * rendering Retained layers in map order. Unavailable sources must stay hidden in every display.
      * @param {{keepPreviousFrame?:boolean}} [options] Whether this render follows a same-variable date replacement.
      * @return {void}
@@ -242,6 +247,7 @@ export class LeafletLayerSet {
                 "Leaflet rendering must contain every retained layer once."
             );
         }
+        const previousKeys = new Set(this.rendering.map(row => row.key));
         this.rendering = rendering.map(candidate => {
             const record = this.#require(candidate.key);
             record.visible = candidate.visible;
@@ -254,7 +260,7 @@ export class LeafletLayerSet {
             return {...candidate, descriptor: record.frame?.descriptor ?? null};
         });
         this.setOrder(keys);
-        this.#applyRenderingStrategy(keepPreviousFrame);
+        this.#applyRenderingStrategy(keepPreviousFrame, previousKeys);
     }
 
     /**
@@ -319,6 +325,7 @@ export class LeafletLayerSet {
      * @return {void}
      */
     clear() {
+        this.tileStatus?.onSelection?.([], false);
         this.#clearLocalTileRecovery();
         this.individualRenderingGeneration += 1;
         this.#cancelPendingIndividualRendering();
@@ -332,12 +339,20 @@ export class LeafletLayerSet {
         this.activeIndividualRenderingSignature = null;
     }
 
-    /** Apply the selected map strategy and carry a date handoff into composite rendering.
+    /** Report newly added WMS rows before the selected strategy starts publishing tile progress.
      * @param {boolean} [keepPreviousFrame] Whether this update replaces one temporal observation.
+     * @param {Set<string>} [previousKeys] Rows retained before this render. Mode changes alone never add layers.
      * @return {void}
      */
-    #applyRenderingStrategy(keepPreviousFrame = false) {
+    #applyRenderingStrategy(keepPreviousFrame = false, previousKeys) {
         if (this.compositeRenderer === null) return;
+        const independent = this.rendering.some(candidate => candidate.descriptor === null && candidate.visible);
+        if (this.tileStatus?.onSelection) {
+            const ordinary = this.displayOverride === null && this.individualRenderingKeys === null;
+            this.tileStatus.onSelection(ordinary ? this.#visibleCompositeEntries().map(({key, label}) => ({
+                key, label, added: previousKeys !== undefined && !previousKeys.has(key),
+            })) : [], independent);
+        }
         if (this.displayOverride !== null) {
             this.#cancelPendingIndividualRendering();
             this.showingLocalLayers = false;
@@ -345,7 +360,7 @@ export class LeafletLayerSet {
             this.compositeRenderer.update(this.displayOverride);
             return;
         }
-        if (this.rendering.some(candidate => candidate.descriptor === null && candidate.visible)) {
+        if (independent) {
             this.#renderWithLocalLayers();
             return;
         }
@@ -393,7 +408,7 @@ export class LeafletLayerSet {
     }
 
     /** Return visible, published entries in the order used to build the server composite.
-     * @return {{key:string,descriptor:Object,opacity:number}[]} Ordered map entries.
+     * @return {{key:string,label:string,descriptor:Object,opacity:number}[]} Ordered map entries.
      */
     #visibleCompositeEntries() {
         return this.rendering.filter(layer => layer.visible && layer.opacity > 0 && layer.descriptor !== null);

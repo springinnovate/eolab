@@ -1355,6 +1355,7 @@ export class MapLayerController {
                 const available = record.adapter.renderingAvailable?.(record) !== false;
                 return {
                     key: entry.key,
+                    label: entry.label,
                     available,
                     visible: entry.visible && available,
                     opacity: entry.opacity,

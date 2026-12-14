@@ -345,11 +345,12 @@ function applyMapHeading(title, subtitle) {
 }
 
 /**
- * Bind diagnostics to the outer panel and page visibility.
+ * Share the diagnostics panel's existing queue samples with the map.
  *
+ * @param {(queue:import("./map-layers/map-render-status.js").RenderQueue|null)=>void} onQueue Current counts or no reading.
  * @return {(loading:boolean)=>void} Update polling when map loading changes.
  */
-function initializeRenderingDiagnostics() {
+function initializeRenderingDiagnostics(onQueue) {
     const panel = document.querySelector("#eomap-operational-status-body");
     const disclosure = document.querySelector("#rendering-diagnostics");
     const stateTextElement = document.querySelector("#rendering-state-text");
@@ -403,12 +404,14 @@ function initializeRenderingDiagnostics() {
     const poller = new RenderingDiagnosticsPoller(
         loadRenderingDiagnostics,
         (diagnostics, dropped) => {
+            onQueue(diagnostics.metrics?.queue ?? null);
             applyRenderingDiagnosticsViewModel(
                 diagnosticsElements,
                 buildRenderingDiagnosticsViewModel(diagnostics, dropped)
             );
         },
         () => {
+            onQueue(null);
             applyRenderingDiagnosticsViewModel(
                 diagnosticsElements,
                 buildUnavailableRenderingDiagnosticsViewModel()
@@ -423,6 +426,7 @@ function initializeRenderingDiagnostics() {
      * @return {void}
      */
     function synchronizePollingMode() {
+        if (document.visibilityState !== "visible") onQueue(null);
         poller.setMode({
             pageVisible: document.visibilityState === "visible",
             expanded: !panel.hidden,
@@ -756,7 +760,6 @@ function renderCatalogItemInspector(
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
  * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
- * @param {(loading:boolean)=>void} [onMapLoadingChange] Report viewport activity to the page.
  * @return {Promise<Function>} Function that reloads the active catalog search.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
@@ -771,8 +774,7 @@ async function initializeCatalog(
     onCatalogWorkspaceRequested = () => {},
     onLayoutChange = () => {},
     onWorkspaceOptionsChange = () => {},
-    onDataPanelLockChange = () => {},
-    onMapLoadingChange = () => {}
+    onDataPanelLockChange = () => {}
 ) {
     if (
         typeof onRenderingWorkspaceRequested !== "function" ||
@@ -1020,6 +1022,7 @@ async function initializeCatalog(
             leafletLayers.retryFailedTiles();
         },
     );
+    const onMapLoadingChange = isSharedViewer ? null : initializeRenderingDiagnostics(mapRenderStatus.setQueue);
     /** Capture the clipped geographic viewport and current Web Mercator resolution.
      * @return {import("./map-tiles.js").MapViewport|null} Map extent or null outside the world.
      */
@@ -1069,7 +1072,7 @@ async function initializeCatalog(
      */
     function presentMapStatus(status, displayed) {
         mapRenderStatus.update(status);
-        onMapLoadingChange(["preparing", "loading", "retrying"].includes(status.phase));
+        onMapLoadingChange?.(["preparing", "loading", "retrying"].includes(status.phase));
         const observations = new Map();
         for (const [key, frame] of displayed) {
             if (frame.observation) observations.set(key, frame.outsideViewport
@@ -1085,7 +1088,11 @@ async function initializeCatalog(
     });
     const leafletLayers = new LeafletLayerSet(leafletMap, compositeLeafletRenderer, {
         onStatus: presentMapStatus,
-        onLayerStatus: (key, status) => mapLayerController.updateTileStatus(key, status),
+        onSelection: mapRenderStatus.selectLayers,
+        onLayerStatus: (key, status) => {
+            mapRenderStatus.updateLayer(key, status);
+            mapLayerController.updateTileStatus(key, status);
+        },
     });
     const heatReferences = new HeatMapReferences(document, buildLegendSwatch, keys => leafletLayers.setDisplayOverlays(keys));
     const mapLayerController = new MapLayerController({
@@ -3562,7 +3569,6 @@ async function startApplication() {
         placeSearch: new SavedMapViewLocalStorage(undefined, "eolab.place-search-visibility.v1"),
     }, () => mapInspection.showSettings());
     bindPanelFadeSettings(document.querySelector("#app"), workspace?.fading ?? new SavedMapViewLocalStorage(null));
-    const onMapLoadingChange = isSharedViewer ? undefined : initializeRenderingDiagnostics();
     const leafletMap = initializeMap(appGlobalConfiguration);
     layoutController = new EomapLayoutController({
         documentContext: document,
@@ -3601,8 +3607,7 @@ async function startApplication() {
         () => layoutController.showWorkspace("catalog"),
         () => layoutController.notifyLayoutChange(),
         options => layoutController.setWorkspaceOptions(options),
-        locked => layoutController.setDataPanelLocked(locked),
-        onMapLoadingChange
+        locked => layoutController.setDataPanelLocked(locked)
     );
     if (!isSharedViewer) await initializeScanner(refreshCatalog);
 }
