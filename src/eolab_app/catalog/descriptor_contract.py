@@ -199,6 +199,30 @@ class Publication(ContractModel):
     annotations: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+class DiscoveryMetadata(ContractModel):
+    """Classify a dataset or supporting file for discovery across products.
+
+    Use risks for the hazards measured directly and related_risks for
+    associated hazards. Contributions describe roles such as hazard, exposure,
+    vulnerability and mitigation. Scope describes documented geographic coverage.
+    Product families link separate datasets such as historical and future
+    scenarios. Measurements describe quantities in the data.
+
+    Evidence records public reasons for these classifications. Set needs_review
+    on proposed classifications to keep this block out of search and counts
+    until reviewed. The surrounding curated labels remain independent.
+    """
+
+    related_risks: list[NonemptyText] = Field(default_factory=list)
+    contributions: list[NonemptyText] = Field(default_factory=list)
+    scope: Literal["global", "near-global", "regional", "local"] | None = None
+    measurements: list[NonemptyText] = Field(default_factory=list)
+    product_families: list[NonemptyText] = Field(default_factory=list)
+    scenarios: list[NonemptyText] = Field(default_factory=list)
+    evidence: list[NonemptyText] = Field(default_factory=list)
+    needs_review: bool = False
+
+
 class CuratedMetadata(ContractModel):
     """Describe the public metadata for a catalog item or one of its assets.
 
@@ -223,11 +247,44 @@ class CuratedMetadata(ContractModel):
     citation: NonemptyText | None = None
     categories: list[NonemptyText] = Field(default_factory=list)
     risks: list[NonemptyText] = Field(default_factory=list)
+    discovery: DiscoveryMetadata | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     statuses: list[NonemptyText] = Field(default_factory=list)
     study_ids: list[Identifier] = Field(default_factory=list)
     study_time: str | None = None
     publications: list[Publication] = Field(default_factory=list)
     annotations: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class TemporalDatasetMetadata(ContractModel):
+    """Share a time series' identity and public metadata across preparation and scans.
+
+    The archive's top-level title and description supply the same fields in the
+    published metadata. Authors can add the other curated fields under metadata.
+    """
+
+    id: NonemptyText
+    title: NonemptyText
+    description: str | None = None
+    metadata: CuratedMetadata | None = None
+
+    @model_validator(mode="after")
+    def check_archive_text(self) -> Self:
+        """Require one source for the time series title and description.
+
+        Returns:
+            The validated archive or stack manifest.
+
+        Raises:
+            ValueError: A nested title or description would compete with the
+                archive's own text.
+        """
+        if self.metadata and self.metadata.model_fields_set & {"title", "description"}:
+            raise ValueError(
+                "Put the time series title and description at the top level"
+            )
+        return self
 
 
 class LocalAsset(ContractModel):

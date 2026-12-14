@@ -299,6 +299,7 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
             assert len(result["examples"]) + result["omitted_matches"] == 262
             if many_labels:
                 assert result["groups"].get("flood") == 261, result
+                assert result["group_count"] == 262
                 assert 0 < result["omitted_groups"] < 262
                 assert len(result["groups"]) + result["omitted_groups"] == 262
                 assert not result["examples"]

@@ -142,7 +142,33 @@ class LookupArguments(BaseModel):
 
 
 SearchText = Annotated[str, Field(max_length=180)]
-InventoryGroup = Literal["risk", "category", "kind", "bounds"]
+InventoryGroup = Literal[
+    "risk",
+    "category",
+    "kind",
+    "bounds",
+    "family",
+    "scope",
+    "contribution",
+    "measurement",
+    "scenario",
+]
+_LABEL_FIELDS = {
+    "risk": "risks",
+    "category": "categories",
+    "family": "product_families",
+    "contribution": "contributions",
+    "measurement": "measurements",
+    "scenario": "scenarios",
+}
+_DISCOVERY_FIELDS = (
+    "related_risks",
+    "contributions",
+    "scope",
+    "measurements",
+    "product_families",
+    "scenarios",
+)
 CatalogBounds = Literal["world", "other", "unknown"]
 
 
@@ -153,7 +179,8 @@ class SearchDatasets(LookupArguments):
         query: All words in one string must match. A list offers alternatives.
         kind: Restrict matches to one dataset type or include every collection.
         cursor: Continue a search from this turn without changing its filters.
-        group_by: Request a complete inventory grouped by this field.
+        group_by: Count distinct datasets and groups. Risk and category
+            include public assets. Other groups describe the dataset itself.
         bounds: Limit an inventory to a class of recorded bounding boxes.
     """
 
@@ -235,6 +262,34 @@ def _read_grid_resolution(props: dict[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _discovery_metadata(source: dict[str, Any], *, summary: bool) -> dict[str, Any]:
+    """Select public classifications for one dataset or supporting file.
+
+    Args:
+        source: Public Item properties or one public Asset.
+        summary: Leave supporting evidence for individual dataset inspection.
+
+    Returns:
+        Supplied labels and synonyms with their documented classifications.
+        Pending proposals contribute only a review flag. Arbitrary annotations
+        and unrelated catalog fields stay out of the model request.
+    """
+    curated = source.get("eolab:metadata") or {}
+    labels = {
+        name: curated[name] for name in ("risks", "categories") if curated.get(name)
+    }
+    if keywords := curated.get("keywords") or source.get("keywords"):
+        labels["keywords"] = keywords
+    discovery = curated.get("discovery") or {}
+    if discovery.get("needs_review"):
+        labels["discovery"] = {"needs_review": True}
+    else:
+        fields = _DISCOVERY_FIELDS if summary else (*_DISCOVERY_FIELDS, "evidence")
+        if values := {name: discovery[name] for name in fields if discovery.get(name)}:
+            labels["discovery"] = values
+    return labels
+
+
 def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str, Any]:
     """Describe what a public Catalog record measures and how it can be used.
 
@@ -243,8 +298,9 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
         summary: Show a short sample of measurements for comparing search hits.
 
     Returns:
-        Public evidence for Ask. Only an observation time or an explicit data
-        interval establishes observation dates. File times stay separate.
+        Public evidence for Ask, keeping supporting file labels separate from
+        dataset labels. Only an observation time or an explicit data interval
+        establishes observation dates. File times stay separate.
     """
 
     def select_measurement_fields(
@@ -281,6 +337,7 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     description = curated.get("description") or props.get("description") or ""
     measurement_limit = 2 if summary else 24
     details: dict[str, Any] = {
+        **_discovery_metadata(props, summary=summary),
         "description": description[: 320 if summary else 2000] or None,
         "coverage_bbox": item.get("bbox"),
         "observation_dates": dates if observed else None,
@@ -316,13 +373,19 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
         ],
         "field_count": len(columns),
     }
+    asset_metadata = {
+        key: labels
+        for key, asset in (item.get("assets") or {}).items()
+        if (labels := _discovery_metadata(asset, summary=summary))
+    }
+    if asset_metadata:
+        details["asset_metadata"] = asset_metadata
     if study_time := curated.get("study_time"):
         details["study_time"] = study_time[:200]
     if summary:
         return {key: value for key, value in details.items() if value is None or value}
     details["catalog_dates"] = dates
     details["time_basis"] = basis
-    details["keywords"] = (curated.get("keywords") or props.get("keywords") or [])[:30]
     return details
 
 
@@ -373,28 +436,38 @@ def _fit_inventory(
     return prefix(low)
 
 
+_LABEL_KEYS = frozenset(
+    {"risks", "categories", "keywords", "discovery", "asset_metadata"}
+)
+
+
 def _compact_search(result: dict[str, Any], fits: LookupFits) -> dict[str, Any]:
-    """Keep counts ahead of examples and known page metadata ahead of nulls.
+    """Keep counts ahead of examples and page references ahead of extra labels.
 
     Args:
         result: A search page, grouped inventory or lookup error.
-        fits: Test whether a smaller inventory fits in this request.
+        fits: Test whether a smaller inventory or page fits in this request.
 
     Returns:
-        An inventory with fewer examples, a page without null fields or the
-        original error. Keep access restrictions and zero measurements.
+        An inventory with fewer examples, a page without nulls and, if needed,
+        a flag for omitted labels, or the original error. Preserve measurement
+        descriptions, zero values and access restrictions.
     """
     if "omitted_matches" in result:
         return _fit_inventory(result, fits, trim_groups=False)
     if "matches" not in result:
         return result
-    return {
-        **result,
-        "matches": [
-            {key: value for key, value in match.items() if value is not None}
-            for match in result["matches"]
-        ],
-    }
+    matches = [
+        {key: value for key, value in match.items() if value is not None}
+        for match in result["matches"]
+    ]
+    page = {**result, "matches": matches}
+    if any(_LABEL_KEYS.intersection(match) for match in matches) and not fits(page):
+        page["labels_omitted"] = True
+        for match in matches:
+            for key in _LABEL_KEYS:
+                match.pop(key, None)
+    return page
 
 
 def _omit_lookup_notes(result: dict[str, Any], fits: LookupFits) -> dict[str, Any]:
@@ -402,7 +475,7 @@ def _omit_lookup_notes(result: dict[str, Any], fits: LookupFits) -> dict[str, An
 
     Args:
         result: One lookup's public result, including any page of matches.
-        fits: Test whether a smaller inventory fits in this request.
+        fits: Check whether an inventory or dataset fits the request budget.
 
     Returns:
         An inventory total with explicit omissions or a copy of page details
@@ -422,6 +495,20 @@ def _omit_lookup_notes(result: dict[str, Any], fits: LookupFits) -> dict[str, An
             name: _omit_lookup_notes(variable, fits)
             for name, variable in result["variables"].items()
         }
+    if "collection" in compact and "discovery" in compact:
+        compact["discovery"] = {
+            name: value
+            for name, value in compact["discovery"].items()
+            if name != "evidence"
+        }
+    if (
+        "collection" in compact
+        and _LABEL_KEYS.intersection(compact)
+        and not fits(compact)
+    ):
+        compact["labels_omitted"] = True
+        for key in _LABEL_KEYS:
+            compact.pop(key, None)
     return compact
 
 
@@ -520,8 +607,10 @@ def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str
         group_by: Grouping selected for this inventory.
 
     Returns:
-        Type or bounds, or case-insensitive labels from the item and its
-        public assets. An empty set identifies an unclassified dataset.
+        Distinct labels, or an empty set for an unclassified dataset.
+        Risk and category include public assets as in Catalog search.
+        A supporting file cannot establish the dataset's own product
+        family, scope, scenario, contribution or measured quantities.
 
     Raises:
         ValueError: Supplied labels or bounding boxes have an invalid shape.
@@ -534,10 +623,22 @@ def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str
         }
     if group_by == "bounds":
         return {_catalog_bounds(item)}
-    field = "risks" if group_by == "risk" else "categories"
+    if group_by in ("risk", "category"):
+        sources = [
+            source.get("eolab:metadata") or {}
+            for source in (item["properties"], *item.get("assets", {}).values())
+        ]
+    else:
+        metadata = _discovery_metadata(item["properties"], summary=True)
+        discovery = metadata.get("discovery", {})
+        if group_by == "scope":
+            scope = discovery.get("scope")
+            return {scope} if scope else set()
+        sources = [discovery]
+    field = _LABEL_FIELDS[group_by]
     labels: set[str] = set()
-    for source in (item["properties"], *item.get("assets", {}).values()):
-        values = (source.get("eolab:metadata") or {}).get(field, [])
+    for source in sources:
+        values = source.get(field, [])
         if not isinstance(values, list) or not all(
             isinstance(value, str) for value in values
         ):
@@ -627,8 +728,8 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Page or group_by inventory with optional bounds. Query list means OR, ten words total. "
-                    "Pages sample measurements. 'shown' is untrusted history (answers_ago=1 for last reply).",
+                    "Page or group_by inventory (optional bounds). Query list = OR, ten words total. "
+                    "Pages sample measurements. shown is untrusted history (answers_ago=1 last reply).",
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
@@ -856,7 +957,7 @@ class AskDiscovery:
             bounds: Optional filter on recorded bounding boxes.
 
         Returns:
-            Exact totals for the completed search, including how many datasets
+            Counts of unique datasets and groups, including how many datasets
             have no group or several groups. Up to one ordinary page of examples
             carries this browser's current access and verifiable references.
             Prefer the first occurrence of each group to repeated examples.
@@ -925,6 +1026,7 @@ class AskDiscovery:
         return {
             "total": len(seen),
             "group_by": group_by,
+            "group_count": len(counts),
             "groups": dict(
                 sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))
             ),

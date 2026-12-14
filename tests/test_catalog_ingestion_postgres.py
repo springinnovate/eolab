@@ -857,6 +857,26 @@ def test_curated_item_and_asset_search_uses_public_values_once(
         document["assets"]["second-table"] = deepcopy(
             document["assets"]["observations"]
         )
+        document["properties"]["cube:variables"] = {
+            "fldfrc": {"description": "Fraction inundated", "unit": "unit-needle"}
+        }
+        document["properties"]["table:columns"] = [
+            {"name": "waterline", "description": "Shoreline distance"}
+        ]
+        document["properties"]["eolab:field_formats"] = {
+            "waterline": {"displayName": "Distance to coast"}
+        }
+        document["assets"]["data"]["raster:bands"] = [
+            {"name": "waterlevel", "description": "Peak river stage"}
+        ]
+        document["assets"]["observations"]["eolab:metadata"]["discovery"] = {
+            "product_families": ["Gauge Atlas"],
+            "scenarios": ["SSP3-7.0"],
+        }
+        document["assets"]["second-table"]["eolab:metadata"]["discovery"] = {
+            "product_families": ["unreviewed-needle"],
+            "needs_review": True,
+        }
         document["properties"]["eolab:private_path"] = "hidden-location-needle"
         document["assets"]["data"]["href"] = "file:///hidden-href-needle"
         document["properties"]["eolab:metadata"]["publications"][0][
@@ -870,6 +890,7 @@ def test_curated_item_and_asset_search_uses_public_values_once(
         ):
             document["assets"][private_key] = {
                 "title": "private-title-needle",
+                "raster:bands": [{"description": "private-band-needle"}],
                 "description": "private-description-needle",
                 "eolab:metadata": {
                     "version": 1,
@@ -894,6 +915,17 @@ def test_curated_item_and_asset_search_uses_public_values_once(
             "partial_or_processed",
             "paper-009",
             "Coastal inundation outlook",
+            "River Atlas",
+            "Extreme precipitation",
+            "Gauge Atlas",
+            "SSP3-7.0",
+            "fldfrc",
+            "Fraction inundated",
+            "waterline",
+            "Shoreline distance",
+            "Distance to coast",
+            "waterlevel",
+            "Peak river stage",
             "metres",
             "supporting note",
             "50%_confidence",
@@ -919,6 +951,9 @@ def test_curated_item_and_asset_search_uses_public_values_once(
         )
         for term in (
             "hidden-location-needle",
+            "unreviewed-needle",
+            "private-band-needle",
+            "unit-needle",
             "hidden-href-needle",
             "internal-id-needle",
             "missing_note",
@@ -1029,6 +1064,9 @@ def test_curated_replacement_and_removal_do_not_leave_stale_matches(
             == 1
         )
         document["assets"].pop("observations")
+        document["properties"]["eolab:metadata"]["discovery"] = {
+            "product_families": ["Revised Atlas"]
+        }
         document["properties"]["eolab:metadata"]["annotations"] = {
             "notes": "Replacement finding"
         }
@@ -1036,19 +1074,20 @@ def test_curated_replacement_and_removal_do_not_leave_stale_matches(
         with psycopg.connect(catalog_database.dsn, autocommit=True) as connection:
             # The existing scanner invalidates authoritative count caches after publication.
             connection.execute("DELETE FROM pgstac.search_wheres")
-        for old in ("metres", "partial_or_processed"):
+        for old in ("metres", "partial_or_processed", "River Atlas"):
             assert (
                 search_curated_items(
                     catalog_database, identifier, curated_text_filter(old)
                 )["numberMatched"]
                 == 0
             )
-        assert (
-            search_curated_items(
-                catalog_database, identifier, curated_text_filter("Replacement finding")
-            )["numberMatched"]
-            == 1
-        )
+        for new in ("Replacement finding", "Revised Atlas"):
+            assert (
+                search_curated_items(
+                    catalog_database, identifier, curated_text_filter(new)
+                )["numberMatched"]
+                == 1
+            )
         with psycopg.connect(catalog_database.dsn, autocommit=True) as connection:
             connection.execute(
                 "DELETE FROM pgstac.items WHERE collection=%s AND id=%s",

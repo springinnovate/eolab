@@ -18,6 +18,15 @@ metadata:
   citation: Example Research Group (2021). Annual flood depth dataset.
   categories: [Water]
   risks: [Flood]
+  discovery:
+    related_risks: [Extreme precipitation]
+    contributions: [Hazard]
+    scope: regional
+    measurements: [Annual flood depth]
+    product_families: [River Atlas]
+    scenarios: [Historical]
+    evidence: [Study methods describe modeled annual depth for the northern basin.]
+    needs_review: false
   statuses: [Partial match]
   study_ids: [paper-009]
   study_time: Observations collected during 2020
