@@ -38,7 +38,7 @@ import { DEFAULT_RASTER_PERCENTILES, estimateRasterHistogramPercentile } from ".
 /** Maximum range rows in one WMS appearance, in addition to the optional exact value. */
 export const MAX_RASTER_COLOR_RANGES = 16;
 
-/** Default three-stop raster style shown before statistics are available. */
+/** Three-stop template for the editor and for applying a source's starting palette. */
 export const DEFAULT_RASTER_STYLE = Object.freeze({
     minimum: 0,
     midpoint: 50,
@@ -51,7 +51,7 @@ export const DEFAULT_RASTER_STYLE = Object.freeze({
     maximumOpacity: 1
 });
 
-/** Named palette applied to newly created and explicitly reset raster styles. */
+/** Palette matching the template before a raster is selected. */
 export const DEFAULT_RASTER_PALETTE_NAME = "blue-yellow-red";
 
 /** Named color palettes available from the raster appearance controls. */

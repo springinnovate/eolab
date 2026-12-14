@@ -179,6 +179,8 @@ GeoPackage on the map.
 
 For local use, see the [Compose override](docker-compose.local.yml) and [environment settings](.env.example). Before upgrading, back up the volumes and [check published maps](scripts/saved-map-upgrade/).
 
+To choose the starting colors for a raster, set `raster_palette` under `metadata.annotations` in its [`.eolab.yaml` file](tests/fixtures/catalog_descriptors/raster.eolab.yaml). Use a [palette name](frontend/src/raster/style.js) such as `blues`, `greens` or `dry-wet`, then choose **Scan folders** in **Catalog & rendering**. Without a recognized setting, EOLab suggests colors from the measurement name and other catalog details, using Viridis when uncertain. **Reset style** restores the starting palette. Saved maps keep their colors.
+
 ## License
 
 EOLab uses the [Apache License 2.0](LICENSE). Color palettes for comparing two rasters come from the [ESOS-C data viewer](https://github.com/springinnovate/esos-c-dataviewer) under the [same license](https://github.com/springinnovate/esos-c-dataviewer/blob/main/LICENSE).
