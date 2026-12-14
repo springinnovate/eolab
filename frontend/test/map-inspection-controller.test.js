@@ -596,19 +596,35 @@ test("empty and failed streams remain understandable without opening unavailable
 test("launching a floating command returns to the task behind the directory", () => {
     const {doc, controller} = fixture();
     const ask = doc.querySelector("#open-ask-eolab");
+    ask.addEventListener("click", () => controller.returnFromDirectory());
     ask.click();
     assert.equal(controller.activeTool, "home", "Ask is independent of the task pages");
+    const heat = doc.querySelector("#open-heat-map");
+    heat.click();
+    controller.closeHeatMapPage();
+    ask.click();
+    assert.equal(controller.activeTool, "home", "Ask must not reopen the exited cutoff editor");
     controller.showHistogram(1);
     controller.showToolActions();
-    controller.returnFromDirectory();
+    ask.click();
     assert.equal(controller.activeTool, "histogram");
     assert.equal(doc.querySelector("#map-histogram-panel").hidden, false);
     controller.showPointInspection();
     controller.showToolActions();
-    controller.returnFromDirectory();
+    ask.click();
     assert.equal(controller.activeTool, "point");
     doc.querySelector("#map-task-back").click();
     assert.equal(controller.activeTool, "histogram");
+    heat.click();
+    controller.showToolActions();
+    ask.click();
+    assert.equal(controller.activeTool, "heat-map", "Ask restores cutoffs while Heat map is still active");
+    controller.showPointInspection();
+    controller.closeHeatMapPage();
+    ask.click();
+    assert.equal(controller.activeTool, "point", "Exit preserves the task in front of the heat map");
+    doc.querySelector("#map-task-back").click();
+    assert.equal(controller.activeTool, "histogram", "Back skips the closed editor in earlier history");
     controller.destroy();
 });
 
