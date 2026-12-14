@@ -1,6 +1,47 @@
 /** Retained controls for a polygon layer's map card and editor. */
 import { matchingAnnotationPolygons } from "./model.js";
 
+/**
+ * Confirm losing the last device copy, with an option to download before deciding.
+ * @param {Document} document App document.
+ * @param {import("./model.js").AnnotationLayer} layer Saved drawing or view with pending changes.
+ * @param {()=>void} download Offer the saved polygons as GeoJSON.
+ * @param {()=>void} remove Delete the local copy or discard pending changes.
+ * @return {void}
+ */
+export function confirmDrawingRemoval(document, layer, download, remove) {
+    /** @param {string} text Action label. @param {()=>void} action Dialog choice. @return {HTMLButtonElement} Dialog control. */
+    function button(text, action) {
+        const control = document.createElement("button");
+        control.type = "button";
+        control.className = "secondary-button";
+        control.textContent = text;
+        control.addEventListener("click", action);
+        return control;
+    }
+    const dialog = document.createElement("dialog");
+    dialog.className = "annotation-download-dialog";
+    const heading = document.createElement("h2");
+    heading.id = "drawing-removal-heading";
+    heading.textContent = layer.drawingSource ? `Remove “${layer.name}”?` : `Delete “${layer.name}”?`;
+    dialog.setAttribute("aria-labelledby", heading.id);
+    const warning = document.createElement("p");
+    warning.id = "drawing-removal-warning";
+    warning.textContent = layer.drawingSource
+        ? "Removing this drawing discards changes saved only on this device. Download the polygons first to keep those changes."
+        : "This deletes the drawing and its polygons on this device. Download the polygons first to keep a copy.";
+    dialog.setAttribute("aria-describedby", warning.id);
+    const actions = document.createElement("div");
+    actions.className = "annotation-download-actions";
+    actions.append(button("Cancel", () => dialog.close()),
+        button("Download", () => { dialog.close(); download(); }),
+        button(layer.drawingSource ? "Discard changes and remove" : "Delete drawing layer", () => { dialog.close(); remove(); }));
+    dialog.append(heading, warning, actions);
+    dialog.addEventListener("close", () => dialog.remove(), {once: true});
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
 /** Present a local or shared annotation layer and forward actions to its owner. */
 export class AnnotationLayerControls {
     /**
@@ -9,11 +50,11 @@ export class AnnotationLayerControls {
      * @param {import("./model.js").AnnotationLayer} layer Annotation data.
      * @param {Object} actions Map card and editor actions handled by the layer owner.
      * @param {()=>void} actions.open Reveal this layer in the annotation panel.
-     * @param {()=>void} actions.add Start drawing a polygon.
+     * @param {()=>void} actions.editGeometry Select a polygon on the map or draw a new one.
      * @param {(id:string,field?:"name"|"note")=>void} actions.edit Edit a polygon, optionally focusing its name or notes.
      * @param {()=>void} actions.filter Open the layer filter.
      * @param {(id:string)=>void} actions.removePolygon Delete a polygon with Undo.
-     * @param {(rebuild?:boolean)=>void} actions.change Save changed fields and update the map.
+     * @param {()=>void} actions.change Save changed styles and update the map.
      * @param {(opacity:number)=>void} actions.opacity Set the whole layer's opacity.
      * @param {()=>void} actions.exportGeoJSON Open the filename dialog to download saved polygons.
      * @param {()=>void} actions.share Share this layer in a session.
@@ -31,23 +72,18 @@ export class AnnotationLayerControls {
         this.inspection.className = "annotation-polygon-inspection";
         this.inspection.hidden = true;
         this.root.append(this.inspection);
-        this.name = this.createLabeledInput("Layer name", "text", layer.name, value => {
-            layer.name = value.trim() || "Polygon layer";
-            actions.change(false);
-        }, 160);
-        this.root.append(this.name);
         const buttons = document.createElement("div");
         buttons.className = "annotation-actions";
-        this.edit = this.button("Edit", actions.open);
-        this.edit.dataset.layerCommandIcon = "rename";
-        this.edit.setAttribute("aria-controls", "annotations-panel");
-        this.draw = this.button("Add polygon", actions.add);
-        this.draw.title = "Draw a polygon on the map";
+        this.viewPolygons = this.button("View polygons", actions.open);
+        this.viewPolygons.dataset.layerCommandIcon = "view-polygons";
+        this.viewPolygons.setAttribute("aria-controls", "annotations-panel");
+        this.draw = this.button("Edit geometry", actions.editGeometry);
+        this.draw.title = "Edit a polygon on the map or draw a new one.";
         this.draw.dataset.layerCommandIcon = "edit-geometry";
-        const download = this.button("Download polygons", actions.exportGeoJSON);
-        download.dataset.layerCommandIcon = "download";
-        download.setAttribute("aria-haspopup", "dialog");
-        download.title = "Download all saved polygons as GeoJSON, including polygons hidden by the filter.";
+        this.download = this.button("Download", actions.exportGeoJSON);
+        this.download.dataset.layerCommandIcon = "download";
+        this.download.setAttribute("aria-haspopup", "dialog");
+        this.download.title = "Download all saved polygons as GeoJSON, including polygons hidden by the filter.";
         this.cardActions = document.createElement("div");
         this.cardActions.className = "map-layer-menu-group";
         this.members = this.details("Contributors"); this.members.className = "shared-annotation-members"; this.members.hidden = true;
@@ -56,7 +92,7 @@ export class AnnotationLayerControls {
         this.renameContributor.hidden = true;
         this.members.append(this.renameContributor);
         this.sharedStatus = document.createElement("span"); this.sharedStatus.className = "shared-annotation-status"; this.sharedStatus.setAttribute("role", "status");
-        this.cardActions.append(this.draw, download, this.members, this.sharedStatus);
+        this.cardActions.append(this.draw, this.download, this.members, this.sharedStatus);
         this.share = this.button("Invite contributors", actions.share);
         this.share.dataset.layerCommandIcon = "share";
         this.share.title = "Create a shared layer so other contributors can see and add polygons.";
@@ -87,7 +123,7 @@ export class AnnotationLayerControls {
             });
             const input = wrapper.querySelector("input");
             if (type === "number") { input.min = "0"; input.max = key === "weight" ? "10" : "100"; input.step = key === "weight" ? "0.5" : "any"; }
-            if (key === "labels") wrapper.title = "Show contributor, polygon name and notes on your map. Long notes show the first six lines; the complete note stays in the editor.";
+            if (key === "labels") wrapper.title = "Show the contributor, polygon name and up to six lines of notes. Open the polygon to read the full note.";
             this.styleInputs[key] = input;
             (key === "color" ? this.sharedAppearance : this.localAppearance).append(wrapper);
         }
@@ -139,13 +175,7 @@ export class AnnotationLayerControls {
         note.textContent = polygon.note ?? "";
         note.hidden = !polygon.note;
         this.inspection.replaceChildren(selected, heading, author, note);
-        if (canEdit) {
-            const actions = this.document.createElement("div");
-            actions.className = "annotation-actions";
-            actions.append(this.button("Edit polygon", () => this.actions.edit(polygon.id)),
-                this.button("Delete polygon", () => this.actions.removePolygon(polygon.id)));
-            this.inspection.append(actions);
-        }
+        if (canEdit) this.inspection.append(this.polygonActions(polygon));
         if (matches.length > 1) {
             const label = this.document.createElement("label");
             label.textContent = `${matches.length} polygons at this location`;
@@ -181,31 +211,38 @@ export class AnnotationLayerControls {
 
     /**
      * Create a label containing text and an input, and connect valid edits to onChange.
-     * Text fields notify while typing; other input types notify on change.
+     * Appearance controls apply changes when the new value is valid.
      * The label text is inserted as plain text, never HTML.
      * @param {string} label Accessible and visible label.
      * @param {string} type HTML input type.
      * @param {string|number|boolean} value Initial value.
      * @param {(value:string|boolean)=>void} onChange Receives the edited value, or checked state for a checkbox.
-     * @param {number} [maxLength=300] Text limit.
      * @return {HTMLLabelElement} Wrapper containing the visible label text and its input.
      */
-    createLabeledInput(label, type, value, onChange, maxLength = 300) {
+    createLabeledInput(label, type, value, onChange) {
         const wrapper = this.document.createElement("label");
         wrapper.className = "annotation-field";
         const text = this.document.createElement("span");
         text.textContent = label;
         const input = this.document.createElement("input");
         input.type = type;
-        input.maxLength = maxLength;
         if (type === "checkbox") input.checked = value;
         else input.value = value;
-        input.addEventListener(type === "text" ? "input" : "change", () => {
+        input.addEventListener("change", () => {
             if (input.validity && !input.validity.valid) { input.reportValidity(); return; }
             onChange(type === "checkbox" ? input.checked : input.value);
         });
         wrapper.append(text, input);
         return wrapper;
+    }
+
+    /** Identify the layer for each repeated map command after a rename.
+     * @return {void}
+     */
+    refreshCommandLabels() {
+        for (const button of [this.viewPolygons, this.draw, this.download]) {
+            button.setAttribute("aria-label", `${button.textContent.trim()}: ${this.layer.name}`);
+        }
     }
 
     /** Offer a GeoJSON download before discarding saved polygons that only exist on this device.
@@ -217,27 +254,7 @@ export class AnnotationLayerControls {
             remove();
             return;
         }
-        const dialog = this.document.createElement("dialog");
-        dialog.className = "annotation-download-dialog";
-        const heading = this.document.createElement("h2");
-        heading.id = "drawing-removal-heading";
-        heading.textContent = `Remove “${this.layer.name}”?`;
-        dialog.setAttribute("aria-labelledby", heading.id);
-        const warning = this.document.createElement("p");
-        warning.id = "drawing-removal-warning";
-        warning.textContent = this.layer.drawingSource
-            ? "Removing this drawing discards changes saved only on this device. Download the polygons first to keep those changes."
-            : "Removing this drawing deletes its saved polygons on this device. Download the polygons first to keep a copy.";
-        dialog.setAttribute("aria-describedby", warning.id);
-        const actions = this.document.createElement("div");
-        actions.className = "annotation-download-actions";
-        actions.append(this.button("Cancel", () => dialog.close()),
-            this.button("Download polygons", () => { dialog.close(); this.actions.exportGeoJSON(); }),
-            this.button(this.layer.drawingSource ? "Discard changes and remove" : "Delete drawing", () => { dialog.close(); remove(); }));
-        dialog.append(heading, warning, actions);
-        dialog.addEventListener("close", () => dialog.remove(), {once: true});
-        this.document.body.append(dialog);
-        dialog.showModal();
+        confirmDrawingRemoval(this.document, this.layer, this.actions.exportGeoJSON, remove);
     }
 
     /**
@@ -283,7 +300,7 @@ export class AnnotationLayerControls {
      * @return {void}
      */
     refresh(focusPolygon = null) {
-        this.name.querySelector("input").value = this.layer.name;
+        this.refreshCommandLabels();
         for (const [key, input] of Object.entries(this.styleInputs)) {
             if (input.type === "checkbox") input.checked = this.layer.style[key];
             else input.value = key === "fillOpacity" ? Number((this.layer.style[key] * 100).toPrecision(15)) : this.layer.style[key];
@@ -300,7 +317,7 @@ export class AnnotationLayerControls {
                 ? "This saved drawing has no polygons. Its owner can add them."
                 : this.collaborating
                 ? "Contributors can see polygons you save."
-                : "Add a polygon to this drawing.";
+                : "Choose Edit geometry to draw a polygon.";
             this.polygonList.append(empty);
         }
         if (focusPolygon) {
@@ -316,9 +333,8 @@ export class AnnotationLayerControls {
     setDrawingSource(canEdit) {
         this.readOnlyDrawing = !canEdit;
         this.draw.disabled = !canEdit;
-        this.edit.textContent = canEdit ? "Edit" : "View polygons";
         this.share.hidden = true;
-        this.sharedStatus.textContent = canEdit ? "Changes appear in every map using this drawing." : "Read-only drawing · only its owner can edit the saved polygons";
+        this.sharedStatus.textContent = canEdit ? "Polygon edits appear in every map using this drawing." : "Only the owner can edit this drawing.";
         this.refresh();
     }
 
@@ -348,7 +364,6 @@ export class AnnotationLayerControls {
         this.renameContributor.hidden = !data.contributors.some(person => person.own);
         if (this.share.parentElement !== this.cardActions) this.cardActions.insertBefore(this.share, this.members);
         this.share.title = data.code ? `Copy join code: ${data.code}` : "Copy this layer's join code";
-        this.name.querySelector("input").disabled = true;
         this.sharedStatus.textContent = data.status;
         this.sharedStatus.classList.toggle("is-error", !!data.error);
         const people = JSON.stringify(data.contributors);
@@ -389,8 +404,24 @@ export class AnnotationLayerControls {
         this.draw.focus({ preventScroll: true });
     }
 
+    /** Identify the saved polygon targeted by each list or inspection command.
+     * @param {import("./model.js").AnnotationPolygon} polygon Editable polygon.
+     * @return {HTMLDivElement} Commands for changing or deleting this polygon.
+     */
+    polygonActions(polygon) {
+        const actions = this.document.createElement("div");
+        actions.className = "annotation-actions";
+        const edit = this.button("Edit polygon", () => this.actions.edit(polygon.id));
+        edit.title = "Edit shape, name and notes";
+        edit.ariaLabel = `Edit polygon: ${polygon.name}`;
+        const remove = this.button("Delete polygon", () => this.actions.removePolygon(polygon.id));
+        remove.ariaLabel = `Delete polygon: ${polygon.name}`;
+        actions.append(edit, remove);
+        return actions;
+    }
+
     /**
-     * Show the saved name and notes as text, with one combined Edit polygon action and Delete.
+     * Show a saved polygon’s name and notes and the available editing commands.
      * @param {import("./model.js").AnnotationPolygon} polygon Saved polygon.
      * @return {HTMLLIElement} Annotation row.
      */
@@ -400,12 +431,6 @@ export class AnnotationLayerControls {
         const name = this.document.createElement("strong");
         name.className = "annotation-row-name";
         name.textContent = polygon.name;
-        const actions = this.document.createElement("div");
-        actions.className = "annotation-actions";
-        const edit = this.button("Edit polygon", () => this.actions.edit(polygon.id));
-        edit.title = "Edit shape, name and notes";
-        if (!this.readOnlyDrawing) actions.append(edit,
-            this.button("Delete", () => this.actions.removePolygon(polygon.id)));
         row.append(name);
         if (polygon.note) {
             const note = this.document.createElement("p");
@@ -413,7 +438,7 @@ export class AnnotationLayerControls {
             note.textContent = polygon.note;
             row.append(note);
         }
-        row.append(actions);
+        if (!this.readOnlyDrawing) row.append(this.polygonActions(polygon));
         return row;
     }
 

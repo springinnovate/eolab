@@ -229,8 +229,12 @@ export class MapInspectionController {
         this.document.addEventListener("keydown", this.onPanelEscape, true);
         this.document.addEventListener("pointerdown", this.onLeavePanels);
         this.document.addEventListener("focusin", this.onLeavePanels);
+        /** Leave Escape to a focused option so the native picker closes before the panel.
+         * @param {KeyboardEvent} event Key pressed in the document.
+         * @return {void}
+         */
         this.onKeydown = (event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || this.document.activeElement?.tagName === "OPTION") return;
             if (this.activeTool === "settings" && this.settingsPanel.contains(this.document.activeElement)) {
                 event.preventDefault();
                 event.stopPropagation();

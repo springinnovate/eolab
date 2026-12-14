@@ -2,6 +2,7 @@
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { PairedHistogramControls } from "./paired-histogram-controls.js";
 import { requireRasterControl } from "./required-control.js";
+import { showPalettePreviews } from "./palette-previews.js";
 import {
     BIVARIATE_RASTER_PALETTES,
     getBivariateAxisCssColor,
@@ -238,8 +239,45 @@ function wrapAxisTitle(label) {
     return lines.length > 0 ? lines : [source];
 }
 
+/**
+ * Sample every color key once for a pair of axis ranges. The legend counts rows
+ * from low to high Y, while the thumbnail's first row is at the top.
+ * @param {Document} doc Document that owns the palette controls.
+ * @param {import("./style.js").RasterStyle} xStyle Horizontal thresholds.
+ * @param {import("./style.js").RasterStyle} yStyle Vertical thresholds.
+ * @return {Map<string, {colors:string[], image:string}>} Legend fills and menu image per palette.
+ */
+function buildPaletteKeys(doc, xStyle, yStyle) {
+    const canvas = doc.createElement("canvas");
+    canvas.width = canvas.height = LEGEND_GRID_SIZE;
+    const context = canvas.getContext("2d");
+    const keys = new Map();
+    for (const name of Object.keys(BIVARIATE_RASTER_PALETTES)) {
+        const colors = [];
+        for (let row = 0; row < LEGEND_GRID_SIZE; row++) {
+            const y = yStyle.minimum + (row + 0.5) / LEGEND_GRID_SIZE * (yStyle.maximum - yStyle.minimum);
+            for (let column = 0; column < LEGEND_GRID_SIZE; column++) {
+                const x = xStyle.minimum + (column + 0.5) / LEGEND_GRID_SIZE * (xStyle.maximum - xStyle.minimum);
+                const color = getBivariateColorForValues(name, xStyle, yStyle, x, y);
+                colors.push(color);
+                if (context) {
+                    context.fillStyle = color;
+                    context.fillRect(column, LEGEND_GRID_SIZE - 1 - row, 1, 1);
+                }
+            }
+        }
+        keys.set(name, {colors, image: context ? `url(${canvas.toDataURL()})` : "none"});
+    }
+    return keys;
+}
+
 /** Own bivariate DOM listeners and already-validated result presentation. */
 export class BivariateRasterControlsView {
+    /** @type {number[]} Thresholds used for the most recent set of palette keys. */
+    #keyThresholds = [];
+    /** @type {ReturnType<typeof buildPaletteKeys>} Full and miniature keys for the current axes. */
+    #paletteKeys;
+
     /**
      * Resolve the fixed bivariate-control markup.
      *
@@ -1267,31 +1305,34 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Render one compact 2D legend through the same additive surface.
+     * Show the same colors in the full key and both palette menus.
      *
      * @param {Object} state Current palette, labels, and coordinated styles.
      * @return {void}
      */
     #renderLegend(state) {
+        const thresholds = [state.xStyle, state.yStyle].flatMap(
+            style => [style.minimum, style.midpoint, style.maximum]
+        );
+        if (thresholds.some((value, index) => value !== this.#keyThresholds[index])) {
+            this.#paletteKeys = buildPaletteKeys(this.documentContext, state.xStyle, state.yStyle);
+            this.#keyThresholds = thresholds;
+        }
+        for (const select of [this.palette, this.sheetPalette]) {
+            showPalettePreviews(select, name => this.#paletteKeys.get(name).image);
+        }
+        const {colors} = this.#paletteKeys.get(state.paletteName);
         const children = [];
         const cellSize = 100 / LEGEND_GRID_SIZE;
         for (let yIndex = 0; yIndex < LEGEND_GRID_SIZE; yIndex += 1) {
             for (let xIndex = 0; xIndex < LEGEND_GRID_SIZE; xIndex += 1) {
-                const x = (xIndex + 0.5) / LEGEND_GRID_SIZE;
-                const y = (yIndex + 0.5) / LEGEND_GRID_SIZE;
                 const cell = svgElement(this.documentContext, "rect", {
                     x: xIndex * cellSize,
                     y: (LEGEND_GRID_SIZE - 1 - yIndex) * cellSize,
                     width: cellSize + 0.1,
                     height: cellSize + 0.1,
                 });
-                cell.style.fill = getBivariateColorForValues(
-                    state.paletteName,
-                    state.xStyle,
-                    state.yStyle,
-                    state.xStyle.minimum + x * (state.xStyle.maximum - state.xStyle.minimum),
-                    state.yStyle.minimum + y * (state.yStyle.maximum - state.yStyle.minimum)
-                );
+                cell.style.fill = colors[yIndex * LEGEND_GRID_SIZE + xIndex];
                 children.push(cell);
             }
         }

@@ -25,6 +25,7 @@ import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION 
  */
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { watchApplicationVersion } from "./application-version.js";
 import {
     buildCatalogItemDetails,
     CatalogResultStream,
@@ -1656,6 +1657,7 @@ async function initializeCatalog(
         onCatalogWorkspaceRequested();
         if (name === "catalog") catalogPaneControls.showResults();
         if (name === "uploads") void uploadsDialog.loadUploads();
+        if (name === "drawings") annotations.showDrawingLayers();
         if (name === "shared") void annotationSessions.showYourLayers();
     });
     uploadsDialog = new UploadsDialog({
@@ -1676,7 +1678,7 @@ async function initializeCatalog(
         removeFromMap: id => mapLayerController.removeWithUndo(getUploadedLayerKeys(id)[0]),
         onDeleted: removeDeletedUpload,
     });
-    dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, shared: !isSharedViewer});
+    dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, drawings: !isSharedViewer, shared: !isSharedViewer});
     if (!isSharedViewer) void uploadsDialog.refreshUsage();
     /** List every retained polygon view with an identity independent of its name and visibility.
      * @param {boolean} [withCounts=false] Include the human-readable counts shown by the polygon picker.
@@ -2142,7 +2144,7 @@ async function initializeCatalog(
             timeline.setLayers(mapLayerController.snapshots());
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
-            dataSources.setAvailableSources({catalog, uploads, shared: false});
+            dataSources.setAvailableSources({catalog, uploads, drawings: false, shared: false});
             uploadsDialog.setAvailability(visitorAvailability);
             if (uploads) void uploadsDialog.refreshUsage();
             const initialPanels = visitorInitialPanels(settings);
@@ -2667,7 +2669,7 @@ async function initializeCatalog(
             leaflet: L,
             map: leafletMap,
             mapLayers: mapLayerController,
-            onLayerCreated: key => mapLayerStackView.revealLayer(key, true),
+            onRevealLayer: key => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(key); },
             onShare: id => annotationSessions.shareLayer(id),
             onColor: (id, color) => annotationSessions.setContributorColor(id, color),
             onRenameContributor: id => annotationSessions.editContributorName(id),
@@ -3462,7 +3464,8 @@ async function initializeScanner(refreshCatalog) {
 }
 
 /**
- * Open the map after loading its settings. Offer a page reload if the request fails.
+ * Open the map and watch for server updates after loading its settings.
+ * Offer a page reload if the settings request fails.
  * Following another private edit link reloads its credentials and saved draft
  * together, discarding unsaved changes as ordinary page navigation does.
  *
@@ -3477,7 +3480,6 @@ async function startApplication() {
         { detailsDialog: isSharedViewer ? document.querySelector("#shared-layer-details") : null,
             mapLayersPane: document.querySelector("#eomap-map-layers-region") }
     );
-    document.querySelector(".map-layer-source-actions").hidden = isSharedViewer;
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
         document.querySelector("#open-publish-map").hidden = true;
@@ -3535,6 +3537,8 @@ async function startApplication() {
     }
     layoutController.registerPanelActivitySource(document.querySelector("#map-inspection"),
         listener => mapInspection.subscribeClickResultActivity(listener));
+    // Show any reload confirmation above the map panels already in the browser's top layer.
+    watchApplicationVersion(appGlobalConfiguration.appVersion, browserSessionStorage());
     const refreshCatalog = await initializeCatalog(
         appGlobalConfiguration,
         leafletMap,

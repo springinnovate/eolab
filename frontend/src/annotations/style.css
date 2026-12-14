@@ -19,9 +19,7 @@
 #annotation-file-status.is-error { color: #a51e19; font-weight: 600; }
 .annotation-layer-controls { min-width: 0; border-top: 1px solid var(--border-1); padding-top: 0.6rem; }
 #annotation-panel-layer { min-width: 0; width: 100%; font: inherit; padding: 0.3rem; }
-.annotation-help { margin-top: 0.75rem; color: var(--text-3); }
-.annotation-help summary { cursor: pointer; }
-.annotation-help p { font-size: 0.8rem; line-height: 1.4; }
+.annotation-data-notice { margin-top: 0.75rem; color: var(--text-3); font-size: 0.8rem; line-height: 1.4; }
 .annotation-layer-controls details { margin-top: 0.5rem; }
 .annotation-layer-controls summary { cursor: pointer; }
 .annotation-style-group { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -48,39 +46,102 @@
 .is-editing-map-layer #map-inspection,
 .is-editing-map-layer #map-inspection-panels { visibility: hidden; }
 .leaflet-container.is-editing-annotation { cursor: crosshair; }
-.leaflet-container.is-editing-annotation::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 500;
-    pointer-events: none;
-    border: 5px solid #087fbe;
-    background: rgb(8 127 190 / 5%);
+.is-editing-annotation .map-place-search,
+.is-editing-map-layer #temporal-scrubber { visibility: hidden; }
+.drawing-source-status { color: var(--text-3); font-size: 12px; margin: 8px 0; }
+.drawing-source {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+    padding: 10px 0; border-top: 1px solid var(--border-2); font-size: 13px;
 }
+.drawing-source strong { flex-basis: 100%; overflow-wrap: anywhere; }
+.drawing-source strong::before, .annotation-drawing-swatch {
+    content: ""; display: inline-block; width: 12px; height: 12px; flex: none;
+    border: 1px solid rgb(0 0 0 / 20%); border-radius: 2px;
+}
+.drawing-source strong::before { margin-right: 6px; background: var(--drawing-color); vertical-align: -1px; }
+.drawing-source span { color: var(--text-3); font-size: 12px; }
+.drawing-source input { width: 100%; }
+.drawing-source summary { padding: 5px; color: var(--text-2); cursor: pointer; }
+.drawing-source details { margin-left: auto; }
+.drawing-source details[open] { width: 100%; }
+.drawing-source details[open] button { display: block; }
+.drawing-source details button:last-child { color: var(--status-danger); }
+
 .annotation-editor-strip {
     position: absolute;
-    top: 0.75rem;
-    left: 50%;
+    bottom: calc(36px + env(safe-area-inset-bottom));
+    left: calc((100% + var(--map-controls-left, 0px)) / 2);
     transform: translateX(-50%);
     z-index: 1100;
-    width: min(32rem, calc(100% - 8rem));
-    max-height: calc(100% - 1.5rem);
+    width: min(438px, calc(100% - var(--map-controls-left, 0px) - 24px));
+    max-height: calc(100% - 84px);
     overflow: auto;
-    padding: 0.6rem 0.8rem;
-    border: 2px solid #087fbe;
-    border-radius: 0.4rem;
-    background: #fff;
-    color: #222;
-    box-shadow: 0 2px 8px #0003;
-    font: 0.85rem/1.4 system-ui, sans-serif;
+    padding: 9px 12px;
+    border: 1px solid var(--border-1);
+    border-radius: 6px;
+    background: var(--surface-2);
+    color: var(--text-1);
+    box-shadow: var(--elevation-panel);
+    font: 13px/1.4 var(--font-sans, system-ui);
     cursor: default;
 }
-.annotation-editor-strip strong { display: block; margin-bottom: 0.4rem; color: #005e91; overflow-wrap: anywhere; }
-.annotation-editor-strip p { margin: 0.25rem 0 0.5rem; }
-.annotation-editor-strip details { margin-top: 0.4rem; }
-.annotation-editor-strip summary { cursor: pointer; }
-.annotation-editor-strip .annotation-error { color: #a51e19; font-weight: 600; }
-.annotation-editor-strip .annotation-error:empty { display: none; }
+.annotation-editor-strip p { margin: 0; }
+.annotation-editor-strip button { margin: 0; padding: 4px 7px; font: inherit; white-space: nowrap; }
+.annotation-editor-strip button:focus-visible, .annotation-vertex:focus-visible {
+    outline: 2px solid var(--focus-ring); outline-offset: 2px;
+}
+.annotation-drawing-header, .annotation-drawing-actions, .annotation-drawing-fields, .annotation-drawing-history {
+    display: flex; align-items: center; gap: 6px; min-width: 0;
+}
+.annotation-drawing-header { min-height: 28px; }
+.annotation-drawing-header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.annotation-drawing-header input { flex: 1; }
+.annotation-drawing-header .secondary-button, .annotation-drawing-actions button:first-of-type {
+    background: transparent; color: var(--brand-hover); border-color: transparent; font-weight: 600;
+}
+.annotation-drawing-header .secondary-button:hover, .annotation-drawing-actions button:first-of-type:hover,
+.annotation-editor-strip .annotation-icon-button:hover { background: var(--surface-selected); }
+.annotation-drawing-metric, .annotation-drawing-status { margin-left: auto; white-space: nowrap; color: var(--text-3); font-size: 12px; }
+.annotation-drawing-history { gap: 2px; }
+.annotation-editor-strip .annotation-drawing-actions button:last-child { margin-left: auto; }
+.annotation-editor-strip .annotation-icon-button {
+    width: 28px; height: 28px; display: grid; place-items: center; flex: none;
+    padding: 0; background: transparent; border: 0; color: var(--text-2); border-radius: var(--radius);
+}
+.annotation-icon-button svg {
+    width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.8;
+    stroke-linecap: round; stroke-linejoin: round; fill: none;
+}
+.annotation-icon-button:disabled { opacity: var(--disabled-opacity); }
+.annotation-editor-strip label {
+    min-width: 0; display: grid; gap: 3px; color: var(--text-2); font-size: 12px; font-weight: 600;
+}
+.annotation-drawing-fields { margin-block: 5px; align-items: flex-end; }
+.annotation-drawing-fields label { flex: 1; }
+.annotation-drawing-fields .annotation-drawing-metric { line-height: 30px; }
+.annotation-editor-strip input, .annotation-editor-strip textarea {
+    width: 100%; min-width: 0; border-radius: var(--radius); border: 1px solid var(--border-1);
+    font: 400 13px/1.4 var(--font-sans, system-ui); padding: 5px 7px; color: var(--text-1);
+}
+.annotation-drawing-actions { margin-top: 5px; }
+.annotation-drawing-actions p { flex: 1; font-size: 12px; color: var(--text-2); }
+.annotation-editor-strip [hidden], .annotation-editor-strip .annotation-error:empty { display: none; }
+.annotation-editor-strip .annotation-drawing-disclosure { color: var(--brand-hover); margin: 4px 0; font-size: 12px; }
+.annotation-editor-strip .annotation-error { color: #a51e19; margin-top: 4px; overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+    .annotation-editor-strip button, .annotation-editor-strip .annotation-icon-button { min-height: 40px; min-width: 40px; }
+    .annotation-editor-strip input, .annotation-editor-strip textarea { font-size: 16px; }
+}
+@media (max-width: 480px) {
+    .annotation-drawing-actions { flex-wrap: wrap; }
+    .annotation-drawing-actions p { min-width: 104px; }
+    .annotation-drawing-header { flex-wrap: wrap; }
+    .annotation-drawing-header .annotation-drawing-metric { order: 1; flex-basis: 100%; }
+    .annotation-drawing-header .annotation-drawing-metric:empty { display: none; }
+    .annotation-drawing-history { margin-left: auto; }
+    .annotation-drawing-header strong { max-width: calc(100% - 72px); }
+    .annotation-drawing-header input { flex-basis: 50%; }
+}
 .annotation-vertex {
     border-radius: 50%;
     background: #747b82;
@@ -96,7 +157,27 @@
     box-shadow: 0 0 0 2px #fffc;
 }
 .annotation-vertex.is-first { background: #087fbe; border-radius: 3px; }
-.annotation-vertex:focus-visible { outline: 3px solid #111; outline-offset: 3px; }
+.annotation-vertex.is-closable {
+    border-radius: 50%; background: transparent; border: 0; box-shadow: none;
+    display: grid; place-items: center; cursor: pointer;
+}
+.annotation-vertex.is-closable::before {
+    content: ""; width: 12px; height: 12px; border-radius: 50%;
+    border: 3px solid white; background: var(--brand); box-shadow: 0 0 0 2px var(--brand);
+}
+.annotation-vertex.is-closable:is(:hover, :focus-visible)::before {
+    background: var(--brand-hover); box-shadow: 0 0 0 3px var(--brand-hover), 0 0 0 7px #ffffff80;
+    transform: scale(1.18);
+}
+.annotation-vertex.is-closable:is(:hover, :focus-visible)::after {
+    content: attr(data-action); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+    white-space: nowrap; background: var(--surface-2); color: var(--brand-hover); pointer-events: none;
+    border: 1px solid var(--brand); border-radius: var(--radius); box-shadow: var(--elevation-panel);
+    font-size: 12px; font-weight: 600; padding: 4px 8px;
+}
+.is-editing-annotation:has(.is-closable:is(:hover, :focus-visible)) .annotation-draft-polygon {
+    stroke-dasharray: none; stroke-width: 3px; fill-opacity: 0.32;
+}
 .annotation-polygon-label {
     background: rgb(255 255 255 / 90%); border: 1px solid rgb(0 0 0 / 12%);
     box-shadow: none; padding: 2px 4px; color: #222;
@@ -111,7 +192,6 @@
 .annotation-polygon-name:not([hidden]) + .annotation-polygon-note { margin-top: 0.2rem; }
 .annotation-polygon-label [hidden] { display: none; }
 @media (max-width: 600px) {
-    .annotation-editor-strip { top: 3.5rem; width: calc(100% - 2rem); max-height: calc(100% - 4.5rem); }
     .annotation-field { flex-wrap: wrap; }
 }
 

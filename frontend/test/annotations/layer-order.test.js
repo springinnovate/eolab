@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { AnnotationController } from "../../src/annotations/controller.js";
 import { AnnotationModel, readAnnotationLayers } from "../../src/annotations/model.js";
 import { MapLayerController } from "../../src/map-layers/controller.js";
+import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 
 /**
  * Connect annotation ordering to the real layer controller without drawing DOM controls.
@@ -42,6 +43,49 @@ function loadAnnotations({ annotations, layers, adapter }, document) {
     }
     annotations.loaded = true;
 }
+
+test("standard layer rename and restore stay in sync with saved drawings and their controls", () => {
+    const {annotations, layers, saved} = fixture();
+    const labels = [];
+    Object.assign(annotations, {
+        document: new FakeRasterControlDocument(), controls: new Map(), clearedFilterLayerIds: new Set(),
+        shared: new Map(), sharedLayerIds: new Set(), inspectionMatches: [], styleEditingEnabled: true, onHoverInvalidated() {},
+        panel: { registerLayerControls() {}, renameLayer(key, name) { labels.push([key, name]); } },
+        map: { getPane() {} }, labelLayout: {register() {}, schedule() {}},
+        leaflet: { DomUtil: { create: () => ({style: {}}) }, svg() {}, featureGroup: () => ({ addTo() {} }) },
+    });
+    const layer = annotations.model.createLayer();
+    const key = `local:annotation:${layer.id}`;
+    const original = layer.name;
+    annotations.attachLayer(layer);
+    assert.equal(layers.snapshots()[0].sourceName, original);
+    layers.renameLayer(key, "  Survey sites  ");
+    assert.deepEqual(labels.at(-1), [key, "Survey sites"]);
+    assert.equal(annotations.controls.get(layer.id).draw.getAttribute("aria-label"), "Edit geometry: Survey sites");
+    const [restored] = readAnnotationLayers(saved.at(-1));
+    assert.equal(restored.name, "Survey sites");
+    const {source} = annotations.createLayerAttachment(restored);
+    assert.equal(source.sourceName, original);
+    assert.equal(source.customName, "Survey sites");
+    assert.equal(annotations.model.createLayer().name, "User vector layer 2");
+    annotations.renameDrawing(layer.id, "Wetlands");
+    assert.equal(layers.snapshots()[0].label, "Wetlands");
+    assert.equal(layers.snapshots()[0].sourceName, original);
+    layers.renameLayer(key, null);
+    assert.equal(layer.name, original);
+    assert.equal(layers.snapshots()[0].customName, null);
+    assert.deepEqual(labels.at(-1), [key, original]);
+
+    const session = {name: "Survey", collections: [], contributors: [], canContribute: false};
+    annotations.updateSharedLayer(layer.id, session);
+    layers.renameLayer(key, "My survey");
+    annotations.updateSharedLayer(layer.id, session);
+    assert.equal(layers.snapshots()[0].label, "My survey");
+    assert.equal(annotations.shared.get(layer.id).name, "Survey");
+    layers.renameLayer(key, null);
+    assert.equal(layer.name, "Survey");
+    assert.equal(annotations.shared.get(layer.id).canContribute, false);
+});
 
 test("annotation positions round trip between Catalog layers whichever startup load finishes first", async () => {
     const model = new AnnotationModel();

@@ -432,6 +432,28 @@ test("changed contributor names refresh authorship without downloading unchanged
     } finally { controller.destroy(); }
 });
 
+test("a delayed reply cannot confirm an intervening polygon or rename", async () => {
+    let uploads = 0;
+    const {controller, local, events} = setup(async (_path, method) => {
+        if (method !== "PUT") return snapshot();
+        if (++uploads === 1) {
+            local[0] = structuredClone(local[0]);
+            local[0].collection.features[0].properties.name = "South bank";
+        }
+        return {revision: uploads};
+    });
+    local.push({id: "local", collection: {type: "FeatureCollection", name: "Watersheds",
+        features: [{id: "first", properties: {name: "Polygon 1"}}]}});
+    bind(controller);
+    try {
+        await controller.refresh();
+        assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, false);
+        await controller.refresh();
+        assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, true);
+        assert.equal(uploads, 2);
+    } finally { controller.destroy(); }
+});
+
 test("lost replies retry the same revision; conflicts preserve edits and stop automatic writes", async () => {
     let count = 0; const writes = [];
     const { controller, local } = setup(async (_path, method, body) => {

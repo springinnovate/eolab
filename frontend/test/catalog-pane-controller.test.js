@@ -88,11 +88,11 @@ function createCatalogPaneFixture() {
 test("Add data focuses each mounted search and offers only the map's available sources", () => {
   const fixture = createCatalogPaneFixture();
   const bar = new FakeElement(), shortcut = new FakeElement(), picker = new FakeElement(), label = new FakeElement();
-  const menu = new FakeElement(), uploads = new FakeElement(), shared = new FakeElement();
-  const choices = ["catalog", "uploads", "shared"].map((value, index) => {
+  const menu = new FakeElement(), uploads = new FakeElement(), drawings = new FakeElement(), shared = new FakeElement();
+  const choices = ["catalog", "uploads", "drawings", "shared"].map((value, index) => {
     const button = new FakeElement({}, fixture.document);
     button.value = value;
-    button.textContent = ["Catalog", "Your uploads", "Shared layers"][index];
+    button.textContent = ["Catalog", "Your uploads", "Drawing layers", "Shared layers"][index];
     return button;
   });
   menu.querySelectorAll = () => choices;
@@ -100,16 +100,16 @@ test("Add data focuses each mounted search and offers only the map's available s
   menu.matches = () => menu.open;
   const lookup = fixture.document.querySelector;
   const extra = new Map([["#add-data-actions", bar], ["#toggle-catalog-workspace", shortcut], ["#choose-data-source", picker],
-    ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-shared", shared]]);
+    ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-drawings", drawings], ["#source-shared", shared]]);
   fixture.document.querySelector = selector => extra.get(selector) ?? lookup(selector);
-  const panes = [fixture.layout, uploads, shared];
+  const panes = [fixture.layout, uploads, drawings, shared];
   const searches = panes.map(pane => {
     const search = new FakeElement({}, fixture.document);
     pane.querySelector = () => search;
     return search;
   });
   const sources = [], data = initializeDataSources(fixture.document, name => sources.push(name));
-  data.setAvailableSources({catalog: true, uploads: true, shared: true});
+  data.setAvailableSources({catalog: true, uploads: true, drawings: true, shared: true});
   fixture.resultsBody.scrollTop = 180;
   searches[0].value = "river";
   for (const choice of [...choices, choices[0]]) {
@@ -119,15 +119,15 @@ test("Add data focuses each mounted search and offers only the map's available s
     assert.equal(label.textContent, choice.textContent);
     assert.deepEqual(choices.filter(button => button.getAttribute("aria-current") === "true"), [choice]);
   }
-  assert.deepEqual(sources, ["catalog", "uploads", "shared", "catalog"]);
+  assert.deepEqual(sources, ["catalog", "uploads", "drawings", "shared", "catalog"]);
   assert.equal(fixture.resultsBody.scrollTop, 180);
   assert.equal(searches[0].value, "river");
   assert.equal(picker.hidden, false);
   sources.length = 0;
   data.setAvailableSources({catalog: true, uploads: false, shared: false});
-  for (const name of ["catalog", "uploads", "shared"]) data.open(name);
+  for (const name of ["catalog", "uploads", "drawings", "shared"]) data.open(name);
   assert.equal(picker.hidden, true);
-  assert.deepEqual([fixture.layout.hidden, uploads.hidden, shared.hidden], [false, true, true]);
+  assert.deepEqual(panes.map(pane => pane.hidden), [false, true, true, true]);
   shortcut.disabled = true;
   data.open("catalog");
   assert.deepEqual(sources, ["catalog"]);
@@ -135,7 +135,7 @@ test("Add data focuses each mounted search and offers only the map's available s
   data.setAvailableSources({catalog: false, uploads: true, shared: false});
   assert.equal(shortcut.value, "uploads");
   assert.equal(picker.hidden, true);
-  assert.deepEqual(panes.map(pane => pane.hidden), [true, false, true]);
+  assert.deepEqual(panes.map(pane => pane.hidden), [true, false, true, true]);
   data.open("catalog");
   data.open(shortcut.value);
   assert.equal(fixture.document.activeElement, searches[1], "visitors can reach their private uploads");
@@ -143,7 +143,7 @@ test("Add data focuses each mounted search and offers only the map's available s
   data.setAvailableSources({catalog: true, uploads: true, shared: false});
   assert.equal(shortcut.value, "catalog");
   assert.equal(picker.hidden, false);
-  assert.deepEqual(choices.map(choice => choice.hidden), [false, false, true]);
+  assert.deepEqual(choices.map(choice => choice.hidden), [false, false, true, true]);
   menu.open = true;
   choices[1].focus();
   bar.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "ArrowDown"}));
