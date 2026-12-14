@@ -9,7 +9,7 @@
  */
 
 /** Delay matching the workspace-sidebar transition. */
-export const CONTROL_PANEL_TRANSITION_MILLISECONDS = 390;
+export const CONTROL_PANEL_TRANSITION_MILLISECONDS = 455;
 
 /**
  * Resolve one required element from the static EOMap layout contract.

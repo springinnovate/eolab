@@ -2988,7 +2988,7 @@ div.chart-tooltip {
   --layer-column-width: min(370px, calc(100vw - 2 * var(--workspace-edge)));
   --catalog-width: 354px;
   --active-workspace-width: var(--layer-column-width);
-  --catalog-slide: 390ms cubic-bezier(.285, .52, .24, 1);
+  --catalog-slide: 455ms cubic-bezier(.29, .51, .23, 1);
 }
 @media (min-width: 626px) {
   #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace {
@@ -3417,7 +3417,8 @@ div.chart-tooltip {
   white-space: nowrap;
 }
 #map-layers-heading {
-  flex: 0 0 var(--heading-width);
+  flex: none;
+  width: var(--heading-width);
   gap: 6px;
   padding-left: 11px;
   background: var(--surface-2);
@@ -3435,10 +3436,11 @@ div.chart-tooltip {
   display: flex;
   flex: 1;
   min-width: 0;
+  background: var(--surface-2);
   box-shadow: inset 1px 0 var(--border-2);
 }
 .add-data-actions:has(.workspace-disclosure[hidden]), .data-source-toggle[hidden], #data-source-options button[hidden],
-:is(.data-source-pane, .catalog-layout)[hidden], #map-layers-heading[hidden], .add-data-heading:has(button[hidden]) { display: none; }
+:is(.data-source-pane, .catalog-layout)[hidden], #map-layers-heading[hidden], #close-add-data[hidden] { display: none; }
 .workspace-disclosure, .data-source-toggle, #close-add-data {
   color: var(--brand-hover);
   cursor: pointer;
@@ -3460,7 +3462,6 @@ div.chart-tooltip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  width: max-content;
   padding-inline: 13px var(--source-gap);
 }
 #data-source-name {
@@ -3468,17 +3469,11 @@ div.chart-tooltip {
   border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
 }
 .data-source-toggle { justify-content: center; width: 28px; padding-inline-end: 3px; }
-.add-data-heading {
-  grid-area: 2 / 1 / 3 / -1;
-  z-index: 1;
-  align-self: center;
-  justify-self: end;
-  margin-inline-end: 6px;
-}
-#mobile-source-name, #close-add-data .map-panel-icon { display: none; }
 #close-add-data {
   display: grid;
   place-items: center;
+  align-self: center;
+  margin-inline: auto 6px;
   width: 30px;
   height: 28px;
   border: 0;
@@ -3486,11 +3481,18 @@ div.chart-tooltip {
   background: transparent;
   font: 500 18px/1 var(--font-sans);
 }
+/* Move the entire Add data group by growing the heading to the layer column's inner edge. */
 @media (min-width: 626px) {
-  .is-expanded-map-layers-workspace .workspace-disclosure[aria-expanded="true"] .add-data-label {
-    width: calc(var(--layer-column-width) - var(--heading-width) - 2px);
+  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace #map-layers-heading {
+    width: calc(var(--layer-column-width) - 2px);
   }
-  .workspace-disclosure[aria-expanded="true"] #data-source-name { padding-inline-start: 12px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #map-layers-heading { transition: width var(--catalog-slide); }
+  .add-data-actions {
+    transition: background-color var(--catalog-slide), box-shadow var(--catalog-slide),
+      top var(--catalog-slide), margin-inline-start var(--catalog-slide);
+  }
 }
 .data-source-toggle .map-panel-icon { width: 12px; height: 12px; flex-basis: 12px; stroke-width: 2.2; }
 .add-data-actions:has(:popover-open) .data-source-toggle .map-panel-icon { transform: rotate(180deg); }
@@ -3737,61 +3739,61 @@ div.chart-tooltip {
   overflow: hidden;
 }
 
-/* Keep the left column fixed as the source name and browser slide into place. */
+/* The layer column stays fixed while the Add data bar and its panel slide into place. */
 @media (min-width: 626px) {
   .is-expanded-map-layers-workspace .control-panel {
     grid-template-columns: calc(var(--layer-column-width) - 2px) minmax(0, 1fr);
   }
   .is-expanded-map-layers-workspace .catalog-panel {
     grid-area: 3 / 2 / -1 / 3;
-    justify-self: end;
+    /* Reveal the column through the panel edge without moving the search popover's anchor. */
+    justify-self: start;
     width: var(--catalog-width);
     border: 0;
     border-left: 1px solid var(--border-1);
     background: color-mix(in srgb, var(--surface-3) 67%, var(--surface-2));
     contain: size;
-    clip-path: inset(0);
   }
-  .is-expanded-map-layers-workspace .catalog-panel[hidden] { clip-path: inset(0 0 0 100%); pointer-events: none; }
   #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace #control-panel { height: 520px; }
   .is-expanded-map-layers-workspace .catalog-result-add:not([aria-busy="true"])::before { content: "←"; }
   @media (prefers-reduced-motion: no-preference) {
-    .control-panel, .add-data-label { interpolate-size: allow-keywords; }
-    .add-data-label { transition: width var(--catalog-slide); }
-    .is-expanded-map-layers-workspace .catalog-panel {
-      transition: clip-path var(--catalog-slide), display var(--catalog-slide) allow-discrete;
-    }
-    @starting-style {
-      .is-expanded-map-layers-workspace .catalog-panel:not([hidden]) { clip-path: inset(0 0 0 100%); }
-    }
+    .control-panel { interpolate-size: allow-keywords; }
+    .is-expanded-map-layers-workspace .catalog-panel { transition: display var(--catalog-slide) allow-discrete; }
   }
 }
 @media (max-width: 625px) {
+  /* The bar spans rows 2–5 so top: 100% puts it just below the layers and footer. */
+  .is-expanded-map-layers-workspace .workspace-destinations { display: contents; }
+  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace #map-layers-heading { width: 100%; }
+  .is-expanded-map-layers-workspace #control-panel { --bar-height: 38px; }
+  /* Restoring focus as the bar returns must not scroll the layer list under the header. */
+  .is-expanded-map-layers-workspace #control-panel:has(.operational-status-region.is-collapsed) { overflow: clip; }
+  @media (pointer: coarse) {
+    .is-expanded-map-layers-workspace #control-panel { --bar-height: 46px; }
+  }
+  #map-layers-heading, .is-expanded-map-layers-workspace .add-data-actions {
+    grid-area: 2 / 1;
+    height: var(--bar-height);
+    border-block: 1px solid var(--border-2);
+  }
+  .is-expanded-map-layers-workspace .add-data-actions {
+    grid-row: 2 / 6;
+    position: relative;
+    align-self: start;
+    top: 0;
+    margin-inline-start: var(--heading-width);
+  }
   #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace #control-panel {
-    grid-template-rows: auto auto minmax(0, auto) auto auto auto minmax(175px, 1fr);
+    grid-template-rows: auto auto minmax(0, auto) auto auto var(--bar-height) minmax(175px, 1fr);
     overflow-y: auto;
+  }
+  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .add-data-actions {
+    top: 100%;
+    margin-inline-start: 0;
   }
   .is-expanded-map-layers-workspace .catalog-panel { grid-area: 7 / 1; max-height: 340px; }
   .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .map-layers-region { max-height: 150px; }
   .is-expanded-map-layers-workspace .catalog-result-add:not([aria-busy="true"])::before { content: "↑"; }
-  .add-data-heading {
-    grid-area: 6 / 1;
-    background: color-mix(in srgb, var(--surface-selected) 84%, var(--surface-2));
-    box-shadow: inset 0 -2px var(--brand);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    justify-self: stretch;
-    margin: 0;
-    min-height: 36px;
-    padding-inline: 11px 6px;
-    color: var(--brand-hover);
-  }
-  #mobile-source-name { display: inline; font-weight: 600; }
-  #close-add-data { display: flex; gap: 4px; width: auto; font: 500 .86rem/1 var(--font-sans); }
-  #close-add-data > span { display: none; }
-  #close-add-data .map-panel-icon { display: block; }
-  #close-add-data::after { content: attr(aria-label); }
 }
 
 @container catalog-workspace (min-width: 640px) {
@@ -5621,6 +5623,7 @@ article.raster-histogram-summary {
 @media (pointer: coarse) {
   #collapse-panel, .panel-footer button,
   .workspace-disclosure, .data-source-toggle, #close-add-data, #data-source-options button { min-height: 44px; }
+  #close-add-data { width: 44px; }
 }
 .color-rule-actions, .style-segments { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .color-rule-actions h4 { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }

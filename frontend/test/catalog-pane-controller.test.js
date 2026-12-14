@@ -100,7 +100,7 @@ test("Add data focuses each mounted search and offers only the map's available s
   menu.matches = () => menu.open;
   const lookup = fixture.document.querySelector;
   const extra = new Map([["#add-data-actions", bar], ["#toggle-catalog-workspace", shortcut], ["#choose-data-source", picker],
-    ["#close-add-data", new FakeElement()], ["#mobile-source-name", new FakeElement()], ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-drawings", drawings], ["#source-shared", shared]]);
+    ["#close-add-data", new FakeElement()], ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-drawings", drawings], ["#source-shared", shared]]);
   fixture.document.querySelector = selector => extra.get(selector) ?? lookup(selector);
   const panes = [fixture.layout, uploads, drawings, shared];
   const searches = panes.map(pane => {
