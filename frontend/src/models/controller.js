@@ -1240,7 +1240,7 @@ export class ModelsController {
         });
     }
 
-    /** Delete the confirmed run and offer server-backed Undo for thirty seconds.
+    /** Delete the confirmed run and offer server-backed Undo for four seconds.
      * @return {Promise<void>} Completion after deletion or visible failure.
      */
     async deleteRun() {
@@ -1305,7 +1305,7 @@ export class ModelsController {
                 for (const job of result.jobs) this.rememberRun(job);
             }
             this.scheduleDeletions();
-        } catch { this.state.error = "Couldn’t check which deletions you can still undo. The time limit is 30 seconds."; }
+        } catch { this.state.error = "Couldn’t check which deletions you can still undo. Undo is available for 4 seconds after deletion."; }
         this.render();
     }
 

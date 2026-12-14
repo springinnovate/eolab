@@ -657,7 +657,7 @@ export class ModelsView {
         r.remove.disabled = Boolean(state.actionBusy);
         r.confirmation.hidden = !job || job.status === "deleted" || state.deleteConfirmation !== job.jobId;
         r.deletion.hidden = r.remove.hidden && r.confirmation.hidden;
-        r.warning.textContent = `Delete “${job?.label ?? "this run"}” and all its result files? Its outputs will be removed from the map. You can undo this for 30 seconds.`;
+        r.warning.textContent = `Delete “${job?.label ?? "this run"}” and all its result files? Its outputs will be removed from the map. You can undo this for 4 seconds.`;
         r.confirmation.setAttribute("aria-busy", String(Boolean(state.actionBusy)));
         r.confirm.textContent = state.actionBusy ? "Deleting…" : "Delete run and results";
         r.confirm.disabled = Boolean(state.actionBusy); r.keep.disabled = Boolean(state.actionBusy);
@@ -788,14 +788,14 @@ export class ModelsView {
                 message.setAttribute("role", "status");
                 const actions = this.element("div", "", "models-delete-actions");
                 const undo = this.button("Undo", () => this.handlers.onUndoDelete(deletion.jobId), "models-action");
-                const dismiss = this.button("Dismiss", () => this.handlers.onDismissDelete(deletion.jobId), "models-action");
+                const dismiss = this.button("Delete permanently", () => this.handlers.onDismissDelete(deletion.jobId), "models-action");
                 undo.setAttribute("aria-label", `Undo deletion of ${deletion.label}`);
-                dismiss.setAttribute("aria-label", `Dismiss Undo for ${deletion.label}`);
+                dismiss.setAttribute("aria-label", `Delete permanently: ${deletion.label}`);
                 actions.append(undo, dismiss); root.append(message, actions);
                 notice = {root, message, undo, dismiss}; this.deletionNotices.set(deletion.deletionId, notice);
                 this.elements.deletions.append(root);
             }
-            const message = `“${deletion.label}” deleted. You have 30 seconds to undo.${deletion.busy ? " Updating…" : ""}`;
+            const message = `“${deletion.label}” deleted. Undo until ${new Date(deletion.expiresAt).toLocaleTimeString()}.${deletion.busy ? " Updating…" : ""}`;
             if (notice.message.textContent !== message) notice.message.textContent = message;
             notice.root.setAttribute("aria-busy", String(Boolean(deletion.busy)));
             notice.undo.disabled = deletion.busy; notice.dismiss.disabled = deletion.busy;

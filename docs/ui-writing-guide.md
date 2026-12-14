@@ -295,7 +295,7 @@ the scope of a queue count.
 | **Download definition** · **Download run record** | Get the tool definition or the record of this particular run. |
 | **Cancel run** | Request that active work stop. |
 | **Keep for at least 7 days from today** | Give the minimum retention period and the day it counts from. |
-| **Delete run and results** | Delete one run and its files, including outputs on the map. Offer **Undo** for 30 seconds. |
+| **Delete run and results** | Delete one run and its files, including outputs on the map. Offer **Undo** for 4 seconds. |
 | **Delete my finished runs** | Explain permanent deletion for this browser session, including results on the map. Active runs continue. |
 
 During setup, **Run name** identifies the run. **Use tool name** fills in
