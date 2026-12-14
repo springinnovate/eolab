@@ -1495,6 +1495,29 @@ test("exact statistics show each band unit in Values and CSV after a slow previe
     } finally { c.close(); h.close(); }
 });
 
+for (const area of [
+    {kind:"samplingBox", samplingBox:{center:{longitude:2,latitude:3},sideLengthKm:12}},
+    {kind:"catalogSelection", catalogSelection:CATALOG_SELECTION},
+]) test(`named statistics keep native and percentage units in the plot, table and CSV for ${area.kind}`, async () => {
+    const h = fixture({readBoxPreview: async () => ({method:"unavailable",
+        values:Array(3).fill({value:null,unit:null})})});
+    try {
+        for (const preset of ["min", "max", "stdev", "percent"]) h.controller.addFormula(preset);
+        h.controller.editFormula(2, {label:"Low"});
+        h.controller.setArea(area, "Sample");
+        await h.open();
+        for (const job of h.server.values()) {
+            const id = job.sources.a.itemId;
+            job.grid = {...job.grid, storedUnit: id === "1" ? "mm" : "cm"};
+            await h.finish("ready", false, id);
+        }
+        const expected = ["mm","mm","mm","mm","%","cm","cm","cm","cm","%"];
+        assert.deepEqual(h.view.state.rows.map(row => row.unit), expected);
+        assert.deepEqual(h.view.state.statistics[1].rows.map(row => row.unit), ["mm", "cm"]);
+        assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), expected);
+    } finally { h.close(); }
+});
+
 test("an unavailable box estimate starts exact statistics without another click", async () => {
     const h = fixture({readBoxPreview: async () => ({method: "unavailable", values: [{value: null, unit: null}]})});
     h.grid.storedUnit = "K";

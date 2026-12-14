@@ -373,10 +373,12 @@ export class RasterSeriesView {
         const showReading = Boolean(row && !this.valuesSelected && row.state !== "waiting");
         if (this.reading.hidden === showReading) this.reading.hidden = !showReading;
         if (showReading) {
-            const number = row.state === "value" ? formatSeriesNumber(row.value) : row.errorMessage || STATES[row.state];
+            const exact = state.area.areaChoice === "point" || row.method === "exact";
+            const number = row.state !== "value" ? row.errorMessage || STATES[row.state]
+                : exact ? row.rawValue ?? String(row.value) : formatSeriesNumber(row.value);
             setCaption(find("number"), number);
             setCaption(find("unit"), row.state === "value" ? formatRasterUnit(row.unit) : "");
-            setCaption(find("method"), state.area.areaChoice === "point" && row.state === "value" ? "Exact" : ({estimated: "Estimated", exact: "Exact"})[row.method] || "");
+            setCaption(find("method"), exact && row.state === "value" ? "Exact" : row.method === "estimated" ? "Estimated" : "");
             setCaption(find("observation"), row.label);
             if (this.reading.classList.contains("is-message") !== (row.state !== "value")) {
                 this.reading.classList.toggle("is-message", row.state !== "value");
