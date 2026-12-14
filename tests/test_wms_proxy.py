@@ -32,6 +32,7 @@ from tests.app_support import (
     mounted_geotiff_item as _mounted_geotiff_item,
     write_geotiff as _write_geotiff,
 )
+from tests.diagnostics_support import empty_wms_styles
 
 
 class _NoRasterAuthorization:
@@ -898,11 +899,7 @@ def test_wms_proxy_allows_bounded_png_rendering(
                 text=VALID_GEOSERVER_METRICS,
                 headers={"content-type": "text/plain"},
             )
-        return httpx2.Response(
-            200,
-            text="<WMS_Capabilities/>",
-            headers={"content-type": "application/xml"},
-        )
+        return empty_wms_styles()
 
     with TestClient(
         create_app(

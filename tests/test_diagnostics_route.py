@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from eolab_app.main import create_app
 from tests.app_support import VALID_GEOSERVER_METRICS
+from tests.diagnostics_support import empty_wms_styles
 
 
 def test_rendering_diagnostics_exposes_only_the_safe_summary(
@@ -26,12 +27,13 @@ def test_rendering_diagnostics_exposes_only_the_safe_summary(
                 headers={"content-type": "text/plain; version=0.0.4"},
             )
         if request.url.path == "/geoserver/eolab/wms":
-            assert request.url.params["request"] == "GetCapabilities"
-            return httpx2.Response(
-                200,
-                text='<WMS_Capabilities version="1.3.0"/>',
-                headers={"content-type": "application/xml"},
-            )
+            assert dict(request.url.params) == {
+                "service": "WMS",
+                "version": "1.1.1",
+                "request": "GetStyles",
+                "layers": "",
+            }
+            return empty_wms_styles()
         raise AssertionError(f"Unexpected diagnostics request: {request.url}")
 
     with TestClient(
@@ -124,7 +126,7 @@ def test_rendering_diagnostics_classifies_resource_pressure(
                 text=metrics_document,
                 headers={"content-type": "text/plain"},
             )
-        return httpx2.Response(200, text="<WMS_Capabilities/>")
+        return empty_wms_styles()
 
     with TestClient(
         create_app(
@@ -141,7 +143,10 @@ def test_rendering_diagnostics_classifies_resource_pressure(
     assert response.json()["metrics"] is not None
 
 
-@pytest.mark.parametrize("failure_kind", ("unavailable", "malformed", "oversized"))
+@pytest.mark.parametrize(
+    "failure_kind",
+    ("unavailable", "malformed", "oversized", "wms-error", "wms-html", "wms-truncated", "wms-oversized"),
+)
 def test_rendering_diagnostics_failure_is_stable_and_does_not_change_health(
     configured_environment: None,
     failure_kind: str,
@@ -152,11 +157,23 @@ def test_rendering_diagnostics_failure_is_stable_and_does_not_change_health(
 
     def diagnostics_response(request: httpx2.Request) -> httpx2.Response:
         if request.url.path == "/geoserver/eolab/wms":
-            return httpx2.Response(
-                200,
-                text="<WMS_Capabilities/>",
-                headers={"content-type": "application/xml"},
-            )
+            valid = empty_wms_styles()
+            if failure_kind == "wms-html":
+                return httpx2.Response(200, text="<html/>", headers={"content-type": "text/html"})
+            invalid_documents = {
+                "wms-error": f"<ServiceExceptionReport>{secret}</ServiceExceptionReport>".encode(),
+                "wms-truncated": valid.content[:-1],
+                "wms-oversized": valid.content + b" " * 65_536,
+            }
+            if failure_kind in invalid_documents:
+                return httpx2.Response(
+                    200,
+                    content=invalid_documents[failure_kind],
+                    headers={"content-type": valid.headers["content-type"]},
+                )
+            return valid
+        if failure_kind.startswith("wms-"):
+            return httpx2.Response(200, text=VALID_GEOSERVER_METRICS)
         if failure_kind == "unavailable":
             raise httpx2.ConnectError(secret, request=request)
         if failure_kind == "malformed":
