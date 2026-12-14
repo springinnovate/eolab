@@ -23,6 +23,7 @@ function normalizeCustomLayerName(value) {
  * @typedef {Object} MapLayerAdapter
  * @property {(item:Object)=>string} label Return a readable layer label.
  * @property {(item:Object)=>Promise<Object>} publish Publish one Catalog Item.
+ * The result may supply initialOpacity from zero to one for a new view only.
  * @property {(context:Object)=>Object} createState Create adapter-owned state.
  * @property {(record:Object,onTileError:()=>void)=>Object} createLayer Create a
  * Leaflet-compatible layer for one publication.
@@ -1426,11 +1427,12 @@ export class MapLayerController {
         ) {
             return null;
         }
+        const opacity = publication.initialOpacity ?? 1;
         const staged = this.#createStaged(
             item,
             adapter,
             publication,
-            { visible: true, opacity: 1, key }
+            { visible: true, opacity, key }
         );
         if (adapter.initialFieldFormats) staged.record.fieldFormats = adapter.initialFieldFormats(item);
         const label = staged.record.entry.label;
@@ -1445,6 +1447,7 @@ export class MapLayerController {
         record.entry = entry;
         this.records.set(key, record);
         try {
+            this.stack.setOpacity(key, opacity);
             this.leafletLayers.add(key, layer, entry);
             this.#applyLeafletOrder();
             adapter.added?.(record);

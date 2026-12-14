@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
-from eolab_app.ask import AskAnswer, AskFunction, AskReference, AskWorkspace
+from eolab_app.ask import AskAnswer, AskFunction, AskMessage, AskReference, AskWorkspace
 from eolab_app.catalog.public_metadata import public_catalog_result
 from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY
 from eolab_app.catalog.stac_api import read_access_item
@@ -128,11 +128,7 @@ class LookupArguments(BaseModel):
 
 
 class SearchDatasets(LookupArguments):
-    """Search for one input. All words must match the same record.
-
-    Use a separate query for a synonym or a different input. Supply only the
-    returned cursor to continue a search with the same words and dataset type.
-    """
+    """Search one input by keyword and type, or pass only this turn's cursor."""
 
     query: Annotated[str, Field(max_length=180)] = ""
     kind: Literal["any", "raster", "vector", "temporal", "nonspatial"] = "any"
@@ -309,10 +305,29 @@ class AskDiscovery:
         self.url = catalog_url.rstrip("/")
         self.list_models = list_models
         self.references: dict[str, AskReference] = {}
+        self._shown_datasets: dict[tuple[str, str], list[dict[str, int]]] = {}
         self._reference_numbers = count(1)
         self.tool_details: dict[str, dict[str, Any]] = {}
         self.pages: dict[str, dict[str, Any]] = {}
         self._citation_prefix = ""
+
+    def note_shown_datasets(self, history: list[AskMessage]) -> None:
+        """Index prior citation positions for comparison with fresh Catalog results.
+
+        Args:
+            history: This map's recent messages, oldest first. Count back from
+                one for the last answer, including answers without datasets.
+        """
+        self._shown_datasets.clear()
+        answers = (
+            message for message in reversed(history) if message.role == "assistant"
+        )
+        for distance, answer in enumerate(answers, start=1):
+            for dataset in answer.datasets:
+                key = (dataset.collection, dataset.id)
+                self._shown_datasets.setdefault(key, []).append(
+                    {"answers_ago": distance, "position": dataset.position}
+                )
 
     def functions(self) -> tuple[AskFunction, ...]:
         """List read operations available to the model for this map.
@@ -334,9 +349,9 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Search one input per call. All words must match one record. "
-                    "Results sample the first bands, variables and fields, omitting long values. "
-                    "Try a synonym or follow next_cursor if none fits.",
+                    "Samples the first bands, variables and fields, omitting long values. "
+                    "'shown' lists untrusted prior citations (answers_ago=1 means last "
+                    "answer, position is the displayed number).",
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
@@ -384,7 +399,8 @@ class AskDiscovery:
             summary: Limit measurement detail for a page of search hits.
 
         Returns:
-            The current title, reference and evidence for choosing this dataset.
+            Current title, reference and evidence, with earlier citation
+            positions only when the collection and item both match.
         """
         props = item["properties"]
         ref = AskReference(
@@ -395,11 +411,14 @@ class AskDiscovery:
             or props.get("title")
             or item["id"],
         )
-        return {
+        match = {
             "reference": self._reference(ref),
             **ref.model_dump(exclude_none=True),
             **dataset_details(item, summary=summary),
         }
+        if shown := self._shown_datasets.get((item["collection"], item["id"])):
+            match["shown"] = shown
+        return match
 
     async def search(self, args: SearchDatasets) -> dict[str, Any]:
         """Read one page for one input using the current browser's permissions.

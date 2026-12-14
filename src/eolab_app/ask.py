@@ -8,10 +8,10 @@ from functools import partial
 import json
 import logging
 from threading import Event
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from eolab_app.catalog_keys import CatalogKeyStore
 
@@ -71,7 +71,10 @@ reference. Use it with describe_tool to check inputs, settings and outputs
 before giving steps. If no tool fits, explain what is missing.
 
 Use at most {MAX_PROVIDER_ROUNDS - 1} lookups across tools and datasets.
-For missing inputs, use search_catalog first when available.
+Use search_catalog first for missing inputs and to recheck prior datasets.
+For more options, look beyond shown matches. Explain what each new dataset
+adds or which searches and gaps limit the choices. For a specific source,
+stay with it or say why you cannot verify it.
 Search each required input separately before exploring alternatives. All
 words must match one record. For example, look for site polygons with "site"
 in vectors and people per cell with "population" in rasters. If a page has
@@ -128,12 +131,47 @@ class AskSettings:
         return bool(self.api_key and self.model)
 
 
+CatalogId = Annotated[
+    str, Field(min_length=1, max_length=512, pattern=r"^[^/\\\x00-\x1f]+$")
+]
+
+
+class ShownDataset(BaseModel):
+    """Identify a dataset and its one-based citation number in an earlier answer.
+
+    These browser hints can identify matches in new searches but never grant
+    access, supply metadata or create actionable references.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    collection: CatalogId
+    id: CatalogId
+    position: Annotated[int, Field(ge=1, le=MAX_OUTPUT_TOKENS)]
+
+
 class AskMessage(BaseModel):
-    """One visible user or assistant message supplied for conversational context."""
+    """A recent message with up to eight dataset hints from a completed answer."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     role: Literal["user", "assistant"]
     text: Annotated[str, Field(min_length=1, max_length=16000)]
+    datasets: list[ShownDataset] = Field(
+        default_factory=list, max_length=8, exclude_if=lambda value: not value
+    )
+
+    @model_validator(mode="after")
+    def check_answer_citations(self) -> Self:
+        """Allow dataset citations only on assistant answers.
+
+        Returns:
+            The message with its original citation positions.
+
+        Raises:
+            ValueError: A user question includes dataset hints.
+        """
+        if self.datasets and self.role != "assistant":
+            raise ValueError("Only answers can include dataset citations.")
+        return self
 
 
 class AskWorkspace(BaseModel):

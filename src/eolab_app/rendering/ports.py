@@ -1,10 +1,33 @@
 """Neutral contracts used by the restricted WMS delivery boundary."""
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
 import httpx2
 from eolab_app.calculated_fields import CalculatedField
+
+
+@dataclass(frozen=True)
+class RenderQueueSnapshot:
+    """Describe distinct upstream work in one queue, without request identities.
+
+    Slots and waiting places include inspections. Timings cover map images
+    from dispatch through the response body. Drops count rejected and expired
+    admissions since this queue started, including one per shared operation.
+    """
+
+    started_at: datetime
+    observed_at: datetime
+    running: int
+    waiting: int
+    capacity: int
+    dropped: int
+    latest_render_seconds: float | None
+    latest_age_seconds: float | None
+    longest_running_seconds: float | None
+
 
 class MapRenderQueue(Protocol):
     """Admit authorized map and inspection HTTP work through shared capacity."""
@@ -13,6 +36,7 @@ class MapRenderQueue(Protocol):
         self, request: Callable[[], Awaitable[httpx2.Response]],
         *,
         request_key: str | None = None,
+        is_map: bool = True,
     ) -> httpx2.Response:
         """Wait for shared GeoServer capacity, then send the supplied request.
 
@@ -23,6 +47,7 @@ class MapRenderQueue(Protocol):
                 Every caller must authorize before joining. Canceling the last
                 caller removes queued work; running work retains its slot and
                 remains available to matching callers until its response or deadline.
+            is_map: Include GetMap work, but exclude inspections, in render times.
 
         Returns:
             Completed HTTP response, including upstream error responses.

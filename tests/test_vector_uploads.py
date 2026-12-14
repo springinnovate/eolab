@@ -2,10 +2,12 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import closing
 import hashlib
 from io import FileIO
 import json
 from pathlib import Path
+import sqlite3
 from threading import Event
 from typing import Any, IO
 from unittest.mock import Mock
@@ -128,11 +130,11 @@ def client_for(store: VectorUploadStore) -> TestClient:
 def test_scheduler_outage_discards_staged_upload_and_allows_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Return a private 503 during a scheduler outage and admit the same file on retry.
+    """Reject disguised files before scheduling and retry valid polygons after an outage.
 
     Args:
         tmp_path: Isolated private storage and original GeoPackage.
-        monkeypatch: Fail only the first native inspection's slot acquisition.
+        monkeypatch: Make native worker scheduling unavailable during admission.
     """
     store = VectorUploadStore(tmp_path / "uploads", None)
     body = write_layer(tmp_path / "original.gpkg")
@@ -141,6 +143,20 @@ def test_scheduler_outage_discards_staged_upload_and_allows_retry(
             unavailable.setattr(
                 LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
             )
+            for extension, media_type in (
+                ("gpkg", "application/geopackage+sqlite3"),
+                ("geojson", "application/geo+json"),
+            ):
+                disguised = client.post(
+                    BASE,
+                    params={"name": f"Wetlands.{extension}"},
+                    headers={**HEADERS, "Content-Type": media_type},
+                    content=b"plain text",
+                )
+                assert disguised.status_code == 422, disguised.text
+                assert disguised.headers["Cache-Control"] == "private, no-store"
+                assert str(tmp_path) not in disguised.text
+                assert list(store.root.glob("*/.pending-*")) == []
             denied = client.post(
                 BASE, params={"name": "Wetlands"}, headers=HEADERS, content=body
             )
@@ -207,13 +223,16 @@ def test_geojson_upload_preserves_geometry_and_attributes(
         document = feature["geometry"]
     if declared_crs:
         document["crs"] = {"type": "name", "properties": {"name": "EPSG:3857"}}
+    body = json.dumps(document).encode()
+    if envelope == "Feature" and declared_crs:
+        body = b"\xef\xbb\xbf" + b" " * 80 + body
     store = VectorUploadStore(tmp_path / "uploads", None)
     with client_for(store) as client, client_for(store) as other:
         response = client.post(
             BASE,
             params={"name": "Wetlands"},
             headers={**HEADERS, "Content-Type": "application/geo+json; charset=utf-8"},
-            content=json.dumps(document).encode(),
+            content=body,
         )
         assert response.status_code == 201, response.text
         record = response.json()
@@ -254,6 +273,17 @@ def test_geojson_upload_preserves_geometry_and_attributes(
     "body",
     [
         b"not JSON",
+        pytest.param(
+            b'{"type":"Polygon","coordinates":[[[0,0],[1,0],[0,1],[0,0]]]} {}',
+            id="extra-document",
+        ),
+        pytest.param(
+            b'{"type":"Polygon","coordinates":[[[0,0],[1,0],[0,1],[0,0]]],"extra":'
+            + b"[" * 64
+            + b"]" * 64
+            + b"}",
+            id="deeply-nested",
+        ),
         b'{"type":"FeatureCollection","features":[]}',
         b'{"type":"Feature","properties":{},"geometry":null}',
         b'{"type":"Point","coordinates":[0,0]}',
@@ -568,9 +598,22 @@ def test_source_access_confines_files_to_the_owned_upload(
         assert str(tmp_path) not in response.text
 
 
-@pytest.mark.parametrize("case", ["not-gpkg", "multiple", "point", "missing-crs"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "not-gpkg",
+        "multiple",
+        "point",
+        "missing-crs",
+        "trailing-data",
+        "wrong-application",
+        "view",
+        "generated-column",
+        "other-virtual-table",
+    ],
+)
 def test_rejected_native_inputs_leave_no_files(tmp_path: Path, case: str) -> None:
-    """Reject unsupported native metadata before making an upload available.
+    """Reject unsupported GeoPackage containers and schemas without publishing them.
 
     Args:
         tmp_path: Isolated source and upload directory.
@@ -586,6 +629,18 @@ def test_rejected_native_inputs_leave_no_files(tmp_path: Path, case: str) -> Non
         )
     if case == "multiple":
         body = write_layer(source, layer="second")
+    if case == "trailing-data":
+        body += b"extra data"
+    changes = {
+        "wrong-application": "PRAGMA application_id = 0",
+        "view": "CREATE VIEW labels AS SELECT label FROM areas",
+        "generated-column": "ALTER TABLE areas ADD COLUMN copy TEXT AS (label)",
+        "other-virtual-table": "CREATE VIRTUAL TABLE notes USING fts5(title)",
+    }
+    if case in changes:
+        with closing(sqlite3.connect(source)) as database:
+            database.execute(changes[case])
+        body = source.read_bytes()
     store = VectorUploadStore(tmp_path / "uploads", 2 * 1024 * 1024)
     with client_for(store) as client:
         response = client.post(
@@ -593,6 +648,10 @@ def test_rejected_native_inputs_leave_no_files(tmp_path: Path, case: str) -> Non
         )
         assert response.status_code == 422, response.text
         assert response.headers["Cache-Control"] == "private, no-store"
+        if case == "view":
+            assert "view" in response.json()["detail"]
+        if case == "other-virtual-table":
+            assert "virtual table" in response.json()["detail"]
         assert str(tmp_path) not in response.text
         assert client.get(BASE).json() == []
         assert not any(path.is_file() for path in store.root.rglob("*"))

@@ -1,0 +1,94 @@
+schema: eolab/item/v1
+id: field-survey
+kind: vector
+primary_asset: data
+source:
+  format: geopackage
+metadata:
+  title: Field survey
+assets:
+  data:
+    location: local
+    path: survey.gpkg
+    media_type: application/geopackage+sqlite3
+    roles: [data]
+vector_style:
+  geometryKind: point
+  pointSize: 10
+  fillColor: "#46749c"
+  fillOpacity: 0.8
+  strokeColor: "#183552"
+  strokeOpacity: 1
+  strokeWidth: 1
+item_overrides:
+  sites:
+    vector_style:
+      geometryKind: point
+      pointSize: 12
+      fillColor: "#46749c"
+      fillOpacity: 1
+      strokeColor: "#183552"
+      strokeOpacity: 1
+      strokeWidth: 1
+      opacity: 0.9
+      categorical:
+        field: status
+        limit: 20
+        rules:
+          - value: {kind: string, value: open}
+            label: Open site
+            color: "#00876c"
+          - value: {kind: string, value: closed}
+            label: Closed site
+            color: "#d43d51"
+            opacity: 0.5
+        otherColor: "#ebad40"
+        missingColor: "#aaaaaa"
+      label:
+        field: name
+        fontFamily: SansSerif
+        fontSize: 12
+        fontWeight: bold
+        fontColor: "#111827"
+        haloColor: "#ffffff"
+        haloWidth: 1.5
+        placement: above
+        minimumZoom: 8
+  rivers:
+    vector_style:
+      geometryKind: line
+      strokeColor: "#1864ad"
+      strokeOpacity: 0.85
+      strokeWidth: 2
+  regions:
+    vector_style:
+      geometryKind: polygon
+      fillColor: "#46749c"
+      fillOpacity: 0.7
+      strokeColor: "#183552"
+      strokeOpacity: 1
+      strokeWidth: 0.75
+      graduated:
+        field: score
+        method: quantile
+        classCount: 5
+        palette: viridis
+        missingColor: "#aaaaaa"
+  catchments:
+    vector_style:
+      geometryKind: polygon
+      fillColor: "#46749c"
+      fillOpacity: 0.8
+      strokeColor: "#183552"
+      strokeOpacity: 1
+      strokeWidth: 0.75
+      graduated:
+        field: change
+        method: equal-interval
+        classCount: 2
+        palette: blue-yellow-red
+        rules:
+          - {maximum: 0, color: "#ad3744"}
+          - {minimum: 0, color: "#00876c"}
+  districts:
+    vector_style: null

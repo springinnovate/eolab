@@ -6,6 +6,7 @@ from collections.abc import Callable
 from math import ceil
 from typing import Any, TypeVar
 
+from eolab_app.feature_style import category_field_kind, is_numeric_field
 from eolab_app.execution.request_workers import NativeReadStop, run_worker_read
 from eolab_app.rendering.errors import (
     PublishedLayerChangedError,
@@ -133,7 +134,7 @@ class VectorStyleService:
                 "Category summary unavailable: the selected field is not a "
                 "known attribute of this vector layer."
             )
-        category_kind = _categorical_field_kind(field_type)
+        category_kind = category_field_kind(field_type)
         if category_kind is None:
             raise VectorConflictError(
                 "Category summary unavailable: choose a text, integer, "
@@ -243,7 +244,7 @@ class VectorStyleService:
             VectorUpstreamError: If the shared worker scheduler is unavailable.
         """
         field_type = layer.fields.get(field)
-        if field_type is None or not _numeric_field_type(field_type):
+        if field_type is None or not is_numeric_field(field_type):
             raise VectorConflictError(
                 "Numeric classification unavailable: choose a current integer "
                 "or floating-point attribute."
@@ -415,36 +416,10 @@ class VectorStyleService:
                 "Style unavailable: the requested symbol geometry does not "
                 "match the assessed vector layer."
             )
-        fields = layer.fields
-        if (
-            style.label is not None
-            and style.label.field not in fields
-        ):
-            raise VectorConflictError(
-                "Style unavailable: the selected label field is not a "
-                "known attribute of this vector layer."
-            )
-        if style.categorical is not None:
-            categorical = style.categorical
-            field_type = fields.get(categorical.field)
-            category_kind = (
-                _categorical_field_kind(field_type)
-                if field_type is not None else None
-            )
-            if category_kind is None:
-                raise VectorConflictError(
-                    "Style unavailable: the selected category field is "
-                    "not a current scalar attribute of the authoritative "
-                    "vector layer."
-                )
-            if any(
-                rule.value.kind != category_kind
-                for rule in categorical.rules
-            ):
-                raise VectorConflictError(
-                    "Style unavailable: a category value type does not "
-                    "match the layer's recorded field type."
-                )
+        try:
+            style.validate_label_and_category_fields(layer.fields)
+        except ValueError as error:
+            raise VectorConflictError(f"Style unavailable: {error}") from error
         if style.graduated is not None:
             graduated = style.graduated
             await self.classify_layer_numeric(
@@ -481,39 +456,6 @@ class VectorStyleService:
                 styleName=style_name,
                 style=style,
             )
-
-
-def _categorical_field_kind(field_type: str) -> str | None:
-    """Map one Fiona/STAC type description to a public category value kind.
-
-    Args:
-        field_type: Cataloged Fiona field type description.
-
-    Returns:
-        Public explicit category kind or ``None`` for unsupported types.
-    """
-    base_type = field_type.split(":", 1)[0].lower()
-    if base_type in {"str", "string"}:
-        return "string"
-    if base_type in {"int", "int16", "int32", "int64"}:
-        return "integer"
-    if base_type in {"float", "float32", "float64", "real"}:
-        return "number"
-    if base_type in {"bool", "boolean"}:
-        return "boolean"
-    return None
-
-
-def _numeric_field_type(field_type: str) -> bool:
-    """Return whether a Catalog field description is numeric.
-
-    Args:
-        field_type: Cataloged Fiona field type description.
-
-    Returns:
-        ``True`` only for supported integer and floating-point types.
-    """
-    return _categorical_field_kind(field_type) in {"integer", "number"}
 
 
 def _classify_numeric_values(

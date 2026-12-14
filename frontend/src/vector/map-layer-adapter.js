@@ -15,6 +15,7 @@ import { EMPTY_VECTOR_FILTER, normalizeVectorFilter, vectorFilterStatus } from "
 import { applySpatialFilter } from "./spatial-filter.js";
 import { createVectorWmsLayer, vectorMapBounds } from "./leaflet.js";
 import {
+    classifiedRangeRules,
     defaultVectorNumericField,
     deriveDefaultVectorStyle,
     VECTOR_NUMERIC_DEFAULTS,
@@ -22,7 +23,7 @@ import {
 import { buildCatalogResultPresentation } from "../catalog-result-presentation.js";
 import {
     normalizeVectorStyle,
-    sequentialPaletteColors,
+    qualitativeCategoryColor,
     vectorCategoricalFieldKind,
     vectorCategoricalFields,
     vectorLabelFields,
@@ -183,19 +184,11 @@ async function adaptPortableVectorStyleToTarget(
         graduated.method,
         graduated.classCount
     );
-    const colors = sequentialPaletteColors(
-        graduated.palette,
-        summary.actualClassCount
-    );
     return normalizeVectorStyle({
         ...copiedStyle,
         graduated: {
             ...graduated,
-            rules: summary.classes.map((numericClass, index) => ({
-                minimum: numericClass.minimum,
-                maximum: numericClass.maximum,
-                color: colors[index]
-            })),
+            rules: classifiedRangeRules(summary, graduated.palette),
             missingColor: summary.nullCount > 0
                 ? graduated.missingColor
                 : null
@@ -251,6 +244,60 @@ export function createVectorMapLayerAdapter({
     if (typeof onTileError !== "function") {
         throw new TypeError("onTileError must be a function.");
     }
+    /**
+     * Complete a Catalog symbol using the source only for omitted rules.
+     *
+     * @param {Object} item Catalog Item supplying the original attributes.
+     * @param {Object} defaults Admitted appearance and optional layer opacity.
+     * @return {Promise<ReturnType<typeof normalizeVectorStyle>>} Symbol to submit for styling.
+     * @throws {Error} If the requested field cannot be read or the style is invalid.
+     */
+    async function catalogStyle(item, defaults) {
+        let { categorical, graduated } = defaults;
+        if (categorical && categorical.rules === undefined) {
+            const summary = await summarize(item, categorical.field);
+            const rules = summary.values.slice(0, categorical.limit).map(({ value }, index) => ({
+                value, color: qualitativeCategoryColor(index),
+            }));
+            categorical = { ...categorical, rules };
+        }
+        if (graduated && graduated.rules === undefined) {
+            const summary = await classify(
+                item, graduated.field, graduated.method, graduated.classCount,
+            );
+            graduated = { ...graduated, rules: classifiedRangeRules(summary, graduated.palette) };
+        }
+        return normalizeVectorStyle({ ...defaults, categorical, graduated });
+    }
+
+    /**
+     * Choose an initial numeric field when the source has no authored style.
+     *
+     * @param {import("./api.js").VectorSource} source Published vector source.
+     * @param {Object} initial Geometry-specific symbol from publication.
+     * @return {Promise<{candidate:Object,notice:string}>} Automatic color rules or a single symbol.
+     * @throws {TypeError|RangeError} If the published symbol is invalid.
+     */
+    async function automaticStyle(source, initial) {
+        const fields = getVectorSourceFields(source);
+        const numericField = defaultVectorNumericField(source.defaultNumericField
+            ? fields.filter(field => field.name === source.defaultNumericField) : fields);
+        if (numericField !== null) {
+            try {
+                const summary = await classify(source, numericField,
+                    VECTOR_NUMERIC_DEFAULTS.method, VECTOR_NUMERIC_DEFAULTS.classCount);
+                return { candidate: deriveDefaultVectorStyle(initial, summary), notice: "" };
+            } catch {
+                return {
+                    candidate: deriveDefaultVectorStyle(initial),
+                    notice: "Automatic numeric coloring was unavailable. " +
+                        "Open Style and choose a color field under Numeric ranges.",
+                };
+            }
+        }
+        return { candidate: deriveDefaultVectorStyle(initial), notice: "" };
+    }
+
     /**
      * Accept checked rules, replacing the previous selection's rendering request and counts.
      * @param {Object} record Retained vector record.
@@ -323,35 +370,24 @@ export function createVectorMapLayerAdapter({
             return validateFeatureFieldFormats(item.properties?.["eolab:field_formats"] ?? {});
         },
         /**
-         * Prepare initial colors with labels off before a new WMS layer is attached.
+         * Apply the Catalog style or automatic colors before attaching the first WMS layer.
          *
          * Existing retained records never call this initializer. Saved styles
          * are applied by the existing detached restoration lifecycle afterwards.
-         * A source's defaultNumericField selects its initial numeric coloring.
+         * Without a Catalog style, defaultNumericField can select the numeric field.
          * Optional appearance failures retain the authorized fixed publication.
          *
          * @param {import("./api.js").VectorSource} source Catalog Item, admitted upload or owned run result.
-         * @return {Promise<Object>} Publication with applied defaults and any notice.
+         * @return {Promise<Object>} Publication with authorized style, initial layer opacity and any notice.
          * @throws {Error} If the underlying publication fails.
          */
         async publish(source) {
             const publication = await publish(source);
-            const fields = getVectorSourceFields(source);
-            const defaultFields = source.defaultNumericField ? fields.filter(field => field.name === source.defaultNumericField) : fields;
-            const numericField = defaultVectorNumericField(defaultFields);
-            let candidate = deriveDefaultVectorStyle(publication.style);
-            let defaultStyleNotice = "";
-            if (numericField !== null) {
-                try {
-                    const summary = await classify(source, numericField,
-                        VECTOR_NUMERIC_DEFAULTS.method, VECTOR_NUMERIC_DEFAULTS.classCount);
-                    candidate = deriveDefaultVectorStyle(publication.style, summary);
-                } catch {
-                    defaultStyleNotice = "Automatic numeric coloring was unavailable. " +
-                        "Open Style and choose a color field under Numeric ranges.";
-                }
-            }
+            const defaults = source.properties?.["eolab:vector_style"];
             try {
+                const { candidate, notice } = defaults
+                    ? { candidate: await catalogStyle(source, defaults), notice: "" }
+                    : await automaticStyle(source, publication.style);
                 // Content-address even a solid default so cached tiles from
                 // an older fixed initializer style cannot retain old colors.
                 const result = await style(source, candidate);
@@ -359,13 +395,16 @@ export function createVectorMapLayerAdapter({
                     ...publication,
                     styleName: result.styleName,
                     style: normalizeVectorStyle(result.style),
-                    defaultStyleNotice,
+                    initialOpacity: defaults?.opacity ?? 1,
+                    defaultStyleNotice: notice,
                 };
             } catch {
                 return {
                     ...publication,
-                    defaultStyleNotice: "Automatic coloring could not be applied. " +
-                        "The layer uses a single color. Open Style to change it.",
+                    defaultStyleNotice: defaults
+                        ? "The Catalog style could not be applied. This layer uses a single color. Choose Edit style to change it."
+                        : "Automatic coloring could not be applied. " +
+                            "The layer uses a single color. Open Style to change it.",
                 };
             }
         },
@@ -644,12 +683,18 @@ export function createVectorMapLayerAdapter({
          * Reading does not classify fields, apply styles or contact the server.
          *
          * @param {Object} record Layer record owned by this adapter.
-         * @return {{style:ReturnType<typeof normalizeVectorStyle>,notice:string}}
-         * Validated style values and the current default-style notice.
+         * @return {{style:ReturnType<typeof normalizeVectorStyle>,notice:string,explicitRules?:boolean}}
+         * Applied values, any notice, and whether the Catalog specifies the rules
+         * for this color field so the editor can retain them during symbol edits.
          */
         describeStyle(record) {
+            const { source, style } = record.state;
+            const defaults = source.properties?.["eolab:vector_style"];
+            const authored = style.categorical ? defaults?.categorical : defaults?.graduated;
+            const colors = style.categorical ?? style.graduated;
             return {
-                style: structuredClone(record.state.style),
+                style: structuredClone(style),
+                ...(authored?.rules && authored.field === colors?.field ? { explicitRules: true } : {}),
                 notice: record.state.defaultStyleNotice,
             };
         },

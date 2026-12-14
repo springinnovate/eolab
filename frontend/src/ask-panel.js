@@ -2,13 +2,16 @@
 import {renderAskMarkdown} from "./ask-markdown.js";
 import {initializeAskNavigation} from "./ask-navigation.js";
 
-/** @typedef {{kind:"dataset"|"model"|"browser",id:string,title:string,collection?:string,version?:string}} AskReference */
+/** @typedef {{kind:"dataset",id:string,title:string,collection:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference */
 /** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
-/** @typedef {{role:"user"|"assistant",text:string}} AskMessage */
+/** @typedef {{collection:string,id:string,position:number}} ShownDataset Catalog identity and one-based citation number in a completed answer. */
+/** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[]}} AskMessage */
 /** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
 
 const retryQuestion = "Couldn’t get an answer. Your question is still here. Try sending it again.";
+const maxHistoryMessages = 12;
+const maxDatasetsPerAnswer = 8;
 
 /**
  * Decode a single question's newline-delimited updates, including records split across reads.
@@ -50,7 +53,7 @@ async function readAnswer(response, preview) {
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation, add its dataset or reveal its existing layer.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,destroy:()=>void}} Panel lifecycle and layer updates.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
  */
 export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
@@ -202,12 +205,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         return section;
     }
 
-    /** Add map and tool actions only for citations confirmed by the server.
+    /** Add verified actions and remember the displayed positions of up to eight datasets.
      * @param {HTMLElement} section Completed assistant answer.
      * @param {AskReference[]} references Sources in citation order.
-     * @returns {void}
+     * @returns {ShownDataset[]} Hints for matching future Catalog results on this map.
      */
     function appendReferences(section, references) {
+        /** @type {ShownDataset[]} */
+        const datasets = [];
         references.forEach((ref, index) => {
             const button = doc.createElement("button");
             button.type = "button";
@@ -220,14 +225,19 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             });
             if (ref.kind === "dataset") {
                 section.append(createDatasetRow(ref, index + 1, button));
+                if (datasets.length < maxDatasetsPerAnswer) {
+                    datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
+                }
             } else {
                 button.textContent = "[" + (index + 1) + "] Open " + ref.title;
                 section.append(button);
             }
         });
+        return datasets;
     }
 
-    /** Submit one question and keep the input available for retry on failure.
+    /** Submit a question, keeping only the last six completed exchanges for follow-ups.
+     * Failed or cancelled questions stay in the input for retry.
      * @param {SubmitEvent} event Native form submission.
      * @returns {Promise<void>}
      */
@@ -251,7 +261,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             const response = await request("/api/ask/messages", {
                 method:"POST", cache:"no-store", signal:turn.signal,
                 headers:{"Content-Type":"application/json","X-EOLab-Ask":"1"},
-                body:JSON.stringify({question:text,history:history.slice(-12),workspace:workspace()}),
+                body:JSON.stringify({question:text,history,workspace:workspace()}),
             });
             if (!response.ok) {
                 const error = await response.json().catch(() => null);
@@ -268,8 +278,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             });
             turn.signal.throwIfAborted();
             renderAskMarkdown(content, reply.answer);
-            appendReferences(answer, reply.references);
-            history.push({role:"user",text}, {role:"assistant",text:reply.answer});
+            const datasets = appendReferences(answer, reply.references);
+            history.push({role:"user",text}, {
+                role:"assistant", text:reply.answer, ...(datasets.length ? {datasets} : {}),
+            });
+            if (history.length > maxHistoryMessages) history.splice(0, 2);
             question.value = "";
             status.textContent = "";
             navigation.finish();
@@ -286,6 +299,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             updateControls();
             if (stopped && active && authorized) question.focus({preventScroll:true});
         }
+    }
+
+    /** Start a new map conversation without removing answers the visitor can still read.
+     * @returns {void}
+     */
+    function resetContext() {
+        pending?.abort();
+        history.length = 0;
     }
 
     question.addEventListener("keydown", event => {
@@ -314,12 +335,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         },
         refreshAccess,
         refreshDatasets,
+        resetContext,
         /** Stop in-flight requests when the map is disposed. @returns {void} */
         destroy() {
             active = false;
             listeners.abort();
             accessRead?.abort();
-            pending?.abort();
+            resetContext();
             navigation.destroy();
         },
     };

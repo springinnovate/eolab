@@ -556,6 +556,7 @@
           aria-live="polite"
           aria-atomic="true"
         ></p>
+        <p class="operational-status-notice" id="rendering-notice" aria-hidden="true" hidden></p>
         <div
           class="workspace-region-body operational-status-body"
           id="eomap-operational-status-body"
@@ -612,8 +613,15 @@
         <details class="system-state rendering-diagnostics" id="rendering-diagnostics">
           <summary>
             <span class="status-dot" aria-hidden="true"></span>
-            <span id="rendering-state-text">Rendering: Checking</span>
-            <span class="status-count" id="rendering-failure-count" title="Recent failed map requests"></span>
+            <span class="rendering-reading">
+              <span id="rendering-state-text" class="rendering-cause">Checking rendering status…</span>
+              <span class="rendering-numbers" hidden>
+                <span id="rendering-slots"><b id="running-count"></b> rendering</span>
+                <span id="rendering-ready" hidden>Rendering ready</span>
+                <span><b id="waiting-count"></b> queued</span>
+                <span class="heap-reading">Heap <b id="heap-percent"></b><span class="heap-track" aria-hidden="true"><span class="heap-fill"></span></span></span>
+              </span>
+            </span>
           </summary>
           <div
             class="system-state-details-body rendering-diagnostics-body"
@@ -621,7 +629,20 @@
             aria-label="GeoServer rendering metrics"
             tabindex="0"
           >
-            <dl class="rendering-diagnostics-grid">
+            <p id="rendering-no-reading" hidden></p>
+            <dl class="rendering-diagnostics-grid" hidden>
+              <div>
+                <dt>EOLab queue</dt>
+                <dd id="queue-detail"></dd>
+              </div>
+              <div>
+                <dt>Latest render</dt>
+                <dd id="latest-render"></dd>
+              </div>
+              <div>
+                <dt>Dropped since last check</dt>
+                <dd id="dropped-count"></dd>
+              </div>
               <div>
                 <dt>WMS GetMap requests</dt>
                 <dd id="rendering-requests">—</dd>
@@ -635,7 +656,7 @@
                 <dd id="rendering-failures">—</dd>
               </div>
             </dl>
-            <details class="rendering-resources"><summary>Server resources</summary>
+            <details class="rendering-resources" hidden><summary>Server resources</summary>
             <dl class="rendering-diagnostics-grid">
               <div>
                 <dt>Java heap</dt>
@@ -1858,10 +1879,17 @@
             </button>
             <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
           </form>
-          <button id="ask-resize" type="button" aria-label="Resize Ask EOLab with the arrow keys" title="Drag to resize or use the arrow keys">
-            <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
-          </button>
         </footer>
+        <span data-ask-resize="top" aria-hidden="true"></span>
+        <span data-ask-resize="bottom" aria-hidden="true"></span>
+        <span data-ask-resize="left" aria-hidden="true"></span>
+        <span data-ask-resize="right" aria-hidden="true"></span>
+        <span data-ask-resize="top left" aria-hidden="true"></span>
+        <span data-ask-resize="top right" aria-hidden="true"></span>
+        <span data-ask-resize="bottom left" aria-hidden="true"></span>
+        <button id="ask-resize" type="button" data-ask-resize="bottom right" aria-label="Resize Ask EOLab with the arrow keys" title="Drag any edge or corner to resize, or use the arrow keys">
+          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
+        </button>
       </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">

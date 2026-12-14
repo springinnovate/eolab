@@ -15,9 +15,11 @@ from eolab_app.ask import (
     MAX_PROVIDER_ROUNDS,
     AskAdviser,
     AskAnswer,
+    AskMessage,
     AskQuestion,
     AskSettings,
     AskWorkspace,
+    ShownDataset,
 )
 from eolab_app.ask_discovery import (
     CATALOG_PAGE_SIZE,
@@ -564,6 +566,18 @@ def test_dataset_refresh_after_access_revocation() -> None:
             discovery = AskDiscovery(
                 AskWorkspace(), client, "http://catalog", installed_tools
             )
+            rain = ShownDataset(collection=item["collection"], id="rain", position=1)
+            discovery.note_shown_datasets(
+                [
+                    AskMessage(role="assistant", text="Rain [1]", datasets=[rain]),
+                    AskMessage(role="assistant", text="Check the units."),
+                    AskMessage(
+                        role="assistant",
+                        text="Inspect [1] and Rain [2]",
+                        datasets=[rain.model_copy(update={"position": 2})],
+                    ),
+                ]
+            )
             args = SearchDatasets(query="rain", kind="temporal")
             (first,) = (await discovery.search(args))["matches"]
             assert first["access"]["allowed"]["analyze"]
@@ -582,6 +596,10 @@ def test_dataset_refresh_after_access_revocation() -> None:
                 DescribeReference(reference=first["reference"])
             )
             assert latest["title"] == "Monthly rainfall"
+            assert latest["shown"] == [
+                {"answers_ago": 1, "position": 2},
+                {"answers_ago": 3, "position": 1},
+            ]
             assert not latest["access"]["allowed"]["analyze"]
             assert latest["access"]["allowed"]["view"]
             (again,) = (await discovery.search(args))["matches"]
