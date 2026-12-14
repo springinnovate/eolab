@@ -272,11 +272,12 @@ def serialize_processing_job(row: dict[str, Any]) -> dict[str, Any]:
         row: An already-authorized owned job record.
 
     Returns:
-        Public lifecycle, grid, source, and result links without storage metadata.
+        Public lifecycle, grid, source, area with this caller's labels, and result links.
 
     Raises:
         ProcessingError: If the stored operation is missing or unsupported.
     """
+
     operation = get_stored_job_operation(row)
     if operation == MODEL_OPERATION:
         return serialize_model_job(row)
@@ -287,7 +288,8 @@ def serialize_processing_job(row: dict[str, Any]) -> dict[str, Any]:
     if "request" in spec:
         spec = row["summary"]
     presentation = row.get("presentation")
-    if presentation and spec:
+    calculation = operation == "raster.aggregate.v1"
+    if calculation and presentation and spec:
         spec = {**spec, **presentation}
         if row.get("artifact"):
             artifact = dict(row["artifact"])
@@ -301,7 +303,6 @@ def serialize_processing_job(row: dict[str, Any]) -> dict[str, Any]:
     if status == "ready" and row["expires_at"] <= datetime.now(timezone.utc):
         status = "expired"
     ready = status == "ready"
-    calculation = operation == "raster.aggregate.v1"
     return {
         "jobId": identifier,
         "operation": operation,
@@ -319,6 +320,11 @@ def serialize_processing_job(row: dict[str, Any]) -> dict[str, Any]:
             {
                 "kind": spec["area"]["kind"],
                 "bounds": spec["area"]["bounds"],
+                **(
+                    {"polygonLabel": presentation["polygonLabel"]}
+                    if operation == "raster.clip.v1" and presentation
+                    else {}
+                ),
                 **(
                     {"samplingBox": spec["area"]["samplingBox"]}
                     if spec["area"]["kind"] == "samplingBox"
@@ -2477,6 +2483,7 @@ class ProcessingService:
         Returns:
             Confined file, response metadata and transfer lease. Summary CSV/JSON
             also carries small replacement bytes using this caller's formula labels.
+            Clip labels affect the job summary only. Both clip files stay unchanged.
 
         Raises:
             ProcessingError: If the job is unavailable, unsupported or expired,
@@ -2520,7 +2527,7 @@ class ProcessingService:
                         413,
                     )
             content = None
-            if row.get("presentation") and operation != MODEL_OPERATION:
+            if row.get("presentation") and operation == "raster.aggregate.v1":
                 rows = present_calculation_rows(artifact["rows"], row["presentation"])
                 content = statistics_csv(rows)
                 if provenance:

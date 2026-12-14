@@ -220,7 +220,7 @@ export class RasterClipsController {
         this.render();
     }
 
-    /** Prepare one GeoTIFF, retaining the captured inputs and retry key across dismissal or reload.
+    /** Prepare a GeoTIFF, keeping the original polygon description, inputs and retry key across dismissal or reload.
      * @param {Object|null} [layerDraft=null] The chosen map layer, or null to check a saved request.
      * @return {Promise<void>} Acceptance or recoverable error.
      */
@@ -239,6 +239,10 @@ export class RasterClipsController {
             if (!this.state.pending) {
                 const pending = {source, area, requestId: this.requestId(), label: source.label.slice(0, 512)};
                 if (area.kind === "catalogSelection") {
+                    const choice = layerDraft.polygonChoices.find(item => item.key === layerDraft.polygonKey);
+                    const scope = choice.scope === "layer" ? "All matching polygons" : "Selected polygons";
+                    const layer = Array.from(choice.label.replace(/[\u0000-\u001f\u007f]/g, " ")).slice(0, 256).join("");
+                    pending.polygonLabel = `${scope} (${choice.count.toLocaleString()}) · ${layer}`;
                     const inputs = {selection: structuredClone(area.catalogSelection)};
                     const capture = this.bindVectorInputs(inputs, id => attachmentIds.push(id), () => !this.destroyed);
                     if (capture) await capture;

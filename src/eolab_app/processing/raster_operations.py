@@ -513,7 +513,7 @@ def build_summary_submission(
 
 
 def build_clip_submission(request: ClipJobRequest, polygons: None) -> PreparedJobPlan:
-    """Build a clip submission containing inputs the worker will prepare.
+    """Queue the clip inputs and keep the caller's polygon label separate from them.
 
     Args:
         request: Validated clip request.
@@ -547,6 +547,9 @@ def build_clip_submission(request: ClipJobRequest, polygons: None) -> PreparedJo
         },
         operation=queued.operation,
         work_key=identify_shared_calculation(queued),
+        presentation=(
+            {"polygonLabel": request.polygonLabel} if request.polygonLabel else None
+        ),
     )
 
 

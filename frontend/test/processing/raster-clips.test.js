@@ -148,7 +148,7 @@ test("a lost download reply retries all 501 original features after a drawing ed
     t.after(() => h.controller.destroy());
     h.open();
     const selection = {kind: "localVector", key: "sites", filter: EMPTY_VECTOR_FILTER, featureIds: features.map(row => row.id)};
-    h.controller.setPolygonChoices([{key: "selected", count: features.length, read: async () => selection}]);
+    h.controller.setPolygonChoices([{key: "selected", scope: "selection", label: "Sites", count: features.length, read: async () => selection}]);
     h.sheet.handlers.onChoice("polygons");
     await flush();
     await h.sheet.handlers.onPrepare();
@@ -156,6 +156,7 @@ test("a lost download reply retries all 501 original features after a drawing ed
     const original = h.storage.read();
     assert.deepEqual(original.area.catalogSelection, {kind: "capturedVector", layerName: "features",
         reference: {id, sha256: "a".repeat(64)}, filter: EMPTY_VECTOR_FILTER});
+    assert.equal(original.polygonLabel, "Selected polygons (501) · Sites");
     assert.deepEqual(original.attachmentIds, [id]);
     assert.deepEqual(discarded, []);
     features.length = 0;
@@ -209,6 +210,7 @@ test("clearing a lasso cannot widen a reopened download to every polygon in the 
     await flush();
     await sheet.handlers.onPrepare();
     assert.deepEqual(prepared, [["west", "east"]]);
+    assert.equal(h.requests[0].polygonLabel, "All matching polygons (2) · Survey");
     assert.equal(h.requests.length, 1);
 });
 
@@ -348,18 +350,20 @@ test("clip submission and recovery preserve source identities and exact areas wi
     const document = {type: "FeatureCollection", name: "Survey", features: [{id: "east"}]};
     const reference = await api.captureVectorInput(document);
     const captured = {kind: "capturedVector", reference, layerName: "features", filter: EMPTY_VECTOR_FILTER};
-    const drawing = {...submission, area: {kind: "catalogSelection", catalogSelection: captured}, attachmentIds: [reference.id]};
+    const polygonLabel = "Selected polygons (1) · Survey";
+    const drawing = {...submission, polygonLabel, area: {kind: "catalogSelection", catalogSelection: captured}, attachmentIds: [reference.id]};
     h.storage.write(drawing);
     await api.submitClip(h.storage.read());
     const [url, options] = requests.at(-1);
     assert.equal(url, "/api/processing/raster-clips/with-inputs");
     assert.deepEqual((await options.body.text()).trim().split("\n").map(JSON.parse), [
         {source: {collectionId: source.collectionId, itemId: source.itemId}, requestId: submission.requestId,
-            catalogSelection: captured}, [reference.id], document]);
+            catalogSelection: captured, polygonLabel}, [reference.id], document]);
     await api.discardVectorInput(reference.id);
     await api.submitClip(h.storage.read());
     assert.equal(requests.at(-1)[0], "/api/processing/raster-clips");
     assert.deepEqual(JSON.parse(requests.at(-1)[1].body).catalogSelection, captured);
+    assert.equal(JSON.parse(requests.at(-1)[1].body).polygonLabel, polygonLabel);
     for (const invalid of [{...captured, path: "private"}, {...captured, layerName: "other"},
         {...captured, reference: {...reference, sha256: "invalid"}}]) {
         h.storage.write({...drawing, area: {kind: "catalogSelection", catalogSelection: invalid}});
@@ -403,6 +407,22 @@ test("job cards show the grid, progress, direct links and independent actions", 
     assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"preparing"} }), "Preparing download…");
     assert.equal(describeJobProgress({ ...job, status:"running", progress:{phase:"calculating"} }), "Starting download…");
     assert.match(describeJobProgress({ ...job, status:"running", progress:{phase:"creating_cog"} }),/Creating GeoTIFF/);
+});
+
+test("polygon downloads with the same extent keep each scope in the card and its actions", () => {
+    const view = new RasterClipsView(new ClipControlDocument());
+    const state = {sources: [source], jobActions: new Set()};
+    for (const polygonLabel of ["Selected polygons (2) · Survey", "All matching polygons (3) · Survey"]) {
+        const area = {kind: "catalogSelection", bounds: plan.area.bounds, polygonLabel};
+        const card = view.jobCard({...ready, area}, state);
+        assert.ok(textOf(card).includes(polygonLabel + " · W 77.0000°"));
+        const actions = [...card.querySelectorAll("a"), ...card.querySelectorAll("button")];
+        assert.equal(actions.length, 3);
+        for (const action of actions) assert.ok(action.getAttribute("aria-label").includes(polygonLabel));
+        const active = view.jobCard({...job, area: {...area, bounds: null}}, state, true);
+        assert.ok(textOf(active).includes(polygonLabel));
+        assert.ok(active.querySelector("button").getAttribute("aria-label").includes(polygonLabel));
+    }
 });
 
 test("recent downloads distinguish observations after their layer is gone", () => {

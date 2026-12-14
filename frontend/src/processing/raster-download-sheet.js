@@ -159,7 +159,7 @@ export class RasterDownloadSheet {
         }
         e["polygon-layer"].value = draft.polygonKey ?? "";
         e.file.hidden = !!draft.jobId && !pending;
-        e.file.textContent = pending ? `${pending.label} · ${describeClipArea(pending.area)}` : "GeoTIFF · Original resolution · Up to 1 GB";
+        e.file.textContent = pending ? `${pending.label} · ${pending.polygonLabel ?? describeClipArea(pending.area)}` : "GeoTIFF · Original resolution · Up to 1 GB";
         if (!pending && draft.choice === "polygons" && draft.areas.polygons?.catalogSelection.kind === "localVector") {
             e.file.textContent += ". To prepare the file, the server receives the included polygons with their names and notes.";
         }
