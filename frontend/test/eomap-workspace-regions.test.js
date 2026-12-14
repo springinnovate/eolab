@@ -99,7 +99,8 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     const catalogState = requireMarkupPosition("system-state");
     const renderingState = requireMarkupPosition("rendering-diagnostics");
 
-    assert.ok(panel.start < operationalStatus.start);
+    const toggle = requireElementRange("toggle-operational-status");
+    assert.ok(panel.start < toggle.start && toggle.end < operationalStatus.start);
     assert.ok(operationalStatus.start < catalogState);
     assert.ok(catalogState < renderingState);
     assert.ok(renderingState < operationalStatus.end);
@@ -110,8 +111,10 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
         panel.source,
-        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>\s*<svg[^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*Catalog &amp; rendering\s*<\/button>/s
+        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>/s
     );
+    assert.match(toggle.source, /<svg[^>]*aria-hidden="true".*?<\/svg>.*?Catalog &amp; rendering.*?<svg[^>]*class="map-panel-icon status-chevron"/s);
+    assert.match(requireElementRange("eomap-operational-status-body").source, /id="app-version"/);
     assert.match(
         panel.source,
         /id="eomap-operational-status-body"[^>]*aria-hidden="true"[^>]*hidden/s
@@ -693,7 +696,7 @@ test("Map layers puts the visibility and sort toolbar above the scrolling list",
     const listBody = requireElementRange("eomap-map-layers-body");
     assert.ok(layers.start < toolbar.start && toolbar.end < listBody.start);
     assert.doesNotMatch(listBody.source, /class="layer-columns"|Drawing order · top layer is in front/);
-    assert.doesNotMatch(requireElementRange("map-options").source, /map-layers-(show-all|hide-all|sort)/);
+    assert.doesNotMatch(MARKUP.match(/<footer class="panel-footer">.*?<\/footer>/s)[0], /map-layers-(show-all|hide-all|sort)/);
     for (const [id, text] of [
         ["map-layers-show-all", "Show all"], ["map-layers-hide-all", "Hide all"],
     ]) {
