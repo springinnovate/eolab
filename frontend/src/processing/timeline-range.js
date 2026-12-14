@@ -16,8 +16,8 @@ function rangeEstimate(job, estimate, now) {
     if (stage?.completed > 0 && stage.total > stage.completed) {
         const elapsed = (now - Date.parse(stage.startedAt)) / 1000;
         const left = Math.ceil(elapsed * (stage.total - stage.completed) / stage.completed);
-        if (left > 0) return left < 60 ? `About ${left} seconds left in this stage` :
-            `About ${Math.ceil(left / 60)} minutes left in this stage`;
+        if (left > 0) return left < 60 ? `About ${left} ${left === 1 ? "second" : "seconds"} left in this stage` :
+            `About ${Math.ceil(left / 60)} ${Math.ceil(left / 60) === 1 ? "minute" : "minutes"} left in this stage`;
     }
     const start = Date.parse(stages[0]?.startedAt);
     const elapsed = job.status === "running" && Number.isFinite(start) ? Math.max(0, (now - start) / 1000) : 0;

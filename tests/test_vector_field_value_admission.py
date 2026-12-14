@@ -114,7 +114,7 @@ def test_every_admitted_format_prepares_values_within_the_cap(
     assert not page.truncated
 
 
-@pytest.mark.parametrize("unique_count", [254, 255, 256, 1000])
+@pytest.mark.parametrize("unique_count", [254, 255, 256, 257])
 def test_admission_caps_distinct_choices_and_reports_omitted_values(
     tmp_path: Path, unique_count: int
 ) -> None:
@@ -126,6 +126,9 @@ def test_admission_caps_distinct_choices_and_reports_omitted_values(
     """
     source = tmp_path / "capped.gpkg"
     values = [f"value {index:04d}" for index in range(unique_count)]
+    if unique_count == 257:
+        # Sorting before capping would displace one of the first 255 choices.
+        values[-1] = "earlier alphabetically"
     write_text_layer(source, "GPKG", [None, *values, *values[:10], None])
     result = build_dataset_metadata(tmp_path, DatasetCandidate(source, "geopackage"))
     assert result.error is None

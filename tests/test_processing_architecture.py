@@ -8,28 +8,7 @@ import sys
 
 import yaml
 
-
-def imports(path: Path) -> set[str]:
-    """Read actual static imports for an architectural boundary assertion.
-
-    Args:
-        path: Python source module.
-
-    Returns:
-        Imported module names, including direct import statements.
-    """
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    return {
-        node.module
-        for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module
-    } | {
-        alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Import)
-        for alias in node.names
-    }
-
+from architecture_imports import imported_modules
 
 def test_processing_has_no_histogram_renderer_or_aoi_implementation_dependency() -> (
     None
@@ -48,7 +27,7 @@ def test_processing_has_no_histogram_renderer_or_aoi_implementation_dependency()
     )
     for path in Path("src/eolab_app/processing").glob("*.py"):
         assert not {
-            module for module in imports(path) if module.startswith(forbidden)
+            module for module in imported_modules(path) if module.startswith(forbidden)
         }, path
 
 
@@ -65,7 +44,7 @@ def test_histogram_polygon_reads_have_no_processing_implementation_dependency() 
     for path in paths:
         assert not {
             module
-            for module in imports(path)
+            for module in imported_modules(path)
             if module.startswith(
                 ("eolab_app.processing", "eolab_app.routes.processing")
             )
@@ -79,7 +58,7 @@ def test_hydrology_sources_use_neutral_readers_without_sibling_services() -> Non
         "downstream_calculation.py",
         "downstream_operation.py",
     ):
-        dependencies = imports(Path("src/eolab_app/processing") / name)
+        dependencies = imported_modules(Path("src/eolab_app/processing") / name)
         assert not {
             module
             for module in dependencies
@@ -95,13 +74,13 @@ def test_hydrology_sources_use_neutral_readers_without_sibling_services() -> Non
                 )
             )
         }
-    reader = imports(Path("src/eolab_app/bounded_vector.py"))
+    reader = imported_modules(Path("src/eolab_app/bounded_vector.py"))
     assert not {
         module for module in reader if module.startswith("eolab_app.processing")
     }
     assert not {
         module
-        for module in imports(Path("src/eolab_app/attribute_filter.py"))
+        for module in imported_modules(Path("src/eolab_app/attribute_filter.py"))
         if module.startswith(("eolab_app.processing", "eolab_app.vector"))
     }
 
@@ -109,7 +88,7 @@ def test_hydrology_sources_use_neutral_readers_without_sibling_services() -> Non
 def test_shared_worker_does_not_import_downstream_settings() -> None:
     """Keep downstream numerical configuration out of shared execution capabilities."""
     for name in ("worker.py", "operation_context.py"):
-        dependencies = imports(Path("src/eolab_app/processing") / name)
+        dependencies = imported_modules(Path("src/eolab_app/processing") / name)
         assert not {
             module
             for module in dependencies
@@ -124,7 +103,7 @@ def test_model_submission_delegates_habitat_policy_to_registered_operations() ->
     the common model-run path must use only the registered lifecycle callback.
     """
     path = Path("src/eolab_app/processing/service.py")
-    assert not imports(path) & {
+    assert not imported_modules(path) & {
         "eolab_app.processing.habitat_models",
         "eolab_app.processing.habitat_preparation_selections",
     }
@@ -172,21 +151,25 @@ def test_mechanisms_and_storage_never_import_application_services() -> None:
     for path in paths:
         assert not {
             module
-            for module in imports(path)
+            for module in imported_modules(path)
             if module.endswith((".service", "_service", ".worker"))
         }, path
     assert not {
-        module for module in imports(paths[0]) if module.startswith("eolab_app")
+        module
+        for module in imported_modules(paths[0])
+        if module.startswith("eolab_app")
     }
     assert not {
         module
-        for module in imports(Path("src/eolab_app/execution/reusable_process.py"))
+        for module in imported_modules(
+            Path("src/eolab_app/execution/reusable_process.py")
+        )
         if module.startswith("eolab_app")
         and not module.startswith("eolab_app.execution.")
     }
     assert not {
         module
-        for module in imports(paths[1])
+        for module in imported_modules(paths[1])
         if module.startswith(("eolab_app.processing", "eolab_app.temporary_aoi"))
     }
 
@@ -212,11 +195,11 @@ def test_shared_raster_access_has_no_private_storage_or_renderer_dependency() ->
     ):
         path = Path("src/eolab_app") / name
         assert not {
-            module for module in imports(path) if module.startswith(forbidden)
+            module for module in imported_modules(path) if module.startswith(forbidden)
         }, path
     assert not {
         module
-        for module in imports(Path("src/eolab_app/source_files.py"))
+        for module in imported_modules(Path("src/eolab_app/source_files.py"))
         if module.startswith("eolab_app.")
     }
 
@@ -333,7 +316,7 @@ def test_shared_job_models_and_storage_do_not_depend_on_clip_models() -> None:
         processing / "artifacts.py",
         processing / "artifact_manifest.py",
     ):
-        dependencies = imports(path)
+        dependencies = imported_modules(path)
         assert "eolab_app.processing.clip_models" not in dependencies
         assert "eolab_app.processing.aggregate_models" not in dependencies
         assert not {
@@ -356,7 +339,7 @@ def test_fractional_mask_is_numerical_and_has_no_geometry_or_service_dependency(
     None
 ):
     """Raster masks consume oriented coordinates rather than pixel geometries."""
-    dependencies = imports(Path("src/eolab_app/processing/area_coverage.py"))
+    dependencies = imported_modules(Path("src/eolab_app/processing/area_coverage.py"))
     assert not {
         module
         for module in dependencies
@@ -387,7 +370,7 @@ def test_direct_selection_mechanisms_have_no_feature_or_rendering_imports() -> N
         if path in visited:
             continue
         visited.add(path)
-        dependencies = imports(path)
+        dependencies = imported_modules(path)
         assert not {name for name in dependencies if name.startswith(forbidden)}, path
         for name in dependencies:
             if name.startswith("eolab_app."):
@@ -423,7 +406,7 @@ def test_storage_and_native_mechanisms_do_not_know_model_definitions() -> None:
     ):
         assert not {
             name
-            for name in imports(Path(path))
+            for name in imported_modules(Path(path))
             if name.startswith("eolab_app.processing.model_")
         }, path
 
@@ -432,7 +415,7 @@ def test_model_submission_uses_registered_operations_not_native_implementations(
     None
 ):
     """Recipe binding and result serialization cannot select native algorithms themselves."""
-    dependencies = imports(Path("src/eolab_app/processing/model_runs.py"))
+    dependencies = imported_modules(Path("src/eolab_app/processing/model_runs.py"))
     assert not dependencies.intersection(
         {
             "eolab_app.processing.clip_models",

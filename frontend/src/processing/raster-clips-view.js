@@ -109,7 +109,8 @@ export class RasterClipsView {
             e["sampling-controls"].hidden = true;
             e["edit-area"].setAttribute("aria-expanded", "false");
         }
-        e["source-name"].textContent = state.pending?.label ?? source?.label ?? "Choose a raster";
+        e["source-name"].textContent = state.pending?.label ?? source?.label ??
+            (state.sources.length ? "Choose a raster" : "Add a raster to the map");
         e["area-description"].textContent = (!state.pending && state.areaLabel) || describeClipArea(area);
         e.form.hidden = !review;
         if (review && (!source || !area)) e.inputs.open = true;
@@ -119,12 +120,12 @@ export class RasterClipsView {
             scope: review ? e["area-description"].textContent : describeClipArea(current.area),
             usesSamplingBox: review && !locked && ["selectedArea", "samplingBox"].includes(area?.kind) });
         e.create.disabled = locked || !source || !area;
-        e.create.textContent = state.submitting ? "Preparing download…" : "Prepare download";
+        e.create.textContent = state.submitting ? "Preparing GeoTIFF…" : "Prepare GeoTIFF";
         e.message.textContent = state.message;
         e["job-message"].textContent = state.jobMessage;
         e.pending.hidden = !state.pending;
-        const pendingMessage = !state.pending ? "" : state.submitting ? `Preparing download for “${state.pending.label}”…`
-            : `We couldn’t confirm whether the download for “${state.pending.label}” started. Retrying uses the same raster and area.`;
+        const pendingMessage = !state.pending ? "" : state.submitting ? `Preparing “${state.pending.label}”…`
+            : `Couldn’t confirm whether “${state.pending.label}” started. Checking again uses the same raster and area.`;
         if (e.pending.textContent !== pendingMessage) e.pending.textContent = pendingMessage;
         if (!state.submitting) e["retry-submission"].hidden = !state.pending;
         e["retry-submission"].setAttribute("aria-disabled", String(state.submitting));
@@ -150,7 +151,7 @@ export class RasterClipsView {
     sourceName(job, sources) {
         const identity = job.source ?? Object.values(job.sources ?? {})[0];
         return sources.find(item => identity && rasterSourceKey(item) === rasterSourceKey(identity))?.label
-            ?? identity?.itemId ?? job.result?.filename ?? "Raster clip";
+            ?? job.result?.filename ?? identity?.itemId ?? "Raster download";
     }
 
     /** Present other active or downloadable owned clips as compact recovery choices.
@@ -212,18 +213,18 @@ export class RasterClipsView {
             progress.setAttribute("aria-label", "Source blocks clipped");
             card.append(progress);
         }
-        if (job.error) card.append(this.element("p", `${job.error.detail} (${job.error.code})`));
+        if (job.error) card.append(this.element("p", job.error.detail || "Unknown error"));
         const details = this.element("details", "");
         const summary = this.element("summary", "Download details"); summary.setAttribute("data-download-action", `${job.jobId}-details`); details.append(summary);
         const identity = job.source ?? Object.values(job.sources ?? {})[0];
-        if (identity) details.append(this.element("p", identity.kind === "uploadedRaster" ? "Uploaded by you · Raster mask" : identity.kind === "runArtifact" ? `Model result: run ${identity.jobId}, file ${identity.artifactId}` : `Catalog source: ${identity.collectionId} / ${identity.itemId}`));
+        if (identity) details.append(this.element("p", identity.kind === "uploadedRaster" ? "Your uploads" : identity.kind === "runArtifact" ? "Tool result" : "Catalog"));
         if (job.grid) details.append(this.element("p", `${job.grid.width} × ${job.grid.height} pixels · ${describeClipCrs(job.grid.crs)}`),
-            this.element("p", `COG · native resolution · ${formatDownloadBytes(job.grid.estimatedRawBytes)} estimated uncompressed`));
+            this.element("p", `GeoTIFF · original resolution · about ${formatDownloadBytes(job.grid.estimatedRawBytes)} uncompressed`));
         const actions = this.element("div", ""); actions.className = "downloads-actions";
         if (job.result && job.status === "ready") {
             const expiry = this.element("time", new Date(job.expiresAt).toLocaleString()); expiry.setAttribute("datetime", job.expiresAt);
             const availability = this.element("p", `${formatDownloadBytes(job.result.bytes)} · Expires `); availability.append(expiry); card.append(availability);
-            for (const [kind, label, url] of [["result", "Download GeoTIFF", job.result.url], ["provenance", "Download provenance", job.result.provenanceUrl]]) {
+            for (const [kind, label, url] of [["result", "Download GeoTIFF", job.result.url], ["provenance", "Download source details", job.result.provenanceUrl]]) {
                 const link = this.element("a", label);
                 link.className = kind === "result" ? "primary-button" : "secondary-button";
                 link.href = processingDownloadUrl(url, job.jobId, kind);

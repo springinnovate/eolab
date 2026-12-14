@@ -1,7 +1,26 @@
 /* Planning uses the application's existing panel, control and color tokens. */
 #planning-panel { min-width: 0; font-size: var(--font-size-ui); }
+#map-inspection #planning-panel { padding: 17px 19px 20px; }
 .planning-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
-.planning-header h2 { margin: 0; font-size: 1rem; }
+.planning-header h2 { margin: 0; font-size: 22px; font-weight: 650; line-height: 1.22; letter-spacing: -.025em; overflow-wrap: anywhere; }
+#planning-panel > .task-back { margin-bottom: 8px; }
+.planning-illustration { width: min(100%, 255px); margin: 18px auto 16px; }
+.planning-illustration svg { display: block; width: 100%; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.planning-illustration figcaption { display: flex; justify-content: space-between; margin-top: 4px; color: var(--text-2); font-size: var(--font-size-support); }
+.planning-illustration figcaption span { width: 42%; text-align: center; }
+.planning-library > .planning-help { font-size: var(--font-size-ui); line-height: 1.5; }
+.planning-library h3 {
+  font-size: 14px; font-weight: 650; border-top: 1px solid var(--border-2);
+  margin: 19px 0 8px; padding-top: 15px; color: light-dark(#28634a, #a2d3ae);
+}
+.planning-library .planning-primary { color: var(--surface-2); background: var(--brand-hover); border-color: var(--brand-hover); }
+.planning-library .planning-primary:hover:not(:disabled) { background: var(--brand-press); }
+.planning-tool-list .planning-actions { margin: 0; }
+.planning-tool-list .planning-tool { flex: 1 1 175px; font-weight: 600; }
+.planning-tool-list a { color: var(--brand-hover); padding-block: 8px; }
+@media (pointer: coarse) {
+  .planning-action, .planning-tool, .planning-tool-list a { min-height: 44px; }
+}
 .planning-form { display: grid; gap: 14px; }
 .planning-form[hidden], .planning-library[hidden] { display: none; }
 .planning-form fieldset { display: grid; gap: 8px; min-width: 0; padding: 12px; margin: 0; border: 1px solid var(--border-1); border-radius: var(--radius); }

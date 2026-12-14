@@ -486,13 +486,7 @@ function createFakeLayerStackView() {
  * reject: (error: Error) => void}} Deferred promise contract.
  */
 function createDeferred() {
-    let resolve;
-    let reject;
-    const promise = new Promise((resolvePromise, rejectPromise) => {
-        resolve = resolvePromise;
-        reject = rejectPromise;
-    });
-    return { promise, resolve, reject };
+    return Promise.withResolvers();
 }
 
 /**
@@ -1139,7 +1133,7 @@ for (const mode of ["overlay", "bivariate"]) {
                     assert.equal(h.viewer.exploreAt({lng: -60, lat: -20}, {onSelected: area => committed.push(area)}), true);
                     assert.equal(committed.length, 0, "a rejected box must not recalculate the retained old area");
                     assert.equal(histogramRequests, presentationsBefore + 1);
-                    assert.match(h.controlsView.sampleWindowStatus, /pole or date line/);
+                    assert.match(h.controlsView.sampleWindowStatus, /pole or the date line/);
                     assert.equal(sampling.sampleWindowStatus.classList.contains("visually-hidden"), false);
                     assert.equal(sampling.sampleWindowNumber.getAttribute("aria-invalid"), null);
                     assert.deepEqual(h.viewer.getSelectedArea(), previousArea);
@@ -1215,7 +1209,7 @@ for (const mode of ["overlay", "bivariate"]) {
             assert.ok(Number.isFinite(Number(range.value)));
             assert.equal(h.viewer.exploreAt({lng: 170, lat: 0}), true);
             assert.deepEqual(h.viewer.getSelectedArea(), selected);
-            assert.match(h.controlsView.sampleWindowStatus, /Whole raster/);
+            assert.match(h.controlsView.sampleWindowStatus, /previous selection is unchanged/);
             number.value = "600";
             number.dispatchEvent(new Event("input"));
             const shrink = [...timers.values()][0];
@@ -1255,22 +1249,22 @@ test("categorical style keeps a previous whole distribution separate from a fail
     await h.viewer.show(createRasterItem("style-scope-neighbor")); await flushPromises();
     h.viewer.openStyle(key);
     const preview = () => h.controlsView.categoricalStyleHistogram;
-    assert.equal(preview().scopeLabel, "Whole raster");
+    assert.equal(preview().scopeLabel, "Entire raster");
     h.viewer.closeStyle(); h.viewer.exploreAt({ lng: 14, lat: 37.5 }); await flushPromises();
     h.viewer.openStyle(key);
-    assert.equal(preview().scopeLabel, "Previous histogram · Whole raster");
+    assert.equal(preview().scopeLabel, "Previous histogram · Entire raster");
     assert.match(preview().feedback.message, /Sampling box\b.*: Calculating/i);
     assert.equal(preview().feedback.isBusy, true);
     const selectedRead = reads.find(read => read.item === item && read.area.kind === "samplingBox");
     selectedRead.pending.reject(new Error("The selected area does not overlap the raster")); await flushPromises();
     h.viewer.closeStyle(); h.viewer.openStyle(key);
-    assert.equal(preview().scopeLabel, "Previous histogram · Whole raster");
+    assert.equal(preview().scopeLabel, "Previous histogram · Entire raster");
     assert.match(preview().feedback.message, /Sampling box\b.*: Histogram unavailable: The selected area does not overlap/i);
     assert.equal(preview().feedback.isBusy, false);
     assert.equal(record.state.analysis.wholeRasterStatistics, whole, "Retained whole data remains available");
     assert.equal(record.state.analysis.rasterStatistics.itemId, item.id, "Preview retains its keyed raster source");
     h.controlsView.handlers.onClearSampleWindow(); await flushPromises(); h.viewer.openStyle(key);
-    assert.equal(preview().scopeLabel, "Whole raster"); assert.equal(preview().feedback.message, "");
+    assert.equal(preview().scopeLabel, "Entire raster"); assert.equal(preview().feedback.message, "");
     assert.equal(record.state.analysis.wholeRasterStatistics.itemId, item.id);
     h.destroy();
 });
@@ -1573,7 +1567,7 @@ test("categorical editor commits exact tables to both rendering boundaries and p
     assert.deepEqual(h.controlsView.style, continuous.definition);
     assert.deepEqual(record.adapter.exportSavedState(record).categorical, style);
     assert.equal(h.controlsView.appearanceStatus, "");
-    assert.match(h.controlsView.statisticsStatus, /whole-raster/i);
+    assert.match(h.controlsView.statisticsStatus, /Entire raster/i);
     assert.doesNotMatch(h.controlsView.statisticsStatus, /categorical/i);
     assert.ok(h.controlsView.displayedStatistics);
     assert.ok(h.controlsView.layerHistograms.every((summary) =>
@@ -2100,7 +2094,7 @@ test("categorical guards prevent 2D ramps while numerical statistics remain avai
     assert.equal(h.controlsView.bivariateAvailability.canEnter, true);
     editCategoricalAppearance(h, categorical.entry.key);
     assert.equal(h.controlsView.bivariateAvailability.canEnter, false);
-    assert.match(h.controlsView.bivariateAvailability.guidance, /categorical/i);
+    assert.match(h.controlsView.bivariateAvailability.guidance, /two continuous rasters/i);
     h.controlsView.handlers.onBivariateModeChange("bivariate");
     assert.equal(h.controlsView.bivariateMode.active, false);
     assert.equal(pairedReads, 0);
@@ -2122,7 +2116,7 @@ test("categorical guards prevent 2D ramps while numerical statistics remain avai
     await flushPromises();
     assert.equal(categorical.state.analysis.selectedRasterStatisticsState, "loading");
     assert.equal(h.controlsView.layerHistograms.find((entry) => entry.key === categorical.entry.key).state, "loading");
-    assert.match(h.controlsView.statisticsStatus, /categorical/i);
+    assert.match(h.controlsView.statisticsStatus, /Calculating category areas/i);
     assert.doesNotMatch(h.controlsView.statisticsStatus, /previous histogram/);
     assert.equal(h.controlsView.displayedStatistics, null);
     pendingCategoricalStatistics.reject(new Error("Selected sample unavailable"));
@@ -3241,7 +3235,8 @@ test("a drawing masks both histogram modes and clearing it does not sample the w
     h.controlsView.handlers.onClearSampleWindow();
 });
 
-test('a late histogram cannot overwrite another layer editor or an edited range', async () => {
+test('a late histogram cannot overwrite another layer editor or an edited range', async t => {
+    t.mock.timers.enable({apis: ["setTimeout"]});
     const pending = createDeferred();
     const h = visibleLayerFixture(item => item.id.endsWith('later')
         ? pending.promise : Promise.resolve(createLayerStatistics(item)));
@@ -3257,7 +3252,9 @@ test('a late histogram cannot overwrite another layer editor or an edited range'
     await flushPromises();
     assert.equal(h.controlsView.style.minimum, -2);
     h.mapLayers.removeKey(firstKey);
-    await new Promise(resolve => setTimeout(resolve, 180));
+    await flushPromises();
+    t.mock.timers.tick(200);
+    await flushPromises();
     assert.notEqual(h.mapLayers.snapshots()[0].legend.labels[0], -2);
     h.destroy();
 });
@@ -3459,7 +3456,7 @@ test("selecting 2D opens paired analysis without a map interaction", async () =>
     assert.equal(pixelRequests.length, 0);
     assert.match(
         controlsView.bivariateAvailability.guidance,
-        /2D analyzes the X\/Y-badged rasters.*blending at 100% opacity/
+        /X and Y use combined colors at full opacity/
     );
     assert.equal(controlsView.appearanceEnabled, false);
     assert.equal(controlsView.univariateHistogramVisible, false);
@@ -3835,7 +3832,7 @@ test("2D matching rejects pending, failed, invalid and constant samples without 
     assert.equal(h.controlsView.bivariateRanges.x.invalid, false, "Equal estimates are valid percentile readings");
     assert.match(h.controlsView.bivariateRanges.x.message, /same value/);
     assert.equal(h.controlsView.bivariateRanges.y.applicable, true);
-    assert.match(h.controlsView.bivariateRanges.y.message, /sample area/);
+    assert.equal(h.controlsView.bivariateRanges.y.message, "");
     assert.deepEqual(updates(), before, "later results cannot replace an explicit retained range after opting out");
     h.destroy();
 });
@@ -4005,7 +4002,7 @@ test("renderer-independent analysis supports exact windows without publication",
         statisticsRequests.map(({ samplingArea }) => samplingArea.kind),
         ["wholeRaster"]
     );
-    assert.match(controlsView.statisticsStatus, /Whole-raster exact/);
+    assert.match(controlsView.statisticsStatus, /Entire raster · Exact/);
     assert.equal(controlsView.displayedStatistics.estimated, false);
 
     leafletMap.emit("mousemove", { latlng: { lng: -122, lat: 48.5 } });
@@ -4015,7 +4012,7 @@ test("renderer-independent analysis supports exact windows without publication",
     assert.deepEqual(pixelRequests, []);
     assert.equal(controlsView.histogramWidgetOpenCount, 1);
     assert.equal(statisticsRequests.at(-1).samplingArea.kind, "samplingBox");
-    assert.match(controlsView.statisticsStatus, /Selected-area exact/);
+    assert.match(controlsView.statisticsStatus, /Sampling box · Exact/);
 
     const selectedSample = controlsView.displayedStatistics;
     const selectedArea = statisticsRequests.at(-1).samplingArea;
@@ -4037,7 +4034,7 @@ test("renderer-independent analysis supports exact windows without publication",
     assert.equal(controlsView.histogramPercentileContext.settings.middle, 40);
     assert.equal(publicationCalls, 0);
     controlsView.handlers.onResetStyle();
-    assert.match(controlsView.statisticsStatus, /exact bounded histogram/);
+    assert.match(controlsView.statisticsStatus, /Sampling box · Exact/);
     assert.equal(controlsView.appearanceStatus, "");
 
     viewer.deactivateAnalysis(MOUNTED_GEOTIFF_ITEM);
@@ -4428,7 +4425,7 @@ test("sampling radios stop hover boxes and clear the previous area while vector 
         await hover(1);
         assert.equal(hasPreview(), true);
         choose(sampling.clearSampleWindowButton);
-        assert.equal(hasPreview(), false, "Whole raster removes an existing preview immediately");
+        assert.equal(hasPreview(), false, "Entire raster removes an existing preview immediately");
         await hover(2);
         assert.equal(hasPreview(), false);
         assert.equal(cursorRequests.length, 3, "whole-raster pixel picking stays active");
@@ -4614,10 +4611,7 @@ test("manual style edits prevent late whole-raster automatic rescaling", async (
     await flushPromises();
     assert.equal(wmsLayers[0].parameterUpdates.length, 1);
     assert.equal(controlsView.style.minimum, 1);
-    assert.match(
-        controlsView.statisticsStatus,
-        /current appearance was preserved/
-    );
+    assert.match(controlsView.statisticsStatus, /Entire raster · Estimated/);
     viewer.destroy();
 });
 
@@ -7026,12 +7020,12 @@ test("refresh keeps a removed observation explicit and retry recovers publicatio
         assert.equal(record.state.item.source.time, "2020-01-01T02:00:00Z");
         assert.equal(record.publication, null);
         assert.equal(record.state.item.capabilities.statistics, false);
-        assert.match(fixture.temporalViews[0].state.error, /no longer available/);
+        assert.match(fixture.temporalViews[0].state.error, /Observation unavailable/);
         const restoredKey = await fixture.viewer.restoreTemporal(saved, temporalItem(), () => true);
         await fixture.temporalViews[1].handlers.onRetry();
         const restored = fixture.mapLayers.getRecord(restoredKey);
         assert.equal(restored.state.item.source.time, saved.temporalSource.time);
-        assert.match(fixture.temporalViews[1].state.error, /no longer available/);
+        assert.match(fixture.temporalViews[1].state.error, /Observation unavailable/);
         assert.equal(restored.publication, null);
         failPublication = true;
         await fixture.temporalViews[0].handlers.onTimeChange(times[1]);

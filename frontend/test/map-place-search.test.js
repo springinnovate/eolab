@@ -102,6 +102,7 @@ test("submitting shows disambiguated usable places and selecting one fits its bo
     assert.equal(options.cache, "no-store");
     assert.equal(ui.views.length, 0);
     assert.equal(ui.status.textContent, "2 matching places.");
+    assert.equal(ui.status.classList.contains("visually-hidden"), true);
     const buttons = ui.results.querySelectorAll("button");
     assert.deepEqual(buttons.map(button => button.children.map(child => child.textContent)), [
         [paris.place_name, "City or town"], [texas.place_name, "City or town"],
@@ -111,6 +112,7 @@ test("submitting shows disambiguated usable places and selecting one fits its bo
         bounds: [[48.81, 2.22], [48.91, 2.47]], options: {padding: [20, 20], maxZoom: 17, animate: false},
     }]);
     assert.equal(ui.status.textContent, `Map zoomed to ${paris.place_name}.`);
+    assert.equal(ui.status.classList.contains("visually-hidden"), true);
     assert.equal(ui.document.activeElement, ui.input);
     assert.equal(ui.pins.length, 0);
 });
@@ -131,7 +133,7 @@ test("an address zooms to its point and hiding the panel removes its pin", async
     assert.equal(ui.input.value, "");
     assert.equal(ui.calls.restoreMenu, true);
     assert.equal(ui.document.activeElement, ui.toggle);
-    assert.equal(ui.toggle.textContent, "Show place search");
+    assert.equal(ui.toggle.textContent, "Find a place");
     assert.equal(ui.toggle.getAttribute("aria-expanded"), "false");
     assert.deepEqual(ui.choices, ["hidden"]);
 });
@@ -156,10 +158,11 @@ test("provider errors allow a retry and a country center uses an area-appropriat
     const ui = mountPlaceSearch({ fetcher: async () => replies.shift() });
     typePlace(ui.input, "Canada");
     await submitPlaceSearch(ui.form);
-    assert.match(ui.status.textContent, /Try again/);
+    assert.match(ui.status.textContent, /Place search is unavailable/);
     assert.equal(ui.submit.disabled, false);
     await submitPlaceSearch(ui.form);
     assert.match(ui.status.textContent, /No places found/);
+    assert.equal(ui.status.classList.contains("visually-hidden"), false);
     await submitPlaceSearch(ui.form);
     ui.results.querySelector("button").dispatchEvent(new Event("click"));
     assert.deepEqual(ui.views[0], {

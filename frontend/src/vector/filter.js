@@ -80,7 +80,7 @@ export function normalizeVectorFilter(candidate, fields) {
  * @return {string} Readable rule summary.
  */
 export function vectorFilterSummary(filter, layerName = () => undefined) {
-    if (!filter.rules.length) return "No conditions. All features are included.";
+    if (!filter.rules.length) return "All features";
     return `${filter.enabled ? "" : "Disabled: "}${describeVectorFilterRules(filter, layerName)}`;
 }
 
@@ -96,10 +96,10 @@ export function vectorFilterStatus(state) {
     const count = state.filterCount;
     if (count?.complete) return `${count.matched.toLocaleString()} of ${count.total.toLocaleString()} features match`;
     if (state.filterCountError === "filter_count_queue_full") {
-        return "Filter active · Count queue full; apply filter again to retry";
+        return "Filter active · Count unavailable";
     }
     if (state.filterCountError === "filter_count_queue_timeout") {
-        return "Filter active · Count wait expired; apply filter again to retry";
+        return "Filter active · Count unavailable";
     }
     return state.filterCounting ? "Filter active · Counting…" : "Filter active · Count unavailable";
 }

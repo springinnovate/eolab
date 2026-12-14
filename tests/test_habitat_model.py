@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
@@ -136,6 +137,19 @@ def test_automatic_dataset_selection_rejects_invalid_role_choices(
         )
 
 
+@cache
+def _installed_habitat_model() -> ModelDefinition:
+    """Load the installed Habitat recipe once for all consumers of the fixture.
+
+    Returns:
+        The immutable model used to export a fresh document for each test.
+
+    Raises:
+        ProcessingError: If the installed recipe is unavailable or invalid.
+    """
+    return ModelRegistry.load_installed().get("habitat-condition", "1.0.0")
+
+
 @pytest.fixture
 def habitat_definition() -> ModelDefinition:
     """Use the installed 500 m recipe with fitting settings for a small test area.
@@ -143,9 +157,7 @@ def habitat_definition() -> ModelDefinition:
     Returns:
         Habitat recipe retaining its actual inputs, outputs and operation binding.
     """
-    document = (
-        ModelRegistry.load_installed().get("habitat-condition", "1.0.0").to_document()
-    )
+    document = _installed_habitat_model().to_document()
     document["steps"][0]["inputs"]["settings"]["value"].update(
         fold_count=3,
         sampling_block_size_meters=2000,
@@ -597,7 +609,9 @@ def test_habitat_worker_matches_library_and_publishes_outputs(
                     "parameters": parameters,
                 }
             )
-            with pytest.raises(ProcessingError, match="Refresh model setup") as failure:
+            with pytest.raises(
+                ProcessingError, match="Reopen it to use the latest settings"
+            ) as failure:
                 build_model_calculation_request(stale_request, registry)
             assert failure.value.code == "model_changed"
         # Exercise the exact queued shapes written before family selection.

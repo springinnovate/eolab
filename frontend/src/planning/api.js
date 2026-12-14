@@ -34,7 +34,7 @@ function parseSummary(value) {
     if (!value || typeof value !== "object" || typeof value.title !== "string" || !value.title.trim() ||
         !Number.isSafeInteger(value.revision) || value.revision < 1 ||
         typeof value.createdAt !== "string" || typeof value.updatedAt !== "string") {
-        throw new PlanningRequestError("The planning tool response is invalid. Reload to try again.", 0);
+        throw new PlanningRequestError("The planning tool response is invalid.", 0);
     }
     planningId(value.id);
     return value;

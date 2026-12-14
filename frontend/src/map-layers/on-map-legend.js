@@ -164,7 +164,7 @@ export class OnMapLegend {
             const section = this.document.createElement("section");
             section.className = "on-map-legend-layer";
             const title = this.document.createElement("strong");
-            title.textContent = group.length > 1 ? "Shared categories" : layer.label;
+            title.textContent = group.length > 1 ? "Categories" : layer.label;
             if (layer.legend.kind === "categories") section.classList.add("on-map-legend-layer--categories");
             if (layer.legend.kind === "fixed" && layer.legend.symbol) {
                 section.classList.add("on-map-legend-layer--fixed");
@@ -202,7 +202,8 @@ export class OnMapLegend {
         this.contents.replaceChildren(...legends);
         if (!legends.length) {
             const empty = this.document.createElement("p");
-            empty.textContent = entries.length ? "Choose visible layers to include in the legend." : "Add a map layer to see its legend.";
+            empty.textContent = !entries.length ? "Add a map layer to see its legend." :
+                entries.some(layer => layer.visible) ? "Choose layers for the legend." : "Show a layer to see its legend.";
             this.contents.append(empty);
         }
         for (const label of choices) {

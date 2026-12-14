@@ -1,6 +1,7 @@
 """Verify vector selections across Catalog, Jobs, and browser HTTP boundaries."""
 
 import asyncio
+from collections.abc import Iterator
 import hashlib
 import json
 import subprocess
@@ -14,18 +15,15 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 from fastapi import FastAPI
-from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.responses import Response
 
-from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
 from eolab_app.catalog.job_access import recorded_catalog_session, sign_catalog_request
-from eolab_app.catalog_keys import CatalogKeyStore, SESSION_COOKIE
+from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.catalog.stac_api import read_access_item
 from eolab_app.catalog_selection import CatalogSelection
 from eolab_app.routes.catalog_permissions import create_jobs_catalog_router
 from eolab_jobs_protocol.catalog import CatalogSubject
-from eolab_app.main import create_app
 from eolab_app.routes.vector_sampling import create_vector_sampling_router
 from eolab_app.settings import load_settings
 from eolab_app.vector.catalog import StacVectorCatalog
@@ -53,6 +51,7 @@ from test_processing_jobs import store
 
 # Real HTTP Catalog and two polygon features, including a hole and a typed filter.
 from test_outline_jobs import fixture_layer_permissions, outline_case
+from vector_jobs_support import VectorJobsApp, open_vector_jobs_app
 
 TOKEN = "test-outline-" + "a" * 40
 MEASUREMENTS = {
@@ -155,104 +154,78 @@ def test_measurement_contract_rejects_paths_and_inconsistent_results(
             SelectionMeasurementResult.model_validate(result)
 
 
+@pytest.fixture(scope="module")
+def selection_app(
+    guarded: bool,
+    app_defaults: tuple[Path, dict[str, str]],
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Iterator[VectorJobsApp]:
+    """Keep ordinary selections and the guarded catalog in separate apps.
+
+    Args:
+        guarded: Whether the catalog requires basins group membership.
+        app_defaults: Version file and deployment settings.
+        tmp_path_factory: Supplies a private mount for each policy.
+
+    Yields:
+        Composed selection endpoint for the requested catalog policy.
+    """
+    mount = tmp_path_factory.mktemp("selection")
+    with open_vector_jobs_app("areas", app_defaults, mount, guarded=guarded) as app:
+        yield app
+
+
 @pytest.mark.parametrize(
-    "outcome",
+    "guarded,outcome",
     [
-        "success",
-        "guarded",
-        "empty",
-        "full",
-        "unauthorized",
-        "restart",
-        "expired",
-        "timed_out",
-        "failed",
-    ],
+        pytest.param(False, outcome, id=outcome)
+        for outcome in (
+            "success",
+            "empty",
+            "full",
+            "unauthorized",
+            "restart",
+            "expired",
+            "timed_out",
+            "failed",
+        )
+    ]
+    + [pytest.param(True, "guarded", id="guarded")],
+    scope="module",
 )
 def test_application_selects_only_through_jobs(
-    outline_case: tuple,
-    tmp_path: Path,
+    selection_app: VectorJobsApp,
     monkeypatch: pytest.MonkeyPatch,
-    configured_environment: None,
-    version_file_path: Path,
     outcome: str,
 ) -> None:
     """Preserve public selection results and errors through real app composition.
 
     Args:
-        outline_case: Real authorized source and HTTP Catalog.
-        tmp_path: Mounted fixture root.
-        monkeypatch: Isolated app deployment settings.
-        configured_environment: Complete application environment.
-        version_file_path: Application version fixture.
+        selection_app: Endpoint for this catalog policy.
+        monkeypatch: Restrict holder membership to the guarded request.
         outcome: Jobs completion, rejection, or lifecycle failure.
     """
-    selection, _, catalog_url = outline_case
-    monkeypatch.setenv("CATALOG_INTERNAL_URL", catalog_url)
-    monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
-    job_id = str(uuid4())
-    calls: list[httpx2.Request] = []
-
-    def respond(request: httpx2.Request) -> httpx2.Response:
-        """Return Jobs protocol responses without replacing application logic.
-
-        Args:
-            request: Authenticated request to the internal Jobs host.
-
-        Returns:
-            Controlled lifecycle state or operation result.
-        """
-        calls.append(request)
-        assert request.url.host == "jobs"
-        assert request.headers["authorization"] == f"Bearer {TOKEN}"
-        if outcome in {"full", "unauthorized"}:
-            return httpx2.Response(503 if outcome == "full" else 401)
-        if request.method == "DELETE":
-            return httpx2.Response(204)
-        if outcome == "restart" and request.method == "GET":
-            return httpx2.Response(404)
-        if request.url.path.endswith("/result"):
-            value = (
-                {"error": "No matching polygon features; change the filter"}
-                if outcome == "empty"
-                else {"measurements": MEASUREMENTS}
-            )
-            return httpx2.Response(200, json={"jobId": job_id, "value": value})
-        status = (
-            outcome if outcome in {"expired", "timed_out", "failed"} else "succeeded"
-        )
-        return httpx2.Response(202, json={"jobId": job_id, "status": status})
-
-    catalog_transport = None
+    selection = selection_app.selection
     if outcome == "guarded":
-        item = httpx2.get(
-            f"{catalog_url}/collections/{selection.collection_id}/items/{selection.item_id}"
-        ).json()
-        item["properties"][RULES_KEY] = [FolderRule(groups=("basins",)).model_dump()]
-        catalog_transport = httpx2.MockTransport(
-            lambda _: httpx2.Response(200, json=item)
-        )
         monkeypatch.setattr(
             CatalogKeyStore,
             "active_groups",
             lambda self, token: frozenset({"basins"} if token == "holder" else ()),
         )
-    app = create_app(
-        version_file_path,
-        jobs_transport=httpx2.MockTransport(respond),
-        catalog_transport=catalog_transport,
+    value = (
+        {"error": "No matching polygon features; change the filter"}
+        if outcome == "empty"
+        else {"measurements": MEASUREMENTS}
     )
-    with TestClient(app) as browser:
-        if outcome == "guarded":
-            browser.cookies.set(SESSION_COOKIE, "holder")
-        response = browser.post(
-            "/api/vector-sampling/areas",
-            json={
-                "collectionId": selection.collection_id,
-                "itemId": selection.item_id,
-                "filter": selection.filter.model_dump(mode="json"),
-            },
-        )
+    response, calls = selection_app.post(
+        {
+            "collectionId": selection.collection_id,
+            "itemId": selection.item_id,
+            "filter": selection.filter.model_dump(mode="json"),
+        },
+        outcome,
+        value,
+    )
     if outcome in {"success", "guarded"}:
         assert response.status_code == 200, response.text
     payload = json.loads(calls[0].content)
@@ -264,7 +237,7 @@ def test_application_selects_only_through_jobs(
     assert payload["priority"] > -10
     assert payload["executionTimeoutSeconds"] == 15
     assert payload["queueTimeoutSeconds"] == 30
-    assert TOKEN not in response.text and str(tmp_path) not in response.text
+    assert TOKEN not in response.text and str(selection_app.mount) not in response.text
     if outcome in {"success", "guarded"}:
         assert response.json() == {
             **MEASUREMENTS,

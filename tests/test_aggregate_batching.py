@@ -1,7 +1,10 @@
 """Batch coverage, native semantics, immutable plans, memory contracts."""
 
+import json
 from pathlib import Path
+import sys
 from typing import Any
+import warnings
 
 from affine import Affine
 import numpy as np
@@ -25,6 +28,7 @@ from eolab_app.processing.aggregate_windows import (
 from eolab_app.processing.models import ProcessingError
 import eolab_app.processing.raster_aggregate as kernel
 from eolab_app.processing.job_preparation import prepare_aggregate_job
+from eolab_app.raster.reader import RasterDataset
 from eolab_app.raster.source_contract import source_block_indexes_for_window
 from raster_aggregate_support import make_spec, LIMITS
 from raster_fixture_support import write_source
@@ -104,18 +108,22 @@ def test_invalid_tuning_rejected_by_request(value):
         )
 
 
-@pytest.mark.parametrize("target", [65536, 262144, 1048576])
-def test_batched_native_results_and_read_counts(tmp_path, monkeypatch, target):
-    """Larger reads reduce actual calls while respecting native masks and overviews.
+@pytest.fixture(scope="module")
+def native_batch_reference(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, tuple[str, ...], str]:
+    """Calculate the unbatched reference before any test instruments native reads.
 
     Args:
-        tmp_path: Native fixture and artifacts.
-        monkeypatch: Observe read windows and progress at their owning boundaries.
-        target: Requested total pixels.
+        tmp_path_factory: Isolates the reference files from each measured run.
+
+    Returns:
+        Closed source TIFF, ordered expressions and immutable JSON result rows.
     """
+    directory = tmp_path_factory.mktemp("native-reference")
     values = (np.arange(601 * 703, dtype="float32").reshape(601, 703) % 100) / 3
     values[5, :5] = [np.nan, np.inf, -np.inf, -9999, 0]
-    path = write_source(tmp_path / "source.tif", values, nodata=-9999)
+    path = write_source(directory / "source.tif", values, nodata=-9999)
     with rasterio.open(path, "r+") as ds:
         ds.build_overviews([2, 4], Resampling.average)
     expressions = [
@@ -126,13 +134,34 @@ def test_batched_native_results_and_read_counts(tmp_path, monkeypatch, target):
         "sum(a / (a-a))",
     ]
     baseline = kernel.calculate_raster_statistics_for_area(
-        path, make_spec(path, expressions), tmp_path, LIMITS
+        path, make_spec(path, expressions), directory, LIMITS
     )
-    spec = make_spec(path, expressions, target_chunk_pixels=target)
-    reads, progress = [], []
+    return path, tuple(expressions), json.dumps(baseline.rows, allow_nan=False)
+
+
+@pytest.mark.parametrize("target", [65536, 262144, 1048576])
+def test_batched_native_results_and_read_counts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    target: int,
+    native_batch_reference: tuple[Path, tuple[str, ...], str],
+) -> None:
+    """Larger reads reduce actual calls while respecting native masks and overviews.
+
+    Args:
+        tmp_path: Private output directory for the measured run.
+        monkeypatch: Observe read windows and progress at their owning boundaries.
+        target: Requested total pixels.
+        native_batch_reference: Original TIFF, expressions and unbatched result rows.
+    """
+    path, expressions, encoded_rows = native_batch_reference
+    expected_rows = json.loads(encoded_rows)
+    spec = make_spec(path, list(expressions), target_chunk_pixels=target)
+    reads: list[Window] = []
+    progress: list[tuple[int, int]] = []
     reader = kernel.read_native_raster_window
 
-    def observed(ds, window):
+    def observed(ds: RasterDataset, window: Window) -> np.ma.MaskedArray:
         """Read admitted native values and record the actual window.
 
         Args:
@@ -152,7 +181,7 @@ def test_batched_native_results_and_read_counts(tmp_path, monkeypatch, target):
         lambda directory, phase, done, total: progress.append((done, total)),
     )
     result = kernel.calculate_raster_statistics_for_area(path, spec, tmp_path, LIMITS)
-    for left, right in zip(baseline.rows, result.rows, strict=True):
+    for left, right in zip(expected_rows, result.rows, strict=True):
         assert left["aggregates"] == right["aggregates"]
         assert left["state"] == right["state"]
         if left["value"] is None:
@@ -175,14 +204,15 @@ def test_batched_native_results_and_read_counts(tmp_path, monkeypatch, target):
     ],
 )
 def test_polygon_masks_weights_and_mixed_statistics_across_batch_sizes(
-    tmp_path, transform, crs
-):
+    tmp_path: Path, transform: Affine, crs: str, pytestconfig: pytest.Config
+) -> None:
     """Fractional edges, holes and overlapping AOIs retain membership and area.
 
     Args:
         tmp_path: Source and artifact location.
         transform: Native grid including a rotated fallback.
         crs: Source CRS.
+        pytestconfig: Preserve explicit warning filters for this run.
     """
     from rasterio.warp import transform_geom
 
@@ -199,14 +229,30 @@ def test_polygon_masks_weights_and_mixed_statistics_across_batch_sizes(
     area = write_aggregate_area(tmp_path / "selected.gpkg", [geo, geo])
     expressions = ["areaha(a>0)", "count(a>0)", "sum(a)", "areaha(a==0)"]
     results = []
-    for target in [None, 1024, 65536, 262144]:
-        spec = make_spec(path, expressions, area, target_chunk_pixels=target)
-        if crs == "EPSG:32632":
-            assert spec.grid.execution.evaluationWidth <= 64
-            assert spec.grid.execution.evaluationHeight <= 64
-        results.append(
-            kernel.calculate_raster_statistics_for_area(path, spec, tmp_path, LIMITS)
-        )
+    # The rotated grid emits the same Affine warning for every cell corner.
+    # Keep its first report at each location unless the caller chose a policy.
+    with warnings.catch_warnings():
+        if not (
+            sys.warnoptions
+            or pytestconfig.getoption("pythonwarnings")
+            or pytestconfig.getini("filterwarnings")
+        ):
+            warnings.filterwarnings(
+                "default",
+                message=r"Use `@` matmul instead of `\*` mul operator for matrix multiplication\Z",
+                category=PendingDeprecationWarning,
+                module=r"eolab_app\.processing\.ground_area\Z",
+            )
+        for target in [None, 1024, 65536, 262144]:
+            spec = make_spec(path, expressions, area, target_chunk_pixels=target)
+            if crs == "EPSG:32632":
+                assert spec.grid.execution.evaluationWidth <= 64
+                assert spec.grid.execution.evaluationHeight <= 64
+            results.append(
+                kernel.calculate_raster_statistics_for_area(
+                    path, spec, tmp_path, LIMITS
+                )
+            )
     for result in results[1:]:
         for left, right in zip(results[0].rows, result.rows, strict=True):
             assert left["aggregates"] == right["aggregates"]
@@ -215,20 +261,37 @@ def test_polygon_masks_weights_and_mixed_statistics_across_batch_sizes(
             )
 
 
+@pytest.fixture(scope="module")
+def saved_plan_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Keep four full-width reads of 2,048 by 32 cells at the 65,536-pixel target.
+
+    Args:
+        tmp_path_factory: Allocates a private directory for the original raster.
+
+    Returns:
+        Closed all-ones TIFF shared by the two saved-plan cases.
+    """
+    return write_source(
+        tmp_path_factory.mktemp("saved-plan") / "source.tif",
+        np.ones((128, 2048), dtype="uint8"),
+    )
+
+
 @pytest.mark.parametrize("target_chunk_pixels", [None, 65536])
 def test_metadata_planning_and_execution_without_grid_recheck(
     tmp_path: Path,
+    saved_plan_source: Path,
     monkeypatch: pytest.MonkeyPatch,
     target_chunk_pixels: int | None,
 ) -> None:
     """Planning reads metadata only; execution uses the persisted batch sizes.
 
     Args:
-        tmp_path: Source fixture and output.
+        tmp_path: Private execution output directory.
+        saved_plan_source: Original raster spanning four full-width batch reads.
         monkeypatch: Prevent band reads during planning and replanning during execution.
         target_chunk_pixels: Default one-block reads or a requested batch size.
     """
-    path = write_source(tmp_path / "source.tif", np.ones((2048, 2048), dtype="uint8"))
 
     def forbidden(*args: Any) -> None:
         """Reject accidental pixel reads.
@@ -241,11 +304,19 @@ def test_metadata_planning_and_execution_without_grid_recheck(
     with monkeypatch.context() as patch:
         patch.setattr(kernel, "read_native_raster_window", forbidden)
         patch.setattr(kernel, "read_native_raster_block", forbidden)
-        make_spec(path, ["sum(a)"], target_chunk_pixels=4194304)
-        spec = make_spec(path, ["sum(a)"], target_chunk_pixels=target_chunk_pixels)
+        maximum_target_plan = make_spec(
+            saved_plan_source, ["sum(a)"], target_chunk_pixels=4194304
+        )
+        assert maximum_target_plan.grid.execution.readWindows == 1
+        spec = make_spec(
+            saved_plan_source, ["sum(a)"], target_chunk_pixels=target_chunk_pixels
+        )
     prepared = prepare_aggregate_job(spec)
     assert prepared.specification == spec.model_dump(mode="json", by_alias=True)
     stored_plan = AggregateSpec.model_validate(prepared.specification)
+    assert stored_plan.grid.execution.readWindows == (
+        256 if target_chunk_pixels is None else 4
+    )
 
     def unexpected_replanning(*args: Any, **kwargs: Any) -> None:
         """Fail if execution replans the saved grid or read windows.
@@ -259,9 +330,9 @@ def test_metadata_planning_and_execution_without_grid_recheck(
     monkeypatch.setattr(kernel, "plan_statistics_grid", unexpected_replanning)
     monkeypatch.setattr(kernel, "plan_raster_read_windows", unexpected_replanning)
     result = kernel.calculate_raster_statistics_for_area(
-        path, stored_plan, tmp_path, LIMITS
+        saved_plan_source, stored_plan, tmp_path, LIMITS
     )
-    assert float(result.rows[0]["value"]) == 2048**2
+    assert float(result.rows[0]["value"]) == 2048 * 128
 
 
 def test_large_polygon_boundary_counts_do_not_depend_on_tile_width(

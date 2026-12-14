@@ -1,6 +1,8 @@
 """Exercise Jobs-only outlines across Catalog, native and HTTP boundaries."""
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 import json
 import subprocess
 import sys
@@ -106,8 +108,33 @@ def fixture_layer_permissions(
 
 
 @pytest.fixture
-def outline_case(tmp_path: Path) -> tuple[CatalogSelection, dict[str, Any], str]:
-    """Serve authoritative fixture Catalog metadata beside real filtered polygons."""
+def outline_case(
+    tmp_path: Path,
+) -> Iterator[tuple[CatalogSelection, dict[str, Any], str]]:
+    """Serve one catalog and its original polygons for a single test.
+
+    Args:
+        tmp_path: Mount for the fixture GeoPackage.
+
+    Yields:
+        Authorized selection, expected outline and HTTP catalog URL.
+    """
+    with serve_outline_case(tmp_path) as case:
+        yield case
+
+
+@contextmanager
+def serve_outline_case(
+    tmp_path: Path,
+) -> Iterator[tuple[CatalogSelection, dict[str, Any], str]]:
+    """Keep the HTTP catalog and real polygon source alive for their consumer.
+
+    Args:
+        tmp_path: Mount for the fixture GeoPackage.
+
+    Yields:
+        Authorized selection, expected outline and HTTP catalog URL.
+    """
     path = tmp_path / "polygons.gpkg"
     geometries = [
         mapping(
@@ -156,19 +183,20 @@ def outline_case(tmp_path: Path) -> tuple[CatalogSelection, dict[str, Any], str]
         """Authorize using the real source resolver and HTTP Catalog adapter."""
         async with httpx2.AsyncClient() as client:
             resolved = await resolve_selection(
-                StacVectorCatalog(client, url), MountedVectorResolver(tmp_path),
+                StacVectorCatalog(client, url),
+                MountedVectorResolver(tmp_path),
                 CatalogVectorFilterRequest(
                     collectionId=item["collection"],
                     itemId=item["id"],
                     filter=VectorFilter(
                         rules=[{"field": "selected", "operator": "eq", "value": 1}]
                     ),
-                )
+                ),
             )
             return resolved.selection, build_outline(resolved)
 
-    selection, expected = asyncio.run(select())
     try:
+        selection, expected = asyncio.run(select())
         yield selection, expected, url
     finally:
         server.shutdown()

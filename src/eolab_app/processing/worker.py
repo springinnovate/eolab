@@ -254,7 +254,7 @@ class ProcessingWorker:
             ):
                 raise ProcessingError(
                     "interrupted",
-                    "The job was cancelled or its worker lease ended.",
+                    "The calculation was cancelled or interrupted.",
                     409,
                 )
 
@@ -369,7 +369,7 @@ class ProcessingWorker:
                     422,
                 ) from error
             result[name] = (
-                AuthorizedRaster(source.path, None, source.catalog_updated)
+                AuthorizedRaster(source.path, None, source.catalog_publication_id)
                 if isinstance(source, TemporalObservation)
                 else source
             )
@@ -614,7 +614,9 @@ class ProcessingWorker:
                 self.jobs.heartbeat, row["id"], attempt, progress
             ):
                 raise ProcessingError(
-                    "job_cancelled", "Calculation stopped before publication.", 409
+                    "job_cancelled",
+                    "The calculation stopped before results were saved.",
+                    409,
                 )
 
             def report_verified(count: int) -> None:
@@ -699,7 +701,7 @@ class ProcessingWorker:
             attempt,
             {
                 "code": "interrupted",
-                "detail": "The worker stopped before the job completed. Submit a new job to retry.",
+                "detail": "The server stopped before the calculation finished.",
             },
         )
         self._stopped_attempt = None
@@ -773,7 +775,7 @@ class ProcessingWorker:
                         attempt,
                         {
                             "code": "interrupted",
-                            "detail": "The job was cancelled or its worker lease ended.",
+                            "detail": "The calculation was cancelled or interrupted.",
                         },
                     )
                     finished = True
@@ -800,7 +802,7 @@ class ProcessingWorker:
                     attempt,
                     {
                         "code": "interrupted",
-                        "detail": "This job was cancelled before publication.",
+                        "detail": "Cancelled before the results were saved.",
                     },
                 )
                 finished = True
@@ -814,7 +816,7 @@ class ProcessingWorker:
             elif isinstance(error, (TimeoutError, ProcessDeadlineError)):
                 detail = {
                     "code": "native_process_failed",
-                    "detail": "The calculation process stopped before returning its result. Retry the run or ask the administrator to check the worker logs.",
+                    "detail": "The calculation stopped without returning a result.",
                 }
             elif isinstance(error, (RasterFeatureError, SelectionUnavailableError)):
                 detail = {
@@ -824,7 +826,7 @@ class ProcessingWorker:
             else:
                 detail = {
                     "code": "processing_failed",
-                    "detail": "The job worker could not complete this operation.",
+                    "detail": "The calculation couldn’t finish.",
                 }
             # Log no raw source paths, session capabilities, or connection strings.
             LOGGER.warning("Processing job %s failed: %s", identifier, detail["code"])

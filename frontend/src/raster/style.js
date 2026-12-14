@@ -131,13 +131,13 @@ export function validateRasterStyle(style) {
     const thresholds = [style.minimum, style.midpoint, style.maximum];
     if (!thresholds.every(Number.isFinite)) {
         throw rasterStyleContractError(
-            "Raster thresholds must be finite numbers.",
+            "Enter a number for each color stop.",
             "thresholds"
         );
     }
     if (style.minimum > style.midpoint || style.midpoint > style.maximum) {
         throw rasterStyleContractError(
-            "Minimum must be at or below midpoint, and midpoint at or below maximum.",
+            "Midpoint must be between the minimum and maximum.",
             "thresholds"
         );
     }
@@ -164,7 +164,7 @@ export function validateRasterStyle(style) {
     if (Object.hasOwn(style, "valueOverride")) {
         const override = style.valueOverride;
         if (!Number.isFinite(override?.value)) {
-            throw rasterStyleContractError("Enter a finite pixel value.", "overrideValue");
+            throw rasterStyleContractError("Enter a pixel value.", "overrideValue");
         }
         if (typeof override.color !== "string" || !RASTER_COLOR_PATTERN.test(override.color)) {
             throw rasterStyleContractError("Choose a six-digit hex color for the pixel value.", "overrideColor");
@@ -184,7 +184,7 @@ export function validateRasterStyle(style) {
             }
             for (const field of ["minimum", "maximum"]) {
                 if (range[field] !== null && !Number.isFinite(range[field])) {
-                    throw rasterRangeError("enter a finite number or leave the bound blank.", index, [field]);
+                    throw rasterRangeError("enter a number or leave the bound blank.", index, [field]);
                 }
             }
             if (range.minimum !== null && range.maximum !== null && range.minimum > range.maximum) {

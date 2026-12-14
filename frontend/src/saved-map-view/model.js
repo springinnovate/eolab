@@ -340,19 +340,20 @@ export function requireIndependentLayerFilter(filter) {
 function validateLayer(candidate) {
     requirePlainObject(candidate, "Saved layer");
     const isUpload = Object.hasOwn(candidate, "uploadId");
+    const isPin = Object.hasOwn(candidate, "pinId");
     const isTemporal = Object.hasOwn(candidate, "temporalSource");
     const isArtifact = Object.hasOwn(candidate, "runArtifact");
     requireExactKeys(
         candidate,
-        [isTemporal ? "temporalSource" : isUpload ? "uploadId" : isArtifact ? "runArtifact" : "catalogItem", "visible", "opacity", "style",
+        [isPin ? "pinId" : isTemporal ? "temporalSource" : isUpload ? "uploadId" : isArtifact ? "runArtifact" : "catalogItem", "visible", "opacity", "style",
             ...(Object.hasOwn(candidate, "legendIncluded") ? ["legendIncluded"] : []),
             ...(Object.hasOwn(candidate, "isCustom") ? ["isCustom"] : []),
             ...(isUpload && Object.hasOwn(candidate, "isDuplicate") ? ["isDuplicate"] : []),
             ...(Object.hasOwn(candidate, "customName") ? ["customName"] : []),
-            ...(!isTemporal && Object.hasOwn(candidate, "filter") ? ["filter"] : []),
-            ...(!isTemporal && Object.hasOwn(candidate, "filterViewId") ? ["filterViewId"] : []),
-            ...(!isTemporal && Object.hasOwn(candidate, "calculatedFields") ? ["calculatedFields"] : []),
-            ...(!isTemporal && Object.hasOwn(candidate, "fieldFormats") ? ["fieldFormats"] : [])],
+            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "filter") ? ["filter"] : []),
+            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "filterViewId") ? ["filterViewId"] : []),
+            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "calculatedFields") ? ["calculatedFields"] : []),
+            ...(!isTemporal && !isPin && Object.hasOwn(candidate, "fieldFormats") ? ["fieldFormats"] : [])],
         "Saved layer"
     );
     let customName;
@@ -360,7 +361,12 @@ function validateLayer(candidate) {
         customName = validateLayerName(candidate.customName);
     }
     let identity;
-    if (isTemporal) {
+    if (isPin) {
+        if (typeof candidate.pinId !== "string" || !/^[a-f0-9]{32}$/.test(candidate.pinId)) {
+            throw new SavedMapViewValidationError("Pinned layer identifier is invalid.");
+        }
+        identity = {pinId: candidate.pinId};
+    } else if (isTemporal) {
         const source = candidate.temporalSource;
         requirePlainObject(source, "Temporal source");
         const hasTime = Object.hasOwn(source, "time");
@@ -427,8 +433,8 @@ function validateLayer(candidate) {
     if (Object.hasOwn(candidate, "isDuplicate") && (candidate.isDuplicate !== true || candidate.style.kind !== "vector")) {
         throw new SavedMapViewValidationError("Only a duplicated vector view can have the duplicate marker.");
     }
-    if (isTemporal && candidate.style.kind !== "raster") {
-        throw new SavedMapViewValidationError("Temporal layers require a raster style.");
+    if ((isPin || isTemporal) && candidate.style.kind !== "raster") {
+        throw new SavedMapViewValidationError("Temporal and pinned layers require a raster style.");
     }
     validateSavedStyleStructure(candidate.style);
     if (Object.hasOwn(candidate, "filter")) {

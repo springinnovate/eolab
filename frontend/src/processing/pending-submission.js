@@ -36,9 +36,9 @@ export class PendingSubmissionStorage {
      * @throws {Error} If storage is unavailable, full, or the record exceeds the recovery limit.
      */
     write(value) {
-        if (!this.storage) throw new Error("Browser session storage is unavailable. Enable it to create recoverable downloads.");
+        if (!this.storage) throw new Error("Enable session storage in this browser to prepare a download.");
         const text = JSON.stringify(value);
-        if (text.length > 16384) throw new Error("This clip request is too large to save for recovery.");
+        if (text.length > 16384) throw new Error("The download request is too large to save in this browser.");
         this.storage.setItem(KEY, text);
     }
 

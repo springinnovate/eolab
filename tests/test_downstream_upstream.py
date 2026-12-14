@@ -22,11 +22,12 @@ import yaml
 from catalog_selection_support import write_selection
 from eolab_app.attribute_filter import VectorFilter
 from eolab_app.processing.downstream_calculation import (
+    DownstreamSources,
     calculate_downstream,
     downstream_process_target,
     plan_downstream,
 )
-from eolab_app.processing.downstream_models import VectorStartingMask
+from eolab_app.processing.downstream_models import DownstreamRequest, VectorStartingMask
 from eolab_app.processing.native_processes import create_native_process
 from eolab_app.processing.aggregate_models import AggregateArtifact
 from test_downstream_model import downstream_fixture, scaled_downstream_fixture
@@ -62,26 +63,15 @@ def assert_same_raster(actual: Path, expected: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("polygon_edges", "drain_extents", "seed_columns", "total", "raster_case"),
+    ("polygon_edges", "drain_extents", "seed_columns", "total", "raster_cases"),
     [
-        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, "clean", id="one-cell-corridor"),
-        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, "masked", id="masked-start"),
         pytest.param(
             (3.31, 3.69),
             [(0, 9)],
             (3,),
             20,
-            "masked-nodata",
-            id="masked-start-with-nodata",
-        ),
-        pytest.param((3.31, 3.69), [(0, 9)], (3,), 20, "infinite", id="infinite-start"),
-        pytest.param(
-            (3.31, 3.69),
-            [(0, 9)],
-            (3,),
-            20,
-            "positive-nodata",
-            id="positive-nodata-start",
+            ("clean", "masked", "masked-nodata", "infinite", "positive-nodata"),
+            id="one-cell-corridor",
         ),
         # The second drainage's centers are a quarter cell farther east.
         # Its center at 5.75 lies outside the polygon even though 5.5 is inside.
@@ -90,7 +80,7 @@ def assert_same_raster(actual: Path, expected: Path) -> None:
             [(0, 4), (4.25, 8.25)],
             (2, 3, 4),
             24,
-            "clean",
+            ("clean",),
             id="offset-drainages",
         ),
     ],
@@ -101,7 +91,7 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
     drain_extents: list[tuple[float, float]],
     seed_columns: tuple[int, ...],
     total: int,
-    raster_case: str,
+    raster_cases: tuple[str, ...],
 ) -> None:
     """Compare exact starts, downstream coverage and CSV totals on an eastward corridor.
 
@@ -111,7 +101,7 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
         drain_extents: West and east edges of each independent terminal drainage.
         seed_columns: Hand-located centers on the routing grids, in output columns.
         total: Sum of the positive values downstream of those centers.
-        raster_case: Source validity condition to exercise on the same routing grid.
+        raster_cases: Raster encodings to compare with the same polygon footprint.
     """
     pixel_size = 1 / 128
     grid = from_origin(-61, 13, pixel_size, pixel_size)
@@ -136,42 +126,19 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
     starts[1, seed_columns] = 1
     coverage = np.zeros_like(starts)
     coverage[1, seed_columns[0] : 8] = 1
-    seed_values = starts if raster_case == "clean" else starts.astype("float32") * 0.25
-    seed_nodata = 42 if raster_case == "positive-nodata" else -9999
-    masked_seed = raster_case in {"masked", "masked-nodata"}
-    if masked_seed:
-        seed_values[1, 1] = 42
-        if raster_case == "masked-nodata":
-            seed_values[0, 0] = seed_nodata
-    elif raster_case == "infinite":
-        seed_values[1, 1] = np.inf
-    elif raster_case == "positive-nodata":
-        seed_values[1, 1] = seed_nodata
-    for name, data in (
-        ("dem", dem),
-        ("values", values),
-        ("starting_mask", seed_values),
-    ):
-        with (
-            rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),
-            rasterio.open(
-                sources.rasters[name],
-                "w",
-                driver="GTiff",
-                width=9,
-                height=3,
-                count=1,
-                dtype=data.dtype,
-                crs="EPSG:4326",
-                transform=grid,
-                nodata=seed_nodata if name == "starting_mask" else -9999,
-            ) as dataset,
-        ):
+    profile = {
+        "driver": "GTiff",
+        "width": 9,
+        "height": 3,
+        "count": 1,
+        "crs": "EPSG:4326",
+        "transform": grid,
+    }
+    for name, data in (("dem", dem), ("values", values)):
+        with rasterio.open(
+            sources.rasters[name], "w", dtype=data.dtype, nodata=-9999, **profile
+        ) as dataset:
             dataset.write(data, 1)
-            if name == "starting_mask" and masked_seed:
-                validity = np.full(starts.shape, 255, dtype="uint8")
-                validity[1, 1] = 0
-                dataset.write_mask(validity)
 
     west, east = polygon_edges
     selected = box(*(grid @ (west, 1.88)), *(grid @ (east, 1.10)))
@@ -195,25 +162,64 @@ def test_selected_polygon_matches_raster_starts_on_routing_grids(
             )
         }
     )
-    raster_run = tmp_path / "raster"
-    polygon_run = tmp_path / "polygon"
-    for directory, inputs, settings in (
-        (raster_run, sources, request),
-        (polygon_run, replace(sources, starting=selection), polygon_request),
-    ):
+
+    def check_routing(
+        directory: Path, inputs: DownstreamSources, settings: DownstreamRequest
+    ) -> None:
+        """Route one start and check the independently located cells and totals.
+
+        Args:
+            directory: Separate output directory named for the start encoding.
+            inputs: Native sources for this run.
+            settings: Matching polygon or raster starting request.
+        """
         directory.mkdir()
         calculate_downstream(
             inputs, plan_downstream(inputs, settings), directory, limits
         )
         with (directory / "result.csv").open(newline="") as stream:
-            assert float(next(csv.DictReader(stream))["value"]) == total
+            assert float(next(csv.DictReader(stream))["value"]) == total, directory.name
         for name, expected in (("starting_mask", starts), ("coverage", coverage)):
             with rasterio.open(directory / f"{name}.tif") as result:
                 assert result.transform == grid
-                np.testing.assert_array_equal(result.read(1), expected)
+                np.testing.assert_array_equal(
+                    result.read(1), expected, err_msg=directory.name
+                )
         assert len(list(directory.glob("routing_dem_*.tif"))) == len(drain_extents)
-    for name in ("starting_mask.tif", "coverage.tif", "masked_values.tif"):
-        assert_same_raster(polygon_run / name, raster_run / name)
+
+    polygon_run = tmp_path / "polygon"
+    check_routing(polygon_run, replace(sources, starting=selection), polygon_request)
+    for raster_case in raster_cases:
+        seed_values = (
+            starts if raster_case == "clean" else starts.astype("float32") * 0.25
+        )
+        seed_nodata = 42 if raster_case == "positive-nodata" else -9999
+        masked_seed = raster_case in {"masked", "masked-nodata"}
+        if masked_seed:
+            seed_values[1, 1] = 42
+            if raster_case == "masked-nodata":
+                seed_values[0, 0] = seed_nodata
+        elif raster_case == "infinite":
+            seed_values[1, 1] = np.inf
+        elif raster_case == "positive-nodata":
+            seed_values[1, 1] = seed_nodata
+        seed_path = tmp_path / f"{raster_case}.tif"
+        with (
+            rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True),
+            rasterio.open(
+                seed_path, "w", dtype=seed_values.dtype, nodata=seed_nodata, **profile
+            ) as dataset,
+        ):
+            dataset.write(seed_values, 1)
+            if masked_seed:
+                validity = np.full(starts.shape, 255, dtype="uint8")
+                validity[1, 1] = 0
+                dataset.write_mask(validity)
+        raster_run = tmp_path / raster_case
+        raster_sources = replace(sources, rasters={**sources.rasters, "starting_mask": seed_path})
+        check_routing(raster_run, raster_sources, request)
+        for name in ("starting_mask.tif", "coverage.tif", "masked_values.tif"):
+            assert_same_raster(polygon_run / name, raster_run / name)
 
 
 @pytest.mark.parametrize(

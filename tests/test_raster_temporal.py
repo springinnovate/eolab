@@ -20,35 +20,15 @@ from eolab_app.raster.temporal import (
 
 @pytest.fixture
 def observation(tmp_path: Path) -> TemporalObservation:
-    """Write three global observations in their published longitude order.
+    """Describe one published observation without creating a source file.
 
     Args:
         tmp_path: Isolated archive directory.
 
     Returns:
-        First observation with populated polar rows and NoData elsewhere.
+        Time and grid metadata with a path for the test's native source.
     """
     transform = Affine(0.25, 0, -180.125, 0, -0.25, 90.125)
-    for index in range(3):
-        values = numpy.full((721, 1440), numpy.nan, dtype="float32")
-        values[:2] = numpy.arange(1440)[None, :] + index * 2000
-        with rasterio.open(
-            tmp_path / f"temperature_{index}.tif",
-            "w",
-            driver="GTiff",
-            height=721,
-            width=1440,
-            count=1,
-            dtype="float32",
-            crs="EPSG:4326",
-            transform=transform,
-            nodata=numpy.nan,
-            tiled=True,
-            blockxsize=32,
-            blockysize=32,
-            compress="deflate",
-        ) as target:
-            target.write(values, 1)
     time = datetime(2000, 1, 1, tzinfo=timezone.utc)
     return TemporalObservation(
         path=tmp_path / "temperature_0.tif",
@@ -69,8 +49,28 @@ def test_read_preserves_published_column_order(
     """Read published values unchanged and wrap equivalent point longitudes.
 
     Args:
-        observation: Global GeoTIFF with distinct column values.
+        observation: Global grid whose two polar rows receive distinct column values.
     """
+    with rasterio.open(
+        observation.path,
+        "w",
+        driver="GTiff",
+        height=721,
+        width=1440,
+        count=1,
+        dtype="float32",
+        crs=observation.crs,
+        transform=observation.transform,
+        nodata=observation.nodata,
+        tiled=True,
+        blockxsize=32,
+        blockysize=32,
+        compress="deflate",
+        SPARSE_OK=True,
+    ) as target:
+        polar_rows = numpy.tile(numpy.arange(1440, dtype="float32"), (2, 1))
+        target.write(polar_rows, 1, window=Window(0, 0, 1440, 2))
+
     with TemporalRasterDataset(observation) as dataset:
         numpy.testing.assert_array_equal(
             dataset.read(1, window=Window(718, 0, 4, 2)), [[718, 719, 720, 721]] * 2
@@ -87,12 +87,10 @@ def test_unreadable_observation_reports_native_failure(
     """Expose missing and corrupt TIFFs as actual source-read failures.
 
     Args:
-        observation: Published observation to make unreadable.
-        missing: Whether to remove the file or replace it with invalid bytes.
+        observation: Metadata pointing to the unreadable source.
+        missing: Leave the path absent or supply invalid TIFF bytes.
     """
-    if missing:
-        observation.path.unlink()
-    else:
+    if not missing:
         observation.path.write_bytes(b"invalid TIFF")
     with pytest.raises(rasterio.errors.RasterioError):
         with TemporalRasterDataset(observation):

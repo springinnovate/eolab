@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { ModelsView } from "../../src/models/view.js";
 import { SummaryControlDocument, SUMMARY_MARKUP } from "../../test-support/processing/summary-document.js";
 import { ModelsController } from "../../src/models/controller.js";
+import { getModelInputHandler } from "../../src/models/input-handlers.js";
 import { VectorFilterControls } from "../../src/vector/filter-controls.js";
 import { createVectorMapLayerAdapter } from "../../src/vector/map-layer-adapter.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -33,7 +34,7 @@ function fixture(overrides = {}, viewOverride = null, visitorOptions = {}) {
     const storage = {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)};
     const tabContext = { label: "" };
     const controller = new ModelsController({api, jobs, view, storage, clock, ...visitorOptions, getContext: () => ({...context, vectors: context.vectors?.map(value => ({geometryKind: "polygon", ...value}))}),
-        onPageLocation: page => { tabContext.label = page.label; tabContext.page = page; },
+        onPageLocation: (page, setup) => { tabContext.label = page.label; tabContext.page = page; tabContext.setup = setup; },
         getCatalogItem: source => api.getCatalogItem(source),
         loadTemporalTimes: (...args) => api.loadTemporalTimes(...args),
         prepareVector: async source => ({selection: {...selection, filter: source.filter}, matched: 3, total: 8}), editVectorFilter: async request => { filterRequests.push(request); },
@@ -80,6 +81,7 @@ test("Raster clip captures every polygon group member and its own filter", async
     h.controller.refreshMapLayers();
     assert.equal(view.setup.run.disabled, false, "reopening both filtered views preserves the group");
     await h.controller.submit();
+    assert.equal(h.tabContext.setup, null, "Accepted runs leave the open panel list");
     assert.deepEqual(h.submitted[0].inputs.area, {
         kind: "polygonGroup", name: "River basins",
         members: [north, south].map(({label, selection}) => ({label, selection})),
@@ -118,7 +120,7 @@ test("published model choices govern search, retained setup and duplication whil
     assert.equal(view.run.duplicate.disabled, false);
     h.controller.navigate("library");
     h.api.discoverModels = async () => recipes;
-    const libraryTitles = () => view.elements["library-items"].children.map(button => button.children[0].children[0].textContent);
+    const libraryTitles = () => view.elements["library-items"].querySelectorAll("strong").map(title => title.textContent);
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
     const startTool = view.document.querySelector("#open-models");
     const resumeSetup = view.document.querySelector("#resume-model-setup");
@@ -133,7 +135,7 @@ test("published model choices govern search, retained setup and duplication whil
     view.elements.query.value = "";
     view.elements.query.dispatchEvent(new Event("input"));
     assert.deepEqual(libraryTitles(), [model.title, newer.title]);
-    view.elements["library-items"].children[1].dispatchEvent(new Event("click"));
+    view.elements["library-items"].querySelectorAll("button")[1].click();
     const previousRunButton = view.setup.run;
     assert.equal(resumeSetup.hidden, false);
     assert.match(view.resumeLabel.textContent, /New summary/);
@@ -141,9 +143,8 @@ test("published model choices govern search, retained setup and duplication whil
     assert.equal(h.controller.state.page, "library");
     assert.equal(resumeSetup.hidden, true);
     assert.equal(view.document.activeElement, view.elements.heading);
-    assert.match(view.elements["library-status"].textContent, /no models for new runs/);
+    assert.match(view.elements["library-status"].textContent, /no data tools/);
     assert.equal(startTool.hidden, true);
-    assert.equal(resumeSetup.hidden, true);
     assert.equal(viewRuns.hidden, false);
     viewRuns.dispatchEvent(new Event("click"));
     assert.equal(h.controller.state.page, "runs");
@@ -162,7 +163,7 @@ test("published model choices govern search, retained setup and duplication whil
     await h.controller.cancelRun();
     assert.deepEqual(h.cancelled, [job().jobId]);
     h.controller.setAllowedModelIds([model.id, "retired-tool"]);
-    assert.match(view.elements["library-status"].textContent, /unavailable.*publisher/);
+    assert.match(view.elements["library-status"].textContent, /data tools is unavailable/);
     assert.equal(view.run.duplicate.hidden, false);
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.draft.model.version, model.version);
@@ -170,7 +171,7 @@ test("published model choices govern search, retained setup and duplication whil
     assert.deepEqual(h.submitted.map(request => request.model.id), [model.id]);
 
     h.controller.navigate("library");
-    const previousVersionButton = view.elements["library-items"].children[1];
+    const previousVersionButton = view.elements["library-items"].querySelectorAll("button")[1];
     previousVersionButton.dispatchEvent(new Event("click"));
     h.controller.setActive(false);
     recipes.splice(recipes.indexOf(newer), 1);
@@ -193,7 +194,7 @@ test("reopening Data tools clears recovered discovery and history errors on thei
     h.controller.setActive(false);
     h.api.discoverModels = async () => [model];
     await h.controller.open();
-    assert.equal(view.elements["library-items"].children[0].children[0].children[0].textContent, model.title);
+    assert.equal(view.elements["library-items"].querySelector("strong").textContent, model.title);
     assert.equal(view.elements.error.textContent, "");
     h.controller.navigate("runs");
     await new Promise(resolve => setImmediate(resolve));
@@ -218,7 +219,7 @@ test("reopening Data tools clears recovered discovery and history errors on thei
     view.elements["refresh-runs"].click(); await new Promise(setImmediate);
     h.jobs.notify();
     assert.equal(view.elements["runs-list"].children.length, 0, "a refresh removes runs deleted or pruned in another tab");
-    assert.match(view.elements["runs-status"].textContent, /No data tool runs/);
+    assert.match(view.elements["runs-status"].textContent, /No runs in this browser/);
     assert.deepEqual(statusReads.map(ids => ids.sort()), [[finished.jobId, expired.jobId]]);
     view.elements["refresh-runs"].click(); await new Promise(setImmediate);
     assert.equal(statusReads.length, 1, "an already-current history needs no additional status read");
@@ -289,11 +290,12 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     const openers = {library: doc.querySelector("#open-models"), setup: doc.querySelector("#resume-model-setup"),
         runs: doc.querySelector("#open-model-runs")};
     assert.equal(openers.setup.hidden, true);
+    assert.equal(h.tabContext.setup, null);
     openers.runs.click();
     assert.equal(h.controller.state.page, "runs");
     assert.equal(doc.activeElement, view.elements.heading);
     openers.library.click();
-    view.elements["library-items"].children[0].dispatchEvent(new Event("click"));
+    view.elements["library-items"].querySelector("button").click();
     const draft = h.controller.state.draft, setup = view.setup, setupVisit = h.tabContext.page;
     assert.equal(view.elements["setup-heading"].textContent, model.title);
     assert.equal(h.tabContext.label, model.title);
@@ -305,14 +307,20 @@ test("Models navigation retains an unfinished setup and focuses actual model and
         openers[page].click();
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(h.controller.state.page, page);
-        assert.equal(h.tabContext.label, { library: "Data tool library", setup: model.title, runs: "Runs" }[page]);
+        assert.equal(h.tabContext.label, { library: "Data tools", setup: model.title, runs: "Runs" }[page]);
         assert.equal(doc.activeElement, page === "setup" ? view.elements["setup-heading"] : view.elements.heading);
         assert.equal(openers.setup.hidden, false);
+        assert.equal(h.tabContext.setup.key, setupVisit.key);
+        assert.match(h.tabContext.setup.detail, /My unfinished analysis/);
         assert.equal(h.controller.state.draft, draft);
         assert.equal(view.setup, setup);
         assert.equal(setup.label.value, "My unfinished analysis");
         assert.equal(setup.parameters.summary.value, "mean(a)");
     }
+    openers.library.click();
+    view.elements["library-items"].querySelector("button").click();
+    assert.equal(view.setup.label.value, "My unfinished analysis", "Choosing an open tool resumes its inputs");
+    assert.equal(view.setup.parameters.summary.value, "mean(a)");
     view.document.querySelector("#open-model-runs").click();
     await new Promise(resolve => setImmediate(resolve));
     view.runCards.get(saved.jobId).button.dispatchEvent(new Event("click"));
@@ -337,6 +345,10 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     h.controller.chooseModel(model);
     assert.equal(setupVisit.available(), false, "Choosing a new setup must retire the earlier draft");
     assert.equal(runVisit.available(), true);
+    openers.library.click();
+    view.elements.close.click();
+    assert.equal(h.tabContext.setup, null);
+    assert.equal(h.controller.state.page, "library");
     assert.equal(h.submitted.length, 0);
 });
 
@@ -397,7 +409,7 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const names = fields.children.at(-2);
     assert.equal(fields.children.at(-1), run);
     assert.equal(names.contains(label), true);
-    assert.equal(names.querySelector("label").textContent, "Run and output name");
+    assert.equal(names.querySelector("label").textContent, "Run name");
     label.focus();
     for (const invalid of ["   ", "🌳".repeat(81)]) {
         change(label, invalid, "input");
@@ -419,6 +431,18 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     assert.equal(h.submitted[0].label, "Sabah biomass gain");
     assert.equal(h.submitted[0].inputs.calculation.expression, "min(a, c)^2");
     assert.deepEqual(h.submitted[0].inputs.calculation.layers.map(row => row.alias), ["a", "c"]);
+    const saved = structuredClone(h.submitted[0].inputs.calculation);
+    saved.layers[0].resampling = "overview";
+    const handler = getModelInputHandler(calculator.inputs.calculation);
+    assert.match(handler.describe(saved), /a \(Raster pyramid\)/);
+    const restored = handler.createDraft(calculator.inputs.calculation, h.context);
+    handler.restore(restored, saved);
+    editor.render(restored);
+    assert.equal(editor.rows.get("a").method.value, "overview");
+    assert.deepEqual(handler.capture(restored), saved);
+    saved.expression = "sum_available((a<=110.6),(c>=0.6213))";
+    handler.restore(restored, saved);
+    assert.deepEqual(handler.capture(restored), saved);
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {
@@ -1251,7 +1275,7 @@ test("Keep, Escape and an incomplete history read send no deletions", async t =>
     };
     await view.handlers.onClearRuns(); await view.handlers.onConfirmClearRuns();
     assert.equal(controls["clear-dialog"].open, false);
-    assert.match(controls.error.textContent, /Could not list all finished runs.*History unavailable/);
+    assert.match(controls.error.textContent, /Couldn’t list all finished runs.*History unavailable/);
     assert.equal(deletes, 0);
     assert.deepEqual(h.controller.state.runs, [ready]);
 
@@ -1338,7 +1362,7 @@ test("expired focused Undo notices return to visible list navigation", async t =
         assert.equal(h.controller.state.page, page);
         assert.equal(doc.activeElement, view.elements.heading);
         assert.equal(view.elements.heading.hidden, false);
-        assert.equal(view.elements.heading.textContent, page === "runs" ? "View runs" : "Start a data tool");
+        assert.equal(view.elements.heading.textContent, page === "runs" ? "View runs" : "Data tools");
         h.controller.render();
         assert.equal(doc.activeElement, view.elements.heading, "subsequent rendering retains visible focus");
     }
@@ -1491,14 +1515,14 @@ test("named raster and vector controls preserve distinct inputs through refresh,
     assert.match(view.setup.inputs.reference.areaDescription.textContent, /BASIN equals "South"/);
     for (const name of ["observed", "expected"]) {
         assert.equal(view.setup.inputs[name].reason.hidden, false);
-        assert.match(view.setup.inputs[name].reason.textContent, /Copied from the original run/);
+        assert.match(view.setup.inputs[name].reason.textContent, /From the original run/);
     }
     view.setup.inputs.observed.source.value = modelSourceKey(h.context.rasters[1]);
     view.setup.inputs.observed.source.dispatchEvent(new Event("change"));
     h.controller.refreshMapLayers();
     assert.equal(view.setup.inputs.observed.reason.hidden, true);
     assert.equal(view.setup.inputs.observed.reason.textContent, "");
-    assert.match(view.setup.inputs.expected.reason.textContent, /Copied from the original run/);
+    assert.match(view.setup.inputs.expected.reason.textContent, /From the original run/);
     assert.equal(h.submitted.length, 1);
     h.controller.destroy();
 });
@@ -1597,9 +1621,9 @@ test("run sending and uncertain recovery name the original request through reloa
     assert.equal(captured.utcOffsetMinutes, 0 - new Date().getTimezoneOffset());
     assert.equal(captured.label, "KAZA 2018");
     assert.equal(view.elements.error.textContent, "Connection lost");
-    assert.match(view.elements["recovery-message"].textContent, /couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(view.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
     assert.equal(view.elements.recover.hidden, false);
-    assert.match(SUMMARY_MARKUP, /id="models-recover"[^>]*>Retry starting run</);
+    assert.match(SUMMARY_MARKUP, /id="models-recover"[^>]*>Check run</);
     h.controller.chooseModel(model); h.controller.editDraft({label: "Different draft"});
     assert.match(view.elements["recovery-message"].textContent, /KAZA 2018/);
     const nextView = new ModelsView(new SummaryControlDocument());
@@ -1610,7 +1634,7 @@ test("run sending and uncertain recovery name the original request through reloa
     }}, nextView); t.after(() => next.controller.destroy());
     next.controller.storage = h.storage; next.controller.start();
     assert.equal(nextView.elements.error.hidden, true);
-    assert.match(nextView.elements["recovery-message"].textContent, /couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(nextView.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
     const retry = nextView.elements.recover;
     retry.focus();
     const retrying = next.controller.submit(true);
@@ -1626,7 +1650,7 @@ test("run sending and uncertain recovery name the original request through reloa
     assert.equal(retry.hidden, false);
     assert.equal(retry.getAttribute("aria-disabled"), "false");
     assert.equal(nextView.elements.error.textContent, "Connection lost again");
-    assert.match(nextView.elements["recovery-message"].textContent, /couldn’t confirm whether “KAZA 2018” started/);
+    assert.match(nextView.elements["recovery-message"].textContent, /Couldn’t confirm whether “KAZA 2018” started/);
     const completing = next.controller.submit(true);
     acceptRetry(job()); await completing;
     assert.deepEqual(next.submitted, [captured, captured]); assert.equal(next.controller.state.pending, null);
@@ -1674,7 +1698,7 @@ test("late submission and saved-input replies cannot replace a newly selected dr
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(view.run.status.textContent, "Sampling raster · 2 of 4 blocks");
     assert.equal(view.run.cancel.hidden, false);
-    assert.equal(view.run.inputsBody.textContent, "Reading saved inputs…");
+    assert.equal(view.run.inputsBody.textContent, "Loading inputs…");
     assert.equal(view.run.duplicate.disabled, true);
     h.controller.chooseModel(model); savedInputs.resolve(invocation); await reading;
     assert.equal(h.controller.state.page, "setup"); assert.equal(h.controller.state.invocation, null);

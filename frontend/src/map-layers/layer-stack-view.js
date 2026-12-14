@@ -34,7 +34,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} key Stable retained-layer identity.
  * @property {string} label Current display name.
  * @property {boolean} isCustom Whether this is a user-created Custom layer rather than an ordinary Catalog layer.
- * @property {"upload"|"catalog"|"runArtifact"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
+ * @property {"upload"|"catalog"|"runArtifact"|"sessionPin"|"sharedPin"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
  * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
  * @property {string} datasetKind Owner-reported layer type.
@@ -58,6 +58,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {boolean} [canInfo] Omit the details action when false.
  * @property {boolean} [canAddView] Offer an independent view of the same source.
  * @property {boolean} [addingView] The requested additional view is being prepared.
+ * @property {boolean} [downloading] The whole vector layer is being downloaded.
  * @property {boolean} [filterActive] A filter is currently applied.
  * @property {string} [filterStatus] Actionable filter result summary.
  * @property {{label:string,description:string}|null} [roleBadge] Analysis role supplied by the owner.
@@ -93,7 +94,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key:string,report:(message:string,cancel:(()=>void)|null)=>void)=>void} onZoomFiltered Fit the map to this entry's matches and report progress at its button.
  * @property {(key: string) => void} [onCalculateFields] Open the vector field calculator through composition.
  * @property {(key: string) => void} [onEditGeometry] Open the selected layer's polygon editor.
- * @property {(key: string) => void} [onDownload] Review a raster clip through composition.
+ * @property {(key: string) => void} [onDownload] Download a vector layer or review raster download options.
  * @property {(key: string) => void} [onCalculate] Open raster summarization through composition.
  * @property {(key: string) => void} [onAddView] Add an independent view of the same source.
  * @property {(key: string) => void} onZoom Fit the map to one retained layer.
@@ -139,11 +140,16 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
+     * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
-    constructor(documentContext = globalThis.document, { allowRemoval = true } = {}) {
+    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
+        this.onLassoHere = onLassoHere;
+        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
+        this.lassoRows = new Map();
+        this.lasso = {key:null, keys:[], count:0};
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
         this.dataUndo.addEventListener("click", () => {
@@ -411,6 +417,7 @@ export class MapLayerStackView {
             return;
         }
         this.#hideActionTooltip();
+        this.lassoRows.clear();
         const preserveViewport = (requestedFocus === null || ["visibility", "copy-style", "paste-style"].includes(requestedFocus.action)) &&
             layers.length === this.layers.length &&
             layers.every((layer, index) => layer.key === this.layers[index].key);
@@ -446,12 +453,18 @@ export class MapLayerStackView {
         const retainLocalFocus = !requestedFocus && (this.renameEditor?.form.contains(focusedControl) || layers.some(layer => layer.controls?.contains(focusedControl) || layer.primaryControl?.contains(focusedControl) || layer.detailsControl === focusedControl));
         const retainedFocus = requestedFocus ?? this.#readFocusedAction();
         const focusTargets = new Map();
+        const names = new Set(), repeated = new Set();
+        for (const {label} of layers) {
+            if (names.has(label)) repeated.add(label);
+            names.add(label);
+        }
         const rows = layers.map((layer, index) => this.#buildRow(
             layer,
             index,
             layers.length,
             activeKey,
-            focusTargets
+            focusTargets,
+            repeated.has(layer.label)
         ));
         const display = rows.map((row, index) => ({ row, layer: layers[index], groupId: layers[index].group?.id }));
         for (const [removal, card] of this.removalCards) {
@@ -477,6 +490,7 @@ export class MapLayerStackView {
             row.prepend(heading);
         });
         this.list.replaceChildren(...display.map(card => card.row));
+        if (this.lasso.key !== null) this.setLassoTarget(this.lasso.key, this.lasso.keys, this.lasso.count);
         this.root.hidden = display.length === 0;
         if (preserveViewport) {
             const replacement = rows.find(row => row.dataset.layerKey === anchor?.dataset.layerKey);
@@ -534,11 +548,13 @@ export class MapLayerStackView {
      * Show an error or keyboard instruction below the layer list. Pass an empty string to clear it.
      *
      * @param {string} message Visible feedback, also announced to screen readers.
+     * @param {{reveal?: boolean}} [options] Scroll the message into view for an offscreen result.
      * @return {void}
      */
-    setStatus(message) {
+    setStatus(message, {reveal = false} = {}) {
         this.status.classList.remove("visually-hidden");
         this.status.textContent = message;
+        if (reveal) this.status.scrollIntoView({block: "nearest"});
     }
 
     /**
@@ -594,7 +610,7 @@ export class MapLayerStackView {
                 const zoom = this.documentContext.createElement("button");
                 zoom.type = "button";
                 zoom.className = "analysis-panel-action map-filter-zoom";
-                zoom.textContent = "Zoom to matches";
+                zoom.textContent = "Zoom to filtered features";
                 zoom.id = `map-filter-zoom-${encodeURIComponent(layer.key)}`;
                 zoom.setAttribute("aria-labelledby", `${zoom.id} ${label.id}`);
                 zoom.setAttribute("aria-controls", "map");
@@ -603,7 +619,7 @@ export class MapLayerStackView {
                     if (cancelZoom) { cancelZoom(); return; }
                     this.handlers?.onZoomFiltered?.(layer.key, (message, cancel) => {
                         cancelZoom = cancel;
-                        zoom.textContent = cancel ? "Cancel zoom" : "Zoom to matches";
+                        zoom.textContent = cancel ? "Cancel zoom" : "Zoom to filtered features";
                         status.textContent = message;
                     });
                 });
@@ -647,6 +663,7 @@ export class MapLayerStackView {
      * @param {number} layerCount Total retained layers.
      * @param {string|null} activeKey Active layer key.
      * @param {Map<string,Element>} focusTargets Rendered focus targets.
+     * @param {boolean} duplicateName Include the position for layers that share a display name.
      * @return {HTMLLIElement} Complete accessible row.
      */
     #buildRow(
@@ -654,13 +671,11 @@ export class MapLayerStackView {
         index,
         layerCount,
         activeKey,
-        focusTargets
+        focusTargets,
+        duplicateName
     ) {
         const typeLabel = layer.typeLabel ?? ({ raster: "Raster", vector: "Vector", annotation: "Shared layer" }[layer.datasetKind] ?? "Layer");
-        const accessibleName = (layer.item === null
-            ? `${layer.label}; ${typeLabel.toLowerCase()}${typeLabel.toLowerCase().endsWith("layer") ? "" : " layer"}${layer.group ? ` from ${layer.group.label}` : ""}`
-            : `${layer.label}; Catalog Item ${layer.item.collection} / ${layer.item.id}`) +
-            (layer.isCustom ? "; Custom" : "");
+        const accessibleName = duplicateName ? `${layer.label} (layer ${index + 1})` : layer.label;
         const row = this.documentContext.createElement("li");
         row.className = "raster-layer-row";
         row.classList.toggle("is-custom-layer", Boolean(layer.isCustom));
@@ -698,7 +713,12 @@ export class MapLayerStackView {
         const kind = this.documentContext.createElement("span");
         kind.className = "map-layer-kind";
         kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
-        kind.title = `${layer.sourceOrigin === "upload" ? "Your uploads" : layer.isCustom ? "Custom" : "Catalog"} · ${typeLabel}`;
+        kind.classList.toggle("is-session-pin", layer.sourceOrigin === "sessionPin");
+        const origin = layer.sourceOrigin === "upload" ? "Your uploads" :
+            layer.sourceOrigin === "runArtifact" || layer.group ? "Run result" :
+            layer.datasetKind === "annotation" || layer.sourceOrigin === "sessionPin" || layer.sourceOrigin === "sharedPin" ? "" :
+            layer.isCustom ? "Duplicate" : "Catalog";
+        kind.title = [origin, typeLabel].filter(Boolean).join(" · ");
         const canRename = layer.item !== null || Boolean(layer.sourceName);
         if (this.renameEditor?.key === layer.key) {
             this.renameEditor.updatePreview();
@@ -722,7 +742,7 @@ export class MapLayerStackView {
         const stylePreview = this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
             () => this.handlers?.onZoom(layer.key), focusTargets);
-        const informationLabel = `${typeLabel} information`;
+        const informationLabel = "Layer details";
         layerActions.append(this.#button(informationLabel, `${informationLabel} for ${accessibleName}`,
             layer.key, "info", () => this.handlers?.onInfo(layer), focusTargets));
         if (this.handlers?.onShareLayer && (layer.item || layer.sourceOrigin === "catalog" || layer.datasetKind === "annotation")) {
@@ -733,7 +753,7 @@ export class MapLayerStackView {
         }
         if (layer.item === null && layer.canInfo && !layer.detailsControl) {
             const sourceLabel = layer.sourceOrigin === "upload" ? "Manage upload" :
-                layer.sourceOrigin === "runArtifact" || layer.group ? "View source run" : "Source information";
+                layer.sourceOrigin === "runArtifact" || layer.group ? "View run" : "Dataset details";
             layerActions.append(this.#button(sourceLabel, `${sourceLabel} for ${layer.label}`,
                 layer.key, "source-info", () => this.handlers?.onSourceInfo(layer.key), focusTargets));
         }
@@ -741,7 +761,7 @@ export class MapLayerStackView {
             layerActions.append(this.#button("Rename layer", `Rename ${accessibleName}`, layer.key, "menu-rename",
                 () => this.#openRenameEditor(layer), focusTargets, "rename"));
             if (layer.customName) {
-                layerActions.append(this.#button("Use source name", `Use source name: ${layer.sourceName}`,
+                layerActions.append(this.#button("Restore original name", `Restore original name: ${layer.sourceName}`,
                     layer.key, "reset-name", () => {
                         if (this.renameEditor?.key === layer.key) this.renameEditor = null;
                         this.#toggleDetails(layer.key, false);
@@ -769,17 +789,28 @@ export class MapLayerStackView {
             edit.setAttribute("aria-haspopup", "dialog");
             layerActions.append(edit);
         }
-        if (layer.capabilities?.calculations) {
+        const vector = layer.datasetKind === "vector";
+        if (vector || layer.capabilities?.calculations) {
+            const filteredLabel = vector && layer.filterActive ? "Download whole layer" : null;
+            const label = layer.downloading ? "Downloading…" : filteredLabel ?? "Download";
+            const name = filteredLabel ?? (vector ? "Download vector" : "Download raster");
             const download = this.#button(
-                "Download", `Download raster: ${accessibleName}`, layer.key,
-                "download", () => this.handlers?.onDownload?.(layer.key), focusTargets,
+                label, `${name}: ${accessibleName}`, layer.key,
+                "download", () => {
+                    if (!layer.downloading) this.handlers?.onDownload?.(layer.key);
+                }, focusTargets,
             );
-            download.setAttribute("aria-haspopup", "dialog");
-            download.setAttribute("aria-expanded", "false");
+            if (vector) {
+                download.setAttribute("aria-busy", String(Boolean(layer.downloading)));
+                download.setAttribute("aria-disabled", String(Boolean(layer.downloading)));
+            } else {
+                download.setAttribute("aria-haspopup", "dialog");
+                download.setAttribute("aria-expanded", "false");
+            }
             layerActions.append(download);
         }
         if (this.allowRemoval && layer.canAddView) {
-            const actionLabel = `Duplicate ${layer.datasetKind}`;
+            const actionLabel = "Duplicate layer";
             const addView = this.#button(
                 layer.addingView ? "Duplicating…" : actionLabel,
                 `${actionLabel}: ${accessibleName}`, layer.key, "add-view",
@@ -796,7 +827,7 @@ export class MapLayerStackView {
         }
         if (this.allowRemoval && layer.datasetKind === "vector") {
             const enabled = layer.isCustom && layer.canCalculateFields;
-            const help = !layer.isCustom ? "Duplicate this vector to calculate custom fields."
+            const help = !layer.isCustom ? "Duplicate this layer to calculate fields."
                 : enabled ? "Field calculator" : "Field calculator is unavailable for this vector.";
             const calculator = this.#button(
                 "Field calculator", `Field calculator for ${layer.label}`, layer.key, "field-calculator",
@@ -837,13 +868,15 @@ export class MapLayerStackView {
             const removeFromMap = () => { this.handlers?.onRemove(layer.key); };
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
-            const menuRemove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
+            const removeLabel = layer.sourceOrigin === "sessionPin" ? "Unpin layer" : "Remove from map";
+            const menuRemove = this.#button(removeLabel, `${removeLabel}: ${accessibleName}`, layer.key,
                 "menu-remove", removeFromMap, focusTargets);
             menuRemove.classList.add("layer-remove-action");
             details.panel.append(menuRemove);
         }
         row.append(details.panel);
         title.append(kind);
+        this.lassoRows.set(layer.key, {row, kind, label:kind.textContent});
         if (layer.filterStatus) {
             const filterStatus = this.#button(
                 layer.filterStatus, `Edit filter for ${accessibleName}: ${layer.filterStatus}`,
@@ -896,7 +929,7 @@ export class MapLayerStackView {
         details.append(copyStyle, this.#buildActionTooltip(copyStyle, clipboard.canCopy
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
         if (clipboard.canPaste || clipboard.pasting) {
-            const paste = this.#button("Paste", `Paste style onto ${accessibleName}`, layer.key, "paste-style",
+            const paste = this.#button("Paste style", `Paste style onto ${accessibleName}`, layer.key, "paste-style",
                 () => { if (clipboard.canPaste && !clipboard.pasting) this.handlers?.onPasteStyle(layer.key); }, focusTargets);
             paste.setAttribute("aria-disabled", String(clipboard.pasting));
             paste.setAttribute("aria-busy", String(clipboard.pasting));
@@ -965,6 +998,45 @@ export class MapLayerStackView {
             for (const [otherKey, other] of this.details) {
                 if (otherKey !== key && other.expanded) this.#toggleDetails(otherKey, false);
             }
+        }
+    }
+
+    /** Build a copy of the current legend key for a layer picker.
+     * @param {string} key Retained layer identity.
+     * @return {HTMLSpanElement|null} Legend at the same opacity as the map row, if available.
+     */
+    layerPalette(key) {
+        const layer = this.layers.find(item => item.key === key);
+        return layer ? this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
+    }
+
+    /** Show the lasso target or a switch action on eligible vector rows without rebuilding the list.
+     * @param {string|null} key Active lasso target or null when another map tool owns the pointer.
+     * @param {string[]} keys Eligible retained view identities.
+     * @param {number} count Selected features on the target layer.
+     * @return {void}
+     */
+    setLassoTarget(key, keys, count) {
+        if (key === null && this.lasso.key === null) return;
+        this.lasso = {key, keys, count};
+        const eligible = new Set(keys);
+        for (const [id, {row, kind, label}] of this.lassoRows) {
+            const active = key === id;
+            const state = active ? 'active' : key && eligible.has(id) ? 'available' : '';
+            if (!active && (kind.dataset.lasso ?? '') === state) continue;
+            kind.dataset.lasso = state;
+            row.classList.toggle("is-lasso-target", active);
+            if (active) {
+                kind.textContent = "Lasso active" + (count ? ` · ${count.toLocaleString()} selected` : "");
+            } else if (state === 'available') {
+                const change = this.documentContext.createElement("button");
+                change.type = "button";
+                change.textContent = "Lasso here";
+                change.setAttribute("aria-label", "Lasso here on " + row.getAttribute("aria-label"));
+                change.addEventListener("click", () => this.onLassoHere(id));
+                kind.textContent = "Map only · ";
+                kind.append(change);
+            } else kind.textContent = label;
         }
     }
 
@@ -1320,7 +1392,7 @@ export class MapLayerStackView {
         if (!select) {
             const label = this.documentContext.createElement("label");
             label.className = "layer-position";
-            label.append("Drawing position ");
+            label.append("Layer position ");
             select = this.documentContext.createElement("select");
             for (const [position, layer] of this.layers.entries()) {
                 const option = this.documentContext.createElement("option");

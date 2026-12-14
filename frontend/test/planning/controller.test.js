@@ -7,13 +7,6 @@ const LAYER_ID = "20000000-0000-4000-8000-000000000001";
 const INTERVENTION_ID = "30000000-0000-4000-8000-000000000001";
 const DRAWING_ID = "50000000-0000-4000-8000-000000000001";
 
-/** Return an externally completed operation for race tests. @return {{promise:Promise<unknown>,resolve:Function,reject:Function}} Deferred operation. */
-function deferred() {
-    let resolve, reject;
-    const promise = new Promise((accept, decline) => { resolve = accept; reject = decline; });
-    return {promise, resolve, reject};
-}
-
 /** Create a portable custom vector definition with ordinary filter state.
  * @param {string} [item="parcels"] Catalog item. @return {Object} Portable definition.
  */
@@ -130,7 +123,7 @@ test("removed layer remains unavailable and prevents saving instead of substitut
 });
 
 test("ID validation survives filter edits but ignores late results after changing original field", async () => {
-    const checks = [deferred(), deferred()]; let calls = 0;
+    const checks = [Promise.withResolvers(), Promise.withResolvers()]; let calls = 0;
     const f = fixture({validateIds: () => checks[calls++].promise}); configure(f.controller);
     const first = f.controller.checkIds(); f.definitions.get("view-a").filter.enabled = true; f.controller.refreshMapLayers();
     checks[0].resolve({featureCount: 100}); await first; assert.equal(f.view.state.idCheck.phase, "valid");
@@ -141,7 +134,7 @@ test("ID validation survives filter edits but ignores late results after changin
 
 test("new draft and returning to library both ignore a late tool response", async () => {
     for (const navigation of ["newTool", "showLibrary"]) {
-        const response = deferred(), f = fixture({get: () => response.promise});
+        const response = Promise.withResolvers(), f = fixture({get: () => response.promise});
         const loading = f.controller.loadTool(TOOL_ID); f.controller[navigation]();
         response.resolve(f.record); await loading;
         assert.equal(f.restores.length, 0); assert.equal(f.view.state.loading, false);
@@ -151,7 +144,7 @@ test("new draft and returning to library both ignore a late tool response", asyn
 });
 
 test("new draft invalidates an in-progress map restoration and ignores its late bindings", async () => {
-    const restoration = deferred(), f = fixture(); let isCurrent;
+    const restoration = Promise.withResolvers(), f = fixture(); let isCurrent;
     f.controller.restoreLayers = (_layers, current) => { isCurrent = current; return restoration.promise; };
     const loading = f.controller.loadTool(TOOL_ID); await Promise.resolve(); assert.equal(isCurrent(), true);
     f.controller.newTool(); assert.equal(isCurrent(), false);
@@ -168,7 +161,7 @@ test("revision conflict preserves draft edits and saved revision for an explicit
 });
 
 test("map filter edit during save stays dirty against the version actually saved", async () => {
-    const pending = deferred(); let submitted;
+    const pending = Promise.withResolvers(); let submitted;
     const f = fixture({create: document => { submitted = document; return pending.promise; }}); configure(f.controller);
     const saving = f.controller.save(); f.definitions.get("view-a").filter.enabled = true; f.controller.refreshMapLayers();
     pending.resolve({...f.record, ...submitted}); await saving;
@@ -195,7 +188,7 @@ test("successful save ignores server object-key ordering but still notices chang
 
 test("drawn parcels use automatic IDs and prepare their source once before a same-layer tool save", async () => {
     const f = fixture({validateIds: async () => { throw new Error("Drawings must not use the Catalog ID endpoint"); }});
-    const choice = addDrawing(f), preparation = deferred(), preparedKeys = [];
+    const choice = addDrawing(f), preparation = Promise.withResolvers(), preparedKeys = [];
     f.controller.prepareLayers = keys => { preparedKeys.push(keys); return preparation.promise; };
     configure(f.controller, choice.key); f.controller.chooseLayer("aoi", choice.key);
     assert.equal(f.view.state.draft.parcelIdField, "id");
@@ -256,7 +249,7 @@ test("invalid form choices never create a drawing source and preparation failure
 
 test("a disappearing drawing or destroyed editor cannot submit a tool after source preparation", async () => {
     for (const change of ["remove", "destroy"]) {
-        const f = fixture(), choice = addDrawing(f), preparation = deferred();
+        const f = fixture(), choice = addDrawing(f), preparation = Promise.withResolvers();
         configure(f.controller, choice.key);
         f.controller.prepareLayers = () => preparation.promise;
         const saving = f.controller.save();
@@ -269,7 +262,7 @@ test("a disappearing drawing or destroyed editor cannot submit a tool after sour
 });
 
 test("drawn-source identity changes clear obsolete Catalog validation while preserving automatic IDs", async () => {
-    const pending = deferred(), f = fixture({validateIds: () => pending.promise}), first = addDrawing(f), second = addDrawing(f, "drawn-two");
+    const pending = Promise.withResolvers(), f = fixture({validateIds: () => pending.promise}), first = addDrawing(f), second = addDrawing(f, "drawn-two");
     configure(f.controller); const checking = f.controller.checkIds();
     f.controller.chooseLayer("parcels", first.key);
     pending.resolve({featureCount: 99}); await checking;

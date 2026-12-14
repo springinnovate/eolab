@@ -366,10 +366,23 @@ async def deliver_intersection_result(
     if "lasso" in data:
         from eolab_app.vector.lasso import deliver_lasso_features
 
+        fully_inside = 0
+
+        def count_covered(covered: bool) -> None:
+            """Count whole features covered by the lasso without retaining shapes.
+
+            Args:
+                covered: Whether every part of this match falls within the lasso.
+            """
+            nonlocal fully_inside
+            if covered:
+                fully_inside += 1
+
         with _limit_memory():
             original = await read_original(data["target"])
             matches = match_features(
-                original, {}, VectorFilter(), required_area=shape(data["lasso"])
+                original, {}, VectorFilter(), required_area=shape(data["lasso"]),
+                on_area_match=None if data["locationsOnly"] else count_covered,
             )
         await deliver_lasso_features(
             client,
@@ -378,6 +391,7 @@ async def deliver_intersection_result(
             original,
             tuple(sorted(matches.ids)),
             locations_only=data["locationsOnly"],
+            fully_inside=None if data["locationsOnly"] else fully_inside,
         )
         return
     with _limit_memory():

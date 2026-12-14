@@ -132,7 +132,7 @@ export class VectorFilterControls {
     }
 
     /**
-     * Edit the chosen vector's current filter, discarding unapplied edits from a closed editor.
+     * Resume the open map filter for this layer or start editing its current filter.
      * @param {string} key Layer or composed analysis-target identity.
      * @param {Object|null} [action=null] Explicit analysis action supplied by composition.
      * @param {(filter:Object,isCurrent:()=>boolean)=>Promise<Object|null>} action.apply Apply the predicate while this attempt is current.
@@ -143,10 +143,17 @@ export class VectorFilterControls {
      * @param {string} [action.help] Description of the action's effect.
      * @param {string} [action.filterLabel] Name for the action's applied predicate.
      * @param {()=>void} [action.onClose] Release action-owned preparation when the panel closes or changes targets.
+     * @return {void}
      */
     open(key, action = null) {
         const target = this.getTarget(key);
         if (!target) return;
+        if (!this.host && action === null && this.action === null && this.key === key) {
+            this.opener = this.document.activeElement;
+            this.refresh();
+            this.inspection.showFilter(target.label);
+            return;
+        }
         if (this.key !== null) {
             this.action?.onClose?.();
             if (this.timer !== null) void this.#apply();
@@ -162,10 +169,10 @@ export class VectorFilterControls {
         this.action = action;
         this.cancelButton.hidden = true;
         this.generation++;
-        this.applyButton.textContent = action?.applyLabel ?? (action ? "Use filtered features & calculate" : "Apply filter");
+        this.applyButton.textContent = action?.applyLabel ?? (action ? "Use filtered features & calculate" : "Apply now");
         this.help.textContent = action?.help ?? (action
-            ? "Use every matching polygon as the sampling area and calculate configured statistics. The sampling filter is independent of map styling and visibility."
-            : "Counts cover the whole layer. Filtering also applies to labels, feature inspection, and new feature plots. Colors and class ranges stay the same.");
+            ? "Use all matching polygons, including hidden ones."
+            : "Counts cover the whole layer. Filters affect labels, inspection and new plots. Colors and ranges stay the same.");
         this.opener = this.document.activeElement;
         this.draft = structuredClone(action?.filter ?? target.filter ?? EMPTY_VECTOR_FILTER);
         this.title.textContent = target.label;
@@ -198,7 +205,7 @@ export class VectorFilterControls {
         this.applied.textContent = this.action
             ? `${this.action.filterLabel ?? "Sampling filter"}: ${vectorFilterSummary(this.action.filter ?? target.filter, layerName)}`
             : `Applied: ${vectorFilterSummary(target.filter, layerName)}`;
-        this.count.textContent = this.action ? "The complete selection is checked when you apply." : target.status || "All features are included.";
+        this.count.textContent = this.action ? "" : target.status || "";
         this.add.disabled = (!this.getPolygonLayers && !target.fields.length) || this.draft.rules.length >= MAX_VECTOR_FILTER_RULES;
         if (this.conditionChoices) this.conditionChoices.children[0].disabled = !target.fields.length;
     }
@@ -327,7 +334,7 @@ export class VectorFilterControls {
         this.#cancelTimer();
         if (!this.#validate()) return;
         if (this.action) { this.refresh(); return; }
-        this.status.textContent = "Changes will apply automatically…";
+        this.status.textContent = "";
         if (immediate) void this.#apply();
         else this.timer = this.setTimer(() => { this.timer = null; void this.#apply(); }, 450);
         this.refresh();
@@ -349,7 +356,7 @@ export class VectorFilterControls {
             this.applyButton.disabled = false;
             return candidate;
         } catch (error) {
-            this.status.textContent = `${error.message} The previous applied filter remains in use.`;
+            this.status.textContent = `${error.message} The previous filter is still active.`;
             this.status.classList.add("is-error");
             this.applyButton.disabled = true;
             return null;
@@ -378,12 +385,12 @@ export class VectorFilterControls {
                 return;
             }
             if (key !== this.key || generation !== this.generation) return;
-            this.status.textContent = "Filter applied. Changes apply automatically.";
+            this.status.textContent = "";
             this.refresh();
         } catch (error) {
             if (key !== this.key || generation !== this.generation || attempt !== this.attempt || error.name === "AbortError") return;
-            this.status.textContent = action ? `${error.message} No new sampling area was selected.`
-                : `${error.message} The previous applied filter remains in use.`;
+            this.status.textContent = action ? error.message
+                : `${error.message} The previous filter is still active.`;
             this.status.classList.add("is-error");
         } finally {
             if (attempt === this.attempt) this.pendingAction = null;

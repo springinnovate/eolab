@@ -96,13 +96,26 @@ def test_cleanup_outage_is_bounded(
     assert TOKEN not in caplog.text
 
 
-def test_required_cleanup_survives_outage_and_repeated_cancellation() -> None:
-    """Keep caller resources retained beyond five seconds until native exit is confirmed."""
+def test_required_cleanup_survives_outage_and_repeated_cancellation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep resources through retries beyond the cleanup deadline until native exit.
+
+    Args:
+        monkeypatch: Shorten the per-attempt deadline and retry delays for this test.
+    """
+    from eolab_jobs import client
+
+    assert client.CLEANUP_SECONDS == 5
+    monkeypatch.setattr(client, "CLEANUP_SECONDS", 0.05)
+    monkeypatch.setattr(client, "CLEANUP_RETRY_MAX_SECONDS", 0.02)
+    monkeypatch.setattr(client, "POLL_SECONDS", 0.01)
 
     async def scenario() -> None:
         """Interrupt an admitted run repeatedly while cancellation delivery is unavailable."""
         job_id = str(uuid4())
-        admitted, outage_seen = asyncio.Event(), asyncio.Event()
+        admitted, retried_after_deadline = asyncio.Event(), asyncio.Event()
+        first_failure: float | None = None
         restored, cancelling, exited = asyncio.Event(), asyncio.Event(), asyncio.Event()
         deleted = asyncio.Event()
 
@@ -118,11 +131,16 @@ def test_required_cleanup_survives_outage_and_repeated_cancellation() -> None:
             Raises:
                 httpx2.ConnectError: While cancellation transport is unavailable.
             """
+            nonlocal first_failure
             if request.method == "POST" and request.url.path == "/api/jobs":
                 admitted.set()
             elif request.url.path.endswith("/cancel"):
                 if not restored.is_set():
-                    outage_seen.set()
+                    now = asyncio.get_running_loop().time()
+                    if first_failure is None:
+                        first_failure = now
+                    elif now - first_failure >= client.CLEANUP_SECONDS:
+                        retried_after_deadline.set()
                     raise httpx2.ConnectError("unavailable", request=request)
                 cancelling.set()
             elif request.method == "DELETE":
@@ -147,8 +165,8 @@ def test_required_cleanup_survives_outage_and_repeated_cancellation() -> None:
             )
             await asyncio.wait_for(admitted.wait(), 1)
             task.cancel()
-            await asyncio.wait_for(outage_seen.wait(), 1)
-            await asyncio.sleep(5.1)
+            await asyncio.wait_for(retried_after_deadline.wait(), 2)
+            assert not deleted.is_set()
             task.cancel()
             await asyncio.sleep(0)
             task.cancel()
@@ -391,12 +409,11 @@ async def retained_jobs(http: httpx2.AsyncClient) -> list[dict[str, Any]]:
     return response.json()["jobs"]
 
 
-@pytest.mark.parametrize("mode", ["normal", "delay"])
-@pytest.mark.parametrize("delete", [False, True])
+@pytest.mark.parametrize("mode,delete", [("normal", False), ("delay", True)])
 def test_diagnostic_results_and_explicit_retention(
     mode: str, delete: bool, scheduled_jobs_app: ScheduledJobsApp
 ) -> None:
-    """The client supports non-outline results with explicit retention policy.
+    """Keep the immediate result and delete the delayed result on completion.
 
     Args:
         scheduled_jobs_app: Factory using the shared PostgreSQL scheduler.

@@ -396,32 +396,16 @@ def test_catalog_geotiff_is_published_idempotently(
     assert len({request.url.path for request in mutation_requests}) == 3
 
 
-@pytest.mark.parametrize(
-    "request_body",
-    (
-        {
-            "collectionId": "eolab-mounted-geotiffs",
-            "itemId": "geotiff-id",
-            "href": "file:///etc/passwd",
-        },
-        {"collectionId": "eolab-mounted-vectors", "itemId": "vector-id"},
-        {"collectionId": 1, "itemId": "geotiff-id"},
-        {
-            "collectionId": "eolab-mounted-geotiffs",
-            "itemId": "../geotiff?item#fragment",
-        },
-        {
-            "collection_id": "eolab-mounted-geotiffs",
-            "item_id": "geotiff-0123456789abcdef01234567",
-        },
-    ),
-)
 def test_raster_actions_reject_browser_paths_and_unsupported_items(
     configured_environment: None,
     version_file_path: Path,
-    request_body: dict[str, object],
 ) -> None:
-    """Reject invalid public input before making any upstream request."""
+    """Reject invalid public input before making any upstream request.
+
+    Args:
+        configured_environment: Default application settings for these requests.
+        version_file_path: Version file used when creating the test application.
+    """
     upstream_request = AsyncMock()
     client = TestClient(
         create_app(
@@ -430,11 +414,31 @@ def test_raster_actions_reject_browser_paths_and_unsupported_items(
             geoserver_transport=httpx2.MockTransport(upstream_request),
         )
     )
-
-    response = client.post("/api/rendering/layers", json=request_body)
-
-    assert response.status_code == 422
-    upstream_request.assert_not_awaited()
+    cases = {
+        "browser-path": {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": "geotiff-id",
+            "href": "file:///etc/passwd",
+        },
+        "vector-layer": {
+            "collectionId": "eolab-mounted-vectors",
+            "itemId": "vector-id",
+        },
+        "collection-type": {"collectionId": 1, "itemId": "geotiff-id"},
+        "unsafe-id": {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": "../geotiff?item#fragment",
+        },
+        "internal-names": {
+            "collection_id": "eolab-mounted-geotiffs",
+            "item_id": "geotiff-0123456789abcdef01234567",
+        },
+    }
+    for case, body in cases.items():
+        client.cookies.clear()
+        response = client.post("/api/rendering/layers", json=body)
+        assert response.status_code == 422, case
+        upstream_request.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -1123,123 +1127,123 @@ def test_raster_statistics_disconnect_cancels_the_service_waiter(
     ) == 499
 
 
-@pytest.mark.parametrize(
-    ("request_body", "expected_status"),
-    (
-        (
-            {
-                "collectionId": "eolab-mounted-geotiffs",
-                "itemId": TEST_GEOTIFF_ITEM_ID,
-            },
-            502,
-        ),
-        (
-            {
-                "collectionId": "eolab-mounted-geotiffs",
-                "itemId": TEST_GEOTIFF_ITEM_ID,
-                "href": "file:///etc/passwd",
-            },
-            422,
-        ),
-        (
-            {
-                "collectionId": "eolab-mounted-geotiffs",
-                "itemId": TEST_GEOTIFF_ITEM_ID,
-                "selectedBounds": {
-                    "west": 170,
-                    "south": -10,
-                    "east": -170,
-                    "north": 10,
-                },
-            },
-            422,
-        ),
-        (
-            {
-                "collectionId": "eolab-mounted-geotiffs",
-                "itemId": TEST_GEOTIFF_ITEM_ID,
-                "selectedBounds": {
-                    "west": -10,
-                    "south": 5,
-                    "east": 10,
-                    "north": 5,
-                },
-            },
-            422,
-        ),
-        (
-            {
-                "collectionId": "eolab-mounted-geotiffs",
-                "itemId": TEST_GEOTIFF_ITEM_ID,
-                "histogramBins": 1_000_000,
-            },
-            422,
-        ),
-    ),
-)
 def test_raster_statistics_require_the_catalog_identity_contract(
     configured_environment: None,
     version_file_path: Path,
-    request_body: dict[str, object],
-    expected_status: int,
 ) -> None:
-    """Reject unavailable catalog identities and browser-owned read controls."""
+    """Reject browser-supplied paths and invalid sampling controls.
+
+    Args:
+        configured_environment: Default application settings for these requests.
+        version_file_path: Version file used when creating the test application.
+    """
+    client = TestClient(create_app(version_file_path))
+    cases = {
+        "browser-path": {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": TEST_GEOTIFF_ITEM_ID,
+            "href": "file:///etc/passwd",
+        },
+        "reversed-longitudes": {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": TEST_GEOTIFF_ITEM_ID,
+            "selectedBounds": {
+                "west": 170,
+                "south": -10,
+                "east": -170,
+                "north": 10,
+            },
+        },
+        "zero-height": {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": TEST_GEOTIFF_ITEM_ID,
+            "selectedBounds": {
+                "west": -10,
+                "south": 5,
+                "east": 10,
+                "north": 5,
+            },
+        },
+        "custom-bins": {
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": TEST_GEOTIFF_ITEM_ID,
+            "histogramBins": 1_000_000,
+        },
+    }
+    for case, body in cases.items():
+        client.cookies.clear()
+        response = client.post("/api/raster-analysis/statistics", json=body)
+        assert response.status_code == 422, case
+
+
+def test_statistics_reports_unavailable_catalog(
+    configured_environment: None,
+    version_file_path: Path,
+) -> None:
+    """Report the upstream failure for a valid raster identity.
+
+    Args:
+        configured_environment: Default application settings for the catalog client.
+        version_file_path: Version file used when creating the test application.
+    """
     response = TestClient(create_app(version_file_path)).post(
         "/api/raster-analysis/statistics",
-        json=request_body,
+        json={
+            "collectionId": "eolab-mounted-geotiffs",
+            "itemId": TEST_GEOTIFF_ITEM_ID,
+        },
     )
+    assert response.status_code == 502
 
-    assert response.status_code == expected_status
 
+def test_pixel_probe_rejects_input_outside_its_public_contract(
+    configured_environment: None,
+    version_file_path: Path,
+) -> None:
+    """Accept only mounted-raster identity and finite WGS 84 coordinates.
 
-@pytest.mark.parametrize(
-    "request_body",
-    (
-        {
+    Args:
+        configured_environment: Default application settings for these requests.
+        version_file_path: Version file used when creating the test application.
+    """
+    client = TestClient(create_app(version_file_path))
+    cases = {
+        "longitude": {
             "collectionId": "eolab-mounted-geotiffs",
             "itemId": TEST_GEOTIFF_ITEM_ID,
             "longitude": 181,
             "latitude": 0,
         },
-        {
+        "latitude": {
             "collectionId": "eolab-mounted-geotiffs",
             "itemId": TEST_GEOTIFF_ITEM_ID,
             "longitude": 0,
             "latitude": -91,
         },
-        {
+        "text-longitude": {
             "collectionId": "eolab-mounted-geotiffs",
             "itemId": TEST_GEOTIFF_ITEM_ID,
             "longitude": "0",
             "latitude": 0,
         },
-        {
+        "browser-path": {
             "collectionId": "eolab-mounted-geotiffs",
             "itemId": TEST_GEOTIFF_ITEM_ID,
             "longitude": 0,
             "latitude": 0,
             "href": "file:///etc/passwd",
         },
-        {
+        "vector-layer": {
             "collectionId": "eolab-mounted-vectors",
             "itemId": TEST_GEOTIFF_ITEM_ID,
             "longitude": 0,
             "latitude": 0,
         },
-    ),
-)
-def test_pixel_probe_rejects_input_outside_its_public_contract(
-    configured_environment: None,
-    version_file_path: Path,
-    request_body: dict[str, object],
-) -> None:
-    """Accept only mounted-raster identity and finite WGS 84 coordinates."""
-    response = TestClient(create_app(version_file_path)).post(
-        "/api/raster-analysis/pixels",
-        json=request_body,
-    )
-
-    assert response.status_code == 422
+    }
+    for case, body in cases.items():
+        client.cookies.clear()
+        response = client.post("/api/raster-analysis/pixels", json=body)
+        assert response.status_code == 422, case
 
 
 def test_load_settings_requires_complete_environment(

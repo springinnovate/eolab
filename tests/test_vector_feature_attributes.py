@@ -2,6 +2,7 @@
 
 import asyncio
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -93,18 +94,18 @@ def test_indexed_geographic_features_return_the_bounds_of_each_authorized_row(
     ]
 
 
-@pytest.fixture(params=["GPKG", "GPKG-wide-ids", "ESRI Shapefile"])
-def source(
-    tmp_path: Path, request: pytest.FixtureRequest
-) -> tuple[VectorSamplingService, ResolvedCatalogSelection, tuple[int, ...]]:
-    """Create three distinguishable original features with a calculated numeric field.
+@pytest.fixture(scope="module", params=["GPKG", "GPKG-wide-ids", "ESRI Shapefile"])
+def original_features(
+    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
+) -> tuple[ResolvedVectorSource, tuple[int, ...]]:
+    """Write three distinguishable features with their exact native IDs.
 
     Args:
-        tmp_path: Directory for an immutable original vector.
-        request: Supported native format for this case.
+        tmp_path_factory: Provides a separate directory for each original.
+        request: Supported native format and feature ID variant.
 
     Returns:
-        Source owner, authorized original, and its native IDs in original order.
+        Read-only source descriptor and its native IDs in original order.
     """
     is_gpkg = request.param.startswith("GPKG")
     ids = (
@@ -112,7 +113,8 @@ def source(
         if request.param == "GPKG-wide-ids"
         else (-7, 2, 3) if is_gpkg else (0, 1, 2)
     )
-    path = tmp_path / ("features.gpkg" if is_gpkg else "features.shp")
+    directory = tmp_path_factory.mktemp("feature-attributes")
+    path = directory / ("features.gpkg" if is_gpkg else "features.shp")
     with fiona.open(
         path,
         "w",
@@ -148,21 +150,36 @@ def source(
                 }
             )
     if is_gpkg:
-        with sqlite3.connect(path) as database:
+        with closing(sqlite3.connect(path)) as database, database:
             for previous_id, native_id in enumerate(ids, 1):
                 database.execute(
                     "UPDATE features SET fid = ? WHERE fid = ?",
                     (native_id, previous_id),
                 )
-    catalog = FixtureCatalog(
-        ResolvedVectorSource(
-            "mounted",
-            "geopackage" if is_gpkg else "shapefile",
-            path,
-            "data",
-            "features",
-        )
+    original = ResolvedVectorSource(
+        "mounted",
+        "geopackage" if is_gpkg else "shapefile",
+        path,
+        "data",
+        "features",
     )
+    return original, ids
+
+
+@pytest.fixture
+def source(
+    original_features: tuple[ResolvedVectorSource, tuple[int, ...]],
+) -> tuple[VectorSamplingService, ResolvedCatalogSelection, tuple[int, ...]]:
+    """Authorize the original features with a new sampling service and calculated field.
+
+    Args:
+        original_features: Immutable native layer and its ordered feature IDs.
+
+    Returns:
+        Per-test service, authorized selection and native IDs.
+    """
+    layer, ids = original_features
+    catalog = FixtureCatalog(layer)
     service = VectorSamplingService(catalog, catalog, attribute_slots=LocalReadSlots(1))
     selection = CatalogSelection(
         collectionId="eolab-mounted-vectors",

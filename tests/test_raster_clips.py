@@ -4,6 +4,9 @@ import asyncio
 from dataclasses import replace
 import hashlib
 import json
+from multiprocessing import get_context
+from multiprocessing.connection import wait
+from multiprocessing.process import BaseProcess
 from pathlib import Path
 import time
 import tracemalloc
@@ -397,17 +400,34 @@ def _slow_writer(queue: object, path: Path) -> None:
 
 def test_supervisor_stops_native_work_on_deadline_and_cancellation(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A timed-out or cancelled child cannot keep writing after capacity returns.
 
     Args:
         tmp_path: Isolated late-side-effect markers.
+        monkeypatch: Observe real process exit before the supervisor closes its handle.
     """
+    process_type = get_context("spawn").Process
+    close = process_type.close
+    exits: list[bool] = []
+
+    def observe_exit(process: BaseProcess) -> None:
+        """Record whether the child has exited before releasing its handle.
+
+        Args:
+            process: Spawned child being closed by the supervisor.
+        """
+        exits.append(bool(wait([process.sentinel], timeout=0)))
+        close(process)
+
+    monkeypatch.setattr(process_type, "close", observe_exit)
 
     async def exercise() -> None:
         """Exercise both caller cancellation and the hard deadline."""
         with pytest.raises(ProcessDeadlineError):
             await run_bounded_process(_slow_writer, (tmp_path / "deadline",), 0.01)
+        assert exits == [True]
         task = asyncio.create_task(
             run_bounded_process(_slow_writer, (tmp_path / "cancelled",), 10)
         )
@@ -415,7 +435,7 @@ def test_supervisor_stops_native_work_on_deadline_and_cancellation(
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        await asyncio.sleep(2.2)
+        assert exits == [True, True]
         assert not list(tmp_path.iterdir())
 
     asyncio.run(exercise())

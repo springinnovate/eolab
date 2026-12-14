@@ -105,7 +105,7 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     assert.ok(renderingState < operationalStatus.end);
     assert.match(
         panel.source,
-        /class="panel-content workspace-disclosures"[^>]*id="eomap-tools-workbench"[^>]*aria-label="EOMap workspaces"/s
+        /class="panel-content workspace-disclosures"[^>]*id="eomap-tools-workbench"[^>]*aria-label="Map panels"/s
     );
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
@@ -209,12 +209,16 @@ test("the left style sheet works alongside the independently retained inspection
     assert.match(inspection.source, /popover="manual"/);
     const directory = requireElementRange("workspace-tool-actions");
     const retained = requireElementRange("map-inspection-tabs");
-    assert.ok(retained.start > directory.start && retained.end < directory.end);
+    assert.match(requireElementRange("settings-panel").source, /id="close-settings"/);
+    const switcher = requireElementRange("open-panels");
+    assert.ok(switcher.start > requireElementRange("map-tool-chooser").end && switcher.end < retained.start);
+    assert.match(switcher.source, /aria-controls="open-panels-list"/);
+    assert.ok(retained.end < directory.start);
     assert.match(editor.source, /aria-labelledby="layer-style-title"/);
     assert.match(requireElementRange("close-layer-style").source, /aria-label="Close style editor"/);
     assert.match(inspection.source, /aria-label="Choose a tool"/);
-    assert.match(retained.source, /aria-label="Open views"/);
-    assert.match(directory.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
+    assert.match(retained.source, /aria-label="Open panels"/);
+    assert.match(retained.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
     assert.doesNotMatch(inspection.source, /popovertarget="workspace-tool-actions"/);
     assert.match(
         inspection.source,
@@ -225,7 +229,6 @@ test("the left style sheet works alongside the independently retained inspection
         ["feature-profile", "vector-feature-profile"],
         ["raster-clips", "raster-clips-panel"],
         ["annotations", "annotations-panel"],
-        ["settings", "settings-panel"],
     ]) {
         const button = requireElementRange(`map-inspection-tab-${tab}`);
         assert.ok(button.start > retained.start && button.end < retained.end);
@@ -262,7 +265,7 @@ test("the left style sheet works alongside the independently retained inspection
     assert.match(STYLESHEET, /#map-inspection\s*\{[^}]*pointer-events:\s*none/s);
     assert.match(
         STYLESHEET,
-        /\.open-view-button\s*\{[^}]*text-overflow:\s*ellipsis/s
+        /\.open-view-button\s*\{[^}]*overflow-wrap:\s*anywhere/s
     );
     assert.match(STYLESHEET, /#map-histogram-panel,\s*#raster-series,\s*#annotations-panel,\s*#models-panel,\s*#planning-panel,\s*#settings-panel,\s*#raster-clips-panel,\s*#vector-filter-panel,\s*#vector-feature-inspector,\s*#vector-time-series,\s*#vector-feature-profile\s*\{[^}]*height:\s*100%[^}]*overflow-y:\s*auto/s);
     assert.doesNotMatch(STYLESHEET, /\.map-inspection-panels:has\(/);
@@ -363,6 +366,10 @@ test("histogram placement owns the single box editor and the map remains unobstr
         "Compare in 2D belongs above the charts");
     assert.equal(countMarkupId("histogram-task-scope"), 0, "Layer names belong on their charts");
     const clip = requireElementRange("raster-clips-sampling-controls");
+    assert.match(requireElementRange("map-inspection-context").source, /\shidden\b/);
+    assert.match(requireElementRange("raster-clips-inputs").source, /<summary>Change raster or area<\/summary>/);
+    assert.match(requireElementRange("raster-clips-new").source, />New download<\/button>/);
+    assert.match(requireElementRange("raster-download-new").source, />Change area<\/button>/);
     const sampling = requireElementRange("raster-sampling-area-controls");
     const toolbar = requireElementRange("map-tools-toolbar");
     const box = requireElementRange("raster-map-box-controls");
@@ -404,17 +411,17 @@ test("histogram placement owns the single box editor and the map remains unobstr
     assert.ok(vector.end < sampling.end);
     assert.match(vector.source, /aria-label="Polygon sample area" hidden/);
     assert.match(requireElementRange("raster-bivariate-controls").source, /Compare in 2D/);
-    assert.match(exploration.source, /No visible raster layers/);
+    assert.match(exploration.source, /Show a raster layer/);
     assert.match(requireElementRange("raster-histogram-list").source,
         /aria-label="Raster histograms"/);
     assert.doesNotMatch(MARKUP, /analysis-aoi-disclosure|toggle-analysis-aoi/);
 });
 
-test("the task directory groups opened analysis views and pairs each view with its own close control", () => {
+test("the panel switcher groups opened analysis views and pairs each view with its own close control", () => {
     const navigation = requireElementRange("retained-map-tasks");
     const histogram = requireElementRange("map-histogram-panel");
     for (const [id, panel, caption] of [
-        ["map-click-histogram", "map-histogram-panel", "Histograms"],
+        ["map-click-histogram", "map-histogram-panel", "Raster histogram"],
         ["open-raster-series-dock", "raster-series", "Raster statistics"],
         ["map-inspection-tab-feature", "vector-feature-inspector", "Features"],
     ]) {
@@ -439,7 +446,6 @@ test("the task directory groups opened analysis views and pairs each view with i
         ["map-inspection-tab-time-series", "close-vector-time-series"],
         ["map-inspection-tab-feature-profile", "close-vector-feature-profile"],
         ["map-inspection-tab-filter", "close-map-vector-filter"],
-        ["map-inspection-tab-settings", "close-settings"],
     ]) {
         const tab = requireElementRange(tabId);
         const close = requireElementRange(closeId);
@@ -449,7 +455,7 @@ test("the task directory groups opened analysis views and pairs each view with i
         assert.match(close.source, /aria-label="Close [^"]+"/);
     }
     assert.doesNotMatch(requireElementRange("raster-series").source, /About Raster statistics|map-histogram-toolbar/);
-    assert.match(navigation.source, /Open views/);
+    assert.match(navigation.source, /Open panels/);
     for (const removed of ["map-click-navigation", "map-click-summary", "map-click-feature", "open-raster-series-histogram", "map-histogram-heading"]) {
         assert.equal(countMarkupId(removed), 0);
     }
@@ -458,9 +464,9 @@ test("the task directory groups opened analysis views and pairs each view with i
 
 test("histogram comparison is labeled at the top and paired results precede their status", () => {
     assert.match(requireElementRange("close-map-histogram").source,
-        /aria-label="Close raster histograms">×/);
+        /aria-label="Close Raster histogram">×/);
     assert.match(requireElementRange("map-click-histogram").source,
-        />Histograms</);
+        />Raster histogram</);
     const mode = requireElementRange("raster-bivariate-controls");
     assert.match(mode.source, /<label><input type="checkbox"[^>]*> Compare in 2D<\/label>/);
     assert.match(mode.source, /aria-describedby="raster-bivariate-status"/);
@@ -523,14 +529,14 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.ok(actions.start > dock.start && actions.end < dock.end);
     assert.doesNotMatch(actions.source, /popover="auto"/);
     assert.doesNotMatch(actions.source, /role="menu(?:item)?"/);
-    for (const id of ["open-ask-eolabs", "open-raster-series", "open-raster-clips", "toggle-map-legend", "open-settings"]) {
+    for (const id of ["open-ask-eolab", "open-raster-series", "open-raster-clips", "toggle-map-legend", "open-settings"]) {
         assert.match(actions.source, new RegExp(`id="${id}"`));
         assert.equal(countMarkupId(id), 1);
     }
-    const ask = requireElementRange("ask-eolabs-page");
+    const ask = requireElementRange("ask-eolab-page");
     assert.ok(ask.start > dock.end, "Ask stays open outside the active tool");
     assert.match(ask.source, /popover="manual" role="dialog"/);
-    assert.match(requireElementRange("open-ask-eolabs").source, /aria-controls="ask-eolabs-page"/);
+    assert.match(requireElementRange("open-ask-eolab").source, /aria-controls="ask-eolab-page"/);
     const chooser = requireElementRange("map-tool-chooser");
     assert.match(chooser.source, /aria-controls="workspace-tool-actions"/);
     const back = requireElementRange("map-task-back");
@@ -548,14 +554,20 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
         assert.ok(command.start > actions.start && command.end < actions.end);
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
         assert.ok(command.source.includes(`aria-keyshortcuts="${key}"`));
-        assert.ok(command.source.includes(`<strong>${label}</strong><kbd aria-hidden="true">${key}</kbd>`));
+        assert.ok(command.source.includes(`<strong>${label}</strong>`));
+        assert.ok(command.source.includes(`<kbd aria-hidden="true">${key}</kbd>`));
     }
+    const heatMap = requireElementRange("open-heat-map");
+    assert.ok(heatMap.source.includes("<small>See how many rasters meet their cutoffs at each location.</small>"));
     const shortcut = requireElementRange("sampler-pan");
     assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
     assert.match(shortcut.source, /data-task-mode="pan"/);
-    const pan = requireElementRange("task-pan-map");
-    assert.ok(pan.start > actions.start && pan.end < actions.end);
-    assert.match(pan.source, /data-task-mode="pan" aria-controls="map">Pan map<\/button>/);
+    assert.equal(countMarkupId("task-pan-map"), 0);
+    const planning = requireElementRange("open-planning");
+    const library = requireElementRange("models-library");
+    assert.ok(requireElementRange("models-library-items").end < requireElementRange("planning-tools").start,
+        "Land use follows all calculation sections in keyboard order");
+    assert.ok(planning.start > library.start && planning.end < library.end);
     assert.doesNotMatch(MARKUP, /id="(?:map-tools-more|map-inspection-more|open-raster-clips-dock)"/);
 });
 
@@ -582,15 +594,15 @@ test("the task panel owns its navigation and the map toolbar owns filter indicat
 
 test("supporting analysis controls preserve native buttons, clear names and disclosure targets", () => {
     for (const [id, label] of [
-        ["open-models", "Start a data tool"],
+        ["open-models", "Data tools"],
         ["open-model-runs", "View runs"],
         ["resume-model-setup", "Resume tool setup"],
     ]) {
         assert.ok(requireElementRange(id).source.includes(`<strong>${label}</strong>`), `${id} names its destination`);
     }
-    assert.match(requireElementRange("models-heading").source, /tabindex="-1">Start a data tool<\/h2>$/);
+    assert.match(requireElementRange("models-heading").source, /tabindex="-1">Data tools<\/h2>$/);
     assert.equal(countMarkupId("models-tabs"), 0);
-    assert.match(requireElementRange("models-page").source, /role="region" aria-label="Start a data tool"/);
+    assert.match(requireElementRange("models-page").source, /role="region" aria-label="Data tools"/);
     assert.match(requireElementRange("map-tool-chooser").source, /aria-controls="workspace-tool-actions"/);
     const hidePanel = requireElementRange("toggle-map-inspection-dock").source;
     assert.match(hidePanel, /aria-controls="map-inspection" aria-expanded="true"/);
@@ -602,14 +614,14 @@ test("supporting analysis controls preserve native buttons, clear names and disc
         assert.equal(countMarkupId(id), 1, `supporting control target ${id} exists once`);
     }
     for (const [id, accessibleName] of [
-        ["models-close", "Close Data tools"],
+        ["models-close", "Close tool setup"],
         ["close-annotations", "Close polygon editor"],
         ["close-raster-series", "Close raster statistics"],
         ["raster-clips-close", "Close raster download"],
         ["close-vector-inspector", "Close feature inspector"],
         ["close-vector-time-series", "Close feature comparison"],
         ["close-vector-feature-profile", "Close feature plot"],
-        ["close-map-histogram", "Close raster histograms"],
+        ["close-map-histogram", "Close Raster histogram"],
         ["close-map-vector-filter", "Close filter editor"],
     ]) {
         const {source} = requireElementRange(id);

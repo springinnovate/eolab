@@ -30,7 +30,7 @@ REMEMBER_BROWSER_DAYS = 365
 
 
 class KeyRequest(BaseModel):
-    """Issue a recipient folder access, Ask EOLabs access, or both until expiry."""
+    """Issue a recipient folder access, Ask EOLab access, or both until expiry."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     group_name: GroupName | None = None
@@ -42,7 +42,7 @@ class KeyRequest(BaseModel):
     def require_grant(self) -> "KeyRequest":
         """Return the request with at least one grant, raising ValueError for an empty key."""
         if self.group_name is None and not self.ask_enabled:
-            raise ValueError("Choose a folder group or enable Ask EOLabs.")
+            raise ValueError("Choose a folder group or enable Ask EOLab.")
         return self
 
 
@@ -195,7 +195,7 @@ class CatalogKeyStore:
             grant
             for grant in (
                 request.group_name,
-                "Ask EOLabs" if request.ask_enabled else None,
+                "Ask EOLab" if request.ask_enabled else None,
             )
             if grant
         ]

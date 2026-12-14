@@ -725,7 +725,7 @@ export class VectorFeatureProfileController {
      */
     #renderPresentation(presentation) {
         if (presentation === null) {
-            this.heading.textContent = "One feature";
+            this.heading.textContent = "Feature plot";
             this.context.textContent = "";
             this.context.hidden = true;
             this.onPresentationChange(null);

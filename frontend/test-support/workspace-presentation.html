@@ -19,12 +19,14 @@
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { ObservationAxis } from "../src/raster/observation-axis.js";
     import { TemporalScrubber } from "../src/raster/temporal-scrubber.js";
+    import { RasterPins } from "../src/raster/pins.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
     import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
     import { CatalogSearchSuggestions } from "../src/catalog-search-suggestions.js";
     import { EomapLayoutController } from "../src/eomap-layout-controller.js";
     import { bindPanelFadeSettings } from "../src/panel-fade-settings.js";
     import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js";
+    import { SavedMapViewDomView } from "../src/saved-map-view/dom-view.js";
     import { MapInspectionController } from "../src/map-inspection-controller.js";
     import { HeatMapController } from "../src/heat-map/heat-map-controller.js";
     import { HeatMapReferences } from "../src/heat-map/reference-layers.js";
@@ -51,7 +53,7 @@
       if (!condition) throw new Error(message);
     }
 
-    /** Check the observation player, then enable range summaries and change the statistic during a calculation.
+    /** Check playback, changing the statistic while loading and pinning a summary before it finishes.
      * @returns {Promise<void>} Completion after the map has laid out each state.
      * @throws {Error} If controls move, become unreachable or fail to update the requested range.
      */
@@ -85,8 +87,13 @@
       const dates = ["2000-01-02T01:00:00Z", "2000-01-02T02:00:00Z"];
       const requests = [];
       let rangesAvailable = false;
+      const pins = new RasterPins({
+        doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
+        record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),
+      });
       const timeline = new TemporalScrubber(root, {
         openButton, selectTime: async () => {}, prepare: async () => null,
+        showPin: pins.offer.bind(pins),
         canCalculateRange: () => rangesAvailable,
         viewport: () => ({bounds: {west: -1, east: 1, south: -1, north: 1}, pixelSize: 1000}),
         calculateRange: (request, report, signal) => {
@@ -106,8 +113,11 @@
         checkCorners();
         const loading = root.getBoundingClientRect();
         const playTop = play.getBoundingClientRect().top;
+        const pinDate = root.querySelector("#pin-observation");
+        check(pinDate.disabled, "A date must not be pinned before its observation draws");
         timeline.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time: dates[0]}]]));
         const drawn = root.getBoundingClientRect();
+        check(!pinDate.disabled && isReachable(pinDate), "Pin date must be available for the displayed observation");
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
         root.querySelector("[data-timeline=jump]").click();
@@ -137,6 +147,8 @@
         check(isReachable(view), "The range chooser must be reachable");
         view.value = "range";
         view.dispatchEvent(new Event("change"));
+        const pin = root.querySelector("#pin-summary");
+        check(!pin.hidden && !pin.disabled && isReachable(pin), "Pin summary must be available before calculation starts");
         await settleLayout();
         const feedback = root.querySelector("[data-timeline=feedback]");
         check(requests.length === 1 && feedback.innerText.includes("Reading cached tiles") &&
@@ -154,7 +166,22 @@
         check(requests[1].signal.aborted, "Removing the cube must cancel its unfinished range");
         check(root.hidden && openButton.hidden, "An ordinary raster exposed timeline controls");
         checkCorners();
-      } finally { timeline.destroy(); map.remove(); }
+        timeline.setLayers([rain]);
+        view.value = "range";
+        view.dispatchEvent(new Event("change"));
+        pin.click();
+        check(pin.disabled && pin.innerText.trim() === "Preparing layer…" && isReachable(pin) &&
+          root.scrollWidth <= root.clientWidth && document.querySelector("#preparing-pins").textContent.includes("Rainfall"),
+          "A pending summary should fit in the timeline and identify the layer in Map layers");
+        view.value = "single";
+        view.dispatchEvent(new Event("change"));
+        check(!requests[2].signal.aborted, "Leaving the range must preserve the pending pin");
+      } finally {
+        timeline.destroy();
+        document.querySelector("#heat-pin-footer").hidden = true;
+        map.remove();
+      }
+      check(requests[2].signal.aborted, "Closing the page must release a pending pin calculation");
     }
 
     /** Wait for layout and the existing sidebar transition to settle.
@@ -185,8 +212,14 @@
       const home = document.querySelector("#workspace-tool-actions");
       const showPanel = document.querySelector("#open-map-tools");
       if (!showPanel.hidden) showPanel.click();
-      if (home.hidden) document.querySelector("#map-tool-chooser").click();
       const button = document.getElementById(id);
+      const panels = document.querySelector("#open-panels");
+      if (button.closest("#open-panels-list")) {
+        if (panels.getAttribute("aria-expanded") === "false") panels.click();
+      } else {
+        if (panels.getAttribute("aria-expanded") === "true") panels.click();
+        if (home.contains(button) && home.hidden) document.querySelector("#map-tool-chooser").click();
+      }
       const more = button.closest("details");
       if (more && !more.open) more.querySelector("summary").click();
       button.scrollIntoView({block: "nearest"});
@@ -368,8 +401,9 @@
         check(!toggle.checked && fields.map(field => field.value).join(",") === defaults && storage.read() === null,
           "Restoring defaults left a custom preference");
         directoryButton("close-settings").click();
-        check(document.activeElement === document.querySelector("#task-directory-heading") && !menu.hidden && panel.hidden,
-          "Closing retained Settings did not restore home heading focus");
+        check(document.activeElement === document.querySelector("#map-tool-chooser") && menu.hidden && panel.hidden &&
+          document.querySelector("#map-inspection").dataset.activeTool === "histogram",
+          "Closing Settings did not restore the histogram and focus the chooser");
       } finally {
         unbind();
         storage.clear();
@@ -523,8 +557,13 @@
       dock.showPlanning();
       dock.showAnnotations();
       dock.showHistogram();
-      dock.setToolContext("models", {source: "Ecosystem Condition", scope: ""});
+      const setup = {key: "setup:1", label: "Ecosystem Condition", detail: "Unfinished setup", restore: () => {}};
+      dock.setToolPage("models", {...setup, available: () => true}, setup);
       dock.showModels();
+      const label = document.createRange();
+      label.selectNodeContents(back);
+      check(label.getBoundingClientRect().right <= back.getBoundingClientRect().right - parseFloat(getComputedStyle(back).paddingRight),
+        "Choose a tool does not fit beside Panels");
       back.focus();
       dock.beginMapClick({lat: 43, lng: -93});
       dock.showFeatureInspector({activate: false});
@@ -542,19 +581,21 @@
       filter.focus();
       filter.click();
       check(dock.activeTool === "filter" && home.hidden && isReachable(back), "Returning to the layer filter left the directory visible");
-      directoryButton("open-settings").click();
       dock.showRasterClips();
+      directoryButton("open-settings").click();
       const closeSettings = directoryButton("close-settings");
       closeSettings.focus();
       const browserBack = new KeyboardEvent("keydown", {key: "ArrowLeft", altKey: true, bubbles: true, cancelable: true});
       check(closeSettings.dispatchEvent(browserBack) && document.activeElement === closeSettings,
         "The directory consumed the browser Back shortcut");
       closeSettings.click();
-      check(dock.activeTool === "home" && document.querySelector("#settings-panel").hidden && document.activeElement === title,
-        "Closing a retained task must keep the directory open and restore its keyboard focus");
+      check(dock.activeTool === "raster-clips" && document.querySelector("#settings-panel").hidden && document.activeElement === back,
+        "Closing Settings must restore the previous panel and focus the tool chooser");
+      back.click();
       directoryButton("map-inspection-tab-raster-clips").click();
       check(dock.activeTool === "raster-clips", "Closing Settings lost the separate raster download");
       dock.hideRasterClips();
+      back.click();
       const pendingClose = directoryButton("close-vector-inspector");
       pendingClose.focus();
       dock.hideFeatureInspector();
@@ -574,12 +615,12 @@
      * @throws {Error} If a Data tools page loses its keyboard navigation or named draft.
      */
     async function checkDataToolPages(dock) {
-      const api = {discoverModels: async () => [model], listModelRuns: async () => ({jobs: [], nextCursor: null})};
+      const api = {discoverModels: async () => [{...model, version: "1.1.0"}], listModelRuns: async () => ({jobs: [], nextCursor: null})};
       const jobs = new ProcessingJobs(api);
       const models = new ModelsController({
         api, jobs, view: new ModelsView(document), getContext: () => ({rasters: [raster], area}),
         onOpen: () => dock.showModels(), onClose: () => dock.hideModels(), closeVectorFilter() {},
-        onPageLocation: page => dock.setToolPage("models", page),
+        onPageLocation: (page, setup) => dock.setToolPage("models", page, setup),
       });
       const unsubscribe = dock.subscribeActiveTool(tool => models.setActive(tool === "models"));
       const heading = document.querySelector("#models-heading"), back = document.querySelector("#models-back");
@@ -593,6 +634,14 @@
         check(!document.querySelector("#models-library").hidden && document.activeElement === heading,
           "Starting a data tool reopened the previous run history");
         const choose = document.querySelector("#models-library-items button");
+        const minTarget = matchMedia("(pointer: coarse)").matches ? 44 : 32;
+        const search = document.querySelector("#models-query");
+        check(search.getBoundingClientRect().height >= minTarget && isReachable(search),
+          "Data tools search must be reachable and large enough for the current pointer");
+        const diagram = choose.querySelector(".models-diagram");
+        check(diagram?.getBBox().width > 80 && diagram.getBoundingClientRect().width === 90,
+          "The combined-area example must load at the reviewed size");
+        check(choose.scrollWidth <= choose.clientWidth && isReachable(choose), "The tool row is clipped or unreachable");
         choose.focus();
         choose.click();
         await settleLayout();
@@ -617,12 +666,12 @@
         const destination = document.getElementById(previous.getAttribute("aria-labelledby"));
         check(destination?.textContent === "Back to " + model.title, "Back must identify the exact return destination for assistive technology");
         const chooser = document.querySelector("#map-tool-chooser"), hide = document.querySelector("#toggle-map-inspection-dock");
-        const [chooseBox, backBox, hideBox] = [chooser, previous, hide].map(button => button.getBoundingClientRect());
-        const minTarget = matchMedia("(pointer: coarse)").matches ? 44 : 32;
-        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= backBox.left && backBox.right <= hideBox.left &&
+        const [chooseBox, panelBox, backBox, hideBox] = [chooser, document.querySelector("#open-panels"), previous, hide]
+          .map(button => button.getBoundingClientRect());
+        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= panelBox.left && panelBox.right <= backBox.left && backBox.right <= hideBox.left && hideBox.right <= innerWidth &&
           Math.min(chooseBox.bottom, backBox.bottom, hideBox.bottom) > Math.max(chooseBox.top, backBox.top, hideBox.top) &&
-          [chooseBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
-          "Choose a tool, Back and Hide panel must fit in order on one row with usable targets");
+          [chooseBox, panelBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
+          "Choose a tool, Panels, Back and Hide panel must fit in order on one row with usable targets");
         previous.focus();
         await settleLayout();
         check(getComputedStyle(destination).opacity > 0 && isReachable(previous), "Focusing Back must reveal the destination");
@@ -759,7 +808,8 @@
         "The histogram lost its own adjacent close action");
       closeHistogram.focus();
       closeHistogram.click();
-      check(!closeHistogram.checkVisibility() && !home.hidden && document.activeElement === heading, "Closing the histogram lost home focus");
+      check(!closeHistogram.checkVisibility() && isReachable(document.activeElement) && inspection.activeTool === "settings",
+        "Closing a background histogram interrupted Settings or lost keyboard focus");
       directoryButton("close-settings").click();
       directoryButton("map-inspection-tab-filter").click();
       check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");
@@ -941,7 +991,7 @@
       const open = () => by("open-heat-map").click();
       const view = new HeatMapView({doc: document, open,
         edit: (action, value, key) => heat.edit(action, value, key),
-        leave: () => { heat.exit(); inspection.showToolActions("#open-heat-map"); },
+        leave: () => { heat.exit(); inspection.closeHeatMapPage(); },
         loadWindow: async () => RASTER_STATISTICS.histogram});
       const heat = new HeatMapController({view, onModeChange: active => {
           layout.setDataPanelLocked(active);
@@ -1050,10 +1100,10 @@
         bottom.querySelector(".heat-mode-edit").click();
         result.resolve();
         await publishing.promise;
-        check(!progress.hidden && progress.innerText.includes("Preparing the map layer"), "Report publication progress");
+        check(!progress.hidden && progress.innerText.includes("Updating heat map"), "Report publication progress");
         published.resolve();
         await drawing.promise;
-        check(!progress.hidden && progress.innerText.includes("Drawing the heat map"), "Report tile loading");
+        check(!progress.hidden && progress.innerText.includes("Updating heat map"), "Report tile loading");
         painted.resolve();
         await settleLayout();
         check(progress.hidden && mapOverlay.content === "none", "The finished map must have no progress overlay");
@@ -1075,7 +1125,7 @@
         west = 0.02;
         heat.schedule();
         await settleLayout();
-        check(progress.hidden && submissions === beforePan && top.innerText.includes("Heat map up to date"),
+        check(progress.hidden && submissions === beforePan && top.querySelector(".heat-mode-status").textContent === "",
           "A covered pan keeps the same map without a new calculation");
         west = 0.2;
         heat.schedule();
@@ -1083,14 +1133,14 @@
           top.innerText === bottom.innerText && top.innerText.includes("Loading new areas"),
           "Both bars announce new coverage without shading the existing heat map");
         await settleLayout();
-        check(submissions === beforePan + 1 && top.innerText.includes("Heat map up to date"),
+        check(submissions === beforePan + 1 && top.querySelector(".heat-mode-status").textContent === "",
           "One new strip should finish in a single run");
         check(cities.checked && map.hasLayer(retained.get("Cities")) && !map.hasLayer(retained.get("Rivers")),
           "New heat tiles must preserve the chosen references");
         const shownScale = [...legend.root.querySelectorAll(".map-layer-legend-contents")].find(element => element.checkVisibility());
-        check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.innerText.includes("Heat map up to date") &&
-          top.innerText.includes("Last update took"), "Both bars must show the completed cutoff edit");
-        check(shownScale?.querySelector(".map-layer-legend-field").textContent === "Matching layers" &&
+        check(!by("heat-map-page").hidden && top.innerText === bottom.innerText && top.querySelector(".heat-mode-status").textContent === "" &&
+          top.innerText.includes("Last update took"), "Both bars keep the timing and clear the message after the cutoff edit");
+        check(shownScale?.querySelector(".map-layer-legend-field").textContent === "Matching rasters" &&
           shownScale.querySelector(".map-layer-legend-gradient") && !shownScale.querySelector("ul") &&
           [...shownScale.querySelector(".map-layer-legend-values").children].map(label => label.textContent).join(",") === "1,2,3,4" &&
           !legend.chooser.checkVisibility() && !legend.root.innerText.includes("Annual rainfall") && !by("heat-map-key"),
@@ -1116,19 +1166,24 @@
           "A failed edit must keep the previous result and show the full error beside Retry");
         bottom.querySelector(".heat-mode-exit").click();
         check(legend.chooser.checkVisibility() && legend.root.innerText.includes("Annual rainfall") &&
-          !legend.root.innerText.includes("Matching layers"), "Exiting must restore the ordinary layer legend and its choices");
+          !legend.root.innerText.includes("Matching rasters"), "Exiting must restore the ordinary layer legend and its choices");
         check(composites.at(-1).map(layer => layer.layerName).join() === "Rivers" && !map.hasLayer(retained.get("Cities")),
           "Exit must restore the ordinary map without the temporary vector choices");
         vectors.length = 0;
         check(bars.every(bar => bar.hidden) && notice.hidden && !workbench.inert && isReachable(by("toggle-catalog-workspace")),
           "Exiting from the bottom bar must restore the data controls");
         check(mapOverlay.content === "none", "The ordinary map must remain in color on exit");
+        const runsAtExit = submissions;
+        inspection.returnFromDirectory();
+        await settleLayout();
+        check(bars.every(bar => bar.hidden) && !workbench.inert && submissions === runsAtExit,
+          "Opening Ask EOLab after exit must leave the data controls unlocked without restarting the heat map");
         by("toggle-catalog-workspace").click();
         check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
         by("toggle-map-layers").click();
         heat.setLayers([]);
         open();
-        check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("No rasters included"), "The empty heat map needs matching bars without a spinner");
+        check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("Include a raster to see matching areas."), "The empty heat map needs matching bars without a spinner");
         check(by("heat-references").hidden, "Hide the reference section when no vectors are loaded");
         top.querySelector(".heat-mode-exit").click();
         check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
@@ -1182,7 +1237,7 @@
         await settleLayout();
         check(progress.hidden && legend.collapsed && !workbench.inert, "A late result must keep the overlay cleared and respect the collapsed legend");
         legend.collapse.click();
-        check(legend.root.innerText.includes("Annual rainfall") && !legend.root.innerText.includes("Matching layers"),
+        check(legend.root.innerText.includes("Annual rainfall") && !legend.root.innerText.includes("Matching rasters"),
           "A superseded result must not replace the restored ordinary legend");
       } finally {
         heat.setAvailable(false);
@@ -1192,6 +1247,27 @@
         map.remove();
         by("app").style.removeProperty("--heat-bar-height");
       }
+    }
+
+    /** Check that pin thumbnails sit beside their labels and the editor can scroll to Save.
+     * @returns {Promise<void>} Resolves after checking the full private edit form.
+     * @throws {Error} If the form clips its actions or stacks a preview above the label.
+     */
+    async function checkEditorPins() {
+      const view = new SavedMapViewDomView(document);
+      const editor = document.querySelector("#published-map-editor");
+      await view.showPublishedMapEditor({title: "Rain", slug: "rain", subtitle: "", view: {}}, true,
+        Promise.resolve([{id: "temporal-period-map", title: "Time summary"}]));
+      view.showEditorPins(["July 1", "July 2"].map(detail => ({id: detail, session: true, name: "Rainfall", detail})));
+      const preview = editor.querySelector(".raster-thumbnail").getBoundingClientRect();
+      const name = editor.querySelector("#edit-map-pins label strong").getBoundingClientRect();
+      check(name.left >= preview.right && name.top < preview.bottom, "The pin name is not beside its thumbnail");
+      editor.scrollTop = editor.scrollHeight;
+      const panel = document.querySelector("#control-panel").getBoundingClientRect();
+      const save = editor.querySelector("#published-map-save").getBoundingClientRect();
+      check(save.top >= panel.top && save.bottom <= panel.bottom && save.height > 0,
+        "The editor cannot scroll to Save changes with session pins");
+      editor.hidden = true;
     }
 
     /** Exercise workspace scrolling, panel disclosures and result navigation at this viewport size.
@@ -1216,8 +1292,10 @@
         document.head.append(stylesheet);
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
+      if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       if (!heatMapOnly) await checkTimelineLoading();
       if (new URLSearchParams(location.search).has("timeline")) return;
+      if (!heatMapOnly) await checkEditorPins();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1402,6 +1480,7 @@
       results.textContent = "";
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
+      const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       for (const [width, height] of viewports) {
@@ -1426,7 +1505,7 @@
           }
           addEventListener("message", receive);
         });
-        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : timelineOnly ? "&timeline" : ""}`;
+        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
         document.body.append(frame);
         const outcome = await result;
         results.textContent += `${width}x${height}: ${outcome.workspacePresentation}${outcome.message ? ` - ${outcome.message}` : ""}\n`;

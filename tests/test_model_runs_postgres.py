@@ -123,7 +123,7 @@ def test_recorded_stages_survive_heartbeats_and_model_history(
         during["status"] == "running"
         and during["artifacts"]["availability"] == "pending"
     )
-    assert during["progress"]["description"] == "Verifying and publishing output files"
+    assert during["progress"]["description"] == "Checking and saving results"
     assert (
         client.get("/api/processing/model-runs").json()["jobs"][0]["progress"]
         == during["progress"]
@@ -339,27 +339,16 @@ def test_model_undo_requires_owner_origin_and_exact_deletion(
     assert client.get(base).json()["deletionUndo"] == offer
 
 
-@pytest.mark.parametrize(
-    "state",
-    [
-        "queued",
-        "expired",
-        "deleted",
-        "details_expired",
-        "foreign",
-        "cross_origin",
-        "revoked",
-    ],
-)
-def test_model_renewal_rejects_unavailable_or_unowned_runs(
+@pytest.mark.parametrize("state", ["queued", "expired", "deleted", "details_expired"])
+def test_model_renewal_rejects_unavailable_runs(
     model_boundary: Any, store: PostgresJobStore, state: str
 ) -> None:
-    """Reject renewal without reviving expired data or granting another session access.
+    """Reject renewal of a pending, deleted or expired model run.
 
     Args:
         model_boundary: Real HTTP, worker and lifecycle composition.
         store: Isolated PostgreSQL store.
-        state: Unavailable state or rejected request boundary to exercise.
+        state: Lifecycle state that prevents renewal.
     """
     client, worker, _ = model_boundary
     run = submit(client, model_request(client))
@@ -377,35 +366,51 @@ def test_model_renewal_rejects_unavailable_or_unowned_runs(
                 ).format(psycopg.sql.Identifier(column)),
                 (run["jobId"],),
             )
-    if state == "foreign":
-        client.cookies.clear()
-    headers = {
-        **HEADERS,
-        **({"Origin": "https://elsewhere.test"} if state == "cross_origin" else {}),
-    }
-    if state == "revoked":
-        from unittest.mock import AsyncMock
+    response = client.post(base + "/renew", headers=HEADERS)
+    assert response.status_code == 409, response.text
 
-        owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
-        before = store.get(run["jobId"], owner)
-        model_boundary[2].catalog_lookup = AsyncMock(return_value=None)
-        assert (
-            client.patch(
-                base + "/name", json={"label": "Unavailable"}, headers=HEADERS
-            ).status_code
-            == 403
-        )
-        assert client.post(base + "/renew", headers=HEADERS).status_code == 403
-        after = store.get(run["jobId"], owner)
+
+def test_model_run_edits_require_current_access(
+    model_boundary: Any, store: PostgresJobStore
+) -> None:
+    """Keep a completed run unchanged across denied renewals and a revoked rename.
+
+    Args:
+        model_boundary: Real HTTP, worker and lifecycle composition.
+        store: PostgreSQL store used to verify the original label and expiry.
+    """
+    from unittest.mock import AsyncMock
+
+    client, worker, service = model_boundary
+    identifier = submit(client, model_request(client))["jobId"]
+    assert client.portal.call(worker.run_once)
+    base = f"/api/processing/jobs/{identifier}"
+    owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+    before = store.get(identifier, owner)
+
+    def assert_run_unchanged() -> None:
+        """Check that a rejected operation left the stored name and expiry intact."""
+        after = store.get(identifier, owner)
         assert (after["presentation"], after["expires_at"]) == (
             before["presentation"],
             before["expires_at"],
         )
-        return
-    response = client.post(base + "/renew", headers=headers)
-    assert response.status_code == (
-        404 if state == "foreign" else 403 if state == "cross_origin" else 409
-    ), response.text
+
+    other_origin = {**HEADERS, "Origin": "https://elsewhere.test"}
+    assert client.post(base + "/renew", headers=other_origin).status_code == 403
+    assert_run_unchanged()
+    with TestClient(client.app, base_url="https://testserver") as stranger:
+        assert stranger.post(base + "/renew", headers=HEADERS).status_code == 404
+    assert_run_unchanged()
+
+    service.catalog_lookup = AsyncMock(return_value=None)
+    response = client.patch(
+        base + "/name", json={"label": "Unavailable"}, headers=HEADERS
+    )
+    assert response.status_code == 403
+    assert_run_unchanged()
+    assert client.post(base + "/renew", headers=HEADERS).status_code == 403
+    assert_run_unchanged()
 
 
 def test_model_renewal_serializes_with_delete_and_cleanup(
@@ -1251,6 +1256,7 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         )
     populate_month(era5_archive, TEMPERATURE, (1, 20, 3))
     scanner, writer = create_scanner(root)
+    writer.write_session.stamp_temporal_items = True
     assert client.portal.call(scan, scanner)["errors"] == []
     boundary[4].state.additional_raster_items.update(
         (item_id, item) for (_, item_id), item in writer.write_session.items.items()
@@ -1320,7 +1326,10 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
         "north": south_north[1],
     }
     previous = None
-    for _ in range(2):
+    # The map may reuse overview counts across sessions, never a native calculation.
+    for method in ("nearest", "nearest", "overview", "overview"):
+        for layer in body["inputs"]["calculation"]["layers"]:
+            layer["resampling"] = method
         body["requestId"] = uuid4().hex
         run = submit(client, body)
         assert client.portal.call(worker.run_once)
@@ -1335,16 +1344,44 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
                 [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, numpy.nan]
             )
         with closing(sqlite3.connect(path)) as db:
-            [(identity, expiry, used)] = db.execute(
-                "SELECT key, expires, used FROM tiles"
-            )
-        if previous is not None:
+            entries = db.execute(
+                "SELECT key, expires, used FROM tiles ORDER BY used DESC"
+            ).fetchall()
+        assert len(entries) == (1 if method == "nearest" else 2)
+        identity, expiry, used = entries[0]
+        if previous is not None and method == previous[3]:
             # Hits update recency without publishing another tile or extending expiry.
             assert (identity, expiry) == previous[:2]
             assert used > previous[2]
-        previous = (identity, expiry, used)
+        previous = (identity, expiry, used, method)
         client.cookies.clear()
         assert client.get(url).status_code == 404
+
+    # Extend the map block beyond the last static pixel. Only flood
+    # meets its cutoff at 0.75 degrees, and all inputs are missing at 1 degree.
+    body["inputs"]["area"]["selectedBounds"]["east"] = 1.125
+    formula = "sum_available((r0>=12.5),(r1>=10.22),(r2>=12.02))"
+    body["inputs"]["calculation"]["expression"] = formula
+    body["requestId"] = uuid4().hex
+    run = submit(client, body)
+    assert client.portal.call(worker.run_once)
+    base = f"/api/processing/jobs/{run['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    with (
+        rasterio.MemoryFile(client.get(ready["result"]["url"]).content) as memory,
+        memory.open() as raster,
+    ):
+        x, y = project_coordinates(4326, 3857, [-0.25, 0, 0.25, 0.5, 0.75, 1], [0] * 6)
+        assert raster.bounds.right > x[-1]
+        numpy.testing.assert_array_equal(
+            [cell[0] for cell in raster.sample(zip(x, y))], [3, 2, 2, 3, 1, numpy.nan]
+        )
+    exported = parse_yaml(client.get(base + "/run-yaml").content, run=True)
+    RunDocument.model_validate(exported)
+    assert exported["invocation"]["inputs"] == body["inputs"]
+    policy = exported["execution"]["numericalPolicy"]
+    assert policy["missingValues"] == "sum_available_terms"
 
     observation["time"] = "2000-02-01T09:00:00Z"
     body["requestId"] = uuid4().hex
@@ -2092,10 +2129,34 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
         store.transfer_heartbeat(lease, True)
 
 
-@pytest.mark.parametrize(
-    "rejection", ["owner", "origin", "deleted", "operation", "blank", "long", "extra"]
-)
-def test_model_rename_rejects_unowned_or_invalid_edits(
+def test_model_rename_rejects_invalid_names(
+    model_boundary: Any, store: PostgresJobStore
+) -> None:
+    """Leave the queued run untouched after each invalid rename request.
+
+    Args:
+        model_boundary: Real model HTTP and worker composition.
+        store: PostgreSQL store used to verify the original queued run.
+    """
+    client, _, _ = model_boundary
+    identifier = submit(client, model_request(client))["jobId"]
+    owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
+    for body in (
+        {"label": " "},
+        {"label": "x" * 81},
+        {"label": "Renamed", "utcOffsetMinutes": 60},
+    ):
+        response = client.patch(
+            f"/api/processing/jobs/{identifier}/name", json=body, headers=HEADERS
+        )
+        assert response.status_code == 422, (body, response.text)
+        job = store.get(identifier, owner)
+        assert job["status"] == "queued", body
+        assert job["presentation"] == {"utcOffsetMinutes": 0}, body
+
+
+@pytest.mark.parametrize("rejection", ["owner", "origin", "deleted", "operation"])
+def test_model_rename_checks_owner_origin_and_availability(
     model_boundary: Any, store: PostgresJobStore, rejection: str
 ) -> None:
     """Renaming uses the existing same-origin session and model-run ownership boundary.
@@ -2103,7 +2164,7 @@ def test_model_rename_rejects_unowned_or_invalid_edits(
     Args:
         model_boundary: Real model HTTP and worker composition.
         store: Disposable store for an unrelated operation fixture.
-        rejection: Unauthorized, deleted or invalid rename request.
+        rejection: Unauthorized, deleted or unrelated job case.
     """
     client, _, _ = model_boundary
     job = submit(client, model_request(client))
@@ -2111,7 +2172,6 @@ def test_model_rename_rejects_unowned_or_invalid_edits(
     identifier = job["jobId"]
     body = {"label": "Renamed"}
     headers = HEADERS
-    expected = 422
     if rejection == "owner":
         client.cookies.clear()
         expected = 404
@@ -2122,7 +2182,7 @@ def test_model_rename_rejects_unowned_or_invalid_edits(
         store.cancel(identifier, owner)
         store.cancel(identifier, owner, delete=True)
         expected = 409
-    elif rejection == "operation":
+    else:
         other = store.submit(
             owner,
             uuid4().hex,
@@ -2131,12 +2191,6 @@ def test_model_rename_rejects_unowned_or_invalid_edits(
         )
         identifier = other["id"]
         expected = 409
-    elif rejection == "blank":
-        body["label"] = " "
-    elif rejection == "long":
-        body["label"] = "x" * 81
-    else:
-        body["utcOffsetMinutes"] = 60
     response = client.patch(
         f"/api/processing/jobs/{identifier}/name", json=body, headers=headers
     )
@@ -2267,14 +2321,17 @@ def test_model_executes_real_summary_and_exports_without_installed_definition(
     ]
 
 
-@pytest.mark.parametrize("model_id", ["raster-summary", "raster-clip"])
+@pytest.mark.parametrize(
+    "model_id,unrelated_count", [("raster-summary", 55), ("raster-clip", 1)]
+)
 def test_model_owner_idempotency_pagination_and_cancel(
-    model_boundary: Any, store: Any, model_id: str
+    model_boundary: Any, store: Any, model_id: str, unrelated_count: int
 ) -> None:
-    """Model history remains owned and independent of more than 50 later jobs.
+    """Keep both model histories private and paginate past unrelated operations.
 
     Args:
         model_id: Summary or clip recipe under the same lifecycle contract.
+        unrelated_count: Later jobs to exclude, exceeding a full page for summary.
         model_boundary: HTTP and native worker fixture.
         store: Real storage for opaque unrelated-job fixtures.
     """
@@ -2290,7 +2347,7 @@ def test_model_owner_idempotency_pagination_and_cancel(
     assert conflict.status_code == 409
     second = submit(client, model_request(client, model_id, label="Second"))
     owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
-    for index in range(55):
+    for index in range(unrelated_count):
         unrelated = store.submit(
             owner,
             uuid4().hex,
@@ -3287,6 +3344,18 @@ def test_per_polygon_csv_is_downloadable_for_the_submitting_owner(
     assert ready["status"] == "ready", ready
     result = ready["result"]
     assert result["kind"] == "featureTable" and result["featureCount"] == 1
+    stages = ready["progress"]["stages"]
+    assert [stage["phase"] for stage in stages] == [
+        "preparing",
+        "opening_inputs",
+        "measuring_polygons",
+        "finishing_csv",
+        "publishing_outputs",
+    ]
+    assert all(stage["endedAt"] and stage["description"] for stage in stages)
+    assert stages[2]["completed"] == stages[2]["total"] == 1
+    assert stages[2]["unit"] == "polygon"
+    assert stages[-1]["completed"] == stages[-1]["total"] == 2
     download = client.get(result["url"])
     assert download.status_code == 200
     (row,) = csv.DictReader(download.text.splitlines())

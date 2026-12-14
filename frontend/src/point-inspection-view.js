@@ -123,7 +123,7 @@ export class PointInspectionView {
         this.featuresEnabled = featurePicking;
         this.cell.hidden = !rasterValues;
         this.shapes.hidden = !featurePicking;
-        this.instructions.textContent = rasterValues && featurePicking ? "Click once to see raster values and vector features." :
+        this.instructions.textContent = rasterValues && featurePicking ? "Click to read pixel values and find features at that location." :
             rasterValues ? "Click a location on the map to read raster values." :
             featurePicking ? "Click a location on the map to find features." : "Point inspection is unavailable on this map.";
         this.description.textContent = this.instructions.textContent;
@@ -190,12 +190,14 @@ export class PointInspectionView {
         const samples = snapshot?.samples ?? [];
         const values = samples.filter(sample => sample.state === "value");
         const pending = samples.some(sample => sample.state === "loading");
-        this.rasterCount.textContent = pending ? "Raster values" : values.length + (values.length === 1 ? " raster value" : " raster values");
+        this.rasterCount.textContent = pending || !values.length ? "Raster values" : values.length + (values.length === 1 ? " raster value" : " raster values");
+        const missing = samples.some(sample => sample.state === "error") ? "Read failed" :
+            samples.length && samples.every(sample => sample.state === "outside") ? "Outside raster" : "No data";
         this.pinRaster.textContent = pending ? "Reading…" : values.length === 1 ? values[0].displayValue :
-            values.length ? values.length + " values" : "No value";
+            values.length ? values.length + " values" : missing;
         this.rasters.classList.toggle("point-single-raster", samples.length === 1);
         this.rasterStatus.textContent = !samples.length ? "No raster values available at this point." :
-            snapshot.omittedCount ? "Showing the first " + samples.length + " raster layers. " + snapshot.omittedCount + " more omitted." : "";
+            snapshot.omittedCount ? "Showing " + samples.length + " of " + (samples.length + snapshot.omittedCount) + " rasters." : "";
         this.rasters.replaceChildren(...samples.map(sample => {
             const row = this.document.createElement("li"), label = this.document.createElement("span"), value = this.document.createElement("strong");
             label.className = "point-source-label";
@@ -204,7 +206,7 @@ export class PointInspectionView {
             if (sample.state === "value") {
                 value.textContent = sample.displayValue;
             } else {
-                value.textContent = ({loading: "Reading…", nodata: "NoData", outside: "Outside raster", error: sample.errorMessage || "Read failed"})[sample.state];
+                value.textContent = ({loading: "Reading…", nodata: "No data", outside: "Outside raster", error: sample.errorMessage || "Read failed"})[sample.state];
             }
             row.append(label, value);
             return row;
@@ -357,7 +359,7 @@ export class PointInspectionView {
         this.more.hidden = this.fields.length <= PREVIEW_FIELDS;
         this.more.setAttribute("aria-expanded", String(expanded));
         this.more.textContent = expanded ? "Show fewer attributes" : "Show all " + this.fields.length + " attributes";
-        const fields = this.fields.length ? this.fields : [{name: "Attributes", value: "No user-facing attributes were returned."}];
+        const fields = this.fields.length ? this.fields : [{name: "Attributes", value: "No attributes to show."}];
         this.attributes.replaceChildren();
         for (const field of expanded ? fields : fields.slice(0, PREVIEW_FIELDS)) {
             const term = this.document.createElement("dt"), value = this.document.createElement("dd");

@@ -85,8 +85,8 @@ export class HabitatPreparationSelectionView {
         if (choosingArea) { this.status.textContent = ""; return false; }
         let error = "";
         try { this.captureSelection(draft); } catch (problem) { error = problem.message; }
-        const coverage = value.coverage;
-        this.status.textContent = error || "Prepared inputs cover all " + coverage.requiredTiles + " required tiles.";
+
+        this.status.textContent = error || "All required inputs are available.";
         return !error;
     }
 }

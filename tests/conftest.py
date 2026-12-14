@@ -78,6 +78,34 @@ def version_file_path(tmp_path: Path) -> Path:
     Returns:
         Path to a nonempty version file.
     """
-    version_path = tmp_path / "version"
+    return write_version_file(tmp_path)
+
+
+def write_version_file(directory: Path) -> Path:
+    """Write the same sample version for single tests and shared app lifetimes.
+
+    Args:
+        directory: Temporary directory for the application version.
+
+    Returns:
+        Path read by the application factory at startup.
+    """
+    version_path = directory / "version"
     version_path.write_text("0.9.0-2-gabcdef0\n", encoding="utf-8")
     return version_path
+
+
+@pytest.fixture(scope="module")
+def app_defaults(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[Path, dict[str, str]]:
+    """Supply startup inputs without keeping environment changes between requests.
+
+    Args:
+        tmp_path_factory: Provides a directory for the module's version file.
+
+    Returns:
+        Version file and default settings for composing a test app.
+    """
+    version = write_version_file(tmp_path_factory.mktemp("app-version"))
+    return version, DEFAULT_ENVIRONMENT.copy()

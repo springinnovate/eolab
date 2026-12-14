@@ -39,7 +39,7 @@ class TemporalObservation:
         cyclic_x: Whether point coordinates repeat across the grid's full width.
             False leaves points outside regional grids out of bounds.
         range_catalog: Confined producer index containing published range values, when requested.
-        catalog_updated: Catalog publication time for invalidating derived tiles on refresh.
+        catalog_publication_id: Opaque identifier of this admitted publication, if available.
     """
 
     path: Path
@@ -52,7 +52,7 @@ class TemporalObservation:
     nodata: float | int | None
     cyclic_x: bool = False
     range_catalog: Path | None = None
-    catalog_updated: str | None = None
+    catalog_publication_id: str | None = None
 
 
 @dataclass(frozen=True)

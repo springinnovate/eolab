@@ -14,6 +14,10 @@ import rasterio
 from pyproj import CRS, Transformer
 from pyproj.exceptions import ProjError
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from eolab_app.catalog.raster_pins import RasterPinCatalog
 from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
     run_bounded_process,
@@ -38,6 +42,7 @@ from eolab_app.raster.source_models import (
     TemporalIntervalSelection,
     ProjectedRasterGrid,
     UploadedRasterReference,
+    PinnedRasterReference,
 )
 from eolab_app.raster.temporal import TemporalObservation
 from eolab_app.raster.reader import RasterData, RasterDataset, open_raster_data
@@ -295,15 +300,18 @@ class RasterSourceAccess:
         catalog: RasterSourceAuthorizer,
         files: LeasedSourceFiles | None = None,
         uploads: UploadStorage | None = None,
+        pins: "RasterPinCatalog | None" = None,
     ) -> None:
         """Configure original-source access for catalog rasters, uploads and run files.
 
         Args:
             catalog: Resolves admitted raster files and temporal observations.
             files: Optional private immutable-file access composed by the application.
+            pins: Immutable raster authority for session and shared pins.
             uploads: Optional shared authority for browser-owned uploaded files.
         """
         self.catalog, self.files = catalog, files
+        self.pins = pins
         self.uploads = uploads
         self._waiting_metadata = 0
 
@@ -347,7 +355,7 @@ class RasterSourceAccess:
             except UploadError as error:
                 raise SourceFileError(str(error), error.status) from error
             return
-        if isinstance(reference, (CatalogRasterRequest, TemporalRasterSelection)):
+        if isinstance(reference, (CatalogRasterRequest, TemporalRasterSelection, PinnedRasterReference)):
             yield await self.resolve(reference, owner)
             return
         if self.files is None or owner is None:
@@ -411,6 +419,16 @@ class RasterSourceAccess:
                 path,
                 ("uploadedRaster", upload_owner, str(metadata.id)),
                 str(metadata.id),
+                True,
+            )
+        if isinstance(reference, PinnedRasterReference):
+            if self.pins is None:
+                raise SourceFileError("Pinned layers are unavailable.", 503)
+            path = await self.pins.resolve(reference.pin_id, owner)
+            return RasterReadSource(
+                path,
+                ("pinnedRaster", reference.pin_id),
+                hashlib.sha256(reference.pin_id.encode()).hexdigest(),
                 True,
             )
         if isinstance(reference, TemporalRasterSelection):

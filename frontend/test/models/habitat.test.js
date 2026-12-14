@@ -113,7 +113,7 @@ async function fixture(contextOverrides = {}, addAreaToMap = async () => {}) {
     const context = {
         rasters: ["Environment", "Habitat class", "Productivity", "Reference mask", "Assessment mask"].map((label, index) =>
             ({collectionId: "eolab-mounted-geotiffs", itemId: `geotiff-${index.toString(16).padStart(24, "0")}`, label, visible: false})),
-        vectors: [{...selection, key: "view:basins", label: "Catalog basins", originLabels: {group: "Catalog layers", label: "Catalog"}, fields: [{name: "BASIN", type: "str"}]},
+        vectors: [{...selection, key: "view:basins", label: "Catalog basins", originLabels: {group: "Map layers", label: "Catalog"}, fields: [{name: "BASIN", type: "str"}]},
             {key: "view:sites", originLabels: {group: "Your uploads", label: "Uploaded by you"}, uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d", layerName: "reference_sites", label: "Uploaded sites",
                 filter: structuredClone(selection.filter), fields: [{name: "BASIN", type: "str"}]}],
         area: {kind: "selectedArea", selectedBounds: {west: 0, south: 0, east: 1, north: 1}},
@@ -217,8 +217,8 @@ test("dataset rows map their own variables for the selected year without startin
 
 test("Habitat starts with all datasets selected in collapsed role groups", async () => {
     const h = await fixture(), stack = h.view.setup.inputs.stack;
-    const chooser = h.view.elements["library-items"].querySelectorAll("button").find(button => button.getAttribute("aria-label") === "Set up Ecosystem Condition");
-    assert.equal(chooser.getAttribute("aria-label"), "Set up Ecosystem Condition");
+    const chooser = h.view.elements["library-items"].querySelector("button");
+    assert.equal(chooser.getAttribute("aria-label"), "Ecosystem condition");
     assert.equal(h.view.elements["setup-heading"].textContent, "Ecosystem Condition");
     assert.equal(h.view.setup.fields.getAttribute("aria-labelledby"), "models-setup-heading");
     assert.equal(h.view.setup.label.value, "Ecosystem Condition");
@@ -237,7 +237,7 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     const links = stack.root.querySelectorAll("a");
     assert.equal(links[0].textContent, "NHI Terrestrial Integrity Modeling");
     assert.equal(links[0].href, "https://github.com/springinnovate/nhi-terrestrial-integrity-modeling");
-    const administration = links.find(link => link.textContent === "Manage cached inputs");
+    const administration = links.find(link => link.textContent === "Manage prepared inputs");
     assert.equal(administration.href, "/admin-eolab/habitat");
     assert.equal(administration.target, "_blank");
     assert.equal(administration.rel, "noopener noreferrer");
@@ -348,7 +348,7 @@ test("Default GEE setup requires a preparation selection even when the map canno
     await chooseVector(h, "references", h.context.vectors[0], "North");
     assert.equal(h.controller.state.draft.inputs.area.area, null);
     assert.equal(h.view.setup.run.disabled, true);
-    assert.throws(() => captureModelSubmission(h.controller.state.draft, "no-area"), /Catalog selection/i);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "no-area"), /area with prepared inputs/i);
     await choosePreparationSelection(h);
     assert.equal(areaChoice.status.hidden, false);
     assert.equal(areaChoice.sourceDetails.hidden, false);
@@ -371,8 +371,8 @@ for (const [label, areaIndex, referenceIndex, withMask, family] of [
     const references = h.view.setup.inputs.references;
     if (referenceIndex === null) {
         edit(references.source, `raster:${modelSourceKey(h.context.rasters[3])}`);
-        assert.match(references.maskHint.textContent, /^Non-zero cells are reference sites; NoData is ignored\./);
-        assert.match(references.maskHint.textContent, /Negative values are included; nonfinite values are excluded\./);
+        assert.match(references.maskHint.textContent, /^Nonzero cells inside the analysis area are reference sites, including negative values\. Excludes NoData/);
+        assert.match(references.maskHint.textContent, /Excludes NoData and nonfinite values\./);
         assert.doesNotMatch(references.maskHint.textContent, /greater than zero/);
     } else {
         await chooseVector(h, "references", h.context.vectors[referenceIndex], "South");
@@ -410,13 +410,13 @@ test("reference choices retain upload provenance after selection and a display-n
     const references = h.view.setup.inputs.references;
     const groups = references.source.querySelectorAll("optgroup");
     assert.equal(groups.find(group => group.label === "Your uploads").children[0].textContent, "Uploaded sites · Polygons");
-    assert.equal(groups.find(group => group.label === "Catalog layers").children[0].textContent, "Catalog basins · Polygons");
+    assert.equal(groups.find(group => group.label === "Map layers").children[0].textContent, "Catalog basins · Polygons");
     await chooseVector(h, "references", h.context.vectors[1], "South");
-    assert.equal(references.sourceOrigin.textContent, "Uploaded by you · Polygons");
+    assert.equal(references.sourceOrigin.textContent, "Uploaded by you");
     assert.equal(references.sourceOrigin.hidden, false);
     h.context.vectors[1].label = "Trusted reference sites";
     h.controller.refreshMapLayers();
-    assert.equal(references.sourceOrigin.textContent, "Uploaded by you · Polygons");
+    assert.equal(references.sourceOrigin.textContent, "Uploaded by you");
     assert.deepEqual(references.source.getAttribute("aria-describedby").split(" ").sort(),
         [references.choiceHint.id, references.sourceOrigin.id].sort());
     h.controller.destroy();
@@ -431,8 +431,9 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     const uploadGroup = controls.source.querySelectorAll("optgroup").find(group => group.label === "Your uploads");
     assert.deepEqual(uploadGroup.children.map(option => option.textContent), ["Uploaded sites · Polygons", "Trusted mask · Raster mask (hidden on map)"]);
     edit(controls.source, `raster:${modelSourceKey(mask)}`); await settle();
-    assert.equal(controls.sourceOrigin.textContent, "Uploaded by you · Raster mask");
-    assert.match(controls.source.getAttribute("aria-describedby"), /source-origin/);
+    assert.equal(controls.sourceOrigin.textContent, "");
+    assert.equal(controls.sourceOrigin.hidden, true);
+    assert.doesNotMatch(controls.source.getAttribute("aria-describedby"), /source-origin/);
     assert.equal(h.view.setup.run.disabled, false);
     await h.controller.submit();
     assert.deepEqual(h.requests[0].inputs.references, {kind: "raster", source});
@@ -639,10 +640,11 @@ test("Habitat shows score and predictor distance before response maps and omits 
     distance.children.at(-2).children[0].dispatchEvent(new Event("click"));
     assert.deepEqual(h.shownFiles.splice(0), [environmental[1].artifactId]);
     const buttons = [result, canopy, productivity].map(card => card.children.at(-2).children[0]);
-    assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "Add to map"]);
+    assert.deepEqual(buttons.map(button => button.textContent), ["Show on map", "Show on map", "Show on map"]);
+    assert.equal(buttons[0].getAttribute("aria-label"), `Show on map: ${primary.label}`);
     assert.deepEqual(h.shownFiles, []);
     buttons[2].dispatchEvent(new Event("click")); h.controller.render();
-    assert.deepEqual(buttons.map(button => button.textContent), ["Add to map", "Add to map", "On map"]);
+    assert.deepEqual(buttons.map(button => button.textContent), ["Show on map", "Show on map", "On map"]);
     buttons[2].dispatchEvent(new Event("click")); buttons[1].dispatchEvent(new Event("click"));
     assert.deepEqual(h.shownFiles, [differences[1].artifactId, differences[0].artifactId]);
     assert.equal(details.children[1].children[0].textContent, diagnostics.displayName);
@@ -720,7 +722,7 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["NDVI 95th percentile", "NDVI median"]);
     const weight = stack.bandGroups.predictor.controls.get("d25").weight;
     edit(weight, "0", "input");
-    assert.match(stack.status.textContent, /positive, finite distance weight/);
+    assert.match(stack.status.textContent, /weight greater than zero/);
     edit(weight, "2.5", "input");
     const family = h.view.setup.parameters.family;
     assert.equal(family.parentElement.textContent, "Response model family");
@@ -756,7 +758,7 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     h.controller.state.draft.inputs.area.area = {kind: "wholeRaster"};
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "saved-only").inputs.area, expected.area);
     await choosePreparationSelection(h, null);
-    assert.throws(() => captureModelSubmission(h.controller.state.draft, "missing-area"), /Choose a Catalog selection/);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "missing-area"), /Choose an area/);
     h.controller.destroy();
 });
 
@@ -786,7 +788,7 @@ test("dataset roles remain independent and keep focus and disclosure state throu
     assert.equal(h.doc.activeElement, checkbox);
     assert.equal(predictors.root.open, true); assert.equal(responses.root.open, false);
     assert.equal(responses.controls.get("d04").checkbox.checked, true);
-    assert.equal(predictors.summary.textContent, "Select predictor bands · 3 of 4 selected");
+    assert.equal(predictors.summary.textContent, "Predictor bands · 3 selected");
     edit(stack.year, "2019");
     edit(stack.source, "manual"); edit(stack.source, "earthEngine");
     h.view.setup.inputs.stack.retry.dispatchEvent(new Event("click")); await settle();
@@ -885,7 +887,7 @@ test("an empty response selection stays empty on refresh and prevents submission
     assert.deepEqual(h.controller.state.draft.inputs.stack.responseBands, []);
     assert.equal(h.view.setup.run.disabled, true);
     assert.equal(stack.status.textContent, "Select at least one observed response band.");
-    assert.equal(stack.bandGroups.response.summary.textContent, "Select observed response bands · 0 of 3 selected");
+    assert.equal(stack.bandGroups.response.summary.textContent, "Observed response bands · 0 selected");
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "empty-responses"), /at least one observed response band/);
     setCheckbox(stack.bandGroups.response.controls.get("d03").checkbox, true); await settle();
     assert.equal(h.view.setup.run.disabled, false);
@@ -993,7 +995,7 @@ test("reference choices switch between polygons and rasters without combining so
     const options = references.source.querySelectorAll("option");
     const vectorOption = options.find(option => option.value === `vector:${vector.key}`);
     const rasterOption = options.find(option => option.value === `raster:${modelSourceKey(raster)}`);
-    assert.equal(vectorOption.parentElement, rasterOption.parentElement);
+    assert.ok(vectorOption.parentElement === rasterOption.parentElement, "Catalog vectors and rasters share one Map layers group");
     assert.equal(Boolean(references.source.multiple), false);
     edit(h.view.setup.inputs.habitat_mask.source, modelSourceKey(h.context.rasters[4]));
     await chooseVector(h, "references", vector, "North");
@@ -1255,14 +1257,14 @@ test("Run immediately identifies the prepared area and year through rejection, c
     assert.equal(run.disabled, true);
     const elapsed = h.view.elements["submission-elapsed"];
     assert.equal(elapsed.hidden, false);
-    assert.equal(elapsed.textContent, "Waited 0 sec");
+    assert.equal(elapsed.textContent, "");
     now += 6500; t.mock.timers.tick(1000);
-    assert.equal(elapsed.textContent, "Waited 6 sec");
+    assert.equal(elapsed.textContent, "6 sec");
     h.controller.setActive(false);
     now += 60000; t.mock.timers.tick(1000);
-    assert.equal(elapsed.hidden, true); assert.equal(elapsed.textContent, "Waited 6 sec");
+    assert.equal(elapsed.hidden, true); assert.equal(elapsed.textContent, "6 sec");
     h.controller.setActive(true);
-    assert.equal(elapsed.textContent, "Waited 1 min 6 sec");
+    assert.equal(elapsed.textContent, "1 min 6 sec");
     assert.equal(h.controller.state.runs.length, 0);
     reject(new ProcessingRequestError("Prepared inputs are unavailable for this area and year.", 409)); await settle();
     assert.equal(h.view.elements.error.textContent, "Prepared inputs are unavailable for this area and year.");
@@ -1271,7 +1273,7 @@ test("Run immediately identifies the prepared area and year through rejection, c
     await choosePreparationSelection(h, 0);
     h.view.setup.form.dispatchEvent(new Event("submit", {cancelable: true}));
     assert.match(status.textContent, /BASIN equals "North"/);
-    assert.equal(elapsed.textContent, "Waited 0 sec");
+    assert.equal(elapsed.textContent, "");
     accept(job({model: habitat})); await settle();
     assert.equal(h.controller.state.page, "run");
     assert.equal(h.view.run.status.textContent, "Queued");
@@ -1350,7 +1352,7 @@ for (const cachedTiles of [0, 2, 4]) test("preparation selection with " + cached
     assert.equal(controls.status.hidden, false);
     assert.equal(controls.source.getAttribute("aria-describedby"), controls.status.id);
     assert.equal(h.view.setup.run.disabled, cachedTiles !== 4);
-    assert.match(controls.status.textContent, cachedTiles === 4 ? /all 4 required tiles/ : new RegExp(`missing for ${4-cachedTiles} of 4 tiles`));
+    assert.match(controls.status.textContent, cachedTiles === 4 ? /All required inputs are available/ : new RegExp(`missing for ${4-cachedTiles} of 4 tiles`));
     if (cachedTiles !== 4) return;
     await h.controller.submit(); assert.equal(h.requests.length, 1);
     assert.deepEqual(h.requests[0].inputs.area, {kind: "catalogSelection", selection: preparationSelections[0]});
@@ -1445,7 +1447,7 @@ test("coverage is checked automatically for the chosen year and area, including 
     assert.equal(h.view.setup.run.disabled, true);
     await choosePreparationSelection(h, 1);
     pending[2].reject(new Error("Connection interrupted")); await settle();
-    assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /reselect the analysis area.*Connection interrupted/);
+    assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /check prepared inputs.*Connection interrupted/);
     assert.equal(h.view.setup.run.disabled, true);
     await choosePreparationSelection(h, null);
     await choosePreparationSelection(h, 1);
@@ -1470,7 +1472,7 @@ test("area loading errors and empty lists allow manual setup and reopening the m
     assert.equal(h.view.setup.run.disabled, false);
     h.api.getHabitatPreparationSelections = async () => ({selections: []});
     edit(h.view.setup.inputs.stack.source, "earthEngine"); await settle();
-    assert.match(controls.status.textContent, /No preparation selections.*administrator/);
+    assert.match(controls.status.textContent, /No areas have prepared inputs.*administrator/);
     assert.equal(h.view.setup.run.disabled, true);
     h.api.getHabitatPreparationSelections = async () => ({selections: structuredClone(preparationSelections)});
     h.controller.chooseModel(habitat); await settle();
@@ -1514,14 +1516,14 @@ test("duplicate matches the full saved selection regardless of object-key order 
     h.api.getHabitatPreparationSelections = async () => ({selections: [structuredClone(preparationSelections[0])]});
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.draft.setupState.selectedSelection, null);
-    assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /original Catalog selection is not available/);
+    assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /original area is unavailable/);
     assert.equal(h.view.setup.run.disabled, true);
     await choosePreparationSelection(h); assert.equal(h.view.setup.run.disabled, false);
     original.inputs.area = {kind: "selectedArea", selectedBounds: {west: 1, south: 1, east: 2, north: 2}};
     await h.controller.duplicateRun();
     assert.equal(h.controller.state.draft.setupState.selectedSelection, null);
     assert.equal(h.view.setup.run.disabled, true);
-    assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /original Catalog selection is not available/);
+    assert.match(h.view.setup.inputs.area.preparationSelection.status.textContent, /original area is unavailable/);
 });
 
 test("Earth Engine preparation selections keep drawn Reference sites independent and upload only those polygons", async t => {
@@ -1696,7 +1698,7 @@ test("adding a prepared area is explicit and independent of coverage, reference 
     assert.equal(h.view.setup.run.disabled, false);
     add.dispatchEvent(new Event("click"));
     displays[2].resolve(); await settle();
-    assert.match(controls.mapStatus.textContent, /Map layers/);
+    assert.equal(controls.mapStatus.hidden, true);
     assert.equal(add.disabled, false);
     h.controller.setActive(false); h.controller.setActive(true);
     await h.controller.submit();
@@ -1717,7 +1719,7 @@ test("a saved feature pick identifies the source layer before adding it and keep
     assert.equal(add.textContent, "Add source layer and zoom to selected features");
     add.dispatchEvent(new Event("click")); await settle();
     assert.deepEqual(areas, [picked]);
-    assert.match(controls.mapStatus.textContent, /full source layer/);
+    assert.match(controls.mapStatus.textContent, /entire layer/);
 });
 
 test("changing the area, input mode or draft cancels only unfinished map additions", async t => {

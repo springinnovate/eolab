@@ -66,8 +66,9 @@ export class ModelsController {
      * its selected recipes' unconfirmed submissions in this tab.
      * @param {()=>void} dependencies.onOpen Open the composed Analysis panel.
      * @param {()=>void} dependencies.onClose Hide the panel without cancelling jobs.
-     * @param {(page:{key:string|object,label:string,available:()=>boolean,restore:()=>void})=>void}
-     * [dependencies.onPageLocation] Present a return destination for the current library, draft or run.
+     * @param {(page:{key:string|object,label:string,available:()=>boolean,restore:()=>void},
+     * setup:{key:string,label:string,detail:string,restore:()=>void}|null)=>void}
+     * [dependencies.onPageLocation] Present the current Back destination and the independently open setup.
      * @param {(job:Object,file:Object)=>Promise<void>} [dependencies.showOutput] Show one chosen file through composition.
      * @param {(jobId:string,artifactId:string,file:Object)=>Object} [dependencies.outputState] Display-only map capability, inclusion and feedback.
      * @param {(job:Object)=>void} [dependencies.onRunChange] Notify composition of authoritative run availability and expiry.
@@ -93,7 +94,7 @@ export class ModelsController {
         this.onPageLocation = onPageLocation;
         Object.assign(this, {captureRunLayers, restoreRunLayers, clock});
         this.deletions = new Map();
-        this.state = {page: "library", active: false, library: [], missingModels: false, loading: false, libraryError: "", error: "", query: "", draft: null,
+        this.state = {page: "library", active: false, library: [], missingModels: false, loading: false, libraryError: "", error: "", query: "", draft: null, setupOpen: false,
             runs: [], nextCursor: null, historyLoading: false, historyError: "", selectedRun: null, invocation: null, invocationError: "", yaml: null,
             clearRunsConfirmation: null, clearRunsMessage: "",
             habitatDatasetLabels: null,
@@ -108,8 +109,12 @@ export class ModelsController {
             accept: job => { this.rememberRun(job); this.jobs.accept(job); }});
         this.tracked = new Set(); this.destroyed = false;
         this.unsubscribe = jobs.subscribe(() => this.observeJobs());
-        view.bind({onOpen: () => this.open(), onClose, onPage: page => this.navigate(page),
-            onQuery: query => { this.state.query = query; this.render(); }, onChoose: model => this.chooseModel(model),
+        view.bind({onOpen: () => this.open(), onClose: () => {
+            this.state.setupOpen = false;
+            if (this.state.page === "setup") onClose();
+            this.render();
+        }, onPage: page => this.navigate(page),
+            onQuery: query => { this.state.query = query; this.render(); }, onChoose: model => this.#openSetup(model),
             onEdit: change => this.editDraft(change), onInput: (name, change) => this.editInput(name, change),
             onSetupAction: (action, value) => {
                 if (!this.state.draft || this.state.submitting) return;
@@ -299,7 +304,7 @@ export class ModelsController {
         const recipe = this.state.library.find(item => item.id === id && item.version === version);
         if (!recipe) throw new Error("This version of the data tool is unavailable on this map.");
         this.librarySelection = null;
-        this.chooseModel(recipe);
+        this.#openSetup(recipe);
         this.onOpen();
         this.view.focusPage();
     }
@@ -350,6 +355,7 @@ export class ModelsController {
     navigate(page, librarySelection = null) {
         this.librarySelection = librarySelection;
         if (page === "setup" && !this.state.draft) return;
+        if (page === "setup") this.state.setupOpen = true;
         if (page !== "setup" && this.state.draft) this.closeVectorFilter();
         this.revision += 1;
         this.state.page = page;
@@ -371,6 +377,20 @@ export class ModelsController {
         this.temporalAbort?.abort();
         this.temporalRevision += 1;
         this.state.draft = null;
+        this.state.setupOpen = false;
+    }
+
+    /** Resume the same open recipe unless the caller supplied a new feature selection.
+     * @param {Object} model Installed recipe chosen by the user.
+     * @return {void}
+     */
+    #openSetup(model) {
+        const draft = this.state.draft;
+        if (!this.librarySelection && this.state.setupOpen &&
+            draft.model.id === model.id && draft.model.version === model.version) {
+            this.navigate("setup");
+            this.view.focusPage();
+        } else this.chooseModel(model);
     }
 
     /** Create a draft with independent manual areas and load model-specific Catalog choices.
@@ -386,6 +406,7 @@ export class ModelsController {
         const input = source && this.selectionInput(model, source);
         const handler = input && getModelInputHandler(input[1]);
         this.state.draft = createModelDraft(model, context, this.newId(), this.getSetupIntegration(model));
+        this.state.setupOpen = true;
         if (input) {
             const state = this.state.draft.inputs[input[0]];
             if (handler) handler.useSelection(state, source);
@@ -546,7 +567,7 @@ export class ModelsController {
                 }
             }
         } catch (error) {
-            if (isCurrent()) temporal.error = `Dataset could not be loaded: ${error.message} Refresh to try again.`;
+            if (isCurrent()) temporal.error = `Couldn’t load this dataset. ${error.message}`;
         } finally { if (isCurrent()) { temporal.loading = false; this.render(); } }
     }
 
@@ -831,7 +852,7 @@ export class ModelsController {
             if (!retry) { this.refreshMapLayers(); this.refreshMapArea(); }
             const submission = retry ? this.state.pending : captureModelSubmission(draft, this.newId());
             if (!submission) return;
-            if (!this.storage) throw new Error("Enable session storage to submit a recoverable run.");
+            if (!this.storage) throw new Error("Enable session storage in this browser to run the tool.");
             const wait = retry ? {buttonLabel: "Confirming run…", message: `Confirming whether “${submission.label}” started…`}
                 : draft.integration?.describeSubmissionWait?.(draft, {sourceKey: modelSourceKey, describeFilter: describeModelFilter})
                     ?? {buttonLabel: "Starting run…", message: `Starting run “${submission.label}”…`};
@@ -846,7 +867,7 @@ export class ModelsController {
                 }
             }
             const serialized = JSON.stringify(submission);
-            if (new TextEncoder().encode(serialized).length > 256 * 1024) throw new Error("Tool inputs exceed the 256 KiB submission limit.");
+            if (new TextEncoder().encode(serialized).length > 256 * 1024) throw new Error("The inputs exceed 256 KiB. Reduce the size of the inputs.");
             if (!retry) {
                 this.storage.setItem(recoveryKey, capturedInputIds.length
                     ? JSON.stringify({...submission, attachmentIds: capturedInputIds}) : serialized);
@@ -858,6 +879,7 @@ export class ModelsController {
             this.state.submissionWait = null;
             this.discardVectorInputs(attachmentIds);
             this.#finishRecovery(recoveryKey);
+            if (!retry && this.state.draft === draft) this.state.setupOpen = false;
             this.rememberRun(job); this.jobs.accept(job);
             if (revision === this.revision) await this.showRun(job.jobId);
         } catch (error) {
@@ -1055,7 +1077,7 @@ export class ModelsController {
         } catch (error) {
             if (this.destroyed || this.state.clearRunsConfirmation !== confirmation) return;
             this.state.clearRunsConfirmation = null;
-            this.state.historyError = `Could not list all finished runs. Try again. ${error.message}`;
+            this.state.historyError = `Couldn’t list all finished runs. ${error.message}`;
         }
         this.render();
     }
@@ -1291,7 +1313,7 @@ export class ModelsController {
                 for (const job of result.jobs) this.rememberRun(job);
             }
             this.scheduleDeletions();
-        } catch { this.state.error = "Could not recover deletion Undo. Reload to retry before its 30 seconds end."; }
+        } catch { this.state.error = "Couldn’t check which deletions you can still undo. The time limit is 30 seconds."; }
         this.render();
     }
 
@@ -1312,9 +1334,9 @@ export class ModelsController {
                 this.runSnapshots.get(id)?.updatedAt === job.updatedAt;
             if (restore && isCurrent()) {
                 try { await this.restoreRunLayers(notice.layers, isCurrent); }
-                catch (error) { this.state.error = `Run restored. Some map items could not be restored: ${error.message} Open the run to show them again.`; }
+                catch (error) { this.state.error = `Run restored. Open the run to add missing layers again. ${error.message}`; }
             }
-        } catch (error) { this.state.error = `${restore ? "Could not undo deletion" : "Could not dismiss Undo"}: ${error.message}`; }
+        } catch (error) { this.state.error = `${restore ? "Could not undo deletion" : "Couldn’t dismiss the notice"}: ${error.message}`; }
         finally { notice.busy = false; this.scheduleDeletions(); this.render(); }
     }
 
@@ -1333,7 +1355,7 @@ export class ModelsController {
         this.revision += 1;
         this.#discardSetup();
         const draft = createModelDraft(model, this.inputContext(), this.newId(), this.getSetupIntegration(model));
-        this.state.draft = draft; this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
+        this.state.draft = draft; this.state.setupOpen = true; this.state.page = "setup"; this.state.error = ""; this.state.yaml = null;
         draft.label = this.runSnapshots.get(this.state.selectedRun)?.name ?? saved.label;
         Object.assign(draft.parameters, structuredClone(saved.parameters));
         for (const [name, definition] of Object.entries(model.inputs)) {
@@ -1360,7 +1382,7 @@ export class ModelsController {
                 input.area = definition.type === "habitat_references" && value.kind === "vector"
                     ? {kind: "catalogSelection", selection: structuredClone(value.selection)} : structuredClone(value);
                 input.capturedArea = structuredClone(input.area); input.areaMode = input.area.kind === "wholeRaster" ? "whole" : "captured"; input.areaOrigin = "run";
-                input.areaDescription = input.area.kind === "polygonArea" ? "Exact polygons from the original run." : "Exact area and filter copied from the original run.";
+                input.areaDescription = "From the original run";
             }
         }
         draft.integration?.restoreState(draft, saved.inputs);
@@ -1405,7 +1427,7 @@ export class ModelsController {
             return { key: "runs", label: "Runs", available: () => true, restore: () => this.navigate("runs") };
         }
         const selection = this.librarySelection;
-        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Data tool library",
+        return { key: selection ?? "library", label: selection ? "Tools for " + selection.label : "Data tools",
             available: () => true, restore: () => this.navigate("library", selection) };
     }
 
@@ -1416,7 +1438,12 @@ export class ModelsController {
         if (this.destroyed) return;
         if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
-        this.onPageLocation(this.#pageLocation(job));
+        const {draft, setupOpen} = this.state;
+        this.onPageLocation(this.#pageLocation(job), setupOpen ? {
+            key: "setup:" + draft.id, label: draft.model.title,
+            detail: "Unfinished setup · " + (draft.label.trim() || "Untitled run"),
+            restore: () => this.navigate("setup"),
+        } : null);
         const runAllowed = this.#allowsModel(this.state.invocation?.model.id ?? job?.model.id);
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,

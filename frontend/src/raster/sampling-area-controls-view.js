@@ -293,7 +293,7 @@ export class RasterSamplingAreaControlsView {
         this.clearSampleWindowButton.checked = mode === "wholeRaster";
         this.useMapWindowButton.checked = mode === "selectedArea";
         this.areaLabel = mode === "none" && this.vectorChoice.checked ? "Polygon layer" :
-            label || (mode === "none" ? "No raster selected" : "Whole raster");
+            label || (mode === "none" ? "No raster selected" : "Entire raster");
         this.#renderSelectedControls();
     }
 

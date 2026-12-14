@@ -12,16 +12,6 @@ import { RasterCursorValuesView } from "../../src/raster/cursor-values-view.js";
 import { presentRasterPixelSnapshot } from "../../src/raster/categorical-presentation.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
 
-function createDeferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
-
 function createClock() {
   const timers = new Map();
   let nextId = 1;
@@ -65,7 +55,7 @@ function participant(index) {
 }
 
 test("renaming during dwell, in-flight sampling and after completion never rereads a pixel", async () => {
-  const clock = createClock(), deferred = createDeferred(), snapshots = [];
+  const clock = createClock(), deferred = Promise.withResolvers(), snapshots = [];
   let reads = 0;
   const controller = new RasterCursorSamplesController(() => { reads++; return deferred.promise; }, value => snapshots.push(value), clock);
   const original = participant(1);
@@ -91,7 +81,7 @@ test("cursor sampling dwells, uses a fixed worker pool, and reports progressivel
   const snapshots = [];
   const controller = new RasterCursorSamplesController(
     (item, position, signal) => {
-      const deferred = createDeferred();
+      const deferred = Promise.withResolvers();
       requests.push({ deferred, item, position, signal });
       return deferred.promise;
     },
@@ -139,7 +129,7 @@ test("a newer cursor position cancels dwell and in-flight stale work", async () 
   const layer = participant(1);
   const controller = new RasterCursorSamplesController(
     (_item, position, signal) => {
-      const deferred = createDeferred();
+      const deferred = Promise.withResolvers();
       requests.push({ deferred, position, signal });
       return deferred.promise;
     },
@@ -175,7 +165,7 @@ test("outside cursor replies never reveal an empty picker while other rasters lo
   view.clear();
   const controller = new RasterCursorSamplesController(
     () => {
-      const deferred = createDeferred();
+      const deferred = Promise.withResolvers();
       requests.push(deferred);
       return deferred.promise;
     },
@@ -235,7 +225,7 @@ test("a stale cursor value cannot reveal an empty picker after pointer movement"
   view.clear();
   const controller = new RasterCursorSamplesController(
     () => {
-      const deferred = createDeferred();
+      const deferred = Promise.withResolvers();
       requests.push(deferred);
       return deferred.promise;
     },

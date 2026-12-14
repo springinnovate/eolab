@@ -271,7 +271,7 @@ def native_polygon_features(
         timeout_seconds=limits.seconds if limits else None,
         max_features=limits.features if limits else None,
         max_feature_coordinates=limits.coordinates_per_feature if limits else None,
-    ) as (source_crs, records):
+    ) as (source_crs, records, _):
         yield source_crs, (geometry for _, geometry, _ in records)
 
 
@@ -280,15 +280,17 @@ def identified_native_polygons(
     resolved: ResolvedCatalogSelection,
     *,
     limits: VectorReadLimits | None = VectorReadLimits(),
-) -> Iterator[tuple[CRS, Iterator[tuple[str, dict[str, Any]]]]]:
-    """Stream original feature IDs and filtered polygon geometry together.
+) -> Iterator[tuple[CRS, Iterator[tuple[str, dict[str, Any]]], int | None]]:
+    """Stream original IDs and polygons with the selected count when already known.
 
     Args:
         resolved: Authorized original source with its captured predicate.
         limits: Interactive work limits, or None for supervised Processing.
 
     Yields:
-        The original CRS and (decimal feature ID, geometry) pairs.
+        The original CRS, (decimal feature ID, geometry) pairs and selected count.
+        An attribute filter without precomputed matches has no total until the
+        stream ends. The whole-layer count would include excluded features.
 
     Raises:
         GeometryValidationError: If a polygon or interactive work limit is invalid.
@@ -302,8 +304,15 @@ def identified_native_polygons(
         timeout_seconds=limits.seconds if limits else None,
         max_features=limits.features if limits else None,
         max_feature_coordinates=limits.coordinates_per_feature if limits else None,
-    ) as (crs, records):
-        yield crs, ((feature_id, geometry) for feature_id, geometry, _ in records)
+    ) as (crs, records, dataset):
+        total = None
+        if resolved.matches is not None:
+            total = len(resolved.matches.ids)
+        elif not resolved.selection.filter.active:
+            total = len(dataset)
+        yield crs, (
+            (feature_id, geometry) for feature_id, geometry, _ in records
+        ), total
 
 
 @contextmanager
@@ -356,7 +365,7 @@ def polygon_records(
         timeout_seconds=timeout_seconds,
         max_features=max_features,
         max_feature_coordinates=max_feature_coordinates,
-    ) as (source_crs, records):
+    ) as (source_crs, records, _):
         if source_crs == CRS.from_epsg(4326):
             yield ((geometry, attributes) for _, geometry, attributes in records)
         else:
@@ -511,7 +520,9 @@ def _native_polygon_records(
     timeout_seconds: float | None,
     max_features: int | None,
     max_feature_coordinates: int | None,
-) -> Iterator[tuple[CRS, Iterator[tuple[str, dict[str, Any], dict[str, Any]]]]]:
+) -> Iterator[
+    tuple[CRS, Iterator[tuple[str, dict[str, Any], dict[str, Any]]], fiona.Collection]
+]:
     """Read selected attributes and polygon edges in the original coordinate system.
 
     Args:
@@ -524,7 +535,8 @@ def _native_polygon_records(
         max_feature_coordinates: Coordinate allowance per feature, or None.
 
     Yields:
-        The source CRS and an iterator of valid native feature IDs, geometries and attributes.
+        The source CRS, an iterator of valid native IDs, geometries and attributes,
+        and the open collection for reading native layer metadata inside this context.
 
     Raises:
         ValueError: If the elapsed-time allowance is invalid.
@@ -671,7 +683,7 @@ def _native_polygon_records(
                         name: properties[name] for name in property_names
                     }
 
-            yield source_crs, iterate()
+            yield source_crs, iterate(), dataset
 
 
 def _validate_native_polygon_coordinates(
