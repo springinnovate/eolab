@@ -53,6 +53,53 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
     layer.lifecycle.removed();
     assert.equal(label.textContent, "Save to Map layers");
     assert.equal(button.disabled, false);
+
+    // A new copy that fails to reach Map layers has no Remove button.
+    const pinId = "b".repeat(32), requests = [];
+    t.mock.method(globalThis, "fetch", async (path, {method}) => {
+        requests.push([method, path]);
+        if (method === "DELETE") return new Response(null, {status: 204});
+        return Response.json({pinId, shared: false, metadata: {name: selection.name, kind: "heat", grid: {}}});
+    });
+    t.mock.method(pins, "display", async () => { throw new Error("Map unavailable."); });
+    await pins.capture("heat");
+    assert.deepEqual(requests, [["POST", "/api/raster-pins"], ["DELETE", "/api/raster-pins/" + pinId]]);
+    assert.match(notices.at(-1), /Could not save.*Map unavailable/);
+    assert.equal(button.disabled, false);
+});
+
+test("restored views use their saved identity and only the final removal deletes the private file", async t => {
+    const pinId = "a".repeat(32), url = "/api/raster-pins/" + pinId;
+    const records = new Map(), requests = [], notices = [];
+    t.mock.method(globalThis, "fetch", async (path, options) => {
+        requests.push({path, ...options});
+        if (options.method === "DELETE") return new Response(null, {status: 204});
+        return Response.json({pinId, shared: false, metadata: {
+            name: "Rain", detail: "Mean, May 2024", grid: {bounds: [77,20,79,24]}, kind: "summary"}});
+    });
+    const pins = new RasterPins({authoring: false, changed() {}, record: key => records.get(key),
+        notify: message => notices.push(message), display: async (raster, lifecycle, presentation) => {
+            const record = {entry: {key: presentation.key}, raster, lifecycle, presentation};
+            records.set(presentation.key, record);
+            return record;
+        }});
+    const layer = {pinId, customName: "May rain", visible: true, opacity: 0.42, style: {kind: "raster"}};
+    const first = await pins.restore(layer, () => true);
+    const second = await pins.restore({...layer, visible: false}, () => true);
+    assert.notEqual(first, second);
+    assert.equal(records.get(first).presentation.customName, layer.customName);
+    assert.equal(records.get(first).presentation.opacity, layer.opacity);
+    assert.equal(records.get(second).presentation.visible, false);
+    assert.deepEqual(records.get(first).presentation.appearance, layer.style);
+    records.get(first).lifecycle.removed();
+    records.delete(first);
+    await pins.removePrivateCopy(pinId);
+    records.get(second).lifecycle.removed();
+    records.delete(second);
+    assert.deepEqual(requests.map(({method, path}) => [method, path]), [["GET", url], ["GET", url]]);
+    await pins.removePrivateCopy(pinId);
+    assert.deepEqual(requests[2], {method: "DELETE", path: url, keepalive: true, headers: {"X-EOLab-Processing": "1"}});
+    assert.deepEqual(notices, []);
 });
 
 test("compact cards start with the date or summary so pins from the same long dataset stay distinct", async () => {

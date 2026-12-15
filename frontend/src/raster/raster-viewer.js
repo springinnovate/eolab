@@ -2396,8 +2396,8 @@ export function initializeRasterViewer(
          * Saves shared analysis state first when this record is active.
          *
          * @param {Object} record Retained raster entry and interaction state.
-         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Saved · This session",
-         * cutoffDetails?:string,sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"sessionPin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
+         * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Saved · Private",
+         * cutoffDetails?:string,sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"privatePin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
          * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
@@ -2413,7 +2413,7 @@ export function initializeRasterViewer(
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
                 sourceOrigin: selection ? "catalog" : source.kind === "pinnedRaster"
-                    ? (record.state.item.pin.shared ? "sharedPin" : "sessionPin")
+                    ? (record.state.item.pin.shared ? "sharedPin" : "privatePin")
                     : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
                 canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
                 ...(record.state.temporal ? {typeLabel: "Temporal raster", informationItem: record.state.temporal.item,
@@ -2437,7 +2437,7 @@ export function initializeRasterViewer(
                 capabilities: record.state.item.capabilities ?? {pixels: true, statistics: true, calculations: true, modelInput: true}};
             if (source.kind === "pinnedRaster") {
                 metadata.cutoffDetails = record.state.item.pin.cutoffDetails;
-                metadata.typeLabel = record.state.item.pin.shared ? "Raster" : "Saved · This session";
+                metadata.typeLabel = record.state.item.pin.shared ? "Raster" : "Saved · Private";
             }
             let presentationStyle = record.state.rasterStyle;
             if (record.state.appearanceMode === "categorical") {

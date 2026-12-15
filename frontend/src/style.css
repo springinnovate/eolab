@@ -1279,7 +1279,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .map-layer-title .map-layer-kind, .map-layer-removal .map-layer-kind { display: block; font-size: 11px; line-height: 13px; }
 .map-layer-title .map-layer-kind { grid-column: 1 / -1; }
 .map-layer-kind { color: var(--text-3); white-space: nowrap; font-size: .65rem; }
-.raster-layer-row .map-layer-kind.is-session-pin { color: var(--brand); font-weight: 600; }
+.raster-layer-row .map-layer-kind.is-private-pin { color: var(--brand); font-weight: 600; }
 .raster-layer-row.is-lasso-target {
   background: light-dark(#eaf2eb, #1b342a); box-shadow: inset 3px 0 light-dark(#28634a, #a2d3ae);
 }

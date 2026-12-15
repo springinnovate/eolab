@@ -116,6 +116,8 @@ export class MapLayerController {
      * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onShareLayer] Request a link to this view through composition.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]
      * Composition callback that restores a snapshot through its owning component.
+     * @param {(snapshot:RemovedMapLayer,pending:RemovedMapLayer[])=>void} [configuration.onRemovalFinalized]
+     * Release removed data once Undo ends, accounting for other recoverable views.
      * @param {MapLayerStack} [configuration.stack] Pure retained-layer state.
      * @param {()=>boolean} [configuration.canEditStyle] Whether to offer layer style and clipboard actions.
      * @param {LeafletLayerSet} [configuration.leafletLayers] Keyed Leaflet set.
@@ -129,6 +131,7 @@ export class MapLayerController {
         onItemZoom = () => false,
         onLayerInfo = () => {},
         onShareLayer,
+        onRemovalFinalized = () => {},
         restoreRemovedLayer = async () => { throw new Error("Layer restoration is unavailable."); },
         stack = new MapLayerStack(),
         leafletLayers = new LeafletLayerSet(leafletMap),
@@ -153,6 +156,7 @@ export class MapLayerController {
         this.pendingPublications = new Map();
         this.pendingAdapters = new Map();
         this.restoreRemovedLayer = restoreRemovedLayer;
+        this.onRemovalFinalized = onRemovalFinalized;
         /** @type {LayerRemoval[]} Outstanding Undo offers, oldest removal first. */
         this.removals = [];
         /** @type {LayerRemoval|null} Restoration currently using a source owner's attachment pipeline. */
@@ -1035,7 +1039,7 @@ export class MapLayerController {
     }
 
     /**
-     * Close one removal card, cancelling its unfinished restore and advancing the following cards.
+     * Finalize one removal, cancel any unfinished restore and advance the following cards.
      * @param {LayerRemoval} [removal] Selected card, or the most recent removal when omitted.
      * @return {void}
      */
@@ -1047,9 +1051,25 @@ export class MapLayerController {
         for (const other of this.removals) {
             if (other.cardIndex > removal.cardIndex) other.cardIndex--;
         }
+        this.onRemovalFinalized(removal.snapshot, this.removals.map(card => card.snapshot));
         this.#showRemovalCards();
         this.render();
         this.view.announceStatus?.(`Undo dismissed for ${removal.snapshot.label}.`);
+    }
+
+    /** End all outstanding Undo offers when leaving or replacing the map.
+     * Attached layers are unaffected. A successful Undo has already removed its card.
+     * @return {void}
+     */
+    finishLayerRemovals() {
+        this.removalGeneration += 1;
+        this.restoringLayer = null;
+        while (this.removals.length) {
+            const removal = this.removals.pop();
+            clearTimeout(removal.timer);
+            this.onRemovalFinalized(removal.snapshot, this.removals.map(card => card.snapshot));
+        }
+        this.#showRemovalCards();
     }
 
     /** Discard Undo when composition reports that its original source was deleted.
@@ -1212,17 +1232,13 @@ export class MapLayerController {
     }
 
     /**
-     * Clear the previous map's removal cards, pending restores and Catalog publications.
+     * Finish removals and clear the previous map's pending restores and Catalog publications.
      * @param {Object} [options] Clearing policy.
      * @param {boolean} [options.preserveLocal=false] Keep device-owned layers when restoring a Catalog view.
      * @return {void}
      */
     clear({ preserveLocal = false } = {}) {
-        this.removalGeneration += 1;
-        for (const removal of this.removals) clearTimeout(removal.timer);
-        this.removals = [];
-        this.restoringLayer = null;
-        this.#showRemovalCards();
+        this.finishLayerRemovals();
         this.recordIntent();
         for (const key of this.pendingPublications.keys()) {
             this.#invalidatePublication(key);

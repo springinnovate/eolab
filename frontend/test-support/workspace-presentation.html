@@ -160,8 +160,8 @@
         check(!pinDate.disabled && isReachable(pinDate) && pinDate.innerText.trim() === "Save to Map layers" &&
           saveBox.left >= dateBox.right && saveBox.top < dateBox.bottom && saveBox.bottom > dateBox.top &&
           root.scrollWidth <= root.clientWidth &&
-          document.getElementById(pinDate.getAttribute("aria-describedby")).innerText.includes("for this session"),
-          "Save to Map layers must be available beside the drawn date with a session explanation");
+          document.getElementById(pinDate.getAttribute("aria-describedby")).innerText.includes("reopens for up to a year"),
+          "Save to Map layers must be available beside the drawn date with the workspace retention period");
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
         root.querySelector("[data-timeline=jump]").click();
@@ -1248,7 +1248,7 @@
         check(!progress.hidden && progress.innerText.includes("Updating heat map"), "Report tile loading");
         painted.resolve();
         await settleLayout();
-        check(!save.disabled && by(save.getAttribute("aria-describedby")).innerText.includes("with your other layers for this session"),
+        check(!save.disabled && by(save.getAttribute("aria-describedby")).innerText.includes("reopens for up to a year"),
           "The displayed heat map must explain where the copy goes and how long it lasts");
         check(progress.hidden && mapOverlay.content === "none", "The finished map must have no progress overlay");
         const [rivers, cities] = by("heat-reference-list").querySelectorAll(".layer-eye");
@@ -1402,7 +1402,7 @@
       const editor = document.querySelector("#published-map-editor");
       await view.showPublishedMapEditor({title: "Rain", slug: "rain", subtitle: "", view: {}}, true,
         Promise.resolve([{id: "temporal-period-map", title: "Time summary"}]));
-      view.showEditorPins(["July 1", "July 2"].map(detail => ({id: detail, session: true, name: "Rainfall", detail})));
+      view.showEditorPins(["July 1", "July 2"].map(detail => ({id: detail, privatePin: true, name: "Rainfall", detail})));
       const preview = editor.querySelector(".raster-thumbnail").getBoundingClientRect();
       const name = editor.querySelector("#edit-map-pins label strong").getBoundingClientRect();
       check(name.left >= preview.right && name.top < preview.bottom, "The pin name is not beside its thumbnail");
@@ -1410,7 +1410,7 @@
       const panel = document.querySelector("#control-panel").getBoundingClientRect();
       const save = editor.querySelector("#published-map-save").getBoundingClientRect();
       check(save.top >= panel.top && save.bottom <= panel.bottom && save.height > 0,
-        "The editor cannot scroll to Save changes with session pins");
+        "The editor cannot scroll to Save changes with private rasters");
       editor.hidden = true;
     }
 

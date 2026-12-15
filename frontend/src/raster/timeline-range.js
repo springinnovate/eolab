@@ -339,7 +339,7 @@ export class TimelineRange {
         const title = draft.choice?.runLabel.replace(/^./, letter => letter.toUpperCase()) ?? "Time range";
         if (c.summaryTitle.textContent !== title) c.summaryTitle.textContent = title;
         const hint = running ? "You can save this time range while it calculates." :
-            "Keep a copy of this time range with your other layers for this session.";
+            "Starts hidden. With Remember your workspace on, the copy reopens for up to a year.";
         if (c.saveHint.textContent !== hint) c.saveHint.textContent = hint;
         this.actions.showPin?.("summary", calculation ? {
             key: this.layer.key, name: [this.layer.timeline.variableLabel, this.layer.timeline.name].join(" · "), detail: title,

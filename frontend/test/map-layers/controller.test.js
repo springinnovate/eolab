@@ -1110,8 +1110,9 @@ function undoFixture() {
     view.showRemovals = (cards, restoring, latest) => { view.cards = cards; view.restoring = restoring; view.latestRemoval = latest; };
     const adapter = createAdapter("undo");
     adapter.exportSavedState = record => ({ color: record.state.color ?? "red" });
-    const fixture = { beforeRestore: async () => {} };
+    const fixture = { beforeRestore: async () => {}, finalized: [] };
     const controller = new MapLayerController({ leafletMap: createMap(), view,
+        onRemovalFinalized: snapshot => fixture.finalized.push(snapshot.key),
         restoreRemovedLayer: async (snapshot, isCurrent) => {
             await fixture.beforeRestore();
             if (!isCurrent()) throw new Error("Superseded");
@@ -1379,7 +1380,7 @@ test("failed restoration keeps Undo for retry and never overwrites a re-added la
 
 test("each layer removal expires after four seconds even when more layers are removed", async t => {
     t.mock.timers.enable({apis: ["Date", "setTimeout"]});
-    const {controller, view, adapter} = undoFixture();
+    const {controller, view, adapter, finalized} = undoFixture();
     for (const id of ["a", "b"]) await controller.show(catalogItem(id), adapter);
     controller.removeWithUndo(getCatalogItemKey(catalogItem("a")));
     const first = view.latestRemoval;
@@ -1388,12 +1389,15 @@ test("each layer removal expires after four seconds even when more layers are re
     const second = view.latestRemoval;
     t.mock.timers.tick(2999);
     assert.equal(view.cards.length, 2);
+    assert.deepEqual(finalized, []);
     t.mock.timers.tick(1);
+    assert.deepEqual(finalized, [first.snapshot.key]);
     assert.deepEqual(view.cards, [second]);
     await controller.undoLayerRemoval(first);
     assert.equal(controller.snapshots().length, 0);
     t.mock.timers.tick(1000);
     assert.deepEqual(view.cards, []);
+    assert.deepEqual(finalized, [first.snapshot.key, second.snapshot.key]);
     assert.equal(view.latestRemoval, undefined);
     await controller.undoLayerRemoval();
     assert.equal(controller.snapshots().length, 0);
@@ -1414,6 +1418,7 @@ test("a layer Undo started before expiry can finish after four seconds", async t
     await restoring;
     assert.deepEqual(controller.snapshots().map(layer => layer.item.id), ["slow"]);
     assert.deepEqual(view.cards, []);
+    assert.deepEqual(fixture.finalized, []);
 });
 
 test("reset invalidates a delayed Undo and removing another layer preserves both independent actions", async () => {
@@ -1431,6 +1436,7 @@ test("reset invalidates a delayed Undo and removing another layer preserves both
         await undo;
         assert.deepEqual(controller.snapshots().map(layer => layer.item.id), reset ? [] : ["a"]);
         assert.deepEqual(view.cards.map(card => card.snapshot.label), reset ? [] : ["undo b"]);
+        assert.deepEqual(fixture.finalized, reset ? [getCatalogItemKey(catalogItem("a"))] : []);
         if (reset) assert.equal(view.latestRemoval, undefined);
         fixture.beforeRestore = async () => {};
         await controller.undoLayerRemoval();
