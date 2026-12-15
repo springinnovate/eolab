@@ -3226,10 +3226,25 @@ div.chart-tooltip {
 }
 
 .panel-identity {
+  position: relative;
   display: grid;
   min-width: 0;
   max-width: calc(var(--layer-column-width) - 121px);
   gap: 2px;
+}
+
+#app-title-hat {
+  position: absolute;
+  top: -7.35px;
+  left: -8px;
+  width: 20px;
+  pointer-events: none;
+}
+
+/* A subtitle moves the title closer to the panel edge. Keep the brim on the E. */
+.subtitle:not([hidden]) + #app-title-hat {
+  transform-origin: 60% 75%;
+  scale: 0.8;
 }
 
 .panel-identity h1 {
@@ -4406,6 +4421,12 @@ article.raster-histogram-summary {
 
   .panel-header h1 {
     font-size: 0.92rem;
+  }
+
+  #app-title-hat {
+    top: -5.95px;
+    left: -6.25px;
+    width: 16px;
   }
 
 

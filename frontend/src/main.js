@@ -293,13 +293,16 @@ function initializeMap(appGlobalConfiguration) {
 }
 
 /**
- * Applies application identity and catalog state to the interface.
+ * Set the site heading and initial catalog state. Only the default EOLab
+ * heading gets a Santa hat, leaving published maps and custom site names alone.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @return {void}
  */
 function applyAppGlobalConfiguration(appGlobalConfiguration) {
     applyMapHeading(appGlobalConfiguration.appTitle, appGlobalConfiguration.appSubtitle);
+    document.querySelector("#app-title-hat").hidden =
+        namedMapSlug !== null || appGlobalConfiguration.appTitle !== "EOLab";
     document.querySelector("#app-version").textContent = appGlobalConfiguration.appVersion;
     applyCatalogSystemState(
         {
