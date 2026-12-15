@@ -1578,6 +1578,11 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   height: 15px;
 }
 .map-layer-color-key svg { width: 100%; min-width: 0; height: 100%; }
+/* Keep light outlines visible against the white layer list and reset review. */
+:where(#visitor-reset-dialog, .raster-layer-row:has(.visitor-layer-change)) .map-layer-color-key svg:has([fill="none"], [fill-opacity="0"]) {
+  background: #aab4bb;
+  border-radius: var(--radius);
+}
 .map-layer-color-key .map-layer-legend-gradient,
 .map-layer-color-key .map-layer-legend-palette { height: 100%; }
 .map-layer-legend-gradient,
