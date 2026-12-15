@@ -651,9 +651,9 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   const layers = [
     {...LAYERS[0], key: "catalog-shaped-id", datasetKind: "vector", sourceOrigin: "upload", isCustom: true, label: "Renamed study sites"},
     {...LAYERS[1], key: "local:upload:misleading", datasetKind: "vector", sourceOrigin: "catalog", isCustom: true},
-    {...LAYERS[0], key: "date", sourceOrigin: "sessionPin", isCustom: true, typeLabel: "Saved · This session"},
+    {...LAYERS[0], key: "date", sourceOrigin: "privatePin", isCustom: true, typeLabel: "Saved · Private"},
     {...LAYERS[0], key: "published-date", sourceOrigin: "sharedPin", isCustom: true, typeLabel: "Raster"},
-    {...LAYERS[0], key: "heat", sourceOrigin: "sessionPin", isCustom: true, typeLabel: "Saved · This session"},
+    {...LAYERS[0], key: "heat", sourceOrigin: "privatePin", isCustom: true, typeLabel: "Saved · Private"},
   ];
   view.render(layers, null);
   const rows = doc.querySelector("#raster-layer-list").children;
@@ -661,11 +661,11 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   assert.equal(elementsByClass(rows[0], "map-layer-kind")[0].textContent, "Uploaded vector");
   assert.equal(elementsByClass(rows[1], "map-layer-kind")[0].textContent, "Vector");
   assert.match(elementsByClass(rows[0], "map-layer-kind")[0].title, /Your uploads/);
-  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Saved · This session");
+  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Saved · Private");
   assert.equal(actionControl(rows[2], "menu-remove").textContent, "Remove from map");
   assert.equal(elementsByClass(rows[3], "map-layer-kind")[0].title, "Raster");
   assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
-  assert.equal(elementsByClass(rows[4], "map-layer-kind")[0].title, "Saved · This session");
+  assert.equal(elementsByClass(rows[4], "map-layer-kind")[0].title, "Saved · Private");
   assert.equal(actionControl(rows[4], "menu-remove").textContent, "Remove from map");
 });
 
@@ -904,7 +904,9 @@ test("renaming a time cube edits the base and previews the changing observation"
   view.render([layer], layer.key);
   const list = doc.querySelector("#raster-layer-list");
   const name = actionControl(list.children[0], "name");
-  assert.ok(name.classList.contains("has-selection"), "the time selection can wrap with the layer name");
+  assert.equal(name.textContent, layer.label);
+  assert.equal(name.title, `${layer.label} · More actions`);
+  assert.equal(name.getAttribute("aria-label"), name.title);
   name.dispatchEvent(new Event("click"));
   assert.equal(list.querySelector(".map-layer-details").hidden, false);
   actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));

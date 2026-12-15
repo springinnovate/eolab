@@ -1,18 +1,20 @@
-/** Format Ask answers using a small set of text-only Markdown elements. */
+/** Format AskEO answers with a small Markdown subset and jumps to verified references. */
+
+/** @typedef {{label:string, jump:()=>void}} AskCitation One numbered destination in this answer. */
 
 const LIST_ITEM = /^(\s*)(?:[-*+]|(\d{1,9})[.)])\s+(.+)$/;
 const HEADING = /^#{1,6}\s+(.+)$/;
 const FENCE = /^(`{3,}|~{3,})/;
 
 /**
- * Format inline text and raise numbered citations without creating links or interpreting HTML.
+ * Format inline text and make only verified citation numbers interactive. Never interpret HTML or URLs.
  * Incomplete delimiters stay literal until their closing half arrives.
  * @param {HTMLElement} parent Empty element for this text.
  * @param {string} text Paragraph, heading, list item or cell contents.
- * @param {number} referenceCount Number of verified suggestion rows below this answer.
+ * @param {AskCitation[]} citations Destinations in reference order, empty while streaming.
  * @returns {void}
  */
-function formatText(parent, text, referenceCount) {
+function formatText(parent, text, citations) {
     const doc = parent.ownerDocument;
     /** @type {Array<string|HTMLElement>} */
     let parts = [];
@@ -21,15 +23,22 @@ function formatText(parent, text, referenceCount) {
     let start = 0;
     for (const token of text.matchAll(/\\[\\`*_~|]|`[^`]+`|\*{1,3}|_{1,3}|~~|(?<!\S)\[([1-9]\d*)\](?!\()/g)) {
         const [marker, citationNumber] = token;
-        if (citationNumber && Number(citationNumber) > referenceCount) continue;
+        const destination = citationNumber && citations[Number(citationNumber) - 1];
+        if (citationNumber && !destination) continue;
         const before = text[token.index - 1] ?? "";
         const after = text[token.index + marker.length] ?? "";
         if (marker.startsWith("_") && /\w/.test(before) && /\w/.test(after)) continue;
         if (token.index > start) parts.push(text.slice(start, token.index));
         start = token.index + marker.length;
-        if (citationNumber) {
+        if (destination) {
             const citation = doc.createElement("sup");
-            citation.textContent = marker;
+            const button = doc.createElement("button");
+            button.type = "button";
+            button.textContent = marker;
+            button.title = destination.label;
+            button.setAttribute("aria-label", marker + " " + destination.label);
+            button.addEventListener("click", destination.jump);
+            citation.append(button);
             parts.push(citation);
         } else if (marker.startsWith("\\")) {
             parts.push(marker[1]);
@@ -65,7 +74,7 @@ function formatText(parent, text, referenceCount) {
 
 /** Return the text of a rendered AskEO answer for pasting into a plain text document.
  * Keep list numbering and nesting, separate table cells with tabs and leave code intact.
- * @param {HTMLElement} container The answer's Markdown body without the reference buttons.
+ * @param {HTMLElement} container The answer body including footnotes but excluding the rows below it.
  * @returns {string} Paragraphs, lists and tables separated by blank lines.
  */
 export function getAskMarkdownText(container) {
@@ -104,10 +113,10 @@ function tableCells(line) {
  * @param {HTMLElement} container Answer body.
  * @param {string[]} lines Answer lines.
  * @param {number} start Header row index.
- * @param {number} referenceCount Number of verified suggestions for citations in cells.
+ * @param {AskCitation[]} citations Destinations for citations in cells.
  * @returns {number} First line after the table.
  */
-function appendTable(container, lines, start, referenceCount) {
+function appendTable(container, lines, start, citations) {
     const doc = container.ownerDocument;
     const viewport = doc.createElement("div");
     viewport.className = "ask-table";
@@ -122,7 +131,7 @@ function appendTable(container, lines, start, referenceCount) {
         const row = doc.createElement("tr");
         for (const value of tableCells(lines[index])) {
             const cell = doc.createElement(index === start ? "th" : "td");
-            formatText(cell, value, referenceCount);
+            formatText(cell, value, citations);
             row.append(cell);
         }
         (index === start ? header : body).append(row);
@@ -135,10 +144,10 @@ function appendTable(container, lines, start, referenceCount) {
  * @param {HTMLElement} container Answer body.
  * @param {string[]} lines Answer lines.
  * @param {number} start First list item index.
- * @param {number} referenceCount Number of verified suggestions for citations in steps.
+ * @param {AskCitation[]} citations Destinations for citations in steps.
  * @returns {number} First line after the list.
  */
-function appendList(container, lines, start, referenceCount) {
+function appendList(container, lines, start, citations) {
     const doc = container.ownerDocument;
     /** @type {Array<{indent:number, tag:string, list:HTMLElement, item:HTMLElement}>} */
     const levels = [];
@@ -168,20 +177,20 @@ function appendList(container, lines, start, referenceCount) {
         while (/^\s+\S/.test(lines[index + 1] ?? "") && !LIST_ITEM.test(lines[index + 1])) {
             content.push(lines[++index].trim());
         }
-        formatText(item, content.join(" "), referenceCount);
+        formatText(item, content.join(" "), citations);
     }
     return index;
 }
 
 /**
  * Replace an assistant answer's body with its current Markdown, including a partial streamed answer.
- * Only presentation elements are created. Verified recommendation controls live outside this body.
+ * Numbered footnotes jump to the supplied rows. Catalog, map and tool actions stay on those rows.
  * @param {HTMLElement} container The answer's dedicated .ask-markdown element.
  * @param {string} text All answer text received so far.
- * @param {number} [referenceCount=0] Number of verified suggestion rows. Leave at zero while streaming.
+ * @param {AskCitation[]} [citations=[]] Verified destinations in display order. Omit while streaming.
  * @returns {void}
  */
-export function renderAskMarkdown(container, text, referenceCount = 0) {
+export function renderAskMarkdown(container, text, citations = []) {
     const doc = container.ownerDocument;
     container.replaceChildren();
     const lines = text.split(/\r\n?|\n/);
@@ -203,14 +212,14 @@ export function renderAskMarkdown(container, text, referenceCount = 0) {
             index++;
         } else if (heading) {
             const title = doc.createElement("h4");
-            formatText(title, heading[1].replace(/\s+#+$/, ""), referenceCount);
+            formatText(title, heading[1].replace(/\s+#+$/, ""), citations);
             container.append(title);
             index++;
         } else if (LIST_ITEM.test(lines[index])) {
-            index = appendList(container, lines, index, referenceCount);
+            index = appendList(container, lines, index, citations);
         } else if (line.includes("|") && lines[index + 1]?.includes("|") &&
             tableCells(lines[index + 1]).every(cell => /^:?-+:?$/.test(cell))) {
-            index = appendTable(container, lines, index, referenceCount);
+            index = appendTable(container, lines, index, citations);
         } else {
             const quote = line.startsWith(">");
             const block = doc.createElement(quote ? "blockquote" : "p");
@@ -223,7 +232,7 @@ export function renderAskMarkdown(container, text, referenceCount = 0) {
                 content.push(next);
                 index++;
             }
-            formatText(block, content.map(part => part.replace(/^> ?/, "")).join(" "), referenceCount);
+            formatText(block, content.map(part => part.replace(/^> ?/, "")).join(" "), citations);
             container.append(block);
         }
     }

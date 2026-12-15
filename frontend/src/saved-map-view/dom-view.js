@@ -389,7 +389,7 @@ export class SavedMapViewDomView {
     }
 
     /** Update private pins available for the next revision without resetting any checks.
-     * @param {Object[]} choices Session pins, in map order.
+     * @param {Object[]} choices Private rasters, in map order.
      * @return {void}
      */
     showEditorPins(choices) {
@@ -429,7 +429,7 @@ export class SavedMapViewDomView {
             const remaining = pins.length - count;
             impact.textContent = [
                 count ? `Publishing creates ${count} static ${count === 1 ? "copy" : "copies"} in shared storage.` : "",
-                remaining ? `${remaining} ${remaining === 1 ? "layer stays" : "layers stay"} in this session only.` : "",
+                remaining ? `${remaining} ${remaining === 1 ? "layer stays" : "layers stay"} private.` : "",
             ].filter(Boolean).join(" ");
             impact.hidden = !pins.length;
         };
@@ -438,8 +438,8 @@ export class SavedMapViewDomView {
             const input = this.document.createElement("input");
             input.type = "checkbox";
             input.value = row.id;
-            input.checked = !row.session || selected.includes(row.id);
-            if (row.session) pins.push(input);
+            input.checked = !row.privatePin || selected.includes(row.id);
+            if (row.privatePin) pins.push(input);
             input.addEventListener("change", describe);
             const preview = this.document.createElement("span");
             preview.className = "raster-thumbnail";
@@ -455,7 +455,7 @@ export class SavedMapViewDomView {
             const name = this.document.createElement("strong");
             name.textContent = row.name;
             const detail = this.document.createElement("small");
-            detail.textContent = (row.session ? "Saved · This session · " : "") + row.detail;
+            detail.textContent = (row.privatePin ? "Saved · Private · " : "") + row.detail;
             content.append(name, detail);
             label.append(input, preview, content);
             list.append(label);

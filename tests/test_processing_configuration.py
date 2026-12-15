@@ -95,14 +95,14 @@ def test_bad_budget_names_its_variable_before_app_starts(
         ("/api/processing/models", "/api/config"),
     ],
 )
-def test_processing_cookie_covers_configured_metadata_retention(
+def test_processing_cookie_covers_saved_rasters_and_configured_metadata_retention(
     configured_environment: None,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     first_path: str,
     second_path: str,
 ) -> None:
-    """Keep browser access to retained runs and renew the same session on access.
+    """Keep the same browser owner for a year even with shorter run retention.
 
     Args:
         configured_environment: Valid application environment values.
@@ -129,7 +129,7 @@ def test_processing_cookie_covers_configured_metadata_retention(
                 for header in response.headers.get_list("set-cookie")
                 if header.startswith(f"{COOKIE}=")
             )
-            assert "Max-Age=1209600" in cookie
+            assert "Max-Age=31536000" in cookie
             assert (
                 "HttpOnly" in cookie and "Secure" in cookie and "SameSite=lax" in cookie
             )

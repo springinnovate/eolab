@@ -1,11 +1,11 @@
 /** Present key-protected dataset and tool recommendations within the current map. */
 import {getAskMarkdownText, renderAskMarkdown} from "./ask-markdown.js";
 import {initializeAskNavigation} from "./ask-navigation.js";
-import {appendCatalogResults} from "./ask-results.js";
+import {appendCatalogResults, createAnswerDatasetLists} from "./ask-results.js";
 
 /** @typedef {import("./ask-results.js").CatalogSearch} CatalogSearch */
 /** @typedef {import("./ask-results.js").CatalogMatch} CatalogMatch */
-/** @typedef {{kind:"dataset",id:string,title:string,collection:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference */
+/** @typedef {import("./ask-results.js").AskReference} AskReference */
 /** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
 /** @typedef {{collection:string,id:string,position:number}} ShownDataset Catalog identity and one-based citation number in a completed answer. */
 /** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[],searches?:CatalogSearch[]}} AskMessage */
@@ -259,7 +259,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
 
     /** Offer a plain text copy of one final answer, including its numbered sources and tools.
      * @param {HTMLElement} byline Speaker row that stays in view as this answer scrolls.
-     * @param {HTMLElement} content Formatted text without navigation or reference actions.
+     * @param {HTMLElement} content Formatted answer including inline footnote numbers.
      * @param {AskReference[]} references Verified references in citation order.
      * @param {number} answerNumber One-based position in the visible conversation.
      * @returns {void}
@@ -385,27 +385,41 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         }
     }
 
-    /** Show one row per verified reference and remember up to eight dataset positions for follow-ups.
+    /** Connect footnotes in the answer and expanded matches to the same numbered rows.
      * Dataset names open Catalog independently of the map action. Each tool has a single Open button.
      * @param {HTMLElement} section Completed assistant answer.
-     * @param {AskReference[]} references Sources in citation order.
+     * @param {HTMLElement} content Markdown body above the numbered rows.
+     * @param {AskReply} reply Final text and verified references in citation order.
      * @param {number} answerNumber One-based position in the visible conversation.
-     * @returns {ShownDataset[]} Hints for matching future Catalog results on this map.
+     * @returns {{datasets:ShownDataset[],lists:ReturnType<typeof createAnswerDatasetLists>}} Up to eight follow-up hints and the lists for this answer.
      */
-    function appendReferences(section, references, answerNumber) {
+    function renderCompletedAnswer(section, content, reply, answerNumber) {
         /** @type {ShownDataset[]} */
         const datasets = [];
-        references.forEach((ref, index) => {
+        const citations = reply.references.map((ref, index, references) => {
             const citation = "[" + (index + 1) + "]";
             const sameTitle = ref.kind === "dataset" && references.some((other, position) =>
                 position !== index && other.kind === "dataset" && other.title === ref.title);
             const actionName = sameTitle ? ref.title + " " + citation : ref.title;
-            section.append(createReferenceRow(ref, actionName, answerNumber, citation));
+            const row = createReferenceRow(ref, actionName, answerNumber, citation);
+            section.append(row);
             if (ref.kind === "dataset" && datasets.length < maxDatasetsPerAnswer) {
                 datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
             }
+            return {
+                label: "Jump to " + ref.title + ", answer " + answerNumber,
+                jump: () => {
+                    navigation.jumpToReference(answerNumber, row);
+                    row.querySelector("button").focus({preventScroll:true});
+                },
+            };
         });
-        return datasets;
+        renderAskMarkdown(content, reply.answer, citations);
+        const lists = createAnswerDatasetLists(reply.references, (container, numbers) => {
+            container.className = "ask-markdown";
+            renderAskMarkdown(container, "See " + numbers.join(", ") + " above.", citations);
+        });
+        return {datasets, lists};
     }
 
     /** Request room for the first question, then stream an answer and offer copying once its references arrive.
@@ -457,10 +471,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 navigation.update();
             });
             turn.signal.throwIfAborted();
-            renderAskMarkdown(content, reply.answer, reply.references.length);
-            const datasets = appendReferences(answer, reply.references, answerNumber);
+            const {datasets, lists} = renderCompletedAnswer(answer, content, reply, answerNumber);
             for (const search of reply.searches ?? []) {
                 const refreshSearch = appendCatalogResults(answer, search, {
+                    lists,
                     unavailable: searchUnavailable,
                     read: signal => readMatches(search, signal),
                     dataset: (ref, label, signal) => createReferenceRow(ref, label, answerNumber, undefined, signal),
