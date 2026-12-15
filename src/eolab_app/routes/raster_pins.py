@@ -155,7 +155,6 @@ async def capture_pin(
                 inputs, uses = await processing.pin_provenance(
                     owner,
                     reference.job_id,
-                    reference.artifact_id,
                     (
                         "temporal-period-map"
                         if isinstance(selection, SummaryPin)

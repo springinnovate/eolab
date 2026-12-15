@@ -112,6 +112,8 @@ When **Saved** appears, follow **Map layers** to the new layer and turn it on. T
 
 Run environmental models in **Data tools**. Pick a study area from the catalog, upload a boundary or draw a polygon. Use the resulting rasters for map algebra or zonal statistics, or download them as GeoTIFFs.
 
+The `analyze` permission controls which datasets you can use in models. A grayed-out raster shows why it’s unavailable. The `downloads` permission controls direct downloads such as **Map layers → Download**. Even with direct downloads disabled, someone with analysis access can save original values through **Clip a raster** or **Raster calculator**.
+
 Some example models include…
 
 - **Storm runoff.** Compare existing land cover with a forest scenario in a study area or upstream of a selected outlet.
@@ -202,6 +204,8 @@ GeoPackage on the map.
 ```
 
 For local use, see the [Compose override](docker-compose.local.yml) and [environment settings](.env.example). Before upgrading, back up the volumes and [check published maps](scripts/saved-map-upgrade/).
+
+For restricted data, keys in the root `admin_group` allow viewing, analysis, downloads and sharing throughout that tree, including uses marked `disabled`. Publishing a map can give visitors access to those data. After setting or changing folder permissions, choose **Scan folders** in **Catalog & rendering**. A missing or invalid root permission file keeps the tree locked.
 
 To choose the starting colors for a raster, set `raster_palette` under `metadata.annotations` in its [`.eolab.yaml` file](tests/fixtures/catalog_descriptors/raster.eolab.yaml). Use a [palette name](frontend/src/raster/style.js) such as `blues`, `greens` or `dry-wet`, then choose **Scan folders** in **Catalog & rendering**. Without a recognized setting, EOLab suggests colors from the measurement name and other catalog details, using Viridis when uncertain. **Reset style** restores the starting palette. Saved maps keep their colors.
 

@@ -312,6 +312,15 @@ def test_bulk_worker_finishes_after_browser_close_and_publishes_child_receipts(
     with TestClient(client.app, base_url="https://testserver") as browser:
         browser.auth = ("admin", PASSWORD)
         parent = _retry_all(browser, uuid4().hex)
+    # The worker must delegate the exact admitted reads to the independent child.
+    with psycopg.connect(store.conninfo) as connection:
+        admitted = connection.execute(
+            """UPDATE processing.jobs SET catalog_inputs = (
+                   SELECT jsonb_agg(entry || '{"admin_override":true}'::jsonb)
+                   FROM jsonb_array_elements(catalog_inputs) AS entry
+               ) WHERE id=%s RETURNING catalog_inputs""",
+            (parent["jobId"],),
+        ).fetchone()[0]
     runtime = HabitatEarthEngineRuntime(
         HabitatEarthEngineSettings(
             "unused-project", artifacts.root / "unused-key.json"
@@ -341,6 +350,10 @@ def test_bulk_worker_finishes_after_browser_close_and_publishes_child_receipts(
         child = reopened.get(f"{BASE}/{outcome['jobId']}").json()
         assert child["operation"] == "habitat.prepare-inputs.v1"
         assert child["status"] == "queued"
+        assert (
+            store.get(child["jobId"], HABITAT_PREPARATION_OWNER)["catalog_inputs"]
+            == admitted
+        )
         assert reopened.head(base + "/report").headers["content-length"] == str(
             len(report.content)
         )

@@ -113,6 +113,9 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.equal(f.document.activeElement, field);
   const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
   assert.equal(unavailable.actions.children.some(child => child.className === entry.className), false);
+  const admin = fixture({}, {view: "disabled", allowed: {view: true}});
+  assert.equal(admin.addButton.disabled, false);
+  assert.ok(admin.view.element.children.some(child => child.textContent === "Unlocked"));
   const permitted = fixture({}, {view: "key_required", allowed: {view: true}});
   assert.equal(permitted.addButton.hidden, false);
   permitted.view.showKeyResult(true);

@@ -14,6 +14,7 @@ from eolab_app.catalog.data_permissions import (
     CatalogSubject,
     CatalogUse,
     GrantLookup,
+    catalog_rules,
     current_catalog_request,
     require_catalog_use,
 )
@@ -107,7 +108,8 @@ async def check_catalog_inputs(
         lookup: Authoritative internal catalog lookup by collection and item ID.
 
     Returns:
-        Exact permissions checked, including the primary files used to read each original dataset.
+        Exact item and primary file permissions for the worker. Any override
+        comes from this check, even when reauthorizing a previously admitted job.
 
     Raises:
         CatalogInputUnavailable: A required dataset or file was withdrawn.
@@ -115,7 +117,7 @@ async def check_catalog_inputs(
     """
 
     items: dict[CatalogIdentity, dict[str, Any]] = {}
-    checked: dict[CatalogUse, None] = {}
+    checked: dict[CatalogUse, CatalogUse] = {}
     for use in inputs:
         identity = (use.collection, use.item)
         if identity not in items:
@@ -133,15 +135,23 @@ async def check_catalog_inputs(
             (use.asset,) if use.asset else (None, *primary_asset_keys(items[identity]))
         )
         for key in keys:
-            required = (
-                use if key == use.asset else use.model_copy(update={"asset": key})
-            )
+            required = use.model_copy(update={"asset": key, "admin_override": None})
             if required not in checked:
                 try:
-                    await require_catalog_use(items[identity], required.action, key)
+                    guarded = await require_catalog_use(
+                        items[identity], required.action, key
+                    )
                 except CatalogPermissionDenied as error:
                     properties = items[identity].get("properties") or {}
                     title = properties.get("title") or use.item
                     raise CatalogPermissionDenied(f"{title} · {error}") from error
-                checked[required] = None
-    return tuple(checked)
+                override = guarded and any(
+                    getattr(rule, required.action) == "disabled"
+                    for rule in catalog_rules(items[identity], key)
+                )
+                checked[required] = (
+                    required.model_copy(update={"admin_override": True})
+                    if override
+                    else required
+                )
+    return tuple(checked.values())

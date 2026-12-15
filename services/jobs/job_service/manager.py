@@ -98,7 +98,9 @@ class JobManager:
         self,
         settings: Settings,
         scheduler: SchedulerClient | None = None,
-        check_catalog: Callable[[JobCatalogAccess], Awaitable[None]] | None = None,
+        check_catalog: (
+            Callable[[JobCatalogAccess], Awaitable[tuple[CatalogUse, ...]]] | None
+        ) = None,
     ) -> None:
         """Initialize empty, non-durable state.
 
@@ -174,12 +176,23 @@ class JobManager:
             raise JobError("not_found", "Job not found")
         return record
 
-    async def _authorize(self, access: JobCatalogAccess) -> None:
-        """Require current permissions before queueing work or serving an owned vector result."""
-        if access.inputs:
-            if self.check_catalog is None:
-                raise JobError("capacity", "Dataset permissions are unavailable.")
-            await self.check_catalog(access)
+    async def _authorize(self, access: JobCatalogAccess) -> tuple[CatalogUse, ...]:
+        """Check the current session before queueing work or serving an owned result.
+
+        Args:
+            access: Original source operations and current session references.
+
+        Returns:
+            Verified worker reads, empty for operations without catalog inputs.
+
+        Raises:
+            JobError: Source access was denied or could not be checked.
+        """
+        if not access.inputs:
+            return ()
+        if self.check_catalog is None:
+            raise JobError("capacity", "Dataset permissions are unavailable.")
+        return await self.check_catalog(access)
 
     async def submit(
         self,
@@ -238,7 +251,9 @@ class JobManager:
                     "This source must be submitted by its owning application.",
                 )
             uses = tuple(dict.fromkeys((*uses, *catalog_access.inputs)))
-        await self._authorize(catalog_access.model_copy(update={"inputs": uses}))
+        authorized_inputs = await self._authorize(
+            catalog_access.model_copy(update={"inputs": uses})
+        )
         request_key = (owner, key)
         while pending := self.pending_admissions.get(request_key):
             pending_fingerprint, done = pending
@@ -268,10 +283,11 @@ class JobManager:
                     **(
                         {
                             "catalogInputs": [
-                                use.model_dump(exclude_none=True) for use in uses
+                                use.model_dump(exclude_none=True)
+                                for use in authorized_inputs
                             ]
                         }
-                        if uses
+                        if authorized_inputs
                         else {}
                     ),
                     "inputs": inputs.model_dump(

@@ -1,5 +1,5 @@
 /** Present temporal period and statistic choices inside the existing Models form. */
-import { modelSourceKey } from "./inputs.js";
+import { modelSourceKey, rasterChoiceLabel } from "./raster-input.js";
 import { getTemporalStatistics, temporalSelectionError, captureTemporalReduction, hasWholeHourBoundaries } from "./temporal-inputs.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
 import { observationDisplayPeriod, observationLabel, observationMonthLabel, observationVariableLabel } from "../observation-period.js";
@@ -83,8 +83,9 @@ export class TemporalModelInputsView {
         this.temporal = temporal;
         this.reduction = reduction;
         this.options(this.dataset, [{value: "", label: "Choose a temporal dataset…"}, ...temporal.datasets.map(dataset =>
-            ({value: modelSourceKey(dataset), label: modelSourceKey(dataset) === temporal.datasetKey && temporal.item ?
-                temporal.item.properties.title : dataset.label}))], temporal.datasetKey);
+            ({value: modelSourceKey(dataset), disabled: dataset.available === false,
+                label: rasterChoiceLabel(dataset, modelSourceKey(dataset) === temporal.datasetKey && temporal.item ?
+                    temporal.item.properties.title : dataset.label)}))], temporal.datasetKey);
         const variables = Object.entries(temporal.item?.properties["cube:variables"] ?? {});
         this.options(this.variable, [{value: "", label: "Choose a variable…"}, ...variables.map(([id, value]) => ({value: id,
             label: `${observationVariableLabel(value, id)} (${value.unit})`}))], temporal.variable);

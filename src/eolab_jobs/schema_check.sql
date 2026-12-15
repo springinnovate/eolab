@@ -57,7 +57,9 @@ SELECT 'job catalog input version' FROM processing.schema_version WHERE version=
     WHERE NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('processing.' || rel)
           AND attname='catalog_input_version' AND atttypid='smallint'::regtype AND NOT attisdropped))
 UNION ALL
-SELECT 'transfer catalog output' FROM processing.schema_version WHERE version=31 AND NOT EXISTS (
+SELECT 'transfer catalog output' FROM processing.schema_version WHERE version=31
+    AND NOT EXISTS (SELECT FROM processing.schema_version WHERE version=34)
+    AND NOT EXISTS (
     SELECT FROM pg_attribute WHERE attrelid='processing.transfers'::regclass
     AND attname='catalog_output' AND atttypid='text'::regtype AND NOT attisdropped)
 UNION ALL

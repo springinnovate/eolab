@@ -188,7 +188,7 @@ export class TimelineRange {
     }
 
     /** Cancel work on hidden rows and resume their latest valid selection when shown.
-     * @param {{key:string,visible:boolean,timeline:{axis:Object|null,navigationRevision:number}}[]} layers
+     * @param {{key:string,visible:boolean,analysisRestriction?:string,timeline:{axis:Object|null,navigationRevision:number}}[]} layers
      *     Temporal rows with positive opacity, including unchecked rows.
      * @return {void}
      */
@@ -197,7 +197,7 @@ export class TimelineRange {
             const layer = layers.find(item => item.key === draft.sourceKey);
             const current = layer?.timeline;
             const navigated = current && current.navigationRevision !== draft.revision;
-            if (current?.axis?.rangeCache && current.axis === draft.axis && !navigated && this.actions.canCalculateRange?.()) {
+            if (current?.axis?.rangeCache && !layer.analysisRestriction && current.axis === draft.axis && !navigated && this.actions.canCalculateRange?.()) {
                 const wasHidden = draft.hidden;
                 draft.hidden = !layer.visible;
                 if (draft.hidden) this.#cancelCalculation(draft);
@@ -253,9 +253,10 @@ export class TimelineRange {
         this.mapPhase = mapPhase;
         const allowed = Boolean(this.actions.canCalculateRange?.());
         this.c.viewField.hidden = !allowed;
-        this.c.rangeOption.disabled = !axis?.rangeCache;
+        const restriction = layer?.analysisRestriction;
+        this.c.rangeOption.disabled = !axis?.rangeCache || Boolean(restriction);
         this.draft = this.drafts.get(key);
-        if (axis?.rangeCache && allowed && !this.draft) {
+        if (axis?.rangeCache && allowed && !restriction && !this.draft) {
             this.draft = {sourceKey: layer.key, axis, extent: layer.informationItem?.bbox, revision: t.navigationRevision, retired: new Map(),
                 start: fieldValue(axis, 0), end: fieldValue(axis, axis.count - 1), metric: "sum"};
             this.drafts.set(key, this.draft);
@@ -263,12 +264,12 @@ export class TimelineRange {
         this.active = Boolean(allowed && axis?.rangeCache && this.draft?.active);
         this.root.dataset.range = String(this.active);
         this.c.view.value = this.active ? "range" : "single";
-        this.c.feedback.hidden = !allowed || (!this.active && (!axis || Boolean(axis.rangeCache)));
+        this.c.feedback.hidden = !allowed || (!restriction && !this.active && (!axis || Boolean(axis.rangeCache)));
         if (!this.active) {
             this.actions.showPin?.("summary", null);
             this.c.retryRange.hidden = this.c.progress.hidden = true;
             this.c.rangeState.textContent = ""; this.c.rangePlan.textContent = "";
-            this.c.rangeDetail.textContent = "Time-range summaries are unavailable for this variable.";
+            this.c.rangeDetail.textContent = restriction || "Time-range summaries are unavailable for this variable.";
         } else this.update();
     }
 

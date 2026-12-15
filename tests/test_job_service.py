@@ -145,10 +145,12 @@ def test_success_lifecycle_through_real_boundary(
         assert browser.get(f"{BASE}/{job_id}", headers=KEY).status_code == 404
 
 
+@pytest.mark.parametrize("admin", [False, True])
 def test_vector_job_rechecks_catalog_access_on_retry_and_result(
     scheduled_jobs_app: ScheduledJobsApp,
     scheduler_api: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
+    admin: bool,
 ) -> None:
     """Check direct Jobs calls, the admitted native scope, and revocation before delivery.
 
@@ -156,11 +158,14 @@ def test_vector_job_rechecks_catalog_access_on_retry_and_result(
         scheduled_jobs_app: Standalone Jobs HTTP service using the disposable PostgreSQL scheduler.
         scheduler_api: Internal application receiving service-authenticated policy checks.
         monkeypatch: Replace the GIS calculation with an observable scoped read.
+        admin: Exercise the administrator override of a disabled action.
     """
     collection, identifier = "eolab-mounted-vectors", "boundaries"
     rule = FolderRule(groups=("basins",), analyze="key_required").model_dump(
         mode="json"
     )
+    if admin:
+        rule.update(admin_group="basins", analyze="disabled")
     item = {
         "collection": collection,
         "id": identifier,

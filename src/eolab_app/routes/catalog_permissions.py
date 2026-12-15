@@ -5,7 +5,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from hmac import compare_digest
 import httpx2
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, params
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, params
+from eolab_jobs_protocol.catalog import CatalogUse
 from fastapi.responses import JSONResponse
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -110,23 +111,33 @@ def create_jobs_catalog_router(
     """
     router = APIRouter(include_in_schema=False)
 
-    @router.post("/_internal/jobs/catalog-access", status_code=204)
+    @router.post("/_internal/jobs/catalog-access", response_model_exclude_none=True)
     async def authorize(
         access: JobCatalogAccess, authorization: str = Header(default="")
-    ) -> Response:
-        """Check the exact catalog operations before queueing work or returning the result."""
+    ) -> tuple[CatalogUse, ...]:
+        """Return the exact worker reads authorized for the submitting session.
+
+        Args:
+            access: Requested source uses and signed-in session references.
+            authorization: Private Jobs service credential.
+
+        Returns:
+            Checked item and asset uses, including any permitted administrator overrides.
+
+        Raises:
+            HTTPException: Authentication or Catalog authorization failed.
+        """
         if not secret or not compare_digest(
             authorization.encode(), ("Bearer " + secret).encode()
         ):
             raise HTTPException(403, "Jobs service authorization is required.")
         try:
             with recorded_catalog_session(access.subject, grants):
-                await check_catalog_inputs(access.inputs, lookup)
+                return await check_catalog_inputs(access.inputs, lookup)
         except CatalogPermissionDenied as error:
             raise HTTPException(403, str(error)) from error
         except (httpx2.HTTPError, ValueError, CatalogKeyError) as error:
             raise HTTPException(503, "Dataset permissions are unavailable.") from error
-        return Response(status_code=204)
 
     return router
 

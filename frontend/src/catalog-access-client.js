@@ -1,6 +1,57 @@
-/** Redeem and forget catalog keys using the private cookie owned by the server. */
+/** Manage browser keys and the Catalog permissions of retained items. */
+import { getCatalogItemKey } from "./catalog-item-identity.js";
+
 const sessionPath = "/api/catalog/access-session";
 let pendingChange = Promise.resolve();
+
+/** Keep the current session's analysis choices for retained Catalog items. */
+export class CatalogAnalysisAccess {
+    /** @type {WeakMap<object, object|null>} Latest permission summary for each retained item. */
+    #access = new WeakMap();
+    /** @type {AbortController|null} Current refresh, superseded when the session changes. */
+    #request = null;
+
+    /** Describe a choice without changing the Catalog item or its visibility.
+     * @param {Object|null} item Retained Catalog item, absent for browser-owned data.
+     * @return {{available?:false,analysisRestriction?:string}} Restrictions for a model input, empty when allowed.
+     */
+    choice(item) {
+        const access = this.#access.has(item) ? this.#access.get(item) : item?.properties?.["eolab:license-access"];
+        if (!access || access.allowed?.analyze) return {};
+        const analysisRestriction = access.analyze === "disabled" ? "Analysis disabled" :
+            access.analyze === "key_required" ? "Access key required for analysis" : "Analysis unavailable";
+        return {available: false, analysisRestriction};
+    }
+
+    /** Recheck guarded items after a key change, sharing one request across views of each item.
+     * Pending or failed checks leave the affected item unavailable for analysis.
+     * @param {Iterable<Object|null>} items Retained items in the current workspace.
+     * @param {(item:Object, signal:AbortSignal)=>Promise<Object>} read Fetch current Catalog metadata.
+     * @return {Promise<void>} Completion after all current choices have been updated.
+     */
+    async refresh(items, read) {
+        this.#request?.abort();
+        const request = new AbortController();
+        this.#request = request;
+        const groups = new Map();
+        for (const item of items) {
+            if (!item?.properties?.["eolab:license-access"]) continue;
+            this.#access.set(item, {});
+            const key = getCatalogItemKey(item);
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(item);
+        }
+        await Promise.all([...groups.values()].map(async group => {
+            try {
+                const current = await read(group[0], request.signal);
+                if (request.signal.aborted) return;
+                for (const item of group) this.#access.set(item, current.properties["eolab:license-access"] ?? null);
+            } catch {
+                // Keep a failed lookup unavailable until the next Catalog refresh.
+            }
+        }));
+    }
+}
 
 /**
  * Send catalog cookie changes in order across same-origin tabs or, without Web Locks, within this page.

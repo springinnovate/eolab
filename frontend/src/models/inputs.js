@@ -135,7 +135,7 @@ export function modelSupportsArea(type, area) {
  */
 export function createModelDraft(model, context, id, integration = getModelSetupIntegration(model)) {
     const sources = structuredClone(context.rasters ?? []);
-    const mapRasters = sources.filter(source => source.kind !== "runArtifact");
+    const mapRasters = sources.filter(source => source.kind !== "runArtifact" && source.available !== false);
     const visibleRasters = mapRasters.filter(source => source.visible);
     const suggestedRaster = visibleRasters.length === 1 ? visibleRasters[0] : mapRasters.length === 1 ? mapRasters[0] : null;
     const usesStartingMask = modelHasInput(model, "mask_source");

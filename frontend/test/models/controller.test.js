@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { ModelsView } from "../../src/models/view.js";
+import { CatalogAnalysisAccess } from "../../src/catalog-access-client.js";
 import { SummaryControlDocument, SUMMARY_MARKUP } from "../../test-support/processing/summary-document.js";
 import { ModelsController } from "../../src/models/controller.js";
 import { getModelInputHandler } from "../../src/models/input-handlers.js";
@@ -446,6 +447,54 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     assert.deepEqual(handler.capture(restored), saved);
 });
 
+for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis when a key changes during setup`, async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({}, view);
+    t.after(() => { h.controller.destroy(); h.jobs.destroy(); });
+    const access = {analyze: "disabled", downloads: "disabled", allowed: {view: true, analyze: false}};
+    const permissions = new CatalogAnalysisAccess();
+    const item = {collection: raster.collectionId, id: raster.itemId, properties: {"eolab:license-access": access}};
+    h.controller.getContext = () => ({...h.context, rasters: [{...raster, ...permissions.choice(item)}]});
+    let finish;
+    const refresh = async () => {
+        const update = permissions.refresh([item], () => new Promise(resolve => { finish = resolve; }));
+        h.controller.refreshMapLayers();
+        await update;
+        h.controller.refreshMapLayers();
+    };
+    h.controller.setActive(true);
+    h.controller.chooseModel({...model, parameters: {}, inputs: {
+        source: {type, label: "Input raster"}, area: {type: "explicit_area", label: "Analysis area"},
+    }});
+    const editor = view.setup.inputs.source;
+    const control = type === "raster_formula" ? editor.rows.get("a").source : editor.source;
+    const option = () => control.querySelectorAll("option").find(value => value.value === modelSourceKey(raster));
+    assert.equal(control.value, "", "Do not suggest a restricted raster");
+    assert.equal(option().disabled, true);
+    assert.match(option().textContent, /Analysis disabled/);
+
+    const grant = refresh();
+    const unlocked = {properties: {"eolab:license-access": {...access, allowed: {view: true, analyze: true, downloads: false}}}};
+    finish(unlocked);
+    await grant;
+    assert.equal(option().disabled, false);
+    control.value = modelSourceKey(raster);
+    control.dispatchEvent(new Event("change"));
+    assert.equal(view.setup.run.disabled, false);
+
+    const previous = refresh();
+    const late = finish;
+    assert.equal(view.setup.run.disabled, true);
+    const revoke = refresh();
+    finish({properties: {"eolab:license-access": access}});
+    await revoke;
+    late(unlocked);
+    await previous;
+    assert.equal(option().disabled, true);
+    assert.equal(view.setup.run.disabled, true);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "revoked"));
+});
+
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {
     const recipe = {...model, parameters: {}, inputs: {
         source: {type, label: "Input raster"}, area: {type: "explicit_area", label: "Analysis area"},
@@ -727,6 +776,10 @@ test("refresh and map changes preserve the analysis interval; Use this month rep
     await h.controller.chooseTemporalVariable("temperature");
     const draft = h.controller.state.draft;
     const controls = view.setup.temporal;
+    h.context.temporalDatasets[1] = {...h.context.temporalDatasets[1], available: false, analysisRestriction: "Access key required for analysis"};
+    h.controller.refreshMapLayers();
+    assert.equal(controls.dataset.children[2].disabled, true);
+    assert.match(controls.dataset.children[2].textContent, /Access key required for analysis/);
     controls.period.periodMode.value = "times";
     controls.period.periodMode.dispatchEvent(new Event("change"));
     editExactTime(controls, "start", "2000-01-01T01:15");

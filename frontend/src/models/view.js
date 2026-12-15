@@ -7,6 +7,7 @@ import { processingDownloadUrl } from "../processing/api.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculations } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
+import { rasterChoiceLabel } from "./raster-input.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
 import { getModelSetupIntegration } from "./model-setup.js";
@@ -412,9 +413,10 @@ export class ModelsView {
         this.options(controls.source, [{value: "", label: optional ? "None" : "Choose a raster…"}, ...sources.map(source => ({value: modelSourceKey(source),
             group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
             disabled: source.available === false,
-            label: source.label + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : "")}))], value.raster ? modelSourceKey(value.raster) : "");
+            label: rasterChoiceLabel(source) + (source.available !== false && source.visible === false ? " (hidden on map)" : "")}))], value.raster ? modelSourceKey(value.raster) : "");
         if (value.raster?.available === false) {
-            controls.reason.textContent = "This raster is no longer available. Choose another input.";
+            controls.reason.textContent = value.raster.analysisRestriction ?
+                `${value.raster.analysisRestriction}. Choose another input.` : "This raster is no longer available. Choose another input.";
         } else if (value.raster) {
             controls.reason.textContent = value.copiedFromRun ? "From the original run" : "";
         } else {
@@ -455,7 +457,8 @@ export class ModelsView {
         if (usesRasterOrVector) {
             const rasters = rasterChoicesForField(draft.sources, maskRaster);
             areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
-                label: `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}` + (source.available === false ? " (unavailable)" : source.visible === false ? " (hidden on map)" : ""),
+                label: rasterChoiceLabel(source, `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}`) +
+                    (source.available !== false && source.visible === false ? " (hidden on map)" : ""),
                 group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers", disabled: source.available === false})));
         }
         let selected = value.areaMode;
@@ -473,7 +476,8 @@ export class ModelsView {
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
-        controls.rasterReason.textContent = maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
+        controls.rasterReason.textContent = maskRaster?.analysisRestriction ? `${maskRaster.analysisRestriction}. Choose another input.` :
+            maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
         const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
         controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);

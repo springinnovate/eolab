@@ -1411,12 +1411,13 @@ def test_heat_map_counts_catalog_rasters_and_the_selected_observation(
 def test_heat_map_permissions_follow_the_calculation_and_its_parent(
     model_boundary: Any, boundary: Any
 ) -> None:
-    """Allow count edits with a key while keeping original values protected.
+    """Run formulas and clips with analysis access and recheck their sources on reuse.
 
     Args:
         model_boundary: Model routes, worker and disposable job storage.
         boundary: Catalog record and mounted raster used by the worker.
     """
+
     from unittest.mock import Mock
 
     from app_support import mounted_geotiff_item
@@ -1454,13 +1455,52 @@ def test_heat_map_permissions_follow_the_calculation_and_its_parent(
                 "area": {"kind": "selectedArea", "selectedBounds": AREA},
             },
         )
+        # A calculation can save the original values, but the map download still needs permission.
+        standard = {
+            "layers": [{"alias": "a", "source": SOURCE, "resampling": "nearest"}],
+            "expression": "a*a",
+            "grid": {"kind": "match", "alias": "a"},
+        }
+        squared = submit(
+            client,
+            model_request(
+                client,
+                "raster-calculator",
+                inputs={"calculation": standard, "area": body["inputs"]["area"]},
+            ),
+        )
+        assert client.portal.call(worker.run_once)
+        square_url = f"/api/processing/jobs/{squared['jobId']}"
+        square = client.get(square_url).json()
+        assert square["status"] == "ready", square
+        with (
+            rasterio.open(source) as original,
+            rasterio.MemoryFile(client.get(square["result"]["url"]).content) as memory,
+            memory.open() as raster,
+        ):
+            expected = original.read(1, window=original.window(*raster.bounds))
+            numpy.testing.assert_array_equal(
+                raster.read(1), expected.astype(float) ** 2
+            )
+        clip = submit(client, model_request(client, "raster-clip"))
+        assert client.portal.call(worker.run_once)
+        clipped = client.get(f"/api/processing/jobs/{clip['jobId']}").json()
+        assert client.get(clipped["result"]["url"]).status_code == 200
+        denied = client.post(
+            "/api/processing/raster-clips",
+            json={**clip_inputs(client), "requestId": uuid4().hex},
+            headers=HEADERS,
+        )
+        assert denied.status_code == 403
+        assert denied.json()["detail"]["message"] == (
+            "Land (solution A) · Downloads are disabled for this dataset."
+        )
+
         parent = submit(client, body)
         assert client.portal.call(worker.run_once)
         status = client.get(f"/api/processing/jobs/{parent['jobId']}").json()
         assert status["status"] == "ready", status
         result = next(f for f in status["artifacts"]["files"] if f["role"] == "result")
-
-        # A label and a temporary run must never authorize unmodified pixels.
         edited = {**layer, "alias": "r1"}
         first = {**layer, "resampling": "nearest"}
         previous = {
@@ -1478,14 +1518,11 @@ def test_heat_map_permissions_follow_the_calculation_and_its_parent(
         ):
             calculation["layers"] = layers
             calculation["expression"] = expression
-            rejected = post_model_run(
+            accepted = post_model_run(
                 client, {**body, "requestId": uuid4().hex, "viewOnly": True}
             )
-            assert rejected.status_code == 403, rejected.text
-            assert rejected.json()["detail"] == {
-                "code": "catalog_permission_denied",
-                "message": "Land (solution A) · Downloads are disabled for this dataset.",
-            }
+            assert accepted.status_code == 202, accepted.text
+            assert client.portal.call(worker.run_once)
 
         calculation["layers"] = [prior_count, edited]
         calculation["expression"] = update
@@ -1503,11 +1540,30 @@ def test_heat_map_permissions_follow_the_calculation_and_its_parent(
                 [cell[0] for cell in raster.sample(zip(x, y))], [1, 0]
             )
         keys.active_groups.return_value = frozenset()
+        assert client.get(square_url).status_code == 403
+        assert client.get(square["result"]["url"]).status_code == 403
         denied = client.get(url)
         assert denied.status_code == 403
         assert denied.json()["detail"]["message"] == (
             "Land (solution A) · An access key is required for analysis."
         )
+        rule = item["properties"][RULES_KEY][0]
+        rule.update(groups=["admins", "land"], admin_group="admins", analyze="disabled")
+        keys.active_groups.return_value = frozenset({"land"})
+        assert client.get(square_url).status_code == 403
+        keys.active_groups.return_value = frozenset({"admins"})
+        direct = client.post(
+            "/api/processing/raster-clips",
+            json={**clip_inputs(client), "requestId": uuid4().hex},
+            headers=HEADERS,
+        )
+        assert direct.status_code == 202, direct.text
+        assert client.portal.call(worker.run_once)
+        download = client.get(f"/api/processing/jobs/{direct.json()['jobId']}").json()
+        assert download["status"] == "ready", download
+        assert client.get(download["result"]["url"]).status_code == 200
+        keys.active_groups.return_value = frozenset({"land"})
+        assert client.get(download["result"]["url"]).status_code == 403
 
 
 @pytest.mark.parametrize("dependency", ["pyflwdir", "numba", "llvmlite"])
@@ -1939,25 +1995,26 @@ def test_outlet_run_publishes_catchment_and_locations(
     ]
     assert client.get(url).json()["result"]["rows"] == rows
     assert client.get(files["catchment"]["url"]).status_code == 200
-    for protected in (
+    for result_url in (
         files["locations"]["url"],
         files["provenance"]["url"],
         url + "/provenance",
     ):
-        assert client.get(protected).status_code == 403, protected
-    assert not client.portal.call(service.transfer_heartbeat, protected_lease.lease_id)
+        assert client.get(result_url).status_code == 200, result_url
+    assert client.portal.call(service.transfer_heartbeat, protected_lease.lease_id)
     assert client.portal.call(service.transfer_heartbeat, public_lease.lease_id)
     assert client.portal.call(service.transfer_heartbeat, public_lease.lease_id, True)
-    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
-    # Earlier editions stored only job-wide analysis access for this outlet.
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 200
     with psycopg.connect(service.jobs.conninfo) as connection:
         connection.execute(
-            "UPDATE processing.jobs SET catalog_input_version=1, summary=summary-'catalogOutputUses', "
-            "catalog_inputs=jsonb_path_query_array(catalog_inputs, '$[*] ? (@.action != \"downloads\")') "
-            "WHERE id=ANY(%s)",
+            "UPDATE processing.jobs SET catalog_input_version=1 " "WHERE id=ANY(%s)",
             ([job_id, child["jobId"]],),
         )
     assert client.get(url).json()["result"]["rows"] == rows
+    assert client.get(files["locations"]["url"]).status_code == 200
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 200
+    item["properties"][RULES_KEY][0]["analyze"] = "disabled"
+    assert not client.portal.call(service.transfer_heartbeat, protected_lease.lease_id)
     assert client.get(files["locations"]["url"]).status_code == 403
     assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403
 
@@ -2220,7 +2277,6 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
         identifier: str,
         requesting_owner: str,
         catalog_subject: dict[str, str],
-        catalog_output: str,
     ) -> tuple[dict[str, Any], str]:
         """Return the lease already granted before result expiry.
 
@@ -2228,7 +2284,6 @@ def test_download_lease_keeps_readable_filename_after_result_expiry(
             identifier: Expected public model-run identity.
             requesting_owner: Original session hash.
             catalog_subject: Session references to retain with this public download.
-            catalog_output: Selected file identity retained by the transfer.
 
         Returns:
             The owned result snapshot and active transfer lease.

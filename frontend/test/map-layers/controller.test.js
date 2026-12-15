@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { LeafletLayerSet } from "../../src/map-layers/leaflet-layer-set.js";
 
 import { getCatalogItemKey } from "../../src/catalog-item-identity.js";
+import { CatalogAnalysisAccess } from "../../src/catalog-access-client.js";
 import { CatalogVisualizationCoordinator } from "../../src/catalog-visualization.js";
 import { EMPTY_VECTOR_FILTER } from "../../src/vector/filter.js";
 import { createVectorMapLayerAdapter } from "../../src/vector/map-layer-adapter.js";
@@ -1540,8 +1541,9 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
         "vectorFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "uploadsDialog", "annotationSessions",
-        `let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
+        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess",
+        `${source.slice(source.indexOf("const analysisAccess ="), source.indexOf("const temporalDatasets ="))}
+        let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
         { hide: () => calls.push(["hover"]) }, { scheduleRemember: () => { if (controller) saved.push(controller.snapshots()); } },
         () => calls.push(["catalog"]), { observeLayerOrder: () => calls.push(["annotations-order"]) },
@@ -1554,14 +1556,17 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         { setLayers: layers => timelineLayers.push(layers) },
         () => calls.push(["spatial-filters"]), { refresh: () => calls.push(["map-tools"]) },
         { syncLayerDownloads: () => calls.push(["downloads"]) }, edit,
-        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) },
+        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess,
     );
     const map = createMap();
     controller = new MapLayerController({ leafletMap: map, view, onLayersChange: observer,
         leafletLayers: new LeafletLayerSet(map, { clear() {}, update: layers => plans.push(layers) }) });
     const adapter = createAdapter("Raster");
     adapter.opacityChanged = (record, opacity) => ownerSaves.push([record.entry.key, opacity]);
-    for (const id of ["bottom", "top"]) await controller.show(catalogItem(id), adapter);
+    await controller.show(catalogItem("bottom"), adapter);
+    const top = catalogItem("top");
+    await controller.show({...top, properties: {...top.properties,
+        "eolab:license-access": {analyze: "disabled", allowed: {view: true, analyze: false}}}}, adapter);
     const key = getCatalogItemKey(catalogItem("top"));
     const rows = [...view.list.children];
     calls.length = saved.length = plans.length = timelineLayers.length = 0;
@@ -1571,6 +1576,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     assert.deepEqual(calls.filter(([name]) => name === "legend").map(([, layers]) => layers[0].opacity), [0.4, 0, 0.75]);
     assert.deepEqual(saved.map(layers => layers[0].opacity), [0.4, 0, 0.75], "autosave captures each latest value");
     assert.deepEqual(timelineLayers.map(layers => layers[0].opacity), [0.4, 0, 0.75], "the timeline follows drawing visibility");
+    assert.ok(timelineLayers.every(layers => layers[0].analysisRestriction === "Analysis disabled"));
     assert.deepEqual(ownerSaves, [[key, 0.4], [key, 0], [key, 0.75]], "annotation-style persistence hooks still run");
     assert.deepEqual(plans.map(layers => layers.find(layer => layer.layerName === "eolab:top")?.opacity), [0.4, undefined, 0.75]);
     assert.equal(controller.getLeafletLayer(key).opacity, 0.75);

@@ -1,16 +1,13 @@
 """Identify the original catalog datasets a queued calculation uses, including spatial filters."""
 
 from collections.abc import Iterable
-from typing import Any, TYPE_CHECKING
-
-from pydantic import BaseModel
+from typing import Any
 
 from eolab_app.catalog.selection_permissions import (
     catalog_layer_uses,
     selected_catalog_uses,
 )
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
-
 from eolab_app.catalog_selection import (
     ArtifactVectorSelection,
     ModelVectorSelection,
@@ -25,44 +22,31 @@ from eolab_app.raster.source_models import (
     TemporalIntervalSelection,
     TemporalVariableSelection,
 )
-from eolab_jobs_protocol.catalog import CatalogUse
-
-if TYPE_CHECKING:
-    from eolab_app.processing.model_operations import ModelOperation
+from eolab_jobs_protocol.catalog import CatalogUse, current_worker_catalog
 
 
 def calculation_catalog_inputs(
-    operation: str,
+    job_operation: str,
     rasters: Iterable[RasterAnalysisSourceReference | TemporalIntervalSelection],
     selections: Iterable[ModelVectorSelection],
     *,
-    calculation: BaseModel | None = None,
     configured_vectors: Iterable[CatalogVectorRequest] = (),
 ) -> tuple[CatalogUse, ...]:
-    """Identify catalog reads from the installed operation's selected raster and vector inputs.
+    """List the source permissions required by a Processing job.
 
     Args:
-        operation: Registered calculation, including the operation inside a model run.
-        rasters: Primary and additional rasters used by that operation.
-        selections: Vectors used as data or as spatial predicates.
-        calculation: Bound request used to distinguish derived pixels from
-            original values. Without it the operation's export rules apply.
-        configured_vectors: Original vector layers bound directly by the recipe.
+        job_operation: Outer job operation. A map download uses raster.clip.v1.
+            All Data tools use model.run.v1, including Clip a raster.
+        rasters: Original raster layers or observations required by the job.
+        selections: Vector inputs and their spatial filters.
+        configured_vectors: Catalog layers supplied by the recipe.
 
     Returns:
-        Permissions to retain with the calculation. Clips and formulas that can
-        export original values require download access. Verified match counts,
-        polygon masks and summary statistics require analysis permission.
-        Private run files contribute their own catalog requirements at admission.
+        Analysis uses for every Catalog input, plus download uses for rasters
+        requested through the map download endpoint. Private run files inherit
+        their parent jobs' permissions separately. A worker submitting a child
+        retains only overrides for the exact reads that child needs.
     """
-    from eolab_app.processing.model_operations import get_model_operation
-
-    installed = get_model_operation(operation)
-    requires_download = installed.exported_input_kind == "raster" and not (
-        calculation is not None
-        and installed.is_derived_raster is not None
-        and installed.is_derived_raster(calculation)
-    )
     uses: dict[CatalogUse, None] = {}
     for raster in rasters:
         if isinstance(raster, (CatalogRasterRequest, TemporalVariableSelection)):
@@ -70,187 +54,43 @@ def calculation_catalog_inputs(
                 collection=raster.collection_id, item=raster.item_id, action="analyze"
             )
             uses[read] = None
-            if requires_download:
+            if job_operation == "raster.clip.v1":
                 uses[read.model_copy(update={"action": "downloads"})] = None
     for selection in selections:
-        uses.update(
-            dict.fromkeys(
-                selected_catalog_uses(
-                    selection,
-                    "analyze",
-                    includes_source_geometry=installed.exported_input_kind == "vector",
-                )
-            )
-        )
+        uses.update(dict.fromkeys(selected_catalog_uses(selection, "analyze")))
     for layer in configured_vectors:
         uses.update(dict.fromkeys(catalog_layer_uses(layer, "analyze")))
+    if worker := current_worker_catalog.get():
+        return tuple(use.with_worker_override(worker[1]) for use in uses)
     return tuple(uses)
 
 
-def parent_artifacts(
+def parent_run_ids(
     rasters: Iterable[RasterAnalysisSourceReference | TemporalIntervalSelection],
     selections: Iterable[ModelVectorSelection],
-) -> tuple[tuple[str, str], ...]:
-    """Identify the exact private files read by a calculation, including spatial predicates.
+) -> tuple[str, ...]:
+    """Identify the runs whose Catalog permissions this calculation inherits.
 
     Args:
-        rasters: Primary and additional rasters.
+        rasters: Primary and additional raster inputs.
         selections: Vector targets and the layers referenced by their spatial filters.
 
     Returns:
-        Distinct pairs of public run ID and artifact ID.
+        Distinct public run IDs containing the selected input files.
     """
-    files = dict.fromkeys(
-        (raster.job_id, raster.artifact_id)
-        for raster in rasters
-        if isinstance(raster, RunArtifactReference)
+    runs = dict.fromkeys(
+        raster.job_id for raster in rasters if isinstance(raster, RunArtifactReference)
     )
     for selection in selections:
         for layer in (selection, *referenced_layers(selection.filter)):
             if isinstance(layer, ArtifactVectorSelection):
-                files[layer.jobId, layer.artifactId] = None
-    return tuple(files)
-
-
-def model_output_catalog_uses(
-    operation: "ModelOperation[Any, Any, Any]",
-    request: Any,
-    outputs: dict[str, dict[str, Any]],
-) -> dict[str, tuple[CatalogUse, ...]]:
-    """Identify original dataset permissions for the particular file a recipe publishes.
-
-    Args:
-        operation: Installed operation that declares which outputs reproduce their inputs.
-        request: Bound input identities after recipe constants and arguments are combined.
-        outputs: Requested canonical outputs and their recipe aliases.
-
-    Returns:
-        Download permissions by published file name. Private inputs already contribute
-        their specific file requirements to the job when admitted.
-    """
-    if not operation.original_output_sources:
-        return {}
-    sources = dict(operation.vector_selections(request))
-    if operation.source is not None:
-        sources[operation.primary_input] = operation.source(request)
-    policies = {}
-    for output, role in operation.original_output_sources:
-        if (
-            output != "provenance"
-            and output not in outputs
-            and output != operation.output.name
-        ):
-            continue
-        source = sources[role]
-        uses = ()
-        if isinstance(source, CatalogVectorRequest):
-            uses = catalog_layer_uses(source, "downloads")
-        elif isinstance(source, (CatalogRasterRequest, TemporalVariableSelection)):
-            uses = (
-                CatalogUse(
-                    collection=source.collection_id,
-                    item=source.item_id,
-                    action="downloads",
-                ),
-            )
-        if uses:
-            if output == operation.output.name:
-                policies["$result"] = uses
-            if output == "provenance" or output in outputs:
-                name = (
-                    "provenance" if output == "provenance" else outputs[output]["name"]
-                )
-                policies[name] = uses
-    return policies
-
-
-def stored_output_catalog_uses(
-    job: dict[str, Any], selector: str
-) -> tuple[CatalogUse, ...]:
-    """Return additional catalog permissions for a public result, provenance, or manifest file.
-
-    Args:
-        job: Owned job or live transfer row containing its output manifest and retained invocation.
-        selector: An opaque file ID, "$result", "$provenance", or "$legacy" for a transfer
-            created before individual files were recorded.
-
-    Returns:
-        Additional permissions for the selected output, including older model runs.
-
-    Raises:
-        ProcessingError: The file is unknown or its original input cannot be established.
-    """
-    from eolab_app.processing.artifact_manifest import read_artifact_manifest
-    from eolab_app.processing.model_operations import get_model_operation
-    from eolab_app.processing.model_run_contracts import (
-        MODEL_OPERATION,
-        ModelInvocation,
-    )
-    from eolab_app.processing.model_runs import bind_model_invocation
-    from eolab_app.processing.models import ProcessingError
-    from eolab_jobs_protocol.catalog import CATALOG_USES
-
-    if job["operation"] != MODEL_OPERATION:
-        return ()
-    summary = job["summary"]
-    policies = summary.get("catalogOutputUses")
-    if policies is None:
-        try:
-            installed = get_model_operation(summary["operationId"])
-            if not installed.original_output_sources:
-                return ()
-            invocation = ModelInvocation.model_validate(
-                job["retained_metadata"]["invocation"]
-            )
-            if invocation.model.definition.steps[0].operation != installed.id:
-                raise ValueError("The saved recipe identifies another operation.")
-            request = bind_model_invocation(invocation, job["job_id"])
-            policies = model_output_catalog_uses(installed, request, summary["outputs"])
-        except (KeyError, ValueError, TypeError, ProcessingError) as error:
-            raise ProcessingError(
-                "catalog_permission_denied",
-                "The original inputs for this file are unavailable.",
-                403,
-            ) from error
-    if not policies:
-        return ()
-    if selector == "$legacy":
-        return tuple(
-            dict.fromkeys(
-                use
-                for values in policies.values()
-                for use in CATALOG_USES.validate_python(values)
-            )
-        )
-    if selector == "$provenance":
-        name = "provenance"
-    elif selector == "$result":
-        name = selector
-    else:
-        stored = (job.get("artifact") or {}).get("manifest")
-        if not stored:
-            raise ProcessingError(
-                "result_unavailable", "This result is no longer available.", 409
-            )
-        file = next(
-            (
-                entry
-                for entry in read_artifact_manifest(stored).files
-                if entry.id == selector
-            ),
-            None,
-        )
-        if file is None:
-            raise ProcessingError(
-                "artifact_not_found", "This result file is unavailable.", 404
-            )
-        name = file.name
-    return CATALOG_USES.validate_python(policies.get(name, ()))
+                runs[layer.jobId] = None
+    return tuple(runs)
 
 
 def historical_catalog_inputs(
     job: dict[str, Any],
-) -> tuple[tuple[CatalogUse, ...], tuple[tuple[str, str], ...]] | None:
+) -> tuple[tuple[CatalogUse, ...], tuple[str, ...]] | None:
     """Identify the original datasets and parent runs in a pre-migration calculation.
 
     Args:
@@ -280,7 +120,7 @@ def historical_catalog_inputs(
         else:
             return None
         selections = (inputs.selection,)
-        return calculation_catalog_inputs(operation, (), selections), parent_artifacts(
+        return calculation_catalog_inputs(operation, (), selections), parent_run_ids(
             (), selections
         )
     if operation == BULK_OPERATION:
@@ -291,7 +131,7 @@ def historical_catalog_inputs(
             selections = tuple(area.selection for area in areas)
             return calculation_catalog_inputs(
                 operation, (), selections
-            ), parent_artifacts((), selections)
+            ), parent_run_ids((), selections)
         metadata = job.get("retained_metadata")
         if (
             metadata
@@ -327,7 +167,7 @@ def historical_catalog_inputs(
             )
             vectors = tuple(installed.vector_selections(request).values())
             uses = calculation_catalog_inputs(
-                operation,
+                job["operation"],
                 rasters,
                 vectors,
                 configured_vectors=(
@@ -336,7 +176,7 @@ def historical_catalog_inputs(
                     else ()
                 ),
             )
-            return uses, parent_artifacts(rasters, vectors)
+            return uses, parent_run_ids(rasters, vectors)
         if not calculation:
             return None
         operation, specification = calculation["operation"], calculation
@@ -354,6 +194,6 @@ def historical_catalog_inputs(
         rasters = tuple(plan.sources.values())
     if plan.area.catalogSelection:
         selections.append(plan.area.catalogSelection)
-    return calculation_catalog_inputs(operation, rasters, selections), parent_artifacts(
-        rasters, selections
-    )
+    return calculation_catalog_inputs(
+        job["operation"], rasters, selections
+    ), parent_run_ids(rasters, selections)

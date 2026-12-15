@@ -190,10 +190,12 @@ export class HeatMapView {
             }
         }
         get(".raster-histogram-summary-name").textContent = row.label;
-        get(".raster-histogram-summary-status").textContent = (row.included ? "" : "Excluded · ") + label + rank +
+        get(".raster-histogram-summary-status").textContent = row.analysisRestriction || (row.included ? "" : "Excluded · ") + label + rank +
             (cutoff === null ? " · " + (row.failure ?? (row.stats ? "No valid values" : "Waiting for histogram")) :
                 " · " + (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, 17, unit) + estimate);
-        const check = get('[type="checkbox"]'); check.checked = row.included; check.setAttribute("aria-label", "Include " + row.label);
+        const check = get('[type="checkbox"]'); check.checked = row.included;
+        check.disabled = get(".raster-histogram-summary-select").disabled = Boolean(row.analysisRestriction);
+        check.setAttribute("aria-label", ["Include " + row.label, row.analysisRestriction].filter(Boolean).join(" · "));
         const open = state.openKey === row.key;
         get(".raster-histogram-summary-select").setAttribute("aria-expanded", String(open));
         get(".heat-detail").hidden = !open;

@@ -497,7 +497,7 @@ def test_concurrent_maintenance_reclaims_old_records_and_admits_every_request(
 
 @pytest.mark.parametrize(
     ("installed_version", "has_legacy_deadline"),
-    [(version, False) for version in range(22, 33)]
+    [(version, False) for version in range(22, 34)]
     + [pytest.param(29, True, id="29-with-deadline")],
 )
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
@@ -560,8 +560,30 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
                 assert connection.execute(
                     "SELECT deadline_at,progress FROM processing.subscribed_jobs WHERE id='one'"
                 ).fetchone() == (None, {})
+            if installed_version == 33:
+                analysis = {"item": "rain", "collection": "c", "action": "analyze"}
+                download = {**analysis, "action": "downloads"}
+                connection.execute("""INSERT INTO processing.jobs
+                       (id, status, operation, reserved_bytes, expires_at, catalog_inputs, summary)
+                       SELECT op, 'ready', op, 0, now(),
+                              '[{"item":"rain","collection":"c","action":"analyze"},
+                                {"item":"rain","collection":"c","action":"downloads"}]'::jsonb,
+                              CASE WHEN op = 'model.run.v1' THEN
+                                 '{"catalogOutputUses":{}, "fitCatalogInputs":[
+                                   {"item":"rain","collection":"c","action":"downloads"}]}'::jsonb
+                              ELSE '{}'::jsonb END
+                       FROM unnest(ARRAY['model.run.v1', 'raster.clip.v1']) AS op""")
             store.migrate()
             store.migrate()
+            if installed_version == 33:
+                migrated = connection.execute(
+                    """SELECT id, catalog_inputs, summary FROM processing.jobs
+                       WHERE id IN ('model.run.v1','raster.clip.v1') ORDER BY id"""
+                ).fetchall()
+                assert migrated == [
+                    ("model.run.v1", [analysis], {"fitCatalogInputs": [analysis]}),
+                    ("raster.clip.v1", [analysis, download], {}),
+                ]
             (owned,) = store.read_owned_jobs("served", ["one", "three"])
             assert (
                 owned["id"],
@@ -618,7 +640,6 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
         "DELETE FROM processing.scheduling_state",
         "ALTER TABLE processing.transfers DROP CONSTRAINT transfers_job_id_fkey",
         "ALTER TABLE processing.transfers DROP COLUMN catalog_subject",
-        "ALTER TABLE processing.transfers DROP COLUMN catalog_output",
         "ALTER TABLE processing.view_leases DROP COLUMN expires_at",
         "ALTER TABLE processing.view_leases DROP CONSTRAINT view_leases_subscriber_id_fkey",
         "DELETE FROM processing.schema_version; INSERT INTO processing.schema_version VALUES (1)",
@@ -654,6 +675,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 (31,),
                 (32,),
                 (33,),
+                (34,),
             ]
             assert (
                 connection.execute(

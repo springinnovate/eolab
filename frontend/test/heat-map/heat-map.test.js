@@ -57,6 +57,10 @@ test("collapsed rows distinguish estimated percentiles from entered values and m
     HeatMapView.prototype.showRow({...row, included: false, stats: null}, card, {overall: 90});
     assert.match(status.textContent, /Excluded.*Waiting for histogram/);
     assert.doesNotMatch(status.textContent, /estimated/);
+    HeatMapView.prototype.showRow({...row, included: false, analysisRestriction: "Analysis disabled"}, card, {overall: 90});
+    assert.equal(card.querySelector('[type="checkbox"]').disabled, true);
+    assert.equal(card.querySelector(".raster-histogram-summary-select").disabled, true);
+    assert.equal(status.textContent, "Analysis disabled");
 });
 
 test("both mode bars give a dataset error the space used for the previous update time", () => {
@@ -121,7 +125,8 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
         showPin: (kind, selection) => pins.push(selection),
         publish:async({source:s})=>({layerName:s.jobId}),prepare:async()=>{},display:layers=>drawn.push(layers)});
     c.setAvailable(true);
-    c.setLayers(Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})));
+    c.setLayers([...Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})),
+        {key:"restricted", source:source(24), label:"View only", analysisRestriction:"Analysis disabled"}]);
     c.setPanel(true);
     await settle();assert.equal(reads.length,24);assert.equal(submissions.length,1);
     c.edit("overall",50);c.edit("overall",95);await settle();
@@ -176,6 +181,8 @@ test("saved heat maps identify the actual raster, cutoff, direction and units", 
         assert.equal(c.pinSelection().name, "Heat map · " + expected);
         assert.equal(c.pinSelection().rules[0].cutoff, value);
     }
+    c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm", analysisRestriction:"Analysis disabled"}]);
+    assert.equal(c.rows[0].included, false);
     c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm"},
         {key:"slope", label:"Slope", source:source(1)}]);
     await settle();
@@ -193,6 +200,9 @@ test("missing source statistics wait for the layer or an explicit value; no part
     await settle();assert.equal(submitted.length,0);assert.match(c.message,/Source unavailable/);
     c.edit("marker",0,"k");await settle();assert.equal(submitted.length,1);assert.match(submitted[0].inputs.calculation.expression,/r0>=0/);
     c.edit("included",false,"k");assert.equal(c.active,true);assert.deepEqual(visible.at(-1),[]);
+    c.setLayers([{key:"k",label:"Flood",source:source(0),analysisRestriction:"Analysis unavailable"}]);
+    c.setLayers([{key:"k",label:"Flood",source:source(0)}]);
+    assert.equal(c.rows[0].included, false, "Rechecking access must not include a layer the user excluded");
     c.setAvailable(false);assert.equal(c.active,false); assert.equal(visible.at(-1),null);
 });
 

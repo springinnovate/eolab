@@ -421,7 +421,8 @@ export class ModelsController {
         this.#updateRunTracking();
         this.render(); this.view.focusPage();
         const draft = this.state.draft;
-        if (draft.temporal?.datasets.length === 1) void this.chooseTemporalDataset(modelSourceKey(draft.temporal.datasets[0]));
+        if (draft.temporal?.datasets.length === 1 && draft.temporal.datasets[0].available !== false)
+            void this.chooseTemporalDataset(modelSourceKey(draft.temporal.datasets[0]));
         this.bindModelSetup(draft);
         void this.setupSession?.start();
     }
@@ -539,6 +540,7 @@ export class ModelsController {
         const draft = this.state.draft, temporal = draft?.temporal;
         if (!temporal?.datasetKey || this.state.submitting) return;
         const source = temporal.datasets.find(value => modelSourceKey(value) === temporal.datasetKey);
+        if (!source || source.available === false) return;
         this.temporalAbort?.abort(); const revision = ++this.temporalRevision;
         const abort = new AbortController(); this.temporalAbort = abort;
         const isCurrent = () => !this.destroyed && this.state.draft === draft && this.temporalRevision === revision;
@@ -752,7 +754,7 @@ export class ModelsController {
         } finally { input.filterOpening = false; this.render(); }
     }
 
-    /** Offer each raster in Map layers once, including hidden layers.
+    /** Offer each raster in Map layers once, including hidden and restricted layers.
      * A restored layer can precede its run's history page. When the run is known,
      * use its status and expiry without adding its other files to the picker.
      * @return {Object} Current map inputs with one choice per available raster.
@@ -787,9 +789,11 @@ export class ModelsController {
         const context = this.inputContext();
         if (draft.temporal) {
             draft.temporal.datasets = structuredClone(context.temporalDatasets ?? []);
-            if (draft.temporal.datasetKey && !draft.temporal.datasets.some(source => modelSourceKey(source) === draft.temporal.datasetKey)) {
+            const selected = draft.temporal.datasets.find(source => modelSourceKey(source) === draft.temporal.datasetKey);
+            if (draft.temporal.datasetKey && (!selected || selected.available === false)) {
                 this.temporalAbort?.abort(); this.temporalRevision += 1;
-                Object.assign(draft.temporal, {datasetKey: "", item: null, choices: null, loading: false,
+                draft.temporal.loading = false;
+                if (!selected) Object.assign(draft.temporal, {datasetKey: "", item: null, choices: null,
                     error: "Add the temporal dataset to Map layers, or choose another dataset."});
             }
         }

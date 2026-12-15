@@ -154,20 +154,23 @@ async def require_catalog_use(
     use = action or (worker[0] if worker else request.action if request else None)
     rules = catalog_rules(item, asset_key)
     if worker:
-        if (
-            use == "shared_maps"
-            or CatalogUse(
-                collection=item["collection"],
-                item=item["id"],
-                action=use,
-                asset=asset_key,
-            )
-            not in worker[1]
-        ):
+        if use == "shared_maps":
             raise CatalogPermissionDenied(
                 "This dataset was not admitted for the calculation."
             )
-        if any(getattr(rule, use) == "disabled" for rule in rules):
+        required = CatalogUse(
+            collection=item["collection"], item=item["id"], action=use, asset=asset_key
+        )
+        admitted = required.with_worker_override(worker[1])
+        if admitted not in worker[1]:
+            raise CatalogPermissionDenied(
+                "This dataset was not admitted for the calculation."
+            )
+        if any(
+            getattr(rule, use) == "disabled"
+            and not (admitted.admin_override and rule.admin_group)
+            for rule in rules
+        ):
             raise CatalogPermissionDenied(
                 "The provider has disabled this use of the dataset."
             )

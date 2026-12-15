@@ -12,7 +12,12 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from job_service.configuration import Settings, load_settings
-from eolab_jobs_protocol.catalog import JobCatalogAccess, read_catalog_request
+from eolab_jobs_protocol.catalog import (
+    CATALOG_USES,
+    CatalogUse,
+    JobCatalogAccess,
+    read_catalog_request,
+)
 from job_service.manager import JobError, JobManager
 from job_service.scheduler import SchedulerClient
 from job_service.operations_registry import OPERATIONS
@@ -137,11 +142,14 @@ def create_app(
         transport=scheduler_transport,
         trust_env=False,
     )
-    async def check_catalog(access: JobCatalogAccess) -> None:
+    async def check_catalog(access: JobCatalogAccess) -> tuple[CatalogUse, ...]:
         """Require the app to authorize the job's original datasets against current policy.
 
         Args:
             access: Exact original sources and the current caller's session references.
+
+        Returns:
+            The source operations authorized for this worker by the Catalog.
 
         Raises:
             JobError: Source access is denied or the catalog authority is unavailable.
@@ -157,7 +165,8 @@ def create_app(
                     "Your current access does not allow this use of the dataset.",
                 )
             response.raise_for_status()
-        except httpx2.HTTPError as error:
+            return CATALOG_USES.validate_json(response.content)
+        except (httpx2.HTTPError, ValueError) as error:
             raise JobError(
                 "capacity", "Dataset permissions are unavailable."
             ) from error

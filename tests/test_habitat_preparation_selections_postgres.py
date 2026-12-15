@@ -75,7 +75,7 @@ def _prepared_area(item: dict[str, Any]) -> CatalogSelection:
 
 @pytest.fixture
 def catalog_items(store: PostgresJobStore) -> Iterator[psycopg.Connection]:
-    """Expose the current catalog identities to the Processing upgrade.
+    """Expose current catalog identities and the version 32 layout to the upgrade.
 
     Args:
         store: Guarded disposable Processing database.
@@ -83,11 +83,14 @@ def catalog_items(store: PostgresJobStore) -> Iterator[psycopg.Connection]:
     Yields:
         Connection with the two catalog columns read by the migration.
     """
+
     with psycopg.connect(store.conninfo, autocommit=True) as db:
         db.execute("CREATE SCHEMA IF NOT EXISTS pgstac")
         db.execute(
             "CREATE TABLE pgstac.items (collection text, id text, PRIMARY KEY (collection, id))"
         )
+        db.execute("ALTER TABLE processing.transfers ADD COLUMN catalog_output text")
+        db.execute("DELETE FROM processing.schema_version WHERE version >= 33")
         try:
             yield db
         finally:
@@ -123,7 +126,6 @@ def test_licensing_repair_requires_a_retired_item_and_an_admitted_replacement(
                 ("other-collection", "geopackage-346da34d9b400538c0b13f59"),
             ],
         )
-    catalog_items.execute("DELETE FROM processing.schema_version WHERE version = 33")
     store.migrate()
     assert set(area.item_id for area in preparation_selections.list()) == {
         kaza.item_id,
@@ -246,7 +248,6 @@ def test_licensed_folder_move_restores_prepared_areas(
 
     with catalog_items.cursor() as cursor:
         cursor.executemany("INSERT INTO pgstac.items VALUES (%s, %s)", list(items))
-    catalog_items.execute("DELETE FROM processing.schema_version WHERE version = 33")
     store.migrate()
     store.migrate()
     expected = [

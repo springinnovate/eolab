@@ -61,7 +61,7 @@ function setCaption(element, text) {
  * @typedef {Object} SeriesPresentation
  * @property {boolean} styleEditingEnabled Whether chart geometry, colors, sizes and tick counts may be edited.
  * @property {boolean} active Whether the panel is open.
- * @property {{key:string,label:string,selected:boolean,hasSnapshot?:boolean,temporalDatasetKey?:string,rangeSelected?:boolean}[]} sources Named snapshot choices and temporal-range actions.
+ * @property {{key:string,label:string,selected:boolean,hasSnapshot?:boolean,temporalDatasetKey?:string,rangeSelected?:boolean,analysisRestriction?:string}[]} sources Named snapshot choices and temporal-range actions.
  * @property {SeriesValueRow[]} rows Current ordered values for the table.
  * @property {SeriesValueRow[]|null} previousRows Retained values for pending replacements.
  * @property {string} message Progress, guidance or result summary.
@@ -288,7 +288,8 @@ export class RasterSeriesView {
         if (this.root.getAttribute("aria-busy") !== busy) this.root.setAttribute("aria-busy", busy);
         const timeRange = Boolean(state.temporal);
         const ranges = state.sources.filter(source => source.temporalDatasetKey);
-        const signature = JSON.stringify(ranges.map(({key, label, rangeSelected}) => [key, label, rangeSelected]));
+        const signature = JSON.stringify(ranges.map(({key, label, rangeSelected, analysisRestriction}) =>
+            [key, label, rangeSelected, analysisRestriction]));
         if (signature !== this.sourceSignature) {
             this.sourceSignature = signature;
             const focus = this.document.activeElement?.dataset?.rasterKey;
@@ -297,9 +298,11 @@ export class RasterSeriesView {
                 const label = this.document.createElement("label");
                 const input = this.document.createElement("input");
                 input.type = "checkbox"; input.checked = source.rangeSelected;
+                input.disabled = Boolean(source.analysisRestriction);
                 input.dataset.rasterKey = source.key;
                 input.addEventListener("change", () => this.actions.onTimeRange(input.checked ? source.key : null));
-                const caption = this.document.createElement("span"); caption.textContent = "Time range · " + source.label;
+                const caption = this.document.createElement("span");
+                caption.textContent = ["Time range", source.label, source.analysisRestriction].filter(Boolean).join(" · ");
                 label.append(input, caption);
                 return label;
             }));
