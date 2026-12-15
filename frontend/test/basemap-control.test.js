@@ -131,7 +131,7 @@ test("satellite loads only when selected, preserves overlays, and removes its at
     const control = addBasemapControl(leaflet, map, { ...configured, carto, maptiler }, bounds);
     assert.equal(calls.layers.length, 2, "satellite tiles are not created before selection");
     assert.deepEqual(control.root.querySelector("select").children.map(option => option.value),
-        ["detailed", "carto", "maptiler", "outlines", "none"]);
+        ["carto", "maptiler", "detailed", "outlines", "none"]);
     await choose(control, "maptiler");
     const satellite = calls.layers.at(-1);
     assert.equal(satellite.data, maptiler.url);
@@ -173,8 +173,11 @@ test("Street map loads on demand and restores from a saved map", async () => {
     const dataLayer = leaflet.geoJSON(geometry, { attribution: "Data source" }).addTo(map);
     map.setView([12, 34], 7);
     const viewport = calls.setView;
-    const control = addBasemapControl(leaflet, map, { ...configured, maptiler, maptilerStreets }, bounds);
+    const control = addBasemapControl(leaflet, map, { ...configured, carto, maptiler, maptilerStreets }, bounds);
     const select = control.getContainer().querySelector("select");
+    assert.deepEqual(select.children.map(option => option.value),
+        ["carto", "maptiler", "detailed", "maptiler-streets", "outlines", "none"]);
+    assert.equal(select.value, "detailed");
     assert.equal(select.children.find(option => option.value === "maptiler-streets")?.textContent, "Street map");
     assert.equal(calls.layers.length, 2, "Street map loads only when selected");
 
