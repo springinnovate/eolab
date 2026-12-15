@@ -220,7 +220,7 @@ function canRetryRasterStatistics(error) {
  * @property {(item: Object) => void} remove Remove one Item from the stack.
  * @property {(key?:string|null,mode?:string)=>Readonly<Object>|null} getSelectedArea
  * Read an immutable explicit selection, independently of statistics readiness.
- * @property {(position?:{lng:number,lat:number})=>Readonly<Object>|null} selectSamplingBox Capture a geodesic box at the supplied position or map center,
+ * @property {(position?:{lng:number,lat:number},sideLengthKm?:number)=>Readonly<Object>|null} selectSamplingBox Capture a geodesic box at the supplied position or map center,
  * returning null when its pole/date-line boundary is unsupported.
  * @property {(area:Object|null)=>void} setSamplingActivity Mark the matching committed box or rectangle
  * while a calculation uses it, without changing the selected geometry.
@@ -5558,10 +5558,21 @@ export function initializeRasterViewer(
         getSelectedArea,
         /** Select a permitted geodesic box for area consumers independently of histogram coverage.
          * @param {{lng:number,lat:number}} [position] Clicked position, defaulting to the map center.
+         * @param {number} [sideLengthKm] Optional box width to adopt if placement succeeds.
+         * @throws {RangeError} If the supplied width or position is invalid.
          * @return {Object|null} Captured samplingBox descriptor, or null if disabled or outside its geographic limits.
          */
-        selectSamplingBox: (position = getMapCenter()) => !histogramBoxAvailable || rasterSampleWindowController.selectAt(position) === null
-            ? null : rasterSampleWindowController.selectedArea,
+        selectSamplingBox: (position = getMapCenter(), sideLengthKm) => {
+            if (!histogramBoxAvailable) return null;
+            const previous = rasterSampleWindowController.windowSizeKm;
+            if (sideLengthKm !== undefined) rasterSampleWindowController.setWindowSize(sideLengthKm);
+            if (rasterSampleWindowController.selectAt(position) === null) {
+                if (sideLengthKm !== undefined) rasterSampleWindowController.setWindowSize(previous);
+                return null;
+            }
+            if (sideLengthKm !== undefined) controlsView.setSampleWindowSize(sideLengthKm, MAXIMUM_RASTER_SAMPLE_WINDOW_SIZE_KM);
+            return rasterSampleWindowController.selectedArea;
+        },
         selectWholeRaster: handleClearSampleWindow,
         setSamplingActivity: area => rasterSampleWindowController.setActivityArea(area),
         destroy,

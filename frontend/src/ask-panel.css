@@ -7,9 +7,8 @@
     --surface-1: var(--surface-2); background: var(--surface-1); color: var(--text-1);
 }
 #ask-eolab-page:popover-open { display: flex; }
-#ask-eolab-page [hidden], #ask-eolab-page.is-minimized > :not(header), #ask-eolab-page p:empty { display: none; }
+#ask-eolab-page [hidden], #ask-eolab-page p:empty { display: none; }
 #ask-eolab-page header { padding: 4px 7px 4px 3px; gap: 1px; }
-#ask-eolab-page.is-minimized header { border-bottom: 0; }
 #ask-eolab-page :where(header, #ask-answer-nav, #ask-edge-nav) button, #ask-resize {
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
     margin: 0; padding: 0; border: 0; border-radius: var(--radius); background: transparent;
@@ -23,7 +22,6 @@
 #ask-manage-keys::after {
     content: ""; position: absolute; inset-inline-end: -2px; height: 14px; border-inline-end: 1px solid var(--border-2);
 }
-#ask-eolab-page.is-minimized #ask-manage-keys { display: none; }
 #ask-eolab-page #ask-move {
     flex: 1; min-width: 0; height: 35px; gap: 7px; color: var(--text-1); font-size: 16px;
     font-weight: 600; justify-content: start; white-space: nowrap; cursor: grab;
@@ -32,8 +30,6 @@
 #ask-eolab-page #ask-move:active { cursor: grabbing; }
 #ask-move svg:first-child { color: var(--text-3); width: 17px; margin-right: -2px; }
 #ask-move svg:nth-child(2) { color: var(--brand-hover); width: 19px; height: 19px; }
-#ask-eolab-page.is-minimized #ask-move svg:nth-child(2) { display: none; }
-#ask-eolab-page.is-minimized #ask-move { font-size: 14px; }
 #ask-greeting {
     margin: auto; padding: 16px 20px; max-width: 350px; overflow: auto; text-align: center; text-wrap: balance;
 }

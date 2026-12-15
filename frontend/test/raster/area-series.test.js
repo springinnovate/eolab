@@ -67,7 +67,7 @@ function fixture(overrides = {}, data = new Map(), onAreaChoice = () => {}, init
     const jobs=new ProcessingJobs(api,clock);
     const calculationRequests=new CalculationRequests({api,jobs,storage,requestId:()=>"request-"+String(++serial).padStart(16,"0")});
     const area=new RasterSeriesCalculations({requests:calculationRequests,clock,readBoxPreview: overrides.readBoxPreview});
-    const view={bind(actions){this.actions=actions;},render(state){this.state=state;},downloadCsv(csv){this.csv=csv;}};
+    const view={bind(actions){this.actions=actions;},render(state){this.state=state;},downloadCsv(csv){this.csv=csv;},setSamplingAvailability(){}};
     const controller=new RasterSeriesController({view,areaStatistics:area,onClose(){},canEditStyle});
     controller.updateAvailableRasters([source("1"),source("2")]); controller.setArea(initialArea,"First box");
     if (initialArea) controller.chooseArea("selection");
@@ -120,7 +120,7 @@ function fixture(overrides = {}, data = new Map(), onAreaChoice = () => {}, init
  */
 function assertRasterProgress(h) {
     const document = new FakeRasterControlDocument();
-    document.defaultView.ResizeObserver = class { observe() {} };
+    document.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
     document.createElement("label").append(document.querySelector("#raster-series-order"));
     const view = new RasterSeriesView(document);
     view.bind(h.view.actions);
@@ -186,6 +186,77 @@ test("Point opens without submitting an area and samples only the visible raster
         await h.tick();
         assert.deepEqual(h.view.state.rows, []);
         assert.equal(h.view.state.canDownload, false);
+    } finally { h.close(); }
+});
+
+test("Sampling box opens all three statistics at the last click and keeps the original point separate", async () => {
+    const h = fixture({}, new Map(), undefined, null);
+    try {
+        const point = {longitude: 4.5, latitude: -3.25};
+        const placed = [];
+        h.controller.placeSamplingBox = (center, width) => {
+            placed.push([center, width]);
+            return {kind: "samplingBox", samplingBox: {center, sideLengthKm: width}};
+        };
+        await h.open();
+        h.controller.setPosition(point);
+        h.view.actions.onArea("selection");
+        await h.tick();
+        assert.deepEqual(placed, [[point, 10]]);
+        assert.equal(h.view.state.area.areaChoice, "selection");
+        assert.deepEqual(h.view.state.statistics.map(s => s.preset), ["min", "mean", "max", "pixel"]);
+        assert.deepEqual(h.area.pixelPoint, point);
+        assert.equal(h.area.area.samplingBox.sideLengthKm, 10);
+        h.view.actions.onEditFormula(1, {label: "Mean rainfall"});
+        const [, mean, max] = h.view.state.statistics;
+        const minimum = h.view.state.statistics[0];
+        h.view.actions.onChooseStatistics([mean.id, minimum.id, max.id]);
+        await h.tick();
+        assert.deepEqual(h.view.state.statistics.map(s => s.label), ["Mean rainfall", "Minimum", "Maximum"]);
+        const min = h.view.state.statistics[1];
+        h.view.actions.onChooseStatistics([min.id]);
+        assert.deepEqual(h.view.state.statistics.map(s => s.expression), ["min(a)"]);
+        h.view.actions.onArea("point");
+        h.controller.setSamplingAvailability({rasterValues: true, histogramBox: false});
+        h.view.actions.onArea("selection");
+        assert.equal(placed.length, 1);
+        assert.equal(h.view.state.area.areaChoice, "point");
+    } finally { h.close(); }
+});
+
+test("reopening a box retains an explicit pixel once and respects the formula limit", async () => {
+    const h = fixture();
+    try {
+        await h.open();
+        h.controller.setPosition({longitude: 0, latitude: 0});
+        h.view.actions.onAddFormula("pixel");
+        const pixel = h.controller.formulas[1];
+        h.view.actions.onArea("selection");
+        assert.deepEqual(h.view.state.statistics.map(s => s.preset), ["min", "mean", "max", "pixel"]);
+        assert.equal(h.controller.formulas[3], pixel);
+        h.view.actions.onChooseStatistics([pixel.id, "sum", "stdev", "percent", "range"]);
+        const formulas = [...h.controller.formulas];
+        assert.equal(h.view.actions.onArea("selection"), "limit");
+        assert.deepEqual(h.controller.formulas, formulas);
+    } finally { h.close(); }
+});
+
+test("a box chosen before the first click shows a pixel only while the point is available", async () => {
+    const h = fixture({}, new Map(), undefined, null);
+    try {
+        await h.open();
+        h.view.actions.onArea("selection");
+        assert.deepEqual(h.controller.formulas.map(f => f.expression), ["min(a)", "mean(a)", "max(a)"]);
+        h.controller.setPosition({longitude: 0, latitude: 0});
+        assert.equal(h.controller.formulas[3].expression, "pixelValue(a)");
+        h.controller.setSamplingAvailability({rasterValues: false, histogramBox: true});
+        assert.deepEqual(h.controller.formulas.map(f => f.expression), ["min(a)", "mean(a)", "max(a)"]);
+        h.controller.setSamplingAvailability({rasterValues: true, histogramBox: true});
+        h.controller.setPosition({longitude: 1, latitude: 1});
+        const pixel = h.controller.formulas[3];
+        h.view.actions.onChooseStatistics([pixel.id]);
+        h.controller.setPosition(null);
+        assert.deepEqual(h.controller.formulas, [pixel], "a pixel kept as the only statistic is an explicit choice");
     } finally { h.close(); }
 });
 
@@ -272,8 +343,9 @@ test("accepting polygon features automatically starts recoverable background wor
     assert.equal(h.area.hasCapturedInputs, true, "all submitted calculations survive closing the panel");
     h.grid.storedUnit = "years";
     await h.finish(); await h.finish();
-    assert.deepEqual(h.view.state.rows.map(row => row.unit), ["years", "years"]);
-    assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), ["years", "years"]);
+    assert.deepEqual(h.view.state.statistics.map(stat => stat.preset), ["min", "mean", "max"]);
+    for (const stat of h.view.state.statistics) assert.deepEqual(stat.rows.map(row => row.unit), ["years", "years"]);
+    assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), Array(6).fill("years"));
     h.view.actions.onArea("vector");
     assert.equal(h.view.state.area.area, null, "retrying Vector clears the previous selected features");
     assert.deepEqual(choices, ["vector", "vector", "vector"]);
@@ -1168,7 +1240,7 @@ function samplingComposition(h, drawings = []) {
     document.createElement("label").append(document.querySelector("#raster-series-order"));
     document.defaultView.requestAnimationFrame = () => 1;
     document.defaultView.cancelAnimationFrame = () => {};
-    document.defaultView.ResizeObserver = class {observe() {}};
+    document.defaultView.ResizeObserver = class {observe() {} disconnect() {}};
     const oldDocument = globalThis.document; globalThis.document = document;
     const samplingControls = new RasterSamplingAreaControlsView(document);
     const presentation = new RasterSeriesView(document, {onContextChange: context => samplingControls.setAreaContext(context)});

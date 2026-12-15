@@ -354,7 +354,7 @@ test("Catalog inspector shows requested metadata without a second disclosure", (
   );
   assert.match(markup, /id="catalog-inspector-heading" tabindex="-1"/);
   assert.match(markup, /placeholder="Search catalog…"/);
-  assert.match(markup, /<details class="catalog-actions">/);
+  assert.doesNotMatch(markup, /More catalog actions|id="refresh-catalog"|id="catalog-key-open"/);
   assert.ok(
     markup.indexOf('id="catalog-search"') <
       markup.indexOf('id="catalog-results-scroll"'),

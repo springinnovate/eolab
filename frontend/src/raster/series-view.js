@@ -2,11 +2,32 @@
 import { formatSeriesNumber } from "../charts/series-chart.js";
 import { formatRasterLabelWithUnit, formatRasterUnit, formatRasterValue } from "./value-format.js";
 import { createStatisticSwatch, RasterSeriesPlotsView, STATISTIC_STYLES } from "./series-plots-view.js";
+import { RasterComparisonView, RESULT_STATES as STATES } from "./series-comparison.js";
 import { observationVariableLabel } from "../observation-period.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
 import { describeTemporalPeriod } from "../temporal-period.js";
 
-const STATES = { waiting: "Waiting", error: "Unavailable", no_matches: "No matches", no_valid_data: "No valid data", invalid_arithmetic: "Invalid arithmetic", overflow: "Overflow" };
+const INTERVAL = ["min", "mean", "max"];
+const PICKER = {pixel: "Pixel value", min: "Minimum", mean: "Mean", max: "Maximum",
+    stdev: "Standard deviation", range: "Range", percent: "Percent above 10"};
+
+/** Preserve focus and avoid rewriting unchanged panel visibility on progress updates.
+ * @param {HTMLElement} element Panel or control.
+ * @param {boolean} visible Whether to display it.
+ * @return {void}
+ */
+function show(element, visible) {
+    if (element.hidden !== !visible) element.hidden = !visible;
+}
+
+/** Reflect the current choice on a toggle button without repeating announcements.
+ * @param {HTMLButtonElement} button View or statistic option.
+ * @param {boolean} selected Whether the choice is active.
+ * @return {void}
+ */
+function press(button, selected) {
+    if (button.getAttribute("aria-pressed") !== String(selected)) button.setAttribute("aria-pressed", String(selected));
+}
 
 /** Update a result caption only when its displayed text changes.
  * @param {HTMLElement} element Caption or control. @param {string} text Display text. @return {void}
@@ -17,6 +38,7 @@ function setCaption(element, text) {
 
 /**
  * @typedef {Object} SeriesValueRow
+ * @property {string} key Retained map layer or observation identity.
  * @property {string} label Full raster name.
  * @property {number} [xValue] UTC timestamp in milliseconds for a temporal observation.
  * @property {string|null} [method] Precision of a sampling-box mean.
@@ -32,6 +54,7 @@ function setCaption(element, text) {
 
 /**
  * @typedef {Object} SeriesStatistic
+ * @property {string} [preset] Built-in statistic matching the expression in stack mode.
  * @property {number} id Stable formula identity.
  * @property {string} label Editable statistic name.
  * @property {string} expression Formula over the current raster.
@@ -75,6 +98,8 @@ function setCaption(element, text) {
  * @property {"forward"|"reverse"} direction Display direction; temporal data and CSV retain observation order.
  * @property {boolean} showingPrevious Whether plots use retained results.
  * @property {{longitude:number,latitude:number}|null} [pixelPoint] Captured point for pixel statistics.
+ * @property {{longitude:number,latitude:number}|null} [lastClick] Most recent valid point for the box shortcut.
+ * @property {number} [boxWidthKm] Width of the box to center on the last click.
  * @property {number[]|null} [resultBounds] Geographic extent of the result source when supplied.
  * @property {Object|null} [temporal] Dataset, variable and period controls; absent for ordinary raster layers.
  */
@@ -121,13 +146,20 @@ export class RasterSeriesView {
         this.frame = null;
         this.pendingState = null;
         this.valuesSelected = false;
+        this.fullPrecision = false;
+        this.plotSelected = false;
+        this.markers = INTERVAL.map(key => documentContext.querySelector("#series-show-" + key));
+        this.highest = false;
+        this.comparison = new RasterComparisonView(documentContext);
+        this.summaryButton = documentContext.querySelector("#raster-series-summary-button");
         this.resultButton = documentContext.querySelector("#raster-series-result-button");
         this.valuesButton = documentContext.querySelector("#raster-series-values-button");
         this.reading = documentContext.querySelector("#raster-series-reading");
         this.measureChoice = documentContext.querySelector("#raster-series-selected-statistic");
-        for (const [button, showValues] of [[this.resultButton, false], [this.valuesButton, true]]) {
+        for (const button of [this.resultButton, this.valuesButton, this.summaryButton]) {
             button.addEventListener("click", () => {
-                this.valuesSelected = showValues;
+                this.valuesSelected = button === this.valuesButton;
+                this.plotSelected = button === this.resultButton && !this.summaryButton.hidden;
                 if (this.snapshot?.active) this.draw(this.snapshot);
             });
         }
@@ -142,6 +174,218 @@ export class RasterSeriesView {
             if (this.snapshot) this.render(this.snapshot);
         });
         this.resizeObserver.observe(this.root);
+    }
+
+    /** Find a control belonging to this statistics panel.
+     * @param {string} name Panel ID suffix.
+     * @return {HTMLElement} Existing control.
+     */
+    control(name) { return this.document.querySelector("#raster-series-" + name); }
+
+    /** Explain why the requested comparison cannot start.
+     * @param {string} text Recovery instruction, or empty to clear it.
+     * @return {void}
+     */
+    choiceError(text) {
+        setCaption(this.control("choice-error"), text);
+        show(this.control("choice-error"), !!text);
+    }
+
+    /** Connect compact statistics, range markers and editing pages to the existing calculation owner.
+     * @return {void}
+     */
+    bindComparison() {
+        this.control("precision").addEventListener("click", () => {
+            this.fullPrecision = !this.fullPrecision;
+            this.draw(this.snapshot);
+        });
+        this.control("sort").addEventListener("click", () => {
+            this.highest = !this.highest;
+            this.draw(this.snapshot);
+        });
+        this.control("range-box").addEventListener("click", () => {
+            this.selectArea("selection");
+            if (this.snapshot.area.areaChoice === "selection") this.control("pick-selection").focus();
+        });
+        for (const marker of this.markers) marker.addEventListener("change", () => this.draw(this.snapshot));
+        this.document.querySelector("#series-show-range").addEventListener("change", event => {
+            const ids = this.snapshot.statistics.filter(s => s.preset !== "range").map(s => s.id);
+            this.actions.onChooseStatistics(event.target.checked ? [...ids, "range"] : ids);
+        });
+        this.control("edit").addEventListener("click", () => {
+            this.choiceError("");
+            if (this.snapshot.temporal) this.openEditor(false);
+            else this.editStatistics();
+        });
+        this.control("options").addEventListener("click", () => this.openEditor(true));
+        this.document.querySelector("#series-editor-done").addEventListener("click", () => this.closeEditor());
+        this.root.addEventListener("keydown", event => {
+            if (event.key === "Escape" && this.control("summary-page").hidden) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.closeEditor();
+            }
+        });
+    }
+
+    /** Open the selected summary and reset the displayed markers only on an explicit area choice.
+     * @param {"point"|"selection"|"vector"} choice Selected sample area.
+     * @return {void}
+     */
+    selectArea(choice) {
+        const error = this.actions.onArea(choice);
+        if (error === "boundary") {
+            this.choiceError("The box reaches a pole or crosses the date line. Click farther from the boundary.");
+            return;
+        }
+        this.choiceError(error === "limit"
+            ? "A range needs Minimum, Mean and Maximum. Use Edit statistics to make room for them." : "");
+        if (!this.snapshot.temporal) {
+            this.valuesSelected = false;
+            this.plotSelected = false;
+            this.fullPrecision = false;
+            for (const marker of this.markers) marker.checked = true;
+        }
+    }
+
+    /** Replace the result with either the plot controls or the live formula editor.
+     * @param {boolean} plot True for plot options, false for editable calculations.
+     * @return {void}
+     */
+    openEditor(plot) {
+        this.editingPlot = plot;
+        show(this.control("summary-page"), false);
+        show(this.control("picker-page"), false);
+        show(this.control("editor-page"), true);
+        show(this.control("statistics"), !plot);
+        show(this.chartSettings, plot);
+        setCaption(this.document.querySelector("#series-editor-title"), plot ? "Plot options" : "Edit formulas");
+        this.document.querySelector("#series-editor-done").focus();
+    }
+
+    /** Return to the original comparison with focus on the action that opened the page.
+     * @return {void}
+     */
+    closeEditor() {
+        show(this.control("picker-page"), false);
+        show(this.control("editor-page"), false);
+        show(this.control("summary-page"), true);
+        this.control(this.editingPlot ? "options" : "edit").focus();
+    }
+
+    /** Stage multiple formula choices locally so Cancel leaves the current result and requests intact.
+     * @return {void}
+     */
+    editStatistics() {
+        this.editingPlot = false;
+        const list = this.document.querySelector("#series-choices");
+        const apply = this.document.querySelector("#series-apply-choice");
+        const formulas = this.document.querySelector("#series-formula-page");
+        const stats = this.snapshot.statistics;
+        const choices = new Map();
+        for (const [key, caption] of Object.entries(PICKER)) {
+            const selected = stats.find(s => s.preset === key);
+            choices.set(selected?.id ?? key, selected?.label || caption);
+        }
+        for (const stat of stats) if (!choices.has(stat.id)) choices.set(stat.id, stat.label || stat.expression || "Custom statistic");
+        const inputs = new Map();
+        /** Keep the five-measure limit visible before the selection is applied.
+         * @return {void}
+         */
+        const update = () => {
+            const count = [...inputs.values()].filter(input => input.checked).length;
+            setCaption(this.document.querySelector("#series-choice-count"), count + " of 5 selected");
+            apply.disabled = !count;
+            for (const input of inputs.values()) input.disabled = !input.checked && count >= 5;
+            formulas.disabled = [...inputs].some(([key, input]) => input.checked !== (typeof key === "number"));
+        };
+        list.replaceChildren();
+        for (const [key, caption] of choices) {
+            const label = this.document.createElement("label");
+            const input = this.document.createElement("input");
+            input.type = "checkbox";
+            input.checked = typeof key === "number";
+            input.addEventListener("change", update);
+            inputs.set(key, input);
+            const text = this.document.createElement("span");
+            text.textContent = caption;
+            label.append(input, text);
+            if (key === "pixel" || stats.find(stat => stat.id === key)?.preset === "pixel") {
+                const detail = this.document.createElement("small");
+                detail.textContent = "At the last click";
+                label.append(detail);
+            }
+            list.append(label);
+        }
+        update();
+        formulas.onclick = () => this.openEditor(false);
+        this.document.querySelector("#series-cancel-choice").onclick = () => this.closeEditor();
+        apply.onclick = () => {
+            const chosen = [...inputs].filter(([, input]) => input.checked).map(([key]) => key);
+            this.actions.onChooseStatistics(chosen);
+            for (const marker of this.markers) marker.checked = true;
+            this.closeEditor();
+        };
+        show(this.control("summary-page"), false);
+        show(this.control("picker-page"), true);
+        [...inputs.values()].find(input => !input.disabled).focus();
+    }
+
+    /** Show the current area, available shortcuts and comparison using the same rows as CSV and plots.
+     * @param {SeriesPresentation} state Current results and area.
+     * @param {boolean} summary Show the compact visual comparison.
+     * @param {boolean} matrix Show the compact statistics table.
+     * @param {SeriesStatistic[]} range Minimum, mean and maximum in that order, or an empty list.
+     * @return {void}
+     */
+    renderComparison(state, summary, matrix, range) {
+        const point = state.area.areaChoice === "point";
+        const areaBox = state.area.area?.samplingBox;
+        const position = point ? state.lastClick : areaBox?.center;
+        setCaption(this.control("location"), position ?
+            Math.abs(position.latitude).toFixed(4) + "° " + (position.latitude < 0 ? "S" : "N") + ", " +
+            Math.abs(position.longitude).toFixed(4) + "° " + (position.longitude < 0 ? "W" : "E") : "");
+        const total = state.statistics[0].rows.length;
+        const stack = !state.temporal && total > 1;
+        const shortcut = point && !!state.lastClick && total > 0 && !this.control("pick-selection").disabled &&
+            !this.valuesSelected && !this.plotSelected;
+        const stat = state.statistics.find(s => s.id === this.selectedStatisticId) ?? state.statistics[0];
+        const intervals = summary && range.length > 0;
+        const markers = this.markers.map(marker => marker.checked);
+        if (intervals) {
+            const onlyOne = markers.filter(Boolean).length === 1;
+            for (const marker of this.markers) {
+                const disabled = onlyOne && marker.checked;
+                if (marker.disabled !== disabled) marker.disabled = disabled;
+            }
+        }
+        show(this.control("measures"), shortcut || intervals || (summary && state.statistics.length === 1));
+        show(this.control("range-box"), shortcut);
+        if (shortcut) setCaption(this.control("range-label"), "Range in " + state.boxWidthKm + " km box");
+        show(this.control("markers"), intervals);
+        setCaption(this.control("current"), intervals ? "Show" : point && state.lastClick ? "Pixel at last click" : stat.label || stat.expression);
+        const count = total + (total === 1 ? " visible raster" : " visible rasters");
+        setCaption(this.control("count"), stack || intervals ? count + (summary && point ? " · 1 pixel each" : "") : "");
+        const values = summary && state.showingPrevious ? stat.previousRows : stat.rows;
+        const units = new Set(values.filter(row => row.state === "value").map(row => formatRasterUnit(row.unit, "dimensionless")));
+        show(this.control("sort"), summary && !intervals && units.size === 1);
+        setCaption(this.control("order-label"), this.highest ? "Layer order" : "Highest first");
+        show(this.control("edit"), !point && !intervals);
+        const difference = state.statistics.filter(s => s.preset === "range");
+        const differenceInput = this.document.querySelector("#series-show-range");
+        show(this.control("range-difference"), this.valuesSelected && range.length > 0 && difference.length <= 1 &&
+            (difference.length === 1 || state.statistics.length < 5));
+        if (differenceInput.checked !== !!difference.length) differenceInput.checked = !!difference.length;
+        const ready = (state.area.area && state.busy) || state.showingPrevious || state.rows.some(row => row.state !== "waiting");
+        const scope = areaBox ? "Sampling box · " + areaBox.sideLengthKm + " km wide" : state.area.areaLabel;
+        const selection = intervals ? range : [stat];
+        const unit = this.comparison.render(!ready ? [] : matrix ? state.statistics : summary ? selection : [], {
+            table: matrix, previous: summary && state.showingPrevious, highest: !intervals && this.highest,
+            scope, markers: intervals ? markers : null,
+        });
+        const key = intervals && unit ? "Values in " + unit : matrix ? state.statistics.length + (state.statistics.length === 1 ? " statistic" : " statistics") : "";
+        show(this.control("key"), !!key);
+        setCaption(this.control("key"), key);
     }
 
     /** Enable the sampling modes available in this viewer.
@@ -160,7 +404,8 @@ export class RasterSeriesView {
      * @param {(order:string,direction:string)=>void} actions.onOrder Change plot order.
      * @param {(type:string)=>void} actions.onChartType Change line/scatter presentation.
      * @param {()=>void} actions.onDownload Download the current values.
-     * @param {(choice:string)=>void} actions.onArea Point, sampling box or vector layer.
+     * @param {(choice:"point"|"selection"|"vector")=>"boundary"|"limit"|undefined} actions.onArea Select the area and report a placement or formula limit.
+     * @param {(choices:(number|string)[])=>void} actions.onChooseStatistics Apply retained formula IDs and added presets together.
      * @param {(preset:string)=>void} actions.onAddFormula Add statistic.
      * @param {(id:number,change:{label?:string,expression?:string,threshold?:number})=>void} actions.onEditFormula Update formula, threshold or display name.
      * @param {(id:number)=>void} actions.onRemoveFormula Remove statistic.
@@ -179,9 +424,10 @@ export class RasterSeriesView {
     bind(actions) {
         this.actions = actions;
         this.plotsView = new RasterSeriesPlotsView(this.document, actions);
+        this.bindComparison();
         for (const [choice, button] of this.areaChoices) {
             button.addEventListener("click", () => {
-                if (!button.disabled) actions.onArea(choice);
+                if (!button.disabled) this.selectArea(choice);
             });
         }
         this.document.querySelector("#raster-series-temporal-variable").addEventListener("change", event => actions.onTemporalVariable(event.target.value));
@@ -313,11 +559,20 @@ export class RasterSeriesView {
             (showingPrevious ? statistic.previousRows : statistic.rows).some(row => row.state === "value"));
         const hasResultRows = state.rows.some(row => row.state !== "waiting");
         const calculating = this.renderCalculationProgress(state);
-        const hidePlots = this.valuesSelected || singleResult || !hasPlotValues;
+        const compact = !timeRange && resultPositions > 1;
+        const range = INTERVAL.map(key => state.statistics.find(s => s.preset === key));
+        const hasRange = !timeRange && resultPositions > 0 && range.every(Boolean);
+        const summary = (compact || hasRange) && !this.valuesSelected && !(compact && this.plotSelected);
+        const smallTable = (compact || hasRange) && this.valuesSelected && resultPositions <= 3 &&
+            (state.statistics.length > 1 || state.area.areaChoice === "point");
+        const matrix = smallTable && !this.fullPrecision;
+        show(this.control("precision"), smallTable && (this.fullPrecision || state.rows.some(row => row.rawValue?.length > 9)));
+        setCaption(this.control("precision"), this.fullPrecision ? "Compact table" : "Full precision");
+        const hidePlots = summary || this.valuesSelected || singleResult || !hasPlotValues;
         const preparingComparison = !hasPlotValues && !timeRange && state.busy &&
             Boolean(state.area.area) && resultPositions > 1;
         const noObservations = timeRange && !state.busy && state.canDownload && !resultPositions;
-        const hideResults = !hasPlotValues && !hasResultRows && !calculating && !preparingComparison && !noObservations;
+        const hideResults = matrix || summary || (!hasPlotValues && !hasResultRows && !calculating && !preparingComparison && !noObservations);
         if (this.results.hidden !== hideResults) this.results.hidden = hideResults;
         if (this.plots.hidden !== hidePlots) this.plots.hidden = hidePlots;
         const hideAddPlot = singleResult || (!hasPlotValues && !preparingComparison);
@@ -333,10 +588,15 @@ export class RasterSeriesView {
             this.plotHeading.classList.toggle("visually-hidden", !contextualHeading);
         }
         this.renderPlotHeading(state);
-        const hideValues = !this.valuesSelected || !state.rows.length;
+        const hideValues = matrix || !this.valuesSelected || !state.rows.length;
         if (this.values.hidden !== hideValues) this.values.hidden = hideValues;
         const hideSettings = singleResult || (!hasPlotValues && !preparingComparison);
-        if (this.chartSettings.hidden !== hideSettings) this.chartSettings.hidden = hideSettings;
+        show(this.control("options"), !hideSettings && !summary && !this.valuesSelected);
+        show(this.summaryButton, compact);
+        press(this.summaryButton, summary);
+        show(this.resultButton, !summary || !compact);
+        show(this.control("export"), !summary);
+        this.renderComparison(state, summary, matrix, hasRange ? range : []);
         const retainedPlot = showingPrevious && !this.valuesSelected;
         if (this.chartNote.hidden !== !retainedPlot) this.chartNote.hidden = !retainedPlot;
         const chartNote = retainedPlot ? "Previous results · Updating…" : "";
@@ -345,8 +605,8 @@ export class RasterSeriesView {
         if (this.plotProgress.classList.contains("is-summary") !== Boolean(pendingPlot)) {
             this.plotProgress.classList.toggle("is-summary", Boolean(pendingPlot));
         }
-        this.renderResult(state, singleResult, hasPlotValues, noObservations);
-        this.renderValuesTable(state.rows);
+        this.renderResult(state, singleResult, hasPlotValues, noObservations, summary && hasRange);
+        if (!matrix) this.renderValuesTable(state.rows);
         if (this.download.disabled !== !state.canDownload) this.download.disabled = !state.canDownload;
     }
 
@@ -356,9 +616,10 @@ export class RasterSeriesView {
      * @param {boolean} single One requested raster or returned observation.
      * @param {boolean} hasPlotValues At least one numerical value is available.
      * @param {boolean} noObservations A completed temporal period returned no rows.
+     * @param {boolean} showingRange Whether the summary already shows all three measurements.
      * @return {void}
      */
-    renderResult(state, single, hasPlotValues, noObservations) {
+    renderResult(state, single, hasPlotValues, noObservations, showingRange) {
         /** @param {string} id Result element's ID suffix. @return {HTMLElement} Mounted result element. */
         const find = id => this.document.querySelector("#raster-series-" + id);
         const statistic = state.statistics.find(item => item.id === this.selectedStatisticId) ?? state.statistics[0];
@@ -366,14 +627,15 @@ export class RasterSeriesView {
         const variable = state.temporal?.item?.properties["cube:variables"]?.[state.temporal.variable];
         const measure = single || state.statistics.length === 1 ? name : "Selected statistics";
         setCaption(find("measure"), single && variable ? measure + " · " + observationVariableLabel(variable, state.temporal.variable) : measure);
-        const chooseMeasure = single && !this.valuesSelected && state.statistics.length > 1;
+        const chooseMeasure = !showingRange && !this.valuesSelected && state.statistics.length > 1 &&
+            (single || (!state.temporal && !this.plotSelected));
         const choice = find("measure-choice");
         if (choice.hidden === chooseMeasure) choice.hidden = !chooseMeasure;
         if (chooseMeasure) this.setOptions(this.measureChoice, state.statistics.map(item => ({
             value: String(item.id), label: item.label || item.expression || "Custom statistic"
         })), String(statistic.id));
         const row = single && statistic.rows[0];
-        const showReading = Boolean(row && !this.valuesSelected && row.state !== "waiting");
+        const showReading = Boolean(row && !showingRange && !this.valuesSelected && row.state !== "waiting");
         if (this.reading.hidden === showReading) this.reading.hidden = !showReading;
         if (showReading) {
             const exact = state.area.areaChoice === "point" || row.method === "exact";
@@ -389,9 +651,8 @@ export class RasterSeriesView {
         }
         this.locator?.render(showReading ? state : null, statistic.expression);
         setCaption(this.resultButton, state.statistics[0].rows.length > 1 ? "Plot" : "Summary");
-        for (const [button, pressed] of [[this.resultButton, !this.valuesSelected], [this.valuesButton, this.valuesSelected]]) {
-            if (button.getAttribute("aria-pressed") !== String(pressed)) button.setAttribute("aria-pressed", String(pressed));
-        }
+        press(this.resultButton, !this.valuesSelected && (this.summaryButton.hidden || this.plotSelected));
+        press(this.valuesButton, this.valuesSelected);
         const empty = noObservations ? "No observations in this period."
             : !single && !hasPlotValues && !state.busy && state.rows.length && !this.valuesSelected
                 ? "No values to plot. See Table for details." : "";
@@ -595,8 +856,6 @@ export class RasterSeriesView {
             if (plot.getAttribute("aria-label") !== label) plot.setAttribute("aria-label", label);
             if (plot.value !== String(formula.plotId)) plot.value = String(formula.plotId);
         }
-        const editor = this.document.querySelector("#raster-series-statistics");
-        if (editor.hidden !== (area.areaChoice === "point")) editor.hidden = area.areaChoice === "point";
         const vector = this.document.querySelector("#raster-series-vector-area");
         if (vector.hidden !== (area.areaChoice !== "vector")) vector.hidden = area.areaChoice !== "vector";
         const addFormula = this.document.querySelector("#raster-series-add-formula");

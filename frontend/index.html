@@ -197,6 +197,8 @@
       ><span id="unavailable-map-layers-label">Unavailable layers</span></button>
       <button id="open-map-timeline" class="secondary-button" type="button" aria-label="Open map timeline"
         title="Open map timeline" aria-controls="temporal-scrubber" aria-expanded="false" hidden>Timeline</button>
+      <button id="ask-restore" class="secondary-button" type="button" aria-controls="ask-eolab-page"
+        aria-haspopup="dialog" hidden>Restore AskEO</button>
       <section
         class="control-panel"
         id="control-panel"
@@ -316,50 +318,39 @@
                 </h2>
                 <p class="visually-hidden" id="catalog-message">Checking catalog configuration.</p>
                 <div class="catalog-pane-body catalog-browser-body" id="catalog-results-body">
-                  <div class="catalog-search-toolbar">
-                    <label class="catalog-search" for="catalog-search">
-                      <span class="visually-hidden" id="catalog-search-label">Search catalog</span>
-                      <input
-                        id="catalog-search"
-                        type="search"
-                        role="combobox"
-                        autocomplete="off"
-                        placeholder="Search catalog…"
-                        aria-autocomplete="list"
-                        aria-controls="catalog-search-suggestion-list"
-                        aria-haspopup="listbox"
-                        aria-expanded="false"
-                        aria-labelledby="catalog-search-label"
-                        aria-describedby="catalog-search-help catalog-search-error"
-                      />
-                      <small class="visually-hidden" id="catalog-search-help">
-                        Search filenames, paper titles, authors, DOI or annotation words.
-                        Use type:raster, type:vector, type:temporal, type:nonspatial,
-                        category:Water or date:YYYY-MM-DD to narrow results.
-                        Categories are supplied with the data and match exactly,
-                        ignoring case. Quote categories with spaces, such as
-                        category:"Coastal protection".
-                        Date filters exclude timestamps marked as file modification times.
-                        Example: ESA type:raster date:2020-01-01..2020-12-31,
-                        date:2020-01..2020-03.
-                        Arrow keys choose a filter, Enter adds it, Escape closes suggestions.
-                      </small>
-                      <span
-                        class="catalog-search-error"
-                        id="catalog-search-error"
-                        role="status"
-                      ></span>
-                    </label>
-                    <details class="catalog-actions">
-                      <summary aria-label="More catalog actions" title="More catalog actions">
-                        <span aria-hidden="true">•••</span>
-                      </summary>
-                      <div class="catalog-actions-menu">
-                        <button id="refresh-catalog" type="button">Refresh results</button>
-                        <button id="catalog-key-open" type="button">Enter access key</button>
-                      </div>
-                    </details>
-                  </div>
+                  <label class="catalog-search" for="catalog-search">
+                    <span class="visually-hidden" id="catalog-search-label">Search catalog</span>
+                    <input
+                      id="catalog-search"
+                      type="search"
+                      role="combobox"
+                      autocomplete="off"
+                      placeholder="Search catalog…"
+                      aria-autocomplete="list"
+                      aria-controls="catalog-search-suggestion-list"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-labelledby="catalog-search-label"
+                      aria-describedby="catalog-search-help catalog-search-error"
+                    />
+                    <small class="visually-hidden" id="catalog-search-help">
+                      Search filenames, paper titles, authors, DOI or annotation words.
+                      Use type:raster, type:vector, type:temporal, type:nonspatial,
+                      category:Water or date:YYYY-MM-DD to narrow results.
+                      Categories are supplied with the data and match exactly,
+                      ignoring case. Quote categories with spaces, such as
+                      category:"Coastal protection".
+                      Date filters exclude timestamps marked as file modification times.
+                      Example: ESA type:raster date:2020-01-01..2020-12-31,
+                      date:2020-01..2020-03.
+                      Arrow keys choose a filter, Enter adds it, Escape closes suggestions.
+                    </small>
+                    <span
+                      class="catalog-search-error"
+                      id="catalog-search-error"
+                      role="status"
+                    ></span>
+                  </label>
                   <strong class="catalog-result-count" id="catalog-summary">
                     Loading results…
                   </strong>
@@ -1081,18 +1072,24 @@
             </div>
           </section>
           <section id="raster-series" role="region" aria-labelledby="open-raster-series-dock" hidden>
+            <div id="raster-series-summary-page">
             <header class="raster-series-bar">
               <h2 class="task-heading" tabindex="-1">Raster statistics</h2>
               <div class="raster-series-switch" role="group" aria-label="Result view">
+                <button id="raster-series-summary-button" class="secondary-button" type="button" aria-pressed="true" hidden>Summary</button>
                 <button id="raster-series-result-button" class="secondary-button" type="button" aria-pressed="true">Summary</button>
                 <button id="raster-series-values-button" class="secondary-button" type="button" aria-pressed="false">Table</button>
               </div>
             </header>
             <div class="raster-series-field">
+              <div class="series-line series-area-heading">
+                <strong>Sample area</strong>
+                <span class="series-position"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg><span id="raster-series-location"></span></span>
+              </div>
               <div id="raster-series-area-picker" class="raster-series-picker" role="group" aria-label="Choose sample area">
-                <button id="raster-series-pick-point" class="secondary-button" type="button" aria-pressed="true">Point</button>
-                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false">Sampling box</button>
-                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false">Vector layer</button>
+                <button id="raster-series-pick-point" class="secondary-button" type="button" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg>Point</button>
+                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M3 11v2m8-10h2m8 8v2M11 21h2"/></svg>Sampling box</button>
+                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 7l11-3 5 12-10 5-8-9zM4 5h3v3H4zM15 2h3v3h-3zM19 15h3v3h-3zM9 19h3v3H9z"/></svg>Vector layer</button>
                 <div id="raster-series-box-controls"></div>
                 <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Vector layer for raster statistics" hidden>
                   <label>Layer <select data-vector-sampling="layer" aria-label="Vector layer to sample"></select></label>
@@ -1109,7 +1106,26 @@
                 </div>
                 <div id="raster-series-period"></div>
               </div>
+              <div id="raster-series-measures" class="series-line" hidden>
+                <h3 id="raster-series-current">Pixel value</h3>
+                <button id="raster-series-range-box" class="analysis-panel-action" type="button" hidden><span id="raster-series-range-label"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
+                <div id="raster-series-markers" role="group" aria-label="Show on range plot" hidden>
+                  <label><input id="series-show-min" type="checkbox" checked> Minimum</label>
+                  <label><input id="series-show-mean" type="checkbox" checked> Mean</label>
+                  <label><input id="series-show-max" type="checkbox" checked> Maximum</label>
+                </div>
+              </div>
+              <div class="series-line series-actions">
+                <span id="raster-series-count"></span>
+                <button class="summary-text-button" id="raster-series-edit" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3m6 0h9M3 18h9m6 0h3"/><circle cx="9" cy="6" r="2.5"/><circle cx="15" cy="18" r="2.5"/></svg>Edit statistics</button>
+                <button class="summary-text-button" id="raster-series-sort" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h10M3 10h7M3 15h4M18 5v15m-4-4 4 4 4-4"/></svg><span id="raster-series-order-label">Highest first</span></button>
+                <button class="summary-text-button" id="raster-series-options" type="button" hidden>Plot options</button>
+                <span id="raster-series-key" hidden></span>
+              </div>
+              <label id="raster-series-measure-choice" hidden>Show statistic <select id="raster-series-selected-statistic"></select></label>
+              <p id="raster-series-choice-error" role="status" hidden></p>
               <p id="raster-series-chart-note" hidden></p>
+              <div id="raster-series-comparison" aria-live="polite" hidden></div>
               <div id="raster-series-results" role="region" aria-label="Statistic results" hidden>
                 <h3 id="raster-series-measure">Pixel value</h3>
                 <div id="raster-series-reading" hidden>
@@ -1149,19 +1165,35 @@
                   <button id="raster-series-recover" class="summary-text-button" type="button" hidden>Check interrupted calculation</button>
                 </div>
               </div>
-              <label id="raster-series-measure-choice" hidden>Show statistic <select id="raster-series-selected-statistic"></select></label>
+              <label id="raster-series-range-difference" hidden><input type="checkbox" id="series-show-range"> Show range (maximum − minimum)</label>
+              <div id="raster-series-export" class="series-line series-export">
+                <button id="raster-series-precision" class="summary-text-button" type="button" hidden>Full precision</button>
+                <button id="raster-series-download" class="summary-text-button" type="button" disabled>Download CSV</button>
+              </div>
             </div>
-            <div class="raster-series-refine">
-              <details id="raster-series-statistics" class="raster-series-settings">
-                <summary>Choose statistics</summary>
+            </div>
+            <section id="raster-series-picker-page" hidden>
+              <header class="raster-series-bar"><h2>Choose statistics</h2><span id="series-choice-count" role="status"></span></header>
+              <div id="series-choices"></div>
+              <div class="series-line series-picker-actions">
+                <button type="button" id="series-formula-page" class="summary-text-button">Edit formulas</button>
+                <button type="button" id="series-cancel-choice" class="secondary-button">Cancel</button>
+                <button type="button" id="series-apply-choice" class="secondary-button">Apply</button>
+              </div>
+            </section>
+            <section id="raster-series-editor-page" hidden>
+              <header class="raster-series-bar">
+                <h2 id="series-editor-title">Formulas</h2>
+                <button class="secondary-button" type="button" id="series-editor-done">Done</button>
+              </header>
+              <section id="raster-series-statistics" class="raster-series-settings">
                 <div class="raster-series-statistics-header">
                   <label>Add statistic <select id="raster-series-add-formula"><option value="">Choose…</option><option value="pixel">Pixel value</option><option value="mean">Mean</option><option value="stdev">Standard deviation</option><option value="min">Minimum</option><option value="max">Maximum</option><option value="sum">Sum</option><option value="area">Area above zero (ha)</option><option value="count">Count above a threshold</option><option value="area-threshold">Area above a threshold (ha)</option><option value="area-class">Area in a class (ha)</option><option value="percent">Percent above a threshold</option><option value="range">Range</option></select></label>
                   <button id="raster-series-write-formula" class="summary-text-button" type="button">Write a formula…</button>
                 </div>
                 <div id="raster-series-formulas"></div>
-              </details>
-              <details id="raster-series-data-settings" class="raster-series-settings">
-                <summary>Plot options</summary>
+              </section>
+              <section id="raster-series-data-settings" class="raster-series-settings">
                 <div id="raster-series-chart-toolbar" class="raster-series-chart-toolbar"><label id="raster-series-chart-style">Plot style <select id="raster-series-chart-type"><option value="line">Line</option><option value="scatter">Points</option><option value="bar" selected>Bars</option></select></label>
                   <button id="raster-series-add-plot" class="summary-text-button" type="button">+ Add plot</button>
                 </div>
@@ -1170,9 +1202,8 @@
                   <label>Direction <select id="raster-series-direction"><option value="forward">Top first</option><option value="reverse">Bottom first</option></select></label>
                 </div>
                 <div id="raster-series-plot-options"></div>
-              </details>
-              <button id="raster-series-download" class="summary-text-button" type="button" disabled>Download CSV</button>
-            </div>
+              </section>
+            </section>
             <template id="raster-series-formula-help">
               <details class="raster-series-help raster-series-settings"><summary>Formula help</summary>
                 <p><code>a</code> is each selected raster on its original pixel grid. Area functions use the selected sample area.</p>
@@ -1869,9 +1900,6 @@
           </button>
           <button type="button" id="ask-minimize" aria-label="Minimize AskEO" title="Minimize">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
-          </button>
-          <button type="button" id="ask-restore" aria-label="Restore AskEO" title="Restore" hidden>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"/></svg>
           </button>
           <button type="button" id="ask-close" aria-label="Close AskEO" title="Close">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6l12 12M6 18 18 6"/></svg>
@@ -2600,7 +2628,7 @@
     </dialog>
     <dialog id="catalog-key-dialog" aria-labelledby="catalog-key-title">
       <form id="catalog-key-form">
-        <h2 id="catalog-key-title">Catalog access</h2>
+        <h2 id="catalog-key-title">AskEO access</h2>
         <p id="catalog-key-groups"></p>
         <label for="catalog-key-value">Access key</label>
         <textarea id="catalog-key-value" rows="6" cols="42" spellcheck="false" autocomplete="off" maxlength="4096" required></textarea>
