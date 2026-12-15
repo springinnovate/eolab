@@ -498,7 +498,7 @@ function createCatalogMetadataList(metadata) {
 function createLayerOverview(layer, description, actions) {
     const overview = document.createElement("section");
     overview.className = "retained-layer-overview";
-    const source = layer.sourceOrigin === "sessionPin" ? "Saved for this session" :
+    const source = layer.sourceOrigin === "privatePin" ? "Private saved raster" :
         layer.sourceOrigin === "sharedPin" ? "Published map" :
         layer.sourceOrigin === "upload" ? "Your uploads" : layer.sourceOrigin === "runArtifact" || layer.group
         ? "Tool result" : layer.datasetKind === "annotation" ? layer.typeLabel : "Catalog";
@@ -1167,6 +1167,13 @@ async function initializeCatalog(
             savedMapViewController?.scheduleRemember();
         },
         onOrderChange: layers => { annotations?.observeLayerOrder(layers, true); mapFeatureHover?.hide(); },
+        onRemovalFinalized: (snapshot, pending) => {
+            if (snapshot.local?.kind !== "pinned-raster") return;
+            const {pinId, shared} = snapshot.local.pin;
+            if (!shared && !pending.some(other => other.local?.pin?.pinId === pinId)) {
+                void pins.removePrivateCopy(pinId);
+            }
+        },
         onItemZoom: zoomRetainedMapLayer,
         onLayerInfo: inspectRetainedMapLayer,
         onShareLayer: layer => void savedMapViewController.shareLayerLink(layer.key, async () => {
@@ -2283,6 +2290,7 @@ async function initializeCatalog(
         restoreUpload: restoreSavedUpload,
         pinForRecord: record => pins.layers.get(record.entry.key),
         restorePin: (layer, isCurrent) => pins.restore(layer, isCurrent),
+        removePin: id => void pins.removePrivateCopy(id),
         thumbnail: record => record.publication?.layerName
             ? rasterThumbnailUrl(appGlobalConfiguration.wmsUrl, record.adapter.renderDescriptor(record),
                 leafletMap.getBounds(), leafletMap.options.crs, record.publication.bbox) : null,
@@ -2415,7 +2423,10 @@ async function initializeCatalog(
         document.querySelector("#data-tools-description").hidden = false;
         document.querySelector("#models-query").placeholder = "Search tools, e.g. parcels";
     }
-    if (isSharedViewer) window.addEventListener("pagehide", () => savedMapViewController.flushVisitorLayers());
+    window.addEventListener("pagehide", event => {
+        if (!event.persisted) mapLayerController.finishLayerRemovals();
+        savedMapViewController.flushWorkspace(!event.persisted);
+    });
     leafletMap.on("moveend", () =>
         savedMapViewController?.scheduleRemember()
     );

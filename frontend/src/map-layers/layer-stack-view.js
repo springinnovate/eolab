@@ -34,7 +34,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} key Stable retained-layer identity.
  * @property {string} label Current display name.
  * @property {boolean} isCustom Whether this is a user-created Custom layer rather than an ordinary Catalog layer.
- * @property {"upload"|"catalog"|"runArtifact"|"sessionPin"|"sharedPin"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
+ * @property {"upload"|"catalog"|"runArtifact"|"privatePin"|"sharedPin"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
  * @property {string} [cutoffDetails] Full set of raster comparisons in a saved heat map.
  * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
@@ -723,10 +723,10 @@ export class MapLayerStackView {
         const kind = this.documentContext.createElement("span");
         kind.className = "map-layer-kind";
         kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
-        kind.classList.toggle("is-session-pin", layer.sourceOrigin === "sessionPin");
+        kind.classList.toggle("is-private-pin", layer.sourceOrigin === "privatePin");
         const origin = layer.sourceOrigin === "upload" ? "Your uploads" :
             layer.sourceOrigin === "runArtifact" || layer.group ? "Run result" :
-            layer.datasetKind === "annotation" || layer.sourceOrigin === "sessionPin" || layer.sourceOrigin === "sharedPin" ? "" :
+            layer.datasetKind === "annotation" || layer.sourceOrigin === "privatePin" || layer.sourceOrigin === "sharedPin" ? "" :
             layer.isCustom ? "Duplicate" : "Catalog";
         kind.title = [origin, typeLabel].filter(Boolean).join(" · ");
         const canRename = layer.item !== null || Boolean(layer.sourceName);

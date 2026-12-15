@@ -1,4 +1,4 @@
-/** Private map pins are ordinary raster layers with a session lifetime until publication. */
+/** Capture fixed rasters, reopen them in the owning browser and release removed copies. */
 import {DEFAULT_RASTER_PALETTE_NAME, DEFAULT_RASTER_STYLE} from "./style.js";
 import {rasterSourceKey} from "../raster-source.js";
 
@@ -94,7 +94,7 @@ export class RasterPins {
         state.label.textContent = busy ? "Saving…" : pinned ? "Saved" : state.caption;
     }
 
-    /** Freeze selection and appearance before awaiting network or storage work.
+    /** Save the current selection and appearance, releasing a new copy if it cannot be added.
      * @param {string} kind Observation, summary or heat map.
      * @return {Promise<void>} Resolves after adding the hidden layer or reporting a recoverable error.
      */
@@ -109,6 +109,7 @@ export class RasterPins {
             status.textContent = `Saving… ${current.detail} · ${current.name}`;
             this.preparing.append(status);
         }
+        let unattachedPinId = null;
         try {
             const {key, name, detail, style, legend, thresholds, ...inputs} = current;
             const record = key && this.record(key);
@@ -118,8 +119,12 @@ export class RasterPins {
             const result = kind === "summary"
                 ? await current.withSource(source => requestRasterPin({...description, source}))
                 : await requestRasterPin({...description, ...inputs});
+            unattachedPinId = result.pinId;
             const layerKey = await this.add({...result, identity}, {visible: false, opacity, appearance});
-            if (layerKey) this.notify("Saved to Map layers for this session. Choose it in Publish map to share it.");
+            if (layerKey) {
+                unattachedPinId = null;
+                this.notify("Saved to Map layers. Select the layer in Publish map to share it.");
+            }
         } catch (error) {
             if (error.name !== "AbortError") {
                 const subject = kind === "heat" ? "the heat map" : current.detail;
@@ -129,11 +134,32 @@ export class RasterPins {
             status?.remove();
             state.pending.delete(identity);
             this.offer(kind, state.current);
+            if (unattachedPinId) await this.removePrivateCopy(unattachedPinId);
         }
     }
 
+    /** Delete a private raster once no retained layer or Undo needs it.
+     * A request sent while leaving the page can finish after navigation.
+     * @param {string} pinId Opaque raster identity released by the map.
+     * @return {Promise<void>} Completion after deletion or a visible cleanup warning.
+     */
+    async removePrivateCopy(pinId) {
+        for (const [key, pin] of this.layers) {
+            if (pin.pinId === pinId && this.record(key)) return;
+        }
+        try {
+            const response = await fetch("/api/raster-pins/" + encodeURIComponent(pinId), {
+                method: "DELETE", headers: {"X-EOLab-Processing": "1"}, keepalive: true,
+            });
+            if (response.ok || response.status === 404) return;
+        } catch {
+            // The fixed expiry still applies if the server could not be reached.
+        }
+        this.notify("The private copy could not be deleted. It will expire within a year.", true);
+    }
+
     /** Display a fixed raster and keep every heat cutoff available beyond the short layer name.
-     * @param {Object} pin Authorized metadata and session or shared identity.
+     * @param {Object} pin Authorized metadata and private or published identity.
      * @param {Object} presentation Initial name, visibility, opacity, appearance and restoration guard.
      * @return {Promise<string|null>} Map card key, or null when superseded.
      * @throws {Error} When publication or display fails.
@@ -171,7 +197,7 @@ export class RasterPins {
     }
 
     /** Open a saved layer independently of any editable timeline or calculator.
-     * @param {Object} layer Session or published pin reference and saved appearance.
+     * @param {Object} layer Private or published raster reference and saved appearance.
      * @param {()=>boolean} isCurrent Whether restoration is still wanted.
      * @return {Promise<string|null>} Added layer key or null if superseded.
      * @throws {Error} If this map no longer has access.

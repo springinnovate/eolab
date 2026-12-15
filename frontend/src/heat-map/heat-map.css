@@ -55,7 +55,8 @@ body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-h
 #pin-heat:not([data-done=true]) + #heat-save-help span:last-child { display: none; }
 @container map-inspection (max-width: 310px) {
   #heat-map-page { padding-inline: 12px; }
-  #heat-map-page #pin-heat { padding-inline: 9px; }
+  #heat-map-page .histogram-task-header:has(#pin-heat:not([hidden])) { column-gap: 6px; }
+  #heat-map-page #pin-heat { padding-inline: 6px; }
 }
 @media (pointer: coarse) {
   #heat-map-page #pin-heat { min-height: 44px; }
