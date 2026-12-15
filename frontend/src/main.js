@@ -293,16 +293,17 @@ function initializeMap(appGlobalConfiguration) {
 }
 
 /**
- * Set the site heading and initial catalog state. Only the default EOLab
- * heading gets a Santa hat, leaving published maps and custom site names alone.
+ * Set the site heading and initial catalog state. Show the Santa hat only on
+ * the EOLab and Resilience site headings, never on a published map.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @return {void}
  */
 function applyAppGlobalConfiguration(appGlobalConfiguration) {
     applyMapHeading(appGlobalConfiguration.appTitle, appGlobalConfiguration.appSubtitle);
-    document.querySelector("#app-title-hat").hidden =
-        namedMapSlug !== null || appGlobalConfiguration.appTitle !== "EOLab";
+    const showTitleHat = namedMapSlug === null &&
+        ["EOLab", "WWF Resilience Platform"].includes(appGlobalConfiguration.appTitle);
+    document.querySelector("#app-title-hat").hidden = !showTitleHat;
     document.querySelector("#app-version").textContent = appGlobalConfiguration.appVersion;
     applyCatalogSystemState(
         {
