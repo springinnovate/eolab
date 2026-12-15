@@ -15,7 +15,7 @@ export class AnnotationPanelView {
         this.layers = new Map();
         this.selectedKey = null;
         this.title = document.querySelector("#annotation-panel-title");
-        this.entry = document.querySelector("#toggle-map-layers");
+        this.entry = document.querySelector("#map-layers-heading");
         this.selector = document.querySelector("#annotation-panel-layer");
         this.layerField = document.querySelector("#annotation-panel-layer-field");
         this.content = document.querySelector("#annotation-panel-content");

@@ -851,9 +851,19 @@ async function initializeCatalog(
     let askWindow = null;
     const catalogMapActions = new CatalogMapActions({
         canEditStyle,
-        removalTarget: item => catalogVisualization.removalTarget(item),
+        removalTarget: item => {
+            const target = catalogVisualization.removalTarget(item);
+            return target && {...target, visible: mapLayerController.getRecord(target.key).entry.visible};
+        },
         prepare: item => catalogVisualization.prepare(item),
-        show: item => catalogVisualization.show(item),
+        show: async item => {
+            const publication = await catalogVisualization.show(item);
+            if (publication && visitorAvailability.mapContents) {
+                const added = catalogVisualization.removalTarget(item);
+                if (added) mapLayerStackView.markAdded(added.key);
+            }
+            return publication;
+        },
         remove: item => catalogVisualization.remove(item, true),
         getBounds: getCatalogItemMapBounds,
         openStyle: (_key, item) => layerStyleEditor.open(catalogVisualization.removalTarget(item).key),

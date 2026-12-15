@@ -229,7 +229,7 @@ export class MapLayerStyleEditor {
             .find((element) => element.dataset.layerKey === key);
         // Prefer the originating shortcut; removed or hidden controls cannot
         // receive focus, so try the retained-layer action and disclosure next.
-        for (const target of [this.opener, replacement, this.document.querySelector("#toggle-map-layers"), this.document.querySelector("#toggle-catalog-workspace"), this.document.querySelector("#open-panel")]) {
+        for (const target of [this.opener, replacement, this.document.querySelector("#map-layers-heading"), this.document.querySelector("#toggle-catalog-workspace"), this.document.querySelector("#open-panel")]) {
             if (!target || target.isConnected === false || target.hidden || target.disabled) continue;
             target.focus();
             if (this.document.activeElement === target) break;

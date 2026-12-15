@@ -174,7 +174,9 @@ export function createCatalogResultView({
             if (retained) {
                 reveal.dataset.layerKey = removalTarget.key;
                 reveal.title = `Show ${removalTarget.label} in Map layers`;
-                reveal.setAttribute("aria-label", `On map — ${reveal.title}`);
+                reveal.textContent = removalTarget.visible ? "On map" : "Hidden";
+                reveal.classList.toggle("is-hidden", !removalTarget.visible);
+                reveal.setAttribute("aria-label", `${reveal.textContent} — ${reveal.title}`);
             } else if (menu.matches(":popover-open")) {
                 menu.hidePopover();
             }

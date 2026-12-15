@@ -145,17 +145,19 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(STYLESHEET, /\.operational-status-notice:not\(\.visually-hidden\)/);
 });
 
-test("Map layers and Add data share a navigation bar and open one destination at a time", () => {
+test("Map layers and Add data share a bar with a permanent heading and one disclosure", () => {
     const catalog = requireElementRange("eomap-catalog-region");
     const layers = requireElementRange("eomap-map-layers-region");
-    const layersButton = requireElementRange("toggle-map-layers");
+    const heading = requireElementRange("map-layers-heading");
     const dataButton = requireElementRange("toggle-catalog-workspace");
-    assert.ok(layersButton.end < dataButton.start && dataButton.end < catalog.start);
-    assert.match(layersButton.source, /aria-controls="eomap-map-layers-region" aria-expanded="true"/);
+    assert.ok(heading.end < dataButton.start && dataButton.end < catalog.start);
+    assert.match(heading.source, /^<h2 .*tabindex="-1"/);
+    assert.doesNotMatch(heading.source, /aria-expanded/);
+    assert.match(requireElementRange("close-add-data").source, /aria-controls="eomap-catalog-region"/);
     assert.match(dataButton.source, /aria-controls="eomap-catalog-region" aria-expanded="false"/);
     assert.match(catalog.source.split(">")[0], /\bhidden\b/);
     assert.doesNotMatch(layers.source.split(">")[0], /\shidden(?:\s|$)/);
-    for (const [region, toggle] of [[catalog, "toggle-catalog-workspace"], [layers, "toggle-map-layers"]]) {
+    for (const [region, toggle] of [[catalog, "toggle-catalog-workspace"], [layers, "map-layers-heading"]]) {
         assert.match(region.source.split(">")[0], /role="region"/);
         assert.ok(region.source.includes(`aria-labelledby="${toggle}"`));
     }
@@ -282,7 +284,7 @@ test("Map contents has one heading and collapse control with no nested list widg
     const rendering = requireElementRange("eomap-map-layers-region");
     const stack = requireElementRange("raster-layer-stack");
     assert.doesNotMatch(rendering.source, /<h[1-6]\b|workspace-region-heading/);
-    assert.match(rendering.source, /aria-labelledby="toggle-map-layers"/);
+    assert.match(rendering.source, /aria-labelledby="map-layers-heading"/);
     assert.match(rendering.source, /Your map has no layers\. Choose Add data to get started\./);
     assert.match(stack.source, /id="raster-layer-list" aria-label="Map layers"/);
     assert.match(stack.source, /id="raster-layer-stack-status"[^>]*role="status"/s);
@@ -645,7 +647,7 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
         "catalog-results",
         "catalog-item-inspector",
         "toggle-catalog-layer",
-        "toggle-map-layers",
+        "map-layers-heading",
         "eomap-map-layers-region",
         "raster-layer-stack",
         "raster-appearance-controls",

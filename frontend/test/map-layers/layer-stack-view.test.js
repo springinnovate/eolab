@@ -2050,6 +2050,24 @@ test("Add data Undo follows the latest removal even when a same-named view sorts
   assert.ok(doc.activeElement === doc.querySelector("#map-layers-sort"), "a user who moves during restoration keeps focus");
 });
 
+test("a confirmed addition scrolls into view across redraws without moving focus or marking another layer", t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
+  const search = doc.querySelector("#toggle-catalog-workspace");
+  search.focus();
+  view.render(LAYERS, LAYERS[0].key);
+  view.markAdded(LAYERS[1].key);
+  assert.deepEqual(view.list.children[1].scrollOptions, {block: "nearest"});
+  assert.ok(doc.activeElement === search);
+  view.render(LAYERS, LAYERS[0].key);
+  assert.ok(view.list.children[1].classList.contains("is-just-added"));
+  view.markAdded(LAYERS[0].key);
+  assert.ok(!view.list.children[1].classList.contains("is-just-added"));
+  assert.ok(view.list.children[0].classList.contains("is-just-added"));
+  t.mock.timers.tick(6200);
+  assert.ok(!view.list.children[0].classList.contains("is-just-added"));
+});
+
 test("revealing one same-named temporal view focuses its retained row without changing visibility or order", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const original = {...LAYERS[0], label: "Rainfall"}, copy = {...original, key: "rain-copy-2020", visible: false};

@@ -114,7 +114,7 @@ export function initializeCatalogPaneControls(
         if (moveFocus) {
             const opener = getLayerOpener?.() ?? (returnFocusTarget?.isConnected ? returnFocusTarget : null);
             const target = isVisible ? elements.inspectorHeading : opener ??
-                (fromMapLayers || detailsDialog ? documentContext.querySelector("#toggle-map-layers") : elements.resultsHeading);
+                (fromMapLayers || detailsDialog ? documentContext.querySelector("#map-layers-heading") : elements.resultsHeading);
             target.focus();
         }
         if (!isVisible) {
@@ -214,6 +214,7 @@ export function initializeDataSources(doc, onSelect) {
     const shortcut = doc.querySelector("#toggle-catalog-workspace");
     const picker = doc.querySelector("#choose-data-source");
     const label = doc.querySelector("#data-source-name");
+    const close = doc.querySelector("#close-add-data");
     const menu = doc.querySelector("#data-source-options");
     const choices = Array.from(menu.querySelectorAll("button"));
     const panes = {catalog: doc.querySelector("#catalog-layout"), uploads: doc.querySelector("#source-uploads"),
@@ -230,7 +231,11 @@ export function initializeDataSources(doc, onSelect) {
             const current = choice.value === name;
             choice.setAttribute("aria-current", String(current));
             choice.autofocus = current;
-            if (current) label.textContent = choice.textContent;
+            if (current) {
+                shortcut.value = name;
+                label.textContent = choice.textContent;
+                close.setAttribute("aria-label", `Hide ${choice.textContent.toLowerCase()}`);
+            }
         }
     }
 
@@ -248,7 +253,9 @@ export function initializeDataSources(doc, onSelect) {
     // Workspace navigation handles the primary button before its click bubbles to this group.
     bar.addEventListener("click", event => {
         const choice = event.target.closest("button[value]");
-        if (choice) openSource(choice.value);
+        if (choice && (choice !== shortcut || shortcut.getAttribute("aria-expanded") === "true")) {
+            openSource(choice.value);
+        }
     });
     bar.addEventListener("keydown", event => {
         if (event.target === picker && !picker.hidden && event.key === "ArrowDown") {
@@ -280,9 +287,7 @@ export function initializeDataSources(doc, onSelect) {
             for (const choice of choices) choice.hidden = !sources[choice.value];
             availableChoices = choices.filter(choice => !choice.hidden);
             picker.hidden = availableChoices.length < 2;
-            shortcut.value = availableChoices[0]?.value ?? "";
-            shortcut.title = shortcut.value === "uploads" ? "Open your uploads" : "Search catalog";
-            showPane(shortcut.value);
+            showPane(availableChoices[0]?.value ?? "");
         },
     };
 }

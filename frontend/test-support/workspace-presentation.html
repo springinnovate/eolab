@@ -1282,7 +1282,7 @@
           "Opening AskEO after exit must leave the data controls unlocked without restarting the heat map");
         by("toggle-catalog-workspace").click();
         check(document.activeElement === by("catalog-search"), "Add data must open catalog search after leaving heat map mode");
-        by("toggle-map-layers").click();
+        by("close-add-data").click();
         heat.setLayers([]);
         open();
         check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("Include a raster to see matching areas."), "The empty heat map needs matching bars without a spinner");
@@ -1394,6 +1394,7 @@
         document.head.append(stylesheet);
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
+      const catalogOnly = new URLSearchParams(location.search).has("catalog");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       const visitor = new RasterPins({doc: document, authoring: false});
       visitor.offer("observation", {name: "Rainfall", detail: "2 Jan 2000"});
@@ -1403,9 +1404,9 @@
         doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
         record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),
       });
-      if (!heatMapOnly) await checkTimelineLoading(pins);
+      if (!heatMapOnly && !catalogOnly) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
-      if (!heatMapOnly) await checkEditorPins();
+      if (!heatMapOnly && !catalogOnly) await checkEditorPins();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1423,56 +1424,99 @@
         if (source === "catalog") catalog.showResults();
       });
       dataSources.setAvailableSources({catalog: true, uploads: true, drawings: true, shared: true});
-      await checkHeatMapWorkspace(layout, inspection, pins);
+      if (!catalogOnly) await checkHeatMapWorkspace(layout, inspection, pins);
       if (heatMapOnly) {
         inspection.destroy();
         layout.destroy();
         return;
       }
-      const mapLayers = document.querySelector("#toggle-map-layers"), addData = document.querySelector("#toggle-catalog-workspace");
+      const mapLayers = document.querySelector("#map-layers-heading"), addData = document.querySelector("#toggle-catalog-workspace");
       const mapContents = document.querySelector("#eomap-map-layers-body");
       const catalogPane = document.querySelector("#eomap-catalog-region");
-      check(mapLayers.getAttribute("aria-expanded") === "true" && catalogPane.hidden,
+      const closeData = document.querySelector("#close-add-data");
+      /** Return active workspace transitions apart from hover and idle fading.
+       * @returns {CSSTransition[]} Transitions on the panel and its contents.
+       */
+      function workspaceTransitions() {
+        return document.querySelector("#control-panel").getAnimations({subtree: true})
+          .filter(animation => animation instanceof CSSTransition && animation.transitionProperty !== "opacity");
+      }
+      /** Wait for the workspace and its floating controls to settle after a visibility change.
+       * @returns {Promise<void>} Resolves after layout updates following the slide.
+       */
+      async function settleWorkspace() {
+        await Promise.allSettled(workspaceTransitions().map(transition => transition.finished));
+        await settleLayout();
+      }
+      await settleWorkspace();
+      check(isReachable(mapLayers) && catalogPane.hidden,
         "The workspace did not start on Map layers");
+      const before = mapLayers.getBoundingClientRect();
+      const strip = document.querySelector("#add-data-actions");
+      const picker = document.querySelector("#choose-data-source");
+      const closedBar = strip.getBoundingClientRect();
+      const pickerOffset = picker.getBoundingClientRect().left - closedBar.left;
+
+      /** Inspect the bar halfway through either slide, then wait for the final layout.
+       * @returns {Promise<void>} Resolves when the workspace has settled.
+       * @throws {Error} If the Add data controls jump or separate while the heading changes width.
+       */
+      async function checkBarMotion() {
+        if (matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+          for (const transition of workspaceTransitions()) {
+            transition.currentTime = transition.effect.getComputedTiming().duration / 2;
+          }
+          const heading = mapLayers.getBoundingClientRect();
+          const bar = strip.getBoundingClientRect();
+          const layers = document.querySelector("#eomap-map-layers-region").getBoundingClientRect();
+          check(heading.width > before.width && heading.width < layers.width &&
+            (innerWidth > 625 ? bar.left > closedBar.left && bar.left < layers.right : bar.top > heading.top) &&
+            Math.abs(picker.getBoundingClientRect().left - bar.left - pickerOffset) <= 1,
+            "The heading must resize smoothly as Add data and the source picker slide together");
+        }
+        await settleWorkspace();
+      }
       addData.click();
-      check(addData.getAttribute("aria-expanded") === "true" && !catalogPane.hidden && mapContents.getClientRects().length === 0,
-        "Add data did not replace Map layers");
+      await checkBarMotion();
+      check(addData.getAttribute("aria-expanded") === "true" && !catalogPane.hidden && isReachable(closeData) &&
+        mapContents.getClientRects().length > 0 && mapLayers.getBoundingClientRect().left === before.left,
+        "Opening Add data must keep Map layers visible at the same position");
       const search = document.querySelector("#catalog-search");
       check(document.activeElement === search, "Add data must focus catalog search in one click");
-      const picker = document.querySelector("#choose-data-source");
       const sourceName = document.querySelector("#data-source-name");
       const sourceMenu = document.querySelector("#data-source-options");
       check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
         "Search suggestions cover the Add data bar");
       search.value = "flood";
       search.dispatchEvent(new Event("input", {bubbles: true}));
-      const initialTargets = [addData, picker].map(button => button.getBoundingClientRect());
-      /** Check the centered labels and both click targets as the source name changes.
-       * @returns {void}
-       * @throws {Error} If the controls separate, shift away from a click or lose the active fill.
+      /** Verify that all Add data controls travel with their source panel and leave the layer heading neutral.
+       * @return {void}
+       * @throws {Error} If a column covers a control or the source no longer aligns with its panel.
        */
       function checkSourceLayout() {
-        const shortcut = addData.getBoundingClientRect();
-        const menuButton = picker.getBoundingClientRect();
-        const leadingSpace = addData.querySelector("svg").getBoundingClientRect().left - shortcut.left;
-        const trailingSpace = menuButton.right - picker.querySelector("svg").getBoundingClientRect().right;
-        check(Math.abs(leadingSpace - trailingSpace) < 1, "Add data and the source must be centered together");
-        check(sourceName.getBoundingClientRect().left - menuButton.left <= 9, "The source name is too far from its divider");
-        const fill = getComputedStyle(addData).backgroundColor;
-        check(fill === getComputedStyle(picker).backgroundColor && fill !== getComputedStyle(mapLayers).backgroundColor,
-          "The selected background must include both Add data and the source");
-        for (const [index, button] of [addData, picker].entries()) {
-          const {left, top, width, height} = initialTargets[index];
-          check(button.contains(document.elementFromPoint(left + width / 2, top + height / 2)),
-            "Switching sources moved a button away from its original click point");
-        }
+        const bar = strip.getBoundingClientRect();
+        const fill = getComputedStyle(strip).backgroundColor;
+        const pane = catalogPane.getBoundingClientRect();
+        const layers = document.querySelector("#eomap-map-layers-region").getBoundingClientRect();
+        const tools = document.querySelector("#map-inspection").getBoundingClientRect();
+        check(!tools.width || tools.left >= pane.right || tools.top >= pane.bottom, "Tools cover the source browser");
+        check(fill !== getComputedStyle(mapLayers).backgroundColor && isReachable(picker) && isReachable(addData),
+          "Only Add data should have the selected fill and its controls must stay reachable");
+        check(Math.abs(bar.left - pane.left) <= 1 && Math.abs(bar.right - pane.right) <= 1 &&
+          Math.abs(bar.bottom - pane.top) <= 1 && Math.abs(mapLayers.getBoundingClientRect().right - layers.right) <= 1,
+          "The full Add data bar must align with its source panel and Map layers must fill its own column");
+        check(addData.getBoundingClientRect().left >= bar.left && picker.getBoundingClientRect().right <=
+          closeData.getBoundingClientRect().left && closeData.getBoundingClientRect().right <= bar.right,
+          "The Add data button, source picker and close button must fit together above the results");
+        if (innerWidth > 625) {
+          check(bar.left > closedBar.left && layers.right <= pane.left + 1, "Add data must move past Map layers");
+        } else check(layers.bottom <= bar.top, "On phones the Add data bar belongs below Map layers");
       }
       checkSourceLayout();
       for (const [source, name, field] of [
         ["uploads", "Your uploads", "find-upload"], ["shared", "Shared layers", "find-shared-layer"],
         ["drawings", "Drawing layers", "find-drawing"],
       ]) {
-        mapLayers.click();
         picker.click();
         const choice = sourceMenu.querySelector(`button[value="${source}"]`);
         check(isReachable(choice), `Cannot choose ${name} from Map layers`);
@@ -1486,7 +1530,8 @@
         choice.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
         check(!sourceMenu.matches(":popover-open") && document.activeElement === picker && !catalogPane.hidden,
           "Escape must close the source choices and return focus to the picker");
-        addData.click();
+        picker.click();
+        sourceMenu.querySelector('button[value="catalog"]').click();
         check(document.activeElement === search && search.value === "flood" && sourceName.textContent === "Catalog",
           `Add data did not restore catalog search from ${name}`);
       }
@@ -1516,12 +1561,22 @@
       check(document.activeElement === lastResult && isReachable(lastResult), "Closing details does not return to the chosen result");
       lastResult.click();
       addData.click();
+      check(catalogPane.hidden && document.activeElement === addData, "The Add data toggle must dismiss its column");
+      addData.click();
       check(!catalog.isInspectorVisible() && document.activeElement === search && search.value === "flood",
         "Add data must return from item details to the existing catalog query");
 
+      await settleWorkspace();
       const catalogPosition = resultsScroll.scrollTop;
-      mapLayers.click();
-      check(catalogPane.hidden && !mapContents.hidden, "Selecting Map layers did not replace Add data");
+      closeData.click();
+      check(catalogPane.hidden && isReachable(mapLayers) && document.activeElement === addData,
+        "Closing Add data must retain Map layers and restore focus to the toggle");
+      await checkBarMotion();
+      const returned = strip.getBoundingClientRect();
+      const compact = mapLayers.getBoundingClientRect();
+      check(Math.abs(returned.left - closedBar.left) <= 1 && Math.abs(returned.top - compact.top) <= 1 &&
+        Math.abs(returned.width - closedBar.width) <= 1 && Math.abs(compact.width - before.width) <= 1,
+        "Closing with × must return the whole Add data bar beside the compact Map layers heading");
       const filename = "avoided_sdwa_health_costs_raster_projected_coged.tif";
       const layers = Array.from({length: 36}, (_, index) => ({
         key: `observation-${index}`, label: index === 0 ? filename : `Rainfall observation ${index}`,
@@ -1535,6 +1590,55 @@
       const layerView = new MapLayerStackView(document);
       layerView.render(layers, null);
       await settleLayout();
+      if (catalogOnly) {
+        const originalRow = document.querySelector("#raster-layer-list > li").getBoundingClientRect();
+        addData.click();
+        await settleWorkspace();
+        const row = document.querySelector("#raster-layer-list > li");
+        const added = {...layers[0], key: "new", label: "Land elevation"};
+        check(Math.abs(row.getBoundingClientRect().top - originalRow.top) < 1 &&
+          resultsScroll.scrollTop === catalogPosition, "Reopening Add data moved the layers or lost the catalog position");
+        layerView.render([added, ...layers], null);
+        layerView.markAdded(added.key);
+        check(isReachable(document.querySelector("#raster-layer-list .is-just-added")) &&
+          isReachable(search) && document.activeElement === search,
+          "The new layer and the focused catalog search must be visible together");
+        const place = document.querySelector("#map-place-search");
+        place.hidden = false;
+        place.showPopover();
+        const searchBounds = place.getBoundingClientRect();
+        const sidebarBounds = document.querySelector("#control-panel").getBoundingClientRect();
+        check(!searchBounds.width || searchBounds.left >= sidebarBounds.right || searchBounds.top >= sidebarBounds.bottom,
+          "Find a place must not cover the catalog or layer list");
+        if (innerWidth >= 960) {
+          document.querySelector("#toggle-map-inspection-dock").click();
+          const map = createSingleWorldMap(L, {
+            initialView: {latitude: 0, longitude: 0, zoom: 2},
+            basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
+          });
+          const legend = new OnMapLegend(L, map, {
+            toggleButton: document.querySelector("#toggle-map-legend"), onInclusion() {}, onChange() {},
+          });
+          try {
+            await settleLayout();
+            const panel = document.querySelector("#control-panel").getBoundingClientRect();
+            for (const control of [legend.root, place]) {
+              const rect = control.getBoundingClientRect();
+              check(rect.left >= panel.right && rect.right <= innerWidth && isReachable(control),
+                "The attached catalog must leave the legend and place search reachable on the map");
+            }
+          } finally {
+            legend.remove();
+            map.remove();
+          }
+        }
+        place.hidePopover();
+        place.hidden = true;
+        closeData.click();
+        inspection.destroy();
+        layout.destroy();
+        return;
+      }
       checkMapLayerFilename(document.querySelector("#raster-layer-list > li"), filename);
       if (innerWidth === 320) {
         const firstRow = () => document.querySelector("#raster-layer-list > li");
@@ -1569,9 +1673,12 @@
       checkScrollRegion(mapContents, "Map layers");
       check(isReachable(mapLayers) && isReachable(addData), "Scrolling the layer list hid a destination");
       addData.click();
-      check(mapContents.getClientRects().length === 0 && resultsScroll.scrollTop === catalogPosition,
+      await settleWorkspace();
+      check(mapContents.getClientRects().length > 0 && resultsScroll.scrollTop === catalogPosition,
         "Returning to Add data lost the Catalog reading position");
 
+      closeData.click();
+      await settleWorkspace();
       document.querySelector("#toggle-operational-status").click();
       const diagnostics = document.querySelector("#system-state");
       diagnostics.open = true;
@@ -1613,10 +1720,12 @@
       const results = document.querySelector("#results");
       results.textContent = "";
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
+      const catalogOnly = new URLSearchParams(location.search).has("catalog");
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
+      if (catalogOnly) viewports.splice(1, 0, [1024, 602], [900, 700]);
       for (const [width, height] of viewports) {
         const frame = document.createElement("iframe");
         frame.width = width;
@@ -1640,7 +1749,7 @@
           }
           addEventListener("message", receive);
         });
-        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
+        frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
         document.body.append(frame);
         const outcome = await result;
         results.textContent += `${width}x${height}: ${outcome.workspacePresentation}${outcome.message ? ` - ${outcome.message}` : ""}\n`;

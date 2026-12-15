@@ -178,7 +178,7 @@ test('vector preview uses actual category colors, opacity and label field, and c
     h.editor.refresh();
     assert.equal(h.root.hidden, true);
     assert.equal(h.editor.key, null);
-    assert.equal(h.doc.activeElement, h.doc.querySelector('#toggle-map-layers'));
+    assert.equal(h.doc.activeElement, h.doc.querySelector('#map-layers-heading'));
     h.editor.destroy();
 });
 

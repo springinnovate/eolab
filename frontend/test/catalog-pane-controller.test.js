@@ -100,7 +100,7 @@ test("Add data focuses each mounted search and offers only the map's available s
   menu.matches = () => menu.open;
   const lookup = fixture.document.querySelector;
   const extra = new Map([["#add-data-actions", bar], ["#toggle-catalog-workspace", shortcut], ["#choose-data-source", picker],
-    ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-drawings", drawings], ["#source-shared", shared]]);
+    ["#close-add-data", new FakeElement()], ["#data-source-name", label], ["#data-source-options", menu], ["#source-uploads", uploads], ["#source-drawings", drawings], ["#source-shared", shared]]);
   fixture.document.querySelector = selector => extra.get(selector) ?? lookup(selector);
   const panes = [fixture.layout, uploads, drawings, shared];
   const searches = panes.map(pane => {
@@ -117,6 +117,7 @@ test("Add data focuses each mounted search and offers only the map's available s
     assert.deepEqual(panes.map(pane => pane.hidden), choices.map(button => button !== choice));
     assert.equal(fixture.document.activeElement, searches[choices.indexOf(choice)]);
     assert.equal(label.textContent, choice.textContent);
+    assert.equal(shortcut.value, choice.value, "reopening Add data keeps the source named on the button");
     assert.deepEqual(choices.filter(button => button.getAttribute("aria-current") === "true"), [choice]);
   }
   assert.deepEqual(sources, ["catalog", "uploads", "drawings", "shared", "catalog"]);

@@ -67,7 +67,7 @@ function fixture(presentation = {}, access = null) {
   const styleButton = menu.children.find(child => child.className === "catalog-result-style");
   const status = view.element.children.at(-1);
   const update = (state = {}, canReveal = true) => view.update({ supported: true, retained: false,
-    removalTarget: state.retained ? { key: "wind", label: "wind.tif", count: 1 } : null,
+    removalTarget: state.retained ? { key: "wind", label: "wind.tif", count: 1, visible: true } : null,
     canZoom: true, canStyle: state.retained === true, pendingAction: null, feedback: null, ...state }, canReveal);
   update();
   return { view, item, document, calls, actions, menu, layerActions, onMap, reveal, addButton, removeButton, zoomButton, styleButton, status, update };
@@ -213,7 +213,7 @@ test("Show in Map layers follows the topmost retained view and its visitor permi
   const f = fixture();
   assert.equal(f.reveal.hidden, true);
   for (const key of ["temporal-copy-2", "temporal-copy-1"]) {
-    const retained = {retained: true, removalTarget: {key, label: "Rainfall", count: 2}};
+    const retained = {retained: true, removalTarget: {key, label: "Rainfall", count: 2, visible: true}};
     f.update(retained, false);
     assert.equal(f.onMap.hidden, false);
     assert.equal(f.reveal.hidden, true);
@@ -223,6 +223,9 @@ test("Show in Map layers follows the topmost retained view and its visitor permi
     assert.equal(f.onMap.hidden, true, "show the separate status only when the visitor cannot open Map layers");
     assert.equal(f.reveal.getAttribute("aria-label"), "On map — Show Rainfall in Map layers");
     assert.equal(f.reveal.getAttribute("aria-controls"), "eomap-map-layers-region");
+    f.update({...retained, removalTarget: {...retained.removalTarget, visible: false}}, true);
+    assert.equal(f.reveal.textContent, "Hidden");
+    assert.equal(f.reveal.getAttribute("aria-label"), "Hidden — Show Rainfall in Map layers");
     f.reveal.dispatchEvent(new Event("click"));
   }
   assert.deepEqual(f.calls, [["reveal", "temporal-copy-2"], ["reveal", "temporal-copy-1"]]);

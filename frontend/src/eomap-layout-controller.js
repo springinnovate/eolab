@@ -1,7 +1,7 @@
 /**
  * EOMap workspace-sidebar presentation controller.
  *
- * This component owns only workspace availability, the selected destination, the
+ * This component owns only workspace availability, the Add data disclosure, the
  * operational-status disclosure, whole-sidebar visibility, shared panel opacity, accessible focus
  * behavior, layout classes, and delayed map-size invalidation. It has no
  * knowledge of Catalog Items, map layers, rasters, rendering, APIs, or source
@@ -9,38 +9,7 @@
  */
 
 /** Delay matching the workspace-sidebar transition. */
-export const CONTROL_PANEL_TRANSITION_MILLISECONDS = 240;
-
-/**
- * @typedef {Object} WorkspaceDisclosureConfiguration
- * @property {string} name Stable layout-only workspace name.
- * @property {string} toggleSelector Selector for the disclosure button.
- * @property {string} panelSelector Selector for the semantic panel.
- */
-
-/**
- * @typedef {Object} WorkspaceDisclosureState
- * @property {WorkspaceDisclosureConfiguration} configuration Static
- * disclosure contract.
- * @property {Element} toggle Workspace disclosure button.
- * @property {Element} panel Semantic panel controlled by the button.
- * @property {boolean} isAvailable Whether the visitor may open the panel.
- * @property {() => void} handleClick Bound disclosure listener.
- */
-
-/** @type {WorkspaceDisclosureConfiguration[]} */
-const WORKSPACE_DISCLOSURES = [
-    {
-        name: "catalog",
-        toggleSelector: "#toggle-catalog-workspace",
-        panelSelector: "#eomap-catalog-region",
-    },
-    {
-        name: "map-layers",
-        toggleSelector: "#toggle-map-layers",
-        panelSelector: "#eomap-map-layers-region",
-    },
-];
+export const CONTROL_PANEL_TRANSITION_MILLISECONDS = 455;
 
 /**
  * Resolve one required element from the static EOMap layout contract.
@@ -258,11 +227,16 @@ export class EomapLayoutController {
         );
         this.openPanelButton.addEventListener("click", this.boundOpenPanel);
 
-        this.workspaceDisclosures = WORKSPACE_DISCLOSURES.map(
-            (configuration, index) =>
-                this.#createWorkspaceDisclosure(configuration, index)
-        );
-        this.activeWorkspace = "map-layers";
+        this.catalogToggle = requireLayoutElement(documentContext, "#toggle-catalog-workspace");
+        this.closeCatalog = requireLayoutElement(documentContext, "#close-add-data");
+        this.catalogRegion = requireLayoutElement(documentContext, "#eomap-catalog-region");
+        this.layersHeading = requireLayoutElement(documentContext, "#map-layers-heading");
+        this.layersRegion = requireLayoutElement(documentContext, "#eomap-map-layers-region");
+        this.catalogOpen = false;
+        this.boundCatalogToggle = () => this.#setCatalogOpen(!this.catalogOpen);
+        this.boundCloseCatalog = () => this.#setCatalogOpen(false);
+        this.catalogToggle.addEventListener("click", this.boundCatalogToggle);
+        this.closeCatalog.addEventListener("click", this.boundCloseCatalog);
         this.#applyInitialWorkspace(initialState ?? this.#readWorkspaceChoice());
         if (!allowOperationalStatus) this.operationalStatusIsExpanded = false;
         this.#synchronizeOperationalStatusPresentation();
@@ -281,9 +255,6 @@ export class EomapLayoutController {
     setWorkspaceOptions({ allowAddData, allowMapContents, initialState }) {
         this.allowAddData = allowAddData;
         this.allowMapContents = allowMapContents;
-        for (const [index, available] of [allowAddData, allowMapContents].entries()) {
-            this.workspaceDisclosures[index].isAvailable = available;
-        }
         this.#applyInitialWorkspace(initialState);
         this.#synchronizeWorkspacePresentation();
         this.#synchronizeControlPanelPresentation();
@@ -312,7 +283,7 @@ export class EomapLayoutController {
         if (moveFocus) (this.controlPanelIsCollapsed ? this.openPanelButton : this.collapsePanelButton).focus();
     }
 
-    /** Read the preferred destination from this browser's previous map visit.
+    /** Read the preferred panel visibility from this browser's previous map visit.
      * @return {{catalog:boolean,mapContents:boolean}|undefined} Saved panel choices, when available.
      */
     #readWorkspaceChoice() {
@@ -324,19 +295,16 @@ export class EomapLayoutController {
         } catch { /* An unreadable preference leaves the normal startup destination in place. */ }
     }
 
-    /** Choose one available destination and honor a published map's closed initial panel.
+    /** Apply the Add data preference and honor a published map's closed initial panel.
      * @param {{catalog:boolean,mapContents:boolean}|undefined} choice Initial or remembered choices.
      * @return {void}
      */
     #applyInitialWorkspace(choice) {
         if (choice) {
-            this.activeWorkspace = choice.mapContents ? "map-layers" : choice.catalog ? "catalog" : "map-layers";
+            this.catalogOpen = choice.catalog;
             this.controlPanelIsCollapsed = !(this.allowAddData && choice.catalog || this.allowMapContents && choice.mapContents);
         }
-        if (!this.workspaceDisclosures.some(({ configuration, isAvailable }) =>
-            isAvailable && configuration.name === this.activeWorkspace)) {
-            this.activeWorkspace = this.allowMapContents ? "map-layers" : "catalog";
-        }
+        this.catalogOpen = this.allowAddData && (this.catalogOpen || !this.allowMapContents);
     }
 
     /**
@@ -375,24 +343,23 @@ export class EomapLayoutController {
      * the request, including its focus and sidebar-opening effects.
      *
      * @param {"catalog"|"map-layers"} name Workspace name.
-     * @param {boolean} [moveFocus=false] Whether its disclosure receives focus.
+     * @param {boolean} [moveFocus=false] Whether its button or heading receives focus.
      * @return {void}
      * @throws {RangeError} If the name is outside the static layout contract.
      */
     showWorkspace(name, moveFocus = false) {
-        const index = this.workspaceDisclosures.findIndex(
-            ({ configuration }) => configuration.name === name
-        );
-        if (index < 0) {
+        if (name !== "catalog" && name !== "map-layers") {
             throw new RangeError(`Unknown EOMap workspace: ${name}`);
         }
-        if (this.dataPanelLocked || !this.workspaceDisclosures[index].isAvailable) return;
+        const catalog = name === "catalog";
+        if (this.dataPanelLocked || !(catalog ? this.allowAddData : this.allowMapContents)) return;
         if (this.controlPanelIsCollapsed) {
             this.controlPanelIsCollapsed = false;
             this.#synchronizeControlPanelPresentation();
             this.#scheduleMapInvalidation();
         }
-        this.#selectWorkspace(index, moveFocus);
+        if (catalog) this.#setCatalogOpen(true);
+        if (moveFocus) (catalog ? this.catalogToggle : this.layersHeading).focus();
     }
 
     /**
@@ -488,93 +455,46 @@ export class EomapLayoutController {
             this.boundCollapsePanel
         );
         this.openPanelButton.removeEventListener("click", this.boundOpenPanel);
-        for (const workspaceDisclosure of this.workspaceDisclosures) {
-            workspaceDisclosure.toggle.removeEventListener(
-                "click",
-                workspaceDisclosure.handleClick
-            );
-        }
+        this.catalogToggle.removeEventListener("click", this.boundCatalogToggle);
+        this.closeCatalog.removeEventListener("click", this.boundCloseCatalog);
     }
 
-    /**
-     * Resolve and bind one layout-owned workspace disclosure.
-     *
-     * @param {WorkspaceDisclosureConfiguration} configuration Static
-     * disclosure/panel contract.
-     * @param {number} index Zero-based disclosure position.
-     * @return {WorkspaceDisclosureState} Bound disclosure and panel state.
-     * @throws {Error} If a required element is absent.
-     */
-    #createWorkspaceDisclosure(configuration, index) {
-        const toggle = requireLayoutElement(
-            this.documentContext,
-            configuration.toggleSelector
-        );
-        const panel = requireLayoutElement(
-            this.documentContext,
-            configuration.panelSelector
-        );
-        const workspaceDisclosure = {
-            configuration,
-            toggle,
-            panel,
-            isAvailable: configuration.name === "catalog" ? this.allowAddData : this.allowMapContents,
-            handleClick: () => this.#selectWorkspace(index, true),
-        };
-        toggle.addEventListener("click", workspaceDisclosure.handleClick);
-        return workspaceDisclosure;
-    }
-
-    /** Display the chosen destination while preserving each pane's mounted contents and scroll.
-     * @param {number} index Destination's position in the layout configuration.
-     * @param {boolean} moveFocus Move keyboard focus to the chosen destination.
+    /** Toggle Add data without replacing the layer list or rebuilding either column.
+     * @param {boolean} open Whether to display the source browser.
      * @return {void}
      */
-    #selectWorkspace(index, moveFocus) {
-        const { configuration, isAvailable, toggle } = this.workspaceDisclosures[index];
-        if (this.dataPanelLocked || !isAvailable) return;
-        if (this.activeWorkspace !== configuration.name) {
-            this.activeWorkspace = configuration.name;
-            this.#synchronizeWorkspacePresentation();
-            this.#scheduleMapInvalidation();
-            this.workspaceStorage?.write(JSON.stringify({
-                catalogOpen: this.activeWorkspace === "catalog", mapLayersOpen: this.activeWorkspace === "map-layers",
-            }));
-        }
-        if (moveFocus) toggle.focus();
+    #setCatalogOpen(open) {
+        if (this.dataPanelLocked || !this.allowAddData || open === this.catalogOpen) return;
+        if (!this.allowMapContents && !open) return;
+        this.catalogOpen = open;
+        this.#synchronizeWorkspacePresentation();
+        this.#scheduleMapInvalidation();
+        this.workspaceStorage?.write(JSON.stringify({catalogOpen: open, mapLayersOpen: this.allowMapContents}));
+        if (!open && this.documentContext.activeElement !== this.catalogToggle) this.catalogToggle.focus();
     }
 
-    /**
-     * Apply availability to stored disclosures and move focus out of hidden contents.
-     *
+    /** Keep permitted layers visible and move focus out of panels that become unavailable.
      * @return {void}
      */
     #synchronizeWorkspacePresentation() {
-        let needsFocus = false;
-        for (const workspaceDisclosure of this.workspaceDisclosures) {
-            const { isAvailable, toggle, panel } = workspaceDisclosure;
-            const isExpanded = isAvailable && this.activeWorkspace === workspaceDisclosure.configuration.name;
-            const focused = this.documentContext.activeElement;
-            needsFocus ||= (!isAvailable && toggle === focused) || (!isExpanded && panel.contains(focused));
-            workspaceDisclosure.toggle.hidden = !isAvailable;
-            workspaceDisclosure.toggle.disabled = !isAvailable;
-            workspaceDisclosure.toggle.setAttribute(
-                "aria-expanded",
-                String(isExpanded)
-            );
-            workspaceDisclosure.panel.hidden = !isExpanded;
-            workspaceDisclosure.panel.setAttribute(
-                "aria-hidden",
-                String(!isExpanded)
-            );
-            this.appElement.classList.toggle(
-                `is-expanded-${workspaceDisclosure.configuration.name}-workspace`,
-                isExpanded
-            );
-        }
-        if (needsFocus) {
-            const target = this.workspaceDisclosures.find(disclosure => disclosure.isAvailable && disclosure.configuration.name === this.activeWorkspace)?.toggle;
-            (target ? this.controlPanelIsCollapsed ? this.openPanelButton : target : this.mapElement).focus();
+        const focused = this.documentContext.activeElement;
+        const lostFocus = (!this.allowAddData && focused === this.catalogToggle) ||
+            (!this.catalogOpen && (this.catalogRegion.contains(focused) || focused === this.closeCatalog)) ||
+            (!this.allowMapContents && (this.layersRegion.contains(focused) || focused === this.layersHeading));
+        this.catalogToggle.hidden = this.catalogToggle.disabled = !this.allowAddData;
+        this.catalogToggle.setAttribute("aria-expanded", String(this.catalogOpen));
+        this.closeCatalog.hidden = !this.catalogOpen || !this.allowMapContents;
+        this.catalogRegion.inert = !this.catalogOpen;
+        this.catalogRegion.hidden = !this.catalogOpen;
+        this.catalogRegion.setAttribute("aria-hidden", String(!this.catalogOpen));
+        this.layersHeading.hidden = this.layersRegion.hidden = !this.allowMapContents;
+        this.layersRegion.setAttribute("aria-hidden", String(!this.allowMapContents));
+        this.appElement.classList.toggle("is-expanded-map-layers-workspace", this.allowMapContents);
+        this.appElement.classList.toggle("is-expanded-catalog-workspace", this.catalogOpen);
+        if (lostFocus) {
+            const target = this.allowAddData ? this.catalogToggle : this.allowMapContents ? this.layersHeading : this.mapElement;
+            const showOpener = this.controlPanelIsCollapsed && (this.allowAddData || this.allowMapContents);
+            (showOpener ? this.openPanelButton : target).focus();
         }
     }
 
@@ -710,14 +630,10 @@ export class EomapLayoutController {
             this.operationalToggle.focus();
             return;
         }
-        if (
-            !this.controlPanelIsCollapsed &&
-            focusedElement !== null &&
-            focusedElement !== undefined &&
-            this.controlPanelElement.contains(focusedElement)
-        ) {
+        if (!this.controlPanelIsCollapsed && this.controlPanelElement.contains(focusedElement)) {
             keyboardEvent.preventDefault();
-            this.setControlPanelCollapsed(true);
+            if (this.catalogOpen && this.allowMapContents && !this.dataPanelLocked) this.#setCatalogOpen(false);
+            else this.setControlPanelCollapsed(true);
         }
     }
 

@@ -137,6 +137,9 @@ function requireLayerStackElement(documentContext, selector) {
 
 /** Own the map layer-list elements and their direct event listeners. */
 export class MapLayerStackView {
+    /** @type {{key:string, timer:ReturnType<typeof setTimeout>}|null} Latest confirmed addition during its brief highlight. */
+    #addition = null;
+
     /**
      * Resolve the layer-stack markup and persistent map filter strip.
      *
@@ -151,7 +154,7 @@ export class MapLayerStackView {
         this.styleTarget = null;
         this.onLassoHere = onLassoHere;
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
-        this.lassoRows = new Map();
+        this.layerRows = new Map();
         this.lasso = {key:null, keys:[], count:0};
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
@@ -307,7 +310,7 @@ export class MapLayerStackView {
             if (next && scrollTop > 0) this.scrollContainer.scrollTop = scrollTop;
             if (transferFocus) {
                 const target = neighbor?.querySelector('[data-layer-action="reorder"], [data-layer-action="dismiss-removal"]') ??
-                    this.documentContext.querySelector("#toggle-map-layers") ?? this.status;
+                    this.documentContext.querySelector("#map-layers-heading") ?? this.status;
                 target.focus({ preventScroll: true });
             }
         }
@@ -422,7 +425,8 @@ export class MapLayerStackView {
             return;
         }
         this.#hideActionTooltip();
-        this.lassoRows.clear();
+        if (this.#addition && !layers.some(layer => layer.key === this.#addition.key)) this.#clearAddition();
+        this.layerRows.clear();
         const preserveViewport = (requestedFocus === null || ["visibility", "copy-style", "paste-style"].includes(requestedFocus.action)) &&
             layers.length === this.layers.length &&
             layers.every((layer, index) => layer.key === this.layers[index].key);
@@ -518,7 +522,7 @@ export class MapLayerStackView {
                 ) ?? focusTargets.get(`${retainedFocus.key}\u0000visibility`);
             }
             if (focusTarget === undefined && layers.length === 0) {
-                focusTarget = this.documentContext.querySelector("#toggle-map-layers") ?? this.status;
+                focusTarget = this.documentContext.querySelector("#map-layers-heading") ?? this.status;
             }
             const legend = this.legends.get(retainedFocus.key);
             if (legend?.panel.contains(focusTarget)) this.#toggleLegend(retainedFocus.key, true, false);
@@ -688,6 +692,7 @@ export class MapLayerStackView {
         row.dataset.layerKey = layer.key;
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
+        row.classList.toggle("is-just-added", this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
             this.keyboardDrag?.key === layer.key
@@ -885,7 +890,7 @@ export class MapLayerStackView {
         }
         row.append(details.panel);
         title.append(kind);
-        this.lassoRows.set(layer.key, {row, kind, label:kind.textContent});
+        this.layerRows.set(layer.key, {row, kind, label:kind.textContent});
         if (layer.filterStatus) {
             const filterStatus = this.#button(
                 layer.filterStatus, `Edit filter for ${accessibleName}: ${layer.filterStatus}`,
@@ -1029,7 +1034,7 @@ export class MapLayerStackView {
         if (key === null && this.lasso.key === null) return;
         this.lasso = {key, keys, count};
         const eligible = new Set(keys);
-        for (const [id, {row, kind, label}] of this.lassoRows) {
+        for (const [id, {row, kind, label}] of this.layerRows) {
             const active = key === id;
             const state = active ? 'active' : key && eligible.has(id) ? 'available' : '';
             if (!active && (kind.dataset.lasso ?? '') === state) continue;
@@ -1058,6 +1063,29 @@ export class MapLayerStackView {
         for (const button of this.list.querySelectorAll('[data-layer-action="style"]')) {
             button.setAttribute("aria-expanded", String(button.dataset.layerKey === key));
         }
+    }
+
+    /** Bring a newly added view into sight without taking focus from the source browser.
+     * @param {string} key Layer key confirmed by the add action.
+     * @return {void}
+     */
+    markAdded(key) {
+        const row = this.layerRows.get(key)?.row;
+        if (!row) return;
+        this.#clearAddition();
+        this.#addition = {key, timer: setTimeout(() => this.#clearAddition(), 6200)};
+        row.classList.add("is-just-added");
+        row.scrollIntoView({block: "nearest"});
+    }
+
+    /** End the latest addition highlight, including when the row has been rebuilt.
+     * @return {void}
+     */
+    #clearAddition() {
+        if (!this.#addition) return;
+        clearTimeout(this.#addition.timer);
+        this.layerRows.get(this.#addition.key)?.row.classList.remove("is-just-added");
+        this.#addition = null;
     }
 
     /** Reveal one specific retained row without changing visibility, order or map bounds.
