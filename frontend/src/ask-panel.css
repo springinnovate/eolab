@@ -168,6 +168,8 @@
     align-items: center; min-height: 38px; padding-block: 1px; font-size: 13px; line-height: 1.34;
 }
 .ask-reference + .ask-reference { border-top: 1px solid var(--border-2); }
+#ask-transcript section > .ask-reference { scroll-margin-block: 8px; }
+#ask-transcript section > .ask-reference:focus-within { background: var(--surface-selected); }
 .ask-reference > span {
     padding-inline-end: 3px; color: var(--text-3); font-size: 12px;
     font-variant-numeric: tabular-nums;

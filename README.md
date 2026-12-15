@@ -164,7 +164,7 @@ In **Style raster**, click the gradient to add a color stop. Drag a marker to mo
 
 ## AskEO
 
-EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. From the agent’s answer, open a model, add a layer or inspect its catalog entry.
+EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. Choose a number such as `[1]` in an answer to jump to the dataset or tool listed below it. From there, open a model, add a layer or inspect its Catalog entry.
 
 Try “Which datasets could help assess food security?” AskEO can suggest related measurements such as crop yields and soil moisture even when the catalog uses different wording. Check the suggested datasets for relevance. For an exact count, specify the catalog labels or search terms to count.
 

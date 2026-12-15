@@ -92,11 +92,18 @@ async function exerciseConversation(context) {
     assert.equal(reply.querySelector("h3").textContent, "AskEO");
     const paragraph = reply.querySelector("p");
     assert.equal(paragraph.querySelector("b"), null);
-    assert.equal(paragraph.querySelector("sup")?.textContent, "[1]");
-    assert.equal(paragraph.children.map(child => child.textContent).join(""), "Rainfall <b>mm</b> [1]");
     const rows = reply.children.slice(2);
     assert.deepEqual(rows.map(row => row.firstElementChild?.textContent), ["[1]", "[2]", "[3]"]);
     const [catalog, map] = rows[0].querySelectorAll("button");
+    const footnote = paragraph.querySelector("sup")?.querySelector("button");
+    assert.ok(footnote, "the numbered footnote lets the reader jump to the source");
+    assert.equal(footnote.textContent, "[1]");
+    assert.equal(paragraph.childNodes[0].textContent + footnote.textContent, "Rainfall <b>mm</b> [1]");
+    assert.equal(footnote.getAttribute("aria-label"), "[1] Jump to Rainfall, answer 1");
+    footnote.click();
+    assert.equal(doc.activeElement, catalog);
+    assert.deepEqual(opened, []);
+    assert.deepEqual(mapActions, []);
     assert.equal(catalog.textContent, "Rainfall");
     assert.equal(catalog.getAttribute("aria-label"), "Rainfall — View in Catalog, answer 1");
     assert.equal(map.textContent, "Add to map");
@@ -280,7 +287,7 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
             const body = JSON.parse(options.body);
             submissions.push(body);
             if (body.question === "Delayed") await new Promise(resolve => { finish = resolve; });
-            return new Response(JSON.stringify({type:"done",answer:"Population",references,searches}) + "\n");
+            return new Response(JSON.stringify({type:"done",answer:"Population [10] [1] and again [10].",references,searches}) + "\n");
         },
     });
     panel.setActive(true);
@@ -296,6 +303,14 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     }
     for (let i = 1; i <= 7; i++) await send("Question " + i);
     await send("Delayed");
+    const earlier = get("ask-transcript").children[1];
+    const footnotes = earlier.querySelector("p").querySelectorAll("button");
+    assert.equal(footnotes.length, 3);
+    for (const [index, number] of [10, 1, 10].entries()) {
+        footnotes[index].click();
+        assert.equal(doc.activeElement, earlier.children[number + 1].querySelector("button"));
+        assert.equal(get("ask-index").textContent, "Answer 1 of 8");
+    }
     const {history} = submissions.at(-1);
     assert.equal(history.length, 12);
     assert.equal(history[0].text, "Question 2");
@@ -549,7 +564,7 @@ test("show formatted text before the final reply and keep interrupted turns out 
     assert.equal(get("ask-question").value, "", "the pending question is already visible in the conversation");
     assert.equal(transcript.querySelector(".ask-waiting").children.length, 3);
     assert.equal(transcript.querySelector("button"), null);
-    const bytes = new TextEncoder().encode('{"type":"delta","text":"See **café**"}\n');
+    const bytes = new TextEncoder().encode('{"type":"delta","text":"See **café** [1]"}\n');
     const cut = bytes.indexOf(0xc3) + 1;
     writer.enqueue(bytes.slice(0,cut));
     writer.enqueue(bytes.slice(cut));
