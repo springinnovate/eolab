@@ -6,7 +6,8 @@
  * Readers can follow the live answer at its end and pause by scrolling up.
  * @param {Document} doc Map document with the Ask transcript and navigation controls.
  * @returns {{begin:(answer:HTMLElement)=>number, update:()=>void, resizeAnswer:()=>void, finish:()=>void, discard:()=>void,
- *   refresh:()=>void, destroy:()=>void}} Hooks for the panel's reply and window lifecycle.
+ *   jumpToReference:(answerNumber:number,row:HTMLElement)=>void, refresh:()=>void, destroy:()=>void}}
+ *   Hooks for the panel's reply, footnotes and window lifecycle.
  */
 export function initializeAskNavigation(doc) {
     const transcript = doc.querySelector("#ask-transcript");
@@ -32,9 +33,10 @@ export function initializeAskNavigation(doc) {
     /**
      * Keep the selected answer's edge or reading offset in view after text, size or visibility changes.
      * Show only the jumps to content outside the transcript, plus the option to resume a paused live answer.
+     * @param {HTMLElement} [reference] Cited row to reveal after the navigation controls take their space.
      * @returns {void}
      */
-    function refresh() {
+    function refresh(reference) {
         if (!answers.length) {
             index.textContent = "";
             edgeNav.hidden = true;
@@ -62,9 +64,14 @@ export function initializeAskNavigation(doc) {
             : answer.height <= fullHeight + 1;
         edgeNav.hidden = fits && !paused;
         const height = transcript.clientHeight;
-        const offset = position === "end" ? answer.bottom - viewTop - height
-            : answer.top - viewTop - (position === "reading" ? readingTop : 0);
-        if (Math.abs(offset) > 0.5) transcript.scrollTop = before + offset;
+        if (reference) {
+            reference.scrollIntoView({block:"nearest", container:"nearest"});
+            readingTop = answers[current].getBoundingClientRect().top - viewTop;
+        } else {
+            const offset = position === "end" ? answer.bottom - viewTop - height
+                : answer.top - viewTop - (position === "reading" ? readingTop : 0);
+            if (Math.abs(offset) > 0.5) transcript.scrollTop = before + offset;
+        }
         lastScrollTop = transcript.scrollTop;
         // Native scrolling clamps short answers to the available space.
         const visibleTop = viewTop + lastScrollTop - before;
@@ -133,7 +140,7 @@ export function initializeAskNavigation(doc) {
     end.addEventListener("click", () => jump(current, "end"), options);
     transcript.addEventListener("scroll", update, options);
     const Observer = doc.defaultView?.ResizeObserver;
-    const observer = Observer && new Observer(refresh);
+    const observer = Observer && new Observer(() => refresh());
     observer?.observe(transcript);
 
     return {
@@ -150,6 +157,16 @@ export function initializeAskNavigation(doc) {
             return answers.length;
         },
         update,
+        /** Keep the cited answer selected even when several replies share the viewport.
+         * @param {number} answerNumber One-based number returned by begin.
+         * @param {HTMLElement} row Verified reference below this answer.
+         * @returns {void}
+         */
+        jumpToReference(answerNumber, row) {
+            current = answerNumber - 1;
+            position = "reading";
+            refresh(row);
+        },
         /** Keep the reader beside the disclosure when an answer grows or shrinks.
          * @returns {void}
          */

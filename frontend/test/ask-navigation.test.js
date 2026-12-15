@@ -102,6 +102,26 @@ test("jump to the edges of the selected answer without including its question or
     assert.equal(transcript.scrollTop, 600);
 });
 
+test("a footnote keeps its own answer and reading position while another answer streams", () => {
+    const {doc, get, transcript, navigation, addAnswer} = mountConversation();
+    const answer = addAnswer(520);
+    const row = doc.createElement("div");
+    answer.append(row);
+    navigation.finish();
+    const live = addAnswer(60);
+    row.scrollIntoView = () => { transcript.scrollTop = 365; };
+    navigation.jumpToReference(1, row);
+    assert.equal(transcript.scrollTop, 365);
+    transcript.dispatchEvent(new Event("scroll"));
+    live.offsetHeight += 500;
+    navigation.update();
+    assert.equal(get("index").textContent, "Answer 1 of 2");
+    assert.equal(transcript.scrollTop, 365);
+    get("start").click();
+    assert.equal(transcript.scrollTop, 40);
+    navigation.destroy();
+});
+
 test("scrolling up pauses live text and following again includes final actions without taking tool focus", () => {
     const {doc, get, transcript, navigation, addAnswer} = mountConversation();
     const tool = doc.querySelector("#histogram-area-box");

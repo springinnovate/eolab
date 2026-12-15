@@ -8,8 +8,16 @@
 .ask-markdown :is(ol, ul) { padding-inline-start: 22px; margin: 12px 0; }
 .ask-markdown li { padding-inline-start: 3px; margin: 8px 0; }
 .ask-markdown li::marker { font-weight: 600; color: var(--brand-hover); }
-.ask-markdown sup {
-    vertical-align: super; line-height: 0; font-size: 11.5px; color: var(--text-3);
+.ask-markdown :is(p, li):has(sup) { text-wrap: pretty; }
+.ask-markdown sup { vertical-align: super; line-height: 0; font-size: 11.5px; }
+.ask-markdown sup button {
+    padding: 0 3px; border: 0; border-radius: var(--radius); cursor: pointer;
+    font: inherit; font-weight: 600; line-height: 1.5; white-space: nowrap;
+    color: var(--brand-hover); background: var(--surface-selected);
+}
+.ask-markdown sup button:is(:hover, :focus-visible) { background: var(--brand-hover); color: var(--surface-2); }
+@media (pointer: coarse) {
+    .ask-markdown sup button { min-width: 24px; min-height: 24px; }
 }
 .ask-markdown .ask-table { overflow-x: auto; margin: 9px 0 12px; }
 .ask-markdown table { border-collapse: collapse; width: 100%; font-size: 13px; }

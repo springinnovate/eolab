@@ -259,7 +259,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
 
     /** Offer a plain text copy of one final answer, including its numbered sources and tools.
      * @param {HTMLElement} byline Speaker row that stays in view as this answer scrolls.
-     * @param {HTMLElement} content Formatted text without navigation or reference actions.
+     * @param {HTMLElement} content Formatted answer including inline footnote numbers.
      * @param {AskReference[]} references Verified references in citation order.
      * @param {number} answerNumber One-based position in the visible conversation.
      * @returns {void}
@@ -385,26 +385,36 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         }
     }
 
-    /** Show one row per verified reference and remember up to eight dataset positions for follow-ups.
+    /** Connect each footnote to its own answer's row and remember up to eight dataset positions for follow-ups.
      * Dataset names open Catalog independently of the map action. Each tool has a single Open button.
      * @param {HTMLElement} section Completed assistant answer.
-     * @param {AskReference[]} references Sources in citation order.
+     * @param {HTMLElement} content Markdown body above the numbered rows.
+     * @param {AskReply} reply Final text and verified references in citation order.
      * @param {number} answerNumber One-based position in the visible conversation.
      * @returns {ShownDataset[]} Hints for matching future Catalog results on this map.
      */
-    function appendReferences(section, references, answerNumber) {
+    function renderCompletedAnswer(section, content, reply, answerNumber) {
         /** @type {ShownDataset[]} */
         const datasets = [];
-        references.forEach((ref, index) => {
+        const citations = reply.references.map((ref, index, references) => {
             const citation = "[" + (index + 1) + "]";
             const sameTitle = ref.kind === "dataset" && references.some((other, position) =>
                 position !== index && other.kind === "dataset" && other.title === ref.title);
             const actionName = sameTitle ? ref.title + " " + citation : ref.title;
-            section.append(createReferenceRow(ref, actionName, answerNumber, citation));
+            const row = createReferenceRow(ref, actionName, answerNumber, citation);
+            section.append(row);
             if (ref.kind === "dataset" && datasets.length < maxDatasetsPerAnswer) {
                 datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
             }
+            return {
+                label: "Jump to " + ref.title + ", answer " + answerNumber,
+                jump: () => {
+                    navigation.jumpToReference(answerNumber, row);
+                    row.querySelector("button").focus({preventScroll:true});
+                },
+            };
         });
+        renderAskMarkdown(content, reply.answer, citations);
         return datasets;
     }
 
@@ -457,8 +467,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 navigation.update();
             });
             turn.signal.throwIfAborted();
-            renderAskMarkdown(content, reply.answer, reply.references.length);
-            const datasets = appendReferences(answer, reply.references, answerNumber);
+            const datasets = renderCompletedAnswer(answer, content, reply, answerNumber);
             for (const search of reply.searches ?? []) {
                 const refreshSearch = appendCatalogResults(answer, search, {
                     unavailable: searchUnavailable,
