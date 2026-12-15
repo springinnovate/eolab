@@ -131,7 +131,8 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(header.source, /class="panel-identity"/);
     assert.match(header.source, /<a id="app-title-hat"[^>]*href="https:\/\/isitchristmas\.com\/"/);
     const hat = requireElementRange("app-title-hat");
-    assert.match(hat.source, /target="_blank" rel="noopener noreferrer" hidden/);
+    assert.match(hat.source, /target="_blank" rel="noopener noreferrer"/);
+    assert.doesNotMatch(hat.source, /\shidden\b/);
     assert.match(hat.source, /<img src="\.\/src\/santa-hat\.svg" alt="Is it Christmas\? \(opens in a new tab\)"/);
     assert.match(STYLESHEET, /#app-title-hat\s*\{[^}]*position:\s*absolute/);
     assert.doesNotMatch(STYLESHEET, /#app-title-hat\s*\{[^}]*pointer-events:\s*none/);
