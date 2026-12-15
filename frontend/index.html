@@ -1898,6 +1898,10 @@
               <circle cx="12" cy="12" r="3.5"/>
             </svg>
           </button>
+          <button type="button" id="ask-size" aria-label="Expand AskEO" title="Expand AskEO">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 3h6v6m0-6-7 7M9 21H3v-6m0 6 7-7"/></svg>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4v6h6m-6 0 7-7M4 14h6v6m0-6-7 7"/></svg>
+          </button>
           <button type="button" id="ask-minimize" aria-label="Minimize AskEO" title="Minimize">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
           </button>
@@ -1936,8 +1940,8 @@
           <button id="ask-unlock" type="button" class="secondary-button" aria-haspopup="dialog" hidden>Enter access key</button>
           <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
           <form id="ask-form" hidden>
-            <label for="ask-question">Your question</label>
-            <textarea id="ask-question" aria-describedby="ask-context" rows="2" maxlength="4000" placeholder="Enter your question…" required></textarea>
+            <label class="visually-hidden" for="ask-question">Your question</label>
+            <textarea id="ask-question" aria-describedby="ask-context" rows="1" maxlength="4000" placeholder="Enter your question…" required></textarea>
             <button id="ask-send" type="submit" class="secondary-button" aria-label="Send question" title="Send question">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
             </button>
@@ -1952,7 +1956,10 @@
         <span data-ask-resize="top right" aria-hidden="true"></span>
         <span data-ask-resize="bottom left" aria-hidden="true"></span>
         <button id="ask-resize" type="button" data-ask-resize="bottom right" aria-label="Resize AskEO with the arrow keys" title="Drag any edge or corner to resize, or use the arrow keys">
-          <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 14 14 2M7 14l7-7m-2 7 2-2"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 10 10">
+            <path d="M2 9 9 2M6 9 9 6"/>
+            <path stroke="white" stroke-opacity=".6" d="M3 9 10 2M7 9 10 6"/>
+          </svg>
         </button>
       </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">

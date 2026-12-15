@@ -3271,6 +3271,7 @@ async function initializeCatalog(
     const askCatalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
     askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
+        onFirstQuestion: () => askWindow.expandForAnswer(),
         workspace: () => {
             const bounds = leafletMap.getBounds();
             const extent = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(value => value.toFixed(2));

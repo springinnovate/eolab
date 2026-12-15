@@ -2,8 +2,8 @@
 
 /**
  * Connect the answer controls to the transcript in the floating Ask window.
- * Only the transcript scrolls. Submitting a question starts following the new answer.
- * Scrolling up or choosing a different position suspends following until the reader returns to its end.
+ * Only the transcript scrolls. Keep each new answer readable from the start.
+ * Readers can follow the live answer at its end and pause by scrolling up.
  * @param {Document} doc Map document with the Ask transcript and navigation controls.
  * @returns {{begin:(answer:HTMLElement)=>number, update:()=>void, resizeAnswer:()=>void, finish:()=>void, discard:()=>void,
  *   refresh:()=>void, destroy:()=>void}} Hooks for the panel's reply and window lifecycle.
@@ -54,7 +54,7 @@ export function initializeAskNavigation(doc) {
         const viewTop = transcript.getBoundingClientRect().top;
         const answer = answers[current].getBoundingClientRect();
         const before = transcript.scrollTop;
-        const paused = live && position !== "end";
+        const paused = live && position === "reading";
         // Count the row's space when deciding whether the entire answer can fit without it.
         const fullHeight = transcript.clientHeight + edgeNav.offsetHeight;
         const fits = position === "reading"
@@ -137,7 +137,7 @@ export function initializeAskNavigation(doc) {
     observer?.observe(transcript);
 
     return {
-        /** Follow a newly appended assistant section as the reply arrives.
+        /** Show the opening of a new reply until the reader scrolls or chooses to follow it.
          * @param {HTMLElement} answer Section containing the reply and its eventual actions.
          * @returns {number} One-based answer number for the transcript and its reference actions.
          */
@@ -145,7 +145,7 @@ export function initializeAskNavigation(doc) {
             answers.push(answer);
             current = answers.length - 1;
             streaming = true;
-            position = "end";
+            position = "start";
             refresh();
             return answers.length;
         },

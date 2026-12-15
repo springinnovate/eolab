@@ -73,10 +73,11 @@ async function readAnswer(response, preview) {
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation, add its dataset or reveal its existing layer.
+ * @param {()=>void} [options.onFirstQuestion] Give the first accepted question more reading space before the reply starts.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
  * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
  */
-export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, request = globalThis.fetch}) {
+export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, onFirstQuestion, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
     const question = doc.querySelector("#ask-question");
     const send = doc.querySelector("#ask-send");
@@ -407,25 +408,29 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         return datasets;
     }
 
-    /** Stream an answer and offer copying only after the final text and references arrive.
+    /** Request room for the first question, then stream an answer and offer copying once its references arrive.
      * Keep only the last six completed exchanges for follow-ups.
-     * Failed or cancelled questions stay in the input for retry.
+     * Restore the original draft for retry if the question fails or is cancelled.
      * @param {SubmitEvent} event Native form submission.
      * @returns {Promise<void>}
      */
     async function submit(event) {
         event.preventDefault();
-        const text = question.value.trim();
+        const draft = question.value;
+        const text = draft.trim();
         if (accessState !== "allowed" || pending || !text) return;
         const turn = new AbortController();
         pending = turn;
+        if (!transcript.children.length) onFirstQuestion?.();
         const prompt = doc.createElement("p");
         prompt.textContent = text;
         const content = doc.createElement("div");
         content.className = "ask-markdown";
         const {section:user} = appendMessage("You", prompt);
+        user.className = "ask-prompt";
         const {section:answer, byline} = appendMessage("AskEO", content);
         byline.className = "ask-answer-heading";
+        question.value = "";
         updateControls();
         status.textContent = "";
         showWaitingDots(content);
@@ -470,12 +475,12 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 ...(reply.searches?.length ? {searches:reply.searches} : {}),
             });
             if (history.length > maxHistoryMessages) history.splice(0, 2);
-            question.value = "";
             context.textContent = "";
             status.textContent = "";
             navigation.finish();
         } catch (error) {
             if (pending !== turn) return;
+            question.value = draft;
             user.remove();
             answer.remove();
             navigation.discard();
