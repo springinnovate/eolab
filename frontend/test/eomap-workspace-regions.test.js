@@ -181,6 +181,8 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
     const catalogActions = requireElementRange("catalog-map-actions");
 
     assert.match(catalogRegion.source, /id="catalog-results-pane"/);
+    assert.match(requireElementRange("catalog-results-pane").source, /id="catalog-message"/,
+        "the result count hides along with Catalog search");
     assert.match(catalogRegion.source, /id="catalog-search"/);
     assert.match(catalogRegion.source, /id="catalog-search-label">Search catalog</);
     assert.match(catalogRegion.source, /id="catalog-search"[^>]*aria-labelledby="catalog-search-label"/);
