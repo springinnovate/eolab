@@ -107,12 +107,14 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/", ap
     return {start, release, calls, browser, location, element};
 }
 
-test("the Santa hat decorates the EOLab and Resilience site titles but stays off published maps", async () => {
+test("the Santa hat decorates any site title and stays off published maps", async () => {
     for (const [path, title, visible] of [
         ["/", "EOLab", true],
         ["/", "WWF Resilience Platform", true],
+        ["/", "Regional EOLab", true],
+        ["/", "Atlas", true],
+        ["/maps/survey", "Atlas", false],
         ["/maps/survey", "WWF Resilience Platform", false],
-        ["/", "Regional EOLab", false],
         ["/maps/survey", "EOLab", false],
         ["/admin-eolab/maps/survey/edit", "EOLab", false],
     ]) {

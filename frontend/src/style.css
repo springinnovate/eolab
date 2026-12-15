@@ -3241,7 +3241,7 @@ div.chart-tooltip {
   pointer-events: none;
 }
 
-/* A subtitle moves the title closer to the panel edge. Keep the brim on the E. */
+/* A subtitle moves the title closer to the panel edge. Keep the brim on the first letter. */
 .subtitle:not([hidden]) + #app-title-hat {
   transform-origin: 60% 75%;
   scale: 0.8;
