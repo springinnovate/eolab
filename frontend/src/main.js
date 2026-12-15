@@ -293,13 +293,15 @@ function initializeMap(appGlobalConfiguration) {
 }
 
 /**
- * Applies application identity and catalog state to the interface.
+ * Set the site heading and initial catalog state. Keep the Santa hat off
+ * published maps, which display the author's title.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @return {void}
  */
 function applyAppGlobalConfiguration(appGlobalConfiguration) {
     applyMapHeading(appGlobalConfiguration.appTitle, appGlobalConfiguration.appSubtitle);
+    document.querySelector("#app-title-hat").hidden = namedMapSlug !== null;
     document.querySelector("#app-version").textContent = appGlobalConfiguration.appVersion;
     applyCatalogSystemState(
         {

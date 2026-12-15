@@ -129,6 +129,8 @@ test("compact header owns branding and actions while alerts stay outside hidden 
         assert.match(header.source, new RegExp(`id="${id}"`));
     }
     assert.match(header.source, /class="panel-identity"/);
+    assert.match(header.source, /<img id="app-title-hat"[^>]*alt=""[^>]*hidden/);
+    assert.match(STYLESHEET, /#app-title-hat\s*\{[^}]*position:\s*absolute[^}]*pointer-events:\s*none/s);
     assert.match(header.source, /class="panel-header-actions"/);
     assert.doesNotMatch(MARKUP, /Earth observation workspace|operational-status-heading/);
     assert.ok(header.end < status.start);
