@@ -168,7 +168,7 @@ EOLab’s AI agent recommends datasets and tools based on your question and the 
 
 Try “Which datasets could help assess food security?” AskEO can suggest related measurements such as crop yields and soil moisture even when the catalog uses different wording. Check the suggested datasets for relevance. For an exact count, specify the catalog labels or search terms to count.
 
-Choose **View matching datasets** under an answer to check the current Catalog without using another AskEO call. Expand a group to open datasets in Catalog or add them to the map. A dataset can belong to several groups. **Unknown coverage** means the dataset has no reviewed geographic scope.
+Choose **View matching datasets** under an answer to check the current Catalog without using another AskEO call. Expand a group to open datasets in Catalog or add them to the map. Each dataset has one row per answer, even when it counts toward several searches or groups. **Unknown coverage** means the dataset has no reviewed geographic scope.
 
 Try “Show those counts in bullets” or “Keep the same search and group by scenario.” AskEO can reuse the most recent search filters on this map. Refer to a numbered source to ask about a particular dataset. Opening a different map starts a new conversation.
 

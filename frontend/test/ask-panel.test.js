@@ -267,6 +267,16 @@ test("open matches follow access checks without asking for a key after a failed 
     assert.match(results.querySelector("p").textContent, /Check access again/);
 });
 
+/** Dispatch the toggle sent by the browser when a summary is activated.
+ * @param {HTMLDetailsElement} details Search or group to open or close.
+ * @returns {Promise<void>}
+ */
+async function toggle(details) {
+    details.open = !details.open;
+    details.dispatchEvent(new Event("toggle"));
+    await nextEvent();
+}
+
 test("Ask remembers only recent dataset positions and drops a late answer on map replacement", async () => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
@@ -280,10 +290,14 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     const searches = [{query:["people","population"],kind:"temporal",group_by:"risk",bounds:"world"}];
     let finish;
     const panel = initializeAskPanel(doc, {
-        workspace: () => ({layers:[]}),
+        workspace: () => ({catalog:true,layers:[]}),
         datasetAction: () => "add",
         request: async (url, options) => {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            if (url.endsWith("/results")) {
+                const matches = [{...references.at(-1),groups:["heat"],scope:"global",dataset_kind:"temporal"}];
+                return new Response(JSON.stringify({type:"matches",matches}) + '\n{"type":"done"}\n');
+            }
             const body = JSON.parse(options.body);
             submissions.push(body);
             if (body.question === "Delayed") await new Promise(resolve => { finish = resolve; });
@@ -302,8 +316,16 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
         await nextEvent();
     }
     for (let i = 1; i <= 7; i++) await send("Question " + i);
-    await send("Delayed");
     const earlier = get("ask-transcript").children[1];
+    const results = earlier.querySelector("details");
+    await toggle(results);
+    const heat = results.querySelector("details");
+    await toggle(heat);
+    const links = heat.querySelectorAll("button");
+    assert.deepEqual(links.map(link => link.textContent), ["[10]"]);
+    links[0].click();
+    assert.equal(doc.activeElement, earlier.children[11].querySelector("button"));
+    await send("Delayed");
     const footnotes = earlier.querySelector("p").querySelectorAll("button");
     assert.equal(footnotes.length, 3);
     for (const [index, number] of [10, 1, 10].entries()) {
@@ -377,15 +399,6 @@ test("expand current matches outside the citations, page through groups and keep
     assert.ok(results);
     assert.match(results.querySelector("summary").textContent, /flood.*inundation.*time series.*world.*risk/i);
     assert.equal(requests.length, 0);
-    /** Dispatch the toggle sent by the browser when a summary is activated.
-     * @param {HTMLDetailsElement} details Search or group to open or close.
-     * @returns {Promise<void>}
-     */
-    async function toggle(details) {
-        details.open = !details.open;
-        details.dispatchEvent(new Event("toggle"));
-        await nextEvent();
-    }
     await toggle(results);
     await toggle(results);
     assert.ok(requests[0].aborted);
@@ -430,6 +443,18 @@ test("expand current matches outside the citations, page through groups and keep
     action = "reveal";
     panel.refreshDatasets();
     assert.equal(map.textContent, "On map");
+    const heat = groups[labels.indexOf("Heat (1)")];
+    const unlabeled = groups[labels.indexOf("No risk label (1)")];
+    const depth = flood.querySelector("button");
+    await toggle(heat);
+    await toggle(unlabeled);
+    assert.equal(results.querySelectorAll("button").filter(button => button.className === "ask-catalog").length, 58);
+    assert.equal(heat.querySelector("button").textContent, "Depth (time series · 0)");
+    assert.equal(unlabeled.querySelector("button").textContent, "<b>Unlabeled</b>");
+    assert.match(flood.querySelector("p").textContent, /Heat/);
+    await toggle(heat);
+    assert.ok(flood.querySelector("button") === depth);
+    assert.equal(flood.querySelectorAll("button").length, 114);
     assert.equal(requests.length, 3);
     search.group_by = "measurement";
     matches[0].groups = ["mL/day", "ML/day"];
@@ -444,6 +469,59 @@ test("expand current matches outside the citations, page through groups and keep
     panel.resetContext();
     assert.equal(answer.querySelector("details"), null);
     panel.destroy();
+});
+
+test("overlapping AskEO searches share rows only within the same answer", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const shared = {kind:"dataset", collection:"series", id:"1", title:"Rain", dataset_kind:"temporal", scope:null, groups:[]};
+    const cited = {...shared, collection:"rasters", dataset_kind:"raster", scope:"global"};
+    const searches = [{query:"rain",semantic:true}, {query:"precipitation"}];
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        datasetAction: () => "add",
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            if (url.endsWith("/messages")) return new Response(JSON.stringify({
+                type:"done",answer:"Rain [1]",references:[cited],searches,
+            }) + "\n");
+            const matches = JSON.parse(options.body).semantic
+                ? [cited, shared, {...shared,id:"2",title:"Drizzle",related:true}]
+                : [shared, {...shared,id:"2",title:"Drizzle",scope:"global"}];
+            return new Response(JSON.stringify({type:"matches",matches}) + '\n{"type":"done"}\n');
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    for (const index of [1, 3]) {
+        get("ask-question").value = "Find rain";
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const answer = get("ask-transcript").children[index];
+        const [rain, precipitation] = answer.querySelectorAll("details");
+        /** Read dataset names in this answer, excluding map buttons and footnote jumps.
+         * @returns {string[]} Catalog button labels in reading order.
+         */
+        function catalogTitles() {
+            return answer.querySelectorAll("button").filter(button => button.className === "ask-catalog")
+                .map(button => button.textContent);
+        }
+        await toggle(rain);
+        assert.match(rain.querySelector("p").textContent, /2 matches/);
+        assert.deepEqual(catalogTitles(), ["Rain", "Rain (time series · 1)"]);
+        const [unknown, related] = rain.querySelectorAll("details");
+        await toggle(unknown);
+        await toggle(related);
+        assert.equal(catalogTitles().length, 3);
+        await toggle(precipitation);
+        assert.equal(catalogTitles().length, 3);
+        assert.match(precipitation.querySelectorAll("p")[1].textContent, /rain/);
+        assert.equal(related.querySelectorAll("button").length, 0);
+        assert.match(related.querySelector("p").textContent, /precipitation/);
+        await toggle(rain);
+        assert.deepEqual(catalogTitles(), ["Rain", "Rain (time series · 1)", "Drizzle"]);
+    }
 });
 
 test("same-title datasets keep their answer numbers on each accessible action", async () => {
