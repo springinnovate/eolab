@@ -23,8 +23,9 @@ function mountConversation() {
     transcript.offsetHeight = 200;
     transcript.getBoundingClientRect = () => ({top});
     let scrollTop = 0;
+    Object.defineProperty(edge, "offsetHeight", {get: () => edge.hidden ? 0 : 30});
     Object.defineProperties(transcript, {
-        clientHeight: {get: () => transcript.hidden ? 0 : transcript.offsetHeight - (edge.hidden ? 0 : 30)},
+        clientHeight: {get: () => transcript.hidden ? 0 : transcript.offsetHeight - edge.offsetHeight},
         scrollHeight: {get: () => transcript.children.reduce((total, section) => total + section.offsetHeight, 0)},
         scrollTop: {
             get: () => scrollTop,
@@ -45,6 +46,7 @@ function mountConversation() {
         const offset = transcript.scrollHeight + question.offsetHeight;
         answer.getBoundingClientRect = () => ({
             top: top + offset - transcript.scrollTop,
+            height: answer.offsetHeight,
             bottom: top + offset + answer.offsetHeight - transcript.scrollTop,
         });
         transcript.append(question, answer);
@@ -62,6 +64,14 @@ test("jump to the edges of the selected answer without including its question or
     navigation.finish();
     assert.equal(get("index").textContent, "Answer 2 of 2");
     assert.equal(get("next").disabled, true);
+    assert.equal(transcript.scrollTop, 600);
+    assert.equal(get("edge-nav").hidden, false);
+    assert.equal(get("start").disabled, true);
+    assert.equal(get("end").disabled, false);
+    get("end").click();
+    assert.equal(get("edge-nav").hidden, false);
+    assert.equal(get("start").disabled, false);
+    assert.equal(get("end").disabled, true);
     get("prev").click();
     transcript.dispatchEvent(new Event("scroll"));
     assert.equal(get("index").textContent, "Answer 1 of 2");
@@ -77,10 +87,12 @@ test("jump to the edges of the selected answer without including its question or
     navigation.refresh();
     assert.equal(transcript.scrollTop, 40);
     assert.equal(get("edge-nav").hidden, false);
+    assert.equal(get("start").disabled, true);
+    assert.equal(get("end").disabled, false);
     get("end").focus();
     get("end").click();
     assert.equal(transcript.scrollTop + transcript.clientHeight, 560);
-    assert.equal(get("edge-nav").hidden, true);
+    assert.equal(get("edge-nav").hidden, false);
     assert.equal(doc.activeElement, get("start"));
     get("next").click();
     assert.equal(transcript.scrollTop, 600);
@@ -101,23 +113,25 @@ test("scrolling up pauses live text and following again includes final actions w
     answer.offsetHeight += 100;
     navigation.update();
     assert.equal(transcript.scrollTop, 40, "the beginning of a long reply stays visible until the reader follows it");
-    assert.equal(get("end").getAttribute("aria-label"), "Follow live answer");
+    assert.equal(get("end span").textContent, "Follow live answer");
     get("end").click();
-    assert.equal(transcript.scrollTop, 260);
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 460);
     transcript.scrollTop = 120;
     // The next chunk can arrive before the browser dispatches the scroll event.
     answer.offsetHeight += 75;
     navigation.update();
     assert.equal(transcript.scrollTop, 120);
     transcript.dispatchEvent(new Event("scroll"));
-    assert.equal(get("end").getAttribute("aria-label"), "Follow live answer");
+    assert.equal(get("start").disabled, false);
+    assert.equal(get("end").disabled, false);
+    assert.equal(get("end span").textContent, "Follow live answer");
     assert.equal(get("edge-nav").hidden, false);
     get("end").click();
-    assert.equal(transcript.scrollTop, 335);
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 535);
     answer.offsetHeight += 50;
     navigation.finish();
-    assert.equal(transcript.scrollTop, 385);
-    assert.equal(get("end").getAttribute("aria-label"), "End of this answer");
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 585);
+    assert.equal(get("end span").textContent, "Jump to end of answer");
     assert.equal(doc.activeElement, tool);
 });
 
@@ -143,7 +157,7 @@ test("reading an older answer survives streaming, resizing, reopening and cancel
     transcript.scrollTop = 125;
     transcript.dispatchEvent(new Event("scroll"));
     assert.equal(get("index").textContent, "Answer 1 of 2");
-    assert.equal(get("end").getAttribute("aria-label"), "End of this answer");
+    assert.equal(get("end span").textContent, "Jump to end of answer");
     live.offsetHeight += 170;
     navigation.update();
     assert.equal(transcript.scrollTop, 125);
@@ -164,7 +178,7 @@ test("reading an older answer survives streaming, resizing, reopening and cancel
     navigation.destroy();
     assert.equal(observer.disconnected, true);
     get("start").click();
-    assert.equal(transcript.scrollTop, 170);
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 440);
 });
 
 test("expanding results keeps the reader by the group with a way to reach the new end", () => {
@@ -195,7 +209,9 @@ test("an explicit start stays put as a live reply grows and finishes", () => {
     assert.equal(get("start").disabled, true);
     assert.equal(get("end").disabled, false);
     assert.equal(doc.activeElement, get("end"));
-    transcript.offsetHeight = 600;
+    // The answer fits only when the jump row gives its space back.
+    transcript.offsetHeight = 460;
     navigation.refresh();
+    assert.equal(get("edge-nav").hidden, true);
     assert.equal(doc.activeElement, transcript);
 });

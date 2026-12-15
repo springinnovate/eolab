@@ -1921,16 +1921,16 @@
           <button id="ask-next" type="button" title="Next answer" aria-label="Next answer">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
           </button>
-          <button id="ask-start" type="button" aria-label="Start of this answer">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16m-8 16V8m-6 6 6-6 6 6"/></svg>
-            <span>Start of answer</span>
-          </button>
         </div>
         <div id="ask-transcript" role="log" aria-label="Conversation" tabindex="0" hidden></div>
-        <div id="ask-edge-nav" hidden>
-          <button id="ask-end" type="button" aria-label="End of this answer">
+        <div id="ask-edge-nav" role="group" aria-label="Jump within answer" hidden>
+          <button id="ask-start" type="button">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h16m-8 16V8m-6 6 6-6 6 6"/></svg>
+            <span>Jump to start of answer</span>
+          </button>
+          <button id="ask-end" type="button">
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 20h16M12 4v12m-6-6 6 6 6-6"/></svg>
-            <span>End of answer</span>
+            <span>Jump to end of answer</span>
           </button>
         </div>
         <footer>
