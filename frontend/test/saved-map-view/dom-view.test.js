@@ -90,7 +90,7 @@ function viewFixture(privateEditor = false) {
     selectors.set(`#published-map-${name}`, element());
   }
   for (const name of ["dialog", "form", "fields", "layers", "title", "subtitle", "slug", "preview", "status", "excluded-drawings",
-    "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
+    "preview-title", "preview-subtitle", "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
     selectors.set(`#publish-map-${name}`, element());
   }
   selectors.set("#visitor-control-options", { content: { cloneNode: () => ({}) } });
@@ -164,7 +164,7 @@ test("the layer link opens the personal map and is selectable when clipboard acc
 test("a publisher can inspect every cutoff before selecting a saved heat map", async () => {
   const {view, elements} = viewFixture();
   const cutoffDetails = "Rain (mm) ≥ 10 · Slope ≤ 25";
-  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([]), [
+  await view.showPublicationForm(Promise.resolve([]), [
     {id: "flood", name: "Heat map", privatePin: true, detail: "At least 1 of 2 matching rasters", pin: {cutoffDetails}},
   ]);
   const list = elements.get("#publish-map-layers").children[1];
@@ -177,10 +177,10 @@ test("a publisher can clear all visitor options, enable only Lasso, then select 
   let saved;
   view.bind({onPublish: fields => { saved = fields.visitorControls; }});
   const warning = elements.get("#publish-map-excluded-drawings");
-  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([]), [], ["North", "<Park>"]);
+  await view.showPublicationForm(Promise.resolve([]), [], ["North", "<Park>"]);
   assert.equal(warning.hidden, false);
   assert.match(warning.textContent, /North.*<Park>.*Share layer link/);
-  await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([{id: "clip", title: "Clip"}]));
+  await view.showPublicationForm(Promise.resolve([{id: "clip", title: "Clip"}]));
   assert.equal(warning.hidden, true);
   assert.equal(warning.textContent, "");
   const controls = elements.get("#publish-map-visitor-controls");
@@ -225,7 +225,7 @@ test("clearing the form also clears tools that load after the publisher selects 
   const {view, elements} = viewFixture();
   let saved, finish;
   view.bind({onPublish: fields => { saved = fields.visitorControls; }});
-  const opening = view.showPublicationForm({title: "Map", subtitle: ""}, new Promise(resolve => { finish = resolve; }));
+  const opening = view.showPublicationForm(new Promise(resolve => { finish = resolve; }));
   const controls = elements.get("#publish-map-visitor-controls");
   controls.toggle(controls.querySelector('[data-visitor-group="all"]'));
   controls.toggle(controls.querySelector('[data-visitor-control="heatMap"]'));
@@ -321,7 +321,7 @@ test("the editor preserves selected and missing tools during discovery and clear
   let finishDiscovery;
   const opening = view.showPublishedMapEditor(record, true, new Promise(resolve => { finishDiscovery = resolve; }));
   assert.match(status.textContent, /Loading/);
-  await view.showPublicationForm({title: "New", subtitle: ""}, Promise.resolve([]));
+  await view.showPublicationForm(Promise.resolve([]));
   elements.get("#publish-map-close").click();
   elements.get("#published-map-editor").dispatch("submit", {preventDefault() {}});
   assert.deepEqual(saved.modelIds, ["clip", "missing"], "saving other changes preserves the stored selection during discovery");
@@ -469,16 +469,20 @@ test("the destination chooser defaults to new and clears the private link on swi
   assert.equal(el("dialog").open, true);
   const target = {slug: "forest", title: "Original forest", subtitle: "Sites",
     visitorControls: {version: 1, choices: {workspacePanels: false, runModels: false}}};
-  await view.showPublicationForm({title: "Workspace", subtitle: ""}, Promise.resolve([]), [], [], target);
+  await view.showPublicationForm(Promise.resolve([]), [], [], target);
   assert.equal(el("dialog").open, false);
   assert.equal(el("link").value, "");
   const field = name => elements.get(`#publish-map-${name}`);
   assert.equal(field("title").value, target.title);
   assert.equal(field("subtitle").value, target.subtitle);
+  assert.equal(field("preview-title").textContent, target.title);
+  assert.equal(field("preview-subtitle").textContent, target.subtitle);
   assert.equal(field("slug").readOnly, true);
   field("title").value = "Forest reserves";
   field("title").dispatch("input");
   assert.equal(field("slug").value, "forest");
+  assert.equal(field("preview-title").textContent, "Forest reserves");
+  assert.equal(field("preview").textContent, "https://viewer.example/maps/forest");
   assert.match(field("target").textContent, /Original forest.*\/maps\/forest/);
   assert.match(field("submit").textContent, /everyone/);
   assert.equal(field("visitor-controls").querySelector('[data-visitor-control="catalog"]').checked, false);
@@ -486,21 +490,40 @@ test("the destination chooser defaults to new and clears the private link on swi
   elements.get("#open-publish-map").focus = () => { returnedToPublish = true; };
   field("close").click();
   assert.equal(returnedToPublish, true);
-  await view.showPublicationForm({title: "New", subtitle: ""}, Promise.resolve([]));
+  await view.showPublicationForm(Promise.resolve([]));
   assert.equal(field("slug").readOnly, false);
+  assert.equal(field("preview-title").textContent, "");
+  assert.equal(field("preview-subtitle").textContent, "");
+  assert.equal(field("slug").value, "");
   assert.doesNotMatch(field("target").textContent, /Original forest/);
 });
 
-test("publication dialog shows separate public and private links after a successful save", async () => {
+test("publication dialog previews the author's heading and shows separate public and private links after a successful save", async () => {
   const { view, elements } = viewFixture();
   const el = name => elements.get(`#publish-map-${name}`);
   let submitted;
   view.bind({ onPublish: fields => { submitted = fields; } });
   let finishPrevious, finishDiscovery;
-  const previous = view.showPublicationForm({ title: "Previous", subtitle: "" }, new Promise(resolve => { finishPrevious = resolve; }));
+  const previous = view.showPublicationForm(new Promise(resolve => { finishPrevious = resolve; }));
+  el("title").value = "Previous";
+  el("subtitle").value = "Old subtitle";
+  el("slug").value = "previous-link";
+  el("slug").dispatch("input");
   el("close").click();
-  const opening = view.showPublicationForm({ title: "Amazon priorities", subtitle: "Explore habitat" }, new Promise(resolve => { finishDiscovery = resolve; }));
+  const opening = view.showPublicationForm(new Promise(resolve => { finishDiscovery = resolve; }));
+  assert.equal(el("title").value, "");
+  assert.equal(el("subtitle").value, "");
+  assert.equal(el("slug").value, "");
+  assert.equal(el("preview-title").textContent, "");
+  assert.equal(el("preview-subtitle").textContent, "");
+  el("title").value = "Amazon priorities";
+  el("title").dispatch("input");
   assert.equal(el("slug").value, "amazon-priorities");
+  assert.equal(el("preview").textContent, "https://viewer.example/maps/amazon-priorities");
+  el("subtitle").value = "  Explore <habitat>  ";
+  el("subtitle").dispatch("input");
+  assert.equal(el("preview-title").textContent, "Amazon priorities");
+  assert.equal(el("preview-subtitle").textContent, "Explore <habitat>");
   const controls = el("visitor-controls");
   const runModels = controls.querySelector('[data-visitor-control="runModels"]');
   assert.equal(controls.querySelector('[data-visitor-control="polygonUploads"]').checked, true);
@@ -525,12 +548,19 @@ test("publication dialog shows separate public and private links after a success
   el("title").value = "New title";
   el("title").dispatch("input");
   assert.equal(el("slug").value, "my-map");
+  assert.equal(el("preview-title").textContent, "New title");
+  assert.equal(el("preview").textContent, "https://viewer.example/maps/my-map");
   finishDiscovery([{id: "raster-clip", title: "Clip a raster"}]);
   await opening;
   finishPrevious([{id: "stale", title: "Previous model"}]);
   await previous;
   assert.equal(runModels.validationMessage, "");
+  el("form").dispatch("submit", { preventDefault() {} });
+  assert.equal(submitted.title, el("preview-title").textContent);
+  assert.equal(submitted.subtitle.trim(), el("preview-subtitle").textContent);
   el("subtitle").value = "";
+  el("subtitle").dispatch("input");
+  assert.equal(el("preview-subtitle").textContent, "");
   el("form").dispatch("submit", { preventDefault() {} });
   assert.deepEqual(submitted, { title: "New title", subtitle: "", slug: "my-map", visitorControls: { version: 1,
     choices: { inspectAndSelect: false, rasterValues: false, featurePicking: false, histogramBox: false, lasso: false,
@@ -598,12 +628,12 @@ test("opening a panel enables just that panel, clearing it also clears opening, 
   assert.equal(choice("mapContents").checked, true);
   assert.equal(catalogOpen.checked, false);
   assert.equal(contentsOpen.checked, true);
-  view.showPublicationForm({ title: "New", subtitle: "" }, []);
+  view.showPublicationForm(Promise.resolve([]));
   const publish = elements.get("#publish-map-visitor-controls");
   publish.toggle(publish.querySelector('[data-visitor-control="catalog"]'));
   elements.get("#publish-map-close").click();
   assert.equal(elements.get("#publish-map-dialog").open, false);
-  await view.showPublicationForm({ title: "New", subtitle: "" }, Promise.resolve([]));
+  await view.showPublicationForm(Promise.resolve([]));
   assert.equal(publish.querySelector('[data-visitor-control="catalog"]').checked, true);
   assert.equal(publish.querySelector('[data-visitor-control="runModels"]').disabled, true);
   assert.equal(publish.querySelector('[data-visitor-group="all"]').checked, true);
