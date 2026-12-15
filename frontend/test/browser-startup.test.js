@@ -30,7 +30,7 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/", ap
      */
     function element(selector) {
         if (!elements.has(selector)) elements.set(selector, Object.assign(new EventTarget(), {
-            selector, hidden: ["#app", "#app-title-hat", "#retry-map-startup"].includes(selector), textContent: "",
+            selector, hidden: ["#app", "#retry-map-startup"].includes(selector), textContent: "",
         }));
         return elements.get(selector);
     }
@@ -107,21 +107,22 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/", ap
     return {start, release, calls, browser, location, element};
 }
 
-test("the Santa hat decorates any site title and stays off published maps", async () => {
-    for (const [path, title, visible] of [
-        ["/", "EOLab", true],
-        ["/", "WWF Resilience Platform", true],
-        ["/", "Regional EOLab", true],
-        ["/", "Atlas", true],
-        ["/maps/survey", "Atlas", false],
-        ["/maps/survey", "WWF Resilience Platform", false],
-        ["/maps/survey", "EOLab", false],
-        ["/admin-eolab/maps/survey/edit", "EOLab", false],
+test("the Santa hat stays visible on the site and when viewing or editing a published map", async () => {
+    for (const [path, title] of [
+        ["/", "EOLab"],
+        ["/", "WWF Resilience Platform"],
+        ["/", "Regional EOLab"],
+        ["/", "Atlas"],
+        ["/maps/survey", "Atlas"],
+        ["/maps/survey", "WWF Resilience Platform"],
+        ["/maps/survey", "EOLab"],
+        [`/maps/survey/edit#${"a".repeat(64)}`, "EOLab"],
+        ["/admin-eolab/maps/survey/edit", "EOLab"],
     ]) {
         const {start, release, element} = startup(path === "/maps/survey", 200, `https://viewer.example${path}`, title);
         release();
         await start();
-        assert.equal(element("#app-title-hat").hidden, !visible, `${title} at ${path}`);
+        assert.equal(element("#app-title-hat").hidden, false, `${title} at ${path}`);
     }
 });
 
