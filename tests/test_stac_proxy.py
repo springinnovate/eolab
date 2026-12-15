@@ -16,6 +16,7 @@ from eolab_app.main import create_app
     [
         ("GET", "/stac/collections/eolab-temporal-datasets/items/era5", False),
         ("GET", "/stac/search", False),
+        ("POST", "/stac/search", False),
         ("POST", "/stac/search", True),
     ],
 )
@@ -86,8 +87,9 @@ def test_stac_proxy_omits_private_source_metadata(
             number_matched_estimate_lookup=exact_count,
         )
     )
-    request_options = {"json": {"fields": {"include": ["assets", "properties.eolab:vector-field-values"]}}} if projected else {}
-    response = client.request(method, path, **request_options)
+    fields = {"include": ["assets", "properties.eolab:vector-field-values"]}
+    search = {"fields": fields} if projected else {}
+    response = client.request(method, path, json=search if method == "POST" else None)
 
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/geo+json"
@@ -105,14 +107,25 @@ def test_stac_proxy_omits_private_source_metadata(
     assert item["assets"]["eolab:temporal-source"]["href"] == private_path
 
 
+@pytest.mark.parametrize(("method", "body"), [("GET", b""), ("POST", b'{"filter":')])
 def test_stac_proxy_preserves_non_json_error(
     configured_environment: None,
     version_file_path: Path,
+    method: str,
+    body: bytes,
 ) -> None:
-    """Preserve an upstream plain-text failure rather than parsing it as metadata."""
+    """Let the provider handle malformed requests and pass through its error.
+
+    Args:
+        configured_environment: Application settings isolated by the fixture.
+        version_file_path: Disposable application version file.
+        method: Public Item Search method.
+        body: Original bytes to forward unchanged.
+    """
 
     def catalog_response(request: httpx2.Request) -> httpx2.Response:
         """Represent an upstream proxy error outside the STAC JSON contract."""
+        assert request.content == body
         return httpx2.Response(503, text="catalog temporarily unavailable")
 
     response = TestClient(
@@ -120,7 +133,7 @@ def test_stac_proxy_preserves_non_json_error(
             version_file_path,
             catalog_transport=httpx2.MockTransport(catalog_response),
         )
-    ).get("/stac/search")
+    ).request(method, "/stac/search", content=body)
 
     assert response.status_code == 503
     assert response.headers["content-type"] == "text/plain; charset=utf-8"
@@ -155,46 +168,69 @@ def test_stac_proxy_forwards_public_read_request(
     assert response.json() == {"collections": []}
 
 
+@pytest.mark.parametrize(
+    ("options", "exclude_inventory"),
+    [
+        ({}, True),
+        ({"collections": ["eolab-mounted-vectors"], "token": "next:page"}, True),
+        ({"collections": ["eolab-mounted-geotiffs", "eolab-mounted-vectors"]}, True),
+        ({"collections": ["eolab-mounted-geotiffs"]}, False),
+        ({"fields": {"include": ["id"], "exclude": ["assets"]}}, False),
+    ],
+)
 def test_stac_proxy_forwards_item_search(
     configured_environment: None,
     version_file_path: Path,
+    options: dict[str, Any],
+    exclude_inventory: bool,
 ) -> None:
-    """Forward standard POST Item Search without exposing write endpoints."""
+    """Keep private vector suggestions out of ordinary upstream search pages.
+
+    Args:
+        configured_environment: Application settings isolated by the fixture.
+        version_file_path: Disposable application version file.
+        options: Public search scope, pagination or explicit field selection.
+        exclude_inventory: Whether to request an internal field exclusion.
+    """
+    search = {
+        "limit": 20,
+        "filter-lang": "cql2-json",
+        "filter": {"op": "like", "args": [{"property": "title"}, "%2004%"]},
+        **options,
+    }
+    upstream = search.copy()
+    if exclude_inventory:
+        upstream["fields"] = {"exclude": ["properties.eolab:vector-field-values"]}
+    public_type = "application/json" if "fields" in search else "application/geo+json"
 
     async def number_matched_is_estimated(
         search_request_body: bytes,
         number_matched: int,
     ) -> bool:
-        assert json.loads(search_request_body) == {
-            "limit": 20,
-            "filter-lang": "cql2-json",
-            "filter": {
-                "op": "like",
-                "args": [{"property": "title"}, "%2004%"],
-            },
-        }
+        """Verify the count lookup receives the public query and provider total."""
+        assert json.loads(search_request_body) == search
         assert number_matched == 106967
         return True
 
     def catalog_response(request: httpx2.Request) -> httpx2.Response:
+        """Echo the provider's field-dependent media type and pagination bodies."""
         assert request.method == "POST"
         assert str(request.url) == "http://stac-api:8080/search"
-        assert json.loads(request.content) == {
-            "limit": 20,
-            "filter-lang": "cql2-json",
-            "filter": {
-                "op": "like",
-                "args": [{"property": "title"}, "%2004%"],
-            },
-        }
+        assert json.loads(request.content) == upstream
+        media_type = "application/json" if "fields" in upstream else public_type
         return httpx2.Response(
             200,
             json={
                 "type": "FeatureCollection",
                 "features": [],
                 "numberMatched": 106967,
+                "links": [
+                    {"rel": "self", "type": media_type},
+                    {"rel": "next", "body": {**upstream, "token": "next:abc"}},
+                    {"rel": "previous", "body": {**upstream, "token": "prev:xyz"}},
+                ],
             },
-            headers={"Content-Type": "application/geo+json"},
+            headers={"Content-Type": media_type},
         )
 
     response = TestClient(
@@ -203,25 +239,20 @@ def test_stac_proxy_forwards_item_search(
             catalog_transport=httpx2.MockTransport(catalog_response),
             number_matched_estimate_lookup=number_matched_is_estimated,
         )
-    ).post(
-        "/stac/search",
-        json={
-            "limit": 20,
-            "filter-lang": "cql2-json",
-            "filter": {
-                "op": "like",
-                "args": [{"property": "title"}, "%2004%"],
-            },
-        },
-    )
+    ).post("/stac/search", json=search)
 
     assert response.status_code == 200
-    assert response.headers["content-type"] == "application/geo+json"
+    assert response.headers["content-type"] == public_type
     assert response.headers["x-eolab-number-matched-estimated"] == "true"
     assert response.json() == {
         "type": "FeatureCollection",
         "features": [],
         "numberMatched": 106967,
+        "links": [
+            {"rel": "self", "type": public_type},
+            {"rel": "next", "body": {**search, "token": "next:abc"}},
+            {"rel": "previous", "body": {**search, "token": "prev:xyz"}},
+        ],
     }
 
 
