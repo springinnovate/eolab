@@ -612,10 +612,13 @@ def test_catalog_inventory_filters_and_groups() -> None:
         "bbox": [-180, -90, 180, 90],
         "properties": {
             "title": "Flood",
+            "datetime": "2020-05-04T00:00:00Z",
+            "eolab:time_basis": "observation",
             "eolab:metadata": {
                 "categories": ["Water", "Climate"],
                 "discovery": {
                     "product_families": ["River Atlas", "river atlas"],
+                    "measurements": ["Water use (ML/day)"],
                     "contributions": ["Hazard", "Exposure"],
                     "scope": "near-global",
                 },
@@ -645,12 +648,14 @@ def test_catalog_inventory_filters_and_groups() -> None:
         "bbox": [-180, -90, 0, 180, 90, 50],
         "properties": {
             "title": "Flood",
+            "datetime": "2024-05-04T00:00:00Z",
+            "eolab:time_basis": "modified",
             "eolab:metadata": {
                 "risks": ["River flood"],
                 "discovery": {
                     "product_families": ["ISIMIP3b"],
                     "scenarios": ["Historical", "SSP3-7.0"],
-                    "measurements": ["Flooded fraction"],
+                    "measurements": ["Flooded fraction", "Water use (mL/day)"],
                     "related_risks": ["Extreme precipitation"],
                 },
             },
@@ -744,7 +749,11 @@ def test_catalog_inventory_filters_and_groups() -> None:
             scenarios = await search(SearchDatasets(group_by="scenario"))
             assert scenarios["groups"] == {"historical": 1, "ssp3-7.0": 1}
             measures = await search(SearchDatasets(group_by="measurement"))
-            assert measures["groups"] == {"flooded fraction": 1}
+            assert measures["groups"] == {
+                "Flooded fraction": 1,
+                "Water use (ML/day)": 1,
+                "Water use (mL/day)": 1,
+            }
             risks = await search(SearchDatasets(group_by="risk"))
             assert risks["groups"] == {"river flood": 1}
             records.clear()
@@ -781,6 +790,8 @@ def test_catalog_inventory_filters_and_groups() -> None:
             assert [r["groups"] for r in rows] == [["climate", "hazards", "water"], []]
             assert [r["scope"] for r in rows] == ["near-global", None]
             assert [r["dataset_kind"] for r in rows] == ["raster", "temporal"]
+            assert rows[0]["observation_dates"] == {"datetime": "2020-05-04T00:00:00Z"}
+            assert "observation_dates" not in rows[1]
             assert "private-" not in json.dumps(rows)
             assert requests[-2:] == requests[:2]
             records[:] = [world]

@@ -256,6 +256,11 @@ test("expand current matches outside the citations, page through groups and keep
         kind:"dataset",dataset_kind:"temporal",collection:"series",id:String(index),title:index < 2 ? "Depth" : "Flood " + index,
         groups:index === 0 ? ["flood","heat"] : ["flood"],scope:"global",
     }));
+    matches[2].title = matches[3].title = matches[4].title = "Rain";
+    matches[2].observation_dates = {datetime:"2020-05-04T00:00:00Z"};
+    matches[3].observation_dates = matches[4].observation_dates = {
+        start_datetime:"2021-05-01T00:00:00Z",end_datetime:"2021-05-31T00:00:00Z",
+    };
     matches.push({...matches[0],id:"57",title:"<b>Unlabeled</b>",groups:[],scope:null});
     const opened = [], requests = [];
     let action = "add", finish;
@@ -318,6 +323,11 @@ test("expand current matches outside the citations, page through groups and keep
     await toggle(flood);
     assert.equal(flood.querySelectorAll("button").length, 51);
     assert.equal(flood.querySelector("button").textContent, "Depth (time series · 0)");
+    const rain = flood.querySelectorAll("button").slice(4, 10);
+    assert.equal(rain[0].textContent, "Rain (2020-05-04 00:00:00 UTC)");
+    assert.match(rain[1].getAttribute("aria-label"), /Rain \(2020-05-04 00:00:00 UTC\)/);
+    assert.equal(rain[2].textContent, "Rain (2021-05-01 00:00:00 UTC to 2021-05-31 00:00:00 UTC) (time series · 3)");
+    assert.notEqual(rain[2].textContent, rain[4].textContent);
     const other = groups[labels.indexOf("Unknown coverage (1)")];
     await toggle(other);
     assert.equal(other.querySelector("button").textContent, "<b>Unlabeled</b>");
@@ -336,6 +346,16 @@ test("expand current matches outside the citations, page through groups and keep
     panel.refreshDatasets();
     assert.equal(map.textContent, "On map");
     assert.equal(requests.length, 3);
+    search.group_by = "measurement";
+    matches[0].groups = ["mL/day", "ML/day"];
+    get("ask-question").value = "Group by measurement";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const measurements = get("ask-transcript").children[3].querySelector("details");
+    await toggle(measurements);
+    const units = measurements.querySelectorAll("details").map(group => group.querySelector("summary").textContent);
+    assert.ok(units.includes("mL/day (1)"));
+    assert.ok(units.includes("ML/day (1)"));
     panel.resetContext();
     assert.equal(answer.querySelector("details"), null);
     panel.destroy();

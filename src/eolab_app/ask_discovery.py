@@ -274,6 +274,24 @@ def _discovery_metadata(source: dict[str, Any], *, summary: bool) -> dict[str, A
     return labels
 
 
+def _catalog_and_observation_dates(
+    props: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Return observation times without presenting a file date as a measurement.
+
+    Args:
+        props: Public Catalog item properties.
+
+    Returns:
+        All Catalog dates and, separately, the observation instant or coverage
+        interval if known.
+    """
+    dates = _selected_fields(props, ("datetime", "start_datetime", "end_datetime"))
+    if props.get("eolab:time_basis") == "observation" or "start_datetime" in dates:
+        return dates, dates
+    return dates, None
+
+
 def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str, Any]:
     """Describe what a public Catalog record measures and how it can be used.
 
@@ -314,17 +332,15 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     columns = props.get("table:columns") or []
     bands = (item.get("assets") or {}).get("data", {}).get("raster:bands", [])
     variables = props.get("cube:variables") or {}
-    dates = _selected_fields(props, ("datetime", "start_datetime", "end_datetime"))
-    basis = props.get("eolab:time_basis")
-    observed = basis == "observation" or "start_datetime" in dates
     access = props.get(PUBLIC_ACCESS_KEY)
     description = curated.get("description") or props.get("description") or ""
+    dates, observations = _catalog_and_observation_dates(props)
     measurement_limit = 2 if summary else 24
     details: dict[str, Any] = {
         **_discovery_metadata(props, summary=summary),
         "description": description[: 320 if summary else 2000] or None,
         "coverage_bbox": item.get("bbox"),
-        "observation_dates": dates if observed else None,
+        "observation_dates": observations,
         "resolution": _read_grid_resolution(props),
         "access": (
             _selected_fields(
@@ -369,7 +385,7 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     if summary:
         return {key: value for key, value in details.items() if value is None or value}
     details["catalog_dates"] = dates
-    details["time_basis"] = basis
+    details["time_basis"] = props.get("eolab:time_basis")
     return details
 
 
@@ -592,6 +608,7 @@ def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str
 
     Returns:
         Distinct labels, or an empty set for an unclassified dataset.
+        Measurement labels preserve case because units are case-sensitive.
         Risk and category include public assets as in Catalog search.
         A supporting file cannot establish the dataset's own product
         family, scope, scenario, contribution or measured quantities.
@@ -627,7 +644,10 @@ def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str
             isinstance(value, str) for value in values
         ):
             raise ValueError("Invalid Catalog labels.")
-        labels.update(value.strip().casefold() for value in values if value.strip())
+        for value in values:
+            label = value.strip()
+            if label:
+                labels.add(label if group_by == "measurement" else label.casefold())
     return labels
 
 
@@ -682,11 +702,14 @@ def _result_row(
         group_by: Inventory grouping, or None for an ordinary search.
 
     Returns:
-        Public identity, title, data type, reviewed scope and group membership.
+        Public identity, title, observation dates when known, data type,
+        reviewed scope and group membership.
         Missing coverage stays unknown even for a world-sized bounding box.
     """
+    _, observations = _catalog_and_observation_dates(item["properties"])
     return {
         **_dataset_reference(item).model_dump(exclude_none=True),
+        **({"observation_dates": observations} if observations else {}),
         "dataset_kind": next(iter(_inventory_labels(item, "kind")), None),
         "scope": next(iter(_inventory_labels(item, "scope")), None),
         "groups": sorted(_inventory_labels(item, group_by)) if group_by else [],
