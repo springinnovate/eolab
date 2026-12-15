@@ -13,7 +13,7 @@ from eolab_app.diagnostics.service import (
 )
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
-from tests.diagnostics_support import VALID_METRICS
+from tests.diagnostics_support import VALID_METRICS, empty_wms_styles
 
 
 def test_bounded_response_rejects_one_oversized_stream_chunk() -> None:
@@ -97,7 +97,7 @@ def test_diagnostics_cache_never_substitutes_stale_values_after_failed_refresh(
                 text=VALID_METRICS,
                 headers={"content-type": "text/plain"},
             )
-        return httpx2.Response(200, text="<WMS_Capabilities/>")
+        return empty_wms_styles()
 
     async def sample_three_times() -> tuple[str, str, str]:
         async with httpx2.AsyncClient(
@@ -165,7 +165,7 @@ def test_distinct_heap_samples_and_current_queue(monkeypatch: pytest.MonkeyPatch
     def respond(request: httpx2.Request) -> httpx2.Response:
         """Return the current heap percentage and healthy WMS readiness."""
         if request.url.port != 9404:
-            return httpx2.Response(200, text="<WMS_Capabilities/>")
+            return empty_wms_styles()
         document = VALID_METRICS.replace("2.68435456E8", str(heap))
         document = document.replace("5.36870912E8", "100").replace("1.073741824E9", "100")
         return httpx2.Response(200, text=document)

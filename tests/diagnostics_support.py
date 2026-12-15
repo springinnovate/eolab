@@ -1,4 +1,19 @@
-"""Shared JMX exporter document for diagnostics contract tests."""
+"""Shared WMS and JMX responses for diagnostics contract tests."""
+
+import httpx2
+
+
+def empty_wms_styles() -> httpx2.Response:
+    """Simulate a successful workspace GetStyles request with an empty layer list.
+
+    Returns:
+        A new response with the empty SLD and media type served by GeoServer.
+    """
+    return httpx2.Response(
+        200,
+        text='<sld:StyledLayerDescriptor xmlns:sld="http://www.opengis.net/sld" version="1.0.0"/>',
+        headers={"content-type": "application/vnd.ogc.sld+xml"},
+    )
 
 
 VALID_METRICS = """

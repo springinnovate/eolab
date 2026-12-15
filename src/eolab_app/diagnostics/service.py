@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from xml.etree import ElementTree
 
 import httpx2
 
@@ -123,7 +124,7 @@ class RenderingDiagnosticsService:
         """
         self._client = client
         self._metrics_url = metrics_url
-        self._capabilities_url = f"{geoserver_url.rstrip('/')}/eolab/wms"
+        self._wms_url = f"{geoserver_url.rstrip('/')}/eolab/wms"
         self._request_tracker = request_tracker
         self._queue_snapshot = queue_snapshot
         self._cache_lock = asyncio.Lock()
@@ -248,41 +249,36 @@ class RenderingDiagnosticsService:
         return response_body.decode("utf-8")
 
     async def _probe_wms_readiness(self) -> None:
-        """Confirm WMS readiness from its bounded XML document prefix.
+        """Check workspace WMS dispatch without inspecting any published layer.
+
+        GeoServer returns an empty StyledLayerDescriptor for an explicitly
+        empty GetStyles layer list. Omitting the parameter changes the request.
 
         Raises:
-            RenderingDiagnosticsError: If WMS does not return a successful
-                capabilities document within the response-size bound.
+            RenderingDiagnosticsError: If WMS does not return a bounded empty SLD.
             httpx2.RequestError: If the internal request fails.
         """
+        sld_type = "application/vnd.ogc.sld+xml"
         async with self._client.stream(
             "GET",
-            self._capabilities_url,
+            self._wms_url,
             params={
                 "service": "WMS",
-                "version": "1.3.0",
-                "request": "GetCapabilities",
+                "version": "1.1.1",
+                "request": "GetStyles",
+                "layers": "",
             },
-            headers={"accept": "application/xml"},
+            headers={"accept": sld_type},
         ) as response:
             if response.status_code in {502, 503}:
                 raise _WmsDown("WMS is unavailable")
-            if not response.is_success:
-                raise RenderingDiagnosticsError(
-                    "The internal WMS service is unavailable"
-                )
-            document_prefix = bytearray()
-            async for chunk in response.aiter_bytes(
-                chunk_size=DIAGNOSTICS_STREAM_CHUNK_BYTES
-            ):
-                document_prefix.extend(chunk)
-                if (
-                    b"<WMS_Capabilities" in document_prefix
-                    or b"<WMT_MS_Capabilities" in document_prefix
-                ):
-                    return
-                if len(document_prefix) > DIAGNOSTICS_RESPONSE_LIMIT_BYTES:
-                    break
-        raise RenderingDiagnosticsError(
-            "WMS readiness returned an unexpected document"
-        )
+            media_type = response.headers.get("content-type", "").partition(";")[0]
+            if response.status_code != 200 or media_type.lower() != sld_type:
+                raise RenderingDiagnosticsError("Unexpected WMS readiness response")
+            document = await _read_bounded_response(response, maximum_bytes=4096)
+        try:
+            root = ElementTree.fromstring(document.decode("utf-8"))
+        except (ElementTree.ParseError, UnicodeDecodeError) as error:
+            raise RenderingDiagnosticsError("Invalid WMS readiness XML") from error
+        if root.tag != "{http://www.opengis.net/sld}StyledLayerDescriptor" or len(root):
+            raise RenderingDiagnosticsError("Expected an empty WMS style document")
