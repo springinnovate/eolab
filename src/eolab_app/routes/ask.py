@@ -1,15 +1,23 @@
 """Expose the site-funded adviser to browsers with active AskEO access."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
 import json
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from eolab_app.ask import AskAdviser, AskAnswer, AskError, AskQuestion, AskWorkspace
+from eolab_app.ask import (
+    AskAdviser,
+    AskAnswer,
+    AskError,
+    AskQuestion,
+    AskWorkspace,
+    CatalogSearch,
+)
 from eolab_app.ask_discovery import AskDiscovery
 from eolab_app.catalog_keys import SESSION_COOKIE, CatalogKeyError, CatalogKeyStore
 from eolab_app.routes.browser_identity import get_browser_owner_hash
@@ -18,12 +26,18 @@ from eolab_app.routes.http_disconnect import (
     run_until_http_disconnect,
 )
 
+_STREAM_HEADERS = {
+    "Cache-Control": "private, no-store, no-transform",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+}
+
 
 class AskResponse(Response):
     """Send provisional text and one final answer or error as newline-delimited JSON.
 
     Each delta adds text to the current preview. A reset discards that preview
-    before a lookup. Only done contains the verified answer and references.
+    before a lookup. Only done contains the verified answer, references and filters.
     Errors before the first record retain their ordinary HTTP status and body.
     """
 
@@ -40,13 +54,7 @@ class AskResponse(Response):
             updates: Adviser output for this single browser request.
             lookups: Owner of verified references found during this question.
         """
-        super().__init__(
-            headers={
-                "Cache-Control": "private, no-store, no-transform",
-                "X-Accel-Buffering": "no",
-                "X-Content-Type-Options": "nosniff",
-            }
-        )
+        super().__init__(headers=_STREAM_HEADERS)
         del self.headers["content-length"]
         self.updates = updates
         self.lookups = lookups
@@ -136,36 +144,114 @@ def create_ask_router(
         discovery: Create a fresh lookup and citation scope for this visitor's question.
 
     Returns:
-        Same-origin status and question routes.
+        Same-origin status, question and Catalog result routes.
     """
     router = APIRouter(prefix="/api/ask", tags=["AskEO"])
 
-    @router.get("/status")
-    async def status(request: Request, response: Response) -> dict[str, bool]:
-        """Return site availability and whether this browser may use the adviser."""
-        response.headers["Cache-Control"] = "private, no-store"
-        enabled = adviser.settings.enabled
+    async def has_access(request: Request) -> bool:
+        """Check this browser's active AskEO permission without reserving a call.
+
+        Args:
+            request: Browser request carrying the current key session.
+
+        Returns:
+            True if the site and this session allow AskEO.
+
+        Raises:
+            HTTPException: The session's keys could not be checked.
+        """
+        if not adviser.settings.enabled:
+            return False
         try:
-            access = (
-                enabled
-                and (
-                    await asyncio.to_thread(
-                        keys.browser_access, request.cookies.get(SESSION_COOKIE)
-                    )
-                ).ask_enabled
+            access = await asyncio.to_thread(
+                keys.browser_access, request.cookies.get(SESSION_COOKIE)
             )
         except CatalogKeyError as error:
             raise HTTPException(
                 error.status, str(error), headers={"Cache-Control": "no-store"}
             ) from error
-        return {"enabled": enabled, "authorized": access}
+        return access.ask_enabled
+
+    @router.get("/status")
+    async def status(request: Request, response: Response) -> dict[str, bool]:
+        """Report site availability and the browser's current AskEO access.
+
+        Args:
+            request: Browser request with the key session.
+            response: Set private cache controls on this status response.
+
+        Returns:
+            Site and browser availability flags.
+
+        Raises:
+            HTTPException: The session's keys could not be checked.
+        """
+        response.headers["Cache-Control"] = "private, no-store"
+        return {
+            "enabled": adviser.settings.enabled,
+            "authorized": await has_access(request),
+        }
+
+    @router.post(
+        "/results",
+        response_class=StreamingResponse,
+        responses={200: {"content": {AskResponse.media_type: {}}}},
+    )
+    async def expand_results(
+        criteria: CatalogSearch, request: Request
+    ) -> StreamingResponse:
+        """Read current matches for one search without calling the adviser.
+
+        Args:
+            criteria: Untrusted filters from an expanded answer.
+            request: Same-origin request with the browser's current key session.
+
+        Returns:
+            Private newline-delimited JSON batches. Only a final done record
+            establishes completeness. Discard batches on error or disconnect.
+
+        Raises:
+            HTTPException: The request origin or AskEO access check failed.
+        """
+
+        async def records() -> AsyncIterator[bytes]:
+            """Stream public matches and terminate incomplete searches with an error.
+
+            Yields:
+                Encoded batches followed by a completion or failure record.
+            """
+            lookups = discovery(AskWorkspace())
+            try:
+                async with asyncio.timeout(60):
+                    async for batch in lookups.result_batches(criteria):
+                        yield (
+                            json.dumps({"type": "matches", "matches": batch}) + "\n"
+                        ).encode()
+            except (TimeoutError, AskError, CatalogKeyError):
+                yield b'{"type":"error","detail":"Could not load all Catalog results."}\n'
+                return
+            yield b'{"type":"done"}\n'
+
+        stream = StreamingResponse(
+            records(),
+            media_type=AskResponse.media_type,
+            headers=_STREAM_HEADERS,
+        )
+        get_browser_owner_hash(request, stream, mutation_header="X-EOLab-Ask")
+        if not await has_access(request):
+            raise HTTPException(
+                403,
+                "Enter an EOLab key with AskEO access.",
+                headers={"Cache-Control": "no-store"},
+            )
+        return stream
 
     @router.post("/messages", status_code=200, response_class=AskResponse)
     async def answer_question(question: AskQuestion, request: Request) -> AskResponse:
         """Stream an answer with tool choices and citations from the same question.
 
         Args:
-            question: Current map, recent messages with untrusted citation hints
+            question: Current map, recent messages with untrusted citation and search hints
                 and the visitor's question.
             request: Same-origin request carrying the browser's key session.
 

@@ -7,7 +7,7 @@ from contextlib import nullcontext
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx2
 from fastapi import FastAPI
@@ -330,7 +330,9 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
         )
 
     async def exercise() -> None:
-        """Send a browser question through the route and check the final citation."""
+        """Check the final citation and expand even the groups that did not fit."""
+        keys = Mock(spec=CatalogKeyStore)
+        keys.browser_access.return_value.ask_enabled = True
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(transport)
         ) as client:
@@ -342,7 +344,7 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                         client,
                         calls.append,
                     ),
-                    CatalogKeyStore(),
+                    keys,
                     lambda workspace: AskDiscovery(
                         workspace,
                         client,
@@ -376,9 +378,57 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                         "eolab-mounted-geotiffs",
                         "0",
                     )
-        assert len(calls) == 2
-        assert len(pages) == 9
-        assert all("filter" not in page for page in pages)
+                assert len(calls) == 2
+                assert len(pages) == 9
+                assert all("filter" not in page for page in pages)
+                (search,) = reply["searches"]
+                assert search["group_by"] == "risk" and "cursor" not in search
+                path = "/api/ask/results"
+                headers = {"X-EOLab-Ask": "1"}
+                assert browser.post(path, json=search).status_code == 403
+                for extra in (
+                    {"cursor": "page-1"},
+                    {"prior": 1},
+                    {"semantic": True},
+                    {"query": "word " * 11},
+                    {"url": "https://unused"},
+                ):
+                    assert (
+                        browser.post(
+                            path, headers=headers, json={**search, **extra}
+                        ).status_code
+                        == 422
+                    )
+                assert len(pages) == 9
+                records[-1]["properties"]["title"] = "Updated stations"
+                expanded = browser.post(path, headers=headers, json=search)
+                assert expanded.status_code == 200
+                assert "no-store" in expanded.headers["cache-control"]
+                updates = [json.loads(line) for line in expanded.iter_lines()]
+                assert updates.pop() == {"type": "done"}
+                rows = [row for update in updates for row in update["matches"]]
+                assert len(rows) == 262
+                assert {(r["collection"], r["id"]) for r in rows} == {
+                    (r["collection"], r["id"]) for r in records
+                }
+                assert (
+                    rows[-1]["title"] == "Updated stations" and rows[-1]["groups"] == []
+                )
+                assert rows[-2]["groups"] == ["flood", "heat"]
+                if many_labels:
+                    assert "local hazard 259" in rows[259]["groups"]
+                assert len(pages) == 18
+                keys.browser_access.return_value.ask_enabled = False
+                assert (
+                    browser.post(path, headers=headers, json=search).status_code == 403
+                )
+                assert len(pages) == 18 and len(calls) == 2
+                keys.browser_access.return_value.ask_enabled = True
+                del records[-1]["id"]
+                incomplete = browser.post(path, headers=headers, json=search)
+                phases = [json.loads(line)["type"] for line in incomplete.iter_lines()]
+                assert phases == ["matches"] * 8 + ["error"]
+                assert len(calls) == 2
 
     asyncio.run(exercise())
 
@@ -429,10 +479,12 @@ def test_dataset_followups() -> None:
             }
         else:
             assert all("datasets" not in message for message in body["input"])
+            if pages:
+                assert '"1":{"query":"population"}' in body["input"][-3]["content"]
             output = {
                 "type": "function_call",
                 "name": "search_catalog",
-                "arguments": '{"query":"population"}',
+                "arguments": '{"prior":1}' if pages else '{"query":"population"}',
                 "call_id": "search",
             }
         return httpx2.Response(
@@ -485,6 +537,7 @@ def test_dataset_followups() -> None:
                     {
                         "role": "assistant",
                         "text": first["answer"],
+                        "searches": first["searches"],
                         "datasets": [
                             {"collection": "census", "id": "2020", "position": 2},
                             {"collection": "census", "id": "2015", "position": 3},
@@ -498,6 +551,7 @@ def test_dataset_followups() -> None:
                 assert response.status_code == 200
                 second = response.json()
                 assert second["answer"] == "Population [1] adds a projection."
+                assert second["searches"] == first["searches"]
                 assert [r["collection"] for r in second["references"]] == ["forecast"]
                 assert [m.get("shown") for m in pages[1]] == [
                     [{"answers_ago": 1, "position": 3}],
@@ -539,6 +593,17 @@ def test_dataset_followups() -> None:
                     {"role": "user", "text": "Find it", "datasets": [hint]}
                 ]
                 assert browser.post(path, json=data).status_code == 422
+                data["history"] = [{"role": "user", "text": "Hi", "searches": [{}]}]
+                assert browser.post(path, json=data).status_code == 422
+                for invalid_searches in ([{"cursor": "page-1"}], [{}] * 8):
+                    data["history"] = [
+                        {
+                            "role": "assistant",
+                            "text": "Hi",
+                            "searches": invalid_searches,
+                        }
+                    ]
+                    assert browser.post(path, json=data).status_code == 422
                 assert len(reservations) == 6
 
     asyncio.run(exercise())

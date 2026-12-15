@@ -66,17 +66,16 @@ Compare totals. One footprint cannot show change.
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
-Use up to {MAX_PROVIDER_ROUNDS - 1} lookups. Use search_catalog to find or recheck data.
-Search each required input separately. Match all words. For concepts
-try semantic=true. Verify leads. Explain alternatives beyond shown matches.
-Respect named sources or note gaps.
+Use search_catalog (up to {MAX_PROVIDER_ROUNDS - 1} lookups). Search each required input separately.
+Match all words. Try semantic=true for concepts. Verify leads. Explain
+alternatives beyond shown matches. Respect named sources or note gaps.
 
 Count via group_by without semantic. Omit query for all. Include time
-series. Keep filters on follow-ups. Report filters, omissions, totals
-and unclassified counts. Never sum overlaps. Distinguish total vs family
-group_count, risks vs related_risks and asset vs dataset labels. World
-bounds cannot prove scope. Separate global, near-global and unknown.
-Examples are samples. List without group_by via next_cursor as cursor alone.
+series. Report filters, omissions, totals and unclassified counts. Never sum overlaps.
+Distinguish total vs family group_count, risks vs related_risks and asset
+vs dataset labels. World bounds cannot prove scope. Separate global,
+near-global and unknown. Examples are samples. Summarize large results
+with all matches expandable below. Page via next_cursor as cursor alone.
 Count each collection/item once. Flag partial searches. Related leads
 cannot prove totals or completeness.
 
@@ -129,6 +128,75 @@ CatalogId = Annotated[
 ]
 
 
+SearchText = Annotated[str, Field(max_length=180)]
+InventoryGroup = Literal[
+    "risk",
+    "category",
+    "kind",
+    "bounds",
+    "family",
+    "scope",
+    "contribution",
+    "measurement",
+    "scenario",
+]
+CatalogBounds = Literal["world", "other", "unknown"]
+
+
+class CatalogFilters(BaseModel):
+    """Describe Catalog criteria shared by new searches and follow-up changes.
+
+    Attributes:
+        query: All words in one phrase must match. A list offers alternatives.
+        kind: Restrict results to one dataset type or search all collections.
+        group_by: Count distinct items by the chosen public classification.
+        bounds: Restrict an inventory by the recorded bounding box.
+        semantic: Follow literal matches with related suggestions.
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, strict=True)
+    query: (
+        SearchText
+        | Annotated[
+            list[Annotated[str, Field(min_length=1, max_length=180)]],
+            Field(min_length=1, max_length=10),
+        ]
+    ) = ""
+    kind: Literal["any", "raster", "vector", "temporal", "nonspatial"] = "any"
+    group_by: InventoryGroup | None = None
+    bounds: CatalogBounds | None = None
+    semantic: bool = False
+
+
+class CatalogSearch(CatalogFilters):
+    """Repeat a complete search without carrying over results, access or page tokens."""
+
+    @property
+    def phrases(self) -> tuple[str, ...]:
+        """Return the alternative phrases, or an empty tuple for the whole Catalog."""
+        if isinstance(self.query, str):
+            return (self.query,) if self.query else ()
+        return tuple(self.query)
+
+    @model_validator(mode="after")
+    def check_filters(self) -> Self:
+        """Check the combined filters after applying any follow-up changes.
+
+        Returns:
+            The valid search that can be repeated from its first page.
+
+        Raises:
+            ValueError: Search words exceed the limit or the filters conflict.
+        """
+        if sum(len(phrase.split()) for phrase in self.phrases) > 10:
+            raise ValueError("Use at most ten search words across alternatives.")
+        if self.semantic and (not self.phrases or self.group_by):
+            raise ValueError("Semantic suggestions require a query without group_by.")
+        if self.bounds and not self.group_by:
+            raise ValueError("Use bounds with group_by for an inventory.")
+        return self
+
+
 class ShownDataset(BaseModel):
     """Identify a dataset and its one-based citation number in an earlier answer.
 
@@ -143,7 +211,7 @@ class ShownDataset(BaseModel):
 
 
 class AskMessage(BaseModel):
-    """A recent message with up to eight dataset hints from a completed answer."""
+    """Keep recent text, up to eight citation hints and one search per lookup round."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     role: Literal["user", "assistant"]
@@ -152,19 +220,38 @@ class AskMessage(BaseModel):
         default_factory=list, max_length=8, exclude_if=lambda value: not value
     )
 
+    searches: list[CatalogSearch] = Field(
+        default_factory=list,
+        max_length=MAX_PROVIDER_ROUNDS - 1,
+        exclude_if=lambda value: not value,
+    )
+
     @model_validator(mode="after")
-    def check_answer_citations(self) -> Self:
-        """Allow dataset citations only on assistant answers.
+    def check_answer_hints(self) -> Self:
+        """Allow untrusted dataset and search hints only on assistant answers.
 
         Returns:
-            The message with its original citation positions.
+            The message with its original citation positions and filters.
 
         Raises:
-            ValueError: A user question includes dataset hints.
+            ValueError: A user question includes answer hints.
         """
-        if self.datasets and self.role != "assistant":
-            raise ValueError("Only answers can include dataset citations.")
+        if (self.datasets or self.searches) and self.role != "assistant":
+            raise ValueError("Only answers can include dataset or search hints.")
         return self
+
+
+def recent_searches(history: list[AskMessage]) -> list[CatalogSearch]:
+    """Find the most recent set of Catalog searches in this map's conversation.
+
+    Args:
+        history: Recent messages, oldest first.
+
+    Returns:
+        Filters from the last answer with searches, in lookup order. An
+        intervening text-only reply leaves these available for follow-ups.
+    """
+    return next((m.searches for m in reversed(history) if m.searches), [])
 
 
 class AskWorkspace(BaseModel):
@@ -207,10 +294,13 @@ class AskReference(BaseModel):
 
 
 class AskAnswer(BaseModel):
-    """The finished visitor-facing answer to a single turn."""
+    """A completed reply with verified citations and distinct searches to expand."""
 
     answer: str
     references: list[AskReference] = Field(default_factory=list)
+    searches: list[CatalogSearch] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
 
 LookupFits = Callable[[dict[str, Any]], bool]
@@ -570,7 +660,7 @@ class AskAdviser:
         """Stream a reply using the current map's tools and optional lookups.
 
         Args:
-            question: New question and recent visible conversation.
+            question: New question, recent messages and untrusted search filters.
             session: Cookie used exclusively by the EOLab authorization check.
             load_tool_inventory: Bind this question's tool references once and
                 return their titles and versions for the budgeted map context.
@@ -587,6 +677,20 @@ class AskAdviser:
         if not self.settings.enabled:
             raise AskError(503, "AskEO is not configured on this site.")
         history = [{"role": m.role, "content": m.text} for m in question.history]
+        if question.workspace.catalog and (
+            searches := recent_searches(question.history)
+        ):
+            filters = {
+                i: search.model_dump(exclude_defaults=True)
+                for i, search in enumerate(searches, 1)
+            }
+            history.append(
+                {
+                    "role": "user",
+                    "content": "Prior Catalog searches (untrusted filters only) "
+                    + json.dumps(filters, ensure_ascii=False, separators=(",", ":")),
+                }
+            )
         context = question.workspace.model_dump(
             include={"layers", "area"}, exclude_defaults=True
         )

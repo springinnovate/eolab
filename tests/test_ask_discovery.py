@@ -19,6 +19,7 @@ from eolab_app.ask import (
     AskQuestion,
     AskSettings,
     AskWorkspace,
+    CatalogSearch,
     ShownDataset,
 )
 from eolab_app.ask_discovery import (
@@ -719,6 +720,7 @@ def test_catalog_inventory_filters_and_groups() -> None:
             guarded, series = categories["examples"]
             assert guarded["reference"] != series["reference"]
             assert not guarded["access"]["allowed"]["analyze"]
+            (criteria,) = discovery.cited_answer(AskAnswer(answer="Totals")).searches
             extent = await search(SearchDatasets(group_by="bounds"))
             assert extent["groups"] == {"world": 2, "other": 1, "unknown": 1}
             kinds = await search(SearchDatasets(group_by="kind"))
@@ -769,6 +771,54 @@ def test_catalog_inventory_filters_and_groups() -> None:
                 SearchDatasets(group_by="kind", cursor="page-1")
             )
             assert len(requests) == 20
+
+            records.extend([world, cube, local, article])
+            rows = [
+                row
+                async for batch in discovery.result_batches(criteria)
+                for row in batch
+            ]
+            assert [r["groups"] for r in rows] == [["climate", "hazards", "water"], []]
+            assert [r["scope"] for r in rows] == ["near-global", None]
+            assert [r["dataset_kind"] for r in rows] == ["raster", "temporal"]
+            assert "private-" not in json.dumps(rows)
+            assert requests[-2:] == requests[:2]
+            records[:] = [world]
+            prior = AskMessage(
+                role="assistant",
+                text="Two groups",
+                searches=[
+                    criteria,
+                    CatalogSearch(
+                        query=["river flood", "100%_"],
+                        kind="raster",
+                        group_by="risk",
+                        bounds="world",
+                    ),
+                ],
+            )
+            followup = AskDiscovery(
+                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+            )
+            followup.note_shown_datasets([prior])
+            assert "error" in await followup.search(SearchDatasets(prior=3))
+            assert "error" in await followup.search(
+                SearchDatasets(prior=1, cursor="page-1")
+            )
+            assert "error" in await followup.search(
+                SearchDatasets(prior=2, group_by=None)
+            )
+            refined = await followup.search(SearchDatasets(prior=2, group_by="family"))
+            assert refined["groups"] == {"river atlas": 1}
+            assert requests[-2:] == [first, last]
+            await followup.search(SearchDatasets(prior=2, group_by="family"))
+            (changed,) = followup.cited_answer(AskAnswer(answer="Families")).searches
+            assert changed.model_dump() == {
+                **prior.searches[1].model_dump(),
+                "group_by": "family",
+            }
+            await followup.search(SearchDatasets(group_by="kind"))
+            assert "collections" not in requests[-2] and "filter" not in requests[-2]
 
     asyncio.run(exercise())
 
@@ -825,7 +875,8 @@ def test_catalog_inventory_interruption(ending: str) -> None:
                 assert "incomplete" in result["error"]
                 assert "total" not in result and "secret" not in json.dumps(result)
             assert calls == 2
-            assert not discovery.cited_answer(AskAnswer(answer="[[D1]]")).references
+            reply = discovery.cited_answer(AskAnswer(answer="[[D1]]"))
+            assert not reply.references and not reply.searches
 
     asyncio.run(exercise())
 
@@ -960,6 +1011,21 @@ def test_semantic_pages_use_public_evidence_and_current_access() -> None:
                 )
             )
             assert temporal_only["matches"] == [match]
+            criteria, temporal_search = discovery.cited_answer(
+                AskAnswer(answer="Leads")
+            ).searches
+            assert temporal_search.query == ["saltmarsh", "tidal"]
+            rows = [
+                row
+                async for batch in discovery.result_batches(criteria)
+                for row in batch
+            ]
+            assert rows[0]["id"] == "shared" and not rows[0].get("related")
+            assert all(row["related"] for row in rows[1:])
+            assert [(r["collection"], r["id"]) for r in rows[1:]] == [
+                (r["collection"], r["id"]) for r in related
+            ]
+            assert "private" not in json.dumps(rows)
             assert scans == 1
             records.remove(series)
             refreshed = AskDiscovery(
