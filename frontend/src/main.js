@@ -2269,7 +2269,7 @@ async function initializeCatalog(
         thumbnail: record => record.publication?.layerName
             ? rasterThumbnailUrl(appGlobalConfiguration.wmsUrl, record.adapter.renderDescriptor(record),
                 leafletMap.getBounds(), leafletMap.options.crs, record.publication.bbox) : null,
-        /** Save the same run reference and appearance used to reopen a removed result.
+        /** Save a run reference and appearance, plus a fallback name for unavailable private results.
          * @param {Object} record Retained map layer.
          * @return {Object|null} Result settings without file contents, or null for other sources.
          * @throws {Error} If the layer adapter cannot capture its appearance.
@@ -2278,12 +2278,12 @@ async function initializeCatalog(
             const {entry, adapter} = record;
             if (!outputLayers.ownsLayer(entry.key)) return null;
             const {jobId, artifactId, layerName, appearance, filter, calculatedFields} = adapter.copyLayerForUndo(record);
-            // Published GeoPackage references keep their label even without access to the run.
-            const customName = entry.customName ?? (layerName ? [...entry.label].slice(0, 160).join("") : null);
+            // Published GeoPackages need a stable name. Private defaults should still follow run renames.
+            const label = entry.customName ?? [...entry.label].slice(0, 160).join("");
             return {
                 runArtifact: {jobId, artifactId, ...(layerName ? {layerName} : {})},
                 visible: entry.visible, opacity: entry.opacity, style: appearance,
-                ...(customName ? {customName} : {}),
+                ...(entry.customName || layerName ? {customName: label} : {resultName: label}),
                 ...(layerName ? {filter, calculatedFields: calculatedFields ?? []} : {}),
             };
         },
