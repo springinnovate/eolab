@@ -139,7 +139,10 @@ test("an address zooms to its point and hiding the panel removes its pin", async
 });
 
 test("the Tools command restores remembered visibility and focuses the search input", () => {
-    const ui = mountPlaceSearch({ savedVisibility: "hidden", fetcher: async () => assert.fail("visibility must not search") });
+    const options = { fetcher: async () => assert.fail("visibility must not search") };
+    assert.equal(mountPlaceSearch({ ...options, savedVisibility: "shown" }).panel.hidden, false);
+    assert.equal(mountPlaceSearch({ ...options, savedVisibility: "hidden" }).panel.hidden, true);
+    const ui = mountPlaceSearch(options);
     assert.equal(ui.panel.hidden, true);
     assert.equal(ui.toggle.hidden, false);
     ui.toggle.dispatchEvent(new Event("click"));

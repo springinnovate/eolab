@@ -207,7 +207,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         toggleButton.hidden = true;
     };
     control.addTo(map);
-    renderVisibility(storage.read() !== "hidden");
+    renderVisibility(storage.read() === "shown");
     toggleButton.hidden = false;
     clearSearch();
     return control;
