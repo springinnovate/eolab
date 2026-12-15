@@ -1,7 +1,7 @@
 /** Browse the current Catalog matches for a completed AskEO answer. */
 
 /** @typedef {{query?:string|string[],kind?:string,bounds?:string|null,group_by?:string|null,semantic?:boolean}} CatalogSearch Repeatable filters without page tokens or permission decisions. */
-/** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,groups:string[],related?:boolean}} CatalogMatch A public result. Related suggestions are separate from exact matches. */
+/** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,groups:string[],observation_dates?:{datetime?:string,start_datetime?:string,end_datetime?:string},related?:boolean}} CatalogMatch A public result. Related suggestions are separate from exact matches. */
 
 const kinds = {raster:"raster",vector:"vector",temporal:"time series",nonspatial:"nonspatial"};
 const extents = {world:"world bounds",other:"smaller bounds",unknown:"unknown bounds"};
@@ -70,20 +70,29 @@ function showMatches(host, search, matches, dataset, resize) {
     const exact = matches.filter(match => !match.related);
     const related = matches.filter(match => match.related);
     const unknown = exact.filter(match => !match.scope);
-    const titles = new Set(), repeated = new Set();
-    for (const {title} of matches) {
-        if (titles.has(title)) repeated.add(title);
-        titles.add(title);
+    const titleCounts = new Map();
+    const dateCounts = new Map();
+    const dateLabels = new Map();
+    for (const match of matches) {
+        const {title, observation_dates:dates} = match;
+        titleCounts.set(title, (titleCounts.get(title) ?? 0) + 1);
+        if (!dates) continue;
+        const times = dates.start_datetime ? [dates.start_datetime, dates.end_datetime] : [dates.datetime];
+        const date = times.filter(Boolean).map(time => time.replace("T", " ").replace(/Z$/, " UTC")).join(" to ");
+        const label = title + " (" + date + ")";
+        dateLabels.set(match, label);
+        dateCounts.set(label, (dateCounts.get(label) ?? 0) + 1);
     }
     /** Render a dataset only when its group is opened.
      * @param {CatalogMatch} match Fresh, public Catalog record.
      * @returns {HTMLElement} Row with a distinct label for duplicate names.
      */
     function row(match) {
+        if (titleCounts.get(match.title) === 1) return dataset(match, match.title);
+        const dated = dateLabels.get(match);
+        if (dated && dateCounts.get(dated) === 1) return dataset(match, dated);
         const type = kinds[match.dataset_kind] ?? match.collection;
-        const label = repeated.has(match.title)
-            ? match.title + " (" + type + " · " + match.id + ")" : match.title;
-        return dataset(match, label);
+        return dataset(match, (dated ?? match.title) + " (" + type + " · " + match.id + ")");
     }
 
     /** Create a collapsed group with its exact size.
@@ -124,7 +133,7 @@ function showMatches(host, search, matches, dataset, resize) {
         host.append(list);
         appendPages(list, sorted, "groups", ([label, items]) => {
             const name = search.group_by === "bounds" ? extents[label] : search.group_by === "kind" ? kinds[label] : label;
-            return group(name[0].toUpperCase() + name.slice(1), items);
+            return group(search.group_by === "measurement" ? name : name[0].toUpperCase() + name.slice(1), items);
         }, resize);
         if (missing.length && search.group_by !== "scope") {
             host.append(group("No " + groupNames[search.group_by] + " label", missing));
