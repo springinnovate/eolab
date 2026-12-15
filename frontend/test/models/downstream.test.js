@@ -213,7 +213,7 @@ test("a completed raster can supply the values or starting mask and either choic
 test("saved model-configured runs need only their captured recipe and user inputs", async () => {
     const h = fixture(); await chooseInputs(h);
     const submission = captureModelSubmission(h.controller.state.draft, "g".repeat(32));
-    const saved = {...submission, model: {...downstreamModel, definition: downstreamModel}};
+    const saved = {...submission, datasets: [], model: {...downstreamModel, definition: downstreamModel}};
     const calls = [];
     const api = new ProcessingApiClient(async url => {
         calls.push(url);

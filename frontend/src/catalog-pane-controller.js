@@ -9,8 +9,8 @@
 
 /**
  * @typedef {Object} CatalogPaneControls
- * @property {(options?: CatalogPaneFocusOptions) => void} showInspector
- * Reveals the selected Item's metadata on explicit request.
+ * @property {(options?: CatalogPaneFocusOptions) => AbortSignal} showInspector
+ * Reveals metadata and cancels its reads when the inspector closes or changes.
  * @property {(options?: CatalogPaneFocusOptions) => void} showResults Hides
  * the selected-Item inspector and returns to the results presentation.
  * @property {() => boolean} isShowingMapLayer Whether the visible inspector belongs to Map layers.
@@ -78,6 +78,7 @@ export function initializeCatalogPaneControls(
     let returnFocusTarget = null;
     let fromMapLayers = false;
     let getLayerOpener = null;
+    let inspectorRequest = null;
     if (detailsDialog) detailsDialog.append(elements.inspectorPane);
 
     /**
@@ -118,6 +119,8 @@ export function initializeCatalogPaneControls(
             target.focus();
         }
         if (!isVisible) {
+            inspectorRequest?.abort();
+            inspectorRequest = null;
             fromMapLayers = false;
             getLayerOpener = null;
             elements.inspectorPane.classList.toggle("is-retained-layer", false);
@@ -159,11 +162,13 @@ export function initializeCatalogPaneControls(
          * Reveal metadata and remember where to return focus when details close.
          *
          * @param {CatalogPaneFocusOptions} [options={}] Inspector location and focus behavior.
-         * @return {void}
+         * @return {AbortSignal} Canceled when these details are replaced or closed.
          */
         showInspector(options = {}) {
             const showMapLayer = options.fromMapLayers === true;
             if (!elements.inspectorPane.hidden && showMapLayer !== fromMapLayers) setInspectorVisible(false);
+            inspectorRequest?.abort();
+            inspectorRequest = new AbortController();
             fromMapLayers = showMapLayer;
             getLayerOpener = options.getLayerOpener ?? null;
             if (!detailsDialog && mapLayersPane) {
@@ -175,6 +180,7 @@ export function initializeCatalogPaneControls(
             elements.closeItemDetails.title = backLabel;
             returnFocusTarget = options.returnFocusTarget ?? null;
             setInspectorVisible(true, options);
+            return inspectorRequest.signal;
         },
 
         /**

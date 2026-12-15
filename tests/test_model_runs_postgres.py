@@ -749,6 +749,13 @@ def test_downstream_admits_analysis_using_configured_watersheds(
         owner = hashlib.sha256(client.cookies.get(COOKIE).encode()).hexdigest()
         admitted = store.get(job["jobId"], owner)["catalog_inputs"]
         assert job["status"] == "queued"
+        setup = client.get(f"/api/processing/jobs/{job['jobId']}/invocation").json()
+        assert setup["datasets"] == [
+            list(pair)
+            for pair in dict.fromkeys(
+                (use["collection"], use["item"]) for use in admitted
+            )
+        ]
         assert any(
             use["item"] == request.hydrology.watersheds.item_id
             and use["action"] == "analyze"
@@ -827,6 +834,12 @@ def test_downstream_http_captures_sources_and_publishes_owned_files(
     )
     job = submit(client, body, documents)
     identifier = job["jobId"]
+    setup = client.get(f"/api/processing/jobs/{identifier}/invocation").json()
+    datasets = setup["datasets"]
+    assert [request.values.collection_id, request.values.item_id] in datasets
+    watersheds = request.hydrology.watersheds
+    assert [watersheds.collection_id, watersheds.item_id] in datasets
+    assert len(datasets) == len({tuple(pair) for pair in datasets})
     pending = parse_yaml(
         client.get(f"/api/processing/jobs/{identifier}/run-yaml").content, run=True
     )
@@ -1197,6 +1210,7 @@ def test_raster_calculator_publishes_an_owned_geotiff(
     invocation = client.get(base + "/invocation")
     assert invocation.status_code == 200, invocation.text
     assert invocation.json()["inputs"] == body["inputs"]
+    assert invocation.json()["datasets"] == [[SOURCE["collectionId"], SOURCE["itemId"]]]
     provenance_download = client.get(result["provenanceUrl"])
     assert provenance_download.status_code == 200, provenance_download.text
     provenance = provenance_download.json()
@@ -2430,7 +2444,10 @@ def test_model_executes_real_summary_and_exports_without_installed_definition(
     captured = parse_yaml(pending.content, run=True)
     invocation_response = client.get(f"/api/processing/jobs/{identifier}/invocation")
     assert invocation_response.status_code == 200
-    assert invocation_response.json() == captured["invocation"]
+    assert invocation_response.json() == {
+        **captured["invocation"],
+        "datasets": [[SOURCE["collectionId"], SOURCE["itemId"]]],
+    }
     assert "no-store" in invocation_response.headers["cache-control"]
     assert "source_path" not in invocation_response.text
     assert captured["invocation"]["parameters"] == {"summary": "sum(a)"}

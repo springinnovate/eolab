@@ -329,8 +329,12 @@ test("Escape returns focus to the result that opened details", () => {
   const controls = initializeCatalogPaneControls(fixture.document);
   const opener = new FakeElement({}, fixture.document);
   opener.isConnected = true;
-  controls.showInspector({ moveFocus: true, returnFocusTarget: opener });
+  const previous = controls.showInspector({fromMapLayers: true});
+  const current = controls.showInspector({ moveFocus: true, returnFocusTarget: opener });
+  assert.equal(previous.aborted, true);
+  assert.equal(current.aborted, false);
   fixture.inspectorPane.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  assert.equal(current.aborted, true);
   assert.equal(fixture.document.activeElement, opener);
 });
 

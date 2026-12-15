@@ -322,7 +322,7 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     const dataset = {collectionId: "canopy", itemId: "canopy-2020"};
     const definition = {...model, parameters: {}, inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
         mask: {type: "optional_raster", label: "Output mask"}}};
-    const saved = {model: {...definition, definition}, parameters: {}, inputs: {
+    const saved = {model: {...definition, definition}, datasets: [["canopy", "canopy-2020"]], parameters: {}, inputs: {
         calculation: {expression: "b - a", grid: {kind: "match", alias: "a"}, layers: [
             {alias: "a", source: dataset, resampling: "nearest"}, {alias: "b", source: first, resampling: "mean"}]},
         mask: second}};
@@ -1965,6 +1965,7 @@ test("saved raster inputs use the exact Catalog title even after a map rename", 
     const view = new ModelsView(new SummaryControlDocument());
     const saved = structuredClone(invocation);
     saved.inputs.raster.itemId = "geotiff-48b9b007bef32741cfc022f5";
+    saved.datasets = [[saved.inputs.raster.collectionId, saved.inputs.raster.itemId]];
     const h = fixture({readModelInvocation: async () => saved,
         getCatalogItem: async source => {
             assert.deepEqual(source, saved.inputs.raster);

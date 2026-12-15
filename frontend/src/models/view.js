@@ -4,6 +4,7 @@ import { describePolygonScope } from "../selected-area.js";
 import { savedVectorLayerName } from "./vector-input.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { processingDownloadUrl } from "../processing/api.js";
+import { createSourceDatasets } from "../provenance.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculations } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
@@ -73,7 +74,7 @@ function savedMaskName(source, names) {
 function describeModelRaster(source, state) {
     if (source.kind === "uploadedRaster") return "Uploaded by you · Raster mask";
     if (source.kind !== "runArtifact") {
-        return state.rasterTitles?.get(modelSourceKey(source)) ?? `${source.collectionId} / ${source.itemId}`;
+        return state.sourceDatasets?.get(modelSourceKey(source))?.properties?.title ?? `${source.collectionId} / ${source.itemId}`;
     }
     const run = state.runs.find(value => value.jobId === source.jobId);
     const file = run?.artifacts?.files.find(value => value.artifactId === source.artifactId);
@@ -116,10 +117,12 @@ export class ModelsView {
     /** Bind the existing Models panel markup.
      * @param {Document} [documentContext=globalThis.document] Owning document.
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
+     * @param {import("../provenance.js").SourceDatasetActions} [dependencies.sourceActions] Open and add the original datasets.
      * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
-    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null} = {}) {
+    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions} = {}) {
+        this.sourceActions = sourceActions;
         this.libraryEntry = libraryEntry;
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
@@ -610,13 +613,15 @@ export class ModelsView {
         const feedback = this.element("p", "", "models-help"); feedback.setAttribute("role", "status");
         const expiry = this.element("p", "", "models-help");
         const repeatHelp = this.element("p", "To repeat this calculation, open Raster statistics and choose the dataset, period and statistics.", "models-help");
-        const inputs = this.element("details", "", "models-details"); inputs.append(this.element("summary", "Inputs used for this run"));
-        const inputsBody = this.element("div"); inputs.append(inputsBody);
+        const inputs = this.element("details", "", "models-details provenance");
+        const sources = this.element("div");
+        const inputsBody = this.element("div");
+        inputs.append(this.element("summary", "Provenance"), sources, this.element("h4", "Calculation settings"), inputsBody);
         const details = this.recipeDetails();
         const inputMapHost = this.element("div");
         this.elements.run.replaceChildren(heading, created, nameEditor, status, progress, estimate, stageTimings, error, result, inputMapHost, actions, repeatHelp, deletion, feedback, expiry, inputs, details.root);
         this.run = {id, inputMapHost, title, created, rename, nameEditor, nameInput, saveName, cancelName, editingName: false,
-            status, progress, estimate, stageTimings, stageList, error, result, cancel, duplicate, repeatHelp, renew, deletion, remove, confirmation, warning, confirm, keep, feedback, expiry, inputs, inputsBody, details};
+            status, progress, estimate, stageTimings, stageList, error, result, cancel, duplicate, repeatHelp, renew, deletion, remove, confirmation, warning, confirm, keep, feedback, expiry, inputs, sources, inputsBody, details};
     }
 
     /** Open the selected run's name while keeping its creation timestamp fixed.
@@ -724,99 +729,119 @@ export class ModelsView {
             (job.expiresAt ? ` ${sameExpiry ? "Results and inputs" : "Results"} expire ${new Date(job.expiresAt).toLocaleString()}.` : "") +
             (job.metadataExpiresAt && !sameExpiry ? ` Inputs expire ${new Date(job.metadataExpiresAt).toLocaleString()}.` : "") : "";
         if (invocation && (r.invocation !== invocation || r.datasetLabels !== state.habitatDatasetLabels || r.maskNames !== state.maskNames ||
-            r.rasterTitles !== state.rasterTitles)) {
+            r.sourceDatasets !== state.sourceDatasets)) {
+            if (this.sourceActions && (r.invocation !== invocation || r.sourceDatasets !== state.sourceDatasets)) {
+                r.sourceView = state.sourceDatasets && createSourceDatasets(this.document, state.sourceDatasets, this.sourceActions);
+                if (r.sourceView) r.sources.replaceChildren(r.sourceView.element);
+                else r.sources.textContent = "Loading source datasets…";
+            }
             r.maskNames = state.maskNames;
-            r.rasterTitles = state.rasterTitles;
+            r.sourceDatasets = state.sourceDatasets;
             r.invocation = invocation; r.datasetLabels = state.habitatDatasetLabels;
-            const list = this.element("dl");
-            const integration = this.getSetupIntegration(invocation.model.definition);
-            const definitions = Object.entries(invocation.model.definition.inputs);
-            const metricsName = definitions.find(([, input]) => input.type === "temporal_stack_metrics")?.[0];
-            const metrics = metricsName && invocation.inputs[metricsName];
-            const point = metrics?.pixelPoint;
-            const pixelOnly = point && metrics.calculations.every(({expression}) =>
-                !/\b(?:count|sum|mean|stdev|min|max|areaha)\s*\(/.test(expression));
-            for (const [name, input] of definitions) {
-                const value = invocation.inputs[name];
-                const owned = integration?.describeInput?.(invocation, name);
-                if (owned != null) {
-                    for (const row of owned) list.append(this.element("dt", row.label), this.element("dd", row.value));
-                    continue;
-                }
-                if (pixelOnly && input.type === "summary_area") continue;
-                if (input.type === "temporal_stack_metrics") {
-                    if (point) list.append(this.element("dt", "Clicked pixel"),
-                        this.element("dd", `latitude ${point.latitude}°, longitude ${point.longitude}°`));
-                    for (const {label, expression} of describeSeriesCalculations(value.calculations, invocation.model.id)) {
-                        list.append(this.element("dt", "Statistic"), this.element("dd", label === expression
-                            ? label : `${label} · ${expression}`));
-                    }
-                    continue;
-                }
-                if (input.type === "habitat_input_map") {
-                    list.append(this.element("dt", "Input raster"), this.element("dd", `${value.band} · ${value.year}`),
-                        this.element("dt", "Analysis area"), this.element("dd", describeModelArea({kind: "catalogSelection", selection: value.selection}, invocation.vectorInputNames)));
-                    for (const [alias, method] of Object.entries(value.interpolation ?? {}))
-                        list.append(this.element("dt", `Interpolation for ${alias}`), this.element("dd", interpolationLabels[method]));
-                    continue;
-                }
-                if (input.type === "habitat_stack") {
-                    for (const [key, weight] of Object.entries(value.predictorWeights ?? {})) {
-                        const label = value.kind === "earthEngine" ? state.habitatDatasetLabels?.get(key) ?? key : key;
-                        list.append(this.element("dt", `Predictor distance weight for ${label}`), this.element("dd", String(weight)));
-                    }
-                    if (value.kind === "earthEngine") {
-                        list.append(this.element("dt", input.label), this.element("dd", `Prepared Earth Engine rasters · Assessment year ${value.year}`));
-                        const groups = value.predictorDatasets || value.responseDatasets
-                            ? [["predictorDatasets", "Predictor datasets"], ["responseDatasets", "Observed response datasets"]]
-                            : [["predictorBands", "Predictor bands"], ["responseBands", "Observed response bands"]];
-                        for (const [field, label] of groups)
-                            list.append(this.element("dt", label), this.element("dd", value[field] == null ? "All configured bands"
-                                : value[field].map(id => state.habitatDatasetLabels?.get(id) ?? id).join(", ")));
-                        for (const [alias, method] of Object.entries(value.interpolation ?? {})) {
-                            list.append(this.element("dt", `Interpolation for ${state.habitatDatasetLabels?.get(alias) ?? alias}`),
-                                this.element("dd", interpolationLabels[method]));
-                        }
-                        continue;
-                    }
-                    for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {
-                        for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
-                            this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state)));
-                    }
-                    continue;
-                }
-                const handler = getModelInputHandler(input);
-                const description = handler ? handler.describe(value, input, {
-                    describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
-                    describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state),
-                }) :
-                    input.type === "optional_raster" ? value ? describeModelRaster(value, state) : "None" :
-                    input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state)} · ${value.source.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE}` :
-                        describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
-                    input.type === "mask_source" && value.kind === "raster" ?
-                    `${describeModelRaster(value.source, state)} · valid cells greater than zero` :
-                    input.type === "raster" ? describeModelRaster(value, state) :
-                        input.type === "temporal_interval" ? describeTemporalInterval(value) :
-                            input.type === "temporal_reduction" ? describeTemporalReduction(value) :
-                                input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);
-                const raster = value?.kind === "raster" ? value.source : value;
-                const label = raster?.kind === "uploadedRaster" ? `${input.label} · ${savedMaskName(raster, state.maskNames)}` : input.label;
-                list.append(this.element("dt", label), this.element("dd", description));
-            }
-            for (const [name, parameter] of Object.entries(invocation.model.definition.parameters)) {
-                const value = invocation.parameters[name];
-                const description = parameter.type === "boolean" ? (value ? "On" : "Off")
-                    : parameter.type === "choice" ? parameter.choices.find(choice => choice.value === value).label
-                    : value === null ? "Not set" : `${value}${parameter.unit ? ` ${parameter.unit}` : ""}`;
-                list.append(this.element("dt", parameter.label), this.element("dd", description));
-            }
-            r.inputsBody.replaceChildren(list);
-        } else if (!invocation) { r.inputsBody.textContent = state.invocationError || "Loading inputs…"; r.invocation = null; }
+            r.inputsBody.replaceChildren(this.createCalculationSettings(invocation, state));
+        } else if (!invocation) {
+            r.sources.replaceChildren();
+            r.sourceView = null;
+            r.inputsBody.textContent = state.invocationError || "Loading inputs…";
+            r.invocation = null;
+        }
+        r.sourceView?.refresh();
         const metadataAvailable = job && job.status !== "deleted" && (!job.metadataExpiresAt || Date.parse(job.metadataExpiresAt) > Date.now());
         r.details.preview.disabled = !metadataAvailable; r.details.model.hidden = r.details.run.hidden = !metadataAvailable;
         r.details.model.href = processingDownloadUrl(`/api/processing/jobs/${id}/model-yaml`, id, "model-yaml");
         r.details.run.href = processingDownloadUrl(`/api/processing/jobs/${id}/run-yaml`, id, "run-yaml");
         r.details.message.textContent = metadataAvailable ? `${job.model.title} · ${job.model.version}` : "The tool definition and inputs have expired.";
+    }
+
+    /** Describe the captured inputs and parameters in both run and raster details.
+     * @param {Object} invocation Authorized saved model definition and effective inputs.
+     * @param {Object} state Source datasets, available runs and private input names for display.
+     * @return {HTMLDListElement} A new definition list for this result.
+     */
+    createCalculationSettings(invocation, state) {
+        const list = this.element("dl");
+        const integration = this.getSetupIntegration(invocation.model.definition);
+        const definitions = Object.entries(invocation.model.definition.inputs);
+        const metricsName = definitions.find(([, input]) => input.type === "temporal_stack_metrics")?.[0];
+        const metrics = metricsName && invocation.inputs[metricsName];
+        const point = metrics?.pixelPoint;
+        const pixelOnly = point && metrics.calculations.every(({expression}) =>
+            !/\b(?:count|sum|mean|stdev|min|max|areaha)\s*\(/.test(expression));
+        for (const [name, input] of definitions) {
+            const value = invocation.inputs[name];
+            const owned = integration?.describeInput?.(invocation, name);
+            if (owned != null) {
+                for (const row of owned) list.append(this.element("dt", row.label), this.element("dd", row.value));
+                continue;
+            }
+            if (pixelOnly && input.type === "summary_area") continue;
+            if (input.type === "temporal_stack_metrics") {
+                if (point) list.append(this.element("dt", "Clicked pixel"),
+                    this.element("dd", `latitude ${point.latitude}°, longitude ${point.longitude}°`));
+                for (const {label, expression} of describeSeriesCalculations(value.calculations, invocation.model.id)) {
+                    list.append(this.element("dt", "Statistic"), this.element("dd", label === expression
+                        ? label : `${label} · ${expression}`));
+                }
+                continue;
+            }
+            if (input.type === "habitat_input_map") {
+                list.append(this.element("dt", "Input raster"), this.element("dd", `${value.band} · ${value.year}`),
+                    this.element("dt", "Analysis area"), this.element("dd", describeModelArea({kind: "catalogSelection", selection: value.selection}, invocation.vectorInputNames)));
+                for (const [alias, method] of Object.entries(value.interpolation ?? {}))
+                    list.append(this.element("dt", `Interpolation for ${alias}`), this.element("dd", interpolationLabels[method]));
+                continue;
+            }
+            if (input.type === "habitat_stack") {
+                for (const [key, weight] of Object.entries(value.predictorWeights ?? {})) {
+                    const label = value.kind === "earthEngine" ? state.habitatDatasetLabels?.get(key) ?? key : key;
+                    list.append(this.element("dt", `Predictor distance weight for ${label}`), this.element("dd", String(weight)));
+                }
+                if (value.kind === "earthEngine") {
+                    list.append(this.element("dt", input.label), this.element("dd", `Prepared Earth Engine rasters · Assessment year ${value.year}`));
+                    const groups = value.predictorDatasets || value.responseDatasets
+                        ? [["predictorDatasets", "Predictor datasets"], ["responseDatasets", "Observed response datasets"]]
+                        : [["predictorBands", "Predictor bands"], ["responseBands", "Observed response bands"]];
+                    for (const [field, label] of groups)
+                        list.append(this.element("dt", label), this.element("dd", value[field] == null ? "All configured bands"
+                            : value[field].map(id => state.habitatDatasetLabels?.get(id) ?? id).join(", ")));
+                    for (const [alias, method] of Object.entries(value.interpolation ?? {})) {
+                        list.append(this.element("dt", `Interpolation for ${state.habitatDatasetLabels?.get(alias) ?? alias}`),
+                            this.element("dd", interpolationLabels[method]));
+                    }
+                    continue;
+                }
+                for (const [role, label] of [["predictors", "Predictor"], ["responses", "Observed response"]]) {
+                    for (const row of value[role]) list.append(this.element("dt", `${label}: ${row.name}${role === "predictors" && row.name === value.categoricalPredictor ? " (categorical)" : ""}`),
+                        this.element("dd", row.source.kind === "uploadedRaster" ? savedMaskName(row.source, state.maskNames) : describeModelRaster(row.source, state)));
+                }
+                continue;
+            }
+            const handler = getModelInputHandler(input);
+            const description = handler ? handler.describe(value, input, {
+                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
+                describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state),
+            }) :
+                input.type === "optional_raster" ? value ? describeModelRaster(value, state) : "None" :
+                input.type === "habitat_references" ? value.kind === "raster" ? `${describeModelRaster(value.source, state)} · ${value.source.kind === "uploadedRaster" ? UPLOADED_REFERENCE_RULE : CATALOG_REFERENCE_RULE}` :
+                    describeModelArea(value.kind === "vector" ? {kind: "catalogSelection", selection: value.selection} : value, invocation.vectorInputNames) :
+                input.type === "mask_source" && value.kind === "raster" ?
+                `${describeModelRaster(value.source, state)} · valid cells greater than zero` :
+                input.type === "raster" ? describeModelRaster(value, state) :
+                    input.type === "temporal_interval" ? describeTemporalInterval(value) :
+                        input.type === "temporal_reduction" ? describeTemporalReduction(value) :
+                            input.type === "area_statistic" ? describeAreaStatistic(value) : describeModelArea(value, invocation.vectorInputNames);
+            const raster = value?.kind === "raster" ? value.source : value;
+            const label = raster?.kind === "uploadedRaster" ? `${input.label} · ${savedMaskName(raster, state.maskNames)}` : input.label;
+            list.append(this.element("dt", label), this.element("dd", description));
+        }
+        for (const [name, parameter] of Object.entries(invocation.model.definition.parameters)) {
+            const value = invocation.parameters[name];
+            const description = parameter.type === "boolean" ? (value ? "On" : "Off")
+                : parameter.type === "choice" ? parameter.choices.find(choice => choice.value === value).label
+                : value === null ? "Not set" : `${value}${parameter.unit ? ` ${parameter.unit}` : ""}`;
+            list.append(this.element("dt", parameter.label), this.element("dd", description));
+        }
+        return list;
     }
 
     /** Present compact, separate Undo status rows while keeping focused buttons stable.
