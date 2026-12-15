@@ -85,6 +85,24 @@ class RasterPublisher(Protocol):
         """
         ...
 
+    async def missing_mounted_layers(
+        self, catalog_ids: set[str], scan_root: Path
+    ) -> tuple[str, ...]:
+        """Find single-layer coverage stores whose catalog item and file are gone.
+
+        Args:
+            catalog_ids: Current item IDs in the corresponding mounted collection.
+            scan_root: Read-only mount shared with GeoServer.
+
+        Returns:
+            Unqualified scanner-generated names safe to check against active registrations.
+
+        Raises:
+            RasterPublicationError: If GeoServer cannot inspect a candidate.
+            ValueError: If GeoServer returns invalid JSON.
+        """
+        ...
+
     async def temporary_layers(self) -> tuple[str, ...]:
         """List model-output and temporal-slice publications for cleanup.
 

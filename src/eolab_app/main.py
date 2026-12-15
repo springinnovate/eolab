@@ -46,6 +46,7 @@ from eolab_app.routes.uploads import create_uploads_router
 from eolab_app.upload_storage import (
     UPLOAD_LIFETIME,
     UploadError,
+    UploadKind,
     UploadStorage,
     finish_upload_disk_operation,
 )
@@ -53,6 +54,10 @@ from eolab_app.routes.vector_artifacts import create_artifact_vector_router
 from eolab_app.routes.vector_calculations import create_vector_calculation_router
 from eolab_app.vector.field_calculation import FieldCalculationJobs
 from eolab_app.routes.shared_layer_admin import create_shared_layer_admin_router
+from eolab_app.catalog.collections import (
+    MOUNTED_GEOTIFF_COLLECTION_ID,
+    MOUNTED_VECTOR_COLLECTION_ID,
+)
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.catalog_keys import CatalogKeyStore
 from eolab_app.ask import AskAdviser, AskAllowance, AskSettings
@@ -221,6 +226,9 @@ from eolab_app.vector.uploaded_sources import UploadedVectorSourceResolver
 from eolab_app.vector.artifact_sources import ArtifactVectorSourceResolver
 from eolab_app.vector_uploads import VectorUploadError, VectorUploadStore
 
+
+PUBLICATION_CLEANUP_SECONDS = 30
+MOUNTED_INVENTORY_SECONDS = 3600
 
 # Operations the deployed Jobs executor is authorized to claim.
 JOBS_EXECUTOR_OPERATIONS: tuple[str, ...] = (
@@ -533,11 +541,12 @@ def create_app(
         queue_wait_seconds=app_global_configuration.raster_statistics_queue_wait_seconds,
         max_waiters=app_global_configuration.raster_statistics_max_waiters,
     )
-    async def raster_upload_is_available(identifier: UUID) -> bool:
-        """Check whether a raster upload still needs its GeoServer publication.
+    async def upload_is_available(identifier: UUID, *, kind: UploadKind) -> bool:
+        """Check whether an upload still needs its GeoServer publication.
 
         Args:
             identifier: Opaque upload ID recovered from a server-owned layer name.
+            kind: Source family published by the calling adapter.
 
         Returns:
             Whether its admitted original remains available and unexpired.
@@ -545,7 +554,7 @@ def create_app(
         Raises:
             UploadError: If storage cannot establish the file's lifetime.
         """
-        return await asyncio.to_thread(upload_storage.is_available, identifier, "raster")
+        return await asyncio.to_thread(upload_storage.is_available, identifier, kind)
 
     raster_publication = RasterPublicationService(
         raster_catalog,
@@ -558,7 +567,7 @@ def create_app(
         request_slots,
         source_access=raster_sources,
         source_available=processing_service.model_artifact_is_available,
-        upload_available=raster_upload_is_available,
+        upload_available=partial(upload_is_available, kind="raster"),
     )
     raster_feature = create_raster_feature(
         raster_publication,
@@ -686,7 +695,7 @@ def create_app(
     async def use_map_layers(
         layer_names: tuple[str, ...], request: Request
     ) -> AsyncIterator[None]:
-        """Keep temporal publications and generated vector files until upstream reading stops.
+        """Keep temporal, upload and result publications until upstream reading stops.
 
         Args:
             layer_names: Authorized layer identities requested by a rendering route.
@@ -703,9 +712,11 @@ def create_app(
                 await stack.enter_async_context(
                     raster_publication.use_layers(layer_names)
                 )
-                if any(
-                    published_vectors.private_inputs(name).artifacts for name in layer_names
-                ):
+                inputs = [published_vectors.private_inputs(name) for name in layer_names]
+                uploads = {identifier for source in inputs for identifier in source.uploads}
+                if uploads:
+                    await stack.enter_async_context(vector_publication.use_upload_layers(uploads))
+                if any(source.artifacts for source in inputs):
                     owner = get_processing_session_owner_hash(
                         request, Response(), processing_session_ttl
                     )
@@ -720,25 +731,51 @@ def create_app(
                 error.status, str(error), headers={"Cache-Control": "private, no-store"}
             ) from error
 
-    async def reconcile_output_publications() -> None:
-        """Retry obsolete model-result and temporal display cleanup.
+    async def reconcile_publications() -> None:
+        """Clean temporary layers every 30 seconds and orphaned mounted layers hourly.
 
-        Runs every thirty seconds while the API is alive. Private WMS access
-        checks expiry on every request, including when cleanup is unavailable.
+        The first background pass also checks for leftovers from previous
+        deployments. A failed catalog inventory cannot authorize any removals.
+        The catalog inventory runs outside the publication locks.
 
         Raises:
             asyncio.CancelledError: On application shutdown.
         """
+        loop = asyncio.get_running_loop()
+        next_inventory = loop.time()
         while True:
-            await asyncio.sleep(30)
-            for cleanup in (
-                raster_publication.cleanup, vector_publication.cleanup_artifact_layers
-            ):
+            await asyncio.sleep(PUBLICATION_CLEANUP_SECONDS)
+            for cleanup in (raster_publication.cleanup, vector_publication.cleanup):
                 try:
                     await cleanup()
                 except Exception:
                     logging.getLogger(__name__).warning(
                         "Temporary publication cleanup will retry."
+                    )
+            if loop.time() < next_inventory:
+                continue
+            next_inventory = loop.time() + MOUNTED_INVENTORY_SECONDS
+            try:
+                keys = await catalog_database.existing_item_keys(
+                    (MOUNTED_GEOTIFF_COLLECTION_ID, MOUNTED_VECTOR_COLLECTION_ID)
+                )
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Mounted publication cleanup skipped. Catalog inventory unavailable."
+                )
+                continue
+            for collection, cleanup_mounted in (
+                (MOUNTED_GEOTIFF_COLLECTION_ID, raster_publication.cleanup_mounted),
+                (MOUNTED_VECTOR_COLLECTION_ID, vector_publication.cleanup_mounted),
+            ):
+                try:
+                    await cleanup_mounted(
+                        {item for owner, item in keys if owner == collection},
+                        app_global_configuration.scan_mount_path,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).warning(
+                        "Mounted publication cleanup will retry for %s.", collection
                     )
 
     async def remove_expired_uploads_and_unused_inputs() -> None:
@@ -798,6 +835,7 @@ def create_app(
         count_slots=request_slots,
         artifact_sources=artifact_vectors,
         source_available=processing_service.model_artifact_is_available,
+        upload_available=partial(upload_is_available, kind="vector"),
     )
     vector_styles = VectorStyleService(
         vector_catalog,
@@ -871,7 +909,7 @@ def create_app(
             client_stack.push_async_callback(raster_statistics_service.close)
             client_stack.push_async_callback(raster_pixel_service.close)
             client_stack.push_async_callback(scan_manager.close)
-            publication_cleanup = asyncio.create_task(reconcile_output_publications())
+            publication_cleanup = asyncio.create_task(reconcile_publications())
             upload_cleanup = asyncio.create_task(
                 remove_expired_uploads_and_unused_inputs()
             )

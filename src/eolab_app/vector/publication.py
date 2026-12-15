@@ -4,7 +4,9 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 import math
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from pathlib import Path
+from uuid import UUID
 
 from eolab_app.execution.request_workers import NativeReadStop, run_worker_read
 from eolab_app.vector.filters import (
@@ -66,6 +68,7 @@ class VectorPublicationService:
         filter_count_queue_wait_seconds: float = 30,
         artifact_sources: ArtifactVectorSourceResolver | None = None,
         source_available: Callable[[str, str], Awaitable[bool]] | None = None,
+        upload_available: Callable[[UUID], Awaitable[bool]] | None = None,
     ) -> None:
         """Create a serialized vector publication use case.
 
@@ -82,6 +85,7 @@ class VectorPublicationService:
                 from the existing 21-second counting deadline.
             artifact_sources: Neutral owned-file access for generated vector layers.
             source_available: Source-owner lifetime check for publication cleanup.
+            upload_available: Upload-owner lifetime check for vector cleanup.
 
         Raises:
             ValueError: If the queue capacity is negative or its wait is not
@@ -106,6 +110,8 @@ class VectorPublicationService:
         self._filter_counts: OrderedDict[str, VectorFilterCount] = OrderedDict()
         self._artifact_sources = artifact_sources
         self._source_available = source_available
+        self._upload_available = upload_available
+        self._upload_readers: Counter[UUID] = Counter()
         self._artifact_readers: dict[tuple[str, str], int] = {}
 
     async def publish(self, request: CatalogVectorRequest) -> PublishedVector:
@@ -248,7 +254,48 @@ class VectorPublicationService:
                     else:
                         self._artifact_readers.pop(reference)
 
-    async def cleanup_artifact_layers(self) -> None:
+    async def cleanup_mounted(self, catalog_ids: set[str], scan_root: Path) -> None:
+        """Retire missing mounted vectors left by earlier app processes.
+
+        Inspect unowned stores outside the publication lock. Recheck the registry
+        under the lock so a concurrent publication always wins.
+
+        Args:
+            catalog_ids: Current item IDs in the mounted vector collection.
+            scan_root: Read-only source mount shared with GeoServer.
+
+        Raises:
+            Exception: If discovery or removal fails and should be retried.
+        """
+        names = await self._publisher.missing_mounted_layers(catalog_ids, scan_root)
+        for name in names:
+            async with self._publish_lock:
+                layer = f"{GEOSERVER_WORKSPACE_NAME}:{name}"
+                if self._vector_registry.private_inputs(layer).primary_catalog_item is None:
+                    await self._publisher.remove(name)
+
+    @asynccontextmanager
+    async def use_upload_layers(self, identifiers: set[UUID]) -> AsyncIterator[None]:
+        """Retain vector upload publications until the upstream read finishes.
+
+        Args:
+            identifiers: Upload IDs behind the authorized layers and filters.
+
+        Yields:
+            Control while the GeoServer registrations remain in use.
+        """
+        async with self._publish_lock:
+            self._upload_readers.update(identifiers)
+        try:
+            yield
+        finally:
+            async with self._publish_lock:
+                for identifier in identifiers:
+                    self._upload_readers[identifier] -= 1
+                    if not self._upload_readers[identifier]:
+                        del self._upload_readers[identifier]
+
+    async def cleanup(self) -> None:
         """Remove expired vector publications and cached metadata, including restart leftovers.
 
         Original file deletion remains with its source owner. Metadata eviction runs
@@ -258,8 +305,6 @@ class VectorPublicationService:
             Exception: If discovery, lifetime checks or GeoServer removal fails.
         """
 
-        if self._artifact_sources is None or self._source_available is None:
-            return
         async with self._publish_lock:
             retained: dict[tuple[str, str], bool] = {}
 
@@ -272,19 +317,31 @@ class VectorPublicationService:
                 Returns:
                     Whether its metadata or GeoServer publication is still needed.
                 """
+                if self._source_available is None:
+                    return True
                 if reference not in retained:
                     retained[reference] = bool(
                         self._artifact_readers.get(reference)
                     ) or await self._source_available(*reference)
                 return retained[reference]
 
-            for reference in self._artifact_sources.list_cached_references():
-                if not await result_is_retained(reference):
-                    self._artifact_sources.forget_metadata(*reference)
+            if self._artifact_sources is not None:
+                for reference in self._artifact_sources.list_cached_references():
+                    if not await result_is_retained(reference):
+                        self._artifact_sources.forget_metadata(*reference)
             for name in await self._publisher.temporary_layers():
-                reference = parse_artifact_vector_name(name)
-                if reference is None or await result_is_retained(reference):
-                    continue
+                if name.startswith("upload_"):
+                    identifier = UUID(hex=name.removeprefix("upload_"))
+                    if (
+                        self._upload_available is None
+                        or self._upload_readers[identifier]
+                        or await self._upload_available(identifier)
+                    ):
+                        continue
+                else:
+                    reference = parse_artifact_vector_name(name)
+                    if reference is None or await result_is_retained(reference):
+                        continue
                 self._vector_registry.revoke(f"{GEOSERVER_WORKSPACE_NAME}:{name}")
                 await self._publisher.remove(name)
 

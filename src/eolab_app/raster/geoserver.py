@@ -1,5 +1,6 @@
 """Recoverable GeoServer REST adapter for raster publication."""
 
+import asyncio
 import logging
 import re
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from eolab_app.rendering.geoserver import (
     GEOSERVER_WORKSPACE_NAME,
     GeoServerPublicationGateway,
     geoserver_layer_path,
+    mounted_file_is_missing,
     sanitize_geoserver_error_excerpt,
 )
 from eolab_app.rendering.geowebcache import GeoWebCacheLayerConfigurator
@@ -141,18 +143,18 @@ class GeoServerRasterPublisher:
             allow_style_environment=True,
         )
 
-    async def temporary_layers(self) -> tuple[str, ...]:
-        """Read temporary coverage-store names, including interrupted publications.
+    async def _store_names(self) -> tuple[str, ...]:
+        """List workspace coverage stores without opening their sources.
 
         Returns:
-            Names in the model_, slice_, pin_ and raster_upload_ namespaces; callers validate IDs.
+            Configured store names, including incomplete publications.
 
         Raises:
-            RasterPublicationError: If resource discovery fails.
-            ValueError: If GeoServer returns malformed store metadata.
+            RasterPublicationError: If the REST request fails.
+            ValueError: If the inventory is malformed.
         """
         response = await self._request(
-            "list temporary raster publications",
+            "list raster publications",
             "GET",
             f"/workspaces/{GEOSERVER_WORKSPACE_NAME}/coveragestores.json",
             accepted_statuses=frozenset({200, 404}),
@@ -166,11 +168,66 @@ class GeoServerRasterPublisher:
             for entry in names
         ):
             raise ValueError("GeoServer returned invalid coverage-store metadata")
+        return tuple(entry["name"] for entry in names)
+
+    async def temporary_layers(self) -> tuple[str, ...]:
+        """Read temporary coverage-store names, including interrupted publications.
+
+        Returns:
+            Names in the model_, slice_, pin_ and raster_upload_ namespaces; callers validate IDs.
+
+        Raises:
+            RasterPublicationError: If resource discovery fails.
+            ValueError: If GeoServer returns malformed store metadata.
+        """
         return tuple(
-            entry["name"]
-            for entry in names
-            if entry["name"].startswith(("model_", "slice_", "raster_upload_", "pin_"))
+            name for name in await self._store_names()
+            if name.startswith(("model_", "slice_", "raster_upload_", "pin_"))
         )
+
+    async def missing_mounted_layers(
+        self, catalog_ids: set[str], scan_root: Path
+    ) -> tuple[str, ...]:
+        """Find single-layer coverage stores whose catalog item and file are gone.
+
+        Args:
+            catalog_ids: Current item IDs in the corresponding mounted collection.
+            scan_root: Read-only mount shared with GeoServer.
+
+        Returns:
+            Unqualified scanner-generated names safe to check against active registrations.
+
+        Raises:
+            RasterPublicationError: If GeoServer cannot inspect a candidate.
+            ValueError: If GeoServer returns invalid JSON.
+        """
+        missing: list[str] = []
+        for name in await self._store_names():
+            if name in catalog_ids or not re.fullmatch(
+                r"geotiff-[a-f0-9]{24}", name
+            ):
+                continue
+            path = self._coverage_store_url(name)
+            response = await self._request(
+                "inspect unowned coverage store",
+                "GET",
+                path + ".json",
+                accepted_statuses=frozenset({200, 404}),
+            )
+            if response.status_code == 404:
+                continue
+            store = response.json().get("coverageStore", {})
+            if store.get("name") != name or store.get("type") != "GeoTIFF":
+                continue
+            if not await asyncio.to_thread(
+                mounted_file_is_missing, store.get("url"), scan_root, (".tif", ".tiff")
+            ):
+                continue
+            if await self._gateway.owns_single_resource(
+                path + "/coverages.json", "coverage", name
+            ):
+                missing.append(name)
+        return tuple(missing)
 
     async def remove(self, resource_name: str) -> None:
         """Remove one raster's cache and publication while preserving its original file.
