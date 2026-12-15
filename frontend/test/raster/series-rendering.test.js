@@ -158,6 +158,31 @@ test("range markers use the selected measurements and Table separates the point 
         ["Maximum", "65 mm", "43 mm", "57 mm"]]);
 });
 
+test("a compact table keeps long readings legible with the original digits available in Full precision", () => {
+    const h = comparisonFixture([["min", "Minimum", [1133.81396484375, 1276.6285400390625, 1244.732421875]],
+        ["mean", "Mean", [1224.1445534446023, 1328.3128884055398, 1248.6161887428977]]]);
+    h.view.valuesButton.click();
+    const cell = h.result.children[0].children.at(-1).children[1];
+    assert.equal(cell.textContent, "1,224.14 mm");
+    assert.equal(cell.title, "1224.1445534446023 mm");
+    h.view.control("precision").click();
+    assert.equal(h.view.values.hidden, false);
+    assert.equal(h.view.table.children[3].children[2].textContent, "1224.1445534446023 mm");
+    h.view.control("precision").click();
+    assert.equal(h.result.hidden, false);
+});
+
+test("nearby rainfall intervals fill the range plot while magnitude bars still start at zero", () => {
+    const h = comparisonFixture([["min", "Minimum", [1133.81, 1276.63, 1244.73]],
+        ["mean", "Mean", [1224.14, 1328.31, 1248.62]], ["max", "Maximum", [1233.18, 1333.48, 1287.45]]]);
+    assert.equal(h.result.children.at(-1).children[0].textContent, "0");
+    h.view.control("interval").click();
+    assert.equal(h.result.children.at(-1).children[0].textContent, "1,100");
+    const interval = h.result.children[0].children[1];
+    assert.equal(parseFloat(interval.children[0].style.width).toFixed(2), "39.75");
+    assert.equal(parseFloat(interval.children[1].style.left).toFixed(2), "49.66");
+});
+
 test("Edit statistics stages at most five choices and Cancel retains the current result", () => {
     const h = comparisonFixture([["mean", "Average rainfall", [42, 17, 31]]]);
     const chosen = [];

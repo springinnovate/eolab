@@ -148,6 +148,7 @@ export class RasterSeriesView {
         this.frame = null;
         this.pendingState = null;
         this.valuesSelected = false;
+        this.fullPrecision = false;
         this.plotSelected = false;
         this.interval = false;
         this.highest = false;
@@ -196,6 +197,10 @@ export class RasterSeriesView {
      * @return {void}
      */
     bindComparison() {
+        this.control("precision").addEventListener("click", () => {
+            this.fullPrecision = !this.fullPrecision;
+            this.draw(this.snapshot);
+        });
         this.control("sort").addEventListener("click", () => {
             this.highest = !this.highest;
             this.draw(this.snapshot);
@@ -564,7 +569,10 @@ export class RasterSeriesView {
         const calculating = this.renderCalculationProgress(state);
         const compact = !timeRange && resultPositions > 1;
         const summary = compact && !this.valuesSelected && !this.plotSelected;
-        const matrix = compact && this.valuesSelected && state.statistics.length > 1 && resultPositions <= 3;
+        const smallTable = compact && this.valuesSelected && state.statistics.length > 1 && resultPositions <= 3;
+        const matrix = smallTable && !this.fullPrecision;
+        show(this.control("precision"), smallTable && (this.fullPrecision || state.rows.some(row => row.rawValue?.length > 9)));
+        setCaption(this.control("precision"), this.fullPrecision ? "Compact table" : "Full precision");
         const hidePlots = summary || this.valuesSelected || singleResult || !hasPlotValues;
         const preparingComparison = !hasPlotValues && !timeRange && state.busy &&
             Boolean(state.area.area) && resultPositions > 1;

@@ -30,7 +30,8 @@
 #raster-series-selected-statistic { min-width: 0; flex: 1; }
 #raster-series .summary-text-button { color: var(--brand-hover); padding-inline: 0; font-size: 12px; }
 #raster-series .summary-text-button:hover { text-decoration: underline; }
-#raster-series-download { display: block; margin: 10px 0 0 auto; }
+.series-export:has(#raster-series-download:enabled, #raster-series-precision:not([hidden])) { margin-top: 10px; }
+#raster-series-download { margin-left: auto; }
 #series-choices label { padding: 5px 1px; gap: 9px; min-height: 37px; border-top: 1px solid var(--border-2); font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 #series-choices label:hover { background: var(--surface-hover); }
 #series-choices small, #series-choice-count { margin-left: auto; color: var(--text-3); font-size: var(--font-size-support); }

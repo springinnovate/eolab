@@ -12,25 +12,42 @@ import {STATISTIC_STYLES} from "./series-plots-view.js";
 export const RESULT_STATES = {waiting: "Waiting", error: "Unavailable", no_matches: "No matches",
     no_valid_data: "No valid data", invalid_arithmetic: "Invalid arithmetic", overflow: "Overflow"};
 
-/** Format exact scalar text or its reason for absence, keeping provisional measurements identifiable.
+/** Fit long fractional readings into a layer column while keeping integer text exact.
+ * @param {Row} row Numeric result.
+ * @return {string} Display digits without units or status.
+ */
+function comparisonNumber(row) {
+    const raw = row.rawValue ?? String(row.value);
+    return raw.length > 9 && row.valueType !== "integer" && !Number.isInteger(row.value)
+        ? formatSeriesNumber(row.value) : raw;
+}
+
+/** Format a scalar or its reason for absence, keeping provisional measurements identifiable.
  * @param {Row} row One measurement.
+ * @param {boolean} [compact] Shorten fractional readings for a narrow table cell.
  * @return {string} A value with its unit and precision, or a status.
  */
-function reading(row) {
+function reading(row, compact = false) {
     if (row.state !== "value") return row.errorMessage || (row.state === "no_valid_data" ? "NoData" : RESULT_STATES[row.state]);
-    const value = formatRasterValue(row.rawValue ?? formatSeriesNumber(row.value), row.unit);
+    const value = formatRasterValue(compact ? comparisonNumber(row) : row.rawValue ?? String(row.value), row.unit);
     return [row.method === "estimated" ? "Estimated" : "", value, row.errorMessage].filter(Boolean).join(" ");
 }
 
-/** Create a common linear axis with a zero baseline and readable tick spacing.
+/** Start magnitude bars at zero. Fit distant intervals to their measured extent so the ends remain distinguishable.
  * @param {number[]} values Plottable samples in one unit.
+ * @param {boolean} range Whether each mark represents a range between measurements.
  * @return {Scale|null} Percent coordinates or null when the numeric extent cannot be drawn.
  */
-function comparisonScale(values) {
-    let low = 0, high = 0;
+function comparisonScale(values, range) {
+    let low = values[0], high = values[0];
     for (const value of values) {
         low = Math.min(low, value);
         high = Math.max(high, value);
+    }
+    const extent = high - low;
+    if (!range || !extent || Math.min(Math.abs(low), Math.abs(high)) <= extent / 2) {
+        low = Math.min(0, low);
+        high = Math.max(0, high);
     }
     const target = (high - low || 1) / 5;
     const magnitude = 10 ** Math.floor(Math.log10(target));
@@ -110,7 +127,7 @@ export class RasterComparisonView {
             }
             return right.value - left.value;
         });
-        const scale = mixed || !measured.length ? null : comparisonScale(measured.map(row => row.value));
+        const scale = mixed || !measured.length ? null : comparisonScale(measured.map(row => row.value), range);
         const rows = layers.map(layer => this.layerRow(layer, scale, range));
         if (mixed) rows.unshift(this.element("p", "series-note", "Different units · Values shown without a common scale"));
         if (scale) {
@@ -146,14 +163,12 @@ export class RasterComparisonView {
         const value = this.element("span", primary.state === "value" ? "series-number" : "series-note", reading(primary));
         if (primary.state === "value" && !primary.errorMessage) {
             const unit = formatRasterUnit(primary.unit);
-            const raw = primary.rawValue ?? String(primary.value);
-            const compact = raw.length > 9 && primary.valueType !== "integer" && !Number.isInteger(primary.value);
-            if (compact) {
+            const number = comparisonNumber(primary);
+            if (number !== primary.rawValue) {
                 value.title = reading(primary);
                 value.setAttribute("aria-label", value.title);
             }
-            value.textContent = (primary.method === "estimated" ? "Estimated " : "") +
-                (compact ? formatSeriesNumber(primary.value) : raw);
+            value.textContent = (primary.method === "estimated" ? "Estimated " : "") + number;
             if (unit) value.append(this.element("span", "series-unit", " " + unit));
         }
         line.append(this.element("strong", "series-layer-name", layer.label), value);
@@ -175,14 +190,14 @@ export class RasterComparisonView {
         if (range) {
             article.setAttribute("aria-label", [layer.label, ...layer.values.map(row => row.statisticLabel + " " + reading(row))].join(", "));
             const labels = this.element("div", "series-endpoints");
-            const compact = end - start < 16 || others.some(row => formatSeriesNumber(row.value).length > 5);
+            const compact = end - start < 16 || others.some(row => formatSeriesNumber(row.value).length > 8);
             for (const [index, x] of positions.entries()) {
                 const marker = this.element("span", index ? "series-edge" : "series-dot");
                 marker.style.left = x + "%";
                 track.append(marker);
                 if (index && !compact) {
                     const label = this.element("span", "", formatSeriesNumber(layer.values[index].value));
-                    label.style.left = "clamp(16px, " + x + "%, 100% - 16px)";
+                    label.style.left = "clamp(4ch, " + x + "%, 100% - 4ch)";
                     labels.append(label);
                 }
             }
@@ -207,7 +222,9 @@ export class RasterComparisonView {
         const header = this.doc.createElement("tr");
         header.append(this.element("th", "", "Statistic"));
         for (const layer of layers) {
-            const title = this.element("th", "series-column", layer.label);
+            const [first, ...parts] = layer.label.split(/(?<=_)/);
+            const title = this.element("th", "series-column", first);
+            for (const part of parts) title.append(this.doc.createElement("wbr"), part);
             title.scope = "col";
             title.style.setProperty("--layer-color", layer.color);
             header.append(title);
@@ -230,7 +247,12 @@ export class RasterComparisonView {
             const heading = this.element("th", "", stat.label || stat.expression);
             heading.scope = "row";
             row.append(heading);
-            for (const layer of layers) row.append(this.element("td", "", reading(layer.values[index])));
+            for (const layer of layers) {
+                const result = layer.values[index];
+                const cell = this.element("td", "", reading(result, true));
+                if (cell.textContent !== reading(result)) cell.title = reading(result);
+                row.append(cell);
+            }
             table.append(row);
         }
         return table;
