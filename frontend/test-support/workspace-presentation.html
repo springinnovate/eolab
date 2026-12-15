@@ -1661,6 +1661,11 @@
         kind: "gradient", gradient: "linear-gradient(90deg, #006688, #edcf57)",
         description: "Observation range", labels: [0, 5, 10],
       };
+      const cubeName = "ISIMIP3b annual river flood extent and frequency";
+      const nameSuffix = " · Fraction of the catchment flooded at annual peak river flood depth (sum, 1995–2014)";
+      layers[1] = {...layers[1], item: null, sourceName: cubeName, nameSuffix, label: cubeName + nameSuffix,
+        typeLabel: "Temporal raster", visible: false};
+      layers[2] = {...layers[2], datasetKind: "vector", label: "River basins exposed to annual flooding"};
       const layerView = new MapLayerStackView(document);
       layerView.render(layers, null);
       await settleLayout();
@@ -1713,7 +1718,17 @@
         layout.destroy();
         return;
       }
-      checkMapLayerFilename(document.querySelector("#raster-layer-list > li"), filename);
+      const rows = document.querySelector("#raster-layer-list").children;
+      layerView.setLassoTarget(layers[2].key, [layers[2].key], 28);
+      for (const [index, layer] of layers.slice(0, 3).entries()) {
+        const name = rows[index].querySelector('[data-layer-action="name"]');
+        const style = getComputedStyle(name);
+        check(name.scrollWidth > name.clientWidth && name.clientHeight <= parseFloat(style.lineHeight) &&
+          style.textOverflow === "ellipsis" && name.textContent === layer.label,
+          `Expected a single line with an ellipsis for ${layer.label}`);
+      }
+      layerView.setLassoTarget(null, [], 0);
+      checkMapLayerFilename(rows[0], filename);
       if (innerWidth === 320) {
         const firstRow = () => document.querySelector("#raster-layer-list > li");
         const bounds = action => firstRow().querySelector(`[data-layer-action="${action}"]`).getBoundingClientRect();

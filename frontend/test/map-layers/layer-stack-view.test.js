@@ -904,7 +904,9 @@ test("renaming a time cube edits the base and previews the changing observation"
   view.render([layer], layer.key);
   const list = doc.querySelector("#raster-layer-list");
   const name = actionControl(list.children[0], "name");
-  assert.ok(name.classList.contains("has-selection"), "the time selection can wrap with the layer name");
+  assert.equal(name.textContent, layer.label);
+  assert.equal(name.title, `${layer.label} · More actions`);
+  assert.equal(name.getAttribute("aria-label"), name.title);
   name.dispatchEvent(new Event("click"));
   assert.equal(list.querySelector(".map-layer-details").hidden, false);
   actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
