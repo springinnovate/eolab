@@ -3648,8 +3648,19 @@ div.chart-tooltip {
     font: inherit;
 }
 
-.publish-map-url {
+.publish-map-preview {
+    padding: 10px 14px;
+    background: var(--surface-1);
+    border-radius: var(--radius);
     overflow-wrap: anywhere;
+}
+
+.publish-map-preview strong {
+    font-size: 1.15rem;
+}
+
+.publish-map-url {
+    color: var(--text-3);
 }
 
 #publish-map-fields[hidden] {

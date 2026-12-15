@@ -2194,7 +2194,6 @@ async function initializeCatalog(
         namedMapSlug,
         editPublishedMap: editableMapSlug !== null,
         allowPublishing: !isSharedViewer && editableMapSlug === null,
-        publicationDefaults: { title: appGlobalConfiguration.appTitle, subtitle: "" },
         listPublisherModels: () => models.listSetupModels(),
         applyMapHeading,
         applyVisitorControls: settings => {

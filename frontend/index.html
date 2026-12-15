@@ -2506,17 +2506,22 @@
     <dialog id="publish-map-dialog" class="saved-map-view-dialog" aria-labelledby="publish-map-heading">
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
-        <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
-        <p>Visitors get the included layers and their styles, even when hidden.</p>
-        <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
-        <p>Visitors see the latest saved polygons in linked drawings, including those hidden by filters. Only the browser that created a personal drawing can edit it.</p>
-        <p>On collaborative layers, visitors can join and edit their own polygons.</p>
         <fieldset id="publish-map-fields">
-          <p id="publish-map-excluded-drawings" class="models-help" hidden></p>
-          <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off"></label>
+          <p id="publish-map-heading-help">The title and subtitle apply only to this shared map.</p>
+          <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off" aria-describedby="publish-map-heading-help"></label>
           <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
           <label>Map URL ending<input id="publish-map-slug" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" spellcheck="false" aria-describedby="publish-map-preview"></label>
-          <p id="publish-map-preview" class="publish-map-url"></p>
+          <section class="publish-map-preview" aria-label="Shared map preview">
+            <strong id="publish-map-preview-title"></strong>
+            <p id="publish-map-preview-subtitle"></p>
+            <p id="publish-map-preview" class="publish-map-url"></p>
+          </section>
+          <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
+          <p>Visitors get the included layers and their styles, even when hidden.</p>
+          <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
+          <p>Visitors see the latest saved polygons in linked drawings, including those hidden by filters. Only the browser that created a personal drawing can edit it.</p>
+          <p>On collaborative layers, visitors can join and edit their own polygons.</p>
+          <p id="publish-map-excluded-drawings" class="models-help" hidden></p>
           <section id="publish-map-layers" class="publication-layers" aria-label="Layers to publish" hidden></section>
           <fieldset id="publish-map-visitor-controls" class="visitor-control-options"></fieldset>
           <p>Updates to shared layers appear here automatically. You’ll get a private edit link.</p>

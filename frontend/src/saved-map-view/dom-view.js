@@ -162,7 +162,9 @@ export class SavedMapViewDomView {
         this.publishTitle = documentContext.querySelector("#publish-map-title");
         this.publishSubtitle = documentContext.querySelector("#publish-map-subtitle");
         this.publishSlug = documentContext.querySelector("#publish-map-slug");
-        this.publishPreview = documentContext.querySelector("#publish-map-preview");
+        this.previewTitle = documentContext.querySelector("#publish-map-preview-title");
+        this.previewSubtitle = documentContext.querySelector("#publish-map-preview-subtitle");
+        this.previewUrl = documentContext.querySelector("#publish-map-preview");
         this.publishStatus = documentContext.querySelector("#publish-map-status");
         this.publishSubmit = documentContext.querySelector("#publish-map-submit");
         this.publishClose = documentContext.querySelector("#publish-map-close");
@@ -230,6 +232,7 @@ export class SavedMapViewDomView {
                 if (!this.slugEdited) this.publishSlug.value = suggestMapLinkName(this.publishTitle.value);
                 this.updatePublicationPreview();
             },
+            subtitle: () => this.updatePublicationPreview(),
             slug: () => { this.slugEdited = true; this.updatePublicationPreview(); },
             close: () => this.publishDialog.close(),
             clearPrivateLink: () => {
@@ -253,6 +256,7 @@ export class SavedMapViewDomView {
         this.unavailableButton.addEventListener("click", this.handlers.showUnavailable);
         this.publishForm.addEventListener("submit", this.handlers.publish);
         this.publishTitle.addEventListener("input", this.handlers.title);
+        this.publishSubtitle.addEventListener("input", this.handlers.subtitle);
         this.publishSlug.addEventListener("input", this.handlers.slug);
         this.publishClose.addEventListener("click", this.handlers.close);
         this.publishDialog.addEventListener("close", this.handlers.clearPrivateLink);
@@ -355,14 +359,13 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Show a fresh publication form with the default visitor choices.
-     * @param {{title:string,subtitle:string}} defaults Initial map labels.
+     * Open the publish dialog with empty title, subtitle and URL fields and default visitor access.
      * @param {Promise<PublisherModels|null>} modelRequest Model discovery for the publication.
      * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
      * @param {string[]} [excludedDrawings] Names of drawings that will stay on this device.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(defaults, modelRequest, choices = [], excludedDrawings = []) {
+    showPublicationForm(modelRequest, choices = [], excludedDrawings = []) {
         this.excludedDrawings.hidden = !excludedDrawings.length;
         this.excludedDrawings.textContent = excludedDrawings.length
             ? excludedDrawings.map(name => `“${name}”`).join(", ") +
@@ -370,9 +373,9 @@ export class SavedMapViewDomView {
               "won’t appear on the published map. To include a drawing, cancel and choose Share layer link in Map layers before publishing."
             : "";
         this.#showLayerChoices("#publish-map-layers", choices);
-        this.publishTitle.value = defaults.title;
-        this.publishSubtitle.value = defaults.subtitle;
-        this.publishSlug.value = suggestMapLinkName(defaults.title);
+        this.publishTitle.value = "";
+        this.publishSubtitle.value = "";
+        this.publishSlug.value = "";
         this.slugEdited = false;
         this.publishStatus.textContent = "";
         this.publishFields.hidden = false;
@@ -382,7 +385,6 @@ export class SavedMapViewDomView {
         this.updatePublicationPreview();
         this.publishDialog.showModal();
         this.publishTitle.focus();
-        this.publishTitle.select();
         return this.#showVisitorChoices(this.publishVisitorControls, undefined, modelRequest);
     }
 
@@ -472,9 +474,13 @@ export class SavedMapViewDomView {
         describe();
     }
 
-    /** Update the visible URL suggestion after title or link-name edits. @return {void} */
+    /** Preview the shared map's heading and URL as the author types.
+     * @return {void}
+     */
     updatePublicationPreview() {
-        this.publishPreview.textContent = `${new URL(this.location.href).origin}/maps/${this.publishSlug.value || "your-link-name"}`;
+        this.previewTitle.textContent = this.publishTitle.value.trim();
+        this.previewSubtitle.textContent = this.publishSubtitle.value.trim();
+        this.previewUrl.textContent = `${new URL(this.location.href).origin}/maps/${this.publishSlug.value || "your-link-name"}`;
     }
 
     /**
@@ -782,6 +788,7 @@ export class SavedMapViewDomView {
             this.unavailableButton.removeEventListener("click", this.handlers.showUnavailable);
             this.publishForm.removeEventListener("submit", this.handlers.publish);
             this.publishTitle.removeEventListener("input", this.handlers.title);
+            this.publishSubtitle.removeEventListener("input", this.handlers.subtitle);
             this.publishSlug.removeEventListener("input", this.handlers.slug);
             this.publishClose.removeEventListener("click", this.handlers.close);
             this.publishDialog.removeEventListener("close", this.handlers.clearPrivateLink);
