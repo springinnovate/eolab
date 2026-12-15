@@ -1117,13 +1117,7 @@
               </div>
               <div id="raster-series-measures" class="series-line" hidden>
                 <h3 id="raster-series-current">Pixel value</h3>
-                <button id="raster-series-mean-box" class="analysis-panel-action" type="button" hidden><span id="raster-series-mean-label"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
-                <div id="raster-series-presets" class="raster-series-switch" role="group" aria-label="Statistic" hidden>
-                  <button id="series-mean" type="button" class="secondary-button">Mean</button>
-                  <button id="series-min" type="button" class="secondary-button">Minimum</button>
-                  <button id="series-max" type="button" class="secondary-button">Maximum</button>
-                  <button id="series-range" type="button" class="secondary-button">Range</button>
-                </div>
+                <button id="raster-series-range-box" class="analysis-panel-action" type="button" hidden><span id="raster-series-range-label"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
                 <div id="raster-series-markers" role="group" aria-label="Show on range plot" hidden>
                   <label><input id="series-show-min" type="checkbox" checked> Minimum</label>
                   <label><input id="series-show-mean" type="checkbox" checked> Mean</label>
@@ -1133,7 +1127,6 @@
               <div class="series-line series-actions">
                 <span id="raster-series-count"></span>
                 <button class="summary-text-button" id="raster-series-edit" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3m6 0h9M3 18h9m6 0h3"/><circle cx="9" cy="6" r="2.5"/><circle cx="15" cy="18" r="2.5"/></svg>Edit statistics</button>
-                <button class="summary-text-button" id="raster-series-interval" type="button" hidden>Range plot</button>
                 <button class="summary-text-button" id="raster-series-sort" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h10M3 10h7M3 15h4M18 5v15m-4-4 4 4 4-4"/></svg><span id="raster-series-order-label">Highest first</span></button>
                 <button class="summary-text-button" id="raster-series-options" type="button" hidden>Plot options</button>
                 <span id="raster-series-key" hidden></span>
@@ -1181,7 +1174,8 @@
                   <button id="raster-series-recover" class="summary-text-button" type="button" hidden>Check interrupted calculation</button>
                 </div>
               </div>
-              <div class="series-line series-export">
+              <label id="raster-series-range-difference" hidden><input type="checkbox" id="series-show-range"> Show range (maximum − minimum)</label>
+              <div id="raster-series-export" class="series-line series-export">
                 <button id="raster-series-precision" class="summary-text-button" type="button" hidden>Full precision</button>
                 <button id="raster-series-download" class="summary-text-button" type="button" disabled>Download CSV</button>
               </div>

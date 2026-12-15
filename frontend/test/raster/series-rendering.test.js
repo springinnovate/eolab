@@ -19,6 +19,8 @@ function fixture() {
         /** Record the observed root in this document without a layout engine.
          * @param {Object} element Target element. @return {void} */
         observe(element) { this.element = element; }
+        /** Forget labels from the previous comparison. @return {void} */
+        disconnect() { this.element = null; }
     };
     for (const id of ["order", "direction", "temporal-variable"]) {
         const label = document.createElement("label");
@@ -66,7 +68,11 @@ test("Point, Sampling box and Vector layer sit directly above results with no so
     const positions = ids.map(id => panel.indexOf(`id="raster-series-${id}"`));
     assert.ok(positions.every((pos, index) => pos >= 0 && (!index || pos > positions[index - 1])));
     assert.match(panel, /id="raster-series-pick-point"[^>]*aria-pressed="true"><svg aria-hidden="true".*<\/svg>Point</);
-    assert.ok(panel.indexOf('id="raster-series-presets"') < panel.indexOf('id="raster-series-comparison"'));
+    assert.match(panel, /id="raster-series-range-box".*id="raster-series-markers".*id="raster-series-comparison"/s);
+    assert.doesNotMatch(panel, /id="raster-series-(presets|interval|mean-box)"/);
+    for (const marker of ["min", "mean", "max"]) {
+        assert.ok(panel.includes(`id="series-show-${marker}" type="checkbox" checked`));
+    }
     assert.doesNotMatch(panel, /<summary>(Choose statistics|Plot options)/);
     assert.match(panel, /id="raster-series-area-picker"[^>]*aria-label="Choose sample area">/);
     assert.doesNotMatch(panel, /sources-done|area-done|pick-whole|source-button|open-area|data-vector-sampling="filter"/);
@@ -92,13 +98,31 @@ function comparisonFixture(measures) {
     return {...h, result: h.document.querySelector("#raster-series-comparison")};
 }
 
+test("Point shows one pixel per visible layer without a bar, even at zero", () => {
+    const h = comparisonFixture([["pixel", "Pixel value", [0, 17, 31]]]);
+    Object.assign(h.state.area, {areaChoice: "point", area: {kind: "wholeRaster"}});
+    h.state.lastClick = {longitude: 20, latitude: -8};
+    h.state.boxWidthKm = 10;
+    h.draw();
+    assert.equal(h.result.children.length, 3);
+    assert.equal(h.view.control("current").textContent, "Pixel at last click");
+    assert.equal(h.view.control("range-label").textContent, "Range in 10 km box");
+    assert.equal(h.view.control("count").textContent, "3 visible rasters · 1 pixel each");
+    assert.equal(h.result.children[0].children.length, 1);
+    assert.equal(h.result.children[0].children[0].children[1].textContent, "0");
+    const choices = [];
+    h.view.actions.onArea = choice => { choices.push(choice); };
+    h.view.control("range-box").click();
+    assert.deepEqual(choices, ["selection"]);
+});
+
 test("three layer rows keep color, full value and unit through sorting and changing results", () => {
     const h = comparisonFixture([["mean", "Mean", [42, 17, 31]]]);
-    const [march, april, may, axis] = h.result.children;
+    const [march, april, may] = h.result.children;
     const colors = [march, april, may].map(row => row.style.getPropertyValue("--layer-color"));
     assert.equal(new Set(colors).size, 3);
-    assert.equal(march.children[1].children[0].style.width, "84%");
-    assert.equal(axis.children.at(-1).textContent, "50 mm");
+    assert.equal(march.children[0].children[1].textContent, "42");
+    assert.equal(h.result.children.length, 3);
     h.view.control("sort").click();
     const second = h.result.children[1];
     assert.equal(second.children[0].children[0].textContent, "May");
@@ -118,13 +142,9 @@ test("three layer rows keep color, full value and unit through sorting and chang
     assert.equal(h.result.children[1].children.length, 1, "no bar on a misleading common axis");
 });
 
-test("negative and zero measurements have a common baseline while NoData has no bar", () => {
+test("negative and zero readings keep their signs and stay distinct from NoData", () => {
     const h = comparisonFixture([["mean", "Mean", [-6, 0, 6]]]);
-    const [low, zero, high] = h.result.children;
-    assert.equal(low.children[1].children[0].style.left, "20%");
-    assert.equal(low.children[1].children[0].style.width, "30%");
-    assert.equal(high.children[1].children[0].style.left, "50%");
-    assert.equal(zero.children[1].children[0].style.width, "0%");
+    assert.deepEqual(h.result.children.map(row => row.children[0].children[1].textContent), ["-6", "0", "6"]);
     h.state.rows[0].method = "estimated";
     h.state.rows[1].state = "no_valid_data";
     h.state.rows[2].state = "error";
@@ -138,24 +158,42 @@ test("negative and zero measurements have a common baseline while NoData has no 
 test("range markers use the selected measurements and Table separates the point from the sampling box", () => {
     const h = comparisonFixture([["min", "Minimum", [18, 11, 13]], ["mean", "Mean", [37.8, 22.4, 33.6]],
         ["max", "Maximum", [65, 43, 57]], ["pixel", "Pixel value", [42, 17, 31]]]);
-    h.view.control("interval").click();
     const march = h.result.children[0];
-    assert.deepEqual(march.children[1].children.slice(1).map(node => parseFloat(node.style.left).toFixed(2)),
-        ["47.25", "22.50", "81.25"]);
-    assert.match(march.getAttribute("aria-label"), /Mean 37.8 mm, Minimum 18 mm, Maximum 65 mm/);
+    const ticks = march.children[1].children.filter(node => ["series-cap", "series-average"].includes(node.className));
+    assert.deepEqual(ticks.map(node => parseFloat(node.style.left).toFixed(2)), ["22.50", "47.25", "81.25"]);
+    assert.match(march.getAttribute("aria-label"), /Minimum 18 mm, Mean 37.8 mm, Maximum 65 mm/);
     for (const key of ["max", "min"]) {
         const marker = h.document.querySelector("#series-show-" + key);
         marker.checked = false;
         marker.dispatchEvent(new Event("change"));
     }
     assert.equal(h.document.querySelector("#series-show-mean").disabled, true);
-    assert.equal(h.result.children[0].children[1].children.length, 2);
+    const remaining = h.result.children[0].children[1].children;
+    assert.deepEqual(remaining.map(node => node.className), ["series-rail", "series-average", "series-annotation"]);
+    assert.equal(remaining[1].style.left, ticks[1].style.left, "hiding endpoints keeps the common scale");
     h.view.valuesButton.click();
     const cells = h.result.children[0].children.map(row => row.children.map(cell => cell.textContent));
     assert.deepEqual(cells, [["Statistic", "March", "April", "May"], ["Point at the last click"],
         ["Pixel value", "42 mm", "17 mm", "31 mm"], ["Sampling box · 10 km wide"],
         ["Minimum", "18 mm", "11 mm", "13 mm"], ["Mean", "37.8 mm", "22.4 mm", "33.6 mm"],
         ["Maximum", "65 mm", "43 mm", "57 mm"]]);
+    const choices = [];
+    h.view.actions.onChooseStatistics = values => choices.push(values);
+    const difference = h.document.querySelector("#series-show-range");
+    assert.equal(h.view.control("range-difference").hidden, false);
+    h.state.rows[0].rawValue = "18.000000000";
+    h.draw();
+    assert.equal(h.view.control("precision").hidden, false);
+    h.view.control("precision").click();
+    assert.equal(h.view.control("range-difference").hidden, false);
+    difference.checked = true;
+    difference.dispatchEvent(new Event("change"));
+    assert.deepEqual(choices, [[1, 2, 3, 4, "range"]]);
+    h.view.actions.onArea = () => {};
+    h.view.selectArea("selection");
+    h.draw();
+    assert.equal(h.view.control("markers").hidden, false);
+    assert.ok(h.view.markers.every(marker => marker.checked && !marker.disabled));
 });
 
 test("a compact table keeps long readings legible with the original digits available in Full precision", () => {
@@ -172,15 +210,44 @@ test("a compact table keeps long readings legible with the original digits avail
     assert.equal(h.result.hidden, false);
 });
 
-test("nearby rainfall intervals fill the range plot while magnitude bars still start at zero", () => {
-    const h = comparisonFixture([["min", "Minimum", [1133.81, 1276.63, 1244.73]],
-        ["mean", "Mean", [1224.14, 1328.31, 1248.62]], ["max", "Maximum", [1233.18, 1333.48, 1287.45]]]);
-    assert.equal(h.result.children.at(-1).children[0].textContent, "0");
-    h.view.control("interval").click();
+test("nearby rainfall intervals open immediately with labeled endpoints and a separate mean tick", () => {
+    const h = comparisonFixture([["min", "Minimum", [1133.81, 1276.63, 1244.732421875]],
+        ["mean", "Mean", [1224.14, 1328.31, 1248.6161887428977]], ["max", "Maximum", [1233.18, 1333.48, 1287.45]]]);
     assert.equal(h.result.children.at(-1).children[0].textContent, "1,100");
     const interval = h.result.children[0].children[1];
-    assert.equal(parseFloat(interval.children[0].style.width).toFixed(2), "39.75");
-    assert.equal(parseFloat(interval.children[1].style.left).toFixed(2), "49.66");
+    const span = interval.children.find(el => el.className === "series-span");
+    const mean = interval.children.find(el => el.className === "series-average");
+    assert.equal(parseFloat(span.style.width).toFixed(2), "39.75");
+    assert.equal(parseFloat(mean.style.left).toFixed(2), "49.66");
+    const labels = interval.children.filter(el => el.className === "series-annotation");
+    assert.deepEqual(labels.map(el => el.children[0].textContent), ["Min", "Mean", "Max"]);
+    assert.deepEqual(labels.map(el => el.classList.contains("is-mean")), [false, true, false]);
+    const close = h.result.children[2];
+    assert.equal(close.children[0].children[1].textContent, "Mean 3.88 mm above min");
+    assert.equal(h.result.children[1].children[0].children[1].textContent, "Mean 5.17 mm below max");
+    close.click();
+    assert.equal(close.getAttribute("aria-pressed"), "true");
+    const other = h.result.children[1];
+    other.dispatchEvent(new Event("pointerenter"));
+    assert.equal(other.classList.contains("is-active"), true);
+    assert.equal(close.classList.contains("is-active"), false);
+    other.dispatchEvent(new Event("pointerleave"));
+    assert.equal(close.classList.contains("is-active"), true);
+    close.dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
+    assert.equal(close.getAttribute("aria-pressed"), "false");
+    assert.equal(close.classList.contains("is-active"), false);
+});
+
+test("an unavailable hidden endpoint does not suppress the distance from the visible one", () => {
+    const h = comparisonFixture([["min", "Minimum", [-20, -10, -8]], ["mean", "Mean", [-10, -6, -4]],
+        ["max", "Maximum", [-4, -3, -2]]]);
+    Object.assign(h.state.statistics[0].rows[0], {state: "error", value: null, errorMessage: "Read failed"});
+    h.draw();
+    assert.match(h.result.children[0].children[1].textContent, /Minimum Read failed/);
+    const marker = h.document.querySelector("#series-show-min");
+    marker.checked = false;
+    marker.dispatchEvent(new Event("change"));
+    assert.equal(h.result.children[0].children[0].children[1].textContent, "Mean 6.00 mm below max");
 });
 
 test("Edit statistics stages at most five choices and Cancel retains the current result", () => {

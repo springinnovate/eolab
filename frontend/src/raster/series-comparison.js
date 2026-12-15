@@ -5,7 +5,7 @@ import {STATISTIC_STYLES} from "./series-plots-view.js";
 
 /** @typedef {import("./series-view.js").SeriesValueRow} Row */
 /** @typedef {import("./series-view.js").SeriesStatistic} Statistic */
-/** @typedef {{label:string,color:string,values:Row[]}} LayerReading */
+/** @typedef {{key:string,label:string,color:string,values:Row[]}} LayerReading */
 /** @typedef {{ticks:number[],position:(value:number)=>number}} Scale */
 
 /** Text shared with the full values table, including incomplete and failed calculations. */
@@ -33,19 +33,18 @@ function reading(row, compact = false) {
     return [row.method === "estimated" ? "Estimated" : "", value, row.errorMessage].filter(Boolean).join(" ");
 }
 
-/** Start magnitude bars at zero. Fit distant intervals to their measured extent so the ends remain distinguishable.
+/** Fit a shared axis to all three measurements, including hidden markers.
  * @param {number[]} values Plottable samples in one unit.
- * @param {boolean} range Whether each mark represents a range between measurements.
  * @return {Scale|null} Percent coordinates or null when the numeric extent cannot be drawn.
  */
-function comparisonScale(values, range) {
+function comparisonScale(values) {
     let low = values[0], high = values[0];
     for (const value of values) {
         low = Math.min(low, value);
         high = Math.max(high, value);
     }
     const extent = high - low;
-    if (!range || !extent || Math.min(Math.abs(low), Math.abs(high)) <= extent / 2) {
+    if (!extent || Math.min(Math.abs(low), Math.abs(high)) <= extent / 2) {
         low = Math.min(0, low);
         high = Math.max(0, high);
     }
@@ -61,6 +60,46 @@ function comparisonScale(values, range) {
     };
 }
 
+/** Place endpoint labels on opposite sides when they would overlap. Keep their ticks at the measured positions.
+ * @param {HTMLElement} track Range with one to three labels.
+ * @return {void}
+ */
+function positionLabels(track) {
+    const width = track.clientWidth;
+    if (!width) return;
+    const labels = [...track.querySelectorAll(".series-annotation")].map(el => {
+        const size = el.getBoundingClientRect().width;
+        const x = Number(el.dataset.position) * width / 100 - size / 2;
+        return {el, size, left: Math.max(0, Math.min(width - size, x))};
+    });
+    const [min, max] = labels.filter(label => !label.el.classList.contains("is-mean"));
+    if (max) {
+        const gap = 10;
+        const overlap = min.left + min.size + gap - max.left;
+        if (overlap > 0) {
+            min.left = Math.max(0, Math.min(min.left - overlap / 2, width - min.size - max.size - gap));
+            max.left = min.left + min.size + gap;
+        }
+    }
+    for (const {el, left} of labels) el.style.left = left + "px";
+}
+
+/** Explain a mean close to one of the displayed endpoints, in the raster's units.
+ * @param {Row[]} rows Minimum, mean and maximum in the same units.
+ * @param {boolean[]} markers Markers currently shown, in the same order.
+ * @return {string} Difference from the nearer visible end or empty text without a comparison.
+ */
+function meanDistance([min, mean, max], markers) {
+    if (!markers[1] || !(markers[0] || markers[2])) return "";
+    const lower = markers[0] ? mean.value - min.value : Infinity;
+    const upper = markers[2] ? max.value - mean.value : Infinity;
+    const distance = Math.min(lower, upper);
+    if (distance < 0 || !Number.isFinite(distance)) return "";
+    if (lower === 0 && upper === 0) return "All values equal";
+    const digits = distance >= 1 && distance < 10000 ? distance.toFixed(2) : formatSeriesNumber(distance);
+    return "Mean " + formatRasterValue(digits, mean.unit) + (lower <= upper ? " above min" : " below max");
+}
+
 /** Draw compact layer comparisons and a table using the same ordered statistic rows. */
 export class RasterComparisonView {
     /** Retain layer colors independently of display order and late results.
@@ -72,6 +111,11 @@ export class RasterComparisonView {
         this.colors = new Map();
         this.nextColor = 0;
         this.signature = "";
+        this.unit = "";
+        this.pinnedKey = null;
+        this.labelObserver = new doc.defaultView.ResizeObserver(entries => {
+            for (const entry of entries) positionLabels(entry.target);
+        });
     }
 
     /** Create a named element with plain user or dataset text.
@@ -88,18 +132,21 @@ export class RasterComparisonView {
     }
 
     /** Refresh only when displayed measurements change. An empty selection returns to the full plot or scalar.
-     * @param {Statistic[]} statistics Selected columns, primary first for the range plot.
-     * @param {{table:boolean,previous:boolean,highest:boolean,scope:string,range:boolean}} options Result view and captured sample.
-     * @return {void}
+     * @param {Statistic[]} statistics One scalar, the three range statistics in order, or table columns.
+     * @param {{table:boolean,previous:boolean,highest:boolean,scope:string,markers:boolean[]|null}} options Display and sample settings.
+     * @return {string} Common unit for the range heading, or empty text.
      */
-    render(statistics, {table, previous, highest, scope, range}) {
+    render(statistics, {table, previous, highest, scope, markers}) {
         if (this.root.hidden !== !statistics.length) this.root.hidden = !statistics.length;
-        if (!statistics.length) return;
+        if (!statistics.length) return "";
         const columns = statistics.map(stat => previous ? stat.previousRows : stat.rows);
-        const signature = JSON.stringify([columns, statistics.map(s => [s.label, s.expression]), table, highest, previous, scope, range]);
-        if (this.signature === signature) return;
+        const signature = JSON.stringify([columns, statistics.map(s => [s.label, s.expression]), table, highest, previous, scope, markers]);
+        if (this.signature === signature) return this.unit;
         this.signature = signature;
+        this.unit = "";
+        this.labelObserver.disconnect();
         const keys = new Set(columns[0].map(row => row.key));
+        if (!keys.has(this.pinnedKey)) this.pinnedKey = null;
         for (const key of this.colors.keys()) if (!keys.has(key)) this.colors.delete(key);
         const used = new Set(this.colors.values());
         const layers = columns[0].map(({key, label}, index) => {
@@ -109,11 +156,11 @@ export class RasterComparisonView {
                 this.colors.set(key, style.color);
                 used.add(style.color);
             }
-            return {label, color: this.colors.get(key), values: columns.map(column => column[index])};
+            return {key, label, color: this.colors.get(key), values: columns.map(column => column[index])};
         });
         if (table) {
             this.root.replaceChildren(this.matrix(layers, statistics, scope));
-            return;
+            return "";
         }
         const measured = columns.flat().filter(row => row.state === "value");
         const units = new Set(measured.map(row => formatRasterUnit(row.unit, "dimensionless")));
@@ -127,15 +174,14 @@ export class RasterComparisonView {
             }
             return right.value - left.value;
         });
-        const scale = mixed || !measured.length ? null : comparisonScale(measured.map(row => row.value), range);
-        const rows = layers.map(layer => this.layerRow(layer, scale, range));
+        const scale = !markers || mixed || !measured.length ? null : comparisonScale(measured.map(row => row.value));
+        const rows = layers.map(layer => markers ? this.rangeRow(layer, scale, markers) : this.layerRow(layer));
         if (mixed) rows.unshift(this.element("p", "series-note", "Different units · Values shown without a common scale"));
         if (scale) {
+            this.unit = formatRasterUnit(measured[0].unit);
             const axis = this.element("div", "series-axis");
             axis.setAttribute("aria-hidden", "true");
             const ticks = scale.ticks.map(tick => formatSeriesNumber(tick));
-            const last = formatRasterValue(ticks.at(-1), measured[0].unit);
-            if (last.length <= 7) ticks[ticks.length - 1] = last;
             const sparse = ticks.some(text => text.length > 6);
             for (const [index, tick] of scale.ticks.entries()) {
                 if (sparse && index && index !== ticks.length - 1) continue;
@@ -146,19 +192,20 @@ export class RasterComparisonView {
             }
             rows.push(axis);
         }
+        const focusedKey = this.doc.activeElement?.dataset?.rangeKey;
         this.root.replaceChildren(...rows);
+        if (focusedKey) rows.find(row => row.dataset.rangeKey === focusedKey)?.focus({preventScroll: true});
+        return this.unit;
     }
 
-    /** Show a complete layer name and exact value beside a signed bar or labeled interval.
-     * @param {LayerReading} layer Measurements for one map layer.
-     * @param {Scale|null} scale Linear scale, absent for mixed units or nonnumeric rows.
-     * @param {boolean} range Whether the primary value is a dot on a range plot.
-     * @return {HTMLElement} One accessible result row.
+    /** Show a layer chip and a single numeric readout or status without a chart.
+     * @param {LayerReading} layer Measurement for one map layer.
+     * @return {HTMLElement} Labeled row.
      */
-    layerRow(layer, scale, range) {
+    layerRow(layer) {
         const article = this.element("article", "series-layer");
         article.style.setProperty("--layer-color", layer.color);
-        const [primary, ...others] = layer.values;
+        const [primary] = layer.values;
         const line = this.element("div", "series-line");
         const value = this.element("span", primary.state === "value" ? "series-number" : "series-note", reading(primary));
         if (primary.state === "value" && !primary.errorMessage) {
@@ -173,40 +220,109 @@ export class RasterComparisonView {
         }
         line.append(this.element("strong", "series-layer-name", layer.label), value);
         article.append(line);
-        if (!scale || layer.values.some(row => row.state !== "value")) {
-            for (const row of others) article.append(this.element("p", "series-note", row.statisticLabel + " · " + reading(row)));
-            return article;
-        }
-        const track = this.element("div", range ? "series-interval" : "series-track");
-        track.setAttribute("aria-hidden", "true");
-        const positions = layer.values.map(row => scale.position(row.value));
-        if (!range) positions.push(scale.position(0));
-        const start = Math.min(...positions), end = Math.max(...positions);
-        const mark = this.element("span", "series-fill");
-        mark.style.left = start + "%";
-        mark.style.width = (end - start) + "%";
-        track.append(mark);
-        article.append(track);
-        if (range) {
-            article.setAttribute("aria-label", [layer.label, ...layer.values.map(row => row.statisticLabel + " " + reading(row))].join(", "));
-            const labels = this.element("div", "series-endpoints");
-            const compact = end - start < 16 || others.some(row => formatSeriesNumber(row.value).length > 8);
-            for (const [index, x] of positions.entries()) {
-                const marker = this.element("span", index ? "series-edge" : "series-dot");
-                marker.style.left = x + "%";
-                track.append(marker);
-                if (index && !compact) {
-                    const label = this.element("span", "", formatSeriesNumber(layer.values[index].value));
-                    label.style.left = "clamp(4ch, " + x + "%, 100% - 4ch)";
-                    labels.append(label);
-                }
-            }
-            if (others.length && compact) {
-                labels.textContent = others.map(row => row.statisticLabel + " " + formatSeriesNumber(row.value)).join(" · ");
-            }
-            if (others.length) article.append(labels);
-        }
         return article;
+    }
+
+    /** Draw the selected caps above the line and the mean below, or retain each status if no scale applies.
+     * @param {LayerReading} layer One raster's minimum, mean and maximum.
+     * @param {Scale|null} scale Shared numeric axis, absent for incomplete or incompatible units.
+     * @param {boolean[]} markers Selected measurements in minimum, mean, maximum order.
+     * @return {HTMLElement} Keyboard and pointer accessible range or its text equivalent.
+     */
+    rangeRow(layer, scale, markers) {
+        const visible = layer.values.filter((_, i) => markers[i]);
+        const plotted = scale && visible.every(row => row.state === "value" && !row.errorMessage);
+        const distance = plotted && visible.every(row => row.method !== "estimated") ? meanDistance(layer.values, markers) : "";
+        const row = this.element(distance ? "button" : "article", "series-layer series-profile");
+        row.style.setProperty("--layer-color", layer.color);
+        const title = this.element("span", "series-line");
+        title.append(this.element("strong", "series-layer-name", layer.label));
+        row.append(title);
+        const readings = visible.map(value => value.statisticLabel + " " + reading(value));
+        if (!plotted) {
+            for (const text of readings) row.append(this.element("p", "series-note", text));
+            return row;
+        }
+        row.setAttribute("aria-label", [layer.label, ...readings, distance].filter(Boolean).join(", "));
+        if (distance) {
+            title.append(this.element("span", "series-distance", distance));
+            this.bindRange(row, layer.key);
+        }
+        const track = this.element("span", "series-interval");
+        track.setAttribute("aria-hidden", "true");
+        const rail = this.element("span", "series-rail");
+        for (const tick of scale.ticks) {
+            const guide = this.element("span", "series-guide");
+            guide.style.left = scale.position(tick) + "%";
+            rail.append(guide);
+        }
+        track.append(rail);
+        const positions = visible.map(value => scale.position(value.value));
+        if (visible.length > 1) {
+            const span = this.element("span", "series-span");
+            span.style.left = Math.min(...positions) + "%";
+            span.style.width = (Math.max(...positions) - Math.min(...positions)) + "%";
+            track.append(span);
+        }
+        const captions = ["Min", "Mean", "Max"];
+        for (const [index, value] of layer.values.entries()) {
+            if (!markers[index]) continue;
+            const position = scale.position(value.value);
+            const tick = this.element("span", index === 1 ? "series-average" : "series-cap");
+            tick.style.left = position + "%";
+            const label = this.element("span", "series-annotation");
+            label.dataset.position = String(position);
+            if (index === 1) label.classList.add("is-mean");
+            const name = value.method === "estimated" ? "Estimated mean" : captions[index];
+            const text = formatSeriesNumber(value.value);
+            label.append(this.element("span", "series-caption", name), text.length > 12 ? value.value.toExponential(3) : text);
+            track.append(tick, label);
+        }
+        row.append(track);
+        this.labelObserver.observe(track);
+        return row;
+    }
+
+    /** Highlight one range for inspection, restoring the pinned row after a temporary hover.
+     * @param {string|null} key Raster to inspect, or null to clear the highlight.
+     * @return {void}
+     */
+    highlightRange(key) {
+        for (const row of this.root.children) {
+            const layer = row.dataset.rangeKey;
+            if (!layer) continue;
+            row.classList.toggle("is-active", layer === key);
+            row.setAttribute("aria-pressed", String(layer === this.pinnedKey));
+        }
+    }
+
+    /** Let a click or tap keep the nearest endpoint difference visible after hover ends.
+     * @param {HTMLButtonElement} button Interactive range row.
+     * @param {string} key Stable raster identity.
+     * @return {void}
+     */
+    bindRange(button, key) {
+        button.type = "button";
+        button.dataset.rangeKey = key;
+        button.setAttribute("aria-pressed", String(this.pinnedKey === key));
+        button.classList.toggle("is-active", this.pinnedKey === key);
+        button.addEventListener("pointerenter", event => {
+            if (event.pointerType !== "touch") this.highlightRange(key);
+        });
+        button.addEventListener("pointerleave", () => this.highlightRange(this.pinnedKey));
+        button.addEventListener("focus", () => this.highlightRange(key));
+        button.addEventListener("blur", () => this.highlightRange(this.pinnedKey));
+        button.addEventListener("click", () => {
+            this.pinnedKey = this.pinnedKey === key ? null : key;
+            this.highlightRange(this.pinnedKey);
+        });
+        button.addEventListener("keydown", event => {
+            if (event.key === "Escape" && this.pinnedKey) {
+                event.stopPropagation();
+                this.pinnedKey = null;
+                this.highlightRange(null);
+            }
+        });
     }
 
     /** Compare a few visible layers by column. Larger stacks use the ordinary scrolling values table.

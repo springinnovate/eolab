@@ -5,24 +5,24 @@
 #raster-series .raster-series-bar .raster-series-switch { font-size: 12px; }
 .raster-series-field { min-width: 0; background: var(--surface-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .series-area-heading, .series-line { font-size: var(--font-size-ui); }
-#raster-series-location, .series-note, .series-axis, .series-endpoints { color: var(--text-3); font-size: 11.5px; }
+#raster-series-location, .series-note, .series-axis, .series-caption { color: var(--text-3); font-size: 11.5px; }
 #raster-series .series-note { margin: 3px 0; overflow-wrap: anywhere; }
 #raster-series .raster-series-switch button, #raster-series .raster-series-picker button { font-weight: 500; }
 #raster-series .raster-series-picker button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; flex: 1 0 auto; }
-.series-position, .series-actions button, #raster-series-mean-box { display: inline-flex; align-items: center; gap: 5px; }
+.series-position, .series-actions button, #raster-series-range-box { display: inline-flex; align-items: center; gap: 5px; }
 .series-position { color: var(--text-3); }
 .series-position:has(#raster-series-location:empty) { display: none; }
-:where(.raster-series-picker, .series-position, .series-actions, #raster-series-mean-box) svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+:where(.raster-series-picker, .series-position, .series-actions, #raster-series-range-box) svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .raster-series-picker button > svg { width: 15px; height: 15px; }
-#raster-series-measures { margin-top: 14px; border-top: 1px solid var(--border-2); padding-top: 13px; min-height: 42px; }
-#raster-series-current { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
-#raster-series-measures:has(#raster-series-presets:not([hidden]), #raster-series-markers:not([hidden])) h3 { font-size: var(--font-size-ui); }
-#raster-series #raster-series-mean-box { min-height: 29px; font-size: 12px; }
+#raster-series-measures { margin-top: 13px; border-top: 1px solid var(--border-2); padding-top: 10px; }
+#raster-series-current { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; }
+#raster-series-measures:has(#raster-series-markers:not([hidden])) h3 { font-size: var(--font-size-ui); }
+#raster-series #raster-series-range-box { min-height: 29px; font-size: 12px; }
 #raster-series-markers { flex: 1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; margin-left: 10%; }
-#raster-series-markers label, #series-choices label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12.5px; min-height: 26px; }
-#raster-series-markers input, #series-choices input { accent-color: var(--brand); margin: 0; height: 14px; width: 14px; }
+#raster-series-markers label, #raster-series-range-difference, #series-choices label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12.5px; min-height: 26px; }
+#raster-series-markers input, #series-show-range, #series-choices input { accent-color: var(--brand); margin: 0; height: 14px; width: 14px; }
 #raster-series-choice-error { font-size: var(--font-size-support); color: var(--status-danger); }
-.series-actions { margin: 10px 0 0; color: var(--text-3); font-size: 12px; }
+.series-actions { margin: 7px 0 0; min-height: 27px; color: var(--text-3); font-size: 12px; }
 #raster-series-count { margin-right: auto; }
 #raster-series-key { font-size: 11.5px; }
 #raster-series-comparison { min-width: 0; }
@@ -38,20 +38,50 @@
 .series-picker-actions { margin-top: 10px; }
 #series-formula-page { margin-right: auto; }
 #series-apply-choice { background: var(--brand-hover); color: var(--surface-2); }
-.series-layer { min-width: 0; padding: 11px 0; border-top: 1px solid var(--border-2); }
-.series-layer .series-line { align-items: baseline; gap: 3px 12px; }
-.series-layer-name { min-width: 0; flex: 1 1 120px; font-size: 13.5px; line-height: 1.35; }
-.series-number { font-size: 18px; font-weight: 600; line-height: 1.25; }
+#raster-series-range-difference { margin-top: 9px; }
+.series-layer {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 50px;
+  padding: 11px 0;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--border-2);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  white-space: normal;
+}
+.series-layer .series-line { align-items: center; gap: 3px 6px; }
+.series-layer-name { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13.5px; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
+.series-layer-name::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 2px; background: var(--layer-color); }
+.series-layer:not(.series-profile) .series-layer-name { flex: 1 1 120px; }
+.series-number { font-size: 18px; font-weight: 600; line-height: 1.25; letter-spacing: -.3px; }
 .series-unit { font-size: 13px; color: var(--text-2); font-weight: 400; }
-.series-track, .series-interval { position: relative; height: 9px; margin-top: 8px; border-radius: 2px; background: var(--surface-4); }
-.series-fill { position: absolute; background: var(--layer-color); height: 100%; border-radius: 2px; }
-.series-interval { margin: 10px 2px 0; height: 2px; }
-.series-interval .series-fill { top: -2px; height: 6px; background: color-mix(in srgb, var(--layer-color) 38%, var(--surface-2)); }
-.series-edge, .series-dot { position: absolute; transform: translateX(-50%); background: var(--layer-color); height: 12px; top: -5px; width: 2px; }
-.series-dot { width: 12px; border-radius: 50%; }
-.series-axis, .series-endpoints { position: relative; min-height: 18px; margin-top: 5px; line-height: 1.3; }
-.series-endpoints { color: var(--text-2); }
-.series-axis span, .series-endpoints span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.series-distance { visibility: hidden; margin-left: auto; font-size: 11.5px; color: var(--text-2); }
+button.series-profile { cursor: pointer; }
+button.series-profile.is-active {
+  background: var(--surface-hover);
+  box-shadow: 8px 0 var(--surface-hover), -8px 0 var(--surface-hover);
+}
+button.series-profile.is-active .series-distance { visibility: visible; }
+.series-interval { position: relative; display: block; height: 56px; margin: 4px 2px 0; }
+.series-rail, .series-span, .series-guide, .series-cap, .series-average { position: absolute; display: block; }
+.series-rail { top: 27px; height: 1px; left: 0; right: 0; background: var(--border-2); }
+.series-guide { width: 1px; height: 5px; top: -2px; background: var(--border-2); }
+.series-span { background: var(--layer-color); top: 26.5px; height: 2px; }
+.series-cap, .series-average { width: 2px; height: 9px; transform: translateX(-50%); }
+.series-cap { top: 19px; background: var(--layer-color); }
+.series-average { top: 28px; background: var(--text-1); }
+.series-annotation { position: absolute; top: 0; display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; line-height: 16px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.series-caption { font-weight: 400; }
+.series-annotation.is-mean { top: 39px; color: var(--text-1); font-size: 13px; font-weight: 650; }
+.series-annotation.is-mean .series-caption { color: var(--text-2); font-size: 12px; font-weight: 500; }
+.series-axis { position: relative; min-height: 17px; margin: 0 2px; line-height: 1.3; }
+.series-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 .series-axis span:first-child { transform: none; }
 .series-axis span:last-child { transform: translateX(-100%); }
 #raster-series-measure { margin: 0; font-size: 1.35rem; font-weight: 600; line-height: 1.2; }
@@ -190,7 +220,7 @@
 .raster-series-plot > .chart-tooltip { position: absolute; left: 0.65rem; right: 0.65rem; top: 3rem; padding: 0.65rem; box-shadow: 0 2px 8px #0003; border-radius: 0.3rem; white-space: pre-line; overflow-wrap: anywhere; z-index: 1; }
 
 @media (pointer: coarse) {
-  #raster-series button, #raster-series .raster-series-picker button, #raster-series #raster-series-mean-box, #raster-series select, #raster-series summary, #series-choices label, #raster-series-markers label { min-width: 44px; min-height: 44px; }
+  #raster-series button, #raster-series .raster-series-picker button, #raster-series #raster-series-range-box, #raster-series select, #raster-series summary, #series-choices label, #raster-series-markers label, #raster-series-range-difference { min-width: 44px; min-height: 44px; }
   #raster-series-ranges label, .raster-series-formula-legend { min-height: 44px; }
   #raster-series select, .raster-series-formula input:not([type="checkbox"]), .raster-series-axis-bounds input { font-size: 16px; min-height: 44px; }
   #raster-series summary { line-height: 44px; }
@@ -219,10 +249,19 @@
   .raster-series-picker svg { display: none; }
   #map-inspection #raster-series h2 { font-size: 14px; }
   #raster-series-markers { margin-left: 0; }
+  #raster-series-current { font-size: 13px; }
+  .series-layer-name { font-size: 12.5px; gap: 5px; }
+  .series-distance { font-size: 11px; }
+  .series-annotation { font-size: 11.5px; gap: 3px; }
   .series-actions svg { display: none; }
   #raster-series-area-picker, #raster-series .raster-series-switch { font-size: 12px; gap: 4px; }
   #raster-series .secondary-button { padding-inline: 5px; }
   #raster-series .series-matrix :is(th,td) { font-size: 11.5px; padding-inline: 2px; }
   #raster-series .series-actions { gap: 3px 8px; }
   .series-number { font-size: 16px; }
+}
+@container series (max-width: 296px) {
+  #raster-series-measures:has(#raster-series-markers:not([hidden])) h3 { display: none; }
+  #raster-series-markers label { gap: 3px; font-size: 11.5px; }
+  #raster-series #raster-series-range-box { padding-inline: 5px; }
 }
