@@ -1081,18 +1081,24 @@
             </div>
           </section>
           <section id="raster-series" role="region" aria-labelledby="open-raster-series-dock" hidden>
+            <div id="raster-series-summary-page">
             <header class="raster-series-bar">
               <h2 class="task-heading" tabindex="-1">Raster statistics</h2>
               <div class="raster-series-switch" role="group" aria-label="Result view">
+                <button id="raster-series-summary-button" class="secondary-button" type="button" aria-pressed="true" hidden>Summary</button>
                 <button id="raster-series-result-button" class="secondary-button" type="button" aria-pressed="true">Summary</button>
                 <button id="raster-series-values-button" class="secondary-button" type="button" aria-pressed="false">Table</button>
               </div>
             </header>
             <div class="raster-series-field">
+              <div class="series-line series-area-heading">
+                <strong>Sample area</strong>
+                <span class="series-position"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg><span id="raster-series-location"></span></span>
+              </div>
               <div id="raster-series-area-picker" class="raster-series-picker" role="group" aria-label="Choose sample area">
-                <button id="raster-series-pick-point" class="secondary-button" type="button" aria-pressed="true">Point</button>
-                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false">Sampling box</button>
-                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false">Vector layer</button>
+                <button id="raster-series-pick-point" class="secondary-button" type="button" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg>Point</button>
+                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M3 11v2m8-10h2m8 8v2M11 21h2"/></svg>Sampling box</button>
+                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 7l11-3 5 12-10 5-8-9zM4 5h3v3H4zM15 2h3v3h-3zM19 15h3v3h-3zM9 19h3v3H9z"/></svg>Vector layer</button>
                 <div id="raster-series-box-controls"></div>
                 <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Vector layer for raster statistics" hidden>
                   <label>Layer <select data-vector-sampling="layer" aria-label="Vector layer to sample"></select></label>
@@ -1109,7 +1115,33 @@
                 </div>
                 <div id="raster-series-period"></div>
               </div>
+              <div id="raster-series-measures" class="series-line" hidden>
+                <h3 id="raster-series-current">Pixel value</h3>
+                <button id="raster-series-mean-box" class="analysis-panel-action" type="button" hidden><span id="raster-series-mean-label"></span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></svg></button>
+                <div id="raster-series-presets" class="raster-series-switch" role="group" aria-label="Statistic" hidden>
+                  <button id="series-mean" type="button" class="secondary-button">Mean</button>
+                  <button id="series-min" type="button" class="secondary-button">Minimum</button>
+                  <button id="series-max" type="button" class="secondary-button">Maximum</button>
+                  <button id="series-range" type="button" class="secondary-button">Range</button>
+                </div>
+                <div id="raster-series-markers" role="group" aria-label="Show on range plot" hidden>
+                  <label><input id="series-show-min" type="checkbox" checked> Minimum</label>
+                  <label><input id="series-show-mean" type="checkbox" checked> Mean</label>
+                  <label><input id="series-show-max" type="checkbox" checked> Maximum</label>
+                </div>
+              </div>
+              <div class="series-line series-actions">
+                <span id="raster-series-count"></span>
+                <button class="summary-text-button" id="raster-series-edit" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3m6 0h9M3 18h9m6 0h3"/><circle cx="9" cy="6" r="2.5"/><circle cx="15" cy="18" r="2.5"/></svg>Edit statistics</button>
+                <button class="summary-text-button" id="raster-series-interval" type="button" hidden>Range plot</button>
+                <button class="summary-text-button" id="raster-series-sort" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h10M3 10h7M3 15h4M18 5v15m-4-4 4 4 4-4"/></svg><span id="raster-series-order-label">Highest first</span></button>
+                <button class="summary-text-button" id="raster-series-options" type="button" hidden>Plot options</button>
+                <span id="raster-series-key" hidden></span>
+              </div>
+              <label id="raster-series-measure-choice" hidden>Show statistic <select id="raster-series-selected-statistic"></select></label>
+              <p id="raster-series-choice-error" role="status" hidden></p>
               <p id="raster-series-chart-note" hidden></p>
+              <div id="raster-series-comparison" aria-live="polite" hidden></div>
               <div id="raster-series-results" role="region" aria-label="Statistic results" hidden>
                 <h3 id="raster-series-measure">Pixel value</h3>
                 <div id="raster-series-reading" hidden>
@@ -1149,19 +1181,31 @@
                   <button id="raster-series-recover" class="summary-text-button" type="button" hidden>Check interrupted calculation</button>
                 </div>
               </div>
-              <label id="raster-series-measure-choice" hidden>Show statistic <select id="raster-series-selected-statistic"></select></label>
+              <button id="raster-series-download" class="summary-text-button" type="button" disabled>Download CSV</button>
             </div>
-            <div class="raster-series-refine">
-              <details id="raster-series-statistics" class="raster-series-settings">
-                <summary>Choose statistics</summary>
+            </div>
+            <section id="raster-series-picker-page" hidden>
+              <header class="raster-series-bar"><h2>Choose statistics</h2><span id="series-choice-count" role="status"></span></header>
+              <div id="series-choices"></div>
+              <div class="series-line series-picker-actions">
+                <button type="button" id="series-formula-page" class="summary-text-button">Edit formulas</button>
+                <button type="button" id="series-cancel-choice" class="secondary-button">Cancel</button>
+                <button type="button" id="series-apply-choice" class="secondary-button">Apply</button>
+              </div>
+            </section>
+            <section id="raster-series-editor-page" hidden>
+              <header class="raster-series-bar">
+                <h2 id="series-editor-title">Formulas</h2>
+                <button class="secondary-button" type="button" id="series-editor-done">Done</button>
+              </header>
+              <section id="raster-series-statistics" class="raster-series-settings">
                 <div class="raster-series-statistics-header">
                   <label>Add statistic <select id="raster-series-add-formula"><option value="">Choose…</option><option value="pixel">Pixel value</option><option value="mean">Mean</option><option value="stdev">Standard deviation</option><option value="min">Minimum</option><option value="max">Maximum</option><option value="sum">Sum</option><option value="area">Area above zero (ha)</option><option value="count">Count above a threshold</option><option value="area-threshold">Area above a threshold (ha)</option><option value="area-class">Area in a class (ha)</option><option value="percent">Percent above a threshold</option><option value="range">Range</option></select></label>
                   <button id="raster-series-write-formula" class="summary-text-button" type="button">Write a formula…</button>
                 </div>
                 <div id="raster-series-formulas"></div>
-              </details>
-              <details id="raster-series-data-settings" class="raster-series-settings">
-                <summary>Plot options</summary>
+              </section>
+              <section id="raster-series-data-settings" class="raster-series-settings">
                 <div id="raster-series-chart-toolbar" class="raster-series-chart-toolbar"><label id="raster-series-chart-style">Plot style <select id="raster-series-chart-type"><option value="line">Line</option><option value="scatter">Points</option><option value="bar" selected>Bars</option></select></label>
                   <button id="raster-series-add-plot" class="summary-text-button" type="button">+ Add plot</button>
                 </div>
@@ -1170,9 +1214,8 @@
                   <label>Direction <select id="raster-series-direction"><option value="forward">Top first</option><option value="reverse">Bottom first</option></select></label>
                 </div>
                 <div id="raster-series-plot-options"></div>
-              </details>
-              <button id="raster-series-download" class="summary-text-button" type="button" disabled>Download CSV</button>
-            </div>
+              </section>
+            </section>
             <template id="raster-series-formula-help">
               <details class="raster-series-help raster-series-settings"><summary>Formula help</summary>
                 <p><code>a</code> is each selected raster on its original pixel grid. Area functions use the selected sample area.</p>

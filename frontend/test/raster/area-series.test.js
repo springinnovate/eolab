@@ -67,7 +67,7 @@ function fixture(overrides = {}, data = new Map(), onAreaChoice = () => {}, init
     const jobs=new ProcessingJobs(api,clock);
     const calculationRequests=new CalculationRequests({api,jobs,storage,requestId:()=>"request-"+String(++serial).padStart(16,"0")});
     const area=new RasterSeriesCalculations({requests:calculationRequests,clock,readBoxPreview: overrides.readBoxPreview});
-    const view={bind(actions){this.actions=actions;},render(state){this.state=state;},downloadCsv(csv){this.csv=csv;}};
+    const view={bind(actions){this.actions=actions;},render(state){this.state=state;},downloadCsv(csv){this.csv=csv;},setSamplingAvailability(){}};
     const controller=new RasterSeriesController({view,areaStatistics:area,onClose(){},canEditStyle});
     controller.updateAvailableRasters([source("1"),source("2")]); controller.setArea(initialArea,"First box");
     if (initialArea) controller.chooseArea("selection");
@@ -186,6 +186,37 @@ test("Point opens without submitting an area and samples only the visible raster
         await h.tick();
         assert.deepEqual(h.view.state.rows, []);
         assert.equal(h.view.state.canDownload, false);
+    } finally { h.close(); }
+});
+
+test("Point can place a mean box at the last click and add range statistics without losing edited formulas", async () => {
+    const h = fixture({}, new Map(), undefined, null);
+    try {
+        const point = {longitude: 4.5, latitude: -3.25};
+        const placed = [];
+        h.controller.placeSamplingBox = (center, width) => {
+            placed.push([center, width]);
+            return box(4);
+        };
+        await h.open();
+        h.controller.setPosition(point);
+        h.view.actions.onMeanBox();
+        await h.tick();
+        assert.deepEqual(placed, [[point, 10]]);
+        assert.equal(h.view.state.area.areaChoice, "selection");
+        assert.deepEqual(h.view.state.statistics.map(s => s.expression), ["mean(a)"]);
+        h.view.actions.onEditFormula(1, {label: "Mean rainfall"});
+        h.view.actions.onChooseStatistics([1, "min", "max"]);
+        await h.tick();
+        assert.deepEqual(h.view.state.statistics.map(s => s.label), ["Mean rainfall", "Minimum", "Maximum"]);
+        const min = h.view.state.statistics[1];
+        h.view.actions.onChooseStatistics([min.id]);
+        assert.deepEqual(h.view.state.statistics.map(s => s.expression), ["min(a)"]);
+        h.view.actions.onArea("point");
+        h.controller.setSamplingAvailability({rasterValues:true,histogramBox:false});
+        h.view.actions.onMeanBox();
+        assert.equal(placed.length, 1);
+        assert.equal(h.view.state.area.areaChoice, "point");
     } finally { h.close(); }
 });
 

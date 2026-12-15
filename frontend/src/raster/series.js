@@ -7,6 +7,7 @@ import { getTemporalMonthBoundaries, temporalPeriodError } from "../temporal-per
 import { observationLabel } from "../observation-period.js";
 import { csvParse, csvFormat } from "d3";
 
+/** Formula definitions used by both the compact picker and the full formula editor. */
 const SERIES_STATISTICS = Object.freeze({
     pixel: { label: "Pixel value", expression: "pixelValue(a)" },
     mean: samplingBoxFormula("mean"),
@@ -154,14 +155,16 @@ export class RasterSeriesController {
      * @param {import("../processing/raster-series-calculations.js").RasterSeriesCalculations} options.areaStatistics Area formulas and Processing client.
      * @param {()=>void} options.onClose Request that composition close this tool.
      * @param {(choice:"point"|"selection"|"vector",explicit:boolean)=>void} [options.onAreaChoice] Activate the matching map interaction while keeping the panel open.
+     * @param {(point:{longitude:number,latitude:number},widthKm:number)=>Object|null} [options.placeSamplingBox] Commit a box at the last click, or return null outside supported bounds.
      * @param {(source:Object)=>Promise<Object>} options.getTemporalItem Read Catalog metadata for a selected dataset.
      */
-    constructor({ view, onClose, areaStatistics, onAreaChoice = () => {}, getTemporalItem, canEditStyle = () => true }) {
+    constructor({ view, onClose, areaStatistics, onAreaChoice = () => {}, placeSamplingBox, getTemporalItem, canEditStyle = () => true }) {
         this.view = view;
         this.canEditStyle = canEditStyle;
         this.getTemporalItem = getTemporalItem;
         this.areaStatistics = areaStatistics;
         this.onAreaChoice = onAreaChoice;
+        this.placeSamplingBox = placeSamplingBox;
         this.areaStatistics.setProgressListener(() => this.render());
         this.areaFormulas = [{ id: 1, ...SERIES_STATISTICS.mean }];
         this.formulaSerial = 1;
@@ -186,6 +189,8 @@ export class RasterSeriesController {
         view.bind({
             onClose,
             onArea: choice => this.chooseArea(choice),
+            onMeanBox: () => this.sampleMeanAtPoint(),
+            onChooseStatistics: choices => this.chooseStatistics(choices),
             onAddFormula: preset => this.addFormula(preset),
             onEditFormula: (id, change) => this.editFormula(id, change),
             onRemoveFormula: id => this.removeFormula(id),
@@ -529,16 +534,59 @@ export class RasterSeriesController {
         this.updateAreaInputs();
     }
 
+    /** Use the last box width, starting with a local sample for the first point comparison.
+     * @return {number} Side length in kilometers shown on the shortcut.
+     */
+    get meanBoxWidthKm() { return this.selectedArea?.samplingBox?.sideLengthKm ?? 10; }
+
+    /** Center a mean calculation on the last click without losing edited area formulas.
+     * @return {boolean} Whether the permitted box was placed and selected.
+     */
+    sampleMeanAtPoint() {
+        if (!this.#pointAvailable || !this.#mapSamplingBoxAvailable || !this.position || this.areaChoice !== "point") return false;
+        const mean = this.areaFormulas.find(f => f.expression.trim() === SERIES_STATISTICS.mean.expression);
+        if (!mean && this.areaFormulas.length === 5) return false;
+        const box = this.placeSamplingBox(this.position, this.meanBoxWidthKm);
+        if (!box) return false;
+        this.setArea(box);
+        if (!mean) this.areaFormulas.push(this.createFormula("mean"));
+        this.chooseArea("selection");
+        return true;
+    }
+
+    /** Apply a single selection from the editor while keeping retained IDs, names and plot styles.
+     * @param {(number|string)[]} choices Existing formula IDs and new preset names, in display order.
+     * @return {void}
+     */
+    chooseStatistics(choices) {
+        if (this.areaChoice === "point" || !choices.length || choices.length > 5) return;
+        for (const formula of this.areaFormulas) {
+            if (!choices.includes(formula.id)) this.statisticDisplay.delete(formula.id);
+        }
+        const existing = new Map(this.areaFormulas.map(f => [f.id, f]));
+        this.areaFormulas = choices.map(choice => typeof choice === "number" ? existing.get(choice) : this.createFormula(choice));
+        this.updateAreaInputs();
+    }
+
+    /** Assign a stable identity and the first free plot style to a new formula.
+     * @param {string} preset Key in SERIES_STATISTICS.
+     * @return {{id:number,label:string,expression:string,preview?:string|{percentAbove:number}}} Editable calculation.
+     */
+    createFormula(preset) {
+        const id = ++this.formulaSerial;
+        const usedStyles = new Set([...this.statisticDisplay.values()].map(display => display.styleIndex));
+        this.statisticDisplay.set(id, {
+            plotId: 1, visible: true, styleIndex: [0, 1, 2, 3, 4].find(index => !usedStyles.has(index)),
+        });
+        return {id, ...SERIES_STATISTICS[preset]};
+    }
+
     /** Add one editable formula, up to the backend's five-calculation limit.
      * @param {string} preset Key in SERIES_STATISTICS. @return {void}
      */
     addFormula(preset) {
         if (this.areaChoice === "point" || !SERIES_STATISTICS[preset] || this.formulas.length === 5) return;
-        this.formulas.push({ id: ++this.formulaSerial, ...SERIES_STATISTICS[preset] });
-        const usedStyles = new Set([...this.statisticDisplay.values()].map(display => display.styleIndex));
-        this.statisticDisplay.set(this.formulaSerial, {
-            plotId: 1, visible: true, styleIndex: [0, 1, 2, 3, 4].find(index => !usedStyles.has(index)),
-        });
+        this.formulas.push(this.createFormula(preset));
         this.updateAreaInputs();
     }
 
@@ -659,7 +707,10 @@ export class RasterSeriesController {
                     (!row ? area.progress.get(source.key)?.message || "Waiting" : ""),
                 cached: !!value.job?.result?.cacheHit};
         });
-        const statistics = this.formulas.map(formula => ({ ...formula, ...this.displayFor(formula.id), rows: rowsFor(area.results, formula) }));
+        const statistics = this.formulas.map(formula => ({
+            ...formula, ...this.displayFor(formula.id), rows: rowsFor(area.results, formula),
+            preset: Object.keys(SERIES_STATISTICS).find(key => SERIES_STATISTICS[key].expression === formula.expression.trim()),
+        }));
         const rows = sources.flatMap((source, index) => statistics.map(statistic => statistic.rows[index]));
         const completedRasters = sources.filter((_, index) => statistics.every(({rows}) =>
             rows[index].state !== "waiting" && (rows[index].method !== "estimated" || rows[index].errorMessage))).length;
@@ -678,7 +729,8 @@ export class RasterSeriesController {
             rows, previousRows: showingPrevious ? statistics.flatMap(statistic => statistic.previousRows) : null,
             showingPrevious, busy: area.busy, workProgress: work?.phase === "calculating" ? {completed: work.completedBlocks, total: work.totalBlocks} : null,
             chartType: this.chartType, direction: this.direction,
-            pixelPoint: area.pixelPoint,
+            pixelPoint: area.pixelPoint, lastClick: this.position, meanBoxWidthKm: this.meanBoxWidthKm,
+            canAddMean: this.areaFormulas.length < 5 || this.areaFormulas.some(f => f.expression.trim() === SERIES_STATISTICS.mean.expression),
             resultBounds: sources.length === 1 ? sources[0].bounds : null,
             message: !sources.length ? "No visible rasters." : !this.getSelectedArea() ? "" : [showProgress ? completedRasters + " of " + sources.length + " rasters complete." : "",
                 completedSuccessfully ? "" : area.message].filter(Boolean).join(" "),

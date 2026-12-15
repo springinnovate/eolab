@@ -65,9 +65,119 @@ test("Point, Sampling box and Vector layer sit directly above results with no so
         "vector-area", "results", "measure", "reading", "plots", "values", "statistics", "data-settings"];
     const positions = ids.map(id => panel.indexOf(`id="raster-series-${id}"`));
     assert.ok(positions.every((pos, index) => pos >= 0 && (!index || pos > positions[index - 1])));
-    assert.match(panel, /id="raster-series-pick-point"[^>]*aria-pressed="true">Point</);
+    assert.match(panel, /id="raster-series-pick-point"[^>]*aria-pressed="true"><svg aria-hidden="true".*<\/svg>Point</);
+    assert.ok(panel.indexOf('id="raster-series-presets"') < panel.indexOf('id="raster-series-comparison"'));
+    assert.doesNotMatch(panel, /<summary>(Choose statistics|Plot options)/);
     assert.match(panel, /id="raster-series-area-picker"[^>]*aria-label="Choose sample area">/);
     assert.doesNotMatch(panel, /sources-done|area-done|pick-whole|source-button|open-area|data-vector-sampling="filter"/);
+});
+
+/** Populate three visible layers with independent measurements for comparison.
+ * @param {[string,string,number[]][]} measures Preset, displayed label and values in map order.
+ * @return {Object} Interactive controls, presentation and rendered comparison.
+ */
+function comparisonFixture(measures) {
+    const h = controlsFixture();
+    h.view.bindComparison();
+    for (const key of ["min", "mean", "max"]) h.document.querySelector("#series-show-" + key).checked = true;
+    const statistics = measures.map(([preset, label, values], index) => ({
+        ...h.state.statistics[0], id: index + 1, label, expression: preset + "(a)", preset,
+        rows: values.map((value, i) => ({key: "rain-" + i, label: ["March", "April", "May"][i],
+            statisticLabel: label, state: "value", value, rawValue: String(value), unit: "mm"})),
+    }));
+    Object.assign(h.state, {statistics, rows: statistics.flatMap(s => s.rows), busy: false, canDownload: true});
+    h.state.area.formulas = statistics;
+    h.state.area.area = {kind: "samplingBox", samplingBox: {center: {longitude: 36, latitude: -1}, sideLengthKm: 10}};
+    h.draw();
+    return {...h, result: h.document.querySelector("#raster-series-comparison")};
+}
+
+test("three layer rows keep color, full value and unit through sorting and changing results", () => {
+    const h = comparisonFixture([["mean", "Mean", [42, 17, 31]]]);
+    const [march, april, may, axis] = h.result.children;
+    const colors = [march, april, may].map(row => row.style.getPropertyValue("--layer-color"));
+    assert.equal(new Set(colors).size, 3);
+    assert.equal(march.children[1].children[0].style.width, "84%");
+    assert.equal(axis.children.at(-1).textContent, "50 mm");
+    h.view.control("sort").click();
+    const second = h.result.children[1];
+    assert.equal(second.children[0].children[0].textContent, "May");
+    assert.equal(second.children[0].children[1].textContent, "31");
+    assert.equal(second.children[0].children[1].children[0].textContent, " mm");
+    assert.equal(second.style.getPropertyValue("--layer-color"), colors[2]);
+    assert.deepEqual(h.state.rows.map(row => row.label), ["March", "April", "May"]);
+    Object.assign(h.state.rows[1], {value: 17.12506789123, rawValue: "17.12506789123"});
+    h.draw();
+    const precise = h.result.children[2].children[0].children[1];
+    assert.equal(precise.textContent, "17.1251");
+    assert.equal(precise.title, "17.12506789123 mm");
+    h.state.rows[2].unit = "K";
+    h.draw();
+    assert.match(h.result.children[0].textContent, /Different units/);
+    assert.equal(h.view.control("sort").hidden, true);
+    assert.equal(h.result.children[1].children.length, 1, "no bar on a misleading common axis");
+});
+
+test("negative and zero measurements have a common baseline while NoData has no bar", () => {
+    const h = comparisonFixture([["mean", "Mean", [-6, 0, 6]]]);
+    const [low, zero, high] = h.result.children;
+    assert.equal(low.children[1].children[0].style.left, "20%");
+    assert.equal(low.children[1].children[0].style.width, "30%");
+    assert.equal(high.children[1].children[0].style.left, "50%");
+    assert.equal(zero.children[1].children[0].style.width, "0%");
+    h.state.rows[0].method = "estimated";
+    h.state.rows[1].state = "no_valid_data";
+    h.state.rows[2].state = "error";
+    h.state.rows[2].errorMessage = "Read failed";
+    h.draw();
+    assert.deepEqual(h.result.children.slice(0, 3).map(row => row.children[0].children[1].textContent),
+        ["Estimated -6", "NoData", "Read failed"]);
+    assert.equal(h.result.children[1].children.length, 1);
+});
+
+test("range markers use the selected measurements and Table separates the point from the sampling box", () => {
+    const h = comparisonFixture([["min", "Minimum", [18, 11, 13]], ["mean", "Mean", [37.8, 22.4, 33.6]],
+        ["max", "Maximum", [65, 43, 57]], ["pixel", "Pixel value", [42, 17, 31]]]);
+    h.view.control("interval").click();
+    const march = h.result.children[0];
+    assert.deepEqual(march.children[1].children.slice(1).map(node => parseFloat(node.style.left).toFixed(2)),
+        ["47.25", "22.50", "81.25"]);
+    assert.match(march.getAttribute("aria-label"), /Mean 37.8 mm, Minimum 18 mm, Maximum 65 mm/);
+    for (const key of ["max", "min"]) {
+        const marker = h.document.querySelector("#series-show-" + key);
+        marker.checked = false;
+        marker.dispatchEvent(new Event("change"));
+    }
+    assert.equal(h.document.querySelector("#series-show-mean").disabled, true);
+    assert.equal(h.result.children[0].children[1].children.length, 2);
+    h.view.valuesButton.click();
+    const cells = h.result.children[0].children.map(row => row.children.map(cell => cell.textContent));
+    assert.deepEqual(cells, [["Statistic", "March", "April", "May"], ["Point at the last click"],
+        ["Pixel value", "42 mm", "17 mm", "31 mm"], ["Sampling box · 10 km wide"],
+        ["Minimum", "18 mm", "11 mm", "13 mm"], ["Mean", "37.8 mm", "22.4 mm", "33.6 mm"],
+        ["Maximum", "65 mm", "43 mm", "57 mm"]]);
+});
+
+test("Edit statistics stages at most five choices and Cancel retains the current result", () => {
+    const h = comparisonFixture([["mean", "Average rainfall", [42, 17, 31]]]);
+    const chosen = [];
+    h.view.actions.onChooseStatistics = values => chosen.push(values);
+    const edit = h.view.control("edit");
+    edit.click();
+    const inputs = h.document.querySelector("#series-choices").children.map(label => label.children[0]);
+    for (const index of [0, 1, 3, 4]) {
+        inputs[index].checked = true;
+        inputs[index].dispatchEvent(new Event("change"));
+    }
+    assert.equal(inputs[5].disabled, true);
+    assert.deepEqual(chosen, []);
+    h.document.querySelector("#series-cancel-choice").onclick();
+    assert.equal(h.document.activeElement, edit);
+    assert.deepEqual(chosen, []);
+    edit.click();
+    h.document.querySelector("#series-choices").children[1].children[0].checked = true;
+    h.document.querySelector("#series-apply-choice").onclick();
+    assert.deepEqual(chosen, [["min", 1]]);
 });
 
 test("only temporal layers offer a time range and changing it retains keyboard focus", () => {
@@ -242,6 +352,8 @@ test("result presentation counts requested positions, including waiting, failed 
     }
     rows.push({...rows[0], label: "Raster B", state: "value", value: 4, rawValue: "4"});
     h.draw();
+    assert.equal(h.view.comparison.root.hidden, false);
+    h.view.resultButton.click();
     assert.equal(h.view.values.hidden, true);
     assert.equal(h.plots.length, 1, "one successful value among several positions remains a graph");
     assert.equal(h.plots[0], h.state);
@@ -338,6 +450,9 @@ test("previous numerical results remain visible while their replacements are pen
     h.state.statistics[0].previousRows = h.state.rows.map(row => ({...row, state: "value", value: 2, rawValue: "2"}));
     h.state.showingPrevious = true;
     h.draw();
+    assert.equal(h.view.chartNote.hidden, false);
+    assert.equal(h.view.comparison.root.hidden, false);
+    h.view.resultButton.click();
     assert.equal(h.view.results.hidden, false);
     assert.equal(h.view.plots.hidden, false);
     assert.equal(h.view.chartNote.hidden, false);
@@ -358,6 +473,7 @@ test("pending raster comparisons keep plot setup available without an empty char
     h.state.area.area = { kind: "wholeRaster" };
     h.state.rows.push({ ...h.state.rows[0], label: second.label });
     h.draw();
+    h.view.resultButton.click();
 
     assert.equal(h.view.results.hidden, false, "the plot toolbar is reachable while waiting");
     assert.equal(h.view.chartToolbar.hidden, false);
@@ -552,6 +668,7 @@ test("graph context identifies its rasters, variable, period and area independen
     const context = h.document.querySelector("#raster-series-plot-context");
     h.state.statistics[0].rows = h.state.rows = [1, 2].map(value => ({label: `Raster ${value}`, state: "value", value}));
     h.draw();
+    h.view.resultButton.click();
     assert.equal(h.view.plotHeading.hidden, false);
     assert.equal(title.textContent, "Raster A");
     assert.equal(context.textContent, "Sampling box");
