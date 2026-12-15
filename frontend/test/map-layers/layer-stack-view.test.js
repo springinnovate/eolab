@@ -635,9 +635,10 @@ test("Catalog and Custom rows share one unchanged order and use explicit layer m
   view.render(layers, layers[0].key);
   const rows = doc.querySelector("#raster-layer-list").children;
   assert.deepEqual(rows.map(row => row.dataset.layerKey), layers.map(layer => layer.key));
-  assert.deepEqual(rows.map(row => row.classList.contains("is-custom-layer")), [true, false, true]);
-  assert.deepEqual(rows.map(row => elementsByClass(row, "map-layer-kind")[0].title),
-    ["Duplicate · Raster", "Catalog · Raster", "Duplicate · Raster"]);
+  assert.deepEqual(rows.map(row => row.querySelector(".map-layer-source").textContent),
+    ["Copied from catalog", "From catalog", "Copied from catalog"]);
+  assert.deepEqual(rows.map(row => actionControl(row, "visibility").getAttribute("aria-description")),
+    ["Raster · Copied from catalog", "Raster · From catalog", "Raster · Copied from catalog"]);
   assert.deepEqual(rows.map(row => actionControl(row, "add-view").textContent),
     ["Duplicate layer", "Duplicate layer", "Duplicate layer"]);
   actionControl(rows[0], "add-view").dispatchEvent(new Event("click"));
@@ -668,7 +669,7 @@ test("visitor change labels follow layer keys through reorder, lasso and reset",
   assert.deepEqual(elementsByClass(list, "visitor-layer-change"), []);
 });
 
-test("uploaded provenance is visible independently of names, view keys and Custom styling", () => {
+test("layer sources stay visible independently of names, view keys and map visibility", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const layers = [
     {...LAYERS[0], key: "catalog-shaped-id", datasetKind: "vector", sourceOrigin: "upload", isCustom: true, label: "Renamed study sites"},
@@ -676,19 +677,32 @@ test("uploaded provenance is visible independently of names, view keys and Custo
     {...LAYERS[0], key: "date", sourceOrigin: "privatePin", isCustom: true, typeLabel: "Saved · Private"},
     {...LAYERS[0], key: "published-date", sourceOrigin: "sharedPin", isCustom: true, typeLabel: "Raster"},
     {...LAYERS[0], key: "heat", sourceOrigin: "privatePin", isCustom: true, typeLabel: "Saved · Private"},
+    {...LAYERS[2], key: "original", sourceOrigin: "catalog", isCustom: false},
+    {...LAYERS[2], key: "result", sourceOrigin: "runArtifact", isCustom: true},
+    {...LAYERS[0], key: "drawing", datasetKind: "annotation", item: null, typeLabel: "Drawing", collaborativeDrawing: false},
+    {...LAYERS[0], key: "shared", datasetKind: "annotation", item: null, typeLabel: "Shared drawing", collaborativeDrawing: true},
   ];
   view.render(layers, null);
   const rows = doc.querySelector("#raster-layer-list").children;
   assert.deepEqual(rows.map(row => row.dataset.layerKey), layers.map(layer => layer.key));
-  assert.equal(elementsByClass(rows[0], "map-layer-kind")[0].textContent, "Uploaded vector");
-  assert.equal(elementsByClass(rows[1], "map-layer-kind")[0].textContent, "Vector");
-  assert.match(elementsByClass(rows[0], "map-layer-kind")[0].title, /Your uploads/);
-  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Saved · Private");
+  const sources = () => doc.querySelector("#raster-layer-list").children.map(
+    row => row.querySelector(".map-layer-source")?.textContent);
+  const expected = ["From user upload", "Copied from catalog", undefined, "From published map", undefined,
+    "From catalog", "Result of a run", "User drawing", "Shared drawing"];
+  assert.deepEqual(sources(), expected);
+  for (const source of elementsByClass(doc.querySelector("#raster-layer-list"), "map-layer-source")) {
+    assert.equal(source.tagName, "SPAN");
+    assert.equal(source.querySelector("svg").getAttribute("aria-hidden"), "true");
+  }
+  assert.deepEqual(rows.map(row => row.querySelector(".map-layer-kind").textContent), [
+    "Vector", "Vector", "Saved · Private", "Raster", "Saved · Private", "Raster", "Raster", "Polygons", "Polygons",
+  ]);
+  assert.equal(actionControl(rows[0], "visibility").getAttribute("aria-description"), "Vector · From user upload");
   assert.equal(actionControl(rows[2], "menu-remove").textContent, "Remove from map");
-  assert.equal(elementsByClass(rows[3], "map-layer-kind")[0].title, "Raster");
   assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
-  assert.equal(elementsByClass(rows[4], "map-layer-kind")[0].title, "Saved · Private");
   assert.equal(actionControl(rows[4], "menu-remove").textContent, "Remove from map");
+  view.render(layers.map(layer => ({...layer, visible: !layer.visible})), null);
+  assert.deepEqual(sources(), expected);
 });
 
 test("full names stay on the card while More actions preserves disclosure and utility focus through refresh and reorder", () => {
@@ -2155,10 +2169,12 @@ test("an owner-supplied details control replaces Info and retains focus", () => 
 test("layer types and owner style targets distinguish annotations without embedding their editor", () => {
     const doc = new FakeLayerStackDocument();
     const view = new MapLayerStackView(doc);
-    const shared = { ...LAYERS[0], key: "shared", item: null, isCustom: true, datasetKind: "annotation", typeLabel: "Shared annotation" };
+    const shared = { ...LAYERS[0], key: "shared", item: null, isCustom: true, datasetKind: "annotation",
+        typeLabel: "Shared drawing", collaborativeDrawing: true };
     view.render([shared], null);
     const row = doc.querySelector("#raster-layer-list").children[0];
-    assert.equal(elementsByClass(row, "map-layer-kind")[0].textContent, "Shared annotation");
+    assert.equal(row.querySelector(".map-layer-kind").textContent, "Polygons");
+    assert.equal(row.querySelector(".map-layer-source").textContent, "Shared drawing");
     assert.equal(row.getAttribute("aria-label"), shared.label);
     assert.equal(actionControl(row, "style").getAttribute("aria-controls"), "layer-style-editor");
 });
@@ -2650,6 +2666,7 @@ test("Lasso active follows the target through a reorder and restores source labe
   const list = doc.querySelector("#raster-layer-list");
   view.setLassoTarget(keys[0], keys, 28);
   assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active · 28 selected");
+  assert.equal(list.children[0].querySelector(".map-layer-source").textContent, "From catalog");
   const other = elementsByClass(list.children[1], "map-layer-kind")[0];
   assert.equal(other.children[0].textContent, "Lasso here");
   other.children[0].dispatchEvent(new Event("click"));
@@ -2659,4 +2676,5 @@ test("Lasso active follows the target through a reorder and restores source labe
   assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active");
   view.setLassoTarget(null, keys, 0);
   assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Vector");
+  assert.equal(list.children[0].querySelector(".map-layer-source").textContent, "From catalog");
 });
