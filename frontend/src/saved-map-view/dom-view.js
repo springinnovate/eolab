@@ -542,6 +542,19 @@ export class SavedMapViewDomView {
         this.publishUrl.select();
     }
 
+    /** Keep Reset map beside workspace settings when the published map has no panel footer.
+     * @param {boolean} hasPanel Whether the visitor can open Add data or Map layers.
+     * @returns {void}
+     */
+    setVisitorResetLocation(hasPanel) {
+        const settings = this.document.querySelector("#workspace-choice");
+        if (!hasPanel && this.resetButton.parentElement !== settings) settings.append(this.resetButton);
+        if (hasPanel && this.resetButton.parentElement === settings) this.openPublishButton.after(this.resetButton);
+        this.resetButton.className = hasPanel ? "" : "secondary-button";
+        this.resetButton.title = "Remove your added layers and reopen the published map. Uploaded files are kept.";
+        this.resetButton.hidden = false;
+    }
+
     /**
      * Switch the footer action and explain when personal drawings will be deleted.
      * @param {boolean} available Whether the previous map can still be restored.

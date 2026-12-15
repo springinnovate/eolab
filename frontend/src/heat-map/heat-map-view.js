@@ -69,6 +69,19 @@ export class HeatMapView {
         by("heat-retry").addEventListener("click", () => edit("retry", true));
     }
 
+    /** Explain how to add a raster when the map has none to compare.
+     * @param {{catalog:boolean,rasterUploads:boolean}} sources Available Add data choices.
+     * @returns {void}
+     */
+    setRasterSources({catalog, rasterUploads}) {
+        const sources = [];
+        if (catalog) sources.push("Catalog");
+        if (rasterUploads) sources.push("Your uploads");
+        sources.push("View runs");
+        const choices = new Intl.ListFormat("en", {type: "disjunction"}).format(sources);
+        this.get("heat-empty").textContent = "Exit heat map, then add a numeric raster from " + choices + ".";
+    }
+
     /** Update the visible threshold and mask the colors below it while the thumb moves.
      * @param {number} value Fewest matching rasters to shade.
      * @param {number} count Number of included rasters. @return {void} */

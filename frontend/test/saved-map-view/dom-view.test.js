@@ -63,6 +63,7 @@ function viewFixture(privateEditor = false) {
   const selectors = new Map([
     ["#open-publish-map", element()],
     ["#reset-map-view", element()],
+    ["#workspace-choice", element()],
     ["#reset-drawing-notice", element()],
     ["#reset-map-label", element()],
     ["#undo-reset-label", element()],
@@ -633,6 +634,14 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   assert.equal(elements.get("#undo-reset-label").getAttribute("aria-hidden"), "true");
   assert.deepEqual(actions, ["publish", "map action", "map action"]);
 
+  reset.hidden = true;
+  view.setVisitorResetLocation(false);
+  assert.equal(elements.get("#workspace-choice").children.at(-1), reset);
+  assert.equal(reset.hidden, false);
+  assert.match(reset.title, /your added layers/);
+  reset.click();
+  assert.equal(actions.at(-1), "map action");
+
   view.setBusy(true);
   for (const button of [publish, reset]) {
     assert.equal(button.disabled, true);
@@ -642,7 +651,7 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   view.unbind();
   reset.click();
   publish.click();
-  assert.equal(actions.length, 3);
+  assert.equal(actions.length, 4);
 });
 
 test("unavailable saved layers remain reachable after closing the dialog and remove only on an explicit action", () => {
