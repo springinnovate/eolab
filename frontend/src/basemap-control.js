@@ -44,10 +44,10 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
 
     const baseName = configuration.url?.includes("tile.opentopomap.org/") ? "OpenTopoMap" : "Default basemap";
     const tileOptions = [
-        { id: "detailed", label: baseName, tiles: configuration },
-        { id: "maptiler-streets", label: "Street map", tiles: configuration.maptilerStreets },
         { id: "carto", label: "Light (CARTO)", tiles: configuration.carto },
         { id: "maptiler", label: "Satellite (MapTiler)", tiles: configuration.maptiler },
+        { id: "detailed", label: baseName, tiles: configuration },
+        { id: "maptiler-streets", label: "Street map", tiles: configuration.maptilerStreets },
     ].filter(option => option.tiles);
     const options = [
         ...tileOptions,
