@@ -46,7 +46,7 @@ async function exerciseConversation(context) {
         hasKey = true;
         return Response.json({group:null});
     });
-    const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall"};
+    const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall",geographic_extent:"Worldwide"};
     const tool = {kind:"browser",id:"point",title:"Inspect a point"};
     const model = {kind:"model",id:"raster-calculator",version:"1.0.0",title:"Raster calculator"};
     const workspace = {layers:["Rainfall"],area:null,catalog:true,histogram:true,inspect_point:true,run_models:true,model_ids:null};
@@ -105,6 +105,8 @@ async function exerciseConversation(context) {
     assert.deepEqual(opened, []);
     assert.deepEqual(mapActions, []);
     assert.equal(catalog.textContent, "Rainfall");
+    assert.equal(rows[0].querySelector("small")?.textContent, "Geographic extent · Worldwide");
+    assert.equal(catalog.getAttribute("aria-description"), "Geographic extent · Worldwide");
     assert.equal(catalog.getAttribute("aria-label"), "Rainfall — View in Catalog, answer 1");
     assert.equal(map.textContent, "Add to map");
     assert.match(map.getAttribute("aria-label"), /Rainfall/);
@@ -364,6 +366,7 @@ test("expand current matches outside the citations, page through groups and keep
         groups:index === 0 ? ["flood","heat"] : ["flood"],scope:"global",
     }));
     matches[2].title = matches[3].title = matches[4].title = "Rain";
+    matches[1] = {...matches[1],scope:null,geographic_extent:"Worldwide"};
     matches[2].observation_dates = {datetime:"2020-05-04T00:00:00Z"};
     matches[3].observation_dates = matches[4].observation_dates = {
         start_datetime:"2021-05-01T00:00:00Z",end_datetime:"2021-05-31T00:00:00Z",
@@ -420,6 +423,7 @@ test("expand current matches outside the citations, page through groups and keep
     const flood = groups[labels.indexOf("Flood (57)")];
     await toggle(flood);
     assert.equal(flood.querySelectorAll("button").length, 51);
+    assert.deepEqual(flood.querySelectorAll("small").map(node => node.textContent), ["Geographic extent · Worldwide"]);
     assert.equal(flood.querySelector("button").textContent, "Depth (time series · 0)");
     const rain = flood.querySelectorAll("button").slice(4, 10);
     assert.equal(rain[0].textContent, "Rain (2020-05-04 00:00:00 UTC)");
@@ -466,6 +470,20 @@ test("expand current matches outside the citations, page through groups and keep
     const units = measurements.querySelectorAll("details").map(group => group.querySelector("summary").textContent);
     assert.ok(units.includes("mL/day (1)"));
     assert.ok(units.includes("ML/day (1)"));
+    search.group_by = "scope";
+    for (const match of matches) match.groups = match.scope ? [match.scope] : [];
+    get("ask-question").value = "Group by geographic coverage";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const coverage = get("ask-transcript").children[5].querySelector("details");
+    await toggle(coverage);
+    const scopes = coverage.querySelectorAll("details");
+    assert.deepEqual(scopes.map(group => group.querySelector("summary").textContent), [
+        "Global (56)", "Geographic extent only (1)", "Unknown coverage (1)",
+    ]);
+    await toggle(scopes[1]);
+    assert.equal(scopes[1].querySelector("button").textContent, "Depth (time series · 1)");
+    assert.equal(scopes[1].querySelector("small")?.textContent, "Geographic extent · Worldwide");
     panel.resetContext();
     assert.equal(answer.querySelector("details"), null);
     panel.destroy();
