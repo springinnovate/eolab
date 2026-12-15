@@ -141,6 +141,20 @@
 #ask-resize svg {
     position: absolute; right: 3px; bottom: 3px; stroke-width: 1.5; color: var(--text-3);
 }
+.ask-results { margin-top: 8px; border-top: 1px solid var(--border-2); font-size: 13px; }
+.ask-results summary, .ask-results-more {
+    box-sizing: border-box; min-height: 34px; padding: 7px 5px; cursor: pointer;
+    border-radius: var(--radius); color: var(--brand-hover); font-weight: 600;
+}
+.ask-results summary:hover, .ask-results-more:hover { background: var(--surface-hover); }
+.ask-results > summary { background: var(--surface-selected); margin-top: 6px; }
+.ask-results > div > p { color: var(--text-2); margin: 6px 4px; }
+.ask-results details { border-top: 1px solid var(--border-2); }
+.ask-results details > summary { color: var(--text-1); }
+.ask-results summary::marker { color: var(--brand-hover); }
+.ask-results-more { display: block; width: 100%; border: 0; background: transparent; font-family: inherit; }
+.ask-results .ask-reference { grid-template-columns: minmax(0, 1fr) auto; }
+.ask-results .ask-reference [role="alert"] { grid-column: 1 / -1; }
 .ask-markdown + .ask-reference { margin-top: 10px; }
 .ask-reference {
     display: grid; grid-template-columns: minmax(21px, max-content) minmax(0, 1fr) auto;
@@ -230,7 +244,7 @@
     .ask-copy, #ask-copy-dialog button { min-width: 44px; min-height: 44px; }
     #ask-transcript { --ask-heading-height: 44px; }
     .ask-answer-heading { margin-top: -9px; }
-    .ask-reference button, #ask-eolab-page header button, #ask-answer-nav button,
+    .ask-results summary, .ask-results-more, .ask-reference button, #ask-eolab-page header button, #ask-answer-nav button,
     #ask-edge-nav, #ask-form button { min-height: 44px; }
     #ask-eolab-page header button, #ask-answer-nav button { min-width: 40px; }
     #ask-send { width: 44px; }

@@ -1,46 +1,65 @@
 /** Present key-protected dataset and tool recommendations within the current map. */
 import {getAskMarkdownText, renderAskMarkdown} from "./ask-markdown.js";
 import {initializeAskNavigation} from "./ask-navigation.js";
+import {appendCatalogResults} from "./ask-results.js";
 
+/** @typedef {import("./ask-results.js").CatalogSearch} CatalogSearch */
+/** @typedef {import("./ask-results.js").CatalogMatch} CatalogMatch */
 /** @typedef {{kind:"dataset",id:string,title:string,collection:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference */
 /** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
 /** @typedef {{collection:string,id:string,position:number}} ShownDataset Catalog identity and one-based citation number in a completed answer. */
-/** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[]}} AskMessage */
+/** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[],searches?:CatalogSearch[]}} AskMessage */
 /** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
+
+/** @typedef {{answer:string,references:AskReference[],searches?:CatalogSearch[]}} AskReply Verified content of a completed answer. */
+/** @typedef {{type:"delta",text:string}|{type:"reset"}|{type:"error",status:number,detail:string}|({type:"done"} & AskReply)} AnswerUpdate */
+/** @typedef {{type:"matches",matches:CatalogMatch[]}|{type:"error",detail:string}|{type:"done"}} ResultsUpdate */
 
 const retryQuestion = "Couldn’t get an answer. Your question is still here. Try sending it again.";
 const maxHistoryMessages = 12;
 const maxDatasetsPerAnswer = 8;
 
-/**
- * Decode a single question's newline-delimited updates, including records split across reads.
- * Only the server's final answer can supply references or be saved in history.
- * @param {Response} response Successful Ask response.
- * @param {(text:string)=>void} preview Show the current provisional answer, or clear it before a lookup.
- * @returns {Promise<{answer:string,references:AskReference[]}>} Completed, cited answer.
- * @throws {Error} The stream failed, was cancelled or ended without a complete answer.
+/** Read complete lines from an AskEO stream, including records split across reads.
+ * @template {AnswerUpdate|ResultsUpdate} Update
+ * @param {Response} response Successful same-origin response.
+ * @returns {AsyncGenerator<Update[]>} One batch of updates per read, through the terminal record.
+ * @throws {Error} The stream failed, was cancelled or ended without a complete response.
  */
-async function readAnswer(response, preview) {
+async function* readUpdates(response) {
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "", text = "";
+    let buffer = "";
     try {
         while (true) {
             const {done, value} = await reader.read();
-            if (done) throw new Error("The answer was interrupted.");
+            if (done) throw new Error("The response was interrupted.");
             const lines = (buffer + value).split("\n");
             buffer = lines.pop();
-            for (const line of lines) {
-                const update = JSON.parse(line);
-                if (update.type === "done") return update;
-                if (update.type === "error") throw Object.assign(new Error(update.detail), {status:update.status});
-                if (update.type === "reset") text = "";
-                else if (update.type === "delta") text += update.text;
-            }
-            if (lines.length) preview(text);
+            if (lines.length) yield lines.map(line => JSON.parse(line));
         }
     } finally {
         reader.releaseLock();
+    }
+}
+
+/** Decode the final reply, keeping provisional text out of history and controls.
+ * @param {Response} response Successful Ask response.
+ * @param {(text:string)=>void} preview Show provisional text or clear it before a lookup.
+ * @returns {Promise<AskReply>} Completed answer.
+ * @throws {Error} The provider or stream failed before finishing.
+ */
+async function readAnswer(response, preview) {
+    let text = "";
+    /** @type {AsyncGenerator<AnswerUpdate[]>} */
+    const records = readUpdates(response);
+    for await (const updates of records) {
+        for (const update of updates) {
+            if (update.type === "done") return update;
+            if (update.type === "error") throw Object.assign(new Error(update.detail), {status:update.status});
+            if (update.type === "reset") text = "";
+            else if (update.type === "delta") text += update.text;
+        }
+        preview(text);
     }
 }
 
@@ -79,8 +98,9 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     const options = {signal:listeners.signal};
     /** @type {AskMessage[]} */
     const history = [];
-    /** @type {Array<()=>void>} Refresh the map command beside each dataset in the conversation. */
-    const datasetUpdates = [];
+    /** @type {Set<()=>void>} Refresh the map command beside each current dataset. */
+    const datasetUpdates = new Set();
+    let searchContext = new AbortController();
     let active = false, authorized = false;
     /** @type {AbortController|null} */
     let accessRead = null;
@@ -146,13 +166,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     }
 
     /** Keep the map action and any layer error beside the dataset's Catalog link.
-     * @param {HTMLElement} row Numbered reference containing the dataset name.
+     * @param {HTMLElement} row Citation or search result containing the dataset name.
      * @param {Extract<AskReference, {kind:"dataset"}>} ref Verified Catalog item.
      * @param {string} actionName Dataset name and, for repeated titles, its citation number.
      * @param {number} answerNumber Answer that recommended the dataset.
+     * @param {AbortSignal} [signal] Stop refreshing this action when the result list closes.
      * @returns {void}
      */
-    function appendMapAction(row, ref, actionName, answerNumber) {
+    function appendMapAction(row, ref, actionName, answerNumber, signal) {
         const map = doc.createElement("button");
         map.type = "button";
         map.className = "ask-map-action";
@@ -186,7 +207,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             catch (failure) { error.textContent = failure.message || "Couldn’t open this layer."; }
             finally { adding = false; updateMapAction(); }
         });
-        datasetUpdates.push(updateMapAction);
+        datasetUpdates.add(updateMapAction);
+        signal?.addEventListener("abort", () => datasetUpdates.delete(updateMapAction), {once:true});
         updateMapAction();
     }
 
@@ -256,6 +278,84 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         progress.textContent = "Waiting for an answer…";
     }
 
+    /** Build the same Catalog and map actions for citations and expanded results.
+     * @param {AskReference} ref Current public target.
+     * @param {string} actionName Distinguishable name for this action.
+     * @param {number} answerNumber One-based position in the visible conversation.
+     * @param {string} [citation] Display number for a cited source only.
+     * @param {AbortSignal} [signal] Stop updating this row when its results close.
+     * @returns {HTMLDivElement} Reference with current actions and status.
+     */
+    function createReferenceRow(ref, actionName, answerNumber, citation, signal) {
+        const row = doc.createElement("div");
+        row.className = "ask-reference";
+        if (citation) {
+            const number = doc.createElement("span");
+            number.textContent = citation;
+            row.append(number);
+        }
+        const button = doc.createElement("button");
+        button.type = "button";
+        row.append(button);
+        button.addEventListener("click", async () => {
+            button.disabled = true;
+            if (referenceError && status.textContent === referenceError) status.textContent = "";
+            try { await openReference(ref, button, "open"); }
+            catch (error) {
+                referenceError = error.message || "This recommendation is no longer available.";
+                status.textContent = referenceError;
+            }
+            finally { button.disabled = false; }
+        });
+        if (ref.kind === "dataset") {
+            row.setAttribute("role", "group");
+            row.setAttribute("aria-label", actionName + ", answer " + answerNumber);
+            button.className = "ask-catalog";
+            button.textContent = citation ? ref.title : actionName;
+            button.title = "View in Catalog";
+            button.setAttribute("aria-label", actionName + " — View in Catalog, answer " + answerNumber);
+            appendMapAction(row, ref, actionName, answerNumber, signal);
+        } else {
+            button.className = "ask-tool";
+            button.dataset.askTool = ref.id;
+            button.setAttribute("aria-label", "Open " + ref.title);
+            const title = doc.createElement("span");
+            title.textContent = ref.title;
+            const open = doc.createElement("span");
+            open.className = "ask-open";
+            open.textContent = "Open";
+            button.append(title, open);
+        }
+        return row;
+    }
+
+    /** Collect all current matches without creating citations or spending an AskEO call.
+     * @param {CatalogSearch} search Filters from a completed answer.
+     * @param {AbortSignal} signal Stop the read if the results close or the map changes.
+     * @returns {Promise<CatalogMatch[]>} Complete matches followed by related suggestions.
+     * @throws {Error} The map, access check, Catalog lookup or stream does not allow a complete result.
+     */
+    async function readMatches(search, signal) {
+        if (!authorized || !workspace().catalog) throw Object.assign(new Error(), {status:403});
+        const response = await request("/api/ask/results", {
+            method:"POST", cache:"no-store", signal,
+            headers:{"Content-Type":"application/json","X-EOLab-Ask":"1"},
+            body:JSON.stringify(search),
+        });
+        if (!response.ok) throw Object.assign(new Error(), {status:response.status});
+        /** @type {CatalogMatch[]} */
+        const matches = [];
+        /** @type {AsyncGenerator<ResultsUpdate[]>} */
+        const records = readUpdates(response);
+        for await (const updates of records) {
+            for (const update of updates) {
+                if (update.type === "done") return matches;
+                if (update.type !== "matches") throw new Error("Incomplete Catalog search.");
+                matches.push(...update.matches);
+            }
+        }
+    }
+
     /** Show one row per verified reference and remember up to eight dataset positions for follow-ups.
      * Dataset names open Catalog independently of the map action. Each tool has a single Open button.
      * @param {HTMLElement} section Completed assistant answer.
@@ -267,49 +367,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         /** @type {ShownDataset[]} */
         const datasets = [];
         references.forEach((ref, index) => {
-            const row = doc.createElement("div");
-            row.className = "ask-reference";
-            const citation = doc.createElement("span");
-            citation.textContent = "[" + (index + 1) + "]";
-            const button = doc.createElement("button");
-            button.type = "button";
-            row.append(citation, button);
-            button.addEventListener("click", async () => {
-                button.disabled = true;
-                if (referenceError && status.textContent === referenceError) status.textContent = "";
-                try { await openReference(ref, button, "open"); }
-                catch (error) {
-                    referenceError = error.message || "This recommendation is no longer available.";
-                    status.textContent = referenceError;
-                }
-                finally { button.disabled = false; }
-            });
-            if (ref.kind === "dataset") {
-                const sameTitle = references.some((other, position) =>
-                    position !== index && other.kind === "dataset" && other.title === ref.title);
-                const actionName = sameTitle ? ref.title + " " + citation.textContent : ref.title;
-                row.setAttribute("role", "group");
-                row.setAttribute("aria-label", actionName + ", answer " + answerNumber);
-                button.className = "ask-catalog";
-                button.textContent = ref.title;
-                button.title = "View in Catalog";
-                button.setAttribute("aria-label", actionName + " — View in Catalog, answer " + answerNumber);
-                appendMapAction(row, ref, actionName, answerNumber);
-                if (datasets.length < maxDatasetsPerAnswer) {
-                    datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
-                }
-            } else {
-                button.className = "ask-tool";
-                button.dataset.askTool = ref.id;
-                button.setAttribute("aria-label", "Open " + ref.title);
-                const title = doc.createElement("span");
-                title.textContent = ref.title;
-                const open = doc.createElement("span");
-                open.className = "ask-open";
-                open.textContent = "Open";
-                button.append(title, open);
+            const citation = "[" + (index + 1) + "]";
+            const sameTitle = ref.kind === "dataset" && references.some((other, position) =>
+                position !== index && other.kind === "dataset" && other.title === ref.title);
+            const actionName = sameTitle ? ref.title + " " + citation : ref.title;
+            section.append(createReferenceRow(ref, actionName, answerNumber, citation));
+            if (ref.kind === "dataset" && datasets.length < maxDatasetsPerAnswer) {
+                datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
             }
-            section.append(row);
         });
         return datasets;
     }
@@ -361,9 +426,18 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             turn.signal.throwIfAborted();
             renderAskMarkdown(content, reply.answer, reply.references.length);
             const datasets = appendReferences(answer, reply.references, answerNumber);
+            for (const search of reply.searches ?? []) {
+                appendCatalogResults(answer, search, {
+                    read: signal => readMatches(search, signal),
+                    dataset: (ref, label, signal) => createReferenceRow(ref, label, answerNumber, undefined, signal),
+                    resize: navigation.resizeAnswer,
+                    context: searchContext.signal,
+                });
+            }
             addCopyButton(byline, content, reply.references, answerNumber);
             history.push({role:"user",text}, {
                 role:"assistant", text:reply.answer, ...(datasets.length ? {datasets} : {}),
+                ...(reply.searches?.length ? {searches:reply.searches} : {}),
             });
             if (history.length > maxHistoryMessages) history.splice(0, 2);
             question.value = "";
@@ -389,11 +463,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         }
     }
 
-    /** Start a new map conversation without removing answers the visitor can still read.
+    /** Drop previous searches and cancel reads on map replacement, keeping earlier answer text.
      * @returns {void}
      */
     function resetContext() {
         pending?.abort();
+        searchContext.abort();
+        searchContext = new AbortController();
         if (history.length) context.textContent = "Map changed. Name the dataset again in your next question.";
         history.length = 0;
     }
@@ -436,7 +512,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             authorized = false;
             resetContext();
             pending = null;
-            datasetUpdates.length = 0;
+            datasetUpdates.clear();
             referenceError = "";
             copyDialog.close();
             copyText.value = question.value = context.textContent = progress.textContent = status.textContent = "";

@@ -147,6 +147,20 @@ test("reading an older answer survives streaming, resizing, reopening and cancel
     assert.equal(transcript.scrollTop, 170);
 });
 
+test("expanding results keeps the reader by the group with a way to reach the new end", () => {
+    const {get, transcript, navigation, addAnswer} = mountConversation();
+    const answer = addAnswer(260);
+    navigation.finish();
+    const position = transcript.scrollTop;
+    answer.offsetHeight += 700;
+    navigation.resizeAnswer();
+    assert.equal(transcript.scrollTop, position);
+    assert.equal(get("edge-nav").hidden, false);
+    get("end").click();
+    assert.equal(transcript.scrollTop + transcript.clientHeight, 1000);
+    navigation.destroy();
+});
+
 test("an explicit start stays put as a live reply grows and finishes", () => {
     const {doc, get, addAnswer, navigation, transcript} = mountConversation();
     const answer = addAnswer(300);

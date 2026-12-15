@@ -200,6 +200,7 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
             kind:"dataset",collection:"census",id:String(2010 + index),title:"Population",
         })),
     ];
+    const searches = [{query:["people","population"],kind:"temporal",group_by:"risk",bounds:"world"}];
     let finish;
     const panel = initializeAskPanel(doc, {
         workspace: () => ({layers:[]}),
@@ -209,7 +210,7 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
             const body = JSON.parse(options.body);
             submissions.push(body);
             if (body.question === "Delayed") await new Promise(resolve => { finish = resolve; });
-            return new Response(JSON.stringify({type:"done",answer:"Population",references}) + "\n");
+            return new Response(JSON.stringify({type:"done",answer:"Population",references,searches}) + "\n");
         },
     });
     panel.setActive(true);
@@ -228,6 +229,7 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     const {history} = submissions.at(-1);
     assert.equal(history.length, 12);
     assert.equal(history[0].text, "Question 2");
+    assert.deepEqual(history.at(-1).searches, searches);
     assert.deepEqual(history.at(-1).datasets, Array.from({length:8}, (_, index) => ({
         collection:"census",id:String(2010 + index),position:index + 2,
     })));
@@ -243,6 +245,99 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     await send("What other data would help?");
     assert.deepEqual(submissions.at(-1).history, []);
     assert.equal(get("ask-context").textContent, "");
+    panel.destroy();
+});
+
+test("expand current matches outside the citations, page through groups and keep map actions separate", async () => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const search = {query:["flood","inundation"],bounds:"world",group_by:"risk",kind:"temporal"};
+    const matches = Array.from({length:57}, (_, index) => ({
+        kind:"dataset",dataset_kind:"temporal",collection:"series",id:String(index),title:index < 2 ? "Depth" : "Flood " + index,
+        groups:index === 0 ? ["flood","heat"] : ["flood"],scope:"global",
+    }));
+    matches.push({...matches[0],id:"57",title:"<b>Unlabeled</b>",groups:[],scope:null});
+    const opened = [], requests = [];
+    let action = "add", finish;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        datasetAction: () => action,
+        openReference: async (ref, button, operation) => opened.push([ref.id, operation]),
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            if (url.endsWith("/messages")) return new Response(JSON.stringify({
+                type:"done",answer:"58 datasets",references:[],searches:[search],
+            }) + "\n");
+            assert.equal(url, "/api/ask/results");
+            assert.equal(options.headers["X-EOLab-Ask"], "1");
+            assert.deepEqual(JSON.parse(options.body), search);
+            requests.push(options.signal);
+            if (requests.length === 1) await new Promise(resolve => { finish = resolve; });
+            const batch = JSON.stringify({type:"matches",matches}) + "\n";
+            return new Response(requests.length === 2 ? batch : batch + '{"type":"done"}\n');
+        },
+    });
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Group by risk";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const answer = get("ask-transcript").children[1];
+    const results = answer.querySelector("details");
+    assert.ok(results);
+    assert.match(results.querySelector("summary").textContent, /flood.*inundation.*time series.*world.*risk/i);
+    assert.equal(requests.length, 0);
+    /** Dispatch the toggle sent by the browser when a summary is activated.
+     * @param {HTMLDetailsElement} details Search or group to open or close.
+     * @returns {Promise<void>}
+     */
+    async function toggle(details) {
+        details.open = !details.open;
+        details.dispatchEvent(new Event("toggle"));
+        await nextEvent();
+    }
+    await toggle(results);
+    await toggle(results);
+    assert.ok(requests[0].aborted);
+    finish();
+    await nextEvent();
+    assert.equal(results.querySelectorAll("details").length, 0);
+    await toggle(results);
+    assert.equal(results.querySelectorAll("details").length, 0);
+    const retry = results.querySelector("button");
+    assert.equal(retry.textContent, "Try again");
+    retry.click();
+    await nextEvent();
+    const groups = results.querySelectorAll("details");
+    const labels = groups.map(group => group.querySelector("summary").textContent);
+    assert.ok(labels.includes("Flood (57)"));
+    assert.ok(labels.includes("Heat (1)"));
+    assert.ok(labels.includes("No risk label (1)"));
+    assert.ok(labels.includes("Unknown coverage (1)"));
+    const flood = groups[labels.indexOf("Flood (57)")];
+    await toggle(flood);
+    assert.equal(flood.querySelectorAll("button").length, 51);
+    assert.equal(flood.querySelector("button").textContent, "Depth (time series · 0)");
+    const other = groups[labels.indexOf("Unknown coverage (1)")];
+    await toggle(other);
+    assert.equal(other.querySelector("button").textContent, "<b>Unlabeled</b>");
+    assert.equal(other.querySelector("b"), null);
+    flood.querySelectorAll("button").at(-1).click();
+    flood.querySelectorAll("button").at(-1).click();
+    const buttons = flood.querySelectorAll("button");
+    assert.equal(buttons.length, 114);
+    const [catalog, map] = buttons.slice(-2);
+    assert.equal(catalog.textContent, "Flood 56");
+    catalog.click();
+    map.click();
+    await nextEvent();
+    assert.deepEqual(opened, [["56","open"],["56","add"]]);
+    action = "reveal";
+    panel.refreshDatasets();
+    assert.equal(map.textContent, "On map");
+    assert.equal(requests.length, 3);
+    panel.resetContext();
+    assert.equal(answer.querySelector("details"), null);
     panel.destroy();
 });
 

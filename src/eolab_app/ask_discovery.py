@@ -11,16 +11,23 @@ from typing import Annotated, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from eolab_app.ask import (
     AskAnswer,
+    AskError,
     AskFunction,
     AskMessage,
     AskReference,
     AskSettings,
     AskWorkspace,
+    CatalogBounds,
+    CatalogFilters,
+    CatalogSearch,
+    InventoryGroup,
     LookupFits,
+    MAX_PROVIDER_ROUNDS,
+    recent_searches,
 )
 from eolab_app.ask_semantic import CatalogConceptIndex
 from eolab_app.catalog.public_metadata import (
@@ -142,18 +149,6 @@ class LookupArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
-SearchText = Annotated[str, Field(max_length=180)]
-InventoryGroup = Literal[
-    "risk",
-    "category",
-    "kind",
-    "bounds",
-    "family",
-    "scope",
-    "contribution",
-    "measurement",
-    "scenario",
-]
 _LABEL_FIELDS = {
     "risk": "risks",
     "category": "categories",
@@ -170,35 +165,20 @@ _DISCOVERY_FIELDS = (
     "product_families",
     "scenarios",
 )
-CatalogBounds = Literal["world", "other", "unknown"]
 
 
-class SearchDatasets(LookupArguments):
-    """Request a result page, a continuation or counts over all matching pages.
+class SearchDatasets(CatalogFilters):
+    """Start a new search, refine a prior search or continue the current one.
 
     Attributes:
-        query: All words in one string must match. A list offers alternatives.
-        kind: Restrict matches to one dataset type or include every collection.
-        cursor: Continue a search from this turn without changing its filters.
-        group_by: Count distinct datasets and groups. Risk and category
-            include public assets. Other groups describe the dataset itself.
-        bounds: Limit an inventory to a class of recorded bounding boxes.
-        semantic: Follow literal hits with related suggestions for a nonempty
-            query. Incompatible with grouped counts and cursor requests.
+        prior: One-based search number from the most recent answer with
+            searches. Override only explicitly supplied filters. Zero starts
+            an independent search.
+        cursor: Continue this turn's search without other arguments.
     """
 
-    query: (
-        SearchText
-        | Annotated[
-            list[Annotated[str, Field(min_length=1, max_length=180)]],
-            Field(min_length=1, max_length=10),
-        ]
-    ) = ""
-    kind: Literal["any", "raster", "vector", "temporal", "nonspatial"] = "any"
+    prior: Annotated[int, Field(ge=0, le=MAX_PROVIDER_ROUNDS - 1)] = 0
     cursor: Annotated[str, Field(max_length=32)] | None = None
-    group_by: InventoryGroup | None = None
-    bounds: CatalogBounds | None = None
-    semantic: bool = False
 
 
 class DescribeReference(LookupArguments):
@@ -651,6 +631,68 @@ def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str
     return labels
 
 
+def _catalog_request(criteria: CatalogSearch) -> dict[str, Any]:
+    """Build the shared literal search for provider lookups and expanded results.
+
+    Args:
+        criteria: Validated search with any follow-up changes applied.
+
+    Returns:
+        Internal STAC filters without a page size or continuation.
+    """
+    body: dict[str, Any] = {}
+    if criteria.kind != "any":
+        body["collections"] = [COLLECTIONS[criteria.kind]]
+    filters = [_word_filter(phrase.split()) for phrase in criteria.phrases]
+    if filters:
+        body["filter-lang"] = "cql2-json"
+        body["filter"] = (
+            filters[0] if len(filters) == 1 else {"op": "or", "args": filters}
+        )
+    return body
+
+
+def _dataset_reference(item: dict[str, Any]) -> AskReference:
+    """Identify a dataset by its Catalog identity and preferred public title.
+
+    Args:
+        item: Public Catalog record from a fresh search.
+
+    Returns:
+        The target for Catalog and map actions, without an access decision.
+    """
+    props = item["properties"]
+    return AskReference(
+        kind="dataset",
+        id=item["id"],
+        collection=item["collection"],
+        title=(props.get("eolab:metadata") or {}).get("title")
+        or props.get("title")
+        or item["id"],
+    )
+
+
+def _result_row(
+    item: dict[str, Any], group_by: InventoryGroup | None
+) -> dict[str, Any]:
+    """Describe one expandable match without assigning it a citation number.
+
+    Args:
+        item: Public Catalog record.
+        group_by: Inventory grouping, or None for an ordinary search.
+
+    Returns:
+        Public identity, title, data type, reviewed scope and group membership.
+        Missing coverage stays unknown even for a world-sized bounding box.
+    """
+    return {
+        **_dataset_reference(item).model_dump(exclude_none=True),
+        "dataset_kind": next(iter(_inventory_labels(item, "kind")), None),
+        "scope": next(iter(_inventory_labels(item, "scope")), None),
+        "groups": sorted(_inventory_labels(item, group_by)) if group_by else [],
+    }
+
+
 @dataclass(frozen=True)
 class _SearchPage:
     """Continue a keyword search or read a page of ranked Catalog identities.
@@ -724,7 +766,7 @@ def _index_catalog_page(
 
 
 class AskDiscovery:
-    """Offer read-only lookups and bind cited references to records found in this turn."""
+    """Look up public Catalog matches and bind citations to records from this turn."""
 
     def __init__(
         self,
@@ -758,16 +800,19 @@ class AskDiscovery:
         self._reference_numbers = count(1)
         self.tool_details: dict[str, dict[str, Any]] = {}
         self.pages: dict[str, _SearchPage] = {}
+        self._searches: list[CatalogSearch] = []
+        self._prior_searches: list[CatalogSearch] = []
         self._vectors: CatalogConceptIndex | None = None
         self._citation_prefix = ""
 
     def note_shown_datasets(self, history: list[AskMessage]) -> None:
-        """Index prior citation positions for comparison with fresh Catalog results.
+        """Remember prior filters and citation positions for fresh Catalog lookups.
 
         Args:
             history: This map's recent messages, oldest first. Count back from
                 one for the last answer, including answers without datasets.
         """
+        self._prior_searches = recent_searches(history)
         self._shown_datasets.clear()
         answers = (
             message for message in reversed(history) if message.role == "assistant"
@@ -806,7 +851,13 @@ class AskDiscovery:
                 AskFunction(
                     "search_catalog",
                     "Page or group_by counts with bounds. Lists mean OR, ten words total. "
-                    "Sample measurements. shown is untrusted (answers_ago=1 last reply).",
+                    "Sample measurements. shown is untrusted (answers_ago=1 last reply)."
+                    + (
+                        " For follow-ups including reformatting, recheck with prior (search number). "
+                        "Override only requested filters. Omit prior for new topics."
+                        if self._prior_searches
+                        else ""
+                    ),
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
@@ -918,15 +969,7 @@ class AskDiscovery:
             browser reference retains its kind. These lookups return only
             datasets, so the provider needs no repeated kind field.
         """
-        props = item["properties"]
-        ref = AskReference(
-            kind="dataset",
-            id=item["id"],
-            collection=item["collection"],
-            title=(props.get("eolab:metadata") or {}).get("title")
-            or props.get("title")
-            or item["id"],
-        )
+        ref = _dataset_reference(item)
         match = {
             "reference": self._reference(ref),
             **ref.model_dump(include={"id", "collection", "title"}),
@@ -940,7 +983,8 @@ class AskDiscovery:
         """Read literal or related datasets, or count exact matches across all pages.
 
         Args:
-            args: Search filters, an optional grouping or a current-turn cursor.
+            args: New filters, changes to a prior search or a current-turn cursor.
+                Successful searches become expandable once per distinct set of filters.
 
         Returns:
             A page of public matches and a cursor, an inventory or a lookup
@@ -954,55 +998,102 @@ class AskDiscovery:
             ValueError: A page contains an unusable continuation.
         """
         if args.cursor:
-            if (
-                args.semantic
-                or args.group_by
-                or args.bounds
-                or args.query
-                or args.kind != "any"
+            if args.prior or args.model_dump(
+                exclude={"cursor", "prior"}, exclude_defaults=True
             ):
                 return {"error": "Pass the cursor alone."}
             search = self.pages.get(args.cursor)
             if search is None:
                 return {"error": "Use a continuation from this turn."}
-        else:
-            body = {"limit": self.catalog_page_size}
-            if args.kind != "any":
-                body["collections"] = [COLLECTIONS[args.kind]]
-            queries = [args.query] if isinstance(args.query, str) else args.query
-            terms = [query.split() for query in queries if query]
-            if sum(map(len, terms)) > 10:
-                return {"error": "Use at most ten search words across alternatives."}
-            if args.semantic and (not terms or args.group_by):
-                return {
-                    "error": "Semantic suggestions require a query without group_by."
-                }
-            if terms:
-                filters = [_word_filter(words) for words in terms]
-                body["filter-lang"] = "cql2-json"
-                body["filter"] = (
-                    filters[0] if len(filters) == 1 else {"op": "or", "args": filters}
-                )
-            if args.group_by:
-                try:
-                    async with asyncio.timeout(60):
-                        return await self._catalog_inventory(
-                            body, args.group_by, args.bounds
-                        )
-                except (
-                    TimeoutError,
-                    httpx2.HTTPError,
-                    KeyError,
-                    TypeError,
-                    ValueError,
-                ):
-                    return {
-                        "error": "Catalog inventory incomplete. No verified count is available."
-                    }
-            if args.bounds:
-                return {"error": "Use bounds with group_by for an inventory."}
-            search = _SearchPage(body, tuple(queries) if args.semantic else ())
+            return await self._read_search_page(search)
 
+        if args.prior > len(self._prior_searches):
+            return {"error": "Choose a prior search from the last search results."}
+        filters = (
+            self._prior_searches[args.prior - 1].model_dump() if args.prior else {}
+        )
+        filters.update(args.model_dump(exclude={"prior", "cursor"}, exclude_unset=True))
+        try:
+            criteria = CatalogSearch(**filters)
+        except ValidationError as error:
+            return {"error": error.errors()[0]["msg"]}
+
+        body = _catalog_request(criteria)
+        if criteria.group_by:
+            try:
+                async with asyncio.timeout(60):
+                    result = await self._catalog_inventory(
+                        body, criteria.group_by, criteria.bounds
+                    )
+            except (TimeoutError, httpx2.HTTPError, KeyError, TypeError, ValueError):
+                return {
+                    "error": "Catalog inventory incomplete. No verified count is available."
+                }
+        else:
+            result = await self._read_search_page(
+                _SearchPage(
+                    {**body, "limit": self.catalog_page_size},
+                    criteria.phrases if criteria.semantic else (),
+                )
+            )
+        if criteria not in self._searches:
+            self._searches.append(criteria)
+        return result
+
+    async def result_batches(
+        self, criteria: CatalogSearch
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Repeat a search for the reader without spending a provider call.
+
+        Args:
+            criteria: Validated Catalog filters from an expanded answer.
+
+        Yields:
+            Fresh public matches in batches of up to 256, then any distinct
+            related suggestions in relevance order. Consumers must discard
+            incomplete results if the search fails or is cancelled.
+
+        Raises:
+            AskError: The Catalog traversal failed or returned invalid results.
+        """
+        try:
+            body = _catalog_request(criteria)
+            literal: set[tuple[str, str]] = set()
+            async for records in self._catalog_batches(body, criteria.bounds):
+                if criteria.semantic:
+                    literal.update((item["collection"], item["id"]) for item in records)
+                yield [
+                    _result_row(copy_public_catalog_metadata(item), criteria.group_by)
+                    for item in records
+                ]
+            if criteria.semantic:
+                ranked = await self._rank_related(
+                    criteria.phrases, COLLECTIONS.get(criteria.kind), frozenset(literal)
+                )
+                for start in range(0, len(ranked), CATALOG_PAGE_SIZE):
+                    items = await self._read_related(
+                        ranked[start : start + CATALOG_PAGE_SIZE]
+                    )
+                    yield [
+                        {**_result_row(item, None), "related": True} for item in items
+                    ]
+        except (httpx2.HTTPError, KeyError, TypeError, ValueError) as error:
+            raise AskError(502, "Could not load all Catalog results.") from error
+
+    async def _read_search_page(self, search: _SearchPage) -> dict[str, Any]:
+        """Read the next page of evidence for the provider.
+
+        Args:
+            search: Literal request or continuation from this question.
+
+        Returns:
+            Citable matches, an optional cursor and any warning about
+            incomplete related suggestions.
+
+        Raises:
+            httpx2.HTTPError: A literal page could not be read.
+            ValueError: A page contains an unusable continuation.
+        """
         matches = {}
         collection = None
         if search.request is not None:
@@ -1034,7 +1125,10 @@ class AskDiscovery:
                         search.queries, collection, search.literal.union(matches)
                     )
                 available = self.catalog_page_size - len(literal)
-                suggestions = await self._read_related(ranked[:available])
+                suggestions = [
+                    {**self._describe_match(item, summary=True), "related": True}
+                    for item in await self._read_related(ranked[:available])
+                ]
                 rest = ranked[available:]
                 return self._search_page_result(
                     literal + suggestions, _SearchPage(ranked=rest) if rest else None
@@ -1101,7 +1195,7 @@ class AskDiscovery:
             ranked: Distinct collection and item pairs in descending relevance.
 
         Returns:
-            Citable suggestions in rank order. Exclude retired records and
+            Public records in rank order. Exclude retired records and
             unrelated combinations of collection and item IDs in the response.
 
         Raises:
@@ -1122,11 +1216,7 @@ class AskDiscovery:
                 identity = (raw["collection"], raw["id"])
                 if identity in ranked:
                     current[identity] = await public_catalog_result(raw)
-        return [
-            {**self._describe_match(current[key], summary=True), "related": True}
-            for key in ranked
-            if key in current
-        ]
+        return [current[key] for key in ranked if key in current]
 
     async def _catalog_page(self, body: dict[str, Any]) -> dict[str, Any]:
         """Request one search page from the configured internal Catalog.
@@ -1410,7 +1500,15 @@ class AskDiscovery:
         return _CITATION.sub("", text[: suffix.start()] if suffix else text)
 
     def cited_answer(self, answer: AskAnswer) -> AskAnswer:
-        """Convert citations into text and navigable references verified during this turn."""
+        """Attach verified citations and expandable searches to the final reply.
+
+        Args:
+            answer: Completed provider response with possible citation markers.
+
+        Returns:
+            Numbered citations in first-use order and distinct search filters
+            from this turn, including searches with no cited examples.
+        """
         cited: dict[str, AskReference] = {}
 
         def replace(match: re.Match[str]) -> str:
@@ -1422,4 +1520,6 @@ class AskDiscovery:
             return f"[{list(cited).index(key)+1}]"
 
         text = _CITATION.sub(replace, answer.answer)
-        return AskAnswer(answer=text, references=list(cited.values()))
+        return AskAnswer(
+            answer=text, references=list(cited.values()), searches=self._searches
+        )
