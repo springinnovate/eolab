@@ -1145,6 +1145,10 @@ test("compact rows expose Zoom directly and open the same layer actions from the
   }
   actionControl(rasterRow, "details").dispatchEvent(new Event("click"));
   for (const action of ["calculate", "legend", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
+  const statistics = actionControl(rasterRow, "calculate");
+  assert.equal(statistics.textContent, "Statistics for visible rasters");
+  assert.equal(statistics.getAttribute("aria-label"), "Statistics for visible rasters — " + raster.label + " menu");
+  assert.equal(statistics.title, statistics.getAttribute("aria-label"));
   assert.equal(actionControl(rasterRow, "info").textContent, "Layer details");
   assert.equal(actionControl(rasterRow, "style").textContent, "Style", "layers without a swatch keep a visible Style action");
   assert.equal(actionControl(vectorRow, "info").textContent, "Layer details");
