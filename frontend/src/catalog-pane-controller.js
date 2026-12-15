@@ -203,9 +203,10 @@ export function initializeCatalogPaneControls(
 
 /** @typedef {"catalog"|"uploads"|"drawings"|"shared"} AddDataSourceName Source shown in the Add data workspace. */
 
-/** Bind the Add data shortcut and source picker, keeping each source's search and results mounted.
+/** Connect Add data and its source menu to the mounted searches and results.
+ * Opening the menu reveals the current source without moving focus into its search.
  * @param {Document} doc Map viewer document.
- * @param {(name:AddDataSourceName)=>void} onSelect Reveal the workspace and prepare the chosen source before focusing its search.
+ * @param {(name:AddDataSourceName)=>void} onSelect Reveal the workspace and prepare the named source.
  * @return {{open:(name:AddDataSourceName)=>void,setAvailableSources:(sources:Record<AddDataSourceName,boolean>)=>void}}
  * Controls to apply the map's available sources or open one from a layer action.
  */
@@ -221,7 +222,7 @@ export function initializeDataSources(doc, onSelect) {
         drawings: doc.querySelector("#source-drawings"), shared: doc.querySelector("#source-shared")};
     let availableChoices = [];
 
-    /** Display one source without opening the workspace or moving focus during map startup.
+    /** Show one source and update its header and menu labels without moving focus.
      * @param {string} name Source to show, or an empty string when none are available.
      * @return {void}
      */
@@ -234,6 +235,7 @@ export function initializeDataSources(doc, onSelect) {
             if (current) {
                 shortcut.value = name;
                 label.textContent = choice.textContent;
+                picker.setAttribute("aria-label", `${choice.textContent}, choose a data source`);
                 close.setAttribute("aria-label", `Hide ${choice.textContent.toLowerCase()}`);
             }
         }
@@ -250,6 +252,13 @@ export function initializeDataSources(doc, onSelect) {
         onSelect(name);
         panes[name].querySelector('input[type="search"]').focus({preventScroll: true});
     }
+    // Both the native button and ArrowDown open this popover. Leave focus in the choices.
+    menu.addEventListener("beforetoggle", event => {
+        if (event.newState === "open" && !picker.hidden && !shortcut.disabled &&
+            shortcut.getAttribute("aria-expanded") === "false") {
+            onSelect(shortcut.value);
+        }
+    });
     // Workspace navigation handles the primary button before its click bubbles to this group.
     bar.addEventListener("click", event => {
         const choice = event.target.closest("button[value]");
@@ -278,7 +287,7 @@ export function initializeDataSources(doc, onSelect) {
     });
     return {
         open: openSource,
-        /** Choose the primary Add data destination and the alternatives offered in its menu.
+        /** Show the first available source and offer a picker only when the map has alternatives.
          * @param {Record<AddDataSourceName,boolean>} sources Source availability for this map.
          * @return {void}
          */
@@ -287,6 +296,8 @@ export function initializeDataSources(doc, onSelect) {
             for (const choice of choices) choice.hidden = !sources[choice.value];
             availableChoices = choices.filter(choice => !choice.hidden);
             picker.hidden = availableChoices.length < 2;
+            if (picker.hidden) shortcut.append(label);
+            else picker.prepend(label);
             showPane(availableChoices[0]?.value ?? "");
         },
     };

@@ -41,6 +41,11 @@ class FakeElement extends EventTarget {
   }
 
   append(element) { element.parentElement = this; }
+  /** Record which control contains the source name before its arrow.
+   * @param {FakeElement} element Source label.
+   * @return {void}
+   */
+  prepend(element) { element.parentElement = this; }
 
   focus() {
     this.ownerDocument.activeElement = this;
@@ -112,11 +117,22 @@ test("Add data focuses each mounted search and offers only the map's available s
   data.setAvailableSources({catalog: true, uploads: true, drawings: true, shared: true});
   fixture.resultsBody.scrollTop = 180;
   searches[0].value = "river";
+  shortcut.setAttribute("aria-expanded", "false");
+  const opening = Object.assign(new Event("beforetoggle"), {newState: "open"});
+  menu.dispatchEvent(opening);
+  assert.deepEqual(sources, ["catalog"], "opening the picker must reveal the current source");
+  assert.notEqual(fixture.document.activeElement, searches[0], "leave focus available for the menu");
+  shortcut.setAttribute("aria-expanded", "true");
+  menu.dispatchEvent(opening);
+  assert.deepEqual(sources, ["catalog"], "opening the menu again must not reload a visible source");
+  sources.length = 0;
   for (const choice of [...choices, choices[0]]) {
     data.open(choice.value);
     assert.deepEqual(panes.map(pane => pane.hidden), choices.map(button => button !== choice));
     assert.equal(fixture.document.activeElement, searches[choices.indexOf(choice)]);
     assert.equal(label.textContent, choice.textContent);
+    assert.equal(label.parentElement, picker);
+    assert.equal(picker.getAttribute("aria-label"), `${choice.textContent}, choose a data source`);
     assert.equal(shortcut.value, choice.value, "reopening Add data keeps the source named on the button");
     assert.deepEqual(choices.filter(button => button.getAttribute("aria-current") === "true"), [choice]);
   }
@@ -135,6 +151,7 @@ test("Add data focuses each mounted search and offers only the map's available s
   shortcut.disabled = false;
   data.setAvailableSources({catalog: false, uploads: true, shared: false});
   assert.equal(shortcut.value, "uploads");
+  assert.equal(label.parentElement, shortcut, "a single source stays visible on Add data");
   assert.equal(picker.hidden, true);
   assert.deepEqual(panes.map(pane => pane.hidden), [true, false, true, true]);
   data.open("catalog");
@@ -145,6 +162,7 @@ test("Add data focuses each mounted search and offers only the map's available s
   assert.equal(shortcut.value, "catalog");
   assert.equal(picker.hidden, false);
   assert.deepEqual(choices.map(choice => choice.hidden), [false, false, true, true]);
+  assert.equal(label.parentElement, picker);
   menu.open = true;
   choices[1].focus();
   bar.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "ArrowDown"}));

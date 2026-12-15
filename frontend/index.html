@@ -255,8 +255,8 @@
             </h2>
             <div class="add-data-actions" id="add-data-actions">
               <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" value="catalog"
-                aria-controls="eomap-catalog-region" aria-expanded="false">
-                <span class="add-data-label">
+                aria-controls="eomap-catalog-region" aria-expanded="false" aria-labelledby="add-data-label data-source-name">
+                <span class="add-data-label" id="add-data-label">
                   <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg> Add data
                 </span>
                 <span id="data-source-name">Catalog</span>
@@ -271,7 +271,7 @@
                 <button type="button" value="shared">Shared layers</button>
               </div>
               <button id="close-add-data" type="button" aria-controls="eomap-catalog-region" aria-label="Hide catalog" hidden>
-                <span aria-hidden="true">×</span>
+                <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
               </button>
             </div>
           </nav>
