@@ -1283,7 +1283,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .raster-layer-row.is-lasso-target {
   background: light-dark(#eaf2eb, #1b342a); box-shadow: inset 3px 0 light-dark(#28634a, #a2d3ae);
 }
-.is-lasso-target .raster-layer-name { white-space: normal; overflow-wrap: anywhere; }
 .map-layer-title .map-layer-kind[data-lasso="active"] {
   font: 600 11.5px/16px var(--font-sans); color: light-dark(#28634a, #a2d3ae); white-space: normal;
 }
@@ -1438,7 +1437,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   border: 0; background: transparent; color: var(--text-1); cursor: pointer;
   text-overflow: ellipsis; white-space: nowrap; text-align: left; font: 600 .82rem/1.25 var(--font-sans);
 }
-.raster-layer-name.has-selection { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
 .raster-layer-name:hover { color: var(--brand-hover); }
 .map-layer-role-badge {
   grid-column: 3;

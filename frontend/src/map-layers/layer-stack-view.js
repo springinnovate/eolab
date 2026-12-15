@@ -977,7 +977,6 @@ export class MapLayerStackView {
         const name = this.#button(layer.label, `${layer.label} · More actions`, layer.key, "name",
             () => toggleActions("name"), focusTargets);
         name.className = "raster-layer-name";
-        if (layer.nameSuffix) name.classList.add("has-selection");
         const more = this.#button("•••", label, layer.key, "details", () => toggleActions("more"), focusTargets);
         for (const button of [name, more]) button.setAttribute("aria-controls", panel.id);
         const state = {
