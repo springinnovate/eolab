@@ -857,7 +857,8 @@ export class MapLayerStackView {
         }
         layerActions.append(
             ...(layer.capabilities?.calculations ? [this.#button(
-                "Statistics", "Statistics for " + accessibleName, layer.key,
+                "Statistics for visible rasters",
+                "Statistics for visible rasters — " + accessibleName + " menu", layer.key,
                 "calculate", () => this.handlers?.onCalculate?.(layer.key), focusTargets,
             )] : []),
             ...(legend ? [legend.trigger] : []),
