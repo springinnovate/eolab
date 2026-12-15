@@ -129,8 +129,12 @@ test("compact header owns branding and actions while alerts stay outside hidden 
         assert.match(header.source, new RegExp(`id="${id}"`));
     }
     assert.match(header.source, /class="panel-identity"/);
-    assert.match(header.source, /<img id="app-title-hat"[^>]*alt=""[^>]*hidden/);
-    assert.match(STYLESHEET, /#app-title-hat\s*\{[^}]*position:\s*absolute[^}]*pointer-events:\s*none/s);
+    assert.match(header.source, /<a id="app-title-hat"[^>]*href="https:\/\/isitchristmas\.com\/"/);
+    const hat = requireElementRange("app-title-hat");
+    assert.match(hat.source, /target="_blank" rel="noopener noreferrer" hidden/);
+    assert.match(hat.source, /<img src="\.\/src\/santa-hat\.svg" alt="Is it Christmas\? \(opens in a new tab\)"/);
+    assert.match(STYLESHEET, /#app-title-hat\s*\{[^}]*position:\s*absolute/);
+    assert.doesNotMatch(STYLESHEET, /#app-title-hat\s*\{[^}]*pointer-events:\s*none/);
     assert.match(header.source, /class="panel-header-actions"/);
     assert.doesNotMatch(MARKUP, /Earth observation workspace|operational-status-heading/);
     assert.ok(header.end < status.start);
