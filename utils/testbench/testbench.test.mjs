@@ -169,6 +169,12 @@ test("validate the entire mix and reject stale edits before disturbing users", a
         {query: "date:bogus"}, {id: 1}, {users: 80}]) {
         assert.throws(() => checkGroups([group, {...group, id: 2, ...invalid}]));
     }
+    for (const counts of [{rasterCount: 0, vectorCount: 0}, {rasterCount: -1}, {vectorCount: 1.5},
+        {rasterCount: 51}, {vectorCount: "2"}, {rasterCount: null}, {vectorCount: undefined}]) {
+        assert.throws(() => bench.control({action: "apply", revision: 0,
+            groups: [group, {...explore, id: 2, ...counts}]}), /raster|vector/i);
+    }
+    assert.equal(bench.revision, 0);
     assert.throws(() => bench.control({action: "apply", revision: -1, groups: [group]}));
     assert.equal(bench.visitors.size, 1);
 });
@@ -502,7 +508,7 @@ test("the offline report keeps early slow reads and excludes cancellations from 
     await assert.rejects(summarize(file), /incomplete/);
 });
 
-const explore = {...group, behavior: "explore", pace: 30};
+const explore = {...group, behavior: "explore", pace: 30, rasterCount: 2, vectorCount: 2};
 const vector = {collection: "eolab-mounted-vectors", id: "vector-sample", bbox: [9, 19, 16, 26],
     properties: {"eolab:vector_rendering": {policy: "vector-v1", eligible: true}}};
 const planId = "b".repeat(64);
@@ -759,4 +765,80 @@ test("empty searches start no map work and a failed raster display still allows 
         [["Histogram", "failed"], ["Inspect pixel", "ok"], ["Add raster", "failed"]]);
     assert.equal(bench.traffic.recent[0].status, 200);
     assert.ok(!requests.some(read => read.path.startsWith("/api/map-rendering/plans")));
+});
+
+test("each explorer visits the requested number of different layers before searching again", async t => {
+    const items = [raster, {...raster, id: "second"}, {...raster, id: "third"}, raster,
+        vector, {...vector, id: "second-vector"}];
+    const {bench, requests} = await fixture(t, serveMap(items));
+    bench.configure([{...explore, rasterCount: 3, vectorCount: 1}]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    // One paired view followed by the two remaining raster visits.
+    for (let i = 0; i < 48; i++) await bench.step(user);
+    const rasters = requests.filter(read => read.path === "/api/rendering/layers");
+    const vectors = requests.filter(read => read.path === "/api/vector-rendering/layers");
+    assert.equal(rasters.length, 3);
+    assert.equal(new Set(rasters.map(read => read.body.itemId)).size, 3);
+    assert.equal(vectors.length, 1);
+    assert.deepEqual(requests.filter(read => read.path === "/api/map-rendering/plans")
+        .map(read => read.body.layers.length), [2, 1, 1]);
+    assert.equal(bench.traffic.all.failed, 0);
+    assert.deepEqual(requests.at(-1).body.collections, [raster.collection]);
+});
+
+test("live count changes restart only the edited group and skip disabled collections", async t => {
+    const {bench, requests} = await fixture(t, serveMap([raster, vector]));
+    const vectorOnly = {...explore, rasterCount: 0, vectorCount: 50};
+    const other = {...explore, id: 2};
+    bench.configure([vectorOnly, other]);
+    await bench.start();
+    const [first, second] = bench.visitors.values();
+    for (const user of [first, second]) await bench.step(user);
+    await bench.step(first);
+    assert.deepEqual(requests.at(-1).body.collections, [vector.collection]);
+    assert.match(bench.traffic.recent[0].detail, /1 of 50/);
+    await bench.step(first);
+    assert.equal(requests.at(-1).path, "/api/vector-rendering/layers");
+    await bench.step(second);
+    bench.control({action: "apply", revision: bench.revision, groups: [
+        {...explore, rasterCount: 4, vectorCount: 0}, {...other, pace: 10}]});
+    assert.equal(bench.visitors.get("1.1"), first);
+    await bench.step(second);
+    assert.deepEqual(requests.at(-1).body.collections, [vector.collection]);
+    await bench.step(first);
+    assert.deepEqual(requests.at(-1).body.collections, [raster.collection]);
+    assert.equal(requests.at(-1).cookie, "__Host-eolab-annotations=id2");
+    assert.match(bench.traffic.recent[0].detail, /1 of 4/);
+    await bench.step(first);
+    assert.equal(requests.at(-1).path, "/api/rendering/layers");
+    bench.stop();
+    const events = await savedEvents(bench);
+    const mixes = events.filter(event => event.type === "configuration");
+    assert.deepEqual(mixes.map(mix => [mix.groups[0].rasterCount, mix.groups[0].vectorCount]), [[0, 50], [4, 0]]);
+    const {loads} = await summarize(join(bench.directory, bench.recording.name));
+    assert.deepEqual(loads.map(load => [load.rasterCount, load.vectorCount]), [[0, 50], [2, 2], [4, 0], [2, 2]]);
+});
+
+test("editing layer counts during startup keeps the handshake and uses the new first search", async t => {
+    const handshake = Promise.withResolvers();
+    const serve = serveMap([raster, vector]);
+    const {bench, requests} = await fixture(t, (request, response, body) => {
+        if (request.url !== "/api/config" || requests.length > 2) return serve(request, response, body);
+        handshake.resolve(response);
+        return true;
+    });
+    bench.configure([explore]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    const startup = bench.step(user);
+    const response = await handshake.promise;
+    bench.configure([{...explore, rasterCount: 0}]);
+    response.end('{"appVersion":"test"}');
+    await startup;
+    await bench.step(user);
+    assert.deepEqual(requests.map(read => read.path), ["/healthz", "/api/config", "/stac/search"]);
+    assert.deepEqual(requests.at(-1).body.collections, [vector.collection]);
+    assert.equal(bench.traffic.recent[0].revision, 2);
+    assert.equal(bench.traffic.recent[1].revision, 1);
 });

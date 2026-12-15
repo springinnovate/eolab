@@ -74,9 +74,10 @@
             <p>Each user starts a separate session. Catalog users repeat the search.
                 Pixel and sampling box users search for rasters, then sample a random point in each matching
                 raster’s bounds on the first page before searching again. Boxes are 10 km wide.</p>
-            <p>Explore map chooses up to two rasters and two vectors at random from the first 50 matches
-                of each kind. Users load tiles, pan, zoom, inspect pixels and features, and request histograms
-                for the visible area. They search again after visiting the layers.</p>
+            <p>Explore map picks up to the requested number of different layers at random from the first
+                50 matches of each kind. Users visit one raster and one vector together, then any extras
+                individually. They pan, zoom, inspect pixels and features, and open histograms for the visible
+                area before searching again.</p>
             <p>This sends real requests to the displayed server. It measures downloads and leaves drawing
                 to your browser. It never starts models.
                 Pause lets pending reads finish. Stop cancels them. Starting again resets the charts and keeps previous recordings.
@@ -112,6 +113,11 @@
         <label>Catalog search<input name="query" maxlength="160" placeholder="All matching datasets"></label>
         <label>Requests/min per user<input name="pace" type="number" required min="1" max="60"></label>
         <button type="button">Remove</button>
+        <div class="layer-counts" hidden>
+            <label>Rasters per user<input name="rasterCount" type="number" min="0" max="50" required value="2"></label>
+            <label>Vectors per user<input name="vectorCount" type="number" min="0" max="50" required value="2"></label>
+            <p>Per search, up to 50 of each. Enter 0 to skip a type.</p>
+        </div>
     </fieldset>
 </template>
 </body>

@@ -2,15 +2,17 @@
 import {
     buildCatalogSearchRequest, CatalogSearchClient, MOUNTED_GEOTIFF_COLLECTION_ID,
 } from "../../frontend/src/catalog.js";
-import {exploreMap, inspectPixel} from "./explore.mjs";
+import {exploreMap, inspectPixel, layerSearchLimit} from "./explore.mjs";
 import {loadSamplingBoxPreview} from "../../frontend/src/raster/analysis-api.js";
 
-/** @typedef {{id:number, users:number, behavior:"search"|"pixel"|"box"|"explore", pace:number, query:string}} Group */
+/** @typedef {{id:number, users:number, pace:number, query:string} & (
+ * {behavior:"explore", rasterCount:number, vectorCount:number} |
+ * {behavior:"search"|"pixel"|"box", rasterCount?:never, vectorCount?:never})} Group */
 /** @typedef {{collection:string,id:string,bbox:number[]}} Raster */
 /** @typedef {{ready:boolean, rasters:Raster[], index:number, exploration?:ReturnType<typeof exploreMap>}} VisitorState */
 
 /**
- * Check the entire proposed user mix before changing any live sessions.
+ * Check the proposed user mix and per-search counts before changing any live sessions.
  * @param {Group[]} groups Editable rows from the local panel.
  * @returns {Group[]} Only the fields the scheduler needs.
  * @throws {Error} If any row, Catalog search or the combined load is invalid.
@@ -21,7 +23,7 @@ export function checkGroups(groups) {
     }
     const ids = new Set();
     let total = 0;
-    const checked = groups.map(({id, users, behavior, pace, query}) => {
+    const checked = groups.map(({id, users, behavior, pace, query, rasterCount, vectorCount}) => {
         if (!Number.isSafeInteger(id) || id < 1 || ids.has(id)) throw new Error("Use distinct group numbers.");
         ids.add(id);
         if (!Number.isInteger(users) || users < 0 || !Number.isInteger(pace) || pace < 1 || pace > 60) {
@@ -31,6 +33,13 @@ export function checkGroups(groups) {
         if (typeof query !== "string" || query.length > 160) throw new Error("Use up to 160 characters for a search.");
         buildCatalogSearchRequest(query);
         total += users;
+        if (behavior === "explore") {
+            if (![rasterCount, vectorCount].every(count => Number.isInteger(count) && count >= 0 && count <= layerSearchLimit)) {
+                throw new Error("Use whole raster and vector counts from 0 to " + layerSearchLimit + ".");
+            }
+            if (!rasterCount && !vectorCount) throw new Error("Choose at least one raster or vector per search.");
+            return {id, users, behavior, pace, query, rasterCount, vectorCount};
+        }
         return {id, users, behavior, pace, query};
     });
     if (total > 80) throw new Error("Reduce the total to 80 users or fewer.");
@@ -68,7 +77,7 @@ export async function takeStep(visitor, group, send, signal, describe) {
         return "Session started";
     }
     if (group.behavior === "explore") {
-        visitor.exploration ??= exploreMap(group.query);
+        visitor.exploration ??= exploreMap(group);
         const [action, request] = visitor.exploration.next().value;
         describe(action);
         return request(send, signal);

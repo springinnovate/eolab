@@ -43,7 +43,7 @@ export class Bench {
 
     /**
      * Apply all rows atomically. Only leaving users lose their sessions.
-     * A changed search discards the old results even if a read is pending.
+     * Changing a search or layer count discards the old choices even if a read is pending.
      * @param {Group[]} rows Requested mix.
      * @param {boolean} [starting] Require an active user when starting a new test.
      * @returns {void}
@@ -76,6 +76,9 @@ export class Bench {
                 }
                 if (visitor.group.query !== group.query || visitor.group.behavior !== group.behavior) {
                     visitor.state = {ready: visitor.state.ready, rasters: [], index: 0};
+                } else if (visitor.group.rasterCount !== group.rasterCount || visitor.group.vectorCount !== group.vectorCount) {
+                    // The active request can finish. Only the old map itinerary is obsolete.
+                    visitor.state.exploration = undefined;
                 }
                 if (visitor.group.pace !== group.pace) {
                     const remaining = Math.max(0, visitor.due - now);

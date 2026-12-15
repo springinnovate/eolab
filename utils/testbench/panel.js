@@ -1,5 +1,6 @@
 /** Local controls for the EOLab request simulator. */
 /** @typedef {ReturnType<import("./bench.mjs").Bench["report"]>} Snapshot */
+/** @typedef {import("./activities.mjs").Group} Group */
 
 /** Find one of the controls declared in the local page.
  * @template {HTMLElement} T
@@ -33,25 +34,43 @@ function size(amount) {
 }
 
 /** Read the draft mix without disturbing the focused field.
- * @returns {Array<{id:number,users:number,pace:number,behavior:string,query:string}>} Rows in display order. */
+ * @returns {Group[]} Rows in display order, including layer counts only for map users. */
 function groups() {
     return [...rows.children].map(row => ({
         id: Number(row.dataset.id), users: row.elements.users.valueAsNumber,
         behavior: row.elements.behavior.value, pace: row.elements.pace.valueAsNumber,
         query: row.elements.query.value.trim(),
+        ...(row.elements.behavior.value === "explore" && {
+            rasterCount: row.elements.rasterCount.valueAsNumber,
+            vectorCount: row.elements.vectorCount.valueAsNumber,
+        }),
     }));
 }
 
-/** Show the proposed pace separately from the measured rate.
+/** Show settings for the selected activities and enable valid group changes.
  * @returns {void} */
 function showDraft() {
+    let layerError = "";
+    for (const row of rows.children) {
+        const {behavior, rasterCount, vectorCount} = row.elements;
+        const explore = behavior.value === "explore";
+        row.querySelector(".layer-counts").hidden = !explore;
+        rasterCount.disabled = vectorCount.disabled = !explore;
+        if (!explore || layerError) continue;
+        const group = "Group " + row.dataset.id;
+        if (!rasterCount.validity.valid || !vectorCount.validity.valid) {
+            layerError = group + " needs whole raster and vector counts from 0 to 50.";
+        } else if (!rasterCount.valueAsNumber && !vectorCount.valueAsNumber) {
+            layerError = group + " needs at least one raster or vector per search.";
+        }
+    }
     const mix = groups();
     byId("explore-note").hidden = !mix.some(group => group.behavior === "explore");
     const count = mix.reduce((sum, row) => sum + row.users, 0);
     const perMinute = mix.reduce((sum, row) => sum + row.users * row.pace, 0);
-    const valid = [...rows.querySelectorAll("input")].every(input => input.validity.valid) && count <= 80;
+    const valid = !layerError && !rows.querySelector("input:invalid") && count <= 80;
     byId("estimate").textContent = valid ? count + " of 80 users · up to " + (perMinute / 60).toFixed(1) + " requests/s"
-        : "Use up to 80 users and 1–60 requests/min per user.";
+        : layerError || "Use up to 80 users and 1–60 requests/min per user.";
     const stopped = phase === "Stopped";
     byId("start").hidden = !stopped;
     byId("start").disabled = busy || !connected || !valid || count === 0;
@@ -74,7 +93,7 @@ function edited() {
 }
 
 /** Append one editable group using its stable number for request history.
- * @param {{id:number,users:number,pace:number,behavior:string,query:string}} group Initial settings.
+ * @param {Group} group Initial settings, including the applied counts when restoring a map group.
  * @returns {void} */
 function appendGroup(group) {
     const template = /** @type {HTMLTemplateElement} */ (byId("group"));
@@ -83,6 +102,10 @@ function appendGroup(group) {
     nextGroup = Math.max(nextGroup, group.id + 1);
     row.querySelector("legend").textContent = "Group " + group.id;
     for (const name of ["users", "behavior", "query", "pace"]) row.elements[name].value = group[name];
+    if (group.behavior === "explore") {
+        row.elements.rasterCount.value = group.rasterCount;
+        row.elements.vectorCount.value = group.vectorCount;
+    }
     const button = row.querySelector("button");
     button.setAttribute("aria-label", "Remove group " + group.id);
     button.onclick = () => {

@@ -18,19 +18,23 @@ import {mapVisit, overlap, visibleExtent} from "./map-view.mjs";
 /** @typedef {import("../../frontend/src/vector/feature-info.js").VectorFeatureInfoRequest["publication"]
  * & {geometryKind:"point"|"line"|"polygon"}} Vector */
 
+/** Each selection samples one bounded page of matching Catalog items. */
+export const layerSearchLimit = 50;
+
 /**
- * Search one mounted collection and draw at most two distinct matches without replacement.
+ * Search one mounted collection and draw distinct matches without replacement.
  * Retain only the Catalog identity, bounds and whether a vector needs assessment.
  * @param {string} query Group's Catalog search.
  * @param {string} collection Mounted raster or vector collection.
+ * @param {number} count Requested number of layers for this visitor and collection.
  * @param {typeof fetch} send This visitor's transport.
  * @param {AbortSignal} signal Cancellation and deadline for this search.
  * @returns {Promise<Choice[]>} Random sample from the first 50 results.
  * @throws {Error} If the Catalog request fails or its response is invalid.
  */
-async function chooseLayers(query, collection, send, signal) {
+async function chooseLayers(query, collection, count, send, signal) {
     const catalog = new CatalogSearchClient("/stac", send);
-    const body = {...buildCatalogSearchRequest(query, 50), collections: [collection]};
+    const body = {...buildCatalogSearchRequest(query, layerSearchLimit), collections: [collection]};
     const page = await catalog.request({href: "/stac/search", method: "POST", body}, signal);
     const vector = collection === MOUNTED_VECTOR_COLLECTION_ID;
     /** @type {Map<string,Choice>} */
@@ -44,7 +48,7 @@ async function chooseLayers(query, collection, send, signal) {
     }
     const available = [...candidates.values()];
     const chosen = [];
-    while (available.length && chosen.length < 2) {
+    while (available.length && chosen.length < count) {
         chosen.push(...available.splice(Math.floor(Math.random() * available.length), 1));
     }
     return chosen;
@@ -190,24 +194,30 @@ function* visitLayers(raster, vector) {
 /**
  * Repeat the group's search after each batch. Advancing this generator schedules
  * no I/O by itself. The existing user clock runs exactly one yielded request.
- * @param {string} query Accepted search text for this group.
+ * @param {{query:string,rasterCount:number,vectorCount:number}} group Search and per-user layer counts.
+ * Zero skips a collection. At least one collection is enabled by group validation.
  * @returns {Generator<Step,never,void>} This user's independent sequence of actions.
  */
-export function* exploreMap(query) {
+export function* exploreMap({query, rasterCount, vectorCount}) {
     while (true) {
         /** @type {Choice[]} */
         let rasters = [];
         /** @type {Choice[]} */
         let vectors = [];
-        yield ["Find rasters", async (send, signal) => {
-            rasters = await chooseLayers(query, MOUNTED_GEOTIFF_COLLECTION_ID, send, signal);
-            return "Rasters chosen · " + rasters.length;
-        }];
-        yield ["Find vectors", async (send, signal) => {
-            vectors = await chooseLayers(query, MOUNTED_VECTOR_COLLECTION_ID, send, signal);
-            if (!rasters.length && !vectors.length) throw new Error("No usable map layers. Change the Catalog search.");
-            return "Vectors chosen · " + vectors.length;
-        }];
+        if (rasterCount) {
+            yield ["Find rasters", async (send, signal) => {
+                rasters = await chooseLayers(query, MOUNTED_GEOTIFF_COLLECTION_ID, rasterCount, send, signal);
+                if (!rasters.length && !vectorCount) throw new Error("No usable rasters. Change the Catalog search.");
+                return "Rasters chosen · " + rasters.length + " of " + rasterCount;
+            }];
+        }
+        if (vectorCount) {
+            yield ["Find vectors", async (send, signal) => {
+                vectors = await chooseLayers(query, MOUNTED_VECTOR_COLLECTION_ID, vectorCount, send, signal);
+                if (!rasters.length && !vectors.length) throw new Error("No usable map layers. Change the Catalog search.");
+                return "Vectors chosen · " + vectors.length + " of " + vectorCount;
+            }];
+        }
         for (let i = 0; i < Math.max(rasters.length, vectors.length); i++) {
             yield* visitLayers(rasters[i], vectors[i]);
         }

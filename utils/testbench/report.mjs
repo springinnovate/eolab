@@ -4,7 +4,8 @@ import {basename, join} from "node:path";
 import {createInterface} from "node:readline";
 import {recordingDirectory} from "./recording.mjs";
 
-/** @typedef {{revision:number,fromMs:number,group:number,users:number,activity:string,requestsPerUserPerMinute:number}} Load */
+/** @typedef {{revision:number,fromMs:number,group:number,users:number,activity:string,
+ * requestsPerUserPerMinute:number,rasterCount?:number,vectorCount?:number}} Load */
 /** @typedef {{revision:number,users:number,path:string,action?:string,finished:number,failed:number,cancelled:number,
  * medianMs:number|null,p95Ms:number|null,maxMs:number|null}} Row */
 
@@ -27,7 +28,7 @@ function timings(counts, finished) {
 }
 
 /**
- * Read an entire session without contacting EOLab. Attribute late completions
+ * Report user settings, requested layer counts and timings offline. Attribute late completions
  * to the configuration that sent them. Separate map actions that share one
  * endpoint, such as opening, panning and zooming. Count cancellations separately.
  * @param {string} file Path to a published recording.
@@ -51,7 +52,8 @@ export async function summarize(file) {
             users.set(event.revision, event.users);
             for (const group of event.groups) {
                 loads.push({revision: event.revision, fromMs: event.elapsedMs, group: group.id,
-                    users: group.users, activity: group.behavior, requestsPerUserPerMinute: group.pace});
+                    users: group.users, activity: group.behavior, requestsPerUserPerMinute: group.pace,
+                    ...(group.behavior === "explore" && {rasterCount: group.rasterCount, vectorCount: group.vectorCount})});
             }
         }
         if (event.type === "stop") reason = event.reason;
