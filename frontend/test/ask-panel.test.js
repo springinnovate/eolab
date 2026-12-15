@@ -190,6 +190,73 @@ test("a disabled site or failed access check offers neither key entry nor manage
     assert.equal(get("ask-retry").hidden, true);
 });
 
+test("open matches follow access checks without asking for a key after a failed check", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const allowed = {enabled:true,authorized:true};
+    let access = allowed, requests = 0;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        request: async url => {
+            if (url.endsWith("/status")) return access ? Response.json(access) : new Response(null,{status:503});
+            if (url.endsWith("/messages")) return new Response(JSON.stringify({
+                type:"done",answer:"Rain",references:[],searches:[{query:"rain"}],
+            }) + "\n");
+            assert.equal(url, "/api/ask/results");
+            requests++;
+            if (!access?.authorized) return new Response(null,{status:403});
+            return new Response('{"type":"done"}\n');
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Find rain";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    panel.setActive(false);
+    access = null;
+    panel.setActive(true);
+    await nextEvent();
+    const results = get("ask-transcript").children[1].querySelector("details");
+    results.open = true;
+    results.dispatchEvent(new Event("toggle"));
+    await nextEvent();
+    assert.match(results.querySelector("p").textContent, /Check access again/);
+    assert.equal(results.querySelectorAll("button").length, 0);
+    assert.equal(get("ask-retry").hidden, false);
+    assert.equal(get("ask-unlock").hidden, true);
+    access = {enabled:false,authorized:false};
+    get("ask-retry").click();
+    await nextEvent();
+    assert.match(results.querySelector("p").textContent, /not enabled/);
+    assert.equal(get("ask-retry").hidden, true);
+    access = {enabled:true,authorized:false};
+    await panel.refreshAccess();
+    assert.match(results.querySelector("p").textContent, /Enter access key/);
+    assert.equal(get("ask-unlock").hidden, false);
+    assert.equal(requests, 0);
+    access = allowed;
+    await panel.refreshAccess();
+    await nextEvent();
+    assert.equal(requests, 1);
+    assert.match(results.querySelector("p").textContent, /No exact matches/);
+    await panel.refreshAccess();
+    assert.equal(requests, 1);
+    access = {enabled:true,authorized:false};
+    results.open = false;
+    results.dispatchEvent(new Event("toggle"));
+    results.open = true;
+    results.dispatchEvent(new Event("toggle"));
+    await nextEvent();
+    assert.equal(requests, 2);
+    assert.match(results.querySelector("p").textContent, /Enter access key/);
+    assert.equal(get("ask-unlock").hidden, false);
+    access = null;
+    await panel.refreshAccess();
+    assert.match(results.querySelector("p").textContent, /Check access again/);
+});
+
 test("Ask remembers only recent dataset positions and drops a late answer on map replacement", async () => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);

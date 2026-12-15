@@ -101,7 +101,33 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     /** @type {Set<()=>void>} Refresh the map command beside each current dataset. */
     const datasetUpdates = new Set();
     let searchContext = new AbortController();
-    let active = false, authorized = false;
+    let active = false;
+    /** @type {"unknown"|"disabled"|"denied"|"allowed"} */
+    let accessState = "unknown";
+    /** @type {Set<()=>void>} Open searches to refresh when access changes. */
+    const searchUpdates = new Set();
+
+    /** Stop unavailable searches or reload their open results after access returns.
+     * @param {"unknown"|"disabled"|"denied"|"allowed"} next Outcome of the latest check.
+     * @returns {void}
+     */
+    function setAccessState(next) {
+        if (accessState === next) return;
+        accessState = next;
+        for (const update of searchUpdates) update();
+    }
+
+    /** Describe the available recovery control before reading a saved search.
+     * @returns {string} An explanation, or an empty string when the search can run.
+     */
+    function searchUnavailable() {
+        if (!workspace().catalog) return "Catalog search is unavailable on this map.";
+        if (accessState === "disabled") return "AskEO is not enabled on this site.";
+        if (accessState === "unknown") return "Choose “Check access again” to load matches.";
+        if (accessState === "denied") return "Choose “Enter access key” to view matching datasets.";
+        return "";
+    }
+
     /** @type {AbortController|null} */
     let accessRead = null;
     /** @type {AbortController|null} */
@@ -112,6 +138,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
      */
     function updateControls() {
         const empty = !transcript.children.length;
+        const authorized = accessState === "allowed";
         greeting.hidden = !authorized || !empty;
         transcript.hidden = answerNav.hidden = empty;
         form.hidden = !authorized;
@@ -136,7 +163,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             if (!response.ok) throw new Error("Could not check AskEO access.");
             const access = await response.json();
             if (read.signal.aborted) return null;
-            authorized = access.enabled && access.authorized;
+            const authorized = access.enabled && access.authorized;
+            setAccessState(!access.enabled ? "disabled" : authorized ? "allowed" : "denied");
             enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
             if (!pending) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
@@ -144,7 +172,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             return access;
         } catch (error) {
             if (read.signal.aborted) return null;
-            authorized = false;
+            setAccessState("unknown");
             enterKey.hidden = true;
             retry.hidden = false;
             status.textContent = "Couldn’t check AskEO access.";
@@ -153,7 +181,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             if (accessRead === read && !read.signal.aborted) {
                 updateControls();
                 if (doc.activeElement === doc.querySelector("#ask-move")) {
-                    const target = authorized ? question : enterKey.hidden ? retry : enterKey;
+                    const target = accessState === "allowed" ? question : enterKey.hidden ? retry : enterKey;
                     if (!target.hidden) target.focus({preventScroll:true});
                 }
             }
@@ -333,16 +361,16 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
      * @param {CatalogSearch} search Filters from a completed answer.
      * @param {AbortSignal} signal Stop the read if the results close or the map changes.
      * @returns {Promise<CatalogMatch[]>} Complete matches followed by related suggestions.
-     * @throws {Error} The map, access check, Catalog lookup or stream does not allow a complete result.
+     * @throws {Error} Access expired or the Catalog could not return a complete result.
      */
     async function readMatches(search, signal) {
-        if (!authorized || !workspace().catalog) throw Object.assign(new Error(), {status:403});
         const response = await request("/api/ask/results", {
             method:"POST", cache:"no-store", signal,
             headers:{"Content-Type":"application/json","X-EOLab-Ask":"1"},
             body:JSON.stringify(search),
         });
-        if (!response.ok) throw Object.assign(new Error(), {status:response.status});
+        if (response.status === 403 && !signal.aborted) await refreshAccess();
+        if (!response.ok) throw new Error("Couldn’t load matching datasets.");
         /** @type {CatalogMatch[]} */
         const matches = [];
         /** @type {AsyncGenerator<ResultsUpdate[]>} */
@@ -388,7 +416,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     async function submit(event) {
         event.preventDefault();
         const text = question.value.trim();
-        if (!authorized || pending || !text) return;
+        if (accessState !== "allowed" || pending || !text) return;
         const turn = new AbortController();
         pending = turn;
         const prompt = doc.createElement("p");
@@ -427,12 +455,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             renderAskMarkdown(content, reply.answer, reply.references.length);
             const datasets = appendReferences(answer, reply.references, answerNumber);
             for (const search of reply.searches ?? []) {
-                appendCatalogResults(answer, search, {
+                const refreshSearch = appendCatalogResults(answer, search, {
+                    unavailable: searchUnavailable,
                     read: signal => readMatches(search, signal),
                     dataset: (ref, label, signal) => createReferenceRow(ref, label, answerNumber, undefined, signal),
                     resize: navigation.resizeAnswer,
                     context: searchContext.signal,
                 });
+                searchUpdates.add(refreshSearch);
             }
             addCopyButton(byline, content, reply.references, answerNumber);
             history.push({role:"user",text}, {
@@ -449,7 +479,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             user.remove();
             answer.remove();
             navigation.discard();
-            if (error.status === 403) { authorized = false; enterKey.hidden = false; }
+            if (error.status === 403) { setAccessState("denied"); enterKey.hidden = false; }
             status.textContent = turn.signal.aborted ? "Question cancelled." :
                 error.status && error.message ? error.message : retryQuestion;
         } finally {
@@ -458,7 +488,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 pending = null;
                 progress.textContent = "";
                 updateControls();
-                if (stopped && active && authorized) question.focus({preventScroll:true});
+                if (stopped && active && accessState === "allowed") question.focus({preventScroll:true});
             }
         }
     }
@@ -469,6 +499,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     function resetContext() {
         pending?.abort();
         searchContext.abort();
+        searchUpdates.clear();
         searchContext = new AbortController();
         if (history.length) context.textContent = "Map changed. Name the dataset again in your next question.";
         history.length = 0;
@@ -509,8 +540,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
          */
         clearConversation() {
             accessRead?.abort();
-            authorized = false;
             resetContext();
+            setAccessState("unknown");
             pending = null;
             datasetUpdates.clear();
             referenceError = "";
