@@ -295,12 +295,14 @@ class ModelInvocation(ModelSchema):
 
 
 class SavedModelInvocation(ModelInvocation):
-    """Display a run's original setup with the names of its retained vector inputs.
+    """Display a run's original setup and the sources behind it.
 
     Attributes:
+        datasets: Distinct Catalog (collection, item) pairs, including inherited inputs.
         vectorInputNames: Names from the original documents, keyed by private input ID.
     """
 
+    datasets: list[tuple[str, str]]
     vectorInputNames: dict[OpaqueId, str] = Field(default_factory=dict, exclude_if=lambda names: not names)
 
 

@@ -2,6 +2,27 @@
 import {DEFAULT_RASTER_PALETTE_NAME, DEFAULT_RASTER_STYLE} from "./style.js";
 import {rasterSourceKey} from "../raster-source.js";
 
+/** Describe the saved selection, even if the Timeline or heat map has since changed.
+ * @param {Object} metadata Recorded observation, range or heat map from the saved raster.
+ * @return {Array<{label:string,value:string}>} Settings in display order, independent of the source dataset count.
+ */
+export function describePinnedSettings(metadata) {
+    if (metadata.kind === "heat") {
+        return [
+            {label: "Minimum matches", value: `${metadata.minimum} of ${metadata.rules.length}`},
+            ...metadata.rules.map(({label, atMost, cutoff}) => ({
+                label: "Cutoff", value: `${label} ${atMost ? "≤" : "≥"} ${cutoff}`,
+            })),
+        ];
+    }
+    const rows = metadata.kind === "summary" ? [
+        {label: "Variable", value: metadata.source.variable.replaceAll("_", " ")},
+        {label: "Statistic and dates", value: metadata.detail},
+    ] : [{label: "Observation", value: metadata.detail}];
+    if (metadata.unit) rows.push({label: "Unit", value: metadata.unit});
+    return rows;
+}
+
 /** Capture a numeric grid or reload its server-owned metadata.
  * @param {string|Object} selection Opaque pin ID to open or a new pin request.
  * @return {Promise<Object>} Layer description without paths or session credentials.

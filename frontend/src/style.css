@@ -3776,6 +3776,41 @@ div.chart-tooltip {
 .retained-layer-overview .catalog-metadata { grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; padding-bottom: 9px; border-bottom: 1px solid var(--border-2); }
 .retained-layer-overview .catalog-metadata dt { font-size: 12px; font-weight: 500; }
 .retained-layer-overview .catalog-metadata dd { font-size: 13px; line-height: 1.4; }
+.provenance { overflow-wrap: anywhere; }
+.provenance h3 { margin: 12px 0 0; font-size: var(--font-size-ui); }
+.provenance h4 { margin: 10px 0 4px; font-size: 13px; }
+.provenance p { margin: 4px 0; color: var(--text-3); font-size: var(--font-size-support); }
+.provenance-source {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 0 6px; padding: 4px 0; border-bottom: 1px solid var(--border-2);
+}
+.provenance-source button {
+  min-width: 0; min-height: 30px; border: 0; border-radius: var(--radius);
+  padding: 4px; background: transparent; font: 500 13px/1.35 var(--font-sans);
+  text-align: start; color: var(--text-1); overflow-wrap: anywhere;
+}
+.provenance-source button:enabled:not([aria-disabled="true"]):hover { cursor: pointer; background: var(--surface-selected); }
+.provenance-source button:focus-visible { outline-offset: 0; }
+.provenance-source .provenance-title:enabled {
+  text-decoration: underline; text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--brand-hover) 45%, transparent);
+}
+.provenance-title small { display: block; margin-top: 4px; color: var(--text-3); font-size: 12px; font-weight: 400; }
+.provenance-source .provenance-map { color: var(--brand-hover); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.provenance-map[data-action="add"]::before { content: "+ " / ""; }
+.provenance-map[data-action="adding"] { cursor: progress; }
+.provenance-map:is([data-action="reveal"], [data-action="on-map"])::before { content: "✓ " / ""; color: var(--status-success); }
+.provenance-map[data-action="reveal"]::after { content: " →" / ""; }
+.provenance-source [role="alert"] { grid-column: 1 / -1; margin: 0; color: var(--status-danger); }
+.provenance-settings {
+  display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 5px 12px;
+  margin: 0; padding: 3px 0 10px; border-bottom: 1px solid var(--border-2); font-size: 13px; line-height: 1.4;
+}
+.provenance-settings dt { color: var(--text-3); font-size: 12px; font-weight: 500; }
+.provenance-settings dd { margin: 0; }
+@media (pointer: coarse) {
+  .provenance-source button { min-height: 44px; }
+}
 .retained-layer-commands { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; }
 .retained-layer-commands button {
   border: 1px solid transparent; border-radius: 4px; padding: 4px 6px; background: transparent;

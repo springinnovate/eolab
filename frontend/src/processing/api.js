@@ -663,15 +663,18 @@ export class ProcessingApiClient {
 
     /** Read the exact recipe and inputs originally accepted for a run.
      * @param {string} id Session-owned model run ID.
+     * @param {AbortSignal} [signal] Cancel a closed layer inspector's request.
      * @return {Promise<Object>} Saved invocation for details or duplication.
      * @throws {Error} If access fails, metadata expired, or the reply is invalid.
      */
-    async readModelInvocation(id) {
+    async readModelInvocation(id, signal) {
         await this.ensureSession();
-        const invocation = await this.request(`/jobs/${validateProcessingId(id)}/invocation`);
+        const invocation = await this.request(`/jobs/${validateProcessingId(id)}/invocation`, "GET", undefined, signal);
         validateModelIdentity(invocation.model);
         validateAvailableModel({...invocation.model.definition, definitionSha256: invocation.model.definitionSha256});
-        if (!invocation.inputs || !invocation.parameters || typeof invocation.label !== "string")
+        if (!invocation.inputs || !invocation.parameters || typeof invocation.label !== "string" ||
+            !Array.isArray(invocation.datasets) || invocation.datasets.some(pair =>
+                !Array.isArray(pair) || pair.length !== 2 || pair.some(id => typeof id !== "string" || !id)))
             throw new Error("Invalid saved model inputs.");
         return invocation;
     }

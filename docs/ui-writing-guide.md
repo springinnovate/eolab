@@ -92,6 +92,9 @@ original features and fields. The file size limit is 1 GB.
 | **Result** | A match in a search, or the output of a calculation. Use **search results** or **run results** when both are in view. |
 | **Dataset** | The data described in the Catalog. Use **Dataset details** for its description, coverage, dates and source. |
 | **Source** | The original data behind a layer or calculation. Name the source when origin, resolution or access affects the choice. |
+| **Provenance** | How a tool result or saved raster was made. Use this heading in run and layer details. |
+| **Source datasets** | The original Catalog datasets used in the calculation, including those used by earlier runs. Name each dataset once. Offer **Add to map** or **On map** beside each available dataset. |
+| **Calculation settings** | The inputs and choices recorded for this result, such as a date range, statistic, area or heat map cutoffs. Include units. Identify private uploads here. |
 | **Layer** | One entry in **Map layers**, with its own name, visibility, style and filter. Two layers can use the same dataset. |
 | **Raster** | A grid of pixels. Name the value and unit a pixel represents. |
 | **Vector layer** | A set of features. A **feature** is one point, line or polygon. A **field** holds an attribute such as population. |
