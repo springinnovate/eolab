@@ -159,13 +159,14 @@ function showMatches(host, search, matches, dataset, resize) {
  * @param {HTMLElement} answer Completed answer containing the disclosure.
  * @param {CatalogSearch} search Repeatable filters from this answer.
  * @param {Object} options Panel-owned actions and conversation lifetime.
+ * @param {()=>string} options.unavailable Explain blocked searches, or return an empty string to proceed.
  * @param {(signal:AbortSignal)=>Promise<CatalogMatch[]>} options.read Read the entire current search.
  * @param {(match:CatalogMatch,label:string,signal:AbortSignal)=>HTMLElement} options.dataset Build one actionable result.
  * @param {()=>void} options.resize Refresh navigation after changing answer height.
  * @param {AbortSignal} options.context Ends on map replacement, key removal or disposal.
- * @returns {void}
+ * @returns {()=>void} Refresh this search if it is open when panel access changes.
  */
-export function appendCatalogResults(answer, search, {read, dataset, resize, context}) {
+export function appendCatalogResults(answer, search, {unavailable, read, dataset, resize, context}) {
     const doc = answer.ownerDocument;
     const details = doc.createElement("details");
     details.className = "ask-results";
@@ -195,17 +196,18 @@ export function appendCatalogResults(answer, search, {read, dataset, resize, con
         current = controller;
         const status = doc.createElement("p");
         status.setAttribute("role", "status");
-        status.textContent = "Checking the current Catalog…";
+        const reason = unavailable();
+        status.textContent = reason || "Checking the current Catalog…";
         host.append(status);
         resize();
+        if (reason) return;
         try {
             const matches = await read(controller.signal);
             if (controller.signal.aborted) return;
             showMatches(host, search, matches, (match, label) => dataset(match, label, controller.signal), resize);
         } catch (error) {
             if (controller.signal.aborted) return;
-            status.textContent = error.status === 403 ? "Enter a key with AskEO access to view results."
-                : "Couldn’t load all matching datasets.";
+            status.textContent = "Couldn’t load all matching datasets.";
             const retry = doc.createElement("button");
             retry.type = "button";
             retry.className = "ask-results-more";
@@ -221,4 +223,5 @@ export function appendCatalogResults(answer, search, {read, dataset, resize, con
         else { clear(); resize(); }
     }, {signal:context});
     context.addEventListener("abort", () => { clear(); details.remove(); }, {once:true});
+    return () => { if (details.open) void load(); };
 }
