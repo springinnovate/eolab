@@ -78,7 +78,7 @@ from eolab_app.routes.catalog_permissions import (
 from eolab_app.routes.shared_map_access import SharedMapAccess
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
-from eolab_app.catalog.raster_pins import RasterPinCatalog
+from eolab_app.catalog.raster_pins import PRIVATE_PIN_LIFETIME_SECONDS, RasterPinCatalog
 from eolab_app.routes.raster_pins import create_raster_pin_router
 from eolab_app.catalog.reconciliation import MissingItemReconciler
 from eolab_app.catalog.scanner import ScanManager
@@ -456,7 +456,6 @@ def create_app(
     pins = RasterPinCatalog(
         app_global_configuration.vector_upload_data_path / ".raster-pins",
         lookup_pin_item,
-        processing_limits.result_ttl_seconds,
     )
     map_access = SharedMapAccess(
         saved_maps,
@@ -493,7 +492,7 @@ def create_app(
         raster_source_authorizer, source_files, uploads=upload_storage, pins=pins
     )
     processing_session_ttl = max(
-        7 * 86_400,
+        PRIVATE_PIN_LIFETIME_SECONDS,
         processing_limits.result_ttl_seconds,
         processing_limits.metadata_ttl_seconds,
     )

@@ -323,7 +323,7 @@ export class TemporalScrubber {
         if (!this.range.active) {
             const hint = this.playing ? "Pause to save the date shown on the map." :
                 this.preview !== null ? "Release to show this date on the map." :
-                "Keep a copy of this view with your other layers for this session.";
+                "Starts hidden. With Remember your workspace on, the copy reopens for up to a year.";
             if (c.saveHint.textContent !== hint) c.saveHint.textContent = hint;
         }
         const detail = this.range.active ? "The copy keeps this time range." :

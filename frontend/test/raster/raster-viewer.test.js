@@ -6424,10 +6424,10 @@ test("Map layers distinguishes saved timeline and heat map copies from shared ra
         publishRaster: async item => ({layerName: "eolab:result", bbox: item.bbox})});
     t.after(() => h.destroy());
     for (const [kind, shared, typeLabel] of [
-        ["heat", false, "Saved · This session"],
+        ["heat", false, "Saved · Private"],
         ["heat", true, "Raster"],
-        ["observation", false, "Saved · This session"],
-        ["summary", false, "Saved · This session"],
+        ["observation", false, "Saved · Private"],
+        ["summary", false, "Saved · Private"],
         ["observation", true, "Raster"],
         ["summary", true, "Raster"],
     ]) {
@@ -6436,7 +6436,7 @@ test("Map layers distinguishes saved timeline and heat map copies from shared ra
         const record = await h.viewer.showSource(raster, {removed() {}}, {visible: false});
         const [layer] = h.mapLayers.snapshots();
         assert.equal(layer.typeLabel, typeLabel);
-        assert.equal(layer.sourceOrigin, shared ? "sharedPin" : "sessionPin");
+        assert.equal(layer.sourceOrigin, shared ? "sharedPin" : "privatePin");
         h.mapLayers.removeKey(record.entry.key);
     }
 });

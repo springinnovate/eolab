@@ -11,7 +11,11 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, JsonValue
 
 from eolab_app.catalog.data_permissions import CatalogIdentity
-from eolab_app.catalog.raster_pins import PinRecord, RasterPinCatalog
+from eolab_app.catalog.raster_pins import (
+    PRIVATE_PIN_LIFETIME_SECONDS,
+    PinRecord,
+    RasterPinCatalog,
+)
 from eolab_app.execution.bounded_process import run_bounded_process
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.pinned_grid import write_pin_grid
@@ -194,7 +198,7 @@ async def capture_pin(
             metadata["grid"] = grid
             record = PinRecord(
                 owner=owner,
-                expires=time.time() + pins.ttl,
+                expires=time.time() + PRIVATE_PIN_LIFETIME_SECONDS,
                 datasets=tuple(datasets),
                 metadata=metadata,
             )
@@ -209,7 +213,7 @@ def create_raster_pin_router(
     slots: RequestSlots,
     session_ttl: int,
 ) -> APIRouter:
-    """Bind pin capture and metadata retrieval to existing catalog and session checks.
+    """Offer capture, restoration and owner-only removal of fixed rasters.
 
     Args:
         pins: Site pin store.
@@ -219,7 +223,7 @@ def create_raster_pin_router(
         session_ttl: Browser ownership cookie lifetime in seconds.
 
     Returns:
-        Private capture and read routes.
+        Routes for saving, opening and removing raster copies.
     """
     router = APIRouter(prefix="/api/raster-pins", tags=["raster-pins"])
 
@@ -239,7 +243,7 @@ def create_raster_pin_router(
             response: Private cache headers and ownership cookie.
 
         Returns:
-            New session pin.
+            New private raster with a fixed one-year lifetime.
 
         Raises:
             HTTPException: If the source, storage or connection is unavailable.
@@ -288,5 +292,26 @@ def create_raster_pin_router(
             )
         except SourceFileError as error:
             raise HTTPException(error.status, str(error)) from error
+
+    @router.delete("/{pin_id}", status_code=204)
+    async def remove_pin(pin_id: str, request: Request, response: Response) -> None:
+        """Remove a private copy even if access to the original data has ended.
+
+        Args:
+            pin_id: Opaque identity of the removed layer.
+            request: Same-origin request from the owning browser.
+            response: Private cache headers and ownership cookie.
+
+        Raises:
+            HTTPException: The request is unauthorized, the copy is unavailable
+                to this browser or the storage volume could not remove it.
+        """
+        owner = get_processing_session_owner_hash(request, response, session_ttl)
+        try:
+            await asyncio.to_thread(pins.remove_private, pin_id, owner)
+        except SourceFileError as error:
+            raise HTTPException(error.status, str(error)) from error
+        except OSError as error:
+            raise HTTPException(503, "Could not delete the saved copy.") from error
 
     return router

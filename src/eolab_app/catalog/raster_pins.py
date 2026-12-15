@@ -1,4 +1,4 @@
-"""Keep session rasters private and give published copies independent identities."""
+"""Keep saved rasters private for up to a year and publish independent copies."""
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
@@ -15,6 +15,8 @@ from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 from eolab_app.catalog.asset_access import primary_asset_keys
 from eolab_app.catalog.data_permissions import CatalogIdentity, require_catalog_use
 from eolab_app.source_files import SourceFileError
+
+PRIVATE_PIN_LIFETIME_SECONDS = 365 * 86_400
 
 
 class PinRecord(BaseModel):
@@ -34,7 +36,6 @@ class RasterPinCatalog:
         self,
         root: Path,
         lookup: Callable[[str, str], Awaitable[dict[str, Any] | None]],
-        ttl: int,
     ) -> None:
         """Configure an isolated namespace on the private raster volume.
 
@@ -42,11 +43,9 @@ class RasterPinCatalog:
             root: Managed directory outside the scanner and Processing result trees.
             lookup: Authoritative item reader for inherited access checks. Returns
                 None for retired items and raises SourceFileError for an outage.
-            ttl: Session retention in seconds. Published copies do not expire.
         """
         self.root = root.resolve()
         self.lookup = lookup
-        self.ttl = ttl
         self._next_cleanup = 0.0
 
     def read(self, identifier: str, owner: str | None) -> PinRecord:
@@ -62,7 +61,7 @@ class RasterPinCatalog:
         Raises:
             SourceFileError: If the pin is missing, invalid, expired or private.
         """
-        unavailable = SourceFileError("This pinned layer is unavailable.", 404)
+        unavailable = SourceFileError("This saved layer is unavailable.", 404)
         if not re.fullmatch("[0-9a-f]{32}", identifier):
             raise unavailable
         directory = self.root / identifier
@@ -86,6 +85,27 @@ class RasterPinCatalog:
         ):
             raise unavailable
         return record
+
+    def remove_private(self, identifier: str, owner: str) -> None:
+        """Remove a browser's private raster after its last Undo opportunity ends.
+
+        Args:
+            identifier: Server-issued identity of the removed copy.
+            owner: Processing cookie hash for the requesting browser.
+
+        Raises:
+            SourceFileError: The raster is missing, expired, published or not owned
+                by this browser.
+            OSError: The storage volume could not remove the raster.
+        """
+        record = self.read(identifier, owner)
+        if record.owner is None:
+            raise SourceFileError("This saved layer is unavailable.", 404)
+        try:
+            shutil.rmtree(self.root / identifier)
+        except FileNotFoundError:
+            # A concurrent removal or expiry sweep already removed the copy.
+            pass
 
     async def resolve(self, identifier: str, owner: str | None) -> Path:
         """Authorize this operation against all original datasets, including cached reads.
@@ -195,7 +215,7 @@ class RasterPinCatalog:
         return (self.root / identifier / "data.tif").is_file()
 
     def sweep(self) -> None:
-        """Remove expired session files. Published copies have no expiry.
+        """Remove expired private files. Published copies have no expiry.
 
         Raises:
             OSError: Cleanup failed and should be retried.

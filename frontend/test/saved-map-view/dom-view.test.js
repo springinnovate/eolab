@@ -165,7 +165,7 @@ test("a publisher can inspect every cutoff before selecting a saved heat map", a
   const {view, elements} = viewFixture();
   const cutoffDetails = "Rain (mm) ≥ 10 · Slope ≤ 25";
   await view.showPublicationForm({title: "Forest", subtitle: ""}, Promise.resolve([]), [
-    {id: "flood", name: "Heat map", session: true, detail: "At least 1 of 2 matching rasters", pin: {cutoffDetails}},
+    {id: "flood", name: "Heat map", privatePin: true, detail: "At least 1 of 2 matching rasters", pin: {cutoffDetails}},
   ]);
   const list = elements.get("#publish-map-layers").children[1];
   assert.equal(list.children[0].children[0].checked, false);

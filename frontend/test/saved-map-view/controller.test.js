@@ -1022,7 +1022,7 @@ test("shared viewer restores its starting presentation and never reads or writes
   assert.deepEqual(JSON.parse(visitorStorage.read()).layers.map(row => row.catalogItem.id), ["roads"]);
   records[0].entry.visible = false;
   controller.scheduleRemember();
-  controller.flushVisitorLayers();
+  controller.flushWorkspace();
   await controller.restoreStartupView();
   assert.deepEqual(records.map(record => record.entry.visible), [false, true], "a quick reload keeps just the visitor's change");
   controller.scheduleRemember();
@@ -1065,7 +1065,7 @@ test("the current publication controls which private layers reach their source o
     assert.equal(view.result.total, expected.length);
     if (expected.length) assert.match(view.result.details.join(" "), /Upload expired|Access denied/);
     controller.scheduleRemember();
-    controller.flushVisitorLayers();
+    controller.flushWorkspace();
     const retained = JSON.parse(visitorStorage.read())?.layers ?? [];
     assert.deepEqual(retained.map(layer => layer.uploadId ?? layer.catalogItem.id), expected);
     controller.destroy();
@@ -1902,7 +1902,90 @@ test("remembered map persistence coalesces complete validated snapshots", async 
   ]);
 });
 
-test("reset undo restores a private pin only in the tab and reports an expired pin", async () => {
+test("remembered private raster copies reopen in order and expire only when reset becomes final", async () => {
+  const storage = createStorage(), timers = createTimers(), view = createView();
+  const initial = emptySavedMap(0, 0, 2);
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const originals = ["heat", "observation", "summary"].map((kind, index) => ({
+    entry: {key: kind, item: null, customName: "Rain " + kind, isCustom: true, visible: index === 1,
+      opacity: 0.5, legendIncluded: index !== 2},
+    adapter: {exportSavedState: () => style},
+    pin: {pinId: String(index + 1).repeat(32), shared: false, metadata: {kind}},
+  }));
+  const records = [...originals], restored = [], expired = [];
+  const options = {view, storage, initialViewport: initial.viewport, viewerVersion: "1", viewerOrigin: initial.viewer.origin,
+    viewport: {snapshot: () => initial.viewport, restore() {}},
+    catalogVisualization: {clear() { records.length = 0; }},
+    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    pinForRecord: record => record.pin, removePin: id => expired.push(id),
+    restorePin: async layer => {
+      restored.push(layer);
+      const original = originals.find(record => record.pin.pinId === layer.pinId);
+      records.push(original);
+      return original.entry.key;
+    },
+    setTimer: timers.setTimer.bind(timers), clearTimer: timers.clearTimer.bind(timers)};
+  const first = createController(options);
+  first.scheduleRemember();
+  first.flushWorkspace(true);
+  assert.equal(timers.scheduled.size, 0);
+  first.destroy();
+  const reopened = createController(options);
+  await reopened.restoreStartupView();
+  assert.deepEqual(restored, originals.map(({entry, pin}) => ({pinId: pin.pinId, customName: entry.customName,
+    visible: entry.visible, opacity: 0.5, isCustom: true, style, ...(entry.legendIncluded ? {} : {legendIncluded: false})})));
+  await reopened.resetView();
+  reopened.flushWorkspace(false);
+  assert.deepEqual(JSON.parse(storage.read()).layers, []);
+  await reopened.undoReset();
+  assert.deepEqual(expired, []);
+  assert.deepEqual(JSON.parse(storage.read()).layers, restored.slice(0, 3));
+  await reopened.resetView();
+  records.push({...originals[0], pin: {...originals[0].pin, pinId: "f".repeat(32)}});
+  reopened.scheduleRemember();
+  assert.deepEqual(expired, originals.map(({pin}) => pin.pinId));
+  await reopened.resetView();
+  reopened.flushWorkspace(true);
+  reopened.destroy();
+  assert.deepEqual(expired, [...originals.map(({pin}) => pin.pinId), "f".repeat(32)]);
+});
+
+test("an unavailable private copy stays out of publication and can be removed separately", async () => {
+  const view = createView(), timers = createTimers(), initial = emptySavedMap(0, 0, 2);
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const layers = ["a", "b"].map(id => ({pinId: id.repeat(32), visible: false, opacity: 0.4, isCustom: true, style}));
+  const storage = createStorage(serializeSavedMapView({...initial, layers}));
+  const records = [], removed = [], reviewed = [];
+  const controller = createController({view, storage, viewerVersion: "1", viewerOrigin: initial.viewer.origin,
+    viewport: {snapshot: () => initial.viewport, restore() {}}, catalogVisualization: {clear() {}},
+    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    pinForRecord: record => record.pin, removePin: id => removed.push(id),
+    restorePin: async layer => {
+      if (layer.pinId === layers[0].pinId) throw new Error("Access denied");
+      records.push({pin: {pinId: layer.pinId, shared: false, metadata: {name: "Rain", detail: "July"}},
+        entry: {key: "rain", item: null, isCustom: true, visible: false, opacity: 0.4}, adapter: {exportSavedState: () => style}});
+      return "rain";
+    },
+    publicationApi: {review: async snapshot => { reviewed.push(snapshot.layers); return {datasets: []}; },
+      create: async candidate => candidate},
+    setTimer: timers.setTimer.bind(timers), clearTimer: timers.clearTimer.bind(timers)});
+  await controller.restoreStartupView();
+  timers.runOnly();
+  assert.equal(view.result.loaded, 1);
+  assert.deepEqual(JSON.parse(storage.read()).layers, layers);
+  await controller.openPublicationDialog();
+  await controller.publishMap({title: "Rain", slug: "rain", selectedLayers: layers.map(layer => layer.pinId)});
+  assert.deepEqual(reviewed, [[{...layers[1], visible: true}]]);
+  controller.removeUnavailableLayer(0);
+  timers.runOnly();
+  assert.deepEqual(removed, [layers[0].pinId]);
+  assert.deepEqual(JSON.parse(storage.read()).layers, layers.slice(1));
+  controller.destroy();
+});
+
+test("reset undo remembers a restored private raster and reports an expired copy", async () => {
   const storage = createStorage(), view = createView(), timers = createTimers();
   const initial = emptySavedMap(0, 0, 2);
   const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
@@ -1933,6 +2016,7 @@ test("reset undo restores a private pin only in the tab and reports an expired p
   assert.deepEqual(restored, [{pinId: pin.pinId, customName: "Summer rain", isCustom: true, visible: false, opacity: 0.4, style}]);
   assert.equal(records.length, 1);
   timers.runOnly();
+  assert.deepEqual(JSON.parse(storage.read()).layers, restored);
   expired = true;
   await controller.resetView();
   await controller.undoReset();
@@ -1940,7 +2024,7 @@ test("reset undo restores a private pin only in the tab and reports an expired p
   assert.match(view.result.details.join(" "), /expired/);
   timers.runOnly();
   assert.ok(storage.writes.length >= 4);
-  for (const write of storage.writes) assert.deepEqual(JSON.parse(write).layers, []);
+  assert.deepEqual(JSON.parse(storage.read()).layers, []);
   controller.destroy();
 });
 
