@@ -1113,7 +1113,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   --layer-action-height: 32px;
   --layer-column-gap: 1px;
   --layer-row-columns: var(--layer-grip) var(--layer-eye) var(--layer-zoom) minmax(0, 1fr) var(--layer-style);
-  --layer-columns: var(--layer-row-columns) var(--layer-paste-column,) [more] var(--layer-more) var(--layer-remove-column,);
+  --layer-columns: var(--layer-row-columns) [more] var(--layer-more) var(--layer-remove-column,);
   --layer-title-indent: calc(var(--layer-grip) + var(--layer-eye) + var(--layer-zoom) + 3 * var(--layer-column-gap) + 2px);
   position: static;
   display: grid;
@@ -1125,9 +1125,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 
 .raster-layer-stack.can-remove-layers { --layer-remove-column: [remove] max(24px, var(--layer-more)); }
-.raster-layer-stack:has([data-layer-action="paste-style"]) {
-  --layer-paste-column: [paste] 48px;
-}
 
 .raster-layer-stack[hidden] {
   display: none;
@@ -1483,8 +1480,44 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .raster-layer-row [data-layer-action="field-calculator"][aria-disabled="true"] svg { opacity: .5; }
 .map-layer-action-tooltip { position: fixed; inset: auto; z-index: 1; margin: 0; width: max-content; max-width: min(260px, calc(100vw - 8px)); padding: 5px 7px; border: 1px solid var(--border-1); border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-1); box-shadow: var(--elevation-panel); font-size: 11px; line-height: 1.4; overflow-wrap: anywhere; }
 .map-layer-action-tooltip[hidden] { display: none; }
+
+/* Take precedence over map, drag and control cursors only during a style copy. */
+.is-pasting-style, .is-pasting-style * { cursor: var(--layer-brush) 2 22, crosshair !important; }
+.raster-layer-row > [data-layer-action="style-target"] {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%;
+  margin: 0; padding: 0; border: 0; background: transparent; outline-offset: -2px;
+}
+.raster-layer-row > [data-layer-action="style-target"]:focus-visible { outline: 2px solid var(--focus-ring); }
+.raster-layer-row > .show-brush::after {
+  content: ""; position: absolute; width: 24px; height: 24px; left: 63%; top: 78%;
+  transform: translate(-2px, -22px); background: var(--layer-brush); pointer-events: none;
+}
+@media (pointer: coarse) and (max-width: 600px) {
+  .raster-layer-row > .show-brush::after { left: 70%; top: 56%; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .map-layer-color-key.is-freshly-pasted { animation: layer-style-paste .45s ease-out; }
+  @keyframes layer-style-paste { from { transform: scale(1.28); } to { transform: scale(1); } }
+}
+.raster-layer-row.is-brush-target { background: var(--surface-selected); box-shadow: inset 3px 0 var(--brand); }
+.raster-layer-row.is-brush-target .raster-layer-name { color: var(--brand-hover); }
+.raster-layer-row.is-brush-target .map-layer-kind { color: var(--text-2); }
+.raster-layer-row.is-brush-blocked { box-shadow: inset 3px 0 var(--text-3); }
+.raster-layer-row .map-layer-kind:is(.is-style-source, .is-style-pasted) { overflow: hidden; text-overflow: ellipsis; }
+.raster-layer-row .map-layer-kind.is-style-source { color: var(--brand-hover); font-weight: 600; }
+.raster-layer-row .map-layer-kind.is-style-pasted { color: var(--status-success); font-weight: 600; }
+.map-layer-brush-tooltip { pointer-events: none; font-family: var(--font-sans); white-space: normal; }
+.map-layer-brush-tooltip:not(.is-incompatible) svg { display: none; }
+.map-layer-brush-tooltip.is-incompatible {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start;
+  gap: 6px; padding: 7px 9px; font-size: 12px;
+}
+.map-layer-brush-tooltip svg { width: 14px; height: 14px; margin-top: 1px; color: var(--text-2); }
+.map-layer-brush-tooltip.is-incompatible strong { display: block; margin-bottom: 1px; font-weight: 600; }
+.map-layer-brush-tooltip.is-incompatible span { color: var(--text-2); text-wrap: pretty; }
+
 .raster-layer-row .map-layer-icon-button { display: inline-flex; flex: none; min-width: 18px; align-items: center; justify-content: center; padding: 2px; }
-.raster-layer-row > :is(.map-layer-style-action, [data-layer-action="details"], [data-layer-action="zoom"], [data-layer-action="paste-style"], [data-layer-action="remove"], [data-layer-action="dismiss-removal"], [data-layer-action="undo-removal"]) {
+.raster-layer-row > :is(.map-layer-style-action, [data-layer-action="details"], [data-layer-action="zoom"], [data-layer-action="remove"], [data-layer-action="dismiss-removal"], [data-layer-action="undo-removal"]) {
   min-height: var(--layer-action-height); padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-2);
 }
 .raster-layer-row > .map-layer-style-action { grid-column: 5; display: grid; place-items: center; font-size: 12px; }
@@ -1512,10 +1545,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   color: var(--surface-2); background: var(--brand-hover);
 }
 .raster-layer-row > [data-layer-action="zoom"] { grid-column: 3; color: var(--text-3); }
-.raster-layer-row > [data-layer-action="paste-style"] {
-  grid-column: paste; gap: 2px; color: var(--brand-hover); font-size: 11px;
-}
-.raster-layer-row > [data-layer-action="paste-style"] svg { width: 13px; height: 13px; }
 .map-layer-menu-group { display: grid; min-width: 0; }
 .raster-layer-row .map-layer-details :where(.map-layer-menu-group) > button:not([hidden]),
 .raster-layer-row .map-layer-details > button:not([hidden]) {
@@ -1641,7 +1670,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
     .raster-layer-row > .map-layer-title { grid-column: 3 / -1; }
     .raster-layer-row > [data-layer-action="zoom"] { grid-column: 2; order: 1; }
     .raster-layer-row > :is(.map-layer-style-action, .map-layer-color-key) { grid-column: 3; order: 1; justify-self: start; }
-    .raster-layer-row > :is([data-layer-action="paste-style"], [data-layer-action="details"], [data-layer-action="remove"]) { order: 1; }
+    .raster-layer-row > :is([data-layer-action="details"], [data-layer-action="remove"]) { order: 1; }
     .raster-layer-row > :is(.map-layer-details, .map-layer-filter-status, .raster-layer-error) { order: 2; }
   }
   .raster-layer-row .map-layer-details :where(.map-layer-menu-group) > button:not([hidden]),

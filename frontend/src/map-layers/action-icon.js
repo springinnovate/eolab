@@ -3,7 +3,7 @@ const ACTION_ICON_PATHS = {
     zoom: "M8 3H3v5m0-5 5 5m8-5h5v5m0-5-5 5M3 16v5h5m-5 0 5-5m13 0v5h-5m5 0-5-5",
     rename: "m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14v6Z",
     "copy-style": "M9 9h12v12H9ZM15 9V3H3v12h6",
-    "paste-style": "M9 3H6v18h14V3h-3M9 2h8v4H9Zm2 8h5m-5 4h5",
+    "style-unavailable": "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19M5.3 5.3l13.4 13.4",
     "legend-collapse": "m6 15 6-6 6 6",
     "field-calculator": "M5 2h14v20H5ZM8 5h8v4H8ZM8 13h1m6 0h1m-8 4h1m6 0h1",
     "source-info": "M10 6H5v14h14v-5M13 3h8v8m-1-7-11 11",
