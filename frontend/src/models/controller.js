@@ -1,4 +1,5 @@
 /** Own model setup and run navigation while accepted work remains on the server. */
+import { loadSourceDatasets } from "../provenance.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
@@ -1140,7 +1141,7 @@ export class ModelsController {
             else {
                 this.state.invocation = invocation;
                 this.state.maskNames = new Map();
-                this.state.rasterTitles = new Map();
+                this.state.sourceDatasets = null;
                 void this.loadRunRasterNames(invocation, revision);
             }
         } catch (error) { if (revision === this.revision) this.state.invocationError = `This run is unavailable: ${error.message}`; }
@@ -1148,47 +1149,25 @@ export class ModelsController {
         void this.loadRunDatasetLabels(revision);
     }
 
-    /** Label Catalog rasters by their saved identity, independently of map renames and uploads.
-     * @param {Map<string,Object>} sources Distinct Catalog raster references by source key.
-     * @param {number} revision Navigation revision that opened this run.
-     * @return {Promise<void>} Completion after titles render or this view is superseded.
-     */
-    async loadRunRasterTitles(sources, revision) {
-        const titles = new Map();
-        await Promise.all([...sources].map(async ([key, source]) => {
-            try {
-                const item = await this.getCatalogItem(source);
-                if (item.properties?.title) titles.set(key, item.properties.title);
-            } catch {
-                // An unavailable item keeps its saved collection and item IDs.
-            }
-        }));
-        if (!titles.size || revision !== this.revision || this.destroyed) return;
-        this.state.rasterTitles = titles;
-        this.render();
-    }
-
-    /** Label raster inputs without delaying the saved inputs or changing a duplicate run.
-     * @param {Object} invocation Saved request and its path-free sources.
+    /** Load Catalog and private input names without changing the saved calculation.
+     * @param {Object} invocation Run setup with distinct source identities.
      * @param {number} revision Navigation revision that opened this run.
      * @return {Promise<void>} Completion of upload naming. Catalog titles load independently.
      */
     async loadRunRasterNames(invocation, revision) {
+        void loadSourceDatasets(invocation.datasets, this.getCatalogItem).then(items => {
+            if (revision !== this.revision || this.destroyed) return;
+            this.state.sourceDatasets = items;
+            this.render();
+        });
         const ids = new Set();
-        const sources = new Map();
-        for (const [name, value] of Object.entries(invocation.inputs)) {
-            const type = invocation.model.definition.inputs[name]?.type;
+        for (const value of Object.values(invocation.inputs)) {
             const rows = [value, ...(value?.layers ?? []), ...(value?.predictors ?? []), ...(value?.responses ?? [])];
             for (const row of rows) {
                 const source = row?.source ?? row;
                 if (source?.kind === "uploadedRaster") ids.add(source.uploadId);
-                else if (source?.collectionId && source.itemId &&
-                    (row !== value || value.kind === "raster" || type === "raster" || type === "optional_raster")) {
-                    sources.set(modelSourceKey(source), source);
-                }
             }
         }
-        if (sources.size) void this.loadRunRasterTitles(sources, revision);
         if (!ids.size || !this.listUploads) return;
         try {
             const {uploads} = await this.listUploads();

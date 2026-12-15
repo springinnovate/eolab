@@ -449,16 +449,20 @@ def _compact_search(result: dict[str, Any], fits: LookupFits) -> dict[str, Any]:
         fits: Test whether a smaller inventory or page fits in this request.
 
     Returns:
-        An inventory with fewer examples, a page without nulls and, if needed,
-        a flag for omitted labels, or the original error. Preserve measurement
-        descriptions, zero values and access restrictions.
+        An inventory with fewer examples, a page without nulls or repeated
+        extents and, if needed, a flag for omitted labels, or the original error.
+        Keep original bounds, measurements, zero values and access restrictions.
     """
     if "omitted_matches" in result:
         return _fit_inventory(result, fits, trim_groups=False)
     if "matches" not in result:
         return result
     matches = [
-        {key: value for key, value in match.items() if value is not None}
+        {
+            key: value
+            for key, value in match.items()
+            if value is not None and key != "geographic_extent"
+        }
         for match in result["matches"]
     ]
     page = {**result, "matches": matches}
@@ -672,20 +676,74 @@ def _catalog_request(criteria: CatalogSearch) -> dict[str, Any]:
     return body
 
 
-def _dataset_reference(item: dict[str, Any]) -> AskReference:
-    """Identify a dataset by its Catalog identity and preferred public title.
+def _coordinate_range(start: float, end: float, negative: str, positive: str) -> str:
+    """Format one axis of a geographic extent in decimal degrees.
+
+    Args:
+        start: Western or southern limit.
+        end: Eastern or northern limit, in the original bounding box order.
+        negative: Compass direction for negative values.
+        positive: Compass direction for positive values.
+
+    Returns:
+        One coordinate for a point or both ends of a range, rounded to six
+        decimal places with trailing zeros removed.
+    """
+    labels = []
+    for value in (start, end):
+        degrees = f"{abs(value):.6f}".rstrip("0").rstrip(".")
+        direction = negative if value < 0 else positive
+        labels.append("0°" if degrees == "0" else f"{degrees}°{direction}")
+    return labels[0] if labels[0] == labels[1] else " to ".join(labels)
+
+
+def _geographic_extent(item: dict[str, Any]) -> str | None:
+    """Describe a dataset's outer bounds without inferring its coverage.
+
+    Args:
+        item: Public Catalog record with an optional two- or three-dimensional box.
+
+    Returns:
+        Worldwide or the longitude and latitude limits, ignoring elevation.
+        Without a box there is no extent to display.
+
+    Raises:
+        ValueError: The bounding box has an invalid number of coordinates.
+    """
+    bounds = _catalog_bounds(item)
+    if bounds == "unknown":
+        return None
+    if bounds == "world":
+        return "Worldwide"
+    bbox = item["bbox"]
+    mid = len(bbox) // 2
+    west, south = bbox[:2]
+    east, north = bbox[mid : mid + 2]
+    longitude = _coordinate_range(west, east, "W", "E")
+    latitude = _coordinate_range(south, north, "S", "N")
+    crossing = " (crosses the date line)" if west > east else ""
+    return f"{longitude}, {latitude}{crossing}"
+
+
+def _dataset_reference(item: dict[str, Any], *, scope: str | None) -> AskReference:
+    """Identify a dataset and supply its geographic extent when scope is absent.
 
     Args:
         item: Public Catalog record from a fresh search.
+        scope: Reviewed geographic coverage of the dataset itself, if available.
 
     Returns:
         The target for Catalog and map actions, without an access decision.
+
+    Raises:
+        ValueError: The bounding box used for the extent has an invalid length.
     """
     props = item["properties"]
     return AskReference(
         kind="dataset",
         id=item["id"],
         collection=item["collection"],
+        geographic_extent=None if scope else _geographic_extent(item),
         title=(props.get("eolab:metadata") or {}).get("title")
         or props.get("title")
         or item["id"],
@@ -703,15 +761,19 @@ def _result_row(
 
     Returns:
         Public identity, title, observation dates when known, data type,
-        reviewed scope and group membership.
-        Missing coverage stays unknown even for a world-sized bounding box.
+        reviewed scope and group membership. When scope is absent, include
+        the extent from the Catalog bounds if available.
+
+    Raises:
+        ValueError: Supplied labels or bounding boxes have an invalid shape.
     """
     _, observations = _catalog_and_observation_dates(item["properties"])
+    scope = next(iter(_inventory_labels(item, "scope")), None)
     return {
-        **_dataset_reference(item).model_dump(exclude_none=True),
+        **_dataset_reference(item, scope=scope).model_dump(exclude_none=True),
         **({"observation_dates": observations} if observations else {}),
         "dataset_kind": next(iter(_inventory_labels(item, "kind")), None),
-        "scope": next(iter(_inventory_labels(item, "scope")), None),
+        "scope": scope,
         "groups": sorted(_inventory_labels(item, group_by)) if group_by else [],
     }
 
@@ -987,16 +1049,23 @@ class AskDiscovery:
             summary: Limit measurement detail for a page of search hits.
 
         Returns:
-            Current title, reference and evidence, with earlier citation
+            Current title, reference and evidence, including an extent when
+            bounds are available without a reviewed scope. Attach earlier citation
             positions only when the collection and item both match. The
             browser reference retains its kind. These lookups return only
             datasets, so the provider needs no repeated kind field.
+
+        Raises:
+            ValueError: The bounding box used for the extent has an invalid length.
         """
-        ref = _dataset_reference(item)
+        details = dataset_details(item, summary=summary)
+        ref = _dataset_reference(item, scope=details.get("discovery", {}).get("scope"))
         match = {
             "reference": self._reference(ref),
-            **ref.model_dump(include={"id", "collection", "title"}),
-            **dataset_details(item, summary=summary),
+            **ref.model_dump(
+                include={"id", "collection", "title", "geographic_extent"}
+            ),
+            **details,
         }
         if shown := self._shown_datasets.get((item["collection"], item["id"])):
             match["shown"] = shown
@@ -1318,7 +1387,8 @@ class AskDiscovery:
         Returns:
             Counts of unique datasets and groups, including how many datasets
             have no group or several groups. Up to one ordinary page of examples
-            carries this browser's current access and verifiable references.
+            carries this browser's current access, verifiable references and
+            fallback extents. Only reviewed scope contributes to scope counts.
             Prefer the first occurrence of each group to repeated examples.
 
         Raises:
@@ -1362,7 +1432,15 @@ class AskDiscovery:
                 {
                     **_selected_fields(
                         match,
-                        ("reference", "collection", "id", "title", "access", "shown"),
+                        (
+                            "reference",
+                            "collection",
+                            "id",
+                            "title",
+                            "access",
+                            "shown",
+                            "geographic_extent",
+                        ),
                     ),
                     "groups": sorted(labels),
                 }

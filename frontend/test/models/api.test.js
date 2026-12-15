@@ -44,10 +44,16 @@ function fixture(reply) {
 test("discovery, pagination and saved inputs establish a same-origin session", async () => {
     const models = [model, {...model, version: "20261204.202612041230.1234567890"}];
     const saved = structuredClone(invocation);
+    saved.datasets = [["weather", "rain"]];
     delete saved.model.definition.outputFiles;
     const h = fixture(url => url.endsWith("/models") ? {models} : url.endsWith("/invocation") ? saved : {jobs: [job()], nextCursor: null});
     assert.deepEqual(await h.api.discoverModels(), models);
-    await h.api.listModelRuns("a+b/="); await h.api.readModelInvocation(job().jobId);
+    await h.api.listModelRuns("a+b/=");
+    const {signal} = new AbortController();
+    assert.deepEqual((await h.api.readModelInvocation(job().jobId, signal)).datasets, saved.datasets);
+    assert.equal(h.calls.at(-1).options.signal, signal);
+    saved.datasets = [["weather"]];
+    await assert.rejects(h.api.readModelInvocation(job().jobId), /Invalid saved model inputs/);
     assert.match(h.calls[2].url, /cursor=a%2Bb%2F%3D/);
     for (const {options} of h.calls) { assert.equal(options.credentials, "same-origin"); assert.equal(options.cache, "no-store"); }
     assert.equal(h.calls.filter(call => call.url.endsWith("/jobs")).length, 1);

@@ -591,7 +591,10 @@ def test_saved_model_input_endpoint_preserves_ownership_and_expiry() -> None:
         client.cookies.set(COOKIE, "a" * 64)
         response = client.get(path)
         assert response.status_code == 200, response.text
-        assert response.json() == invocation.model_dump(mode="json", by_alias=True)
+        assert response.json() == {
+            **invocation.model_dump(mode="json", by_alias=True),
+            "datasets": [],
+        }
         assert "no-store" in response.headers["cache-control"]
         row["metadata_expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=1)
         assert client.get(path).status_code == 410

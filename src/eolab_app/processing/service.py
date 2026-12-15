@@ -1806,16 +1806,20 @@ class ProcessingService:
             identifier: The accepted model run's job ID.
 
         Returns:
-            The saved recipe, inputs, effective parameters and original vector layer names.
+            Saved setup, original vector layer names and authorized Catalog identities.
 
         Raises:
             ProcessingError: If the session cannot access the run or its metadata
                 is no longer available.
         """
         row = await asyncio.to_thread(self.jobs.get, identifier, owner, include_input_names=True)
-        await self._job_inputs(row)
+        uses = await self._job_inputs(row)
         invocation = read_model_invocation(row).model_dump(mode="json", by_alias=True)
-        return {**invocation, "vectorInputNames": row["vector_input_names"]}
+        return {
+            **invocation,
+            "datasets": list(dict.fromkeys((use.collection, use.item) for use in uses)),
+            "vectorInputNames": row["vector_input_names"],
+        }
 
     async def pin_provenance(
         self, owner: str, identifier: str, model: str

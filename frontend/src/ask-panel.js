@@ -307,7 +307,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         progress.textContent = "Waiting for an answer…";
     }
 
-    /** Build the same Catalog and map actions for citations and expanded results.
+    /** Show the dataset's extent when supplied, with the same actions for citations and expanded results.
      * @param {AskReference} ref Current public target.
      * @param {string} actionName Distinguishable name for this action.
      * @param {number} answerNumber One-based position in the visible conversation.
@@ -344,6 +344,12 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             button.title = "View in Catalog";
             button.setAttribute("aria-label", actionName + " — View in Catalog, answer " + answerNumber);
             appendMapAction(row, ref, actionName, answerNumber, signal);
+            if (ref.geographic_extent) {
+                const extent = doc.createElement("small");
+                extent.textContent = "Geographic extent · " + ref.geographic_extent;
+                button.setAttribute("aria-description", extent.textContent);
+                row.append(extent);
+            }
         } else {
             button.className = "ask-tool";
             button.dataset.askTool = ref.id;

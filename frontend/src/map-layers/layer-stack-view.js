@@ -36,7 +36,6 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {boolean} isCustom Whether this is a user-created Custom layer rather than an ordinary Catalog layer.
  * @property {"upload"|"catalog"|"runArtifact"|"privatePin"|"sharedPin"} [sourceOrigin] Source owner's origin, independent of Custom presentation.
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
- * @property {string} [cutoffDetails] Full set of raster comparisons in a saved heat map.
  * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
  * @property {string} datasetKind Owner-reported layer type.
  * @property {{calculations:boolean}} [capabilities] Whether the raster supports statistics and clip downloads.

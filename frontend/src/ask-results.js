@@ -1,9 +1,9 @@
 /** Browse the current Catalog matches for a completed AskEO answer. */
 import {getCatalogItemKey} from "./catalog-item-identity.js";
 
-/** @typedef {{kind:"dataset",id:string,title:string,collection:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference Verified dataset or tool in citation order. */
+/** @typedef {{kind:"dataset",id:string,title:string,collection:string,geographic_extent?:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference Verified dataset or tool in citation order. Dataset bounds appear only when reviewed coverage is missing. */
 /** @typedef {{query?:string|string[],kind?:string,bounds?:string|null,group_by?:string|null,semantic?:boolean}} CatalogSearch Repeatable filters without page tokens or permission decisions. */
-/** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,groups:string[],observation_dates?:{datetime?:string,start_datetime?:string,end_datetime?:string},related?:boolean}} CatalogMatch A public result. Related suggestions are separate from exact matches. */
+/** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,geographic_extent?:string,groups:string[],observation_dates?:{datetime?:string,start_datetime?:string,end_datetime?:string},related?:boolean}} CatalogMatch A public result with reviewed scope or an optional extent from its bounds. Related suggestions are separate from exact matches. */
 
 const kinds = {raster:"raster",vector:"vector",temporal:"time series",nonspatial:"nonspatial"};
 const extents = {world:"world bounds",other:"smaller bounds",unknown:"unknown bounds"};
@@ -152,6 +152,7 @@ function createPagedList(host, noun, render, resize, refresh, rows = new Map()) 
 }
 
 /** Count all matches and share dataset rows across the open groups and searches.
+ * Keep extents from dataset bounds separate from reviewed coverage.
  * @param {HTMLElement} host Open results for this search.
  * @param {CatalogSearch} search Original filters and optional grouping.
  * @param {CatalogMatch[]} matches Completed current search, in server order.
@@ -165,7 +166,7 @@ function showMatches(host, search, matches, lists, signal, dataset, resize) {
     const doc = host.ownerDocument;
     const exact = matches.filter(match => !match.related);
     const related = matches.filter(match => match.related);
-    const unknown = exact.filter(match => !match.scope);
+    const unknown = exact.filter(match => !match.scope && !match.geographic_extent);
     const searchName = searchLabel(search);
     /** @type {Map<CatalogMatch,HTMLElement>} */
     const controls = new Map();
@@ -255,7 +256,10 @@ function showMatches(host, search, matches, lists, signal, dataset, resize) {
             return buildResultList(items, search.group_by === "measurement" ? name : name[0].toUpperCase() + name.slice(1));
         }, resize);
         showGroups(sorted);
-        if (missing.length && search.group_by !== "scope") {
+        if (search.group_by === "scope") {
+            const bounded = missing.filter(match => match.geographic_extent);
+            if (bounded.length) host.append(buildResultList(bounded, "Geographic extent only"));
+        } else if (missing.length) {
             host.append(buildResultList(missing, "No " + groupNames[search.group_by] + " label"));
         }
     }

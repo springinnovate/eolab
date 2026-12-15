@@ -1,13 +1,27 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {heatMapStyle} from "../src/heat-map/heat-map-calculation.js";
-import {heatPinAppearance, RasterPins} from "../src/raster/pins.js";
+import {describePinnedSettings, heatPinAppearance, RasterPins} from "../src/raster/pins.js";
 import {normalizeRasterAppearanceState} from "../src/raster/appearance-state.js";
 import {rasterThumbnailUrl} from "../src/raster/thumbnail.js";
 import {rasterSourceKey, rasterSourceReference} from "../src/raster-source.js";
 import {buildRasterStyleEnvironment} from "../src/raster/wms.js";
 import {getRasterStyleOpacity} from "../src/raster/style.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
+
+test("Timeline provenance keeps the saved observation and the requested range and statistic", () => {
+    const metadata = {kind: "observation", detail: "July 2020 · Rainfall", unit: "mm", source: {variable: "total_rain"}};
+    assert.deepEqual(describePinnedSettings(metadata), [
+        {label: "Observation", value: "July 2020 · Rainfall"}, {label: "Unit", value: "mm"},
+    ]);
+    assert.deepEqual(describePinnedSettings({...metadata, kind: "summary", detail: "Maximum, 2020–2022"}), [
+        {label: "Variable", value: "total rain"}, {label: "Statistic and dates", value: "Maximum, 2020–2022"},
+        {label: "Unit", value: "mm"},
+    ]);
+    assert.deepEqual(describePinnedSettings({kind: "heat", minimum: 0, rules: [
+        {label: "Slope (°)", atMost: true, cutoff: 0}, {label: "Rain (mm)", atMost: false, cutoff: 2.5},
+    ]}).map(row => row.value), ["0 of 2", "Slope (°) ≤ 0", "Rain (mm) ≥ 2.5"]);
+});
 
 test("saving a heat map follows the displayed result and leaves a hidden copy in Map layers", async t => {
     const doc = new FakeRasterControlDocument(), notices = [];
@@ -37,11 +51,14 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
     assert.equal(label.textContent, "Saving…");
     assert.ok(button.disabled);
     stored.resolve(Response.json({pinId: "a".repeat(32), shared: false, metadata: {
-        kind: "heat", name: selection.name, detail: selection.detail, rules: selection.rules, grid: {bounds: [77,20,79,24]}}}));
+        kind: "heat", name: selection.name, detail: selection.detail, minimum: selection.minimum,
+        rules: selection.rules, grid: {bounds: [77,20,79,24]}}}));
     await saving;
     assert.equal(layer.raster.label, selection.name + " · " + selection.detail);
     assert.equal(layer.presentation.visible, false);
     assert.equal(layer.raster.pin.cutoffDetails, "Rain ≥ 10 · Flood ≥ 10 · Fire ≥ 10");
+    assert.deepEqual(describePinnedSettings(layer.raster.pin.metadata).map(row => row.value),
+        ["1 of 3", "Rain ≥ 10", "Flood ≥ 10", "Fire ≥ 10"]);
     assert.equal(label.textContent, "Saved");
     assert.ok(button.disabled);
     assert.match(notices.at(-1), /Saved.*Map layers/);
