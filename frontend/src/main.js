@@ -1101,6 +1101,7 @@ async function initializeCatalog(
     const leafletLayers = new LeafletLayerSet(leafletMap, compositeLeafletRenderer, {
         onStatus: presentMapStatus,
         onSelection: mapRenderStatus.selectLayers,
+        onOverlayFailures: mapRenderStatus.updateOverlayFailures,
         onLayerStatus: (key, status) => {
             mapRenderStatus.updateLayer(key, status);
             mapLayerController.updateTileStatus(key, status);

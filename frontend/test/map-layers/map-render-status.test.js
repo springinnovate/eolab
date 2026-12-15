@@ -32,7 +32,17 @@ test("status reports incomplete tiles accessibly and sends a targeted retry acti
     view.update({ phase: "complete", total: 6, loaded: 6, failed: 0 });
     assert.equal(root.hidden, true);
     assert.equal(message.textContent, "");
+    view.updateOverlayFailures(1);
+    view.update({ phase: "complete", total: 6, loaded: 6, failed: 0 });
+    assert.equal(root.hidden, false);
+    assert.equal(message.textContent, "Reference layers incomplete · 1 tile missing");
+    assert.equal(button.hidden, false);
+    assert.equal(button.textContent, "Retry missing tiles");
     view.update({ phase: "loading", total: 3, loaded: 1, failed: 0 });
+    assert.match(message.textContent, /Loading.*Reference layers incomplete/);
+    view.updateOverlayFailures(0);
+    assert.doesNotMatch(message.textContent, /Reference layers/);
+    assert.equal(button.hidden, true);
     assert.equal(root.hidden, false);
     assert.match(message.textContent, /Loading.*1 of 3 visible tiles/);
     view.update({ phase: "error", total: 0, loaded: 0, failed: 0, message: "Try later." });
