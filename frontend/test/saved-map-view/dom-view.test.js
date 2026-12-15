@@ -46,6 +46,8 @@ function viewFixture(privateEditor = false) {
       focus() {},
       select() {},
       showModal() { this.open = true; },
+      hidePopover() { this.open = false; },
+      showPopover() { this.open = true; },
       close(returnValue = "") {
         this.open = false;
         this.returnValue = returnValue;
@@ -63,6 +65,10 @@ function viewFixture(privateEditor = false) {
   const selectors = new Map([
     ["#open-publish-map", element()],
     ["#reset-map-view", element()],
+    ...["app-title", "visitor-map-changes", "visitor-added-count", "visitor-restyled-count", "review-visitor-reset",
+      "visitor-reset-dialog", "visitor-reset-title", "visitor-removals", "visitor-removals-heading",
+      "visitor-removal-list", "visitor-restyles", "visitor-restyles-heading", "visitor-restyle-list",
+      "visitor-reset-consequence", "published-view-restored"].map(id => ["#" + id, element()]),
     ["#workspace-choice", element()],
     ["#reset-drawing-notice", element()],
     ["#reset-map-label", element()],
@@ -702,6 +708,44 @@ test("shared maps retain actionable restoration warnings", () => {
   assert.equal(elements.get("#saved-map-view-dialog").open, true);
   assert.equal(elements.get("#saved-map-view-dialog-title").textContent,
     "Map opened with warnings");
+});
+
+test("the visitor reviews current removals separately from style changes before resetting", () => {
+  const {view, elements} = viewFixture();
+  let resets = 0;
+  view.bind({onResetOrUndo: () => resets++});
+  const dialog = elements.get("#visitor-reset-dialog");
+  const review = elements.get("#review-visitor-reset");
+  const notice = elements.get("#visitor-map-changes");
+  elements.get("#app-title").textContent = "Fire in Africa";
+  const restyled = [{key:"borders", label:"Country borders"}];
+  view.showVisitorChanges({added:[{key:"grid", label:"Tanzania survey grid"},
+    {key:"area", label:"Zambia study area"}], restyled}, false);
+  assert.equal(elements.get("#reset-map-view").hidden, true);
+  assert.equal(elements.get("#visitor-added-count").textContent, "2 layers added");
+  assert.equal(elements.get("#visitor-restyled-count").textContent, "1 style changed");
+  review.click();
+  assert.equal(dialog.open, true);
+  assert.equal(dialog.returnValue, "cancel");
+  assert.equal(elements.get("#visitor-reset-title").textContent, "Fire in Africa");
+  assert.deepEqual(elements.get("#visitor-removal-list").children.map(row => row.children.at(-1).textContent),
+    ["Tanzania survey grid", "Zambia study area"]);
+  assert.equal(elements.get("#visitor-restyle-list").children[0].children.at(-1).textContent, "Country borders");
+  assert.match(elements.get("#visitor-reset-consequence").textContent, /uploaded files won’t be deleted/);
+  dialog.close("cancel");
+  assert.equal(resets, 0);
+  assert.equal(notice.hidden, false);
+  view.showVisitorChanges({added:[], restyled}, false);
+  assert.equal(elements.get("#visitor-added-count").textContent, "");
+  review.click();
+  assert.equal(elements.get("#visitor-removals").hidden, true);
+  assert.match(elements.get("#visitor-reset-consequence").textContent, /No layers will be removed/);
+  dialog.close("reset");
+  assert.equal(resets, 1);
+  view.showVisitorChanges({added:[], restyled:[]}, true);
+  assert.equal(notice.hidden, true);
+  assert.equal(elements.get("#published-view-restored").open, true);
+  view.unbind();
 });
 
 test("saved map controls bind reset and one-step undo accessibly", () => {

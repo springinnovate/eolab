@@ -1576,6 +1576,7 @@ test("legend inclusion changes presentation without changing visibility or reque
 test("opacity updates preserve rows and send rendering, owner persistence and composed consumers the current value", async () => {
     const doc = layerStackDocument(), view = new MapLayerStackView(doc);
     const calls = [], plans = [], saved = [], ownerSaves = [], timelineLayers = [];
+    const visitorLayers = [];
     const edit = {key: null, close() { calls.push(["geometry-close"]); this.key = null; }};
     let controller;
     const source = await readFile(new URL("../../src/main.js", import.meta.url), "utf8");
@@ -1589,7 +1590,10 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         `${source.slice(source.indexOf("const analysisAccess ="), source.indexOf("const temporalDatasets ="))}
         let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
-        { hide: () => calls.push(["hover"]) }, { scheduleRemember: () => { if (controller) saved.push(controller.snapshots()); } },
+        { hide: () => calls.push(["hover"]) }, {
+            scheduleRemember: () => { if (controller) saved.push(controller.snapshots()); },
+            updateVisitorChanges: layers => visitorLayers.push(layers),
+        },
         () => calls.push(["catalog"]), { observeLayerOrder: () => calls.push(["annotations-order"]) },
         { updateAvailableRasters: () => calls.push(["series"]) }, { syncVisibleLayers: () => calls.push(["raster-analysis"]) },
         { syncVisibleLayers: () => calls.push(["vector-analysis"]) }, { refresh: () => calls.push(["filter"]) },
@@ -1614,11 +1618,13 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     const key = getCatalogItemKey(catalogItem("top"));
     const rows = [...view.list.children];
     calls.length = saved.length = plans.length = timelineLayers.length = 0;
+    visitorLayers.length = 0;
     for (const opacity of [0.4, 0, 0.75]) controller.setOpacity(key, opacity);
     assert.deepEqual([...view.list.children], rows, "controller uses the opacity-only view path");
     assert.deepEqual(calls.map(([name]) => name), Array(3).fill(["legend", "planning", "style", "hover"]).flat());
     assert.deepEqual(calls.filter(([name]) => name === "legend").map(([, layers]) => layers[0].opacity), [0.4, 0, 0.75]);
     assert.deepEqual(saved.map(layers => layers[0].opacity), [0.4, 0, 0.75], "autosave captures each latest value");
+    assert.deepEqual(visitorLayers.map(layers => layers[0].opacity), [0.4, 0, 0.75], "reset review follows opacity edits");
     assert.deepEqual(timelineLayers.map(layers => layers[0].opacity), [0.4, 0, 0.75], "the timeline follows drawing visibility");
     assert.ok(timelineLayers.every(layers => layers[0].analysisRestriction === "Analysis disabled"));
     assert.deepEqual(ownerSaves, [[key, 0.4], [key, 0], [key, 0.75]], "annotation-style persistence hooks still run");

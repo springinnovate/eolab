@@ -581,17 +581,21 @@ test("Add data visibility persists independently of the permanent layer list", (
         [true, false, false], [true, true, false],
     ]) {
         let saved = JSON.stringify({catalogOpen, mapLayersOpen});
+        let panelVisible;
         const storage = {read: () => saved, write: value => { saved = value; }};
         const fixture = createLayoutFixture();
         const controller = new EomapLayoutController({documentContext: fixture.document,
-            invalidateMapSize() {}, schedule: fixture.schedule, workspaceStorage: storage});
+            invalidateMapSize() {}, schedule: fixture.schedule, workspaceStorage: storage,
+            onPanelVisibility: visible => { panelVisible = visible; }});
         assert.equal(saved, JSON.stringify({catalogOpen, mapLayersOpen}), "startup keeps the previous preference");
         assert.equal(fixture.panel.inert, collapsed);
+        assert.equal(panelVisible, !collapsed);
         assert.equal(fixture.catalogRegion.hidden, !catalogOpen);
         assert.equal(fixture.renderingRegion.hidden, false);
         controller.showWorkspace("map-layers");
         fixture.catalogTab.dispatchEvent(new Event("click"));
         assert.equal(fixture.panel.inert, false);
+        assert.equal(panelVisible, true);
         assert.equal(saved, JSON.stringify({catalogOpen: !catalogOpen, mapLayersOpen: true}));
         controller.destroy();
         const restored = createLayoutFixture();

@@ -648,6 +648,26 @@ test("Catalog and Custom rows share one unchanged order and use explicit layer m
   assert.doesNotMatch(subtreeText(details), /Based on: temperature\.tif/);
 });
 
+test("visitor change labels follow layer keys through reorder, lasso and reset", () => {
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
+  const list = doc.querySelector("#raster-layer-list");
+  const [added, published] = LAYERS;
+  view.render([added, published], null);
+  view.setVisitorChanges([added.key, null], [published.key]);
+  assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(subtreeText),
+    ["Added by you", "Style changed"]);
+  view.render([published, added], null);
+  assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(subtreeText),
+    ["Style changed", "Added by you"]);
+  view.setLassoTarget(added.key, [added.key, published.key], 2);
+  view.setVisitorChanges([added.key], []);
+  assert.equal(elementsByClass(list, "map-layer-kind")[1].textContent, "Lasso active · 2 selected");
+  view.setLassoTarget(null, [], 0);
+  view.setVisitorChanges([], []);
+  view.render([published], null);
+  assert.deepEqual(elementsByClass(list, "visitor-layer-change"), []);
+});
+
 test("uploaded provenance is visible independently of names, view keys and Custom styling", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const layers = [

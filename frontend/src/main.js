@@ -1132,6 +1132,7 @@ async function initializeCatalog(
         leafletLayers,
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
+            savedMapViewController?.updateVisitorChanges(layers);
             if (heatMap?.active) heatReferences.setLayers(layers.filter(layer => layer.datasetKind === "vector"));
             const inputs = analysisLayers(layers);
             timeline.setLayers(inputs);
@@ -2218,7 +2219,9 @@ async function initializeCatalog(
         vectorMapLayerAdapter
     );
     const catalogItemClient = new SavedMapViewCatalogClient(catalogUrl);
-    const savedMapView = new SavedMapViewDomView(document, { privateEditor: privateMapEdit !== null });
+    const savedMapView = new SavedMapViewDomView(document, {
+        privateEditor: privateMapEdit !== null, buildLegendSwatch,
+    });
     /** Restore a temporal view with its requested key, position and style.
      * @param {Object} snapshot Removed map-layer snapshot.
      * @param {()=>boolean} isCurrent Whether restoration still belongs to the current action.
@@ -2252,6 +2255,10 @@ async function initializeCatalog(
         allowPublishing: !isSharedViewer && editableMapSlug === null,
         listPublisherModels: () => models.listSetupModels(),
         applyMapHeading,
+        onVisitorChanges: (changes, restored) => {
+            savedMapView.showVisitorChanges(changes, restored);
+            mapLayerStackView.setVisitorChanges(changes.added.map(row => row.key), changes.restyled.map(row => row.key));
+        },
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
             askPanel?.refreshDatasets();
@@ -3717,6 +3724,11 @@ async function startApplication() {
         documentContext: document,
         schedule: window.setTimeout.bind(window),
         invalidateMapSize: () => leafletMap.invalidateSize(),
+        onPanelVisibility: visible => {
+            const notice = document.querySelector("#visitor-map-changes");
+            const parent = document.querySelector(visible ? ".panel-heading" : "#app");
+            if (notice.parentElement !== parent) parent.append(notice);
+        },
         allowAddData: !isSharedViewer,
         allowMapContents: !isSharedViewer,
         allowOperationalStatus: !isSharedViewer,

@@ -130,7 +130,7 @@ Some example models include…
 
 ## Visualization platform
 
-In **Tools → Settings**, turn on **Remember your workspace** to reopen your map view, layers, styles and panel settings in this browser. On a shared map, EOLab reopens the layers you added above the latest published layers while you still have access. Other visitors see the published map. Use **Reset map** on a shared link to clear just your additions to that map. Turning off workspace saving removes the saved copies for all maps and leaves your open map unchanged.
+In **Tools → Settings**, turn on **Remember your workspace** to reopen your map view, layers, styles and panel settings in this browser. On a shared map, EOLab reopens the layers you added above the latest published layers while you still have access. Other visitors see the published map. Choose **Reset to base map** to review which layers will leave your view and which styles will return to their published settings. Your uploaded files stay in **Your uploads**. Turning off workspace saving removes the saved copies for all maps and leaves your open map unchanged.
 
 Choose **Publish map** from your workspace or a map you opened. If the shared map has no side panel, look in **Settings**. **Publish a new map** gives you new links and leaves the original unchanged. To keep an existing shared link, choose **Replace an existing map**, paste its **Private edit link** and check the map title and URL. Review the layers and visitor access before choosing **Save changes for everyone**. Keep the private edit link safe. Anyone with it can change or delete the map.
 
