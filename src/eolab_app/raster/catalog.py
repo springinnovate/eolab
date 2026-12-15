@@ -9,6 +9,7 @@ from eolab_app.raster.source_models import (
 
 import httpx2
 from eolab_app.catalog.data_permissions import require_catalog_use
+from eolab_app.catalog.rule_cache import CatalogRuleCache
 
 from eolab_app.raster.errors import (
     RasterNotFoundError,
@@ -24,15 +25,18 @@ class StacRasterCatalog:
         self,
         catalog_client: httpx2.AsyncClient,
         catalog_internal_url: str,
+        access_rules: CatalogRuleCache | None = None,
     ) -> None:
         """Create an adapter over a shared internal STAC client.
 
         Args:
             catalog_client: Shared client for the internal STAC API.
             catalog_internal_url: Internal STAC API base URL.
+            access_rules: Application rule cache to populate from validated items.
         """
         self._catalog_client = catalog_client
         self._catalog_internal_url = catalog_internal_url.rstrip("/")
+        self._access_rules = access_rules
 
     async def get_item(
         self,
@@ -54,6 +58,7 @@ class StacRasterCatalog:
             f"{self._catalog_internal_url}/collections/"
             f"{quote(request.collection_id, safe='')}/items/{quote(request.item_id, safe='')}"
         )
+        revision = self._access_rules.revision if self._access_rules else None
         try:
             response = await self._catalog_client.get(
                 item_url,
@@ -85,4 +90,6 @@ class StacRasterCatalog:
                 "The STAC catalog returned an invalid Item"
             )
         await require_catalog_use(item)
+        if self._access_rules and revision is not None:
+            self._access_rules.remember(item, revision)
         return item

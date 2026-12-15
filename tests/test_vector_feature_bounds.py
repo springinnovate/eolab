@@ -5,6 +5,7 @@ from base64 import urlsafe_b64decode
 from collections.abc import Awaitable, Callable
 import json
 from pathlib import Path
+from unittest.mock import Mock
 from urllib.parse import parse_qsl
 
 import httpx2
@@ -168,28 +169,21 @@ def test_catalog_inspection_chooses_geometry_from_current_asset_permissions(
             },
         )
 
+    boundary = {
+        **item,
+        "id": "boundary",
+        "properties": {
+            RULES_KEY: [FolderRule(view="disabled", analyze="public").model_dump()]
+        },
+    }
+    catalog = Mock(
+        side_effect=lambda request: httpx2.Response(
+            200, json=boundary if request.url.path.endswith("/boundary") else item
+        )
+    )
     app = create_app(
         version_file_path,
-        catalog_transport=httpx2.MockTransport(
-            lambda request: httpx2.Response(
-                200,
-                json=(
-                    {
-                        **item,
-                        "id": "boundary",
-                        "properties": {
-                            RULES_KEY: [
-                                FolderRule(
-                                    view="disabled", analyze="public"
-                                ).model_dump()
-                            ]
-                        },
-                    }
-                    if request.url.path.endswith("/boundary")
-                    else item
-                ),
-            )
-        ),
+        catalog_transport=httpx2.MockTransport(catalog),
         geoserver_transport=httpx2.MockTransport(feature_info),
     )
     query = _feature_info_query(layer, include_bounds=False)
@@ -226,6 +220,10 @@ def test_catalog_inspection_chooses_geometry_from_current_asset_permissions(
             assert feature["id"] == "parcels.7" and feature["properties"] == {
                 "name": "Habitat"
             }
+        assert sorted(call.args[0].url.path for call in catalog.call_args_list) == [
+            f"/collections/{identity[0]}/items/{name}"
+            for name in ("basins", "boundary")
+        ]
 
 
 @pytest.mark.parametrize(

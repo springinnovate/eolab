@@ -67,9 +67,9 @@ from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFi
 from eolab_app.catalog.data_permissions import (
     CatalogPermissionDenied,
     catalog_read_scope,
-    can_download_catalog_source,
     require_catalog_use,
 )
+from eolab_app.catalog.rule_cache import CatalogRuleCache
 from eolab_app.routes.catalog_permissions import (
     CatalogPermissionMiddleware,
     create_jobs_catalog_router,
@@ -85,7 +85,6 @@ from eolab_app.catalog.scanner import ScanManager
 from eolab_app.catalog.search_counts import number_matched_is_estimated
 from eolab_app.catalog.asset_access import (
     CatalogAttachment,
-    primary_asset_keys,
     resolve_catalog_attachment,
 )
 from eolab_app.catalog.job_access import sign_catalog_request
@@ -312,9 +311,14 @@ def create_app(
         trust_env=False,
         limits=httpx2.Limits(max_connections=10, max_keepalive_connections=5),
     )
+    lookup_item = partial(
+        read_access_item, catalog_client, app_global_configuration.catalog_internal_url
+    )
+    access_rules = CatalogRuleCache(lookup_item)
     raster_catalog = StacRasterCatalog(
         catalog_client,
         app_global_configuration.catalog_internal_url,
+        access_rules,
     )
     raster_source_resolver = MountedRasterResolver(
         app_global_configuration.scan_mount_path
@@ -325,7 +329,7 @@ def create_app(
     )
     published_rasters = PublishedRasterRegistry()
     vector_catalog = StacVectorCatalog(
-        catalog_client, app_global_configuration.catalog_internal_url
+        catalog_client, app_global_configuration.catalog_internal_url, access_rules
     )
     vector_source_resolver = MountedVectorResolver(
         app_global_configuration.scan_mount_path
@@ -430,9 +434,6 @@ def create_app(
         key_daily_calls=app_global_configuration.ask_key_daily_calls,
     )
     ask_adviser = AskAdviser(ask_settings, ask_client, ask_allowance.reserve)
-    lookup_item = partial(
-        read_access_item, catalog_client, app_global_configuration.catalog_internal_url
-    )
 
     async def lookup_pin_item(collection: str, item_id: str) -> dict[str, Any] | None:
         """Read a pin's source item and report catalog failures to raster readers.
@@ -580,7 +581,7 @@ def create_app(
     async def authorize_map_layers(
         layer_names: tuple[str, ...], request: Request
     ) -> bool:
-        """Authorize map sources and limit vector feature information to this browser's access.
+        """Check this visitor's current grants against the registered sources' rules.
 
         Args:
             layer_names: Validated layer identities requested for WMS or composition.
@@ -590,7 +591,8 @@ def create_app(
             Whether the response contains any private source.
 
         Raises:
-            HTTPException: If ownership, expiry or file availability rejects access.
+            CatalogPermissionDenied: A dataset was withdrawn or its rules deny access.
+            HTTPException: Ownership, expiry or source availability rejects access.
         """
         try:
             vector_inputs = [published_vectors.private_inputs(name) for name in layer_names]
@@ -614,25 +616,23 @@ def create_app(
                 if (identity := published_rasters.catalog_item(name))
             }
             operation = getattr(request.state, "catalog_map_operation", "view")
-            for collection, item_id in targets | predicates:
+            for identity in targets | predicates:
                 try:
-                    item = await read_access_item(catalog_client, app_global_configuration.catalog_internal_url, collection, item_id)
+                    rules = await access_rules.for_layer(identity)
                 except (httpx2.HTTPError, ValueError) as error:
                     raise HTTPException(503, "Catalog access is temporarily unavailable.") from error
-                if item is None:
+                if rules is None:
                     raise CatalogPermissionDenied("This dataset is no longer available.")
-                identity = (collection, item_id)
                 actions = {operation} if identity in targets else set()
                 if identity in predicates:
                     actions.add("analyze")
                 for action in actions:
-                    for asset in (None, *primary_asset_keys(item)):
-                        guarded = await require_catalog_use(item, action, asset)
-                        private = private or guarded
+                    guarded = await rules.require(action)
+                    private = private or guarded
                 if (
                     operation == "analyze"
                     and identity in vector_targets
-                    and not await can_download_catalog_source(item)
+                    and not await rules.can_download()
                 ):
                     request.state.vector_feature_bounds_only = True
             upload_owner = None
@@ -805,10 +805,6 @@ def create_app(
                     "Retained upload cleanup will retry."
                 )
 
-    vector_catalog = StacVectorCatalog(
-        catalog_client,
-        app_global_configuration.catalog_internal_url,
-    )
     vector_source_resolver = MountedVectorResolver(
         app_global_configuration.scan_mount_path
     )
@@ -1218,6 +1214,7 @@ def create_app(
             vector_assessment_finalizer,
         )),
         items_updated=refresh_temporal_items,
+        catalog_changes=access_rules.writing,
         reconciler=MissingItemReconciler(
             app_global_configuration.scan_mount_path,
             catalog_database,

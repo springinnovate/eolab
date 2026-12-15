@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -70,6 +71,7 @@ class ScanManager:
         items_updated: (
             Callable[[tuple[tuple[str, str], ...]], Awaitable[None]] | None
         ) = None,
+        catalog_changes: Callable[[], AbstractContextManager[None]] = nullcontext,
         error_detail_limit: int = DEFAULT_SCAN_ERROR_DETAIL_LIMIT,
     ) -> None:
         """Configure the scanner and its bounded phase collaborators.
@@ -92,6 +94,8 @@ class ScanManager:
             items_updated: Optional callback receiving Collection and Item IDs
                 written or retired after successful publication, for refreshing
                 dependent caches.
+            catalog_changes: Scope covering all writes, reconciliation and
+                cleanup, including partial changes during a failed scan.
             error_detail_limit: Maximum individual failure details retained in
                 the public scan status.
 
@@ -120,6 +124,7 @@ class ScanManager:
         )
         self.item_finalizer = item_finalizer
         self.items_updated = items_updated
+        self.catalog_changes = catalog_changes
         self.reconciler = reconciler or MissingItemReconciler(
             source_root,
             catalog_database,
@@ -184,6 +189,11 @@ class ScanManager:
                     self._finish_status()
 
     async def _run(self) -> None:
+        """Keep Catalog readers informed until all scan writes have stopped."""
+        with self.catalog_changes():
+            await self._scan()
+
+    async def _scan(self) -> None:
         """Execute inventory, discovery, indexing, reconciliation, and cleanup."""
         reconciliation_task: asyncio.Task[int] | None = None
         try:
