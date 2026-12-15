@@ -3599,6 +3599,10 @@ div.chart-tooltip {
     width: calc(var(--layer-column-width) - 2px);
   }
 }
+/* Finish the layout before focus returns to Add data, even during the global 0.01ms transitions. */
+@media (prefers-reduced-motion: reduce) {
+  #map-layers-heading, .add-data-actions { transition-property: none; }
+}
 @media (prefers-reduced-motion: no-preference) {
   #map-layers-heading { transition: width var(--catalog-slide); }
   #close-add-data { transition: width var(--catalog-slide), display var(--catalog-slide) allow-discrete; }
