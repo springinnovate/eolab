@@ -3173,7 +3173,16 @@ div.chart-tooltip {
   top: -7.35px;
   left: -8px;
   width: 20px;
-  pointer-events: none;
+}
+
+#app-title-hat img {
+  display: block;
+  width: 100%;
+}
+
+#app-title-hat:focus-visible {
+  border-radius: 50%;
+  outline-offset: -1px;
 }
 
 /* A subtitle moves the title closer to the panel edge. Keep the brim on the first letter. */
