@@ -933,7 +933,7 @@
       check(inspection.activeTool === "filter" && isReachable(chooser), "Closing a task lost the retained layer filter");
     }
 
-    /** Check that a compact row keeps its filename and controls aligned and both buttons toggle the same actions.
+    /** Check the compact row, its actions and the full name when editing.
      * @param {HTMLElement} row First rendered layer row.
      * @param {string} filename Expected complete source name.
      * @returns {void}
@@ -976,6 +976,25 @@
       check(commands.at(-1).textContent.trim() === "Remove from map", "Remove must come last");
       more.click();
       check(menu.hidden, "More must close the actions opened by the layer name");
+      rename.click();
+      const editor = document.querySelector("#raster-layer-list .map-layer-name-editor");
+      const field = editor.querySelector('[data-layer-action="rename"]');
+      const save = editor.querySelector("button");
+      check(document.activeElement === field && field.value === filename &&
+        field.selectionStart === 0 && field.selectionEnd === filename.length,
+        "Rename must select the complete filename");
+      check(field.scrollWidth <= field.clientWidth + 1 && field.scrollHeight <= field.clientHeight + 1,
+        "Rename must show the entire existing filename without scrolling");
+      field.value = "W".repeat(160);
+      field.dispatchEvent(new Event("input", {bubbles: true}));
+      const bounds = field.getBoundingClientRect();
+      check(field.value.length === 160 && field.scrollWidth <= field.clientWidth + 1 &&
+        field.scrollHeight <= field.clientHeight + 1 && bounds.top >= 0 && bounds.bottom <= innerHeight &&
+        isReachable(field) && isReachable(save),
+        "The entire 160-character name and Save must stay visible in the workspace");
+      field.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      check(document.activeElement === document.querySelector('#raster-layer-list button[data-layer-action="rename"]'),
+        "Cancelling the rename must focus the pencil");
     }
 
     /** Check the gradient scale, stop selection and editing controls in the open raster editor.

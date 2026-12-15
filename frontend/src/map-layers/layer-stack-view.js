@@ -221,7 +221,7 @@ export class MapLayerStackView {
         this.legends = new Map();
         /** @type {Map<string,LayerActions>} Commands and disclosure state for each retained layer. */
         this.details = new Map();
-        /** @type {{key:string,form:HTMLFormElement,input:HTMLInputElement,error:HTMLParagraphElement,updatePreview:()=>void}|null} Draft and selection preview retained across row refreshes. */
+        /** @type {{key:string,form:HTMLFormElement,input:HTMLTextAreaElement,error:HTMLParagraphElement,updatePreview:()=>void}|null} Draft and selection preview retained across row refreshes. */
         this.renameEditor = null;
         this.layers = [];
         this.activeKey = null;
@@ -399,6 +399,7 @@ export class MapLayerStackView {
         this.details.clear();
         this.removalCards.clear();
         this.restoringCard = null;
+        this.renameEditor?.form.hidePopover();
         this.renameEditor = null;
     }
 
@@ -499,6 +500,8 @@ export class MapLayerStackView {
             row.prepend(heading);
         });
         this.list.replaceChildren(...display.map(card => card.row));
+        // Moving the form into a rebuilt row closes its native popover.
+        this.renameEditor?.form.showPopover();
         if (this.lasso.key !== null) this.setLassoTarget(this.lasso.key, this.lasso.keys, this.lasso.count);
         this.root.hidden = display.length === 0;
         if (preserveViewport) {
@@ -1184,7 +1187,8 @@ export class MapLayerStackView {
     }
 
     /**
-     * Replace the name with a selected text field. Enter or the check mark saves and Escape cancels.
+     * Select the full layer name in a wrapping field above the scrolling list.
+     * Enter or the check mark saves one name and Escape cancels.
      * Keep the draft and focus across layer updates. Preview selection details and
      * copy numbers separately so only the editable name is saved.
      * @param {MapLayerStackSnapshot} layer Layer whose display name the user wants to change.
@@ -1193,8 +1197,9 @@ export class MapLayerStackView {
     #openRenameEditor(layer) {
         const form = this.documentContext.createElement("form");
         form.className = "map-layer-name-editor";
-        const input = this.documentContext.createElement("input");
-        input.type = "text";
+        form.popover = "manual";
+        const input = this.documentContext.createElement("textarea");
+        input.rows = 1;
         input.value = layer.nameSuffix === undefined ? layer.label : layer.customName ?? layer.sourceName;
         input.dataset.layerKey = layer.key;
         input.dataset.layerAction = "rename";
@@ -1207,6 +1212,8 @@ export class MapLayerStackView {
         error.hidden = true;
         input.setAttribute("aria-describedby", error.id);
         input.addEventListener("input", () => {
+            // Keep pasted lines in one name. Only the field's visual wrapping should change.
+            if (input.value.includes("\n")) input.value = input.value.replaceAll("\n", " ");
             error.hidden = true;
             error.textContent = "";
             input.removeAttribute("aria-invalid");
@@ -1231,6 +1238,12 @@ export class MapLayerStackView {
             input.addEventListener("input", updatePreview);
         }
         form.addEventListener("submit", event => { event.preventDefault(); this.#saveLayerName(input.value); });
+        input.addEventListener("keydown", event => {
+            if (event.key === "Enter" && !event.isComposing) {
+                event.preventDefault();
+                form.requestSubmit();
+            }
+        });
         form.addEventListener("keydown", event => {
             if (event.key === "Escape" && !event.isComposing) {
                 event.preventDefault(); event.stopPropagation(); this.#closeRenameEditor();
@@ -1239,6 +1252,8 @@ export class MapLayerStackView {
         this.#toggleDetails(layer.key, false);
         this.renameEditor = { key: layer.key, form, input, error, updatePreview };
         this.render(this.layers, this.activeKey, {key: layer.key, action: "rename"});
+        // The row can be above the visible list after choosing Rename from a scrolled menu.
+        this.layerRows.get(layer.key).row.scrollIntoView({block: "nearest"});
         input.select?.();
     }
 
