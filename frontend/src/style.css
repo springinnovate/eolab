@@ -3512,7 +3512,6 @@ div.chart-tooltip {
 .panel-content { display: contents; }
 .workspace-destinations {
   --heading-width: calc((var(--layer-column-width) - 2px) * .4);
-  --source-gap: 8px;
   grid-area: 2 / 1 / 3 / -1;
   display: flex;
   border-block: 1px solid var(--border-2);
@@ -3548,6 +3547,7 @@ div.chart-tooltip {
 }
 .add-data-actions {
   display: flex;
+  container: add-data / inline-size;
   flex: 1;
   min-width: 0;
   background: var(--surface-2);
@@ -3572,28 +3572,41 @@ div.chart-tooltip {
   color: var(--brand-press);
   background: color-mix(in srgb, var(--brand) 8%, transparent);
 }
+/* The disclosure fills the space up to the source picker, including the blank part of the bar. */
+.workspace-disclosure { flex: 1; justify-content: space-between; }
 .add-data-label {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding-inline: 13px var(--source-gap);
+  gap: 5px;
+  padding-inline-start: 12px;
 }
-#data-source-name {
-  padding-inline-start: var(--source-gap);
-  border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
+.data-source-toggle { gap: 8px; padding-inline: 10px 15px; }
+.workspace-disclosure > #data-source-name { padding-inline-end: 12px; }
+.add-data-actions:has(.workspace-disclosure[aria-expanded="false"]) #data-source-name {
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 32%, transparent);
 }
-.data-source-toggle { justify-content: center; width: 28px; padding-inline-end: 3px; }
+@container add-data (max-width: 235px) {
+  .workspace-disclosure:not([value="catalog"]) .add-data-label svg { display: none; }
+  .workspace-disclosure:not([value="catalog"]) .add-data-label { padding-inline-start: 8px; }
+  .data-source-toggle { gap: 4px; padding-inline: 0 7px; }
+}
 #close-add-data {
   display: grid;
   place-items: center;
-  align-self: center;
-  margin-inline: auto 6px;
-  width: 30px;
-  height: 28px;
+  flex: none;
+  width: 42px;
+  overflow: clip;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius);
   background: transparent;
-  font: 500 18px/1 var(--font-sans);
+}
+#close-add-data .map-panel-icon {
+  box-sizing: content-box;
+  width: 17px;
+  height: 17px;
+  padding-inline: 12px;
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 27%, transparent);
 }
 /* Move the entire Add data group by growing the heading to the layer column's inner edge. */
 @media (min-width: 626px) {
@@ -3601,14 +3614,23 @@ div.chart-tooltip {
     width: calc(var(--layer-column-width) - 2px);
   }
 }
+/* Finish the layout before focus returns to Add data, even during the global 0.01ms transitions. */
+@media (prefers-reduced-motion: reduce) {
+  #map-layers-heading, .add-data-actions { transition-property: none; }
+}
 @media (prefers-reduced-motion: no-preference) {
   #map-layers-heading { transition: width var(--catalog-slide); }
+  #close-add-data { transition: width var(--catalog-slide), display var(--catalog-slide) allow-discrete; }
+  #close-add-data[hidden] { width: 0; }
+  @starting-style {
+    #close-add-data { width: 0; }
+  }
   .add-data-actions {
     transition: background-color var(--catalog-slide), box-shadow var(--catalog-slide),
       top var(--catalog-slide), margin-inline-start var(--catalog-slide);
   }
 }
-.data-source-toggle .map-panel-icon { width: 12px; height: 12px; flex-basis: 12px; stroke-width: 2.2; }
+.data-source-toggle .map-panel-icon { width: 14px; height: 14px; flex-basis: 14px; stroke-width: 2.2; }
 .add-data-actions:has(:popover-open) .data-source-toggle .map-panel-icon { transform: rotate(180deg); }
 #data-source-options {
   width: 12rem; max-height: calc(100dvh - 16px); padding: 4px;
@@ -3627,18 +3649,13 @@ div.chart-tooltip {
 #data-source-options button[aria-current="true"]::after {
   content: ""; width: 6px; height: 11px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
-@media (max-width: 1099px) {
-  .workspace-disclosure:not([value="catalog"]) .add-data-label svg { display: none; }
-}
 @media (max-width: 903px), (min-width: 960px) and (max-width: 1019px) {
-  .workspace-destinations { --source-gap: 6px; }
   #map-layers-heading { gap: 4px; padding-left: 7px; }
-  #map-layers-heading, .workspace-disclosure { font-size: 13px; }
-  .add-data-label { padding-inline-start: 8px; gap: 3px; }
-  .data-source-toggle { width: 24px; }
+  #map-layers-heading, .workspace-disclosure, .data-source-toggle { font-size: 13px; }
+  .add-data-label { padding-inline-start: 9px; gap: 3px; }
 }
 @media (max-width: 365px), (min-width: 626px) and (max-width: 705px), (min-width: 960px) and (max-width: 999px) {
-  .workspace-destinations { --heading-width: calc(var(--layer-column-width) * .35); --source-gap: 5px; }
+  .workspace-destinations { --heading-width: calc(var(--layer-column-width) * .35); }
   #map-layers-heading .map-panel-icon { display: none; }
 }
 

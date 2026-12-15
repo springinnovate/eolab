@@ -1455,7 +1455,10 @@
       const strip = document.querySelector("#add-data-actions");
       const picker = document.querySelector("#choose-data-source");
       const closedBar = strip.getBoundingClientRect();
-      const pickerOffset = picker.getBoundingClientRect().left - closedBar.left;
+      const sourceName = document.querySelector("#data-source-name");
+      const sourceMenu = document.querySelector("#data-source-options");
+      check(picker.contains(sourceName) && closeData.querySelector("use")?.getAttribute("href") === "#hide-panel-icon",
+        "The source name must open the picker and the header must use the panel hide icon");
 
       /** Inspect the bar halfway through either slide, then wait for the final layout.
        * @returns {Promise<void>} Resolves when the workspace has settled.
@@ -1471,7 +1474,8 @@
           const layers = document.querySelector("#eomap-map-layers-region").getBoundingClientRect();
           check(heading.width > before.width && heading.width < layers.width &&
             (innerWidth > 625 ? bar.left > closedBar.left && bar.left < layers.right : bar.top > heading.top) &&
-            Math.abs(picker.getBoundingClientRect().left - bar.left - pickerOffset) <= 1,
+            Math.abs(picker.getBoundingClientRect().right - closeData.getBoundingClientRect().left) <= 1 &&
+            addData.getBoundingClientRect().left >= bar.left && closeData.getBoundingClientRect().right <= bar.right + 1,
             "The heading must resize smoothly as Add data and the source picker slide together");
         }
         await settleWorkspace();
@@ -1483,8 +1487,6 @@
         "Opening Add data must keep Map layers visible at the same position");
       const search = document.querySelector("#catalog-search");
       check(document.activeElement === search, "Add data must focus catalog search in one click");
-      const sourceName = document.querySelector("#data-source-name");
-      const sourceMenu = document.querySelector("#data-source-options");
       check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
         "Search suggestions cover the Add data bar");
       search.value = "flood";
@@ -1505,9 +1507,12 @@
         check(Math.abs(bar.left - pane.left) <= 1 && Math.abs(bar.right - pane.right) <= 1 &&
           Math.abs(bar.bottom - pane.top) <= 1 && Math.abs(mapLayers.getBoundingClientRect().right - layers.right) <= 1,
           "The full Add data bar must align with its source panel and Map layers must fill its own column");
-        check(addData.getBoundingClientRect().left >= bar.left && picker.getBoundingClientRect().right <=
-          closeData.getBoundingClientRect().left && closeData.getBoundingClientRect().right <= bar.right,
-          "The Add data button, source picker and close button must fit together above the results");
+        const toggle = addData.getBoundingClientRect(), menuButton = picker.getBoundingClientRect();
+        const hide = closeData.getBoundingClientRect();
+        check(Math.abs(toggle.left - bar.left) <= 1 && Math.abs(toggle.right - menuButton.left) <= 1 &&
+          Math.abs(menuButton.right - hide.left) <= 1 && Math.abs(hide.right - bar.right) <= 1 &&
+          addData.contains(document.elementFromPoint(menuButton.left - 3, toggle.top + toggle.height / 2)),
+          "The picker must sit next to Hide and the rest of the header must toggle Add data");
         if (innerWidth > 625) {
           check(bar.left > closedBar.left && layers.right <= pane.left + 1, "Add data must move past Map layers");
         } else check(layers.bottom <= bar.top, "On phones the Add data bar belongs below Map layers");
@@ -1517,7 +1522,8 @@
         ["uploads", "Your uploads", "find-upload"], ["shared", "Shared layers", "find-shared-layer"],
         ["drawings", "Drawing layers", "find-drawing"],
       ]) {
-        picker.click();
+        picker.focus();
+        sourceName.click();
         const choice = sourceMenu.querySelector(`button[value="${source}"]`);
         check(isReachable(choice), `Cannot choose ${name} from Map layers`);
         choice.click();
@@ -1576,7 +1582,29 @@
       const compact = mapLayers.getBoundingClientRect();
       check(Math.abs(returned.left - closedBar.left) <= 1 && Math.abs(returned.top - compact.top) <= 1 &&
         Math.abs(returned.width - closedBar.width) <= 1 && Math.abs(compact.width - before.width) <= 1,
-        "Closing with × must return the whole Add data bar beside the compact Map layers heading");
+        "Hiding Add data must return the whole bar beside the compact Map layers heading");
+      picker.click();
+      check(!catalogPane.hidden && sourceMenu.matches(":popover-open"),
+        "Opening the source menu must immediately reveal the current source");
+      await settleWorkspace();
+      const currentChoice = sourceMenu.querySelector('[aria-current="true"]');
+      check(document.activeElement === currentChoice && isReachable(currentChoice) && resultsScroll.scrollTop === catalogPosition,
+        "Opening the menu must keep the current choice focused and retain the catalog reading position");
+      currentChoice.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      check(!catalogPane.hidden && !sourceMenu.matches(":popover-open") && document.activeElement === picker,
+        "Dismissing the menu must leave the data visible");
+      const toggle = addData.getBoundingClientRect();
+      document.elementFromPoint(toggle.right - 3, toggle.top + toggle.height / 2).click();
+      check(catalogPane.hidden, "Clicking the empty space beside the source name must hide Add data");
+      await settleWorkspace();
+      picker.focus();
+      picker.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
+      check(!catalogPane.hidden && document.activeElement === currentChoice,
+        "Opening the menu with the keyboard must reveal the source and focus its current choice");
+      currentChoice.click();
+      check(document.activeElement === search && search.value === "flood", "Selecting Catalog must return to the existing search");
+      closeData.click();
+      await settleWorkspace();
       const filename = "avoided_sdwa_health_costs_raster_projected_coged.tif";
       const layers = Array.from({length: 36}, (_, index) => ({
         key: `observation-${index}`, label: index === 0 ? filename : `Rainfall observation ${index}`,
