@@ -1063,14 +1063,14 @@ async function initializeCatalog(
         } catch { return null; }
     }
     const pins = new RasterPins({
-        doc: document, authoring: !isSharedViewer,
+        doc: document, canSave: () => visitorAvailability.mapContents,
         record: key => mapLayerController.getRecord(key),
         display: (source, lifecycle, presentation) => rasterVisualization.showSource(source, lifecycle, presentation),
         reveal: key => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(key); },
         notify: (message, failed) => failed ? mapLayerStackView.setStatus(message) : mapLayerStackView.announceStatus(message),
         changed: () => savedMapViewController?.refreshEditorPins(),
     });
-    const showPin = isSharedViewer ? undefined : pins.offer.bind(pins);
+    const showPin = pins.offer.bind(pins);
     const timeline = new TemporalScrubber(document.querySelector("#temporal-scrubber"), {
         viewport: calculationViewport,
         showPin,
@@ -2306,6 +2306,7 @@ async function initializeCatalog(
          * @return {Promise<void>} Completion after current-view cleanup, or supersession.
          */
         beforeRestore: async isCurrent => {
+            pins.discardPendingSaves();
             askPanel?.resetContext();
             pointInspection.clear();
             await annotationsReady;

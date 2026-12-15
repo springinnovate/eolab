@@ -166,8 +166,9 @@ function timelineSaveControls() {
         const label = doc.createElement("span");
         label.textContent = "Save to Map layers";
         doc.querySelector("#pin-" + kind).append(label);
+        doc.querySelector("#pin-" + kind).hidden = true;
     }
-    const pins = new RasterPins({doc, authoring: true, changed() {}, reveal: key => revealed.push(key),
+    const pins = new RasterPins({doc, canSave: () => true, changed() {}, reveal: key => revealed.push(key),
         notify: (message, error) => notices.push({message, error}),
         record: () => ({entry: {opacity: 0.55}, adapter: {exportSavedState: () => ({palette: "blue"})}}),
         display: async (raster, lifecycle, presentation) => {
@@ -189,6 +190,7 @@ test("saving a paused observation keeps its date and reveals only the matching h
     t.after(() => widget.destroy());
     assert.equal(button.disabled, true);
     drawn(jan[0]);
+    assert.equal(button.hidden, false, "Map layers is available for the displayed observation");
     controls.play.click();
     assert.equal(button.disabled, true);
     assert.match(controls.saveHint.textContent, /Pause to save/);
@@ -299,6 +301,29 @@ test("an early save finishes its own summary once, even when the next statistic 
     added[1].lifecycle.removed();
     assert.equal(label.textContent, "Save to Map layers");
     assert.equal(button.disabled, false);
+});
+
+test("a time range saved before reset cannot reappear on the new map", async t => {
+    const {doc, pins, added, notices} = timelineSaveControls();
+    const preparing = doc.querySelector("#preparing-pins");
+    const oldCopy = Promise.withResolvers(), removed = [];
+    const pinId = "a".repeat(32);
+    t.mock.method(globalThis, "fetch", async (url, {method}) => {
+        if (method === "POST") return oldCopy.promise;
+        removed.push([method, url]);
+        return new Response(null, {status: 204});
+    });
+    pins.offer("summary", {key: "rain", name: "Rain", detail: "Sum, 2020–2022", requestId: "first",
+        withSource: copy => copy({kind: "runArtifact", jobId: "job", artifactId: "sum"})});
+    const saving = pins.capture("summary");
+    assert.equal(preparing.children.length, 1);
+    pins.discardPendingSaves();
+    assert.equal(preparing.children.length, 0);
+    oldCopy.resolve(Response.json({pinId, shared: false, metadata: {kind: "summary", name: "Rain", grid: {}}}));
+    await saving;
+    assert.deepEqual(added, []);
+    assert.deepEqual(notices, []);
+    assert.deepEqual(removed, [["DELETE", "/api/raster-pins/" + pinId]]);
 });
 
 test("range navigation follows the latest edits, stops stale areas and keeps one live raster", async t => {

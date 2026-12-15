@@ -93,7 +93,7 @@
     }
 
     /** Check timeline navigation and saving an observation or a range that is still calculating.
-     * @param {RasterPins} pins Authoring controls shared with the heat map.
+     * @param {RasterPins} pins Save controls shared with the heat map.
      * @returns {Promise<void>} Completion after the map has laid out each state.
      * @throws {Error} If controls move, become unreachable or fail to update the requested range.
      */
@@ -1129,7 +1129,7 @@
     /** Check both mode bars, cutoff editing and the locked workspace with a pending calculator result.
      * @param {EomapLayoutController} layout Workspace mounted in the real application shell.
      * @param {MapInspectionController} inspection Tool dock mounted beside the workspace.
-     * @param {RasterPins} pins Authoring controls shared with the timeline.
+     * @param {RasterPins} pins Save controls shared with the Timeline.
      * @returns {Promise<void>} Resolves after the ordinary workspace is restored.
      * @throws {Error} If the bars disagree or a control cannot be used in its intended mode.
      */
@@ -1457,14 +1457,17 @@
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       const catalogOnly = new URLSearchParams(location.search).has("catalog");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
-      const visitor = new RasterPins({doc: document, authoring: false});
-      visitor.offer("observation", {name: "Rainfall", detail: "2 Jan 2000"});
-      check(["pin-observation", "pin-summary", "timeline-save-help"].every(id => document.getElementById(id).hidden),
-        "Visitors must not see the timeline save controls");
+      let mapLayersAvailable = false;
       const pins = new RasterPins({
-        doc: document, authoring: true, notify() {}, changed() {}, display: async () => null,
+        doc: document, canSave: () => mapLayersAvailable, notify() {}, changed() {}, display: async () => null,
         record: () => ({entry: {opacity: 1}, adapter: {exportSavedState: () => ({})}}),
       });
+      for (const kind of ["observation", "summary", "heat"]) {
+        pins.offer(kind, {name: "Rainfall", detail: "2 Jan 2000"});
+      }
+      check(["pin-observation", "pin-summary", "pin-heat", "timeline-save-help", "heat-save-help"]
+        .every(id => document.getElementById(id).hidden), "Hide saves until the map allows access to Map layers");
+      mapLayersAvailable = true;
       if (!heatMapOnly && !catalogOnly) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
       if (!heatMapOnly && !catalogOnly) await checkEditorPins();
