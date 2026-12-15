@@ -1062,6 +1062,55 @@ test("shared viewer restores its starting presentation and never reads or writes
   assert.equal(storage.serialized, "private map");
 });
 
+test("a visitor's private raster copies reopen on this map and only a successful reset discards them", async t => {
+  const saved = emptySavedMap(10, 20, 6), view = createView(), visitorStorage = createStorage();
+  const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const published = {pinId: "f".repeat(32), visible: true, opacity: 1, isCustom: true, style};
+  const publication = createNamedMapFixture({...saved, layers: [published],
+    visitorControls: {version: 1, choices: {workspacePanels: true, mapContents: true}}});
+  const records = [], removed = [];
+  const controller = createController({...publication.viewer, view, visitorStorage,
+    viewerVersion: "1", viewerOrigin: saved.viewer.origin, viewport: {restore() {}},
+    catalogVisualization: {clear() { records.length = 0; }},
+    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    pinForRecord: record => record.pin, removePin: id => removed.push(id),
+    restorePin: async layer => {
+      const {pinId, ...entry} = layer;
+      records.push({pin: {pinId, shared: pinId === published.pinId}, entry: {...entry, key: pinId, item: null},
+        adapter: {exportSavedState: () => layer.style}});
+      return pinId;
+    },
+  });
+  t.after(() => controller.destroy());
+  await controller.restoreStartupView();
+  const additions = ["heat", "observation", "summary"].map((kind, i) => ({
+    pin: {pinId: String(i + 1).repeat(32), shared: false, metadata: {kind}},
+    entry: {key: kind, item: null, customName: "Rain " + kind, visible: i === 1, opacity: 0.5, isCustom: true},
+    adapter: {exportSavedState: () => style},
+  }));
+  records.unshift(...additions);
+  controller.scheduleRemember();
+  controller.flushWorkspace();
+  const ids = additions.map(record => record.pin.pinId);
+  assert.deepEqual(JSON.parse(visitorStorage.read())?.layers.map(layer => layer.pinId), ids);
+  await controller.restoreStartupView();
+  assert.deepEqual(records.map(record => record.pin.pinId), [...ids, published.pinId]);
+  assert.deepEqual(records.map(record => record.entry.visible), [false, true, false, true]);
+  assert.equal(records[0].entry.customName, "Rain heat");
+  const get = t.mock.method(publication.viewer.publicationApi, "get", async () => { throw new Error("Offline"); });
+  await controller.resetView();
+  assert.equal(view.error.message, "Offline");
+  assert.ok(visitorStorage.read());
+  assert.deepEqual(removed, []);
+  get.mock.restore();
+  await controller.resetView();
+  assert.deepEqual(removed, ids);
+  assert.deepEqual(records.map(record => record.pin.pinId), [published.pinId]);
+  assert.equal(visitorStorage.read(), null);
+  assert.equal(publication.record.revision, 1);
+});
+
 test("the current publication controls which private layers reach their source owners", async () => {
   const saved = emptySavedMap(10, 20, 6);
   const polygon = {uploadId: "11111111-1111-4111-8111-111111111111", visible: true, opacity: 0.8,
@@ -1070,21 +1119,25 @@ test("the current publication controls which private layers reach their source o
     style: {kind: "raster", appearanceVersion: 1, mode: "continuous",
       continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null}};
   const catalog = {catalogItem: {collection: "survey", id: "roads"}, visible: true, opacity: 1, style: polygon.style};
-  const added = {...saved, layers: [polygon, mask, catalog],
+  const pin = {pinId: "a".repeat(32), visible: false, opacity: 1, style: mask.style};
+  const added = {...saved, layers: [polygon, mask, catalog, pin],
     visitorControls: {version: 1, choices: {workspacePanels: true, catalog: true}}};
   for (const [choices, expected] of [
     [{workspacePanels: true, polygonUploads: false}, [mask.uploadId]],
     [{workspacePanels: true, rasterUploads: false}, [polygon.uploadId]],
     [{workspacePanels: true, catalog: true, polygonUploads: false, rasterUploads: false}, ["roads"]],
-    [{workspacePanels: false, catalog: true, rasterUploads: true, polygonUploads: true}, []],
+    [{workspacePanels: false, catalog: true, rasterUploads: true, polygonUploads: true, mapContents: true}, []],
+    [{workspacePanels: true, mapContents: true, polygonUploads: false, rasterUploads: false}, [pin.pinId]],
   ]) {
-    const view = createView(), requests = [], visitorStorage = createStorage(serializeSavedMapView(added));
+    const view = createView(), requests = [], removed = [], visitorStorage = createStorage(serializeSavedMapView(added));
     const publication = createNamedMapFixture({...saved, visitorControls: {version: 1, choices}});
     const controller = createController({...publication.viewer, view, visitorStorage,
       viewerVersion: "1", viewerOrigin: saved.viewer.origin, viewport: {restore() {}},
       mapLayers: {retainedRecords: [], commitStaged() {}}, catalogVisualization: {clear() {}},
       catalogItems: {async get(item) { requests.push(item.id); throw new Error("Access denied"); }},
       restoreUpload: async layer => { requests.push(layer.uploadId); throw new Error("Upload expired"); },
+      restorePin: async layer => { requests.push(layer.pinId); throw new Error("Access denied"); },
+      removePin: id => removed.push(id),
     });
     await controller.restoreStartupView();
     assert.deepEqual(requests, expected);
@@ -1094,7 +1147,12 @@ test("the current publication controls which private layers reach their source o
     controller.scheduleRemember();
     controller.flushWorkspace();
     const retained = JSON.parse(visitorStorage.read())?.layers ?? [];
-    assert.deepEqual(retained.map(layer => layer.uploadId ?? layer.catalogItem.id), expected);
+    assert.deepEqual(retained.map(layer => layer.uploadId ?? layer.pinId ?? layer.catalogItem.id), expected);
+    assert.deepEqual(removed, [], "Losing access must not delete a private copy");
+    if (expected.includes(pin.pinId)) {
+      controller.removeUnavailableLayer(retained.findIndex(layer => layer.pinId === pin.pinId));
+      assert.deepEqual(removed, [pin.pinId]);
+    }
     controller.destroy();
   }
 });

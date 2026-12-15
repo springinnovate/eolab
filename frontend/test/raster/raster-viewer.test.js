@@ -6295,7 +6295,7 @@ function resultWorkspace(h, storage) {
     const callbacks = new Function("mapLayerController", "outputLayers", "rasterVisualization", "vectorMapLayerAdapter",
         "annotations", "annotationsReady", "askPanel", "pointInspection", "clearCatalogSelection", "pins", "restoreSavedUpload",
         `return ({${composition}});`)(h.mapLayers, h.owner, h.viewer, {}, {prepareDrawingMapRestore() {}}, null,
-        null, {clear() {}}, () => {}, {layers: new Map()}, null);
+        null, {clear() {}}, () => {}, {layers: new Map(), discardPendingSaves: () => {}}, null);
     const clock = createManualClock(), publication = createNamedMapFixture();
     const initialViewport = {center: {latitude: 22, longitude: 78}, zoom: 6};
     const controller = new SavedMapViewController({...callbacks, ...publication.author, storage, initialViewport,

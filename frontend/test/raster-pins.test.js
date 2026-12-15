@@ -29,6 +29,7 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
         const label = doc.createElement("span");
         label.textContent = "Save to Map layers";
         doc.querySelector("#pin-" + kind).append(label);
+        doc.querySelector("#pin-" + kind).hidden = true;
     }
     const button = doc.querySelector("#pin-heat"), label = button.querySelector("span");
     const selection = {name: "Heat map · 90th percentile", detail: "At least 1 of 3 matching rasters",
@@ -37,14 +38,19 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
         minimum: 1, ...heatMapStyle(3, 1)};
     const stored = Promise.withResolvers();
     t.mock.method(globalThis, "fetch", async () => stored.promise);
-    let layer;
-    const pins = new RasterPins({doc, authoring: true, changed() {}, record: () => null,
+    let layer, mapLayersAvailable = false;
+    const pins = new RasterPins({doc, canSave: () => mapLayersAvailable, changed() {}, record: () => null,
         notify: message => notices.push(message), display: async (raster, lifecycle, presentation) => {
             layer = {raster, lifecycle, presentation};
             return {entry: {key: presentation.key}};
         }});
+    pins.offer("heat", selection);
+    assert.ok(button.hidden && button.disabled, "A map without Map layers has no save destination");
+    assert.ok(doc.querySelector("#heat-save-help").hidden);
+    mapLayersAvailable = true;
     pins.offer("heat", null);
-    assert.ok(button.disabled && !button.hidden);
+    assert.ok(button.disabled && !button.hidden, "Show Save as soon as Map layers is available");
+    assert.equal(doc.querySelector("#heat-save-help").hidden, false);
     pins.offer("heat", selection);
     assert.equal(button.disabled, false);
     const saving = pins.capture("heat");
@@ -94,7 +100,7 @@ test("restored views use their saved identity and only the final removal deletes
         return Response.json({pinId, shared: false, metadata: {
             name: "Rain", detail: "Mean, May 2024", grid: {bounds: [77,20,79,24]}, kind: "summary"}});
     });
-    const pins = new RasterPins({authoring: false, changed() {}, record: key => records.get(key),
+    const pins = new RasterPins({changed() {}, record: key => records.get(key),
         notify: message => notices.push(message), display: async (raster, lifecycle, presentation) => {
             const record = {entry: {key: presentation.key}, raster, lifecycle, presentation};
             records.set(presentation.key, record);
@@ -121,7 +127,7 @@ test("restored views use their saved identity and only the final removal deletes
 
 test("compact cards start with the date or summary so pins from the same long dataset stay distinct", async () => {
     const labels = [];
-    const pins = new RasterPins({authoring: false, changed() {}, display: async (raster, lifecycle, presentation) => {
+    const pins = new RasterPins({changed() {}, display: async (raster, lifecycle, presentation) => {
         labels.push(presentation.sourceName);
         return {entry: {key: presentation.key}};
     }});

@@ -134,6 +134,8 @@ In **Tools → Settings**, turn on **Remember your workspace** to reopen your ma
 
 Choose **Publish map** from your workspace or a map you opened. If the shared map has no side panel, look in **Settings**. **Publish a new map** gives you new links and leaves the original unchanged. To keep an existing shared link, choose **Replace an existing map**, paste its **Private edit link** and check the map title and URL. Review the layers and visitor access before choosing **Save changes for everyone**. Keep the private edit link safe. Anyone with it can change or delete the map.
 
+On a shared map, **Save to Map layers** works for Timeline dates, time ranges and heat maps when the publisher allows **Map layers**. Your private copies start hidden. With **Remember your workspace** on, they reopen at the same link in this browser for up to a year. **Reset to base map** deletes those copies.
+
 **Multi-raster heat maps.** Count how many layers meet their thresholds at each pixel. Red marks areas of Nepal at or above the 90th percentile for all three measures — ground shaking hazard, earthquake-triggered landslide frequency and human footprint.
 
 Choose **Save to Map layers** beside **Heat map** to keep a private copy. Choose **Exit heat map**, then turn on the copy in **Map layers**.

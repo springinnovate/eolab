@@ -60,6 +60,7 @@ function unavailableLayerLabel(layer) {
  * @return {boolean} Whether this kind of addition can be remembered or reopened.
  */
 function allowsVisitorLayer(layer, controls) {
+    if (layer.pinId) return controls.mapContents;
     if (layer.catalogItem || layer.temporalSource) return controls.catalog;
     if (layer.uploadId) return layer.style.kind === "raster" ? controls.rasterUploads : controls.polygonUploads;
     return Boolean(layer.runArtifact);
@@ -368,6 +369,7 @@ export class SavedMapViewController {
 
     /**
      * Read the current named map before reopening any private additions above it.
+     * A visitor reset releases private raster copies only after the new map opens.
      * Keep unavailable dataset references in a protected draft so an unrelated edit
      * cannot remove the password when a layer fails to load.
      * @param {Object} [options] Visitor startup or reset.
@@ -397,6 +399,7 @@ export class SavedMapViewController {
                 visitor.addedCount = additions.length;
                 openingView = {...saved.view, layers: [...additions, ...saved.view.layers]};
             }
+            const discardedPins = reset ? this.#collectPrivatePinIds() : [];
             const total = openingView.layers.length;
             let checked = 0;
             this.view.showLayerProgress(checked, total);
@@ -408,7 +411,10 @@ export class SavedMapViewController {
             if (report === null || this.destroyed || generation !== this.restoreGeneration) return;
             this.visitorWorkspace = visitor;
             this.allowPublishing = true;
-            if (reset) this.visitorStorage?.clear();
+            if (reset) {
+                this.visitorStorage?.clear();
+                for (const id of discardedPins) this.removePin(id);
+            }
             this.view.showResults(report);
             if (visitor && this.onVisitorChanges) {
                 this.#reportVisitorChanges(this.mapLayers.snapshots(), reset && report.loaded === total && !report.details.length);
@@ -657,6 +663,31 @@ export class SavedMapViewController {
         this.#queueRemember();
     }
 
+    /** Identify a private copy that this browser can discard even if its source no longer opens.
+     * @param {{layer:Object,origin:string,published?:boolean}} entry Unavailable layer and its original site.
+     * @return {string|undefined} Local private raster ID, excluding publisher and foreign layers.
+     */
+    #getUnavailablePrivatePinId({layer, origin, published}) {
+        if (origin !== this.viewerOrigin) return;
+        if (!this.namedMapSlug || (this.visitorWorkspace && !published)) return layer.pinId;
+    }
+
+    /** Collect the private raster copies that will leave this map on reset.
+     * @return {Set<string>} One ID per copy, including unavailable layers saved by this browser.
+     */
+    #collectPrivatePinIds() {
+        const ids = new Set();
+        for (const record of this.mapLayers.retainedRecords) {
+            const pin = this.pinForRecord(record);
+            if (pin && !pin.shared) ids.add(pin.pinId);
+        }
+        for (const entry of this.unavailableLayers) {
+            const id = this.#getUnavailablePrivatePinId(entry);
+            if (id) ids.add(id);
+        }
+        return ids;
+    }
+
     /** Release private raster copies only after the previous map can no longer be restored.
      * @return {void}
      */
@@ -711,9 +742,8 @@ export class SavedMapViewController {
         const removed = this.unavailableLayers.find(entry => entry.index === index);
         if (!removed) return;
         this.unavailableLayers = this.unavailableLayers.filter(entry => entry.index !== index);
-        const id = removed.layer.pinId;
-        if (id && removed.origin === this.viewerOrigin && !this.namedMapSlug &&
-            !this.unavailableLayers.some(entry => entry.layer.pinId === id)) this.removePin(id);
+        const id = this.#getUnavailablePrivatePinId(removed);
+        if (id && !this.unavailableLayers.some(entry => entry.layer.pinId === id)) this.removePin(id);
         for (const entry of this.unavailableLayers) if (entry.index > index) entry.index -= 1;
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
         this.showUnavailableLayers();
@@ -742,14 +772,7 @@ export class SavedMapViewController {
         let drawings = null;
         try {
             const previousView = this.#snapshotCurrentView();
-            const privatePins = new Set();
-            for (const record of this.mapLayers.retainedRecords) {
-                const pin = this.pinForRecord(record);
-                if (pin && !pin.shared) privatePins.add(pin.pinId);
-            }
-            for (const {layer, origin} of this.unavailableLayers) {
-                if (layer.pinId && origin === this.viewerOrigin && !this.namedMapSlug) privatePins.add(layer.pinId);
-            }
+            const privatePins = this.#collectPrivatePinIds();
             const retained = new WeakSet(this.mapLayers.retainedRecords);
             const isCurrent = () => !this.destroyed && restoreGeneration === this.restoreGeneration;
             if (!this.editPublishedMap) drawings = await this.resetPersonalDrawings(isCurrent);

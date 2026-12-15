@@ -61,29 +61,36 @@ export function heatPinAppearance({style, thresholds, rules}) {
 
 /** Own the small capture buttons and associate pin metadata with retained map cards. */
 export class RasterPins {
-    /** Bind authoring controls to the ordinary map layer lifecycle.
-     * @param {{doc:Document,authoring:boolean,display:Function,record:Function,
-     * reveal?:(key:string)=>void,notify:(message:string,failed?:boolean)=>void,changed:()=>void}} options
-     * Authoring document, raster display and lookup, status and layer-change callbacks.
-     * Authors can reveal a saved timeline row without changing its visibility.
+    /** A map replacement ends all saves requested on the previous map. */
+    #pendingSaves = new AbortController();
+
+    /** Connect private raster saves to Map layers for the current map.
+     * @param {Object} options Map controls and layer lifecycle callbacks.
+     * @param {Document} [options.doc] Application document. Omit for restoration alone.
+     * @param {()=>boolean} [options.canSave] Required with doc. Check current access to Map layers on each update.
+     * @param {(raster:Object,lifecycle:Object,presentation:Object)=>Promise<Object|null>} options.display Attach the saved raster.
+     * @param {(key:string)=>Object|null} options.record Look up a retained layer by its map key.
+     * @param {(key:string)=>void} [options.reveal] Locate the saved Timeline layer without changing visibility.
+     * @param {(message:string,failed?:boolean)=>void} options.notify Report a completed save or failure.
+     * @param {()=>void} options.changed Refresh the available copies after adding or removing a layer.
      */
-    constructor({doc, display, record, reveal, notify, changed, authoring}) {
+    constructor({doc, display, record, reveal, notify, changed, canSave}) {
         this.display = display;
         this.record = record;
         this.notify = notify;
         this.changed = changed;
         this.layers = new Map();
         this.buttons = new Map();
-        if (!authoring) return;
+        if (!doc) return;
+        this.canSave = canSave;
         this.preparing = doc.querySelector("#preparing-pins");
         for (const kind of ["observation", "summary", "heat"]) {
             const button = doc.querySelector("#pin-" + kind);
             const label = button.querySelector("span");
-            this.buttons.set(kind, {button, label, caption: label.textContent, current: null, pending: new Set()});
+            const help = doc.querySelector(kind === "heat" ? "#heat-save-help" : "#timeline-save-help");
+            this.buttons.set(kind, {button, help, label, caption: label.textContent, current: null, pending: new Set()});
             button.addEventListener("click", () => this.capture(kind));
         }
-        doc.querySelector("#heat-save-help").hidden = false;
-        doc.querySelector("#timeline-save-help").hidden = false;
         doc.querySelector("#reveal-timeline-layer").addEventListener("click", () => {
             const key = this.buttons.get("summary").savedKey ?? this.buttons.get("observation").savedKey;
             if (key) reveal?.(key);
@@ -92,8 +99,9 @@ export class RasterPins {
 
     /** Offer the displayed date or heat map, or a valid summary as soon as it is requested.
      * Match pending and saved timeline copies to the selected observation or calculation.
-     * @param {string} kind Authoring tool.
+     * @param {"observation"|"summary"|"heat"} kind Result offered by the Timeline or Heat map.
      * @param {{name:string,detail:string,key?:string,source?:Object,sources?:Object[],minimum?:number,
+     * rules?:Object[],style?:Object,legend?:Object,thresholds?:number[]|null,
      * requestId?:string,withSource?:(copy:(source:Object)=>Promise<Object>)=>Promise<Object>}|null} selection
      * A summary identifies its calculation by requestId and keeps the file available while withSource runs the copy.
      * @return {void}
@@ -102,27 +110,44 @@ export class RasterPins {
         const state = this.buttons.get(kind);
         if (!state) return;
         state.current = selection;
+        const available = this.canSave();
+        state.help.hidden = !available;
         // Keep the date button in place while the next frame loads so Play does not move.
-        state.button.hidden = !selection && kind === "summary";
+        state.button.hidden = !available || (!selection && kind === "summary");
         const id = selection && JSON.stringify([kind, selection.requestId ?? selection.source ?? selection.sources, selection.minimum]);
         state.identity = id;
         const busy = kind === "heat" ? state.pending.size > 0 : state.pending.has(id);
         const pinned = id && !busy && [...this.layers].find(([, pin]) => pin.identity === id);
         state.savedKey = pinned?.[0];
-        state.button.disabled = !selection || busy || Boolean(pinned);
+        state.button.disabled = !available || !selection || busy || Boolean(pinned);
         state.button.setAttribute("aria-busy", String(busy));
         state.button.dataset.done = String(Boolean(pinned));
         state.label.textContent = busy ? "Saving…" : pinned ? "Saved" : state.caption;
     }
 
+    /** Clear pending save controls before replacing the map. A copy already being
+     * written must finish so its returned ID can be released without adding a layer.
+     * @return {void}
+     */
+    discardPendingSaves() {
+        this.#pendingSaves.abort();
+        this.#pendingSaves = new AbortController();
+        this.preparing?.replaceChildren();
+        for (const [kind, state] of this.buttons) {
+            state.pending.clear();
+            this.offer(kind, null);
+        }
+    }
+
     /** Save the current selection and appearance, releasing a new copy if it cannot be added.
-     * @param {string} kind Observation, summary or heat map.
+     * @param {"observation"|"summary"|"heat"} kind Observation, summary or heat map.
      * @return {Promise<void>} Resolves after adding the hidden layer or reporting a recoverable error.
      */
     async capture(kind) {
         const state = this.buttons.get(kind);
         if (!state.current || state.button.disabled) return;
         const {current, identity} = state;
+        const {signal} = this.#pendingSaves;
         state.pending.add(identity);
         this.offer(kind, current);
         const status = kind === "summary" ? this.preparing.ownerDocument.createElement("div") : null;
@@ -138,23 +163,29 @@ export class RasterPins {
             const opacity = record?.entry.opacity ?? 1;
             const description = {kind, name: name.slice(0, 512), detail: detail.slice(0, 512)};
             const result = kind === "summary"
-                ? await current.withSource(source => requestRasterPin({...description, source}))
+                ? await current.withSource(source => {
+                    signal.throwIfAborted();
+                    return requestRasterPin({...description, source});
+                })
                 : await requestRasterPin({...description, ...inputs});
             unattachedPinId = result.pinId;
-            const layerKey = await this.add({...result, identity}, {visible: false, opacity, appearance});
+            if (signal.aborted) return;
+            const layerKey = await this.add({...result, identity}, {visible: false, opacity, appearance, signal});
             if (layerKey) {
                 unattachedPinId = null;
                 this.notify("Saved to Map layers. Select the layer in Publish map to share it.");
             }
         } catch (error) {
-            if (error.name !== "AbortError") {
+            if (!signal.aborted && error.name !== "AbortError") {
                 const subject = kind === "heat" ? "the heat map" : current.detail;
                 this.notify(`Could not save ${subject}. ${error.message}`, true);
             }
         } finally {
             status?.remove();
-            state.pending.delete(identity);
-            this.offer(kind, state.current);
+            if (!signal.aborted) {
+                state.pending.delete(identity);
+                this.offer(kind, state.current);
+            }
             if (unattachedPinId) await this.removePrivateCopy(unattachedPinId);
         }
     }
