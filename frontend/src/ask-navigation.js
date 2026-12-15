@@ -31,7 +31,7 @@ export function initializeAskNavigation(doc) {
 
     /**
      * Keep the selected answer's edge or reading offset in view after text, size or visibility changes.
-     * Measure the end with its button hidden because hiding it makes the transcript taller.
+     * Show only the jumps to content outside the transcript, plus the option to resume a paused live answer.
      * @returns {void}
      */
     function refresh() {
@@ -47,28 +47,30 @@ export function initializeAskNavigation(doc) {
         if (index.textContent !== title) index.textContent = title;
         previous.disabled = current === 0;
         next.disabled = last;
-        const label = live ? "Follow live answer" : "End of answer";
-        if (endLabel.textContent !== label) {
-            endLabel.textContent = label;
-            end.title = live ? label : "End of this answer";
-            end.setAttribute("aria-label", end.title);
-        }
-        if (position === "end") edgeNav.hidden = true;
-        const height = transcript.clientHeight;
-        if (!height) return;
+        const label = live ? "Follow live answer" : "Jump to end of answer";
+        if (endLabel.textContent !== label) endLabel.textContent = label;
+        if (!transcript.clientHeight) return;
+
         const viewTop = transcript.getBoundingClientRect().top;
         const answer = answers[current].getBoundingClientRect();
+        const before = transcript.scrollTop;
+        const paused = live && position !== "end";
+        // Count the row's space when deciding whether the entire answer can fit without it.
+        const fullHeight = transcript.clientHeight + edgeNav.offsetHeight;
+        const fits = position === "reading"
+            ? answer.top >= viewTop - 1 && answer.bottom <= viewTop + fullHeight + 1
+            : answer.height <= fullHeight + 1;
+        edgeNav.hidden = fits && !paused;
+        const height = transcript.clientHeight;
         const offset = position === "end" ? answer.bottom - viewTop - height
             : answer.top - viewTop - (position === "reading" ? readingTop : 0);
-        const before = transcript.scrollTop;
-        if (Math.abs(offset) > 0.5) transcript.scrollTop += offset;
+        if (Math.abs(offset) > 0.5) transcript.scrollTop = before + offset;
         lastScrollTop = transcript.scrollTop;
         // Native scrolling clamps short answers to the available space.
         const visibleTop = viewTop + lastScrollTop - before;
         const atBottom = answer.bottom <= visibleTop + height + 1;
-        start.disabled = Math.abs(answer.top - visibleTop) <= 1 || (answer.top > visibleTop && atBottom);
-        end.disabled = atBottom && (!live || position === "end");
-        edgeNav.hidden = end.disabled;
+        start.disabled = answer.top >= visibleTop - 1 && answer.top < visibleTop + height;
+        end.disabled = atBottom && !paused;
         if (focused?.disabled) {
             const target = controls.find(button => !button.disabled);
             (target ?? transcript).focus({preventScroll: true});

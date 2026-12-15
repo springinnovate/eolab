@@ -15,6 +15,9 @@ test("AskEO opens with guidance and separate controls for sending and resizing",
     const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-move"[\s\S]*?<\/header>/)?.[0];
     assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-minimize"/);
     assert.match(markup, /id="ask-unlock"[^>]*>Enter access key<\/button>/);
+    const jumps = markup.match(/id="ask-edge-nav"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+    assert.match(jumps, /id="ask-start"[\s\S]*>Jump to start of answer<\/span>/);
+    assert.match(jumps, /id="ask-end"[\s\S]*>Jump to end of answer<\/span>/);
     assert.match(markup, /id="catalog-key-title">AskEO access<\/h2>/);
     const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.ok(greeting?.trim());
