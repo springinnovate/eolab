@@ -227,7 +227,7 @@ export class Bench {
         const signal = AbortSignal.any([visitor.lifetime.signal, timeout]);
         try {
             const send = visitor.session.request.bind(visitor.session, read, signal);
-            const result = await takeStep(visitor.state, visitor.group, send, signal);
+            const result = await takeStep(visitor.state, visitor.group, send, signal, action => { read.action = action; });
             signal.throwIfAborted();
             traffic.finish(read, performance.now(), "ok", result);
             this.consecutiveErrors = 0;

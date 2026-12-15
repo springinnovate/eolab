@@ -7,6 +7,8 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {test} from "node:test";
 import {setImmediate as nextTick} from "node:timers/promises";
+import {SELECTED_RASTER_STATISTICS} from "../../frontend/test-support/raster/fixtures.js";
+import {mapVisit} from "./map-view.mjs";
 import {checkGroups} from "./activities.mjs";
 import {Bench} from "./bench.mjs";
 import {summarize} from "./report.mjs";
@@ -37,7 +39,7 @@ async function listen(t, server) {
 /**
  * Record the actual HTTP stream and issue a distinct cookie for each visitor.
  * @param {import("node:test").TestContext} t Test lifetime.
- * @param {(request:http.IncomingMessage,response:http.ServerResponse)=>boolean} [override] Intercept selected reads.
+ * @param {(request:http.IncomingMessage,response:http.ServerResponse,body:object|null)=>boolean} [override] Intercept selected reads.
  * @returns {Promise<{bench:Bench, requests:object[], sockets:Set<import("node:net").Socket>}>} Isolated run and observations.
  */
 async function fixture(t, override = () => false) {
@@ -48,9 +50,11 @@ async function fixture(t, override = () => false) {
         let body = "";
         for await (const chunk of request) body += chunk;
         const path = request.url;
-        requests.push({path, cookie: request.headers.cookie, body: body ? JSON.parse(body) : null});
+        const form = request.headers["content-type"]?.startsWith("application/x-www-form-urlencoded");
+        const payload = form ? Object.fromEntries(new URLSearchParams(body)) : body ? JSON.parse(body) : null;
+        requests.push({path, cookie: request.headers.cookie, method: request.method, body: payload});
         response.setHeader("Content-Type", "application/json");
-        if (override(request, response)) return;
+        if (override(request, response, payload)) return;
         if (path === "/healthz") return response.end(JSON.stringify(health));
         if (path === "/api/config") {
             response.setHeader("Set-Cookie", "__Host-eolab-annotations=id" + requests.length + "; Path=/; Secure; HttpOnly");
@@ -496,4 +500,263 @@ test("the offline report keeps early slow reads and excludes cancellations from 
     events.splice(2, 1);
     writeFileSync(file, events.map(row => JSON.stringify(row)).join("\n"));
     await assert.rejects(summarize(file), /incomplete/);
+});
+
+const explore = {...group, behavior: "explore", pace: 30};
+const vector = {collection: "eolab-mounted-vectors", id: "vector-sample", bbox: [9, 19, 16, 26],
+    properties: {"eolab:vector_rendering": {policy: "vector-v1", eligible: true}}};
+const planId = "b".repeat(64);
+const tilePath = "/api/map-rendering/plans/" + planId + "/wms";
+const featurePath = "/geoserver/eolab/wms";
+
+/**
+ * Supply Catalog, publication, composite tile, feature and histogram responses for a visit.
+ * @param {object[]} items Available Catalog matches.
+ * @param {string} [geometry] Vector publication family.
+ * @returns {(request:http.IncomingMessage,response:http.ServerResponse,body:object|null)=>boolean}
+ * Fixture handler with ordinary startup and pixel reads delegated to the shared fixture.
+ */
+function serveMap(items, geometry = "polygon") {
+    return (request, response, body) => {
+        const path = request.url;
+        const item = items.find(candidate => candidate.id === body?.itemId);
+        if (path === "/stac/search") {
+            const features = items.filter(candidate => !body.collections || body.collections.includes(candidate.collection));
+            response.setHeader("X-EOLab-Number-Matched-Estimated", "false");
+            response.end(JSON.stringify({features, numberMatched: features.length}));
+        } else if (path === "/api/rendering/layers") {
+            response.end(JSON.stringify({layerName: "eolab:" + item.id, bbox: item.bbox}));
+        } else if (path === "/api/vector-rendering/assessments") {
+            response.end(JSON.stringify({...item, properties: vector.properties}));
+        } else if (path === "/api/vector-rendering/layers") {
+            response.end(JSON.stringify({layerName: "eolab:" + item.id, bbox: item.bbox, geometryKind: geometry,
+                styleName: "vector-" + geometry, style: {geometryKind: geometry}}));
+        } else if (path === "/api/map-rendering/plans") {
+            response.end(JSON.stringify({planId, wmsUrl: tilePath}));
+        } else if (path.startsWith(tilePath + "?")) {
+            response.setHeader("Content-Type", "image/png");
+            response.end(Buffer.from("89504e470d0a1a0a", "hex"));
+        } else if (path === featurePath) {
+            response.end(JSON.stringify({type: "FeatureCollection", features: geometry === "line" ? [] :
+                [{type: "Feature", geometry: null, properties: {name: "private attribute"}}]}));
+        } else if (path === "/api/raster-analysis/statistics") {
+            response.end(JSON.stringify({...SELECTED_RASTER_STATISTICS, selectedBounds: body.selectedBounds}));
+        } else return false;
+        return true;
+    };
+}
+
+test("explore two random pairs, pan and zoom, then click both layers and open a visible histogram", async t => {
+    t.mock.method(Math, "random", () => .99);
+    const items = [raster, {...raster, id: "raster-2"}, {...raster, id: "raster-3"},
+        vector, {...vector, id: "vector-2"}, {...vector, id: "vector-3"}];
+    const {bench, requests, sockets} = await fixture(t, serveMap(items));
+    bench.configure([explore]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    // Config, two searches, two complete visits, then a fresh search.
+    for (let i = 0; i < 36; i++) {
+        const before = requests.length;
+        await bench.step(user);
+        assert.equal(requests.length, before + 1);
+        assert.equal(bench.traffic.all.failed, 0, bench.traffic.recent[0].detail);
+    }
+    /** Read one route's submitted documents in order.
+     * @param {string} path HTTP request path.
+     * @returns {object[]} Request bodies for this route. */
+    const matching = path => requests.filter(request => request.path === path).map(request => request.body);
+    const searches = matching("/stac/search");
+    assert.deepEqual(searches.map(body => body.collections), [[raster.collection], [vector.collection], [raster.collection]]);
+    assert.ok(searches.every(body => body.limit === 50 && JSON.stringify(body.filter).includes("water")));
+    assert.ok(requests.slice(2).every(request => request.cookie === "__Host-eolab-annotations=id2"));
+    const plans = matching("/api/map-rendering/plans");
+    assert.deepEqual(plans.map(plan => plan.layers.map(layer => layer.layerName)),
+        [["eolab:vector-3", "eolab:raster-3"], ["eolab:vector-2", "eolab:raster-2"]]);
+    assert.equal(plans[0].layers[0].styleDefinition.geometryKind, "polygon");
+    assert.match(plans[0].layers[1].styleEnvironment, /cmin:/);
+    const tiles = requests.filter(request => request.path.startsWith(tilePath + "?"));
+    assert.equal(tiles.length, 20);
+    const boxes = tiles.map(request => {
+        const params = new URL(request.path, "http://127.0.0.1").searchParams;
+        assert.equal(request.method, "GET");
+        assert.deepEqual(["request", "version", "layers", "srs", "width", "height", "format"].map(key => params.get(key)),
+            ["GetMap", "1.1.1", "composite", "EPSG:3857", "256", "256", "image/png"]);
+        return params.get("bbox").split(",").map(Number);
+    });
+    assert.equal(new Set(boxes.slice(0, 6).map(box => box.join(","))).size, 6);
+    const openingWidth = boxes[0][2] - boxes[0][0];
+    const zoomedWidth = boxes[6][2] - boxes[6][0];
+    assert.ok(Math.abs(zoomedWidth * 2 - openingWidth) < 1e-6);
+    const [pixel] = matching("/api/raster-analysis/pixels");
+    assert.equal(pixel.itemId, "raster-3");
+    const [feature] = matching(featurePath);
+    assert.equal(requests.find(request => request.path === featurePath).method, "POST");
+    assert.equal(feature.request, "GetFeatureInfo");
+    assert.equal(feature.query_layers, "eolab:vector-3");
+    assert.equal(feature.vector_feature_bounds, "true");
+    const [left, bottom, right, top] = feature.bbox.split(",").map(Number);
+    assert.deepEqual([left, bottom, right, top], [boxes[6][0], boxes[9][1], boxes[9][2], boxes[6][3]]);
+    const projectedX = 6378137 * pixel.longitude * Math.PI / 180;
+    const projectedY = 6378137 * Math.log(Math.tan(Math.PI / 4 + pixel.latitude * Math.PI / 360));
+    assert.ok(Math.abs((projectedX - left) / (right - left) * 512 - Number(feature.x)) <= .5);
+    assert.ok(Math.abs((top - projectedY) / (top - bottom) * 512 - Number(feature.y)) <= .5);
+    const [histogram] = matching("/api/raster-analysis/statistics");
+    assert.equal(histogram.itemId, pixel.itemId);
+    assert.equal(histogram.measure, undefined);
+    const area = histogram.selectedBounds;
+    assert.ok(Math.abs(area.west - left / 6378137 * 180 / Math.PI) < 1e-8);
+    assert.ok(Math.abs(area.north - Math.atan(Math.sinh(top / 6378137)) * 180 / Math.PI) < 1e-8);
+    assert.ok(area.south < pixel.latitude && area.east > pixel.longitude);
+    assert.equal(bench.traffic.sent, [...sockets].reduce((sum, socket) => sum + socket.bytesRead, 0));
+    assert.equal(bench.traffic.received, [...sockets].reduce((sum, socket) => sum + socket.bytesWritten, 0));
+    bench.stop();
+    const events = await savedEvents(bench);
+    assert.doesNotMatch(JSON.stringify(events), /raster-3|vector-3|private attribute|water|__Host-|bbbbbbbb|bbox=/);
+    const {rows} = await summarize(join(bench.directory, bench.recording.name));
+    assert.equal(rows.find(row => row.action === "Pan").path, "/api/map-rendering/plans/{plan}/wms");
+    assert.equal(rows.find(row => row.action === "Pan").finished, 4);
+    assert.equal(rows.find(row => row.action === "Zoom").finished, 8);
+    assert.equal(rows.find(row => row.action === "Histogram").finished, 2);
+});
+
+test("a vector-only visit checks an unknown layer, ignores excluded layers and counts a line miss once", async t => {
+    const items = [{...vector, properties: {}}, {...vector, id: "excluded",
+        properties: {"eolab:vector_rendering": {policy: "vector-v1", eligible: false}}}];
+    const {bench, requests} = await fixture(t, serveMap(items, "line"));
+    bench.configure([explore]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    for (let i = 0; i < 17; i++) await bench.step(user);
+    assert.equal(bench.traffic.all.failed, 0);
+    assert.equal(bench.traffic.recent[0].detail, "No feature here");
+    assert.equal(requests.filter(row => row.path === featurePath).length, 1);
+    assert.equal(requests.at(-1).body.buffer, "8");
+    assert.equal(requests.at(-1).body.query_layers, "eolab:vector-sample");
+    assert.equal(requests.filter(row => row.path === "/api/vector-rendering/assessments").length, 1);
+    assert.ok(!requests.some(row => row.body?.itemId === "excluded"));
+    await bench.step(user);
+    assert.deepEqual(requests.at(-1).body.collections, [raster.collection]);
+});
+
+test("non-overlapping layers get separate views and keep all tiles inside one world", async t => {
+    const {bench, requests} = await fixture(t, serveMap([raster, {...vector, bbox: [-179, -45, -178, -44]}]));
+    bench.configure([explore]);
+    await bench.start();
+    for (let i = 0; i < 29; i++) await bench.step(bench.visitors.get("1.1"));
+    assert.equal(bench.traffic.all.failed, 0);
+    assert.equal(requests.filter(row => row.path.startsWith(tilePath + "?")).length, 20);
+    assert.equal(requests.at(-1).path, featurePath);
+    assert.ok(Number(requests.at(-1).body.bbox.split(",")[2]) < 0);
+    assert.ok(requests.find(row => row.path === "/api/raster-analysis/pixels").body.longitude > 0);
+    const edge = Math.PI * 6378137;
+    for (const extent of [[-180, -85, -179.99, -84.99], [179.99, 84.99, 180, 85], [0, 0, 0, 0]]) {
+        const {tiles} = mapVisit(extent);
+        assert.ok(tiles.every(tile => tile.bbox.every(value => Math.abs(value) <= edge)));
+        assert.equal(new Set(tiles.map(tile => tile.bbox.join(","))).size, 10);
+    }
+});
+
+test("a failed plan cannot redirect tiles or gate the original pixel and histogram", async t => {
+    const serve = serveMap([raster]);
+    const {bench, requests} = await fixture(t, (request, response, body) => {
+        if (request.url !== "/api/map-rendering/plans") return serve(request, response, body);
+        response.end(JSON.stringify({planId, wmsUrl: "/other?leak=yes"}));
+        return true;
+    });
+    bench.configure([explore]);
+    await bench.start();
+    for (let i = 0; i < 7; i++) await bench.step(bench.visitors.get("1.1"));
+    assert.equal(bench.traffic.all.failed, 1);
+    assert.equal(bench.traffic.recent[2].action, "Prepare map");
+    assert.deepEqual(requests.slice(-2).map(r => r.path),
+        ["/api/raster-analysis/pixels", "/api/raster-analysis/statistics"]);
+    assert.equal(requests.length, 8);
+});
+
+test("pause on tile limits, report XML exceptions and discard old views when the group changes", async t => {
+    let tiles = 0;
+    const serve = serveMap([raster]);
+    const {bench, requests} = await fixture(t, (request, response, body) => {
+        if (!request.url.startsWith(tilePath + "?")) return serve(request, response, body);
+        if (++tiles === 1) response.writeHead(429).end();
+        else response.writeHead(200, {"Content-Type": "text/xml"}).end("<ServiceException/>");
+        return true;
+    });
+    bench.configure([explore]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    for (let i = 0; i < 6; i++) await bench.step(user);
+    assert.equal(bench.phase, "Paused");
+    assert.equal(tiles, 1);
+    bench.control({action: "resume"});
+    await bench.step(user);
+    assert.equal(bench.traffic.all.failed, 2);
+    assert.match(bench.traffic.recent[0].detail, /PNG tile/);
+    bench.configure([{...explore, query: "new map"}]);
+    await bench.step(user);
+    const filter = JSON.stringify(requests.at(-1).body.filter);
+    assert.ok(filter.includes("%new%") && filter.includes("%map%") && !filter.includes("water"));
+    bench.configure([group]);
+    await bench.step(user);
+    assert.equal(requests.at(-1).path, "/stac/search");
+    assert.equal(requests.at(-1).body.collections, undefined);
+    assert.equal(tiles, 2);
+});
+
+test("removing an explorer cancels an unfinished tile and leaves no orphan map requests", async t => {
+    const pending = Promise.withResolvers();
+    const serve = serveMap([raster]);
+    const {bench, requests} = await fixture(t, (request, response, body) => {
+        if (!request.url.startsWith(tilePath + "?")) return serve(request, response, body);
+        response.writeHead(200, {"Content-Type": "image/png"}).write("partial");
+        pending.resolve();
+        return true;
+    });
+    bench.configure([explore]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    for (let i = 0; i < 5; i++) await bench.step(user);
+    const tile = bench.step(user);
+    await pending.promise;
+    user.due = 0;
+    bench.tick();
+    assert.equal(bench.traffic.active.size, 1);
+    bench.configure([{...explore, users: 0}]);
+    await tile;
+    bench.tick();
+    bench.stop();
+    const events = await savedEvents(bench);
+    assert.equal(events.find(row => row.action === "Open").outcome, "cancelled");
+    assert.equal(requests.length, 7);
+    assert.equal(events.at(-1).cancelled, 1);
+    assert.equal(events.at(-1).failed, 0);
+});
+
+test("empty searches start no map work and a failed raster display still allows original-source reads", async t => {
+    const items = [];
+    const serve = serveMap(items);
+    const {bench, requests} = await fixture(t, (request, response, body) => {
+        if (request.url === "/api/rendering/layers") {
+            response.writeHead(503).end();
+            return true;
+        }
+        if (request.url === "/api/raster-analysis/statistics") {
+            response.end(JSON.stringify({...SELECTED_RASTER_STATISTICS,
+                selectedBounds: body.selectedBounds, histogram: null}));
+            return true;
+        }
+        return serve(request, response, body);
+    });
+    bench.configure([explore]);
+    await bench.start();
+    const user = bench.visitors.get("1.1");
+    for (let i = 0; i < 3; i++) await bench.step(user);
+    assert.match(bench.traffic.recent[0].detail, /Change the Catalog search/);
+    assert.deepEqual(requests.map(read => read.path), ["/healthz", "/api/config", "/stac/search", "/stac/search"]);
+    items.push(raster);
+    for (let i = 0; i < 5; i++) await bench.step(user);
+    assert.deepEqual(bench.traffic.recent.slice(0, 3).map(read => [read.action, read.outcome]),
+        [["Histogram", "failed"], ["Inspect pixel", "ok"], ["Add raster", "failed"]]);
+    assert.equal(bench.traffic.recent[0].status, 200);
+    assert.ok(!requests.some(read => read.path.startsWith("/api/map-rendering/plans")));
 });

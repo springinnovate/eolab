@@ -46,6 +46,7 @@ function groups() {
  * @returns {void} */
 function showDraft() {
     const mix = groups();
+    byId("explore-note").hidden = !mix.some(group => group.behavior === "explore");
     const count = mix.reduce((sum, row) => sum + row.users, 0);
     const perMinute = mix.reduce((sum, row) => sum + row.users * row.pace, 0);
     const valid = [...rows.querySelectorAll("input")].every(input => input.validity.valid) && count <= 80;
@@ -119,7 +120,7 @@ function showLog() {
         if (byId("errors-only").checked && read.outcome !== "failed") continue;
         const row = log.insertRow();
         row.className = read.outcome;
-        for (const value of [new Date(read.time).toLocaleTimeString(), read.user, read.path,
+        for (const value of [new Date(read.time).toLocaleTimeString(), read.user, read.action ?? read.path,
             read.status || "—", read.ms + " ms", size(read.sent), size(read.received), read.detail]) {
             row.insertCell().textContent = value;
         }

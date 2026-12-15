@@ -213,7 +213,9 @@ node utils/testbench/server.mjs --site maps.example.org --connect-to server.lan
 
 Open [the local testbench](http://127.0.0.1:8765/). Check the destination and start with one user. Choose **Add group** and **Apply changes** to adjust a running test. **Set up 40 users** prepares a mix before you start. **Stop** cancels pending requests.
 
-The testbench sends real Catalog searches, pixel reads and sampling box requests using separate visitor sessions. It measures HTTP traffic including headers, excluding TLS overhead and control panel traffic. It leaves map drawing and model runs to your own browser. Run `node --test utils/testbench/testbench.test.mjs` to check the utility against a local fixture.
+Choose **Explore map** to include GeoServer traffic. Try one user at 30 requests/min. Each user picks up to two rasters and two vectors at random from the first 50 Catalog matches of each kind. They load layers, pan, zoom, inspect pixels and features, and request histograms for the visible area. A previously unchecked vector can trigger a Catalog assessment and update its display metadata. Opening a layer can create its normal GeoServer publication.
+
+The testbench uses separate visitor sessions. Each tile counts as one request. A user waits for each response before sending the next request, so map timings measure individual downloads and exclude browser drawing time. The testbench counts HTTP headers and bodies, excludes TLS overhead and control panel traffic, and never starts models. Run `node --test utils/testbench/testbench.test.mjs` to check the utility against a local fixture.
 
 Each test saves a local JSON Lines file in `artifacts/testbench/`. After **Stop**, wait for **Saved**. Files ending in `.partial` are still being written or incomplete. The recording includes UTC timestamps, group changes, traffic samples and individual requests. It omits cookies, request and response bodies, and search text. Repeated searches have matching tags within one test. Delete recordings when you no longer need them.
 

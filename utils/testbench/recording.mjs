@@ -99,7 +99,7 @@ export class Recording {
     request(result, traffic) {
         const {revision, user, path, status, ms, sent, received, outcome, startedAt} = result;
         this.event("request", {
-            revision, user, path, status, ms, sent, received, outcome,
+            revision, user, path, status, ms, sent, received, outcome, action: result.action,
             startedMs: Math.round(startedAt - this.startTime), failure: result.failure,
         });
         this.#finishIfDrained(traffic);
