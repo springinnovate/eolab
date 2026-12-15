@@ -375,7 +375,7 @@ export class RasterSeriesController {
         return choices;
     }
 
-    /** Read the selected dataset's variable metadata, also used by explicit Catalog refresh.
+    /** Read variable metadata when the dataset changes or a Catalog scan finishes.
      * Superseded selections ignore late replies. Availability listings are not
      * needed to choose a year, month, day range or exact UTC interval.
      * @return {Promise<void>} Metadata loaded or an actual Catalog error displayed.

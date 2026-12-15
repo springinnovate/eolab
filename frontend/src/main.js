@@ -745,7 +745,7 @@ function renderCatalogItemInspector(
 }
 
 /**
- * Connects Catalog search, progressive loading, selection, and refresh controls.
+ * Connects Catalog search, progressive loading, selection, and updates after a scan.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @param {L.Map} leafletMap The initialized Leaflet map.
@@ -763,7 +763,7 @@ function renderCatalogItemInspector(
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
  * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
- * @return {Promise<Function>} Function that reloads the active catalog search.
+ * @return {Promise<() => Promise<void>>} Reload the search, layer access and available dates after a scan.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
 async function initializeCatalog(
@@ -805,7 +805,6 @@ async function initializeCatalog(
     const catalogSearchInput = document.querySelector("#catalog-search");
     new CatalogSearchSuggestions(document);
     const catalogSearchError = document.querySelector("#catalog-search-error");
-    const refreshCatalogButton = document.querySelector("#refresh-catalog");
     const streamStatusElement = document.querySelector(
         "#catalog-stream-status"
     );
@@ -3012,7 +3011,7 @@ async function initializeCatalog(
                 onUnlock: async (block, requestedItem) => {
                     const {access, warning} = await redeemCatalogKey(block);
                     void askPanel.refreshAccess();
-                    if (!access) return warning + " Under More catalog actions, choose Refresh results to check this dataset.";
+                    if (!access) return warning + " Search for this dataset again to check access.";
                     if (warning) return warning;
                     await refreshCatalogAccess(requestedItem);
                     return null;
@@ -3100,13 +3099,12 @@ async function initializeCatalog(
         catalogSummaryElement.textContent = "Loading results…";
         streamStatusElement.textContent = "";
         catalogResultsElement.setAttribute("aria-busy", "true");
-        refreshCatalogButton.disabled = true;
         return ++catalogState.searchSequence;
     }
 
     /** Request the current Catalog results and replace the previously displayed rows.
      * @param {boolean} [reloadCollections=false] Also refresh the available collections.
-     * @param {number} [searchSequence] Revision captured when the user typed. An explicit refresh starts a new revision.
+     * @param {number} [searchSequence] Revision captured when the search began. Omit to start a new search.
      * @param {number} [restoreResultCount=0] Number of previously visible results to restore after an access change.
      * @return {Promise<void>} Completion after current results or a search error are shown, or the search is superseded.
      */
@@ -3171,12 +3169,11 @@ async function initializeCatalog(
                 "is-warning"
             );
             catalogMessageElement.textContent = "";
-            catalogSummaryElement.textContent = "Couldn’t search the Catalog. Open More catalog actions (•••) and choose Refresh results.";
+            catalogSummaryElement.textContent = "Couldn’t search the Catalog. Edit your search to try again.";
             streamStatusElement.textContent = "";
         } finally {
             if (searchSequence === catalogState.searchSequence) {
                 catalogResultsElement.setAttribute("aria-busy", "false");
-                refreshCatalogButton.disabled = false;
             }
         }
     }
@@ -3344,8 +3341,7 @@ async function initializeCatalog(
     });
     leafletMap.on("unload", () => { askWindow.destroy(); askPanel.destroy(); });
 
-    /** Reload Catalog results and explicitly refresh retained temporal choices.
-     * Server scans admit changed observations; this reload reads that availability.
+    /** Reload results, layer access and available dates after a Catalog scan.
      * @return {Promise<void>} Completion after results and retained views refresh.
      */
     async function refreshCatalogDatasets() {
@@ -3361,7 +3357,6 @@ async function initializeCatalog(
     catalogSearchInput.addEventListener("input", () => {
         scheduleCatalogSearch(beginCatalogSearch());
     });
-    refreshCatalogButton.addEventListener("click", refreshCatalogDatasets);
     retryPageButton.addEventListener("click", prefetchNextCatalogPage);
     /**
      * Fit the map to one retained layer through its authoritative Catalog Item.

@@ -1529,6 +1529,10 @@
         "Opening Add data must keep Map layers visible at the same position");
       const search = document.querySelector("#catalog-search");
       check(document.activeElement === search, "Add data must focus catalog search in one click");
+      const fieldBounds = search.getBoundingClientRect();
+      const resultsBounds = document.querySelector("#catalog-results-body").getBoundingClientRect();
+      check(Math.abs(fieldBounds.left - resultsBounds.left) <= 1 && Math.abs(fieldBounds.right - resultsBounds.right) <= 1,
+        "Search catalog must span the full width above the results");
       check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
         "Search suggestions cover the Add data bar");
       search.value = "flood";

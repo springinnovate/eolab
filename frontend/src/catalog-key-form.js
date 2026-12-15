@@ -1,14 +1,12 @@
 import {forgetCatalogAccess, getBrowserKeyAccess, redeemCatalogKey} from "./catalog-access-client.js";
 
-/** Wire the catalog key dialog to this browser's remembered access.
- * @param {Document} root Map page containing the Catalog and its access dialog.
- * @param {(change:{forgotten:boolean})=>Promise<{enabled:boolean,authorized:boolean}|null>} onAccessChanged Report successful removal or refresh access after a grant. Return the active Ask check, if available.
- * @returns {(focusQuestion:()=>void)=>Promise<void>} Open key entry for Ask and focus the question after successful redemption.
+/** Let people manage this browser's Catalog and AskEO keys from AskEO.
+ * @param {Document} root Map page containing the access dialog.
+ * @param {(change:{forgotten:boolean})=>Promise<{enabled:boolean,authorized:boolean}|null>} onAccessChanged Refresh Catalog access and return the latest AskEO access check, if available.
+ * @returns {(focusQuestion:()=>void)=>Promise<void>} Open the key dialog and return focus to the question once AskEO confirms access.
  */
 export function initializeCatalogKeyForm(root, onAccessChanged) {
     const dialog = root.querySelector("#catalog-key-dialog");
-    const title = root.querySelector("#catalog-key-title");
-    const catalogTitle = title.textContent;
     const form = root.querySelector("#catalog-key-form");
     const value = root.querySelector("#catalog-key-value");
     const groups = root.querySelector("#catalog-key-groups");
@@ -16,8 +14,8 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
     const forget = root.querySelector("#catalog-key-forget");
     const forgetHelp = root.querySelector("#catalog-key-forget-help");
     const recheck = root.querySelector("#catalog-key-recheck");
-    /** @type {(()=>void)|null} */
-    let focusQuestion = null;
+    /** @type {()=>void} */
+    let focusQuestion;
     let latestRevision = 0;
 
     /** Display this browser's grants unless a newer action has replaced the request.
@@ -34,14 +32,13 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         return access;
     }
 
-    /** Open the shared dialog for Catalog management or to unlock Ask.
-     * @param {(()=>void)|null} [onAskUnlocked] Return focus to the question when opened from Ask.
+    /** Open AskEO key entry and show this browser's active permissions.
+     * @param {()=>void} onAskUnlocked Return focus to the question after AskEO confirms access.
      * @returns {Promise<void>} Completion after loading the active grants.
      */
-    async function openKeyDialog(onAskUnlocked = null) {
+    async function openKeyDialog(onAskUnlocked) {
         const revision = ++latestRevision;
         focusQuestion = onAskUnlocked;
-        title.textContent = focusQuestion ? "AskEO access" : catalogTitle;
         value.value = "";
         groups.textContent = "";
         recheck.hidden = forgetHelp.hidden = forget.hidden = true;
@@ -56,7 +53,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
      * @returns {boolean} Whether the dialog closed and focus returned to Ask.
      */
     function returnToQuestion(ask) {
-        if (!focusQuestion || !ask?.enabled || !ask.authorized) return false;
+        if (!ask?.enabled || !ask.authorized) return false;
         dialog.close();
         focusQuestion();
         return true;
@@ -86,7 +83,6 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
         }
     }
     recheck.addEventListener("click", () => void checkAccess(++latestRevision, true));
-    root.querySelector("#catalog-key-open").addEventListener("click", () => void openKeyDialog());
     root.querySelector("#catalog-key-close").addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => { if (!dialog.open) value.value = ""; });
 
@@ -121,8 +117,7 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
             if (redemption.warning) {
                 status.textContent = redemption.warning;
                 value.focus();
-            } else if (!focusQuestion) status.textContent = "Access saved in this browser.";
-            else if (!ask) status.textContent = "Could not check AskEO access. Close this dialog and choose Check access again.";
+            } else if (!ask) status.textContent = "Could not check AskEO access. Close this dialog and choose Check access again.";
             else if (!ask.enabled) status.textContent = "AskEO is not enabled on this site.";
             else if (!access.ask_enabled && access.groups.length) {
                 status.textContent = "This key does not include AskEO. Ask your administrator for a key with “Allow AskEO” selected.";
