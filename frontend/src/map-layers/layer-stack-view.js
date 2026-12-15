@@ -1092,7 +1092,14 @@ export class MapLayerStackView {
         const status = this.documentContext.createElement("span");
         status.className = "visitor-layer-change";
         status.classList.toggle("is-restyled", label === "Style changed");
-        status.textContent = label;
+        if (label === "Added by you") {
+            status.textContent = "Added";
+            const detail = this.documentContext.createElement("span");
+            detail.textContent = " by you";
+            status.append(detail);
+        } else {
+            status.textContent = label;
+        }
         kind.append(" · ", status);
     }
 

@@ -65,7 +65,7 @@ function viewFixture(privateEditor = false) {
   const selectors = new Map([
     ["#open-publish-map", element()],
     ["#reset-map-view", element()],
-    ...["app-title", "visitor-map-changes", "visitor-map-summary", "review-visitor-reset",
+    ...["app-title", "visitor-map-changes", "visitor-added-count", "visitor-restyled-count", "review-visitor-reset",
       "visitor-reset-dialog", "visitor-reset-title", "visitor-removals", "visitor-removals-heading",
       "visitor-removal-list", "visitor-restyles", "visitor-restyles-heading", "visitor-restyle-list",
       "visitor-reset-consequence", "published-view-restored"].map(id => ["#" + id, element()]),
@@ -722,7 +722,8 @@ test("the visitor reviews current removals separately from style changes before 
   view.showVisitorChanges({added:[{key:"grid", label:"Tanzania survey grid"},
     {key:"area", label:"Zambia study area"}], restyled}, false);
   assert.equal(elements.get("#reset-map-view").hidden, true);
-  assert.equal(elements.get("#visitor-map-summary").textContent, "2 layers added · 1 style changed");
+  assert.equal(elements.get("#visitor-added-count").textContent, "2 layers added");
+  assert.equal(elements.get("#visitor-restyled-count").textContent, "1 style changed");
   review.click();
   assert.equal(dialog.open, true);
   assert.equal(dialog.returnValue, "cancel");
@@ -735,6 +736,7 @@ test("the visitor reviews current removals separately from style changes before 
   assert.equal(resets, 0);
   assert.equal(notice.hidden, false);
   view.showVisitorChanges({added:[], restyled}, false);
+  assert.equal(elements.get("#visitor-added-count").textContent, "");
   review.click();
   assert.equal(elements.get("#visitor-removals").hidden, true);
   assert.match(elements.get("#visitor-reset-consequence").textContent, /No layers will be removed/);

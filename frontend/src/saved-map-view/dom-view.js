@@ -138,7 +138,8 @@ export class SavedMapViewDomView {
         this.resetTitle = this.resetButton.title;
         this.buildLegendSwatch = buildLegendSwatch;
         this.visitorNotice = documentContext.querySelector("#visitor-map-changes");
-        this.visitorSummary = documentContext.querySelector("#visitor-map-summary");
+        this.addedCount = documentContext.querySelector("#visitor-added-count");
+        this.restyledCount = documentContext.querySelector("#visitor-restyled-count");
         this.reviewReset = documentContext.querySelector("#review-visitor-reset");
         this.resetDialog = documentContext.querySelector("#visitor-reset-dialog");
         this.restoredNotice = documentContext.querySelector("#published-view-restored");
@@ -643,21 +644,21 @@ export class SavedMapViewDomView {
     showVisitorChanges(changes, restored) {
         this.visitorChanges = changes;
         const {added, restyled} = changes;
-        const summary = [];
-        if (added.length) summary.push(formatCount(added.length, "layer") + " added");
-        if (restyled.length) summary.push(formatCount(restyled.length, "style") + " changed");
-        const text = summary.join(" · ");
-        if (text !== this.visitorSummary.textContent) this.visitorSummary.textContent = text;
-        this.visitorNotice.hidden = !text;
-        this.resetButton.hidden = Boolean(text);
+        const additions = added.length ? formatCount(added.length, "layer") + " added" : "";
+        const styles = restyled.length ? formatCount(restyled.length, "style") + " changed" : "";
+        if (additions !== this.addedCount.textContent) this.addedCount.textContent = additions;
+        if (styles !== this.restyledCount.textContent) this.restyledCount.textContent = styles;
+        const changed = added.length + restyled.length > 0;
+        this.visitorNotice.hidden = !changed;
+        this.resetButton.hidden = changed;
         if (this.resetDialog.open) {
-            if (text) this.#renderResetReview();
+            if (changed) this.#renderResetReview();
             else this.resetDialog.close("cancel");
         }
-        if (restored || text) {
+        if (restored || changed) {
             clearTimeout(this.restoredTimer);
             this.restoredNotice.hidePopover();
-            if (restored && !text) {
+            if (restored && !changed) {
                 this.restoredNotice.showPopover();
                 this.restoredTimer = setTimeout(() => this.restoredNotice.hidePopover(), 3200);
             }

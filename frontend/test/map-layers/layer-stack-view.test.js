@@ -655,10 +655,10 @@ test("visitor change labels follow layer keys through reorder, lasso and reset",
   const [added, published] = LAYERS;
   view.render([added, published], null);
   view.setVisitorChanges([added.key, null], [published.key]);
-  assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(label => label.textContent),
+  assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(subtreeText),
     ["Added by you", "Style changed"]);
   view.render([published, added], null);
-  assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(label => label.textContent),
+  assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(subtreeText),
     ["Style changed", "Added by you"]);
   view.setLassoTarget(added.key, [added.key, published.key], 2);
   view.setVisitorChanges([added.key], []);
