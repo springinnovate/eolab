@@ -8,6 +8,7 @@
  * @property {(layers:RenderedLayer[],independent:boolean)=>void} selectLayers Track visible additions until their first tile.
  * @property {(key:string,status:MapTileStatus)=>void} updateLayer Report progress from one independent grid.
  * @property {(status:MapTileStatus)=>void} update Report progress for the viewport.
+ * @property {(missingTiles:number)=>void} updateOverlayFailures Report missing reference tiles independently.
  * @property {(queue:RenderQueue|null)=>void} setQueue Show the latest available counts.
  * @property {()=>void} remove Release the status surfaces and timer.
  */
@@ -77,6 +78,9 @@ export function addMapRenderStatus(leaflet, map, retry) {
     /** Newly added grids still waiting for their first tile, by layer key. @type {Map<string,string>} */
     let pending = new Map();
     let independent = false;
+    /** @type {MapTileStatus} */
+    let viewport = {phase: "idle", total: 0, loaded: 0, failed: 0};
+    let missingReferences = 0;
     let started = 0;
     let timer = null;
     const root = doc.createElement("div");
@@ -126,6 +130,32 @@ export function addMapRenderStatus(leaflet, map, retry) {
             started = Date.now();
             timer = setTimeout(showWait, WAIT_DELAY_MS);
         }
+    }
+
+    /** Keep reference failures visible across updates to the underlying map. @returns {void} */
+    function renderStatus() {
+        const {phase, total, loaded, failed} = viewport;
+        const ready = phase === "idle" || phase === "complete";
+        const canRetry = failed > 0 || phase === "error" || missingReferences > 0;
+        root.hidden = !canRetry && (ready || !notice.overlay.hidden);
+        root.setAttribute("data-phase", missingReferences && phase !== "error" ? "incomplete" : phase);
+        if (root.hidden) {
+            message.textContent = "";
+            button.hidden = true;
+            return;
+        }
+        const count = total ? ` · ${loaded} of ${total} visible tiles loaded` : "";
+        const missing = failed ? ` · ${failed} missing` : "";
+        const progress = ready ? "" : phase === "preparing" ? "Loading map layers…"
+            : phase === "error" ? viewport.message || "Couldn’t load map layers."
+            : phase === "incomplete" ? `Map layers incomplete${count}${missing}`
+            : `${phase === "retrying" ? "Retrying" : "Loading"} map layers…${count}${missing}`;
+        const references = missingReferences
+            ? `Reference layers incomplete · ${missingReferences} ${missingReferences === 1 ? "tile" : "tiles"} missing` : "";
+        const text = [progress, references].filter(Boolean).join(" · ");
+        if (message.textContent !== text) message.textContent = text;
+        button.hidden = !canRetry;
+        button.textContent = phase === "error" ? "Retry loading layers" : "Retry missing tiles";
     }
 
     /** Return the already-created control DOM. @return {HTMLElement} Status control. */
@@ -183,27 +213,21 @@ export function addMapRenderStatus(leaflet, map, retry) {
          * @return {void}
          */
         update(status) {
-            const { phase, total, loaded, failed } = status;
+            const { phase, loaded, failed } = status;
             if (!independent && pending.size && (loaded || failed || !["preparing", "loading"].includes(phase))) {
                 endWait();
             }
-            const canRetry = failed > 0 || phase === "error";
-            root.hidden = phase === "idle" || phase === "complete" || (!notice.overlay.hidden && !canRetry);
-            root.setAttribute("data-phase", phase);
-            if (root.hidden) {
-                message.textContent = "";
-                button.hidden = true;
-                return;
-            }
-            const count = total ? ` · ${loaded} of ${total} visible tiles loaded` : "";
-            const missing = failed ? ` · ${failed} missing` : "";
-            const text = phase === "preparing" ? "Loading map layers…"
-                : phase === "error" ? status.message || "Couldn’t load map layers."
-                : phase === "incomplete" ? `Map layers incomplete${count}${missing}`
-                : `${phase === "retrying" ? "Retrying" : "Loading"} map layers…${count}${missing}`;
-            if (message.textContent !== text) message.textContent = text;
-            button.hidden = !canRetry;
-            button.textContent = phase === "error" ? "Retry loading layers" : "Retry missing tiles";
+            viewport = status;
+            renderStatus();
+        },
+        /** Show exhausted retries for visible reference layers without changing the main tile counts.
+         * @param {number} missingTiles Visible reference tiles still missing after automatic retries.
+         * @returns {void}
+         */
+        updateOverlayFailures(missingTiles) {
+            if (missingReferences === missingTiles) return;
+            missingReferences = missingTiles;
+            renderStatus();
         },
         /** Detach the control and its listeners. @return {void} */
         remove() { control.remove(); },

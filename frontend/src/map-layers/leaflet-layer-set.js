@@ -21,6 +21,7 @@ export class LeafletLayerSet {
      * [compositeRenderer=null] Optional ordinary-map composite renderer.
      * @param {{onStatus:(status:import('./tile-recovery.js').MapTileStatus,displayed:Map<string,ViewportFrame>)=>void,
      * onLayerStatus:(key:string,status:import('./tile-recovery.js').MapTileStatus)=>void,
+     * onOverlayFailures?:(missingTiles:number)=>void,
      * onSelection?:(layers:RenderedLayer[],independent:boolean)=>void}|null}
      * [tileStatus=null] Current published rows, independent grid progress and the frames drawn or outside the viewport.
      */
@@ -213,7 +214,10 @@ export class LeafletLayerSet {
      */
     setDisplayOverride(layers) {
         this.displayOverride = layers;
-        if (layers === null) this.displayOverlays.clear();
+        if (layers === null) {
+            this.displayOverlays.clear();
+            this.tileStatus?.onOverlayFailures?.(0);
+        }
         this.activeIndividualRenderingSignature = null;
         this.#applyRenderingStrategy();
     }
@@ -311,7 +315,7 @@ export class LeafletLayerSet {
             this.leafletMap.removeLayer(record.layer);
         }
         this.layers.delete(key);
-        this.displayOverlays.delete(key);
+        if (this.displayOverlays.delete(key) && this.displayOverride !== null) this.#reportLocalTileStatus();
         this.order = this.order.filter((candidate) => candidate !== key);
         this.rendering = this.rendering.filter(
             (candidate) => candidate.key !== key
@@ -509,14 +513,18 @@ export class LeafletLayerSet {
         this.#reportLocalTileStatus();
     }
 
-    /** Combine independent grid counts into the existing on-map status. @return {void} */
+    /** Report overlay failures separately so they cannot replace the alternate composite's progress. @return {void} */
     #reportLocalTileStatus() {
-        if (!this.showingLocalLayers || !this.tileStatus) return;
+        if (!this.tileStatus || (!this.showingLocalLayers && this.displayOverride === null)) return;
         const statuses = [...this.localTileRecovery].filter(([layer, watch]) => this.layers.get(watch.key)?.layer === layer)
             .map(([, watch]) => watch.status);
+        const failed = statuses.reduce((sum, status) => sum + status.failed, 0);
+        if (this.displayOverride !== null) {
+            this.tileStatus.onOverlayFailures?.(failed);
+            return;
+        }
         const total = statuses.reduce((sum, status) => sum + status.total, 0);
         const loaded = statuses.reduce((sum, status) => sum + status.loaded, 0);
-        const failed = statuses.reduce((sum, status) => sum + status.failed, 0);
         const phase = statuses.length === 0 ? "idle"
             : statuses.some(status => status.phase === "retrying") ? "retrying"
             : statuses.some(status => status.phase === "loading") ? "loading"

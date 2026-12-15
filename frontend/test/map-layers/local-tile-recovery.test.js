@@ -29,7 +29,7 @@ function evented() {
  */
 function fixture() {
     const statuses = [], layerStatuses = new Map();
-    let displayed;
+    let displayed, overlayFailures;
     const map = Object.assign(evented(), {
         zoom: 1, attached: new Set(), pane: new FakeRasterControlElement(),
         getZoom() { return this.zoom; },
@@ -40,6 +40,7 @@ function fixture() {
     const set = new LeafletLayerSet(map, { clear() {}, update() {} }, {
         onStatus: (status, frames) => { statuses.push(status); displayed = frames; },
         onLayerStatus: (key, status) => layerStatuses.set(key, status),
+        onOverlayFailures: count => { overlayFailures = count; },
     });
     const layers = new Map();
     for (const key of ["a", "annotation", "b"]) {
@@ -59,6 +60,7 @@ function fixture() {
         descriptor: key === "annotation" ? null : { layerName: key } }));
     set.render(rendering);
     return { set, map, layers, rendering, layerStatuses, status: () => statuses.at(-1), displayed: () => displayed,
+        overlayFailures: () => overlayFailures,
         tile(key, x = 0) {
             const assignments = [], source = `/tiles/${key}/${x}`;
             const tile = { assignments, get src() { return source; }, set src(value) { assignments.push(value); } };
@@ -160,6 +162,42 @@ test("exhausted independent tiles offer targeted retry and clear their layer war
     assert.equal(f.layerStatuses.get("a").failed, 0);
     assert.equal(f.status().phase, "complete");
     f.set.clear();
+});
+
+test("missing reference tiles stay separate from the alternate map and clear on retry or exit", async context => {
+    context.mock.timers.enable({ apis: ["setTimeout"] });
+    const f = fixture();
+    context.after(() => f.set.clear());
+    f.set.setDisplayOverlays(["a", "b"]);
+    f.set.setDisplayOverride([]);
+    const prior = f.status();
+    const good = f.tile("b");
+    f.layers.get("b").emit("tileload", {tile: good});
+    for (const action of ["retry", "hide", "exit"]) {
+        const failed = f.tile("a");
+        for (const delay of [1000, 4000, 10000, 15000, 30000, 5000]) {
+            f.layers.get("a").emit("tileerror", {tile: failed});
+            context.mock.timers.tick(delay);
+        }
+        await flush();
+        assert.equal(f.overlayFailures(), 1);
+        f.set.setDisplayOverride([{layerName: "heat"}]);
+        assert.equal(f.overlayFailures(), 1);
+        assert.equal(f.status(), prior, "a reference failure does not replace the heat map status");
+        if (action === "retry") {
+            f.set.retryFailedTiles();
+            assert.equal(failed.assignments.length, 6);
+            assert.equal(good.assignments.length, 0);
+            f.layers.get("a").emit("tileload", {tile: failed});
+        } else if (action === "hide") {
+            f.set.setDisplayOverlays(["b"]);
+            f.set.setDisplayOverlays(["a", "b"]);
+        } else {
+            f.set.setDisplayOverride(null);
+        }
+        await flush();
+        assert.equal(f.overlayFailures(), 0);
+    }
 });
 
 test("automatic and manual retries use the layer transport when provided", async context => {
