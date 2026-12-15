@@ -3146,6 +3146,7 @@ div.chart-tooltip {
   min-height: 28px; padding: 4px 8px; font: 600 12px/1.35 var(--font-sans);
 }
 #map .leaflet-bottom.leaflet-left { anchor-name: --map-bottom-left; }
+#map .leaflet-bottom.leaflet-right { anchor-name: --map-bottom-right; }
 #app > #visitor-map-changes {
   position: absolute; z-index: 1100; left: calc(var(--workspace-edge) + 10px);
   bottom: calc(var(--workspace-edge) + var(--map-bottom-clearance, 0px) + 62px);
@@ -3154,7 +3155,12 @@ div.chart-tooltip {
 }
 @supports (bottom: anchor(top)) {
   #app > #visitor-map-changes {
-    bottom: max(calc(anchor(--map-bottom-left top) + 10px), calc(var(--workspace-edge) + var(--map-bottom-clearance, 0px)));
+    /* Credits can wrap and push the basemap selector above the left controls. */
+    bottom: max(
+      anchor(--map-bottom-left top) + 10px,
+      anchor(--map-bottom-right top) + 10px,
+      var(--workspace-edge) + var(--map-bottom-clearance, 0px)
+    );
   }
 }
 @media (min-width: 626px) {
