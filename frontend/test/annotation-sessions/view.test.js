@@ -50,7 +50,7 @@ function setup() {
     const document = createDocument();
     const calls = [];
     const view = new AnnotationSessionsView(document, { connect: (...args) => calls.push(args), rename: (...args) => calls.push(["rename", ...args]),
-        listLayers: () => calls.push(["list"]), remove: id => calls.push(["remove", id]), reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
+        remove: id => calls.push(["remove", id]), reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
     return { view, document, calls };
 }
 
@@ -125,11 +125,18 @@ for (const mode of ["create", "join", "contribute", "rename"]) {
 
 test("a membership list can recover inline after a failed request", async t => {
     const { controller, view, requests, added } = setupController(); t.after(() => controller.destroy());
-    const failed = controller.showYourLayers(); requests[0].reject(new Error("Offline")); await failed;
+    const retry = view.document.querySelector("#retry-joined-layers");
+    const failed = controller.showYourLayers();
+    assert.equal(retry.hidden, true);
+    requests[0].reject(new Error("Offline")); await failed;
+    assert.equal(retry.hidden, false);
     assert.equal(view.dialog.open, false);
     assert.match(view.libraryStatus.textContent, /Could not load shared layers\. Offline/);
     assert.equal(view.cancel.disabled, false);
-    const retry = controller.showYourLayers(); requests[1].resolve([]); await retry;
+    retry.dispatchEvent(new Event("click"));
+    assert.equal(retry.hidden, true);
+    requests[1].resolve([]); await new Promise(setImmediate);
+    assert.equal(retry.hidden, true);
     assert.match(view.libraryStatus.textContent, /No shared layers joined/);
     assert.equal(view.library.children.length, 0);
     assert.deepEqual(added, []);
@@ -205,13 +212,12 @@ test("refreshing the shared source cannot clear progress on a later Add to map",
     assert.equal(view.layerButtons[0].add.disabled, true);
     requests[2].reject(new Error("Offline")); await add;
     assert.equal(view.libraryStatus.textContent, "Offline");
+    assert.equal(view.retryList.hidden, true);
     assert.equal(view.layerButtons[0].add.disabled, false);
 });
 
 test("shared source keeps search and offers exact map actions for retained memberships", () => {
-    const { view, document, calls } = setup();
-    document.querySelector("#reload-joined-layers").dispatchEvent(new Event("click"));
-    assert.deepEqual(calls, [["list"]]);
+    const { view, calls } = setup();
     view.showLayers([{ id: "one", name: "<Layer>", joinCode: "ABCDEFGH" },
         { id: "two", name: "Already here", joinCode: "BCDEFGHJ" }]);
     view.syncMapActions(new Map([["two", "my-local-drawing"]]));
@@ -225,7 +231,7 @@ test("shared source keeps search and offers exact map actions for retained membe
     available.add.dispatchEvent(new Event("click"));
     retained.reveal.dispatchEvent(new Event("click"));
     retained.add.dispatchEvent(new Event("click"));
-    assert.deepEqual(calls.slice(1), [["add", { id: "one", joinCode: "ABCDEFGH" }], ["reveal", "my-local-drawing"], ["remove", "my-local-drawing"]]);
+    assert.deepEqual(calls, [["add", { id: "one", joinCode: "ABCDEFGH" }], ["reveal", "my-local-drawing"], ["remove", "my-local-drawing"]]);
     view.search.value = "already"; view.search.dispatchEvent(new Event("input"));
     view.syncMapActions(new Map());
     assert.equal(available.row.hidden, true);

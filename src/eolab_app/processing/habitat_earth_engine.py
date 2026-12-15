@@ -10,7 +10,6 @@ from http.client import HTTPException
 import json
 import os
 import re
-import stat
 from importlib.resources import as_file, files
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -324,23 +323,6 @@ class HabitatCacheConfiguration(BaseModel):
     configuration_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     year: int = Field(strict=True)
     interpolation: HabitatInterpolation = Field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class HabitatCacheInventoryEntry:
-    """Count completed tiles and their stored raster bytes in one cache namespace.
-
-    Attributes:
-        configuration_sha256: Scientific identity from the namespace directory.
-        configuration: Persisted or installed descriptive metadata, otherwise None.
-        cached_tiles: Completed tile files observed during this snapshot.
-        stored_bytes: Sum of those tile.tif file sizes, excluding metadata and staging.
-    """
-
-    configuration_sha256: str
-    configuration: HabitatCacheConfiguration | None
-    cached_tiles: int
-    stored_bytes: int
 
 
 @dataclass(frozen=True)
@@ -983,94 +965,6 @@ def _publish_cache_configuration(
             pass
 
 
-def inspect_habitat_cache_inventory(
-    cache_directory: Path,
-) -> tuple[HabitatCacheInventoryEntry, ...]:
-    """Count all completed Habitat cache tiles independently of job and AOI history.
-
-    Enumerates only scientific digest namespaces and published grid-coordinate
-    entries. Raster files are statted for byte counts, never opened or hashed.
-    Missing namespace metadata is matched against installed scientific identities;
-    unmatched historical configurations remain explicitly unknown. The snapshot
-    may include a concurrent publication or observe it on the next refresh.
-
-    Args:
-        cache_directory: Server-controlled private cache root, which may not exist.
-
-    Returns:
-        Separate configuration rows with completed tile counts and tile-file bytes.
-        Empty namespaces, staging and report files are excluded.
-
-    Raises:
-        OSError: If cache enumeration, metadata or tile sizes cannot be read.
-        ValueError: If persisted metadata is malformed or a cache path is a symlink.
-    """
-    if not cache_directory.exists():
-        return ()
-    installed: dict[str, HabitatCacheConfiguration] | None = None
-    entries = []
-    for namespace in sorted(cache_directory.iterdir()):
-        if re.fullmatch(r"[a-f0-9]{64}", namespace.name) is None:
-            continue
-        if namespace.is_symlink():
-            raise ValueError("Cache namespaces must not be symbolic links.")
-        if not namespace.is_dir():
-            continue
-        cached_tiles = stored_bytes = 0
-        for tile in namespace.iterdir():
-            if re.fullmatch(r"-?\d+_-?\d+", tile.name) is None:
-                continue
-            if tile.is_symlink():
-                raise ValueError("Cache tiles must not be symbolic links.")
-            if not tile.is_dir():
-                continue
-            path = tile / "tile.tif"
-            if path.is_symlink():
-                raise ValueError("Cached raster files must not be symbolic links.")
-            try:
-                status = path.stat()
-            except FileNotFoundError:
-                continue
-            if not stat.S_ISREG(status.st_mode):
-                continue
-            cached_tiles += 1
-            stored_bytes += status.st_size
-        if not cached_tiles:
-            continue
-        metadata = namespace / "configuration.json"
-        if metadata.is_symlink():
-            raise ValueError(
-                "Cache configuration metadata must not be a symbolic link."
-            )
-        try:
-            with metadata.open("rb") as stream:
-                payload = stream.read(4097)
-        except FileNotFoundError:
-            if installed is None:
-                default = load_habitat_stack()
-                installed = {}
-                for year in range(default.minimum_year, default.maximum_year + 1):
-                    description = _describe_cache_configuration(
-                        load_habitat_stack(year)
-                    )
-                    installed[description.configuration_sha256] = description
-            configuration = installed.get(namespace.name)
-        else:
-            if len(payload) > 4096:
-                raise ValueError("Cache configuration metadata is too large.")
-            configuration = HabitatCacheConfiguration.model_validate_json(payload)
-            if configuration.configuration_sha256 != namespace.name:
-                raise ValueError(
-                    "Cache configuration metadata names another namespace."
-                )
-        entries.append(
-            HabitatCacheInventoryEntry(
-                namespace.name, configuration, cached_tiles, stored_bytes
-            )
-        )
-    return tuple(entries)
-
-
 def _name_downloaded_bands(
     path: Path, grid: RasterGrid, names: tuple[str, ...]
 ) -> None:
@@ -1346,9 +1240,8 @@ def get_habitat_tiles(
     immutable and are not reopened or rehashed here. An entirely cached request
     does not connect to Earth Engine. HTTP 429 slows subsequent requests in this
     attempt and retries the throttled tile before reporting a terminal failure.
-    Namespace identity and source year are recorded before publishing a missing
-    tile, so the cache inventory does not depend on installed historical
-    configurations. Warm historical namespaces require no metadata migration.
+    New tiles record their configuration and year so later coverage checks can
+    identify the stored inputs. Warm cache hits require no metadata writes.
 
     Args:
         area: Valid, nonempty AOI already projected to configuration.grid.crs.

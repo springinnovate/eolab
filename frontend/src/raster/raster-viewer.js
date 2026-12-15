@@ -4926,7 +4926,10 @@ export function initializeRasterViewer(
         const leavingRange = temporal.range && !range;
         if (range && !temporal.range) temporal.observationPublication = record.publication;
         temporal.range = range ? {id: range.raster.source.jobId, label: range.label} : null;
-        if (!range) temporal.observationPublication = null;
+        if (!range) {
+            temporal.rangeSignal = null;
+            temporal.observationPublication = null;
+        }
         session.item = range ? {...range.raster, assets: observation.assets, label: observation.label} : observation;
         session.analysis = {...createRasterAnalysisState(oldAnalysis.selectedPolygonSampling),
             selectedRasterBounds: oldAnalysis.selectedRasterBounds,
@@ -5040,7 +5043,7 @@ export function initializeRasterViewer(
                 finishTemporalRequest(record, request);
                 return;
             }
-            temporal.error = "Observation unavailable. Choose another time or use Refresh dates.";
+            temporal.error = "Observation unavailable. Choose another time or retry loading the layer.";
         } catch (error) {
             if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
             temporal.error = `${error.message || "Couldn’t load dates."}`;
@@ -5096,8 +5099,12 @@ export function initializeRasterViewer(
         const request = temporal.request = new AbortController();
         temporal.loading = true;
         temporal.error = null;
+        temporal.rangeSignal = signal;
         if (temporal.range?.id !== raster.source.jobId) {
             selectTemporalObservation(record, temporal.selection, true, null, true, {raster, label});
+        } else {
+            renderTemporalControls(record);
+            mapLayers.render();
         }
         const cancel = () => request.abort();
         signal.addEventListener("abort", cancel, {once: true});
@@ -5203,7 +5210,9 @@ export function initializeRasterViewer(
             onVariableChange: variable => loadTemporalChoices(record, {variable, edge: "first"}),
             onMonthChange: month => selectTemporalMonth(record.entry.key, month, "first"),
             onTimeChange: time => selectTemporalTime(record.entry.key, time),
-            onRetry: () => loadTemporalChoices(record),
+            onRetry: () => temporal.range
+                ? showTemporalRange(record.entry.key, record.state.item, temporal.range.label, temporal.rangeSignal)
+                : refreshTemporalLayer(record),
         });
         const raster = temporalRaster(item, initial, false);
         record = mapLayers.addLocal({key: presentation.key ?? `local:temporal:${globalThis.crypto.randomUUID()}`, canAddView: true,
@@ -5216,32 +5225,38 @@ export function initializeRasterViewer(
         return mapLayers.getRecord(record.entry.key);
     }
 
-    /** Refresh Catalog metadata and retry each layer's pending choice or exact observation.
-     * An explicit missing observation remains visible as unavailable.
+    /** Reload one dataset and its timeline after a scan or a failed layer request.
+     * Retry the pending month or keep the exact selected observation, even when unavailable.
+     * @param {Object} record Retained temporal layer.
+     * @return {Promise<void>} Completion after publication, cancellation or a visible error.
+     */
+    async function refreshTemporalLayer(record) {
+        const temporal = record.state.temporal;
+        temporal.request?.abort();
+        const request = temporal.request = new AbortController();
+        temporal.loading = true;
+        temporal.error = null;
+        temporal.axis = null;
+        temporal.navigationRevision++;
+        selectTemporalObservation(record, temporal.selection, false);
+        try {
+            const item = await getTemporalItem({collection: temporal.item.collection, id: temporal.item.id});
+            if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
+            temporal.item = item;
+            await loadTemporalChoices(record);
+        } catch (error) {
+            if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
+            temporal.loading = false;
+            temporal.error = `Could not refresh this dataset: ${error.message}`;
+            selectTemporalObservation(record, temporal.selection, false);
+        }
+    }
+
+    /** Reload retained temporal layers after a Catalog scan.
      * @return {Promise<void>} Completion after every retained view has refreshed.
      */
     async function refreshTemporalLayers() {
-        await Promise.all(mapLayers.retainedRecords.filter(record => record.state.temporal).map(async record => {
-            const temporal = record.state.temporal;
-            temporal.request?.abort();
-            const request = temporal.request = new AbortController();
-            temporal.loading = true;
-            temporal.error = null;
-            temporal.axis = null;
-            temporal.navigationRevision++;
-            selectTemporalObservation(record, temporal.selection, false);
-            try {
-                const item = await getTemporalItem({collection: temporal.item.collection, id: temporal.item.id});
-                if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
-                temporal.item = item;
-                await loadTemporalChoices(record);
-            } catch (error) {
-                if (request.signal.aborted || mapLayers.getRecord(record.entry.key) !== record) return;
-                temporal.loading = false;
-                temporal.error = `Could not refresh this dataset: ${error.message}`;
-                selectTemporalObservation(record, temporal.selection, false);
-            }
-        }));
+        await Promise.all(mapLayers.retainedRecords.filter(record => record.state.temporal).map(refreshTemporalLayer));
     }
 
     /** Describe the topmost matching temporal view removed by a Catalog action.

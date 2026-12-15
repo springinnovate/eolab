@@ -23,17 +23,21 @@ test("saved tool feedback follows the current list request and stays out of the 
     });
 
     const first = controller.loadLibrary();
+    assert.equal(view.retryLibrary.hidden, true);
     assert.match(view.message.textContent, /loading saved planning tools/i);
     assert.equal(view.tools.children.length, 0);
     assert.equal(view.create.disabled, false);
     reply.reject(new Error("Temporarily unavailable")); await first;
+    assert.equal(view.retryLibrary.hidden, false);
     assert.match(view.error.textContent, /temporarily unavailable/i);
     assert.equal(view.tools.children.length, 0);
 
     reply = Promise.withResolvers();
-    const retry = controller.loadLibrary();
+    view.retryLibrary.dispatchEvent(new Event("click"));
+    assert.equal(view.retryLibrary.hidden, true);
     assert.equal(view.error.hidden, true);
-    reply.resolve([{id: "tool-a", title: "Wetland restoration"}]); await retry;
+    reply.resolve([{id: "tool-a", title: "Wetland restoration"}]); await new Promise(setImmediate);
+    assert.equal(view.retryLibrary.hidden, true);
     assert.equal(view.tools.children[0].textContent, "Wetland restoration");
     assert.equal(view.message.hidden, true);
 

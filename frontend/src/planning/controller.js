@@ -50,7 +50,7 @@ export class PlanningController {
             api, getSource: getParcelSource, showLocation, restoreLayers, view: view.addScenarioView(() => this.showLibrary()),
         }) : null;
         view.bind({onOpen: () => this.open(), onClose, onNew: () => this.newTool(), onLibrary: () => this.showLibrary(),
-            onRefresh: () => this.loadLibrary(), onLoad: id => this.loadTool(id), onSave: () => this.save(),
+            onRetryLibrary: () => this.loadLibrary(), onLoad: id => this.loadTool(id), onSave: () => this.save(),
             onTitle: title => this.editTitle(title), onLayer: (role, key) => this.chooseLayer(role, key),
             onIdField: field => this.chooseIdField(field), onCheckIds: () => this.checkIds(),
             onFilter: role => this.openFilter(role), onAddIntervention: () => this.addIntervention(),

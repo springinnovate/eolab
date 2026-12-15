@@ -50,7 +50,7 @@ export function getTemporalStatistics(variable, temporal) {
  */
 export function createTemporalDraft(datasets, statisticType, precipitation) {
     return {datasets: structuredClone(datasets), statisticType, precipitation, datasetKey: "", item: null, variable: "",
-        periodMode: "month", startTime: "", endTime: "", choices: null, loading: false, error: "", datesError: ""};
+        periodMode: "month", startTime: "", endTime: "", choices: null, requestedMonth: undefined, loading: false, error: "", datesError: ""};
 }
 
 /** Explain a missing or invalid temporal choice before submitting a calculation.

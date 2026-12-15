@@ -12,10 +12,7 @@ from starlette.responses import JSONResponse
 
 from eolab_app.catalog_selection import CatalogSelection, CatalogSelectionReader
 from eolab_app.catalog_selection import SelectionUnavailableError
-from eolab_app.processing.habitat_cache import (
-    get_habitat_cache_coverage,
-    get_habitat_cache_inventory,
-)
+from eolab_app.processing.habitat_cache import get_habitat_cache_coverage
 from eolab_app.processing.habitat_earth_engine import HabitatInterpolation
 from eolab_app.processing.models import ProcessingError
 from eolab_jobs.scheduling import RequestSlots
@@ -60,32 +57,6 @@ class HabitatCacheCoverageResponse(BaseModel):
     requiredTiles: int
     cachedTiles: int
     missingTiles: int
-
-
-class HabitatCacheInventoryRow(BaseModel):
-    """Describe one private cache configuration without exposing filesystem paths.
-
-    Attributes:
-        configurationSha256: Scientific identity separating this namespace from others.
-        year: Assessment year, or None for an unrecognized historical configuration.
-        cachedTiles: Completed published tile files observed in the snapshot.
-        storedBytes: Bytes in those tile.tif files, excluding metadata and staging.
-    """
-
-    configurationSha256: str
-    year: int | None
-    cachedTiles: int
-    storedBytes: int
-
-
-class HabitatCacheInventoryResponse(BaseModel):
-    """Return current cache-wide storage counts, independent of preparation history.
-
-    Attributes:
-        configurations: Separate rows for each namespace containing completed tiles.
-    """
-
-    configurations: list[HabitatCacheInventoryRow]
 
 
 class HabitatAdminRoute(APIRoute):
@@ -135,7 +106,7 @@ def create_habitat_admin_router(
         selections: Existing Catalog reader authorizing original vector selections.
         cache_directory: Server-controlled Habitat cache on the read-only volume.
         password: Existing administrator password; blank disables this endpoint.
-        request_slots: Shared interactive capacity for native coverage and inventory.
+        request_slots: Shared interactive capacity for native coverage checks.
 
     Returns:
         Router holding shared capacity until native inspection stops.
@@ -190,40 +161,6 @@ def create_habitat_admin_router(
             requiredTiles=coverage.required_tiles,
             cachedTiles=coverage.cached_tiles,
             missingTiles=coverage.missing_tiles,
-        )
-
-    @router.get("/api/admin/habitat/cache-inventory")
-    async def inspect_inventory(request: Request) -> HabitatCacheInventoryResponse:
-        """Read completed cache tiles and bytes without inspecting rasters or jobs.
-
-        Args:
-            request: Authenticated connection whose disconnection stops inspection.
-
-        Returns:
-            Known or unknown scientific configurations with tile counts and bytes.
-
-        Raises:
-            HTTPException: If disconnected or the private cache cannot be read.
-        """
-
-        try:
-            entries = await run_until_http_disconnect(
-                request, get_habitat_cache_inventory(cache_directory, request_slots)
-            )
-        except HttpClientDisconnectedError as error:
-            raise HTTPException(499, "Cache inventory cancelled.") from error
-        except ProcessingError as error:
-            raise HTTPException(error.status, error.detail) from error
-        return HabitatCacheInventoryResponse(
-            configurations=[
-                HabitatCacheInventoryRow(
-                    configurationSha256=entry.configuration_sha256,
-                    year=entry.configuration.year if entry.configuration else None,
-                    cachedTiles=entry.cached_tiles,
-                    storedBytes=entry.stored_bytes,
-                )
-                for entry in entries
-            ]
         )
 
     return router

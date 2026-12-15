@@ -28,7 +28,7 @@ export class AnnotationSessionsController {
         this.savedBindings = [];
         this.bindings = new Map(); this.closed = false; this.running = null; this.connecting = false;
         this.view = createView(document, { connect: (...args) => this.connect(...args), rename: (id, name) => this.renameContributor(id, name),
-            listLayers: () => this.showYourLayers(), reveal: revealLayer, remove: removeLayer, addLayer: reference => this.addJoinedLayer(reference) });
+            retryList: () => this.showYourLayers(), reveal: revealLayer, remove: removeLayer, addLayer: reference => this.addJoinedLayer(reference) });
     }
 
     /** Restore bindings only for layers still on this map, then resume synchronization.
@@ -72,7 +72,7 @@ export class AnnotationSessionsController {
             this.syncLibrary();
             this.view.libraryMessage(memberships.length ? "" : "No shared layers joined in this browser.");
         } catch (error) {
-            if (!this.closed && this.libraryRevision === revision) this.view.libraryMessage(`Could not load shared layers. ${error.message}`);
+            if (!this.closed && this.libraryRevision === revision) this.view.libraryMessage(`Could not load shared layers. ${error.message}`, true);
         }
     }
 

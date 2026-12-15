@@ -83,23 +83,6 @@ export class HabitatAdminView {
         this.filter = structuredClone(EMPTY_VECTOR_FILTER); this.sourceKey = ""; this.sources = [];
         this.error = this.element("p", "", "habitat-error"); this.error.setAttribute("role", "alert");
         this.root.append(this.error);
-        const inventory = this.section("Cache inventory");
-        inventory.append(this.element("p", "Completed tiles can still contain missing values (NoData)."));
-        this.refreshInventory = this.button("Refresh cache inventory", () => this.handlers.refreshInventory());
-        this.inventoryStatus = this.element("p"); this.inventoryStatus.setAttribute("role", "status");
-        this.inventoryError = this.element("p", "", "habitat-error"); this.inventoryError.setAttribute("role", "alert");
-        this.inventoryScroll = this.element("div", "", "table-scroll habitat-inventory-scroll");
-        this.inventoryScroll.tabIndex = 0; this.inventoryScroll.setAttribute("role", "region");
-        this.inventoryScroll.setAttribute("aria-label", "Completed cached input tiles");
-        this.inventoryTable = this.element("table");
-        this.inventoryTable.append(this.element("caption", "Completed cached input tiles"));
-        const inventoryHead = this.element("thead"), inventoryHeaders = this.element("tr");
-        for (const title of ["Scientific configuration", "Assessment year", "Completed tiles", "Storage used"]) {
-            const heading = this.element("th", title); heading.setAttribute("scope", "col"); inventoryHeaders.append(heading);
-        }
-        inventoryHead.append(inventoryHeaders); this.inventoryRows = this.element("tbody");
-        this.inventoryTable.append(inventoryHead, this.inventoryRows); this.inventoryScroll.append(this.inventoryTable);
-        inventory.append(this.refreshInventory, this.inventoryStatus, this.inventoryError, this.inventoryScroll);
         const selection = this.section("Choose areas and assessment years");
         selection.append(this.element("p", "Select polygon layers from the Catalog. You can filter them before adding an area."));
         this.searchForm = this.element("form", "", "habitat-inline");
@@ -377,39 +360,11 @@ export class HabitatAdminView {
         card.logRows.hidden = !failures;
     }
 
-    /** Present the latest explicitly requested inventory without combining configurations.
-     * @param {{inventory:Object[]|null,inventoryLoading:boolean,inventoryError:string,inventoryCheckedAt:string|null}} state Snapshot and independent read feedback.
-     * @return {void}
-     */
-    renderInventory(state) {
-        this.refreshInventory.disabled = state.inventoryLoading;
-        this.refreshInventory.textContent = state.inventoryLoading ? "Loading inventory…" : "Refresh cache inventory";
-        this.inventoryScroll.setAttribute("aria-busy", String(state.inventoryLoading));
-        this.inventoryError.textContent = state.inventoryError; this.inventoryError.hidden = !state.inventoryError;
-        this.inventoryStatus.textContent = state.inventoryLoading ? "" :
-            state.inventory === null ? "" :
-                `${state.inventory.length ? "Checked" : "No completed tiles. Checked"} ${timeLabel(state.inventoryCheckedAt)}.${state.inventoryError ? " Showing earlier counts." : ""}`;
-        this.inventoryScroll.hidden = state.inventory === null || !state.inventory.length;
-        const signature = JSON.stringify(state.inventory);
-        if (signature !== this.inventorySignature) {
-            this.inventorySignature = signature;
-            this.inventoryRows.replaceChildren(...(state.inventory ?? []).map(entry => {
-                const row = this.element("tr"), configuration = this.element("td", "", "habitat-inventory-configuration");
-                configuration.append(this.element("span", entry.year === null ? "Unknown configuration" : entry.configurationSha256));
-                if (entry.year === null) configuration.append(this.element("small", entry.configurationSha256));
-                row.append(configuration, this.element("td", entry.year === null ? "Unknown" : String(entry.year)),
-                    this.element("td", entry.cachedTiles.toLocaleString()), this.element("td", entry.storedBytes.toLocaleString()));
-                return row;
-            }));
-        }
-    }
-
     /** Refresh state without replacing active form edits or focused history controls.
      * @param {Object} state Controller snapshot with sources, selected areas, checks and jobs.
      * @return {void}
      */
     render(state) {
-        this.renderInventory(state);
         this.busy = Boolean(state.submitting); this.sources = state.sources;
         this.error.textContent = state.error; this.error.hidden = !state.error;
         const choices = [["", "Choose a polygon layer…"], ...state.sources.map(source => [source.key, source.label])];

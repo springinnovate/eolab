@@ -6808,7 +6808,13 @@ test("temporal time changes retain the row and style while late publication cann
             {source, bbox: record.state.item.bbox, capabilities: {pixels: true, statistics: true}}, "mean value, January 2020", new AbortController().signal);
         assert.equal(record.entry.label, "Station 42 · Temperature (mean value, January 2020)");
         assert.deepEqual(fixture.mapLayers.snapshots()[0].source, source, "Range analysis is available before map publication");
-        requests[2].resolve({layerName: "eolab:mean", bbox: record.state.item.bbox});
+        requests[2].reject(new Error("Map unavailable"));
+        await flushPromises();
+        assert.match(fixture.temporalViews[0].state.error, /Could not display this range/);
+        fixture.temporalViews[0].handlers.onRetry();
+        await flushPromises();
+        assert.deepEqual(requests[3].raster.source, source, "Retry must display the same range");
+        requests[3].resolve({layerName: "eolab:mean", bbox: record.state.item.bbox});
         await flushPromises();
         const [snapshot] = fixture.mapLayers.snapshots();
         assert.equal(fixture.mapLayers.retainedRecords.length, 1);
@@ -6984,7 +6990,7 @@ for (const [action, choice, expectedVariable, expectedTime] of [
     ["onMonthChange", "2020-02", "temperature", "2020-02-27T03:00:00Z"],
     ["onVariableChange", "rain", "rain", "2020-01-15T00:00:00Z"],
 ]) {
-    test(`Refresh dates retries the failed choice of ${choice} on a fixed dataset`, async context => {
+    test(`Retry loading layer repeats the failed choice of ${choice} on a fixed dataset`, async context => {
         const marchTime = "2020-03-02T16:25:00Z";
         const observations = {
             temperature: {"2020-02": ["2020-02-27T03:00:00Z"], "2020-03": [marchTime]},
@@ -7022,8 +7028,7 @@ for (const [action, choice, expectedVariable, expectedTime] of [
             assert.equal(record.publication.layerName, `eolab:${expectedVariable}-${expectedTime}`);
             const completed = renders.mock.calls.filter(call => !call.arguments[0].loading);
             assert.equal(completed.length, 1, "the row finishes the date lookup and publication together");
-            await view.handlers.onRetry();
-            assert.deepEqual(lookups.at(-1), {variable: expectedVariable, month: expectedTime.slice(0, 7)});
+            assert.equal(lookups.length, 3);
         } finally { fixture.destroy(); }
     });
 }
@@ -7157,7 +7162,12 @@ test("playback changes month and analysis only when consecutive prepared frames 
 test("refresh keeps a removed observation explicit and retry recovers publication without losing the row", async () => {
     let times = ["2020-01-01T00:00:00Z", "2020-01-01T02:00:00Z", "2020-01-01T04:00:00Z"];
     let failPublication = false;
+    let itemReads = 0;
     const fixture = temporalFixture({
+        getTemporalItem: async () => {
+            if (++itemReads === 1) throw new Error("Catalog offline");
+            return temporalItem();
+        },
         loadTimes: async () => ({months: ["2020-01"], month: "2020-01", times}),
         publishRaster: async raster => {
             if (failPublication) throw new Error("GeoServer unavailable");
@@ -7169,6 +7179,9 @@ test("refresh keeps a removed observation explicit and retry recovers publicatio
         const saved = fixture.viewer.exportTemporal(record);
         times = [times[0], times[2]];
         await fixture.viewer.refreshTemporalLayers();
+        assert.match(fixture.temporalViews[0].state.error, /Catalog offline/);
+        await fixture.temporalViews[0].handlers.onRetry();
+        assert.equal(itemReads, 2);
         assert.equal(record.state.item.source.time, "2020-01-01T02:00:00Z");
         assert.equal(record.publication, null);
         assert.equal(record.state.item.capabilities.statistics, false);
@@ -7294,6 +7307,8 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item, {variable: "rain", time});
     assert.deepEqual(months, ["2024-02"]);
+    const {retry} = row.state.temporal.controls;
+    assert.equal(retry.hidden, true);
     assert.equal(row.entry.label, "Weather · Rain (total, 29 Feb 2024)");
     assert.deepEqual(h.mapLayers.snapshots()[0].observationPeriod, {periodMode: "days",
         startTime: "2024-02-29T00:00", endTime: "2024-03-01T00:00"});
@@ -7303,6 +7318,13 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     assert.equal(saved.textContent, "2024-02-29 (unavailable)");
     assert.equal(saved.value, time);
     assert.deepEqual(months, ["2024-02", "2024-02"]);
+    assert.equal(retry.hidden, false);
+    times = [time];
+    retry.click();
+    assert.equal(retry.hidden, true);
+    await flushPromises();
+    assert.equal(row.state.temporal.controls.time.value, time);
+    assert.equal(retry.hidden, true);
 });
 
 test("same-minute map choices identify the selected observation in layer titles and pixel results", async () => {

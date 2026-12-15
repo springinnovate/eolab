@@ -12,7 +12,7 @@ import { model, raster, area, selection, invocation, job, clipModel, clipResult,
 function fixture() {
     const doc = new SummaryControlDocument(); const actions = [];
     const view = new ModelsView(doc);
-    const callbacks = Object.fromEntries(["Open", "Close", "Page", "Query", "Choose", "Edit", "Input", "Area", "Vector", "EditFilter", "Submit", "Retry", "RefreshRuns", "ClearRuns", "ConfirmClearRuns", "KeepRuns", "More", "Run", "Cancel", "Duplicate", "Yaml", "ShowOutput", "Renew", "Rename", "Delete", "ConfirmDelete", "KeepRun", "UndoDelete", "DismissDelete", "TemporalDataset", "TemporalVariable", "TemporalMonth", "UseTemporalMonth", "RefreshTemporal", "TemporalEdit"]
+    const callbacks = Object.fromEntries(["Open", "Close", "Page", "Query", "Choose", "Edit", "Input", "Area", "Vector", "EditFilter", "Submit", "Retry", "RefreshRuns", "ClearRuns", "ConfirmClearRuns", "KeepRuns", "More", "Run", "Cancel", "Duplicate", "Yaml", "ShowOutput", "Renew", "Rename", "Delete", "ConfirmDelete", "KeepRun", "UndoDelete", "DismissDelete", "TemporalDataset", "TemporalVariable", "TemporalMonth", "UseTemporalMonth", "RetryTemporalDataset", "TemporalEdit"]
         .map(name => [`on${name}`, (...values) => actions.push([name, ...values])]));
     view.bind(callbacks);
     const state = {active: true, page: "setup", library: [model], query: "", draft: createModelDraft(model, {rasters: [raster], area}, "draft-1"),
@@ -1022,6 +1022,8 @@ test("time entry modes expose only their own required fields and describe the ca
 
 test("temporal edits and availability actions preserve focused dates and never submit a run", () => {
     const h = temporalFixture(), controls = h.controls;
+    assert.equal(controls.retryDates.hidden, true);
+    assert.equal(controls.retryDataset.hidden, true);
     controls.availability.open = true;
     controls.period.startTime.focus(); controls.period.startTime.value = "03:27:41.250";
     controls.period.startTime.dispatchEvent(new Event("input"));
@@ -1030,13 +1032,13 @@ test("temporal edits and availability actions preserve focused dates and never s
     h.draft.temporal.loading = true; h.view.render(h.state);
     assert.equal(h.view.setup.temporal, controls); assert.equal(h.doc.activeElement, controls.period.startTime);
     assert.equal(controls.period.startTime.value, "03:27:41.250");
-    assert.equal(controls.availability.open, true); assert.equal(controls.refresh.disabled, true);
+    assert.equal(controls.availability.open, true); assert.equal(controls.retryDates.hidden, true);
     assert.equal(controls.sourceRoot.getAttribute("aria-busy"), "true");
     h.draft.temporal.loading = false; h.view.render(h.state);
     controls.month.value = "2020-02"; controls.month.dispatchEvent(new Event("change"));
-    controls.useMonth.dispatchEvent(new Event("click")); controls.refresh.dispatchEvent(new Event("click"));
-    assert.deepEqual(h.actions.slice(-3).map(([action]) => action), ["TemporalMonth", "UseTemporalMonth", "RefreshTemporal"]);
-    assert.equal(h.actions.at(-3)[1], "2020-02");
+    controls.useMonth.dispatchEvent(new Event("click"));
+    assert.deepEqual(h.actions.at(-2), ["TemporalMonth", "2020-02"]);
+    assert.equal(h.actions.at(-1)[0], "UseTemporalMonth");
     assert.equal(h.draft.temporal.endTime, "2020-02-01T00:00");
     assert.equal(h.actions.some(([action]) => action === "Submit"), false);
     h.view.setup.form.dispatchEvent(new Event("submit", {cancelable: true}));
@@ -1064,6 +1066,9 @@ test("temporal validation and statistic settings remain local to the relevant co
     assert.equal(controls.useMonth.disabled, true); assert.equal(h.view.setup.run.disabled, false);
     h.draft.temporal.datesError = "Available dates could not be loaded. Try again."; h.view.render(h.state);
     assert.match(controls.coverage.textContent, /Available dates could not be loaded/);
+    assert.equal(controls.retryDates.hidden, false);
+    h.draft.temporal.datasets[0].available = false; h.view.render(h.state);
+    assert.equal(controls.retryDates.hidden, true);
     assert.equal(h.view.setup.run.disabled, false);
     h.draft.temporal.error = "The selected dataset is no longer in Map layers."; h.view.render(h.state);
     assert.match(controls.status.textContent, /no longer in Map layers/); assert.equal(h.view.setup.run.disabled, true);

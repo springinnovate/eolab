@@ -125,7 +125,7 @@ export class ModelsController {
             onTemporalDataset: key => void this.chooseTemporalDataset(key),
             onTemporalVariable: variable => void this.chooseTemporalVariable(variable),
             onTemporalMonth: month => void this.loadTemporalDates(month),
-            onRefreshTemporal: () => void this.loadTemporalDates(undefined, true),
+            onRetryTemporalDataset: () => void this.loadTemporalDates(undefined, true),
             onUseTemporalMonth: () => this.useTemporalMonth(),
             onTemporalEdit: change => {
                 Object.assign(this.state.draft.temporal, change); this.editDraft({});
@@ -544,6 +544,7 @@ export class ModelsController {
         this.temporalAbort?.abort(); const revision = ++this.temporalRevision;
         const abort = new AbortController(); this.temporalAbort = abort;
         const isCurrent = () => !this.destroyed && this.state.draft === draft && this.temporalRevision === revision;
+        temporal.requestedMonth = month;
         temporal.loading = true; temporal.error = ""; temporal.datesError = ""; this.render();
         try {
             if (reloadItem) {

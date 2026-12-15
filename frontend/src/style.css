@@ -1542,7 +1542,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .temporal-layer-controls select { width: 100%; min-width: 0; padding: 5px; font-size: var(--font-size-ui); }
 .temporal-layer-controls p { grid-column: 1 / -1; margin: 0; color: var(--text-2); font-size: var(--font-size-support); overflow-wrap: anywhere; }
 .temporal-layer-controls p.is-error { color: var(--status-danger); }
-.temporal-layer-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.temporal-layer-retry { grid-column: 1 / -1; justify-self: start; }
 
 .map-layer-legend {
   grid-column: 1 / -1;
