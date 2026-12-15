@@ -523,7 +523,7 @@
             Reset map cleared all personal drawings, including those off the map.
             To restore them, choose <strong>Undo reset</strong> before you add a layer or leave this page.
           </p>
-          <button id="open-publish-map" type="button" aria-haspopup="dialog" aria-controls="publish-map-dialog">
+          <button id="open-publish-map" type="button" aria-haspopup="dialog" aria-controls="publish-destination-dialog">
             <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M12 2v13M7 7l5-5 5 5"/></svg>
             Publish map
           </button>
@@ -2503,6 +2503,39 @@
         <div class="saved-map-view-dialog-actions"><button type="button" data-cancel>Cancel</button><button type="submit">Open map</button></div>
       </form>
     </dialog>
+    <dialog id="publish-destination-dialog" class="saved-map-view-dialog" aria-labelledby="publish-destination-heading">
+      <form id="publish-destination-form" method="dialog" autocomplete="off">
+        <h2 id="publish-destination-heading">Publish map</h2>
+        <fieldset id="publish-destination-fields">
+          <legend class="visually-hidden">Where do you want to publish this view?</legend>
+          <div>
+            <label>
+              <input id="publish-destination-new" type="radio" name="destination" value="new" checked>
+              <span><strong>Publish a new map</strong>
+                <small>Get new links to share and edit this map. Keep the original unchanged.</small>
+              </span>
+            </label>
+          </div>
+          <div>
+            <label>
+              <input id="publish-destination-replace" type="radio" name="destination" value="replace">
+              <span><strong>Replace an existing map</strong>
+                <small>Visitors will see this view at the same shared map link.</small>
+              </span>
+            </label>
+            <label class="destination-link">Private edit link
+              <input id="publish-destination-link" type="password" required disabled autocomplete="off" spellcheck="false"
+                placeholder="Paste the full link" aria-describedby="publish-destination-status">
+            </label>
+          </div>
+        </fieldset>
+        <p id="publish-destination-status" role="status"></p>
+        <div class="saved-map-view-dialog-actions">
+          <button id="publish-destination-cancel" type="button" class="secondary-button">Cancel</button>
+          <button id="publish-destination-submit" type="submit">Continue</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="publish-map-dialog" class="saved-map-view-dialog" aria-labelledby="publish-map-heading">
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
@@ -2519,7 +2552,7 @@
           <p id="publish-map-preview" class="publish-map-url"></p>
           <section id="publish-map-layers" class="publication-layers" aria-label="Layers to publish" hidden></section>
           <fieldset id="publish-map-visitor-controls" class="visitor-control-options"></fieldset>
-          <p>Updates to shared layers appear here automatically. You’ll get a private edit link.</p>
+          <p id="publish-map-target"></p>
         </fieldset>
         <div id="publish-map-result" hidden>
           <label>Shared map link<input id="publish-map-url" readonly></label>

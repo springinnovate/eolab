@@ -80,6 +80,11 @@ function viewFixture(privateEditor = false) {
     querySelector: (selector) => selectors.get(selector),
     createElement: () => element(),
   };
+  for (const name of ["dialog", "form", "fields", "new", "replace", "link", "status", "submit", "cancel"]) {
+    selectors.set(`#publish-destination-${name}`, element());
+  }
+  selectors.set("#publish-map-heading", element());
+  selectors.set("#publish-map-target", element());
   for (const name of ["editor", "editor-heading", "edit-title", "edit-subtitle", "edit-url", "save", "cancel", "edit-status",
     "delete", "delete-dialog", "delete-target", "deleted"]) {
     selectors.set(`#published-map-${name}`, element());
@@ -316,6 +321,8 @@ test("the editor preserves selected and missing tools during discovery and clear
   let finishDiscovery;
   const opening = view.showPublishedMapEditor(record, true, new Promise(resolve => { finishDiscovery = resolve; }));
   assert.match(status.textContent, /Loading/);
+  await view.showPublicationForm({title: "New", subtitle: ""}, Promise.resolve([]));
+  elements.get("#publish-map-close").click();
   elements.get("#published-map-editor").dispatch("submit", {preventDefault() {}});
   assert.deepEqual(saved.modelIds, ["clip", "missing"], "saving other changes preserves the stored selection during discovery");
   controls.toggle(controls.querySelectorAll("input[data-visitor-model-id]")[0]);
@@ -425,6 +432,63 @@ test("sharing review names every blocker beside the action and clears them on th
     controls.get("[data-cancel]").onclick();
     assert.equal(await edit, null);
   }
+});
+
+test("the destination chooser defaults to new and clears the private link on switch, cancel and success", async () => {
+  const {view, elements} = viewFixture(), choices = [];
+  const el = name => elements.get(`#publish-destination-${name}`);
+  const submit = () => el("form").dispatch("submit", {preventDefault() {}});
+  const choose = replace => {
+    el("new").checked = !replace;
+    el("replace").checked = replace;
+    el("form").dispatch("change");
+  };
+  const link = "https://viewer.example/maps/forest/edit#" + "b".repeat(64);
+  view.bind({onChooseDestination: value => choices.push(value)});
+  view.showPublicationDestination();
+  assert.equal(el("new").checked, true);
+  assert.equal(el("link").disabled, true);
+  submit();
+  assert.deepEqual(choices, [null]);
+  choose(true);
+  assert.equal(el("link").disabled, false);
+  el("link").value = link;
+  choose(false);
+  assert.equal(el("link").value, "");
+  choose(true);
+  el("link").value = link;
+  el("cancel").click();
+  assert.equal(el("link").value, "");
+  view.showPublicationDestination();
+  choose(true);
+  el("link").value = link;
+  submit();
+  assert.deepEqual(choices, [null, link]);
+  view.showDestinationError("Check the private edit link.");
+  assert.match(el("status").textContent, /Check/);
+  assert.equal(el("dialog").open, true);
+  const target = {slug: "forest", title: "Original forest", subtitle: "Sites",
+    visitorControls: {version: 1, choices: {workspacePanels: false, runModels: false}}};
+  await view.showPublicationForm({title: "Workspace", subtitle: ""}, Promise.resolve([]), [], [], target);
+  assert.equal(el("dialog").open, false);
+  assert.equal(el("link").value, "");
+  const field = name => elements.get(`#publish-map-${name}`);
+  assert.equal(field("title").value, target.title);
+  assert.equal(field("subtitle").value, target.subtitle);
+  assert.equal(field("slug").readOnly, true);
+  field("title").value = "Forest reserves";
+  field("title").dispatch("input");
+  assert.equal(field("slug").value, "forest");
+  assert.match(field("target").textContent, /Original forest.*\/maps\/forest/);
+  assert.match(field("submit").textContent, /everyone/);
+  assert.equal(field("visitor-controls").querySelector('[data-visitor-control="catalog"]').checked, false);
+  let returnedToPublish = false;
+  elements.get("#open-publish-map").focus = () => { returnedToPublish = true; };
+  field("close").click();
+  assert.equal(returnedToPublish, true);
+  await view.showPublicationForm({title: "New", subtitle: ""}, Promise.resolve([]));
+  assert.equal(field("slug").readOnly, false);
+  assert.doesNotMatch(field("target").textContent, /Original forest/);
 });
 
 test("publication dialog shows separate public and private links after a successful save", async () => {
@@ -635,7 +699,8 @@ test("saved map controls bind reset and one-step undo accessibly", () => {
   assert.deepEqual(actions, ["publish", "map action", "map action"]);
 
   reset.hidden = true;
-  view.setVisitorResetLocation(false);
+  view.setVisitorActionLocation(false);
+  assert.equal(elements.get("#workspace-choice").children.at(-2), publish);
   assert.equal(elements.get("#workspace-choice").children.at(-1), reset);
   assert.equal(reset.hidden, false);
   assert.match(reset.title, /your added layers/);

@@ -30,6 +30,10 @@ test("map publishers can tell who gets dataset access and which link to share", 
   assert.match(controls, /Raster statistics.*Vector layer statistics.*View runs/s);
   assert.match(controls, /Workspace panels.*AskEO.*key/s);
   const publish = markup.split('id="publish-map-form"')[1].split("</form>")[0];
+  const destination = markup.split('id="publish-destination-form"')[1]?.split("</form>")[0] ?? "";
+  assert.match(destination, /Publish a new map/);
+  assert.match(destination, /Replace an existing map/);
+  assert.match(destination, /Private edit link\s*<input id="publish-destination-link" type="password"[^>]*autocomplete="off"/);
   assert.match(publish, /personal drawing.*creating browser|browser.*created.*personal drawing/i);
   assert.match(publish, /collaborative.*join.*own polygons/i);
   const consent = markup.match(/<input name="confirmed" type="checkbox">\s*([^<]+)/)?.[1];

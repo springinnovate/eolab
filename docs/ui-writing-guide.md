@@ -334,11 +334,12 @@ Use **Deleted** after removal.
   can view saved contributions and join to draw. Each contributor edits
   their own polygons. Use **Shared layers**, **Invite contributors** and
   **Copy join code** for collaboration. Label the value **Join code**.
-- **Publish map** creates a map for visitors. **Visitor access** sets what
-  they can use. Give visitors the **Shared map link**. Explain that the
-  **Private edit link** lets someone edit the published map. Drawings keep
-  their own editing permissions. Say who will see the changes before the
-  editor chooses **Save changes for everyone**.
+- In **Publish map**, **Publish a new map** creates new links. **Replace an
+  existing map** uses its **Private edit link** and keeps its **Shared map link**.
+  Name the map and show its fixed URL before **Save changes for everyone**.
+  **Visitor access** sets what visitors can use. Give visitors the shared
+  link. Explain that anyone with the private link can edit or delete the
+  map. Drawings keep their own editing permissions.
 - In **Planning**, a **planning tool** defines the available choices.
   An **intervention** is one choice, such as planting trees. A **scenario**
   records which intervention, if any, is assigned to each parcel. Use

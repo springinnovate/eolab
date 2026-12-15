@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { MapLayerController } from "../../src/map-layers/controller.js";
 import { SavedMapViewController } from "../../src/saved-map-view/controller.js";
+import { SavedMapApiClient } from "../../src/saved-map-view/api-client.js";
 import { createNamedMapFixture } from "../../test-support/named-map.js";
 import { createSavedMapView, serializeSavedMapView } from "../../src/saved-map-view/model.js";
 import { DEFAULT_RASTER_STYLE } from "../../src/raster/style.js";
@@ -500,6 +501,8 @@ test("published drafts ignore personal autosave and write only on explicit save 
   finishDeletion();
   await deleting;
   assert.equal(view.deleted, true);
+  view.handlers.onOpenPublication();
+  assert.equal(view.choosingDestination, undefined, "a deleted map no longer offers publication");
   await controller.savePublishedMapChanges({ title: "After deletion" });
   await controller.deletePublishedMap();
   assert.deepEqual(deletions, [{slug: "amazon", revision: 3}, {slug: "amazon", revision: 3}]);
@@ -709,6 +712,96 @@ test("publication captures once and preserves that view while correcting a dupli
   await opening;
 });
 
+test("a shared view can replace a different protected map or publish a new independent copy", async () => {
+  const view = createView(), writes = [], reviews = [];
+  const original = emptySavedMap(10, 20, 6), target = emptySavedMap(40, 50, 8);
+  const token = "c".repeat(64), link = `${original.viewer.origin}/maps/park/edit#${token}`;
+  const visitorControls = {version: 1, choices: {catalog: false, workspacePanels: false}};
+  let position, decision = null, stale = true;
+  view.reviewMapSharing = async (_review, editing, protectedMap) => {
+    reviews.push([editing, protectedMap]);
+    return decision;
+  };
+  const controller = createController({view, namedMapSlug: "source", restoreSharedMap: true,
+    viewerVersion: "1", viewerOrigin: original.viewer.origin,
+    viewport: {snapshot: () => position, restore(value) { position = value; }},
+    catalogVisualization: {clear() {}}, mapLayers: {retainedRecords: [], commitStaged() {}},
+    publicationApi: new SavedMapApiClient(async (url, options) => {
+      if (url === "/api/saved-maps/source") return Response.json({slug: "source", title: "Source", view: original});
+      if (url.endsWith("/review")) {
+        assert.equal(options.headers.Authorization, undefined);
+        return Response.json({datasets: [], password_required: false});
+      }
+      if (options.method === "GET") {
+        assert.equal(url, "/api/saved-maps/park/edit");
+        assert.equal(options.headers.Authorization, "Bearer " + token);
+        return Response.json({slug: "park", title: "Park", subtitle: "Old", revision: 3,
+          view: {...target, visitorControls}, passwordProtected: true});
+      }
+      const body = JSON.parse(options.body);
+      writes.push({url, body, auth: options.headers.Authorization});
+      if (stale) return Response.json({detail: "Map changed."}, {status: 409});
+      return Response.json({...body, revision: 4, passwordProtected: false, editToken: "d".repeat(64)});
+    }),
+  });
+  await controller.restoreStartupView();
+  view.handlers.onOpenPublication();
+  assert.equal(view.choosingDestination, true);
+  await view.handlers.onChooseDestination(original.viewer.origin + "/maps/park");
+  assert.match(view.destinationError, /private edit link/);
+  await controller.publishMap({title: "Rejected", slug: "park"});
+  assert.deepEqual(writes, [], "a public link cannot fall back to a new map");
+  await view.handlers.onChooseDestination(link);
+  assert.deepEqual(position, original.viewport, "checking a link never opens the target on the map");
+  const fields = {title: "New park", subtitle: "", slug: "ignored", visitorControls};
+  await controller.publishMap(fields);
+  assert.deepEqual(reviews, [[true, true]]);
+  assert.deepEqual(writes, [], "declining password removal must cancel the replacement");
+  decision = {confirmed: true, remove_password: true, review_id: "review"};
+  await controller.publishMap(fields);
+  assert.match(view.publicationError, /changed.*check the private edit link/i);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].url, "/api/saved-maps/park/edit");
+  assert.equal(writes[0].auth, "Bearer " + token);
+  assert.equal(writes[0].body.revision, 3);
+  assert.equal(writes[0].body.slug, "park");
+  assert.deepEqual(writes[0].body.view.viewport, original.viewport);
+  assert.deepEqual(writes[0].body.sharing, decision);
+  view.handlers.onClosePublication();
+  await controller.publishMap(fields);
+  assert.equal(writes.length, 1);
+  stale = false;
+  await view.handlers.onChooseDestination(link);
+  await controller.publishMap(fields);
+  assert.equal(view.published, "park");
+  await view.handlers.onChooseDestination(null);
+  await controller.publishMap({...fields, slug: "copy"});
+  assert.equal(view.published, "copy");
+  assert.equal(writes[2].url, "/api/saved-maps");
+  assert.equal(writes[2].auth, undefined);
+  assert.equal(writes[2].body.revision, undefined);
+  assert.equal(writes[2].body.sharing, undefined);
+  assert.deepEqual(writes[2].body.view.viewport, original.viewport);
+  assert.equal(reviews.length, 3, "a new public map has no password to remove");
+});
+
+test("replacing the open editor's map advances its revision for the next direct save", async () => {
+  const original = emptySavedMap(10, 20, 6), view = createView();
+  const fixture = createNamedMapFixture(original);
+  const controller = createController({...fixture.editor, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
+    viewport: {snapshot: () => original.viewport, restore() {}},
+    catalogVisualization: {clear() {}}, mapLayers: {retainedRecords: [], commitStaged() {}}});
+  await controller.restoreStartupView();
+  view.handlers.onOpenPublication();
+  assert.equal(view.choosingDestination, true);
+  await view.handlers.onChooseDestination(`${original.viewer.origin}/maps/survey/edit#${"a".repeat(64)}`);
+  await controller.publishMap({title: "New survey", subtitle: "", slug: "survey"});
+  assert.equal(fixture.record.revision, 2);
+  assert.equal(fixture.record.title, "New survey");
+  await fixture.saveEdits(controller);
+  assert.equal(fixture.record.revision, 3);
+});
+
 test("named URLs take precedence over private state and restore the published basemap", async () => {
   const view = createView(), storage = createStorage("private"), loaded = [], headings = [], basemaps = [], visitorChoices = [];
   let position;
@@ -747,6 +840,8 @@ test("missing named maps never fall back to private maps", async () => {
   assert.equal(visitorStorage.reads, 0);
   assert.equal(visitorStorage.serialized, "additions");
   assert.equal(view.errorOperation, "open");
+  view.handlers.onOpenPublication();
+  assert.equal(view.choosingDestination, undefined);
 });
 
 test("mixed shared maps export invitations, preserve layer order and restore presentation only", async () => {
@@ -1061,7 +1156,9 @@ function createView() {
     bind(handlers) { this.handlers = handlers; },
     unbind() { this.handlers = null; },
     setBusy(value) { this.busy.push(value); },
+    showPublicationDestination() { this.choosingDestination = true; },
     showPublicationForm() {},
+    showDestinationError(message) { this.destinationError = message; },
     setPublicationBusy() {},
     showPublishedMap(slug) { this.published = slug; },
     showPublicationError(message) { this.publicationError = message; },
