@@ -196,7 +196,10 @@ export class SavedMapViewController {
         this.applyVisitorControls = applyVisitorControls;
         this.basemap = basemap;
         this.mapLegend = mapLegend;
-        this.publishingView = null;
+        /** @type {{snapshot:Object,choices:Object[],target:import("./api-client.js").ReplacementTarget|null}|null}
+         * The open form owns its captured layers and any verified destination until dismissal or success.
+         */
+        this.publication = null;
         this.clock = clock;
         this.setTimer = setTimer;
         this.clearTimer = clearTimer;
@@ -221,7 +224,9 @@ export class SavedMapViewController {
                 layers: [],
             });
         this.view.bind({
-            onOpenPublication: () => { if (this.allowPublishing) void this.openPublicationDialog(); },
+            onOpenPublication: () => { if (this.allowPublishing) this.view.showPublicationDestination(); },
+            onChooseDestination: link => this.openPublicationDialog(link),
+            onClosePublication: () => { this.publication = null; },
             onPublish: fields => void this.publishMap(fields),
             onResetOrUndo: () => void (this.resetUndo === null ? this.resetView() : this.undoReset()),
             onSavePublishedMap: fields => void this.savePublishedMapChanges(fields),
@@ -232,20 +237,24 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture the current map once and let the author name it and choose visitor access.
-     * @return {Promise<void>} Completion after the open form receives its model choices.
+     * Capture the current map once. A private link supplies the destination, never the layers.
+     * @param {string|null} [editLink=null] Pasted private edit link, or null to create a new map.
+     * @return {Promise<void>} Completion after the form receives model choices or reports a failure.
      */
-    async openPublicationDialog() {
+    async openPublicationDialog(editLink = null) {
         if (this.busy || this.destroyed) return;
         this.#setBusy(true);
         try {
-            this.publicationChoices = [];
-            this.publishingView = this.#snapshotCurrentView({choices: this.publicationChoices});
+            const target = editLink === null ? null : await this.publicationApi.openEditLink(editLink, this.viewerOrigin);
+            if (this.destroyed) return;
+            const choices = [];
+            this.publication = {snapshot: this.#snapshotCurrentView({choices}), choices, target};
             return this.view.showPublicationForm(
-                this.#loadPublisherModels(), this.publicationChoices, this.deviceDrawingNames()
+                this.#loadPublisherModels(), choices, this.deviceDrawingNames(), target?.settings
             );
         } catch (error) {
-            this.view.showError(asError(error), "publish");
+            this.publication = null;
+            if (!this.destroyed) this.view.showDestinationError(asError(error).message);
         } finally {
             this.#setBusy(false);
         }
@@ -262,28 +271,38 @@ export class SavedMapViewController {
     }
 
     /**
-     * Publish the captured view without replacing an existing named map.
-     * A rejected name leaves the form and captured view available for correction.
+     * Publish the captured view to the chosen destination. An error never switches
+     * destinations or discards the form. Only a checked private link can replace a map.
      * @param {{title:string,subtitle:string,slug:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
      * Labels, visitor choices and checked raster IDs. Omitted choices exclude private pins.
      * @return {Promise<void>} Completion after success or an actionable form error.
      */
     async publishMap({ visitorControls, selectedLayers, ...fields }) {
-        if (this.busy || this.destroyed || this.publishingView === null) return;
+        const publication = this.publication;
+        if (this.busy || this.destroyed || !publication) return;
+        const {snapshot, choices, target} = publication;
         this.#setBusy(true);
         this.view.setPublicationBusy(true);
         try {
-            const view = this.#publicationView(this.publishingView, this.publicationChoices, selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view);
+            const view = this.#publicationView(snapshot, choices, selectedLayers, visitorControls);
+            const sharing = await this.#reviewSharing(view, target !== null, target?.passwordProtected ?? false);
+            if (this.publication !== publication) return;
             if (sharing === null) {
                 this.view.showPublicationError("");
                 return;
             }
-            const saved = await this.publicationApi.create({ ...fields, view, sharing });
-            this.publishingView = null;
-            this.view.showPublishedMap(saved.slug, saved.editToken);
+            const candidate = { ...fields, view, sharing };
+            const saved = target ? await target.replace(candidate) : await this.publicationApi.create(candidate);
+            if (this.publication !== publication) return;
+            if (target && this.editPublishedMap && saved.slug === this.namedMapSlug) {
+                this.#applySavedRevision(saved, view, choices);
+            }
+            this.publication = null;
+            this.view.showPublishedMap(saved.slug, saved.editToken, target !== null);
         } catch (error) {
-            this.view.showPublicationError(asError(error).message);
+            this.view.showPublicationError(target && error?.status === 409
+                ? "The map or its sharing settings changed. Cancel and check the private edit link again."
+                : asError(error).message);
         } finally {
             this.view.setPublicationBusy(false);
             this.#setBusy(false);
@@ -354,6 +373,7 @@ export class SavedMapViewController {
             });
             if (report === null || this.destroyed || generation !== this.restoreGeneration) return;
             this.visitorWorkspace = visitor;
+            this.allowPublishing = true;
             if (reset) this.visitorStorage?.clear();
             this.view.showResults(report);
             if (this.editPublishedMap) {
@@ -388,7 +408,7 @@ export class SavedMapViewController {
             const choices = [];
             const snapshot = this.#snapshotCurrentView({choices});
             const view = this.#publicationView(snapshot, choices.filter(row => row.privatePin), selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view);
+            const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected);
             if (sharing === null) {
                 this.view.showPublishedMapEditStatus("");
                 return;
@@ -396,28 +416,39 @@ export class SavedMapViewController {
             const saved = await this.publicationApi.update(this.namedMapSlug, {
                 ...fields, view, revision: this.editRevision, sharing,
             });
-            for (const choice of choices.filter(row => row.privatePin)) {
-                const index = view.layers.findIndex(layer => layer.pinId === choice.id);
-                if (index >= 0 && saved.view.layers[index]?.pinId) {
-                    choice.pin.pinId = saved.view.layers[index].pinId;
-                    choice.pin.shared = true;
-                    // The next edit reads visibility from the stack, including title-only saves.
-                    const retained = this.mapLayers.retainedRecords.find(record => this.pinForRecord(record) === choice.pin);
-                    if (retained) this.mapLayers.setVisible(retained.entry.key, saved.view.layers[index].visible);
-                }
-            }
-            this.refreshEditorPins();
-            this.editRevision = saved.revision;
-            this.editPasswordProtected = saved.passwordProtected;
-            this.applyMapHeading(saved.title, saved.subtitle);
-            this.view.showPublishedMapEditor(saved, true, this.editorModelRequest);
-            this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.");
+            this.#applySavedRevision(saved, view, choices);
         } catch (error) {
             this.view.showPublishedMapEditStatus(asError(error).message);
         } finally {
             this.view.setPublishedMapBusy(false);
             this.#setBusy(false);
         }
+    }
+
+    /**
+     * Keep the open editor's heading, raster references and next save in sync with its own map.
+     * @param {Object} saved Stored revision of the editor's map.
+     * @param {Object} view Submitted layers before the service copied private rasters.
+     * @param {Object[]} choices Raster choices available when this view was captured.
+     * @return {void}
+     */
+    #applySavedRevision(saved, view, choices) {
+        for (const choice of choices.filter(row => row.privatePin)) {
+            const index = view.layers.findIndex(layer => layer.pinId === choice.id);
+            if (index >= 0 && saved.view.layers[index]?.pinId) {
+                choice.pin.pinId = saved.view.layers[index].pinId;
+                choice.pin.shared = true;
+                // The next edit reads visibility from the stack, including title-only saves.
+                const retained = this.mapLayers.retainedRecords.find(record => this.pinForRecord(record) === choice.pin);
+                if (retained) this.mapLayers.setVisible(retained.entry.key, saved.view.layers[index].visible);
+            }
+        }
+        this.refreshEditorPins();
+        this.editRevision = saved.revision;
+        this.editPasswordProtected = saved.passwordProtected;
+        this.applyMapHeading(saved.title, saved.subtitle);
+        this.view.showPublishedMapEditor(saved, true, this.editorModelRequest);
+        this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.");
     }
 
     /**
@@ -433,6 +464,7 @@ export class SavedMapViewController {
         try {
             await this.publicationApi.deletePublishedMap(this.namedMapSlug, this.editRevision);
             this.editRevision = null;
+            this.allowPublishing = false;
             this.view.showPublishedMapDeleted();
         } catch (error) {
             this.view.showPublishedMapEditStatus(asError(error).message, { focus: true });
@@ -446,14 +478,16 @@ export class SavedMapViewController {
      * Review current provider terms and any loss of password protection, even for
      * a map with only drawings left.
      * @param {Object} view Captured map document.
+     * @param {boolean} editing Whether the destination already exists.
+     * @param {boolean} passwordProtected Whether the destination currently requires a password.
      * @return {Promise<Object|undefined|null>} Access confirmation, undefined for unchanged
      * public access, or null on cancel.
      * @throws {Error} If the server cannot review the datasets.
      */
-    async #reviewSharing(view) {
+    async #reviewSharing(view, editing, passwordProtected) {
         const review = await this.publicationApi.review(view);
-        if (!review.datasets.length && !this.editPasswordProtected) return undefined;
-        return this.view.reviewMapSharing(review, this.editPublishedMap, this.editPasswordProtected);
+        if (!review.datasets.length && !passwordProtected) return undefined;
+        return this.view.reviewMapSharing(review, editing, passwordProtected);
     }
 
     /**
@@ -714,6 +748,7 @@ export class SavedMapViewController {
         this.destroyed = true;
         this.#finishReset();
         this.restoreGeneration += 1;
+        this.publication = null;
         this.#cancelScheduledRemember();
         this.view.unbind();
     }
@@ -1285,7 +1320,7 @@ export class SavedMapViewController {
      */
     #setBusy(busy) {
         this.busy = busy;
-        this.view.setBusy(busy);
+        this.view.setBusy(busy, this.allowPublishing);
         if (!busy && this.rememberPending) {
             this.rememberPending = false;
             this.scheduleRemember();

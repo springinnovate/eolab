@@ -3619,6 +3619,87 @@ div.chart-tooltip {
   display: none;
 }
 
+#publish-destination-fields {
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+#publish-destination-fields > div {
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius);
+}
+
+#publish-destination-fields > div:has(:checked) {
+    background: var(--surface-selected);
+    border-color: var(--brand);
+}
+
+#publish-destination-fields label:first-child {
+    display: flex;
+    gap: 10px;
+    padding: 13px;
+    cursor: pointer;
+}
+
+#publish-destination-fields input[type="radio"] {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 2px 0 0;
+    accent-color: var(--brand);
+}
+
+#publish-destination-fields small {
+    display: block;
+    color: var(--text-2);
+    font-size: var(--font-size-ui);
+    margin-top: 3px;
+}
+
+.destination-link { display: none; }
+#publish-destination-fields:has(#publish-destination-replace:checked) .destination-link {
+    display: grid;
+    gap: 5px;
+    margin: 0 13px 14px 39px;
+    font-size: var(--font-size-ui);
+    font-weight: 600;
+}
+
+#publish-destination-link {
+    min-width: 0;
+    width: 100%;
+    padding: 9px;
+    border: 1px solid var(--border-1);
+    border-radius: var(--radius);
+    font-weight: 400;
+}
+
+#publish-destination-status:empty { display: none; }
+#publish-destination-status { color: var(--status-danger); }
+#publish-destination-submit, #publish-map-submit {
+    padding: 7px 14px;
+    border: 1px solid var(--brand);
+    border-radius: var(--radius);
+    color: var(--surface-2);
+    background: var(--brand);
+    cursor: pointer;
+}
+
+#publish-destination-dialog button, #publish-map-form > .saved-map-view-dialog-actions button {
+    min-height: 36px;
+    font-size: var(--font-size-ui);
+    font-weight: 600;
+}
+
+#publish-destination-submit:disabled, #publish-map-submit:disabled { cursor: not-allowed; }
+#publish-destination-submit:enabled:hover, #publish-map-submit:enabled:hover { background: var(--brand-hover); }
+#publish-map-heading, #publish-map-target { overflow-wrap: anywhere; }
+#publish-map-slug:read-only { background: var(--surface-3); color: var(--text-2); }
+
 #publish-map-fields {
     display: grid;
     gap: 0.8rem;
@@ -5285,6 +5366,7 @@ article.raster-histogram-summary {
 .panel-fade-toggle { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; }
 .panel-fade-toggle input { flex: none; margin: 0; accent-color: var(--brand); cursor: pointer; }
 #workspace-choice { border-bottom: 1px solid var(--border-1); padding-bottom: 10px; margin-bottom: 8px; }
+#workspace-choice #open-publish-map .map-panel-icon { display: none; }
 #workspace-choice p { padding-left: 21px; margin: 3px 0 0; line-height: 1.45; color: var(--text-2); font-size: var(--font-size-support); }
 #workspace-effect:empty { display: none; }
 #settings-panel > p { margin: 4px 0 12px; color: var(--text-2); font-size: var(--font-size-support); }

@@ -125,6 +125,38 @@ test("private editing sends the fragment as a bearer token only to its editor AP
   assert.equal(deletion.body, undefined);
 });
 
+test("a pasted private link opens only its own map and binds the replacement to the checked revision", async () => {
+  const calls = [];
+  const origin = view.viewer.origin;
+  const client = new SavedMapApiClient(async (url, options) => {
+    calls.push({url, ...options});
+    return Response.json({...record, revision: options.method === "GET" ? 7 : 8});
+  }, "b".repeat(64));
+  const link = `${origin}/maps/amazon/edit#${editToken}`;
+  for (const invalid of ["", "not a link", "/maps/amazon/edit", origin + "/maps/amazon",
+    link.replace("viewer.example", "other.example"), link.replace("viewer.", "user@viewer."),
+    link.replace("/maps", "/admin-eolab/maps"), link.replace("amazon", "a--b"),
+    link.replace("#", "?token="), link.replace("#", "?other#"), link.slice(0, -1)]) {
+    await assert.rejects(client.openEditLink(invalid, origin), /private edit link|link name/i);
+  }
+  assert.equal(calls.length, 0);
+  const target = await client.openEditLink("  " + link + "  ", origin);
+  assert.equal(target.settings.title, "Amazon");
+  assert.equal(target.passwordProtected, true);
+  assert.equal(calls.length, 1);
+  const saved = await target.replace({...mapFields, slug: "other", revision: 15});
+  assert.equal(saved.editToken, editToken);
+  assert.deepEqual(calls.map(call => call.method), ["GET", "PUT"]);
+  for (const call of calls) {
+    assert.equal(call.url, "/api/saved-maps/amazon/edit");
+    assert.equal(call.headers.Authorization, `Bearer ${editToken}`);
+    assert.equal(call.redirect, "error");
+  }
+  assert.deepEqual(JSON.parse(calls[1].body), {...mapFields, revision: 7});
+  await client.getForEditing("amazon");
+  assert.equal(calls[2].headers.Authorization, "Bearer " + "b".repeat(64));
+});
+
 test("browser fetch is called without rebinding its receiver to the API client", async () => {
   const client = new SavedMapApiClient(function (url) {
     assert.equal(this, undefined);

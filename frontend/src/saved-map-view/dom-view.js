@@ -106,7 +106,8 @@ function showModelChoices(fields, settings, models) {
 
 /** Present shared-map actions without owning restoration or validation. */
 export class SavedMapViewDomView {
-    #authorFormRevision = 0;
+    /** @type {Map<HTMLFieldSetElement, Promise<PublisherModels|null>>} Current discovery for each open form. */
+    #modelRequests = new Map();
 
     /**
      * Bind the fixed saved-map controls and browser capabilities.
@@ -155,6 +156,15 @@ export class SavedMapViewDomView {
         );
         this.handlers = null;
         this.blockCancel = (event) => event.preventDefault();
+        this.destinationDialog = documentContext.querySelector("#publish-destination-dialog");
+        this.destinationForm = documentContext.querySelector("#publish-destination-form");
+        this.destinationFields = documentContext.querySelector("#publish-destination-fields");
+        this.newMap = documentContext.querySelector("#publish-destination-new");
+        this.replaceMap = documentContext.querySelector("#publish-destination-replace");
+        this.destinationLink = documentContext.querySelector("#publish-destination-link");
+        this.destinationStatus = documentContext.querySelector("#publish-destination-status");
+        this.destinationSubmit = documentContext.querySelector("#publish-destination-submit");
+        this.destinationCancel = documentContext.querySelector("#publish-destination-cancel");
         this.publishDialog = documentContext.querySelector("#publish-map-dialog");
         this.publishForm = documentContext.querySelector("#publish-map-form");
         this.publishFields = documentContext.querySelector("#publish-map-fields");
@@ -190,7 +200,9 @@ export class SavedMapViewDomView {
      * Connect complete-view actions to controller-owned orchestration.
      *
      * @param {Object} handlers Saved-map action callbacks.
-     * @param {()=>void} handlers.onOpenPublication Review the current map for publication.
+     * @param {()=>void} handlers.onOpenPublication Choose where to publish the current view.
+     * @param {(link:string|null)=>Promise<void>} handlers.onChooseDestination Check the private link or start a new map.
+     * @param {()=>void} handlers.onClosePublication Discard the snapshot and any private destination.
      * @param {()=>void} handlers.onResetOrUndo Reset the map or restore the last reset.
      * @param {(fields:Object)=>void} handlers.onPublish Save the captured map under the entered name.
      * @param {(fields:Object)=>void} [handlers.onSavePublishedMap] Save editor changes at the existing URL.
@@ -199,10 +211,18 @@ export class SavedMapViewDomView {
      * @param {(index:number)=>void} handlers.onRemoveUnavailableLayer Discard one retained view's saved settings, without deleting its source.
      * @return {void}
      */
-    bind({ onOpenPublication, onResetOrUndo, onPublish, onSavePublishedMap, onDeletePublishedMap, onShowUnavailableLayers, onRemoveUnavailableLayer }) {
+    bind({ onOpenPublication, onChooseDestination, onClosePublication, onResetOrUndo, onPublish,
+        onSavePublishedMap, onDeletePublishedMap, onShowUnavailableLayers, onRemoveUnavailableLayer }) {
         this.unbind();
         this.handlers = {
             openPublication: onOpenPublication,
+            destinationChanged: () => this.#updateDestination(),
+            chooseDestination: event => {
+                event.preventDefault();
+                void onChooseDestination(this.replaceMap.checked ? this.destinationLink.value : null);
+            },
+            cancelDestination: () => this.destinationDialog.close(),
+            clearDestination: () => { this.destinationLink.value = ""; },
             resetOrUndo: onResetOrUndo,
             showUnavailable: () => onShowUnavailableLayers(),
             removeUnavailable: index => onRemoveUnavailableLayer(index),
@@ -238,6 +258,8 @@ export class SavedMapViewDomView {
             clearPrivateLink: () => {
                 this.publishEditLink.value = "";
                 this.publishOpenEditor.removeAttribute("href");
+                onClosePublication?.();
+                this.openPublishButton.focus();
             },
             copyPublicationLink: async event => {
                 const privateLink = event.currentTarget === this.publishCopyEditor;
@@ -252,6 +274,10 @@ export class SavedMapViewDomView {
             },
         };
         this.openPublishButton.addEventListener("click", this.handlers.openPublication);
+        this.destinationForm.addEventListener("change", this.handlers.destinationChanged);
+        this.destinationForm.addEventListener("submit", this.handlers.chooseDestination);
+        this.destinationCancel.addEventListener("click", this.handlers.cancelDestination);
+        this.destinationDialog.addEventListener("close", this.handlers.clearDestination);
         this.resetButton.addEventListener("click", this.handlers.resetOrUndo);
         this.unavailableButton.addEventListener("click", this.handlers.showUnavailable);
         this.publishForm.addEventListener("submit", this.handlers.publish);
@@ -272,28 +298,28 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Start new publications fully checked and show effective visitor access when editing.
-     * Ignore tool lists returned after another form has opened.
+     * Start new maps fully checked and keep the destination's visitor access when editing.
+     * Ignore superseded tool lists without cancelling discovery in the other form.
      * @param {HTMLFieldSetElement} fields Visitor controls in the publish dialog or saved-map editor.
      * @param {import("../visitor-controls.js").VisitorControls|undefined} settings Saved visitor settings.
      * @param {Promise<PublisherModels|null>} modelRequest Setup recipes for this site, or null on failure.
+     * @param {boolean} [newMap=false] Select all controls for an independent publication.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    async #showVisitorChoices(fields, settings, modelRequest) {
-        const revision = ++this.#authorFormRevision;
-        const publishing = fields === this.publishVisitorControls;
+    async #showVisitorChoices(fields, settings, modelRequest, newMap = false) {
+        this.#modelRequests.set(fields, modelRequest);
         const choices = resolveVisitorControls(settings);
         for (const input of fields.querySelectorAll("input[data-visitor-control]")) {
-            input.checked = publishing || choices[input.dataset.visitorControl];
+            input.checked = newMap || choices[input.dataset.visitorControl];
         }
         const initialPanels = visitorInitialPanels(settings);
         for (const input of fields.querySelectorAll("input[data-visitor-panel-open]")) {
-            input.checked = publishing || initialPanels[input.dataset.visitorPanelOpen];
+            input.checked = newMap || initialPanels[input.dataset.visitorPanelOpen];
         }
         fields.dataset.selectNewModels = String(settings === undefined);
         showModelChoices(fields, settings, undefined);
         const models = await modelRequest;
-        if (revision === this.#authorFormRevision) showModelChoices(fields, settings, models);
+        if (this.#modelRequests.get(fields) === modelRequest) showModelChoices(fields, settings, models);
     }
 
     /**
@@ -358,14 +384,45 @@ export class SavedMapViewDomView {
         if (focus) status.focus();
     }
 
+    /** Offer an independent publication first. A replacement always needs a fresh private link.
+     * @return {void}
+     */
+    showPublicationDestination() {
+        this.newMap.checked = true;
+        this.replaceMap.checked = false;
+        this.#updateDestination();
+        this.destinationDialog.showModal();
+    }
+
+    /** Keep the private link out of the form when creating an independent map.
+     * @return {void}
+     */
+    #updateDestination() {
+        const replacing = this.replaceMap.checked;
+        this.destinationLink.disabled = !replacing;
+        if (!replacing) this.destinationLink.value = "";
+        this.destinationSubmit.textContent = replacing ? "Check link" : "Continue";
+        this.destinationStatus.textContent = "";
+    }
+
+    /** Leave the chooser open for another private link or a new map.
+     * @param {string} message Reason the destination or current view could not be prepared.
+     * @return {void}
+     */
+    showDestinationError(message) {
+        this.destinationStatus.textContent = message;
+    }
+
     /**
-     * Open the publish dialog with empty title, subtitle and URL fields and default visitor access.
+     * Show a fresh publication form or the verified destination's editable settings.
      * @param {Promise<PublisherModels|null>} modelRequest Model discovery for the publication.
      * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
      * @param {string[]} [excludedDrawings] Names of drawings that will stay on this device.
+     * @param {import("./api-client.js").PublishedMapSettings|null} [target] Existing map with a fixed shared URL.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(modelRequest, choices = [], excludedDrawings = []) {
+    showPublicationForm(modelRequest, choices = [], excludedDrawings = [], target = null) {
+        this.destinationDialog.close();
         this.excludedDrawings.hidden = !excludedDrawings.length;
         this.excludedDrawings.textContent = excludedDrawings.length
             ? excludedDrawings.map(name => `“${name}”`).join(", ") +
@@ -373,10 +430,16 @@ export class SavedMapViewDomView {
               "won’t appear on the published map. To include a drawing, cancel and choose Share layer link in Map layers before publishing."
             : "";
         this.#showLayerChoices("#publish-map-layers", choices);
-        this.publishTitle.value = "";
-        this.publishSubtitle.value = "";
-        this.publishSlug.value = "";
-        this.slugEdited = false;
+        this.publishTitle.value = target?.title ?? "";
+        this.publishSubtitle.value = target?.subtitle ?? "";
+        this.publishSlug.value = target?.slug ?? "";
+        this.publishSlug.readOnly = target !== null;
+        this.slugEdited = target !== null;
+        this.document.querySelector("#publish-map-heading").textContent = target ? `Replace “${target.title}”` : "Publish map";
+        this.document.querySelector("#publish-map-target").textContent = target
+            ? `This view will replace “${target.title}” at /maps/${target.slug} for everyone who opens the shared map link.`
+            : "Updates to shared layers appear here automatically. You’ll get a private edit link.";
+        this.publishSubmit.textContent = target ? "Save changes for everyone" : "Review and publish";
         this.publishStatus.textContent = "";
         this.publishFields.hidden = false;
         this.publishSubmit.hidden = false;
@@ -385,7 +448,7 @@ export class SavedMapViewDomView {
         this.updatePublicationPreview();
         this.publishDialog.showModal();
         this.publishTitle.focus();
-        return this.#showVisitorChoices(this.publishVisitorControls, undefined, modelRequest);
+        return this.#showVisitorChoices(this.publishVisitorControls, target?.visitorControls, modelRequest, target === null);
     }
 
     /** Update private pins available for the next revision without resetting any checks.
@@ -484,7 +547,7 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Prevent duplicate submission and dismissal while the create request is in flight.
+     * Prevent duplicate submission and dismissal during review, creation or replacement.
      * @param {boolean} busy Whether publishing is in flight.
      * @return {void}
      */
@@ -528,10 +591,11 @@ export class SavedMapViewDomView {
     /**
      * Show the shared map link and private edit link, each with its own open and copy actions.
      * @param {string} slug Validated stored URL name.
-     * @param {string} editToken Credential issued with the new map.
+     * @param {string} editToken Credential issued with the map or supplied by the publisher.
+     * @param {boolean} [replaced=false] Whether the map kept its links.
      * @return {void}
      */
-    showPublishedMap(slug, editToken) {
+    showPublishedMap(slug, editToken, replaced = false) {
         const mapPath = `/maps/${encodeURIComponent(slug)}`;
         const mapUrl = new URL(mapPath, this.location.href).href;
         const editUrl = new URL(`${mapPath}/edit#${editToken}`, this.location.href).href;
@@ -543,19 +607,22 @@ export class SavedMapViewDomView {
         this.publishEditLink.value = editUrl;
         this.publishOpenEditor.href = editUrl;
         this.publishClose.textContent = "Done";
-        this.publishStatus.textContent = "Map published.";
+        this.document.querySelector("#publish-map-heading").textContent = replaced ? "Map updated" : "Map published";
+        this.publishStatus.textContent = replaced ? "Changes saved. Both links stay the same." : "Map published.";
+        this.publishDialog.scrollTop = 0;
         this.publishUrl.focus();
         this.publishUrl.select();
     }
 
-    /** Keep Reset map beside workspace settings when the published map has no panel footer.
+    /** Keep Publish map and Reset map beside workspace settings when the map has no panel footer.
      * @param {boolean} hasPanel Whether the visitor can open Add data or Map layers.
      * @returns {void}
      */
-    setVisitorResetLocation(hasPanel) {
+    setVisitorActionLocation(hasPanel) {
         const settings = this.document.querySelector("#workspace-choice");
-        if (!hasPanel && this.resetButton.parentElement !== settings) settings.append(this.resetButton);
-        if (hasPanel && this.resetButton.parentElement === settings) this.openPublishButton.after(this.resetButton);
+        if (!hasPanel && this.resetButton.parentElement !== settings) settings.append(this.openPublishButton, this.resetButton);
+        if (hasPanel && this.resetButton.parentElement === settings) this.resetDrawingNotice.after(this.openPublishButton, this.resetButton);
+        this.openPublishButton.className = hasPanel ? "" : "secondary-button";
         this.resetButton.className = hasPanel ? "" : "secondary-button";
         this.resetButton.title = "Remove your added layers and reopen the published map. Uploaded files are kept.";
         this.resetButton.hidden = false;
@@ -736,7 +803,7 @@ export class SavedMapViewDomView {
      * Present a link creation or validation error without changing map state.
      *
      * @param {Error} error User-facing failure.
-     * @param {"publish"|"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
+     * @param {"open"|"reset"|"undo"|"shareLayer"|"openLayer"} operation Failed operation.
      * @return {void}
      */
     showError(error, operation) {
@@ -744,7 +811,6 @@ export class SavedMapViewDomView {
         const titles = {
             shareLayer: "Layer link could not be created",
             openLayer: "Shared layer could not be added",
-            publish: "Couldn’t open Publish map",
             open: "Shared map view could not be opened",
             reset: "Map view could not be reset",
             undo: "Reset could not be undone",
@@ -764,9 +830,25 @@ export class SavedMapViewDomView {
      * Disable map actions while the current operation is in progress.
      *
      * @param {boolean} busy Whether the map is busy.
+     * @param {boolean} [allowPublishing=true] Whether this workspace or loaded map offers publication.
      * @return {void}
      */
-    setBusy(busy) {
+    setBusy(busy, allowPublishing = true) {
+        this.openPublishButton.hidden = !allowPublishing;
+        this.destinationFields.disabled = busy;
+        this.destinationSubmit.disabled = busy;
+        this.destinationCancel.disabled = busy;
+        this.destinationDialog.removeEventListener("cancel", this.blockCancel);
+        if (this.destinationDialog.open && busy) {
+            this.destinationDialog.addEventListener("cancel", this.blockCancel);
+            this.destinationSubmit.textContent = "Checking…";
+        } else if (this.destinationDialog.open) {
+            this.destinationSubmit.textContent = this.replaceMap.checked ? "Check link" : "Continue";
+            if (this.replaceMap.checked) {
+                this.destinationLink.focus();
+                this.destinationLink.select();
+            }
+        }
         this.openPublishButton.disabled = busy;
         this.resetButton.disabled = busy;
         this.unavailableButton.disabled = busy;
@@ -780,10 +862,16 @@ export class SavedMapViewDomView {
      * @return {void}
      */
     unbind() {
-        this.#authorFormRevision += 1;
+        this.#modelRequests.clear();
         this.#setCancelBlocked(false);
         if (this.handlers !== null) {
             this.openPublishButton.removeEventListener("click", this.handlers.openPublication);
+            this.destinationForm.removeEventListener("change", this.handlers.destinationChanged);
+            this.destinationForm.removeEventListener("submit", this.handlers.chooseDestination);
+            this.destinationCancel.removeEventListener("click", this.handlers.cancelDestination);
+            this.destinationDialog.removeEventListener("close", this.handlers.clearDestination);
+            this.destinationDialog.removeEventListener("cancel", this.blockCancel);
+            this.destinationLink.value = "";
             this.resetButton.removeEventListener("click", this.handlers.resetOrUndo);
             this.unavailableButton.removeEventListener("click", this.handlers.showUnavailable);
             this.publishForm.removeEventListener("submit", this.handlers.publish);

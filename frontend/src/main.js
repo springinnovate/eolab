@@ -2218,7 +2218,7 @@ async function initializeCatalog(
             timeline.setLayers(analysisLayers(mapLayerController.snapshots()));
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
-            savedMapView.setVisitorResetLocation(catalog || uploads || visitorAvailability.mapContents);
+            savedMapView.setVisitorActionLocation(catalog || uploads || visitorAvailability.mapContents);
             dataSources.setAvailableSources({catalog, uploads, drawings: false, shared: false});
             uploadsDialog.setAvailability(visitorAvailability);
             if (uploads) void uploadsDialog.refreshUsage();

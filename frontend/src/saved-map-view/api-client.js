@@ -6,6 +6,23 @@ const MAP_EDIT_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 const LAYER_LINK_ID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 /**
+ * Published settings to show when replacing a map without loading its layers.
+ * @typedef {Object} PublishedMapSettings
+ * @property {string} slug Fixed URL ending.
+ * @property {string} title Published heading before replacement.
+ * @property {string} subtitle Published subtitle, possibly empty.
+ * @property {import("../visitor-controls.js").VisitorControls} [visitorControls] Current visitor settings.
+ */
+
+/**
+ * A destination verified through its private edit link.
+ * @typedef {Object} ReplacementTarget
+ * @property {PublishedMapSettings} settings Visitor choices, heading and fixed URL for the form.
+ * @property {boolean} passwordProtected Whether the reviewed revision has a password.
+ * @property {(candidate:Object)=>Promise<Object>} replace Save against the checked revision and return the saved map and private token.
+ */
+
+/**
  * Suggest a readable URL name while leaving the creator free to edit it.
  * @param {string} title Creator's map title.
  * @return {string} Lowercase ASCII URL name, possibly empty.
@@ -193,6 +210,32 @@ export class SavedMapApiClient {
     async getForEditing(slug) {
         validateLinkName(slug);
         return this.#requestEdit(slug, { method: "GET" });
+    }
+
+    /**
+     * Verify a pasted edit link without changing the credentials of the open page.
+     * Only a private editor for this site can supply a replacement destination.
+     * @param {string} link Complete private edit URL from the publisher.
+     * @param {string} origin Current EOLab origin.
+     * @return {Promise<ReplacementTarget>} Destination settings and a save operation bound to this link and revision.
+     * @throws {Error} If the link is invalid, inaccessible or no longer active.
+     */
+    async openEditLink(link, origin) {
+        const url = URL.parse(link);
+        const target = url && privateMapEditFromLocation(url);
+        if (!target || url.origin !== origin || url.username || url.password || url.search) {
+            throw new Error("Paste the full private edit link from this EOLab site.");
+        }
+        const {slug, token} = target;
+        const editor = new SavedMapApiClient(this.fetch, token);
+        const {title, subtitle, passwordProtected, view, revision} = await editor.getForEditing(slug);
+        return {
+            settings: {slug, title, subtitle, visitorControls: view.visitorControls},
+            passwordProtected,
+            replace: async candidate => ({
+                ...await editor.update(slug, {...candidate, revision}), editToken: token,
+            }),
+        };
     }
 
     /**

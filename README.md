@@ -132,7 +132,7 @@ Some example models include…
 
 In **Tools → Settings**, turn on **Remember your workspace** to reopen your map view, layers, styles and panel settings in this browser. On a shared map, EOLab reopens the layers you added above the latest published layers while you still have access. Other visitors see the published map. Use **Reset map** on a shared link to clear just your additions to that map. Turning off workspace saving removes the saved copies for all maps and leaves your open map unchanged.
 
-Publish a map and choose whether visitors can inspect pixels, change styles, upload polygons or run specific models. Anyone with the private edit link can change or delete the map.
+Choose **Publish map** from your workspace or a map you opened. If the shared map has no side panel, look in **Settings**. **Publish a new map** gives you new links and leaves the original unchanged. To keep an existing shared link, choose **Replace an existing map**, paste its **Private edit link** and check the map title and URL. Review the layers and visitor access before choosing **Save changes for everyone**. Keep the private edit link safe. Anyone with it can change or delete the map.
 
 **Multi-raster heat maps.** Count how many layers meet their thresholds at each pixel. Red marks areas of Nepal at or above the 90th percentile for all three measures — ground shaking hazard, earthquake-triggered landslide frequency and human footprint.
 
