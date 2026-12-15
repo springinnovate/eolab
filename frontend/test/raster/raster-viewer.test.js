@@ -811,6 +811,11 @@ test("composed box selection and resize publish geometry without a histogram ras
         assert.ok(resized.samplingBox.sideLengthKm < initial.samplingBox.sideLengthKm);
         assert.deepEqual(areas.at(-1), resized);
         assert.deepEqual(methods, ["box"], "a delayed resize must not switch the area back to the box");
+        const placed = h.viewer.selectSamplingBox({lng: 2, lat: 3}, 10);
+        assert.deepEqual(placed.samplingBox, {center:{longitude:2, latitude:3}, sideLengthKm:10});
+        assert.deepEqual(areas.at(-1), placed);
+        assert.equal(h.viewer.selectSamplingBox({lng: 179.99, lat: 0}, 20), null);
+        assert.equal(h.viewer.selectSamplingBox({lng: 1, lat: 1}).samplingBox.sideLengthKm, 10);
         assert.equal(reads.length, 0);
         assert.equal(h.mapLayers.retainedRecords.length, 0);
     } finally { h.destroy(); }

@@ -1344,6 +1344,8 @@ async function initializeCatalog(
     rasterSeries = new RasterSeriesController({
         canEditStyle,
         areaStatistics: rasterAreaSeries,
+        placeSamplingBox: ({longitude, latitude}, widthKm) =>
+            rasterVisualization.selectSamplingBox({lng: longitude, lat: latitude}, widthKm),
         getTemporalItem: source => catalogItemClient.get({collection: source.collectionId, id: source.itemId}),
         onAreaChoice: (choice, explicit) => {
             mapInteractionTools?.restoreMode({point: "pixel", selection: "box", vector: "pan"}[choice]);
