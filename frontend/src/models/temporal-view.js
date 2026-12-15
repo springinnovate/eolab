@@ -24,9 +24,9 @@ export class TemporalModelInputsView {
      * @param {Object} handlers Controller-owned user actions.
      * @param {(key:string)=>void} handlers.onTemporalDataset Choose a retained Catalog dataset.
      * @param {(variable:string)=>void} handlers.onTemporalVariable Choose its variable.
-     * @param {(month:string)=>void} handlers.onTemporalMonth Browse availability without changing dates.
+     * @param {(month?:string)=>void} handlers.onTemporalMonth Browse a month or the latest observations without changing the analysis period.
      * @param {()=>void} handlers.onUseTemporalMonth Apply the period covered by the displayed group.
-     * @param {()=>void} handlers.onRefreshTemporal Refresh guidance while preserving dates.
+     * @param {()=>void} handlers.onRetryTemporalDataset Retry a failed dataset lookup without changing the analysis period.
      * @param {(change:Object)=>void} handlers.onTemporalEdit Edit entry mode and UTC period boundaries.
      * @param {(change:Object)=>void} handlers.onEdit Edit the statistic choice.
      * @param {string} statisticLabel Label declared by the recipe's statistic input.
@@ -53,11 +53,12 @@ export class TemporalModelInputsView {
         this.month.addEventListener("change", () => handlers.onTemporalMonth(this.month.value));
         this.coverage = element("p", "", "models-help"); this.coverage.setAttribute("role", "status");
         this.useMonth = button("Use this month", handlers.onUseTemporalMonth, "models-action");
-        this.refresh = button("Refresh dates", handlers.onRefreshTemporal, "models-action");
-        const actions = element("div", "", "models-actions"); actions.append(this.useMonth, this.refresh);
+        this.retryDataset = button("Retry loading dataset", handlers.onRetryTemporalDataset, "models-action");
+        this.retryDates = button("Retry loading dates", () => handlers.onTemporalMonth(this.temporal.requestedMonth), "models-action");
+        const actions = element("div", "", "models-actions"); actions.append(this.useMonth, this.retryDates);
         this.availabilityHelp = element("p", "", "models-help");
         this.availability.append(field("models-temporal-month", "Browse observations", this.month), this.coverage, actions, this.availabilityHelp);
-        this.sourceRoot.append(this.periodHelp, this.status, this.availability);
+        this.sourceRoot.append(this.periodHelp, this.status, this.retryDataset, this.availability);
         this.reductionRoot = element("div", "", "models-vector");
         this.statistic = element("select");
         this.statistic.addEventListener("change", () => handlers.onEdit({reduction: {...this.reduction, reducer: this.statistic.value}}));
@@ -117,7 +118,10 @@ export class TemporalModelInputsView {
             this.useMonth.disabled = true;
             this.availabilityHelp.textContent = "These observations start or end between whole UTC hours. Choose whole-hour analysis dates for Total precipitation.";
         }
-        this.refresh.disabled = temporal.loading || !temporal.datasetKey;
+        const canRetry = !temporal.loading && temporal.datasets.some(dataset =>
+            modelSourceKey(dataset) === temporal.datasetKey && dataset.available !== false);
+        this.retryDataset.hidden = !canRetry || !temporal.error;
+        this.retryDates.hidden = !canRetry || !temporal.datesError;
         this.availability.hidden = !temporal.datasetKey;
         const displayPeriod = observationDisplayPeriod(period, variable);
         const label = time => observationLabel(time, displayPeriod, choices.interval_starts?.[time]) ?? formatUtcTime(time);

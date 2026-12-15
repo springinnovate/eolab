@@ -35,7 +35,7 @@ export class TemporalControlsView {
      * @param {(variable:string)=>void} handlers.onVariableChange Select a variable.
      * @param {(month:string)=>void} handlers.onMonthChange Browse an available month.
      * @param {(time:string)=>void} handlers.onTimeChange Show an available observation.
-     * @param {()=>void} handlers.onRetry Reload dates for the pending month choice or the selected observation.
+     * @param {()=>void|Promise<void>} handlers.onRetry Retry loading the failed observation or displaying the current range.
      * @param {Document} [documentContext=globalThis.document] Owning document.
      */
     constructor(handlers, documentContext = globalThis.document) {
@@ -62,15 +62,12 @@ export class TemporalControlsView {
         this.status.setAttribute("role", "status");
         this.status.setAttribute("aria-live", "polite");
         this.element.append(this.status);
-        const actions = documentContext.createElement("div");
-        actions.className = "temporal-layer-actions";
         this.retry = documentContext.createElement("button");
         this.retry.type = "button";
-        this.retry.className = "secondary-button";
-        this.retry.textContent = "Refresh dates";
+        this.retry.className = "secondary-button temporal-layer-retry";
+        this.retry.textContent = "Retry loading layer";
         this.retry.addEventListener("click", handlers.onRetry);
-        actions.append(this.retry);
-        this.element.append(actions);
+        this.element.append(this.retry);
     }
 
     /**
@@ -99,7 +96,7 @@ export class TemporalControlsView {
         this.time.disabled = times.length === 0;
         this.timeCaption.parentElement.hidden = this.monthCaption.textContent === "Year" && times.length === 1 && times[0] === time;
         this.period = period;
-        this.retry.disabled = loading;
+        this.retry.hidden = loading || !error;
         this.element.setAttribute("aria-busy", String(loading));
         this.status.textContent = error ?? (loading ? "Loading observation…" :
             times.length ? "" : "No observations are available in this month.");

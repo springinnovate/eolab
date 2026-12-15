@@ -854,6 +854,42 @@ test("availability replies preserve typed dates and cannot change a later model 
     h.controller.destroy();
 });
 
+test("failed dataset and date requests retry the same month without changing the analysis period", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = await periodFixture({getCatalogItem: async () => { throw new Error("Offline"); }}, view);
+    t.after(() => h.controller.destroy());
+    const controls = view.setup.temporal;
+    assert.equal(controls.retryDataset.hidden, false);
+    assert.equal(controls.retryDates.hidden, true);
+    h.api.getCatalogItem = async () => structuredClone(temporalItem);
+    controls.retryDataset.click();
+    await new Promise(setImmediate);
+    assert.equal(controls.retryDataset.hidden, true);
+    await h.controller.chooseTemporalVariable("temperature");
+    controls.period.periodMode.value = "times";
+    controls.period.periodMode.dispatchEvent(new Event("change"));
+    editExactTime(controls, "start", "2000-01-15T01:00");
+    editExactTime(controls, "end", "2000-01-17T12:00");
+    const {startTime, endTime} = h.controller.state.draft.temporal;
+    const months = [];
+    h.api.loadTemporalTimes = async (_item, _variable, month) => {
+        months.push(month);
+        if (months.length === 1) throw new Error("Offline");
+        return {...temporalChoices, month, times: ["2000-03-03T12:00:00Z"]};
+    };
+    await h.controller.loadTemporalDates("2000-03");
+    assert.equal(controls.retryDates.hidden, false);
+    controls.retryDates.click();
+    assert.equal(controls.retryDates.hidden, true);
+    await new Promise(setImmediate);
+    assert.deepEqual(months, ["2000-03", "2000-03"]);
+    assert.equal(controls.month.value, "2000-03");
+    assert.equal(controls.retryDates.hidden, true);
+    assert.equal(h.controller.state.draft.temporal.startTime, startTime);
+    assert.equal(h.controller.state.draft.temporal.endTime, endTime);
+    assert.equal(h.submitted.length, 0);
+});
+
 test("period maps accept ordinary statistics for every observation type and date guidance does not authorize work", async () => {
     const item = structuredClone(temporalItem);
     item.properties["cube:variables"].energy = {description: "Stored energy", unit: "J m-2", "eolab:time_support": "accumulation"};

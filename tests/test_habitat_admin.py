@@ -133,17 +133,12 @@ def _request_body(source: ResolvedCatalogSelection, year: int = 2018) -> dict[st
 def _start_admin_request(
     application: ASGIApp,
     payload: dict[str, Any],
-    *,
-    path: str = API,
-    method: str = "POST",
 ) -> tuple[asyncio.Task[None], asyncio.Queue[Message], list[Message], asyncio.Event]:
     """Start an authenticated ASGI request whose connection can be disconnected.
 
     Args:
         application: Application exposing the production cache-inspection route.
         payload: Public catalog selection and assessment year.
-        path: Existing protected cache endpoint under test.
-        method: HTTP method declared by that endpoint.
 
     Returns:
         Running request, incoming messages, captured responses and an event set
@@ -186,9 +181,9 @@ def _start_admin_request(
         "type": "http",
         "asgi": {"version": "3.0"},
         "http_version": "1.1",
-        "method": method,
+        "method": "POST",
         "scheme": "http",
-        "path": path,
+        "path": API,
         "query_string": b"",
         "headers": [
             (b"content-type", b"application/json"),
@@ -475,12 +470,10 @@ def test_habitat_cache_admin_route_is_composed_with_private_settings(
     assert response.headers["cache-control"] == "private, no-store"
 
 
-@pytest.mark.parametrize("inventory", [False, True])
 def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
     source: ResolvedCatalogSelection,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    inventory: bool,
 ) -> None:
     """Keep inspection serialized through cleanup and discard disconnected waiters.
 
@@ -488,7 +481,6 @@ def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
         source: Real catalog source retained for authorization before native work.
         tmp_path: Isolated cache parent.
         monkeypatch: Gate native execution while preserving HTTP and adapter wiring.
-        inventory: Finish with inventory instead of another selected-area coverage read.
     """
 
     async def exercise() -> None:
@@ -497,27 +489,27 @@ def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
         cleanup_started = asyncio.Event()
         release_cleanup = asyncio.Event()
         cleanup_finished = asyncio.Event()
-        native_years: list[int | str] = []
+        native_years: list[int] = []
 
         async def run_native(
             target: Callable[..., None],
             arguments: tuple[Any, ...],
             timeout_seconds: float | None,
-        ) -> tuple[str, HabitatCacheCoverage | tuple[()]]:
+        ) -> tuple[str, HabitatCacheCoverage]:
             """Hold the first native call until cancellation cleanup is released.
 
             Args:
                 target: Production inspection target passed to the execution boundary.
-                arguments: Authorized source/year/cache for coverage, or the cache root for inventory.
+                arguments: Authorized source, year and cache for the coverage check.
                 timeout_seconds: Production deadline policy, passed through unchanged.
 
             Returns:
-                Coverage or inventory rows after the first native call stops.
+                Coverage after the first native call stops.
 
             Raises:
                 asyncio.CancelledError: After the first request completes cleanup.
             """
-            year = "inventory" if len(arguments) == 1 else arguments[1]
+            year = arguments[1]
             native_years.append(year)
             if year == 2018:
                 entered.set()
@@ -527,11 +519,9 @@ def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
                     cleanup_started.set()
                     await release_cleanup.wait()
                     cleanup_finished.set()
-            assert year == ("inventory" if inventory else 2019)
+            assert year == 2019
             assert cleanup_finished.is_set()
-            return "ok", (
-                () if inventory else HabitatCacheCoverage("a" * 64, 2019, 2, 0, 2)
-            )
+            return "ok", HabitatCacheCoverage("a" * 64, 2019, 2, 0, 2)
 
         monkeypatch.setattr(
             "eolab_app.processing.habitat_cache.run_bounded_process", run_native
@@ -550,12 +540,7 @@ def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
 
             await active[1].put({"type": "http.disconnect"})
             await asyncio.wait_for(cleanup_started.wait(), 2)
-            final = _start_admin_request(
-                application,
-                _request_body(source, 2019),
-                path="/api/admin/habitat/cache-inventory" if inventory else API,
-                method="GET" if inventory else "POST",
-            )
+            final = _start_admin_request(application, _request_body(source, 2019))
             requests.append(final)
             await asyncio.wait_for(final[3].wait(), 2)
             assert native_years == [2018]
@@ -564,7 +549,7 @@ def test_disconnect_keeps_native_cleanup_serial_and_skips_cancelled_waiters(
 
             release_cleanup.set()
             await asyncio.wait_for(asyncio.gather(active[0], final[0]), 2)
-            assert native_years == [2018, "inventory" if inventory else 2019]
+            assert native_years == [2018, 2019]
             for request, expected_status in (
                 (active, 499),
                 (queued, 499),
@@ -642,113 +627,10 @@ def test_child_or_scheduler_failure_returns_safe_private_errors(
         LocalReadSlots, "acquire", Mock(side_effect=RequestSchedulerUnavailable)
     )
     client.auth = ("admin", PASSWORD)
-    for unavailable in (
-        client.post(API, json=_request_body(source), headers=ADMIN_HEADERS),
-        client.get("/api/admin/habitat/cache-inventory"),
-    ):
-        assert unavailable.status_code == 503
-        assert (
-            unavailable.json()["detail"]
-            == "The job scheduler is unavailable. Try again shortly."
-        )
-        assert unavailable.headers["cache-control"] == "private, no-store"
-
-
-def test_cache_inventory_reports_current_storage_independent_of_catalog_or_jobs(
-    source: ResolvedCatalogSelection,
-    tmp_path: Path,
-) -> None:
-    """Expose current completed namespaces through the protected path-free GET.
-
-    Args:
-        source: Existing Catalog fixture used only to compose the administrator router.
-        tmp_path: Cache and unrelated expired preparation metadata fixtures.
-    """
-    cache = tmp_path / "cache"
-    client = _create_client(source, cache)
-    client.auth = ("admin", PASSWORD)
-    endpoint = "/api/admin/habitat/cache-inventory"
-    response = client.get(endpoint)
-    assert response.status_code == 200, response.text
-    assert response.json() == {"configurations": []}
-    assert not cache.exists()
-    configuration = load_habitat_stack(2018)
-    namespace = cache / configuration.raster_configuration_sha256
-    tile = namespace / "0_0"
-    tile.mkdir(parents=True)
-    (tile / "tile.tif").write_bytes(b"published bytes")
-    unknown = cache / ("b" * 64) / "1_1"
-    unknown.mkdir(parents=True)
-    (unknown / "tile.tif").write_bytes(b"unknown bytes")
-    response = client.get(endpoint)
-    assert response.status_code == 200, response.text
-    rows = {
-        row["configurationSha256"]: row for row in response.json()["configurations"]
-    }
-    assert rows[configuration.raster_configuration_sha256] == {
-        "configurationSha256": configuration.raster_configuration_sha256,
-        "year": 2018,
-        "cachedTiles": 1,
-        "storedBytes": len(b"published bytes"),
-    }
-    assert rows["b" * 64] == {
-        "configurationSha256": "b" * 64,
-        "year": None,
-        "cachedTiles": 1,
-        "storedBytes": len(b"unknown bytes"),
-    }
-    assert response.headers["cache-control"] == "private, no-store"
-    assert response.headers["x-content-type-options"] == "nosniff"
-    assert str(tmp_path) not in response.text
-    (namespace / "configuration.json").write_text(
-        '{"private_path":"' + str(tmp_path).replace("\\", "/") + '"}'
+    unavailable = client.post(API, json=_request_body(source), headers=ADMIN_HEADERS)
+    assert unavailable.status_code == 503
+    assert (
+        unavailable.json()["detail"]
+        == "The job scheduler is unavailable. Try again shortly."
     )
-    failure = client.get(endpoint)
-    assert failure.status_code == 409, failure.text
-    assert str(tmp_path) not in failure.text
-    assert failure.headers["cache-control"] == "private, no-store"
-    valid_metadata = {
-        "configuration_sha256": configuration.raster_configuration_sha256,
-        "year": 2018,
-    }
-    for invalid in (
-        json.dumps({**valid_metadata, "configuration_sha256": "b" * 64}),
-        " " * 4097,
-    ):
-        (namespace / "configuration.json").write_text(invalid, encoding="utf-8")
-        failure = client.get(endpoint)
-        assert failure.status_code == 409, failure.text
-        assert str(tmp_path) not in failure.text
-        assert failure.headers["cache-control"] == "private, no-store"
-
-
-@pytest.mark.parametrize(
-    "password,credentials,expected",
-    [
-        ("", ("admin", PASSWORD), 404),
-        (PASSWORD, None, 401),
-        (PASSWORD, ("admin", "wrong"), 401),
-        (PASSWORD, ("contributor", PASSWORD), 401),
-    ],
-)
-def test_cache_inventory_requires_administrator_authentication(
-    source: ResolvedCatalogSelection,
-    tmp_path: Path,
-    password: str,
-    credentials: tuple[str, str] | None,
-    expected: int,
-) -> None:
-    """Keep cache-wide storage information private, including disabled/error responses.
-
-    Args:
-        source: Catalog fixture composing the existing administrator router.
-        tmp_path: Private cache location.
-        password: Configured administrator password, or empty to disable the route.
-        credentials: Caller-provided credentials, independent of contributor sessions.
-        expected: Expected disabled or unauthorized HTTP status.
-    """
-    response = _create_client(source, tmp_path / "cache", password).get(
-        "/api/admin/habitat/cache-inventory", auth=credentials
-    )
-    assert response.status_code == expected
-    assert response.headers["cache-control"] == "private, no-store"
+    assert unavailable.headers["cache-control"] == "private, no-store"

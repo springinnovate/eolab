@@ -111,10 +111,9 @@ original features and fields. The file size limit is 1 GB.
 - **Back** returns to the previous task. **Close** dismisses a window.
   **Cancel** stops the current action. **Undo** reverses a completed change.
   Say what someone can recover and how long the option lasts when it expires.
-- Name what gets updated. **Refresh dates** checks available observations
-  for one dataset.
-  **Refresh list** updates **Shared layers**. **Refresh runs** updates run
-  history. **Reload map** loads the map again.
+- Name what gets updated. **Refresh runs** updates run history. **Reload map**
+  loads the map again. After a failed request, name what to retry, such as
+  **Retry loading dates** or **Retry loading shared layers**.
 
 ## Map tools
 
@@ -395,7 +394,7 @@ Match the message to the decision someone can make.
 | A calculation finishes with an empty result | Say what the calculation found, such as “0 features match this filter.” |
 | An earlier result is still visible | Identify the result on screen and the change that makes it out of date. |
 | Access is required | Name the permission and offer the action. “AskEO requires an access key.” **Enter access key** |
-| An action fails | Use **Error** as a heading when needed. Give the cause once and name the affected item. “Observation unavailable. Choose another time or use Refresh dates.” Use **Unknown error** when the cause is unavailable. |
+| An action fails | Use **Error** as a heading when needed. Give the cause once and name the affected item. “Observation unavailable. Choose another time or retry loading the layer.” Use **Unknown error** when the cause is unavailable. |
 | A specific recovery is available | Name the action and its scope, such as **Check access again** or **Retry failed rasters**. |
 
 ## Review

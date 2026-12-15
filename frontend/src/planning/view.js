@@ -8,7 +8,7 @@ import { ScenarioView } from "./scenario-view.js";
  * @property {()=>void} onClose Hide the panel.
  * @property {()=>void} onNew Start a new tool.
  * @property {()=>void} onLibrary Return to the saved-tool list.
- * @property {()=>Promise<void>} onRefresh Refresh the saved-tool list.
+ * @property {()=>Promise<void>} onRetryLibrary Retry loading saved planning tools.
  * @property {()=>void} onResume Return to the retained draft.
  * @property {(id:string)=>Promise<void>} onLoad Open a saved tool.
  * @property {()=>Promise<void>} onSave Persist the current draft.
@@ -45,9 +45,9 @@ export class PlanningView {
         this.library = this.element("div", "", "planning-library");
         const libraryActions = this.element("div", "", "planning-actions");
         this.create = this.button("New planning tool", () => this.callbacks.onNew());
-        this.refresh = this.button("Refresh list", () => this.callbacks.onRefresh());
+        this.retryLibrary = this.button("Retry loading saved tools", () => this.callbacks.onRetryLibrary());
         this.resume = this.button("Resume editing", () => this.callbacks.onResume());
-        libraryActions.append(this.create, this.refresh, this.resume);
+        libraryActions.append(this.create, this.retryLibrary, this.resume);
         this.tools = this.element("div", "", "planning-tool-list");
         if (diagram) {
             this.openButton.prepend(diagram.cloneNode(true));
@@ -183,7 +183,9 @@ export class PlanningView {
         this.message.textContent = state.loading ? "Opening planning tool and its map layers…"
             : refreshingList ? "Loading saved planning tools…" : state.message;
         this.message.hidden = !this.message.textContent;
-        this.create.disabled = state.saving; this.refresh.disabled = state.saving || refreshingList;
+        this.create.disabled = state.saving;
+        this.retryLibrary.hidden = !libraryError;
+        this.retryLibrary.disabled = state.saving;
         this.resume.hidden = !draft; this.resume.disabled = busy;
         this.tools.setAttribute("aria-busy", String(libraryStatus.phase === "loading"));
         this.tools.replaceChildren(...state.library.map(tool => {

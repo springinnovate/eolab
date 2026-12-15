@@ -5,7 +5,7 @@ export class AnnotationSessionsView {
      * @param {Object} actions Commands supplied by the session controller.
      * @param {(mode:string,value:string,name:string,localId:string|null)=>Promise<void>} actions.connect Create or join a shared layer.
      * @param {(localId:string,name:string)=>Promise<void>} actions.rename Save your contributor name.
-     * @param {()=>Promise<void>} actions.listLayers Refresh this browser's memberships.
+     * @param {()=>Promise<void>} actions.retryList Retry a failed membership lookup.
      * @param {(id:string)=>void} actions.reveal Show a retained shared drawing in Map layers.
      * @param {(id:string)=>void} actions.remove Remove one retained shared drawing with Undo.
      * @param {(reference:{id:string,joinCode:string})=>Promise<void>} actions.addLayer Add a joined layer to this map.
@@ -42,7 +42,8 @@ export class AnnotationSessionsView {
         this.dialog.append(this.heading, this.form); document.body.append(this.dialog);
         document.querySelector("#create-shared-annotation-layer").addEventListener("click", () => this.open("create"));
         document.querySelector("#join-shared-annotation-layer").addEventListener("click", () => this.open("join"));
-        document.querySelector("#reload-joined-layers").addEventListener("click", () => void actions.listLayers());
+        this.retryList = document.querySelector("#retry-joined-layers");
+        this.retryList.addEventListener("click", () => void actions.retryList());
     }
 
     /** Create a required, visibly labeled text field.
@@ -128,8 +129,15 @@ export class AnnotationSessionsView {
         for (const {row, layer} of this.layerButtons) row.hidden = !layer.name.toLocaleLowerCase().includes(query);
     }
 
-    /** Report progress for the inline membership list. @param {string} text Visible feedback. @return {void} */
-    libraryMessage(text) { this.libraryStatus.textContent = text; }
+    /** Show membership feedback and offer another list request only when loading failed.
+     * @param {string} text Visible feedback.
+     * @param {boolean} [canRetry] Whether the membership request failed.
+     * @return {void}
+     */
+    libraryMessage(text, canRetry = false) {
+        this.libraryStatus.textContent = text;
+        this.retryList.hidden = !canRetry;
+    }
 
     /** Show a request error without clearing entered values.
      * @param {string} text User-facing status. @return {void}

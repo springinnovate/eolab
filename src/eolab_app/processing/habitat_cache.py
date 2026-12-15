@@ -35,8 +35,6 @@ from eolab_app.processing.habitat_calculation import (
 from eolab_app.processing.habitat_earth_engine import (
     HabitatCacheCoverage,
     HabitatInterpolation,
-    HabitatCacheInventoryEntry,
-    inspect_habitat_cache_inventory,
     HabitatTilePlan,
     locate_prepared_habitat_tiles,
     plan_habitat_tiles,
@@ -49,14 +47,11 @@ from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 
 @asynccontextmanager
-async def _acquire_cache_read_slot(
-    slots: RequestSlots, operation: str
-) -> AsyncIterator[None]:
+async def _acquire_cache_read_slot(slots: RequestSlots) -> AsyncIterator[None]:
     """Wait for one shared interactive worker to inspect the Habitat cache.
 
     Args:
         slots: Application's shared worker capacity.
-        operation: Installed coverage or inventory read name.
 
     Yields:
         Permission to run the native read through subprocess exit.
@@ -65,7 +60,7 @@ async def _acquire_cache_read_slot(
         ProcessingError: If the scheduler cannot confirm the claim or native exit.
     """
     try:
-        async with slots.acquire(operation, None):
+        async with slots.acquire("habitat.cache-coverage.v1", None):
             yield
     except RequestSchedulerUnavailable as error:
         raise ProcessingError(
@@ -158,7 +153,7 @@ class HabitatTilePlans:
         lock = self._pending.setdefault(key, asyncio.Lock())
         async with lock:
             if key not in self._plans:
-                async with _acquire_cache_read_slot(slots, "habitat.cache-coverage.v1"):
+                async with _acquire_cache_read_slot(slots):
                     try:
                         status, value = await run_bounded_process(
                             plan_habitat_selection_process, (resolved, grid), None
@@ -256,7 +251,7 @@ async def read_planned_habitat_coverage(
     try:
         configuration = load_habitat_stack(year, interpolation)
         plan = await plans.get_tile_plan(resolved, configuration.grid, slots)
-        async with _acquire_cache_read_slot(slots, "habitat.cache-coverage.v1"):
+        async with _acquire_cache_read_slot(slots):
             stopped = Event()
 
             def check_cancelled() -> None:
@@ -385,7 +380,7 @@ async def get_habitat_cache_coverage(
     """
     # Resolving a spatial predicate may itself need the only worker.
     resolved = await selections.resolve_for_sampling(selection)
-    async with _acquire_cache_read_slot(request_slots, "habitat.cache-coverage.v1"):
+    async with _acquire_cache_read_slot(request_slots):
         return await read_resolved_habitat_cache_coverage(
             resolved, year, cache_directory, interpolation
         )
@@ -427,74 +422,3 @@ async def read_resolved_habitat_cache_coverage(
     if status != "ok":
         raise ProcessingError(*result)
     return cast(HabitatCacheCoverage, result)
-
-
-def habitat_cache_inventory_process(
-    writer: ProcessResultWriter, cache_directory: Path
-) -> None:
-    """Read the current cache inventory in a supervised child without source access.
-
-    Args:
-        writer: Parent-owned result pipe receiving rows or a path-free failure.
-        cache_directory: Server-controlled persistent Habitat cache root.
-    """
-    try:
-        writer.put(("ok", inspect_habitat_cache_inventory(cache_directory)))
-    except (OSError, ValueError):
-        writer.put(
-            (
-                "error",
-                (
-                    "habitat_cache_unavailable",
-                    "The Ecosystem Condition cache inventory could not be read. Try again later.",
-                    409,
-                ),
-            )
-        )
-    except Exception:
-        writer.put(
-            (
-                "error",
-                (
-                    "habitat_cache_inventory_failed",
-                    "The Ecosystem Condition cache inventory could not be read. Try again later.",
-                    500,
-                ),
-            )
-        )
-
-
-async def get_habitat_cache_inventory(
-    cache_directory: Path,
-    request_slots: RequestSlots,
-) -> tuple[HabitatCacheInventoryEntry, ...]:
-    """Return cache-wide tile counts after supervised filesystem enumeration.
-
-    No Catalog source, geometry, credentials or preparation history is needed.
-    Cancellation stops and joins the native reader before returning.
-
-    Args:
-        cache_directory: Server-controlled persistent Habitat cache root.
-        request_slots: Shared request capacity held until the native reader exits.
-
-    Returns:
-        Separate configuration rows with completed tiles and stored tile bytes.
-
-    Raises:
-        ProcessingError: If metadata, filesystem reads or native execution fail.
-        asyncio.CancelledError: After the native child stops on cancellation.
-    """
-    try:
-        async with _acquire_cache_read_slot(request_slots, "habitat.cache-inventory.v1"):
-            status, result = await run_bounded_process(
-                habitat_cache_inventory_process, (cache_directory,), None
-            )
-    except ProcessDeadlineError as error:
-        raise ProcessingError(
-            "habitat_cache_inventory_failed",
-            "The Ecosystem Condition cache inventory could not be read. Try again later.",
-            500,
-        ) from error
-    if status != "ok":
-        raise ProcessingError(*result)
-    return cast(tuple[HabitatCacheInventoryEntry, ...], result)

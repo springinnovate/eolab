@@ -401,7 +401,7 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Queue real coverage and inventory reads behind a native clip on one worker.
+    """Queue admin and model coverage checks behind a native clip on one worker.
 
     Args:
         store: Disposable single-worker PostgreSQL queue.
@@ -468,7 +468,6 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
         references={"kind": "vector", "selection": selection},
     ).model_dump(mode="json")
     auth = ("admin", PASSWORD)
-    inventory_url = "/api/admin/habitat/cache-inventory"
 
     async def inspect() -> None:
         """Check lightweight routes while native reads wait, then verify counts and admission."""
@@ -485,7 +484,12 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
                 while not checkpoint.exists():
                     assert not running.done(), "Clip exited before its native read"
                     await asyncio.sleep(0.02)
-                assert (await http.get(inventory_url)).status_code == 401
+                denied = await http.post(
+                    "/api/admin/habitat/cache-coverage",
+                    json=payload,
+                    headers=ADMIN_HEADERS,
+                )
+                assert denied.status_code == 401
                 rejected = await http.post(
                     COVERAGE,
                     json={
@@ -510,7 +514,6 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
                             headers=ADMIN_HEADERS,
                         )
                     ),
-                    asyncio.create_task(http.get(inventory_url, auth=auth)),
                     asyncio.create_task(http.post(COVERAGE, json=payload)),
                     asyncio.create_task(
                         http.post(
@@ -532,7 +535,6 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
                             "habitat.cache-coverage.v1",
                             0,
                         ),  # Area planner shared by setup and submission.
-                        ("habitat.cache-inventory.v1", 0),
                     ]:
                         for request in pending:
                             if request.done():
@@ -544,31 +546,18 @@ def test_cache_inspections_wait_for_a_clip_and_return_partial_coverage(
                         "SELECT id FROM processing.jobs WHERE status='running'"
                     ).fetchall() == [(clip["jobId"],)]
                 resume.touch()
-                admin, inventory, setup, submission = await asyncio.gather(*pending)
+                admin, setup, submission = await asyncio.gather(*pending)
                 counts = {
                     "year": 2018,
                     "requiredTiles": 2,
                     "cachedTiles": 1,
                     "missingTiles": 1,
                 }
-                assert (
-                    admin.status_code
-                    == inventory.status_code
-                    == setup.status_code
-                    == 200
-                )
+                assert admin.status_code == setup.status_code == 200
                 assert admin.json() == {**counts, "configurationSha256": identity}
                 assert setup.json() == counts
                 assert submission.status_code == 202, submission.text
                 assert submission.json()["status"] == "queued"
-                assert inventory.json()["configurations"] == [
-                    {
-                        "configurationSha256": identity,
-                        "year": 2018,
-                        "cachedTiles": 1,
-                        "storedBytes": len(b"published bytes"),
-                    }
-                ]
             finally:
                 resume.touch()
                 await running
