@@ -316,50 +316,39 @@
                 </h2>
                 <p class="visually-hidden" id="catalog-message">Checking catalog configuration.</p>
                 <div class="catalog-pane-body catalog-browser-body" id="catalog-results-body">
-                  <div class="catalog-search-toolbar">
-                    <label class="catalog-search" for="catalog-search">
-                      <span class="visually-hidden" id="catalog-search-label">Search catalog</span>
-                      <input
-                        id="catalog-search"
-                        type="search"
-                        role="combobox"
-                        autocomplete="off"
-                        placeholder="Search catalog…"
-                        aria-autocomplete="list"
-                        aria-controls="catalog-search-suggestion-list"
-                        aria-haspopup="listbox"
-                        aria-expanded="false"
-                        aria-labelledby="catalog-search-label"
-                        aria-describedby="catalog-search-help catalog-search-error"
-                      />
-                      <small class="visually-hidden" id="catalog-search-help">
-                        Search filenames, paper titles, authors, DOI or annotation words.
-                        Use type:raster, type:vector, type:temporal, type:nonspatial,
-                        category:Water or date:YYYY-MM-DD to narrow results.
-                        Categories are supplied with the data and match exactly,
-                        ignoring case. Quote categories with spaces, such as
-                        category:"Coastal protection".
-                        Date filters exclude timestamps marked as file modification times.
-                        Example: ESA type:raster date:2020-01-01..2020-12-31,
-                        date:2020-01..2020-03.
-                        Arrow keys choose a filter, Enter adds it, Escape closes suggestions.
-                      </small>
-                      <span
-                        class="catalog-search-error"
-                        id="catalog-search-error"
-                        role="status"
-                      ></span>
-                    </label>
-                    <details class="catalog-actions">
-                      <summary aria-label="More catalog actions" title="More catalog actions">
-                        <span aria-hidden="true">•••</span>
-                      </summary>
-                      <div class="catalog-actions-menu">
-                        <button id="refresh-catalog" type="button">Refresh results</button>
-                        <button id="catalog-key-open" type="button">Enter access key</button>
-                      </div>
-                    </details>
-                  </div>
+                  <label class="catalog-search" for="catalog-search">
+                    <span class="visually-hidden" id="catalog-search-label">Search catalog</span>
+                    <input
+                      id="catalog-search"
+                      type="search"
+                      role="combobox"
+                      autocomplete="off"
+                      placeholder="Search catalog…"
+                      aria-autocomplete="list"
+                      aria-controls="catalog-search-suggestion-list"
+                      aria-haspopup="listbox"
+                      aria-expanded="false"
+                      aria-labelledby="catalog-search-label"
+                      aria-describedby="catalog-search-help catalog-search-error"
+                    />
+                    <small class="visually-hidden" id="catalog-search-help">
+                      Search filenames, paper titles, authors, DOI or annotation words.
+                      Use type:raster, type:vector, type:temporal, type:nonspatial,
+                      category:Water or date:YYYY-MM-DD to narrow results.
+                      Categories are supplied with the data and match exactly,
+                      ignoring case. Quote categories with spaces, such as
+                      category:"Coastal protection".
+                      Date filters exclude timestamps marked as file modification times.
+                      Example: ESA type:raster date:2020-01-01..2020-12-31,
+                      date:2020-01..2020-03.
+                      Arrow keys choose a filter, Enter adds it, Escape closes suggestions.
+                    </small>
+                    <span
+                      class="catalog-search-error"
+                      id="catalog-search-error"
+                      role="status"
+                    ></span>
+                  </label>
                   <strong class="catalog-result-count" id="catalog-summary">
                     Loading results…
                   </strong>
@@ -2600,7 +2589,7 @@
     </dialog>
     <dialog id="catalog-key-dialog" aria-labelledby="catalog-key-title">
       <form id="catalog-key-form">
-        <h2 id="catalog-key-title">Catalog access</h2>
+        <h2 id="catalog-key-title">AskEO access</h2>
         <p id="catalog-key-groups"></p>
         <label for="catalog-key-value">Access key</label>
         <textarea id="catalog-key-value" rows="6" cols="42" spellcheck="false" autocomplete="off" maxlength="4096" required></textarea>

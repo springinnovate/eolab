@@ -68,11 +68,11 @@ test("Catalog state replaces visual classes and announces only changes", () => {
 test("search errors point to the recovery actions that are present in the Catalog", () => {
   const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
   const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(markup, /aria-label="More catalog actions"[\s\S]*?id="refresh-catalog"[^>]*>Refresh results/);
+  assert.match(markup, /id="catalog-search"/);
   assert.match(markup, /id="retry-catalog-page"[^>]*>Retry/);
-  assert.match(source, /Couldn’t search the Catalog.*More catalog actions.*Refresh results/);
+  assert.match(source, /Couldn’t search the Catalog\. Edit your search to try again\./);
   assert.match(source, /Couldn’t load more results.*Retry/);
-  assert.match(source, /if \(!access\) return warning .*More catalog actions.*Refresh results/);
+  assert.match(source, /Search for this dataset again to check access\./);
   assert.doesNotMatch(source, /catalogSummaryElement.textContent = catalogError|load more results.*catalogError/);
 });
 

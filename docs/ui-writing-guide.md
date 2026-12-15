@@ -111,9 +111,8 @@ original features and fields. The file size limit is 1 GB.
 - **Back** returns to the previous task. **Close** dismisses a window.
   **Cancel** stops the current action. **Undo** reverses a completed change.
   Say what someone can recover and how long the option lasts when it expires.
-- Name what gets updated. **Refresh results** repeats the Catalog search
-  and refreshes available dates for time series on the map and in open tools.
-  **Refresh dates** checks available observations for one dataset.
+- Name what gets updated. **Refresh dates** checks available observations
+  for one dataset.
   **Refresh list** updates **Shared layers**. **Refresh runs** updates run
   history. **Reload map** loads the map again.
 

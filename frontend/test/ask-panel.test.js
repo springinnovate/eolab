@@ -15,6 +15,7 @@ test("AskEO opens with guidance and separate controls for sending and resizing",
     const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-move"[\s\S]*?<\/header>/)?.[0];
     assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-minimize"/);
     assert.match(markup, /id="ask-unlock"[^>]*>Enter access key<\/button>/);
+    assert.match(markup, /id="catalog-key-title">AskEO access<\/h2>/);
     const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.ok(greeting?.trim());
     assert.doesNotMatch(greeting, /<button\b/);
@@ -72,7 +73,6 @@ async function exerciseConversation(context) {
     get("ask-unlock").click();
     await nextEvent();
     assert.ok(get("catalog-key-dialog").open);
-    assert.equal(get("catalog-key-title").textContent, "AskEO access");
     get("catalog-key-value").value = "Ask key";
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
@@ -676,16 +676,13 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     assert.equal(get("ask-manage-keys").hidden, false);
     get("ask-manage-keys").click();
     await nextEvent();
-    assert.equal(get("catalog-key-title").textContent, "AskEO access");
+    assert.equal(get("catalog-key-dialog").open, true);
     assert.equal(get("catalog-key-forget").hidden, false);
-    get("catalog-key-close").click();
-    get("catalog-key-open").click();
-    await nextEvent();
     assert.match(get("catalog-key-groups").textContent, /basins, AskEO/);
     panel.destroy();
 });
 
-test("Catalog confirms the redeemed permission, even with an unrelated grant already active", async context => {
+test("Key entry distinguishes unconfirmed permissions from a failed AskEO status check", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
     let access = {groups:[],ask_enabled:false};
@@ -693,7 +690,7 @@ test("Catalog confirms the redeemed permission, even with an unrelated grant alr
     context.mock.method(globalThis, "fetch", async url =>
         Response.json(url.endsWith("/permissions") ? access : {group}));
     const open = initializeCatalogKeyForm(doc, async () => null);
-    await open();
+    await open(() => get("ask-question").focus());
     for (const [accepted, groups, ask, saved] of [
         ["basins", [], false, false],
         ["basins", ["forests"], true, false],
@@ -711,7 +708,7 @@ test("Catalog confirms the redeemed permission, even with an unrelated grant alr
         get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
         await nextEvent();
         const message = get("catalog-key-status").textContent;
-        assert.match(message, saved ? /Access saved/ : /cookies.*again/i);
+        assert.match(message, saved ? /Could not check AskEO access/ : /cookies.*again/i);
         assert.equal(get("catalog-key-value").value, "");
         assert.equal(get("catalog-key-forget").hidden, !groups.length && !ask);
     }
@@ -732,7 +729,7 @@ test("an accepted key can be checked again without resubmitting it after a faile
     });
     let refreshes = 0;
     const open = initializeCatalogKeyForm(doc, async () => { refreshes++; return null; });
-    await open();
+    await open(() => get("ask-question").focus());
     get("catalog-key-value").value = "Forest key";
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
@@ -779,7 +776,8 @@ test("forgetting keys clears this tab's Ask turns only after success, including 
         get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
         await nextEvent();
     }
-    await open();
+    get("ask-manage-keys").click();
+    await nextEvent();
     get("catalog-key-forget").click();
     await nextEvent();
     assert.equal(get("ask-transcript").children.length, 4);
@@ -804,7 +802,7 @@ test("forgetting keys clears this tab's Ask turns only after success, including 
     assert.equal(get("ask-status").textContent, "");
 });
 
-test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", async context => {
+test("a late AskEO check cannot dismiss a reopened key dialog or move focus", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
     const check = Promise.withResolvers();
@@ -821,7 +819,7 @@ test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", 
     await nextEvent();
     assert.doesNotMatch(get("catalog-key-status").textContent, /remembered/);
     get("catalog-key-close").click();
-    get("catalog-key-open").click();
+    await open(() => get("ask-question").focus());
     get("catalog-key-value").value = "Next key";
     check.resolve({enabled:true,authorized:true});
     await nextEvent();
@@ -830,8 +828,9 @@ test("a late Ask check cannot dismiss a reopened Catalog dialog or move focus", 
     assert.equal(get("catalog-key-value").value, "Next key");
     get("catalog-key-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
-    assert.match(get("catalog-key-status").textContent, /Access saved/);
-    assert.equal(get("catalog-key-dialog").open, true);
+    assert.equal(get("catalog-key-dialog").open, false);
+    assert.equal(doc.activeElement, get("ask-question"));
+    await open(() => get("ask-question").focus());
     get("catalog-key-forget").click();
     await nextEvent();
     assert.equal(get("catalog-key-forget").hidden, true);

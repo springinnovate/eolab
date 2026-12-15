@@ -300,10 +300,10 @@ for (const lateReply of ["success", "failure"]) {
   test(`editing Catalog search supersedes a late ${lateReply} before the next request`, async () => {
     const main = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
     const load = main.slice(main.indexOf("    function observeNextCatalogPage("), main.indexOf("    /** Append the provider's next page"));
-    const events = main.slice(main.indexOf("    const scheduleCatalogSearch"), main.indexOf("    refreshCatalogButton.addEventListener"));
+    const events = main.slice(main.indexOf("    const scheduleCatalogSearch"), main.indexOf("    retryPageButton.addEventListener"));
     const elements = Object.fromEntries(
       ["catalogSearchInput", "catalogSearchError", "retryPageButton", "catalogResultsElement", "catalogMessageElement",
-       "catalogSummaryElement", "streamStatusElement", "refreshCatalogButton"]
+       "catalogSummaryElement", "streamStatusElement"]
         .map(name => [name, new FakeRasterControlElement()]),
     );
     const oldSearch = Promise.withResolvers();
