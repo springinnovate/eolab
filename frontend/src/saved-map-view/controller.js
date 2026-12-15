@@ -577,7 +577,7 @@ export class SavedMapViewController {
     showUnavailableLayers() {
         if (this.busy || this.destroyed) return;
         this.view.showUnavailableLayers(this.unavailableLayers.map(({index, layer, origin}) => ({index,
-            label: layer.customName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
+            label: layer.customName ?? layer.resultName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
                 (layer.pinId ? "Pinned raster" : layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result"),
             sourceSite: origin === this.viewerOrigin ? null : origin,
             fields: (layer.calculatedFields ?? []).map(field => field.name)})));
@@ -1167,7 +1167,7 @@ export class SavedMapViewController {
             sourceLabel = "Saved drawings";
         } else if (layer.runArtifact) {
             restore = this.restoreArtifact;
-            label = layer.customName ?? "Private run result";
+            label = layer.customName ?? layer.resultName ?? "Private run result";
             sourceLabel = "Private run results";
         } else if (layer.pinId) {
             restore = this.restorePin;
@@ -1207,8 +1207,7 @@ export class SavedMapViewController {
      * ordered user-facing outcome, or a failure detail without a layer.
      */
     async #prepareLayer(layer, {strictStyle = false} = {}) {
-        const identityLabel =
-            `${layer.catalogItem.collection}/${layer.catalogItem.id}`;
+        const identityLabel = layer.customName ?? `${layer.catalogItem.collection}/${layer.catalogItem.id}`;
         let staged = null;
         try {
             const catalogItem = await this.catalogItems.get(

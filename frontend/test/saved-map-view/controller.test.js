@@ -329,6 +329,8 @@ test("missing raster and GeoJSON results stay in the personal workspace and out 
     continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null},
     {kind: "vector", definition: {fillColor: "#123456"}}].map((style, index) => ({
       runArtifact: {jobId: "a".repeat(32), artifactId: String(index).repeat(32)}, visible: true, opacity: 1, style,
+      resultName: index ? "Town boundaries" : "March rainfall",
+      ...(index ? {customName: "My towns"} : {}),
     }));
   const storage = createStorage(JSON.stringify({...saved, layers}));
   const controller = createController({...publication.author, ...timers, view, storage,
@@ -337,7 +339,10 @@ test("missing raster and GeoJSON results stay in the personal workspace and out 
     restoreArtifact: async () => { throw new Error("Result expired"); }});
   await controller.restoreStartupView();
   assert.equal(view.unavailableCount, 2);
-  assert.match(view.result.details.join(" "), /Result expired/);
+  assert.match(view.result.details.join(" "), /March rainfall: Result expired/);
+  assert.match(view.result.details.join(" "), /My towns: Result expired/);
+  view.handlers.onShowUnavailableLayers();
+  assert.deepEqual(view.unavailableLayers.map(layer => layer.label), ["March rainfall", "My towns"]);
   timers.runOnly();
   assert.deepEqual(JSON.parse(storage.read()).layers, layers);
   assert.deepEqual((await publication.publish(controller)).layers, []);
@@ -396,6 +401,7 @@ test("removing an unavailable saved layer preserves the order of remaining live 
   const fields = [{version: 1, name: "Scaled", expression: "'score' * 2", numericText: false}];
   const layers = ["A", "B", "C", "D"].map(name => ({catalogItem: {collection: "vectors", id: name},
     visible: true, opacity: 1, isCustom: true, calculatedFields: fields, style: {kind: "vector", definition: {}}}));
+  layers[2].customName = "Population 2020";
   const saved = {...emptySavedMap(0, 0, 2), layers}, view = createView(), records = [];
   const publication = createNamedMapFixture(saved);
   const controller = createController({ ...publication.editor, view, viewerVersion: "1", viewerOrigin: saved.viewer.origin,
@@ -412,7 +418,8 @@ test("removing an unavailable saved layer preserves the order of remaining live 
   });
   await controller.restoreStartupView();
   view.handlers.onShowUnavailableLayers();
-  assert.deepEqual(view.unavailableLayers.map(layer => layer.label), ["A", "C"]);
+  assert.match(view.result.details.join(" "), /Population 2020: Source unavailable/);
+  assert.deepEqual(view.unavailableLayers.map(layer => layer.label), ["A", "Population 2020"]);
   view.handlers.onRemoveUnavailableLayer(view.unavailableLayers[0].index);
   const copied = await publication.saveEdits(controller);
   assert.deepEqual(copied.layers.map(layer => layer.catalogItem.id), ["B", "C", "D"]);
