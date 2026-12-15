@@ -481,6 +481,7 @@ test("published drafts ignore personal autosave and write only on explicit save 
   assert.deepEqual(submissions[1].request.view.viewport, position);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
   assert.equal(submissions[2].request.revision, 1);
+  assert.deepEqual(headings.at(-1), ["Changed", "Edited"]);
   await controller.savePublishedMapChanges({ title: "Changed again", subtitle: "", visitorControls });
   assert.equal(submissions[3].request.revision, 2);
   assert.ok(submissions.every(({ request }) => request.view.visitorControls === visitorControls));
@@ -643,7 +644,7 @@ test("only checked pins reach review and publication, independently of the map e
     deviceDrawingNames: () => ["North", "Wetlands"],
     publicationApi: {review: async snapshot => { reviewed.push(snapshot); return {datasets: []}; },
       create: async candidate => { author.record.view = candidate.view; return candidate; }}});
-  view.showPublicationForm = (_, models, choices, excluded) => { view.choices = choices; view.excluded = excluded; };
+  view.showPublicationForm = (models, choices, excluded) => { view.choices = choices; view.excluded = excluded; };
   await controller.openPublicationDialog();
   assert.deepEqual(view.excluded, ["North", "Wetlands"]);
   assert.deepEqual(view.choices.map(row => row.thumbnail), ["/preview/a", "/preview/b", "/preview/c"]);
@@ -674,7 +675,7 @@ test("publication captures once and preserves that view while correcting a dupli
   let finishDiscovery;
   let current = emptySavedMap(10, 20, 6).viewport;
   Object.assign(view, {
-    showPublicationForm(defaults) { this.defaults = defaults; },
+    showPublicationForm() { this.formOpened = true; },
     setPublicationBusy(value) { this.publishing = value; },
     showPublicationError(message) { this.publicationError = message; },
     showPublishedMap(slug) { this.published = slug; },
@@ -683,7 +684,6 @@ test("publication captures once and preserves that view while correcting a dupli
     listPublisherModels: () => new Promise(resolve => { finishDiscovery = resolve; }),
     viewport: { snapshot: () => current }, mapLayers: { retainedRecords: [] },
     viewerVersion: "0.6.0", viewerOrigin: "https://viewer.example",
-    publicationDefaults: { title: "Site", subtitle: "Explore" },
     basemap: { snapshot: () => "none" },
     publicationApi: { async review() { return { datasets: [] }; }, async create(candidate) {
       submissions.push(candidate);
@@ -692,7 +692,7 @@ test("publication captures once and preserves that view while correcting a dupli
     } },
   });
   const opening = controller.openPublicationDialog();
-  assert.deepEqual(view.defaults, { title: "Site", subtitle: "Explore" }, "the author can edit while discovery is pending");
+  assert.equal(view.formOpened, true, "the author can edit while discovery is pending");
   current = emptySavedMap(0, 0, 2).viewport;
   const visitorControls = { version: 1, choices: { inspectAndSelect: false, rasterValues: true, featurePicking: true, runModels: false }, modelIds: [] };
   await controller.publishMap({ title: "New title", subtitle: "", slug: "taken", visitorControls });

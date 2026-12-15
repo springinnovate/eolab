@@ -87,7 +87,6 @@ export class SavedMapViewController {
      * @param {string|null} [configuration.namedMapSlug] Published map name for a viewer or editor URL.
      * @param {boolean} [configuration.editPublishedMap=false] Load an authenticated draft and save explicitly at its fixed URL.
      * @param {boolean} [configuration.allowPublishing=false] Offer publishing in the authoring app.
-     * @param {{title:string,subtitle:string}} [configuration.publicationDefaults] Initial publication labels.
      * @param {()=>Promise<Array<{id:string,title:string}>>} [configuration.listPublisherModels]
      * Discover the recipes visitors can set up, for the publish and edit forms.
      * @param {(title:string,subtitle:string)=>void} [configuration.applyMapHeading] Display a loaded map's identity.
@@ -133,7 +132,6 @@ export class SavedMapViewController {
         namedMapSlug = null,
         editPublishedMap = false,
         allowPublishing = false,
-        publicationDefaults = { title: "", subtitle: "" },
         listPublisherModels = async () => [],
         applyMapHeading = () => {},
         applyVisitorControls = () => {},
@@ -192,7 +190,6 @@ export class SavedMapViewController {
         this.editRevision = null;
         this.editPasswordProtected = false;
         this.allowPublishing = allowPublishing;
-        this.publicationDefaults = publicationDefaults;
         this.listPublisherModels = listPublisherModels;
         this.editorModelRequest = null;
         this.applyMapHeading = applyMapHeading;
@@ -235,7 +232,7 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture the current map once and offer the creator visitor controls and model choices.
+     * Capture the current map once and let the author name it and choose visitor access.
      * @return {Promise<void>} Completion after the open form receives its model choices.
      */
     async openPublicationDialog() {
@@ -245,7 +242,7 @@ export class SavedMapViewController {
             this.publicationChoices = [];
             this.publishingView = this.#snapshotCurrentView({choices: this.publicationChoices});
             return this.view.showPublicationForm(
-                this.publicationDefaults, this.#loadPublisherModels(), this.publicationChoices, this.deviceDrawingNames()
+                this.#loadPublisherModels(), this.publicationChoices, this.deviceDrawingNames()
             );
         } catch (error) {
             this.view.showError(asError(error), "publish");
