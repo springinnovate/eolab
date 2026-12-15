@@ -183,7 +183,8 @@ export class CompositeLeafletRenderer {
     }
 
     /**
-     * Track a WMS grid and reveal a changed range on its first tile. Other date changes wait for the full grid.
+     * Request only tiles within the map bounds, including for prepared frames.
+     * Reveal a changed range on its first tile. Other date changes wait for the full grid.
      * @param {{wmsUrl:string}} plan Authorized WMS plan.
      * @param {(status:MapTileStatus)=>void} [onPrepared] Tile progress before this grid is selected for display.
      * @return {CompositeGrid} Grid and its current visible-tile counts.
@@ -192,7 +193,7 @@ export class CompositeLeafletRenderer {
         const layer = this.leaflet.tileLayer.wms(plan.wmsUrl, {
             layers: "composite", styles: "", format: "image/png",
             transparent: true, version: "1.1.1", noWrap: true,
-            maxZoom: 22,
+            bounds: this.leafletMap.options.maxBounds, maxZoom: 22,
         });
         const grid = {layer, status: {phase: "loading", total: 0, loaded: 0, failed: 0}};
         grid.recovery = new TileRecovery(this.leafletMap, layer, status => {
