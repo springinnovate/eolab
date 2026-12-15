@@ -1,11 +1,11 @@
 /** Present key-protected dataset and tool recommendations within the current map. */
 import {getAskMarkdownText, renderAskMarkdown} from "./ask-markdown.js";
 import {initializeAskNavigation} from "./ask-navigation.js";
-import {appendCatalogResults} from "./ask-results.js";
+import {appendCatalogResults, createAnswerDatasetLists} from "./ask-results.js";
 
 /** @typedef {import("./ask-results.js").CatalogSearch} CatalogSearch */
 /** @typedef {import("./ask-results.js").CatalogMatch} CatalogMatch */
-/** @typedef {{kind:"dataset",id:string,title:string,collection:string,geographic_extent?:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference Dataset bounds appear only when the dataset has no reviewed coverage. */
+/** @typedef {import("./ask-results.js").AskReference} AskReference */
 /** @typedef {"add"|"adding"|"reveal"|"on-map"|null} DatasetAction Map command or status, or null for Catalog only. */
 /** @typedef {{collection:string,id:string,position:number}} ShownDataset Catalog identity and one-based citation number in a completed answer. */
 /** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[],searches?:CatalogSearch[]}} AskMessage */
@@ -391,13 +391,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         }
     }
 
-    /** Connect each footnote to its own answer's row and remember up to eight dataset positions for follow-ups.
+    /** Connect footnotes in the answer and expanded matches to the same numbered rows.
      * Dataset names open Catalog independently of the map action. Each tool has a single Open button.
      * @param {HTMLElement} section Completed assistant answer.
      * @param {HTMLElement} content Markdown body above the numbered rows.
      * @param {AskReply} reply Final text and verified references in citation order.
      * @param {number} answerNumber One-based position in the visible conversation.
-     * @returns {ShownDataset[]} Hints for matching future Catalog results on this map.
+     * @returns {{datasets:ShownDataset[],lists:ReturnType<typeof createAnswerDatasetLists>}} Up to eight follow-up hints and the lists for this answer.
      */
     function renderCompletedAnswer(section, content, reply, answerNumber) {
         /** @type {ShownDataset[]} */
@@ -421,7 +421,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             };
         });
         renderAskMarkdown(content, reply.answer, citations);
-        return datasets;
+        const lists = createAnswerDatasetLists(reply.references, (container, numbers) => {
+            container.className = "ask-markdown";
+            renderAskMarkdown(container, "See " + numbers.join(", ") + " above.", citations);
+        });
+        return {datasets, lists};
     }
 
     /** Request room for the first question, then stream an answer and offer copying once its references arrive.
@@ -473,9 +477,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
                 navigation.update();
             });
             turn.signal.throwIfAborted();
-            const datasets = renderCompletedAnswer(answer, content, reply, answerNumber);
+            const {datasets, lists} = renderCompletedAnswer(answer, content, reply, answerNumber);
             for (const search of reply.searches ?? []) {
                 const refreshSearch = appendCatalogResults(answer, search, {
+                    lists,
                     unavailable: searchUnavailable,
                     read: signal => readMatches(search, signal),
                     dataset: (ref, label, signal) => createReferenceRow(ref, label, answerNumber, undefined, signal),

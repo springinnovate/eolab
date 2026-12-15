@@ -5,9 +5,11 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import time
 from unittest.mock import AsyncMock, MagicMock, Mock
 
-from fastapi import Request
+from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 import numpy as np
 from pydantic import ValidationError
 import pytest
@@ -28,6 +30,7 @@ from eolab_app.routes.raster_pins import (
     ObservationPin,
     SummaryPin,
     capture_pin,
+    create_raster_pin_router,
 )
 from eolab_app.routes.saved_maps import write_reviewed_map
 from eolab_app.routes.shared_map_access import SharedMapAccess
@@ -87,7 +90,7 @@ def write_tile(
 def test_capture_and_publish_observation(
     tmp_path: Path, repeats: tuple[int, int], averaged_levels: tuple[int, ...]
 ) -> None:
-    """Verify published pixels, masks and nearest overviews, including rollback and retry.
+    """Keep published pixels and overviews after rollback, retry and private removal.
 
     Args:
         tmp_path: Isolated original data and managed pin directory.
@@ -112,7 +115,7 @@ def test_capture_and_publish_observation(
     lookup = AsyncMock(
         return_value={"id": "rain", "collection": SOURCE["collectionId"], "assets": {}}
     )
-    pins = RasterPinCatalog(tmp_path / "pins", lookup, 60)
+    pins = RasterPinCatalog(tmp_path / "pins", lookup)
     catalog = Mock(
         get_observations=AsyncMock(return_value=(observation,)),
         get_temporal_metadata=AsyncMock(
@@ -174,6 +177,25 @@ def test_capture_and_publish_observation(
     assert identifier != private.pinId
     assert payload.view.layers[0].pinId == private.pinId
     assert authority.pin_inputs(published, None) == ((SOURCE["collectionId"], "rain"),)
+    app = FastAPI()
+    app.include_router(
+        create_raster_pin_router(pins, access, Mock(), LocalReadSlots(1), 365 * 86400)
+    )
+    headers = {"X-EOLab-Processing": "1"}
+    url = "/api/raster-pins/" + private.pinId
+    with TestClient(app, base_url="https://testserver") as client:
+        assert client.delete(url, headers=headers).status_code == 404
+        client.cookies.clear()
+        client.cookies.set(PROCESSING_COOKIE, COOKIE, domain="testserver.local")
+        assert client.delete(url).status_code == 403
+        cross_origin = {**headers, "Origin": "https://elsewhere.example"}
+        assert client.delete(url, headers=cross_origin).status_code == 403
+        published_url = "/api/raster-pins/" + identifier
+        assert client.delete(published_url, headers=headers).status_code == 404
+        assert pins.available(private.pinId)
+        assert client.delete(url, headers=headers).status_code == 204
+        assert not pins.available(private.pinId)
+        assert client.delete(url, headers=headers).status_code == 404
     ref = pinned_raster_source("eolab:pin_" + identifier)
     data = asyncio.run(access.resolve(ref))
     with rasterio.open(data.data) as result:
@@ -196,12 +218,15 @@ def test_capture_and_publish_observation(
 
 
 @pytest.mark.parametrize("heat", [False, True])
-def test_capture_numeric_results(tmp_path: Path, heat: bool) -> None:
-    """Preserve a mean or adjacent count tiles after Processing discards its outputs.
+def test_capture_numeric_results(
+    tmp_path: Path, heat: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep a mean or adjacent count tiles for one year past capture.
 
     Args:
         tmp_path: Private file storage.
         heat: Distinguish retained mean values from multiple aligned count grids.
+        monkeypatch: Advance the clock to the private raster's expiry.
     """
     paths = [tmp_path / "a.tif", tmp_path / "b.tif"]
     write_tile(paths[0], 0, 1 if heat else 2.75)
@@ -247,13 +272,16 @@ def test_capture_numeric_results(tmp_path: Path, heat: bool) -> None:
             ]
         )
     )
-    pins = RasterPinCatalog(tmp_path / "pins", AsyncMock(), 60)
+    pins = RasterPinCatalog(tmp_path / "pins", AsyncMock())
+    started = time.time()
     captured = asyncio.run(
         capture_pin(selection, OWNER, pins, readers, processing, LocalReadSlots(1))
     )
     for path in paths:
         path.unlink()
     record = pins.read(captured.pinId, OWNER)
+    assert record.expires is not None
+    assert started + 365 * 86_400 <= record.expires <= time.time() + 365 * 86_400
     assert record.datasets == (
         (("weather", "rain"), ("weather", "snow")) if heat else (("weather", "rain"),)
     )
@@ -266,3 +294,10 @@ def test_capture_numeric_results(tmp_path: Path, heat: bool) -> None:
         else:
             assert record.metadata["reduction"] == {"reducer": "mean"}
             assert grid.read(1)[0, 0] == 2.75
+    monkeypatch.setattr(time, "time", lambda: record.expires - 1)
+    assert pins.read(captured.pinId, OWNER).expires == record.expires
+    monkeypatch.setattr(time, "time", lambda: record.expires)
+    with pytest.raises(SourceFileError):
+        pins.read(captured.pinId, OWNER)
+    pins.sweep()
+    assert not pins.available(captured.pinId)

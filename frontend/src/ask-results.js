@@ -1,5 +1,7 @@
 /** Browse the current Catalog matches for a completed AskEO answer. */
+import {getCatalogItemKey} from "./catalog-item-identity.js";
 
+/** @typedef {{kind:"dataset",id:string,title:string,collection:string,geographic_extent?:string}|{kind:"model"|"browser",id:string,title:string,version?:string}} AskReference Verified dataset or tool in citation order. Dataset bounds appear only when reviewed coverage is missing. */
 /** @typedef {{query?:string|string[],kind?:string,bounds?:string|null,group_by?:string|null,semantic?:boolean}} CatalogSearch Repeatable filters without page tokens or permission decisions. */
 /** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,geographic_extent?:string,groups:string[],observation_dates?:{datetime?:string,start_datetime?:string,end_datetime?:string},related?:boolean}} CatalogMatch A public result with reviewed scope or an optional extent from its bounds. Related suggestions are separate from exact matches. */
 
@@ -21,55 +23,154 @@ function searchLabel(search) {
     return ["View matching datasets", ...parts.filter(Boolean)].join(" · ");
 }
 
-/** Append a page of controls at a time and move focus to the first newly revealed control.
+/** @typedef {Object} DatasetList One group or search with its own paging position.
+ * @property {CatalogMatch[]} items All members in server order.
+ * @property {string} searchName Heading for the search containing this list.
+ * @property {string} [groupName] Heading within the search, if grouped.
+ * @property {"group"|"matches"|"related"} kind How the list was opened.
+ * @property {AbortSignal} signal Lifetime shared by all lists in this search.
+ * @property {HTMLElement} sources Links to members cited in the answer.
+ * @property {HTMLElement} note Counts for members shown in other lists.
+ * @property {(available:CatalogMatch[])=>CatalogMatch[]} show Display and return the visible page of remaining members.
+ */
+
+/** Keep one visible row per Catalog item across the open lists in one answer.
+ * Numbered sources stay in place. Prefer the group the reader just opened,
+ * then ordinary exact matches, then related suggestions.
+ * @param {AskReference[]} references All numbered sources, including those beyond the follow-up history limit.
+ * @param {(container:HTMLElement,numbers:string[])=>void} linkSources Show jumps to the numbered sources in this list.
+ * @returns {{citedTitles:Set<string>,open:(list:DatasetList)=>void,close:(list:DatasetList)=>void,refresh:()=>void}} Cited names and controls for sharing rows as the reader browses lists.
+ */
+export function createAnswerDatasetLists(references, linkSources) {
+    const citations = new Map();
+    const citedTitles = new Set();
+    references.forEach((ref, index) => {
+        if (ref.kind !== "dataset") return;
+        citations.set(getCatalogItemKey(ref), "[" + (index + 1) + "]");
+        citedTitles.add(ref.title);
+    });
+    /** @type {Set<DatasetList>} */
+    const openLists = new Set();
+
+    /** Reserve only rows on an open page, so later pages cannot hide a visible result.
+     * @returns {void}
+     */
+    function refresh() {
+        const groups = [], matches = [], suggestions = [];
+        for (const list of openLists) {
+            if (list.signal.aborted) openLists.delete(list);
+            else if (list.kind === "group") groups.push(list);
+            else if (list.kind === "matches") matches.push(list);
+            else suggestions.push(list);
+        }
+        /** @type {Map<string,DatasetList>} */
+        const shown = new Map();
+        for (const list of [...groups.reverse(), ...matches, ...suggestions]) {
+            const cited = [];
+            const available = [];
+            const elsewhere = new Map();
+            for (const item of list.items) {
+                const key = getCatalogItemKey(item);
+                const owner = shown.get(key);
+                if (citations.has(key)) cited.push(citations.get(key));
+                else if (!owner) available.push(item);
+                else {
+                    const sameSearch = list.signal === owner.signal;
+                    // Unknown coverage is already part of this search's exact matches.
+                    if (sameSearch && list.kind === "matches") continue;
+                    const heading = sameSearch ? owner.groupName : owner.searchName;
+                    elsewhere.set(heading, (elsewhere.get(heading) ?? 0) + 1);
+                }
+            }
+            if (cited.length && !list.sources.children.length) linkSources(list.sources, cited);
+            const notes = [];
+            for (const [name, count] of elsewhere) {
+                notes.push(count + (count === 1 ? " dataset is" : " datasets are") + " listed under “" + name + "”.");
+            }
+            list.note.textContent = notes.join(" ");
+            for (const item of list.show(available)) shown.set(getCatalogItemKey(item), list);
+        }
+    }
+    return {
+        citedTitles,
+        open: list => { openLists.add(list); refresh(); },
+        close: list => { openLists.delete(list); refresh(); },
+        refresh,
+    };
+}
+
+/** Page through groups or datasets, retaining controls when another list changes.
  * @template T
- * @param {HTMLElement} host Group or dataset list.
- * @param {T[]} entries All entries in display order.
+ * @param {HTMLElement} host Container for these rows and the next page button.
  * @param {string} noun Plural name for additional entries.
  * @param {(entry:T)=>HTMLElement} render Build one row and its actions.
  * @param {()=>void} resize Preserve the reading position after another page appears.
- * @returns {void}
+ * @param {()=>void} [refresh] Redistribute shared datasets when another page opens.
+ * @param {Map<T,HTMLElement>} [rows] Reuse a dataset's buttons when it moves between groups in this search.
+ * @returns {(entries:T[])=>T[]} Show the available entries up to the current page and return those shown.
  */
-function appendPages(host, entries, noun, render, resize) {
-    let offset = 0;
-    /** Append up to 25 entries and offer the next page when more remain.
-     * @returns {HTMLElement} First row in this nonempty page.
+function createPagedList(host, noun, render, resize, refresh, rows = new Map()) {
+    let limit = 25;
+    const more = host.ownerDocument.createElement("button");
+    more.type = "button";
+    more.className = "ask-results-more";
+    /** @type {T[]} */
+    let available = [];
+    more.addEventListener("click", () => {
+        const start = limit;
+        limit += 25;
+        if (refresh) refresh();
+        else show(available);
+        const first = host.children[start];
+        (first.querySelector("summary") ?? first.querySelector("button")).focus();
+        resize();
+    });
+
+    /** Keep the original order and avoid rebuilding controls that still appear.
+     * @param {T[]} entries Current entries after accounting for other lists.
+     * @returns {T[]} Entries visible through the current page.
      */
-    function appendPage() {
-        const rows = entries.slice(offset, offset + 25).map(render);
-        host.append(...rows);
-        offset += rows.length;
-        if (offset < entries.length) {
-            const more = host.ownerDocument.createElement("button");
-            more.type = "button";
-            more.className = "ask-results-more";
-            more.textContent = "Show more " + noun + " (" + offset + " of " + entries.length + " shown)";
-            more.addEventListener("click", () => {
-                more.remove();
-                const first = appendPage();
-                (first.querySelector("summary") ?? first.querySelector("button")).focus();
-                resize();
-            });
-            host.append(more);
+    function show(entries) {
+        available = entries;
+        const visible = entries.slice(0, limit);
+        const controls = visible.map(entry => {
+            if (!rows.has(entry)) rows.set(entry, render(entry));
+            return rows.get(entry);
+        });
+        if (visible.length < entries.length) {
+            more.textContent = "Show more " + noun + " (" + visible.length + " of " + entries.length + " shown)";
+            controls.push(more);
         }
-        return rows[0];
+        const retained = new Set(controls);
+        for (const child of [...host.children]) if (!retained.has(child)) child.remove();
+        controls.forEach((control, index) => {
+            if (host.children[index] !== control) host.insertBefore(control, host.children[index] ?? null);
+        });
+        return visible;
     }
-    if (entries.length) appendPage();
+    return show;
 }
 
-/** Show exact matches and related suggestions, keeping bounds separate from reviewed coverage.
+/** Count all matches and share dataset rows across the open groups and searches.
+ * Keep extents from dataset bounds separate from reviewed coverage.
  * @param {HTMLElement} host Open results for this search.
  * @param {CatalogSearch} search Original filters and optional grouping.
  * @param {CatalogMatch[]} matches Completed current search, in server order.
+ * @param {ReturnType<typeof createAnswerDatasetLists>} lists Open lists for this answer.
+ * @param {AbortSignal} signal Ends when this search closes or reloads.
  * @param {(match:CatalogMatch,label:string)=>HTMLElement} dataset Build existing Catalog and map actions.
  * @param {()=>void} resize Preserve the reader's position when a group changes size.
  * @returns {void}
  */
-function showMatches(host, search, matches, dataset, resize) {
+function showMatches(host, search, matches, lists, signal, dataset, resize) {
     const doc = host.ownerDocument;
     const exact = matches.filter(match => !match.related);
     const related = matches.filter(match => match.related);
     const unknown = exact.filter(match => !match.scope && !match.geographic_extent);
+    const searchName = searchLabel(search);
+    /** @type {Map<CatalogMatch,HTMLElement>} */
+    const controls = new Map();
+    signal.addEventListener("abort", lists.refresh, {once:true});
     const titleCounts = new Map();
     const dateCounts = new Map();
     const dateLabels = new Map();
@@ -83,32 +184,50 @@ function showMatches(host, search, matches, dataset, resize) {
         dateLabels.set(match, label);
         dateCounts.set(label, (dateCounts.get(label) ?? 0) + 1);
     }
-    /** Render a dataset only when its group is opened.
+    /** Distinguish a dataset from other matches and numbered sources with the same title.
      * @param {CatalogMatch} match Fresh, public Catalog record.
      * @returns {HTMLElement} Row with a distinct label for duplicate names.
      */
     function row(match) {
-        if (titleCounts.get(match.title) === 1) return dataset(match, match.title);
+        if (titleCounts.get(match.title) === 1 && !lists.citedTitles.has(match.title)) return dataset(match, match.title);
         const dated = dateLabels.get(match);
         if (dated && dateCounts.get(dated) === 1) return dataset(match, dated);
         const type = kinds[match.dataset_kind] ?? match.collection;
         return dataset(match, (dated ?? match.title) + " (" + type + " · " + match.id + ")");
     }
 
-    /** Create a collapsed group with its exact size.
-     * @param {string} name Public group label.
-     * @param {CatalogMatch[]} items Distinct datasets in this group.
-     * @returns {HTMLDetailsElement} Group with controls created on first opening.
+    /** Keep the full count in the heading even when another list shows some members.
+     * @param {CatalogMatch[]} items Distinct results in server order.
+     * @param {string} [name] Group name, omitted for the ordinary list of exact matches.
+     * @returns {HTMLElement} Group or list with its own position and shared dataset actions.
      */
-    function group(name, items) {
+    function buildResultList(items, name) {
+        const sources = doc.createElement("div");
+        const note = doc.createElement("p");
+        const rows = doc.createElement("div");
+        /** @type {DatasetList} */
+        const list = {
+            items, sources, note, signal, searchName, groupName:name,
+            kind:items[0].related ? "related" : name ? "group" : "matches",
+            show:createPagedList(rows, "datasets", row, resize, lists.refresh, controls),
+        };
+        if (!name) {
+            host.append(sources, note);
+            lists.open(list);
+            return rows;
+        }
         const details = doc.createElement("details");
         const summary = doc.createElement("summary");
         summary.textContent = name + " (" + items.length + ")";
-        details.append(summary);
+        details.append(summary, sources, note, rows);
         details.addEventListener("toggle", () => {
-            if (details.open && details.children.length === 1) appendPages(details, items, "datasets", row, resize);
+            if (details.open) lists.open(list);
+            else {
+                rows.replaceChildren();
+                lists.close(list);
+            }
             resize();
-        });
+        }, {signal});
         return details;
     }
 
@@ -117,6 +236,7 @@ function showMatches(host, search, matches, dataset, resize) {
     count.textContent = exact.length === 0 ? "No exact matches in the current Catalog."
         : exact.length + (exact.length === 1 ? " match" : " matches") + " in the current Catalog.";
     host.replaceChildren(count);
+    const ungrouped = !search.group_by && exact.length ? buildResultList(exact) : null;
     if (search.group_by && exact.length) {
         const groups = new Map();
         const missing = [];
@@ -127,19 +247,20 @@ function showMatches(host, search, matches, dataset, resize) {
                 groups.get(label).push(match);
             }
         }
-        if (exact.some(match => match.groups.length > 1)) count.textContent += " Some datasets appear in several groups.";
+        if (exact.some(match => match.groups.length > 1)) count.textContent += " Some datasets count toward several groups.";
         const sorted = [...groups].sort(([a, first], [b, second]) => second.length - first.length || a.localeCompare(b));
         const list = doc.createElement("div");
         host.append(list);
-        appendPages(list, sorted, "groups", ([label, items]) => {
+        const showGroups = createPagedList(list, "groups", ([label, items]) => {
             const name = search.group_by === "bounds" ? extents[label] : search.group_by === "kind" ? kinds[label] : label;
-            return group(search.group_by === "measurement" ? name : name[0].toUpperCase() + name.slice(1), items);
+            return buildResultList(items, search.group_by === "measurement" ? name : name[0].toUpperCase() + name.slice(1));
         }, resize);
+        showGroups(sorted);
         if (search.group_by === "scope") {
             const bounded = missing.filter(match => match.geographic_extent);
-            if (bounded.length) host.append(group("Geographic extent only", bounded));
+            if (bounded.length) host.append(buildResultList(bounded, "Geographic extent only"));
         } else if (missing.length) {
-            host.append(group("No " + groupNames[search.group_by] + " label", missing));
+            host.append(buildResultList(missing, "No " + groupNames[search.group_by] + " label"));
         }
     }
     if (unknown.length) {
@@ -148,20 +269,17 @@ function showMatches(host, search, matches, dataset, resize) {
             coverage.textContent = "Geographic coverage of these matches";
             host.append(coverage);
         }
-        host.append(group("Unknown coverage", unknown));
+        host.append(buildResultList(unknown, "Unknown coverage"));
     }
-    if (related.length) host.append(group("Related suggestions", related));
-    if (!search.group_by && exact.length) {
-        const list = doc.createElement("div");
-        host.append(list);
-        appendPages(list, exact, "datasets", row, resize);
-    }
+    if (related.length) host.append(buildResultList(related, "Related suggestions"));
+    if (ungrouped) host.append(ungrouped);
 }
 
 /** Load a fresh search on each expansion. Never present a partial stream as a complete list.
  * @param {HTMLElement} answer Completed answer containing the disclosure.
  * @param {CatalogSearch} search Repeatable filters from this answer.
  * @param {Object} options Panel-owned actions and conversation lifetime.
+ * @param {ReturnType<typeof createAnswerDatasetLists>} options.lists Shared dataset rows for this answer.
  * @param {()=>string} options.unavailable Explain blocked searches, or return an empty string to proceed.
  * @param {(signal:AbortSignal)=>Promise<CatalogMatch[]>} options.read Read the entire current search.
  * @param {(match:CatalogMatch,label:string,signal:AbortSignal)=>HTMLElement} options.dataset Build one actionable result.
@@ -169,7 +287,7 @@ function showMatches(host, search, matches, dataset, resize) {
  * @param {AbortSignal} options.context Ends on map replacement, key removal or disposal.
  * @returns {()=>void} Refresh this search if it is open when panel access changes.
  */
-export function appendCatalogResults(answer, search, {unavailable, read, dataset, resize, context}) {
+export function appendCatalogResults(answer, search, {lists, unavailable, read, dataset, resize, context}) {
     const doc = answer.ownerDocument;
     const details = doc.createElement("details");
     details.className = "ask-results";
@@ -207,7 +325,8 @@ export function appendCatalogResults(answer, search, {unavailable, read, dataset
         try {
             const matches = await read(controller.signal);
             if (controller.signal.aborted) return;
-            showMatches(host, search, matches, (match, label) => dataset(match, label, controller.signal), resize);
+            showMatches(host, search, matches, lists, controller.signal,
+                (match, label) => dataset(match, label, controller.signal), resize);
         } catch (error) {
             if (controller.signal.aborted) return;
             status.textContent = "Couldn’t load all matching datasets.";

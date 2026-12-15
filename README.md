@@ -97,9 +97,9 @@ For a single color, leave out `categorical` and `graduated`. For categories or n
 
 **Time cubes.** Play a raster series on the timeline or export a watershed’s time series as CSV. Select a date range to map the mean, sum, minimum or maximum at each pixel. A companion raster shows how many observations contributed to each value.
 
-Choose **Save to Map layers** beside the date or range to keep a copy for this session. For one observation, pause playback and wait for the date to appear on the map. You can save a valid range while it calculates. The copy keeps the dates, statistic and area you chose even if you move the map or change the timeline while **Saving…** is shown.
+Choose **Save to Map layers** beside the date or range to keep a private copy. For one observation, pause playback and wait for the date to appear on the map. You can save a valid range while it calculates. The copy keeps the dates, statistic and area you chose even if you move the map or change the timeline while **Saving…** is shown.
 
-When **Saved** appears, follow **Map layers** to the new layer and turn it on. The copy starts hidden and stays private to this session unless you select it in **Publish map**.
+When **Saved** appears, follow **Map layers** to the new layer and turn it on. The copy starts hidden. With **Remember your workspace** on, saved observations, time ranges and heat maps reopen in this browser for up to one year from the day you save them. Removing the layer deletes the private copy when Undo ends. Selecting it in **Publish map** creates a separate copy for visitors.
 
 *Hourly rainfall during [Hurricane Milton](https://www.nhc.noaa.gov/archive/2024/al14/al142024.public_a.018.shtml) and the projected annual probability of hurricane-force winds in the western Pacific, averaged over 2041–2060.*
 
@@ -136,7 +136,7 @@ Publish a map and choose whether visitors can inspect pixels, change styles, upl
 
 **Multi-raster heat maps.** Count how many layers meet their thresholds at each pixel. Red marks areas of Nepal at or above the 90th percentile for all three measures — ground shaking hazard, earthquake-triggered landslide frequency and human footprint.
 
-Choose **Save to Map layers** beside **Heat map** to keep a copy for this session. Choose **Exit heat map**, then turn on the copy in **Map layers**.
+Choose **Save to Map layers** beside **Heat map** to keep a private copy. Choose **Exit heat map**, then turn on the copy in **Map layers**.
 
 ![A red band crosses Nepal where all three layers meet the thresholds shown in the Heat map panel.](docs/images/eolab-nepal-heat-map.jpg)
 
@@ -168,7 +168,7 @@ EOLab’s AI agent recommends datasets and tools based on your question and the 
 
 Try “Which datasets could help assess food security?” AskEO can suggest related measurements such as crop yields and soil moisture even when the catalog uses different wording. Check the suggested datasets for relevance. For an exact count, specify the catalog labels or search terms to count.
 
-Choose **View matching datasets** under an answer to check the current Catalog without using another AskEO call. Expand a group to open datasets in Catalog or add them to the map. A dataset can belong to several groups.
+Choose **View matching datasets** under an answer to check the current Catalog without using another AskEO call. Expand a group to open datasets in Catalog or add them to the map. Each dataset has one row per answer, even when it counts toward several searches or groups.
 
 When a dataset has no reviewed coverage, AskEO shows its **Geographic extent** from the Catalog bounding box. Some places within those bounds may have no data. **Unknown coverage** means the Catalog has neither reviewed coverage nor a bounding box.
 

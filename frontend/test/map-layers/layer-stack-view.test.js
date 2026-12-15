@@ -192,6 +192,9 @@ class FakeLayerStackElement extends EventTarget {
   /** Hide this native popover without moving focus. @return {void} */
   hidePopover() { this.popoverOpen = false; }
 
+  /** Deliver the submit event requested by the layer name field. @return {void} */
+  requestSubmit() { this.dispatchEvent(new Event("submit", {cancelable: true})); }
+
   /**
    * Give this control fake document focus and record its scrolling policy.
    * @param {{preventScroll?:boolean}} [options] Browser focus options.
@@ -651,9 +654,9 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   const layers = [
     {...LAYERS[0], key: "catalog-shaped-id", datasetKind: "vector", sourceOrigin: "upload", isCustom: true, label: "Renamed study sites"},
     {...LAYERS[1], key: "local:upload:misleading", datasetKind: "vector", sourceOrigin: "catalog", isCustom: true},
-    {...LAYERS[0], key: "date", sourceOrigin: "sessionPin", isCustom: true, typeLabel: "Saved · This session"},
+    {...LAYERS[0], key: "date", sourceOrigin: "privatePin", isCustom: true, typeLabel: "Saved · Private"},
     {...LAYERS[0], key: "published-date", sourceOrigin: "sharedPin", isCustom: true, typeLabel: "Raster"},
-    {...LAYERS[0], key: "heat", sourceOrigin: "sessionPin", isCustom: true, typeLabel: "Saved · This session"},
+    {...LAYERS[0], key: "heat", sourceOrigin: "privatePin", isCustom: true, typeLabel: "Saved · Private"},
   ];
   view.render(layers, null);
   const rows = doc.querySelector("#raster-layer-list").children;
@@ -661,11 +664,11 @@ test("uploaded provenance is visible independently of names, view keys and Custo
   assert.equal(elementsByClass(rows[0], "map-layer-kind")[0].textContent, "Uploaded vector");
   assert.equal(elementsByClass(rows[1], "map-layer-kind")[0].textContent, "Vector");
   assert.match(elementsByClass(rows[0], "map-layer-kind")[0].title, /Your uploads/);
-  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Saved · This session");
+  assert.equal(elementsByClass(rows[2], "map-layer-kind")[0].title, "Saved · Private");
   assert.equal(actionControl(rows[2], "menu-remove").textContent, "Remove from map");
   assert.equal(elementsByClass(rows[3], "map-layer-kind")[0].title, "Raster");
   assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
-  assert.equal(elementsByClass(rows[4], "map-layer-kind")[0].title, "Saved · This session");
+  assert.equal(elementsByClass(rows[4], "map-layer-kind")[0].title, "Saved · Private");
   assert.equal(actionControl(rows[4], "menu-remove").textContent, "Remove from map");
 });
 
@@ -912,7 +915,7 @@ test("renaming a time cube edits the base and previews the changing observation"
   actionControl(list.children[0], "rename").dispatchEvent(new Event("click"));
   const form = elementsByClass(list, "map-layer-name-editor")[0];
   assert.ok(form.closest(".map-layer-title"));
-  const input = form.querySelector("input");
+  const input = actionControl(form, "rename");
   assert.equal(input.value, "Baseline");
   input.value = "Study 2010";
   input.dispatchEvent(new Event("input"));
@@ -921,7 +924,9 @@ test("renaming a time cube edits the base and previews the changing observation"
   assert.match(subtreeText(form), /Study 2010 \(snapshot at 2020\)/);
   assert.equal(doc.activeElement, input);
   assert.equal(input.value, "Study 2010");
-  form.dispatchEvent(new Event("submit", {cancelable: true}));
+  input.dispatchEvent(interactionEvent("keydown", {key: "Enter", isComposing: true}));
+  assert.deepEqual(saved, []);
+  input.dispatchEvent(interactionEvent("keydown", {key: "Enter"}));
   assert.deepEqual(saved, [[layer.key, "Study 2010"]]);
 });
 
@@ -946,11 +951,12 @@ test("inline Rename preserves draft text across refreshes, validates, saves and 
   assert.ok(form.closest(".map-layer-title"));
   assert.equal(list.querySelector(".raster-layer-name"), null);
   assert.equal(list.querySelector(".map-layer-details").hidden, true);
-  const input = form.querySelector("input");
+  const input = actionControl(form, "rename");
   assert.equal(input.value, layer.label);
   assert.equal(input.getAttribute("aria-label"), "Layer name");
   assert.equal(documentContext.activeElement, input);
-  input.value = "Draft title";
+  input.value = "Draft\ntitle";
+  input.dispatchEvent(new Event("input"));
   view.render([layer], layer.key);
   assert.equal(elementsByClass(list, "map-layer-name-editor")[0], form);
   assert.equal(input.value, "Draft title");
@@ -984,7 +990,7 @@ test("inline Rename preserves draft text across refreshes, validates, saves and 
   menuRename.dispatchEvent(new Event("click"));
   form = elementsByClass(list, "map-layer-name-editor")[0];
   assert.equal(list.querySelector(".map-layer-details").hidden, true);
-  form.querySelector("input").value = "Discard me";
+  actionControl(form, "rename").value = "Discard me";
   form.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
   assert.equal(elementsByClass(list, "map-layer-name-editor").length, 0);
   assert.equal(renamed.length, 2);
