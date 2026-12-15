@@ -454,6 +454,10 @@ def test_period_map_outputs_are_owned_reusable_rasters(
     assert status.status_code == 200, status.text
     assert status.json()["result"]["temporalCoverage"]["observationCount"] == 2
     assert client.get(rasters["count"]["url"]).status_code == 200
+    assert client.get(rasters["raster"]["url"]).status_code == 200
+    assert client.get(f"/api/processing/jobs/{identifier}/result").status_code == 200
+    assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 200
+    item["properties"][RULES_KEY][0]["analyze"] = "disabled"
     assert client.get(rasters["raster"]["url"]).status_code == 403
     assert client.get(f"/api/processing/jobs/{identifier}/result").status_code == 403
     assert client.get(f"/api/processing/jobs/{child['jobId']}").status_code == 403

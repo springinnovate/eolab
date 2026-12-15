@@ -81,6 +81,9 @@ test("range edits count available observations and automatically display the lat
     assert.match(controls.rangeDetail.textContent, /Time-range summaries are unavailable/);
     layer.timeline.axis.rangeCache = {width: 1440, height: 720};
     Object.assign(layer.timeline, {collectionId: "cubes", itemId: "fire"});
+    widget.setLayers([{...layer, analysisRestriction: "Analysis disabled"}]);
+    assert.equal(controls.rangeOption.disabled, true);
+    assert.match(controls.rangeDetail.textContent, /Analysis disabled/);
     widget.setLayers([layer]);
     controls.view.value = "range"; controls.view.dispatchEvent(new Event("change"));
     assert.match(controls.rangePlan.textContent, /3 observations included/);

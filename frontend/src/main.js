@@ -54,7 +54,7 @@ import { initializeAskPanel } from "./ask-panel.js";
 import { initializeAskWindow } from "./ask-window.js";
 import "./ask-panel.css";
 import "./ask-markdown.css";
-import { redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
+import { CatalogAnalysisAccess, redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
 import {
@@ -936,12 +936,22 @@ async function initializeCatalog(
     let mapLayerEditing = false;
     let rasterVisualization = null;
     let rasterSeries = null;
+    const analysisAccess = new CatalogAnalysisAccess();
+    /** Supply current Catalog permissions to every raster calculation control.
+     * @param {Object[]} layers Retained map views, including hidden layers.
+     * @return {Object[]} Snapshots with restricted analysis choices marked unavailable.
+     */
+    const analysisLayers = layers => layers.map(layer => {
+        const choice = analysisAccess.choice(layer.informationItem ?? layer.item);
+        return choice.analysisRestriction ? {...layer, ...choice} : layer;
+    });
     /** List each retained temporal dataset once, independent of its displayed observations.
      * @param {Object[]} layers Map layer snapshots.
      * @return {Object[]} Path-free dataset choices for analysis controls.
      */
     const temporalDatasets = layers => [...new Map(layers.filter(layer => layer.source?.collectionId === TEMPORAL_COLLECTION_ID)
-        .map(({source, sourceName, label}) => [source.itemId, {key: getCatalogItemKey({collection: source.collectionId, id: source.itemId}),
+        .map(({source, sourceName, label, informationItem, item}) => [source.itemId, {key: getCatalogItemKey({collection: source.collectionId, id: source.itemId}),
+            ...analysisAccess.choice(informationItem ?? item),
             collectionId: source.collectionId, itemId: source.itemId, label: sourceName ?? label}])).values()];
     let models = null;
     let modelArea = null;
@@ -1116,7 +1126,8 @@ async function initializeCatalog(
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
             if (heatMap?.active) heatReferences.setLayers(layers.filter(layer => layer.datasetKind === "vector"));
-            timeline.setLayers(layers);
+            const inputs = analysisLayers(layers);
+            timeline.setLayers(inputs);
             planning?.refreshMapLayers();
             if (change?.kind === "opacity") {
                 layerStyleEditor?.refresh();
@@ -1124,7 +1135,7 @@ async function initializeCatalog(
                 savedMapViewController?.scheduleRemember();
                 return;
             }
-            const calculationLayers = layers.filter(layer => layer.capabilities?.calculations);
+            const calculationLayers = inputs.filter(layer => layer.capabilities?.calculations);
             heatMap?.setLayers(calculationLayers.filter(layer => layer.source));
             rasterClips?.syncLayerDownloads(calculationLayers);
             refreshCatalogMapAction();
@@ -1137,7 +1148,7 @@ async function initializeCatalog(
             }
             annotations?.observeLayerOrder(layers);
             refreshSpatialFilters?.();
-            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(layers.filter(layer => layer.visible)));
+            rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(inputs.filter(layer => layer.visible)));
             rasterVisualization?.syncVisibleLayers();
             layerStyleEditor?.refresh();
             vectorFeatureInspector?.syncVisibleLayers();
@@ -1228,7 +1239,7 @@ async function initializeCatalog(
         heatMap.setAvailable(visitorAvailability.heatMap);
     };
     updateHeatAvailability();
-    heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
+    heatMap.setLayers(analysisLayers(mapLayerController.snapshots()).filter(layer => layer.capabilities?.calculations && layer.source));
     mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
     leafletMap.on("moveend", () => {
         timeline.viewportChanged();
@@ -1998,7 +2009,8 @@ async function initializeCatalog(
             const layers = mapLayerController.snapshots();
             return {
                 rasters: layers.filter(layer => layer.capabilities?.modelInput)
-                    .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible})),
+                    .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible,
+                        ...analysisAccess.choice(layer.informationItem ?? layer.item)})),
                 temporalDatasets: temporalDatasets(layers),
                 vectors: getModelVectorSources(),
                 area: modelArea, areaDescription: modelAreaDescription,
@@ -2195,7 +2207,7 @@ async function initializeCatalog(
             vectorFeatureInspector.setStyleEditingEnabled(styleEditing);
             annotations.setStyleEditingEnabled(styleEditing);
             models.setAllowedModelIds(visitorAvailability.allowedModelIds);
-            timeline.setLayers(mapLayerController.snapshots());
+            timeline.setLayers(analysisLayers(mapLayerController.snapshots()));
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
             savedMapView.setVisitorResetLocation(catalog || uploads || visitorAvailability.mapContents);
@@ -2408,7 +2420,7 @@ async function initializeCatalog(
     leafletMap.on("basemapchange", () => savedMapViewController?.scheduleRemember());
     rasterSeries.setArea(rasterSeriesArea, rasterSeriesAreaLabel);
     void rasterSeries.start();
-    const initialLayers = mapLayerController.snapshots();
+    const initialLayers = analysisLayers(mapLayerController.snapshots());
     rasterSeries.updateAvailableRasters(initialLayers.filter(layer => layer.capabilities?.calculations),
         temporalDatasets(initialLayers.filter(layer => layer.visible)));
     /** Run interactive box statistics while their tool and browser tab are visible.
@@ -3212,12 +3224,34 @@ async function initializeCatalog(
         }
     );
 
+    /** Update retained raster choices immediately and again after the Catalog replies.
+     * @return {Promise<void>} Completion after the current session's permissions are reflected.
+     */
+    async function refreshRasterAccess() {
+        const items = mapLayerController.snapshots().filter(layer => layer.source?.collectionId)
+            .map(layer => layer.informationItem ?? layer.item);
+        const refresh = analysisAccess.refresh(items, (item, signal) => catalogItemClient.get(item, signal));
+        /** Synchronize the controls that can start a model from a map layer. @return {void} */
+        function updateChoices() {
+            const layers = analysisLayers(mapLayerController.snapshots());
+            const calculations = layers.filter(layer => layer.capabilities?.calculations);
+            heatMap.setLayers(calculations.filter(layer => layer.source));
+            timeline.setLayers(layers);
+            rasterSeries.updateAvailableRasters(calculations, temporalDatasets(layers.filter(layer => layer.visible)));
+            models.refreshMapLayers();
+        }
+        updateChoices();
+        await refresh;
+        updateChoices();
+    }
+
     /**
      * Refresh the visible search pages using the server's updated permissions.
      * @param {Object|null} [item=null] Result where the visitor entered a key, for feedback and focus.
      * @returns {Promise<void>} Completion after the current search reflects the access change.
      */
     async function refreshCatalogAccess(item = null) {
+        void refreshRasterAccess();
         const key = item && getCatalogItemKey(item);
         const scrollTop = catalogResultsScrollElement.scrollTop;
         const moveFocus = key && catalogState.resultViews.get(key)?.element.contains(document.activeElement);
@@ -3312,7 +3346,7 @@ async function initializeCatalog(
      * @return {Promise<void>} Completion after results and retained views refresh.
      */
     async function refreshCatalogDatasets() {
-        await loadCatalog(true);
+        await Promise.all([loadCatalog(true), refreshRasterAccess()]);
         await Promise.all([rasterVisualization.refreshTemporalLayers(), models.loadTemporalDates(undefined, true),
             rasterSeries.loadTemporalItem()]);
     }

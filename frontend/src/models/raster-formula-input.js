@@ -1,6 +1,6 @@
 /** Edit the calculator's named raster bindings, formula and output grid. */
 import { describeRasterSource } from "../raster-source-api.js";
-import { captureModelRaster, modelSourceKey } from "./raster-input.js";
+import { captureModelRaster, modelSourceKey, rasterChoiceLabel } from "./raster-input.js";
 
 const RESAMPLING = [
     {value: "nearest", label: "Nearest"}, {value: "bilinear", label: "Bilinear"},
@@ -36,7 +36,7 @@ function newLayer(alias, key = "") { return {alias, key, resampling: "nearest"};
  */
 function createDraft(definition, context) {
     const sources = structuredClone(context.rasters ?? []);
-    const initial = sources.length === 1 ? modelSourceKey(sources[0]) : "";
+    const initial = sources.length === 1 && sources[0].available !== false ? modelSourceKey(sources[0]) : "";
     return {sources, layers: [newLayer("a", initial)], nextAlias: 2, expression: "a",
         grid: "a", crs: "EPSG:4326", cellWidth: "", cellHeight: ""};
 }
@@ -250,7 +250,7 @@ class RasterFormulaView {
      * @return {void}
      */
     refreshMetadata(sources, layers) {
-        const selected = new Set(layers.map(layer => layer.key).filter(key => sources.has(key)));
+        const selected = new Set(layers.map(layer => layer.key).filter(key => sources.has(key) && sources.get(key).available !== false));
         for (const [key, record] of this.metadata) {
             if (!selected.has(key)) { record.request.abort(); this.metadata.delete(key); }
         }
@@ -282,7 +282,7 @@ class RasterFormulaView {
             if (!layerNames.has(alias)) { row.root.remove(); this.rows.delete(alias); }
         }
         const choices = [{value: "", label: "Choose a raster…"}, ...[...sources].map(([key, source]) => ({
-            value: key, label: source.label, disabled: source.available === false,
+            value: key, label: rasterChoiceLabel(source), disabled: source.available === false,
             group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
         }))];
         for (const layer of state.layers) {

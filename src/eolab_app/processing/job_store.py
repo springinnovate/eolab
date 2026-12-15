@@ -193,6 +193,7 @@ class PostgresJobStore:
         Version 30 retains catalog permissions independently of input files and scratch data.
         Version 32 gives view-only subscribers a renewable lifetime outside run history.
         Version 33 repairs prepared Habitat areas moved into licensed catalog folders.
+        Version 34 applies analysis access to every model result and transfer.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -201,7 +202,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 33
+        latest_version = 34
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
@@ -1782,7 +1783,7 @@ class PostgresJobStore:
         """
         with self._transaction() as cursor:
             cursor.execute(
-                "SELECT j.id AS job_id,j.operation,j.summary,j.artifact,j.retained_metadata,j.catalog_inputs,j.catalog_input_version FROM processing.job_subscribers s "
+                "SELECT j.id AS job_id,j.catalog_inputs,j.catalog_input_version FROM processing.job_subscribers s "
                 "JOIN processing.jobs j ON j.id=s.job_id WHERE s.id=%s",
                 (subscriber_id,),
             )
@@ -1816,7 +1817,7 @@ class PostgresJobStore:
         """
         with self._transaction() as cursor:
             cursor.execute(
-                "SELECT j.id AS job_id,j.operation,j.summary,j.artifact,j.retained_metadata,j.catalog_inputs,j.catalog_input_version,t.catalog_subject,t.catalog_output "
+                "SELECT j.id AS job_id,j.catalog_inputs,j.catalog_input_version,t.catalog_subject "
                 "FROM processing.transfers t JOIN processing.jobs j ON j.id=t.job_id "
                 "WHERE t.id=%s AND t.expires_at>now()",
                 (lease,),
@@ -1828,7 +1829,6 @@ class PostgresJobStore:
         identifier: str,
         owner: str,
         catalog_subject: dict[str, str] | None = None,
-        catalog_output: str | None = None,
     ) -> tuple[dict[str, Any], str]:
         """Atomically acquire a result lease before worker expiry can remove it.
 
@@ -1836,7 +1836,6 @@ class PostgresJobStore:
             identifier: Owned ready job.
             owner: Current session hash.
             catalog_subject: Non-redeemable browser session references for checking later reads.
-            catalog_output: Opaque file ID or result/provenance selector to recheck when renewing.
 
         Returns:
             Job metadata and renewable opaque transfer ID.
@@ -1878,14 +1877,13 @@ class PostgresJobStore:
                 )
             lease = uuid4().hex
             cursor.execute(
-                "INSERT INTO processing.transfers(id,job_id,expires_at,catalog_subject,subscriber_id,catalog_output) VALUES (%s,%s,now()+%s*interval '1 second',%s,%s,%s)",
+                "INSERT INTO processing.transfers(id,job_id,expires_at,catalog_subject,subscriber_id) VALUES (%s,%s,now()+%s*interval '1 second',%s,%s)",
                 (
                     lease,
                     row["job_id"],
                     self.limits.transfer_seconds,
                     Jsonb(catalog_subject or {}),
                     identifier,
-                    catalog_output,
                 ),
             )
             return row, lease

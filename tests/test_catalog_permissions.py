@@ -109,6 +109,23 @@ def test_search_and_direct_download_use_distinct_rights(
         client.cookies.set(SESSION_COOKIE, "visitor")
         rule["downloads"] = "disabled"
         assert client.get(item["assets"]["data"]["href"]).status_code == 403
+        rule["admin_group"] = "site-admins"
+        rule["analyze"] = "disabled"
+        grants["admin"] = frozenset({"site-admins"})
+        client.cookies.set(SESSION_COOKIE, "admin")
+        result = client.get("/stac/collections/study/items")
+        assert "site-admins" not in result.text
+        allowed_actions = result.json()["features"][0]["properties"][
+            "eolab:license-access"
+        ]["allowed"]
+        assert all(
+            allowed_actions[action]
+            for action in ("view", "analyze", "downloads", "shared_maps")
+        )
+        assert client.get(item["assets"]["data"]["href"]).content == source.read_bytes()
+        del grants["admin"]
+        assert client.get(item["assets"]["data"]["href"]).status_code == 403
+        client.cookies.set(SESSION_COOKIE, "visitor")
         del grants["visitor"]
         after_revocation = client.get("/stac/collections/study/items").json()[
             "features"

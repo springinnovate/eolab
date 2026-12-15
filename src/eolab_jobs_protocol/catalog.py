@@ -12,13 +12,32 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 
 class CatalogUse(BaseModel):
-    """One operation on a catalog item or a particular asset contributing to a job."""
+    """One operation on a catalog item or a particular asset contributing to a job.
+
+    The Catalog authority sets admin_override only when it approved a disabled
+    action for this exact source. It grants no rights to other worker reads and
+    is recomputed from current permissions on every new authorization.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     collection: str
     item: str
     action: Literal["view", "analyze", "downloads"]
     asset: str | None = None
+    admin_override: Literal[True] | None = None
+
+    def with_worker_override(self, admitted: frozenset["CatalogUse"]) -> "CatalogUse":
+        """Carry an administrator override only for the exact admitted operation.
+
+        Args:
+            admitted: Source operations verified for the current worker.
+
+        Returns:
+            This required read with the matching override, if present. The worker
+            must still check that the returned read belongs to its admitted set.
+        """
+        override = self.model_copy(update={"admin_override": True})
+        return override if override in admitted else self
 
 
 class CatalogSubject(BaseModel):

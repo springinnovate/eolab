@@ -190,12 +190,6 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
         optional_parameters: Arguments an older recipe can omit to use the operation default.
         output: Primary result contract, required by every recipe using this operation.
         additional_outputs: Other complete files recipes may explicitly retain.
-        original_output_sources: Pairs of output and input names for files containing
-            original coordinates or pixel values. The name "provenance" identifies the run record.
-        exported_input_kind: Inputs whose values or geometry are reproduced by the
-            operation's sole result and therefore require download access at admission.
-        is_derived_raster: Check whether a bound request produces only derived
-            values and can use analysis access for its direct raster inputs.
         configured_vectors: Catalog layers specified by the recipe and read directly by the worker.
         retired_outputs: Files that older queued recipes requested and the worker no longer produces.
         execution_profile: Server resource policy required by compatible recipes.
@@ -303,9 +297,6 @@ class ModelOperation(Generic[Request, Queued, Prepared]):
     ) = None
     optional_parameters: tuple[str, ...] = ()
     additional_outputs: tuple[OperationOutput, ...] = ()
-    original_output_sources: tuple[tuple[str, str], ...] = ()
-    exported_input_kind: Literal["raster", "vector"] | None = None
-    is_derived_raster: Callable[[Request], bool] | None = None
     configured_vectors: Callable[[Request], tuple[CatalogVectorRequest, ...]] | None = (
         None
     )
@@ -375,8 +366,6 @@ OPERATIONS = MappingProxyType(
                 RasterCalculatorRequest, QueuedRasterCalculator, RasterCalculatorSpec
             ](
                 id=RASTER_CALCULATOR_OPERATION,
-                exported_input_kind="raster",
-                is_derived_raster=calculator.counts_map_matches,
                 inputs=(
                     ("calculation", RASTER_FORMULA_INPUT),
                     ("area", "explicit_area"),
@@ -562,7 +551,6 @@ OPERATIONS = MappingProxyType(
                 VectorSummaryRequest, QueuedVectorSummary, VectorSummarySpec
             ](
                 id=VECTOR_SUMMARY_OPERATION,
-                exported_input_kind="vector",
                 inputs=(("vector", "vector"),),
                 parameters=(("boundary_tolerance_m", "number"),),
                 output=OperationOutput(
@@ -868,7 +856,6 @@ OPERATIONS = MappingProxyType(
             ),
             ModelOperation[TemporalMapRequest, QueuedTemporalMap, TemporalMapSpec](
                 id="temporal.reduce.v1",
-                original_output_sources=(("raster", "source"),),
                 inputs=(
                     ("source", "temporal_interval"),
                     ("area", "summary_area"),
@@ -925,7 +912,6 @@ OPERATIONS = MappingProxyType(
             ),
             ModelOperation[DownstreamRequest, QueuedDownstream, DownstreamPlan](
                 id="hydrology.downstream_beneficiaries.v1",
-                original_output_sources=(("masked_values", "values"),),
                 configured_vectors=lambda request: (request.hydrology.watersheds,),
                 inputs=(
                     ("starting_mask", "mask_source"),
@@ -1164,10 +1150,6 @@ OPERATIONS = MappingProxyType(
                 outlet_runoff.OutletStormPlan,
             ](
                 id=outlet_runoff.OPERATION,
-                original_output_sources=(
-                    ("locations", "outlet"),
-                    ("provenance", "outlet"),
-                ),
                 inputs=(
                     ("area", "vector"),
                     ("forest_area", "optional_vector"),
@@ -1277,7 +1259,6 @@ OPERATIONS = MappingProxyType(
             ),
             ModelOperation[ClipJobRequest, UnpreparedClip, ClipSpec](
                 id="raster.clip.v1",
-                exported_input_kind="raster",
                 inputs=(("raster", "raster"), ("area", "clip_area")),
                 parameters=(),
                 output=OperationOutput(

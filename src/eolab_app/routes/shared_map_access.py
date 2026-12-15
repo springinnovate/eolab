@@ -119,11 +119,14 @@ class SharedMapAccess:
         rules = catalog_rules(item)
         if not rules:
             return
-        if any(rule.shared_maps == "disabled" for rule in rules):
-            raise SavedMapError(403, "The provider does not allow sharing this layer.")
         groups = await asyncio.to_thread(
             self.keys.active_groups, request.cookies.get(SESSION_COOKIE)
         )
+        # Recipients need their own view key. A disabled sharing rule also
+        # requires its administrator for both creating and opening the link.
+        disabled = (rule for rule in rules if rule.shared_maps == "disabled")
+        if not permits(disabled, "shared_maps", groups):
+            raise SavedMapError(403, "The provider does not allow sharing this layer.")
         if not permits(rules, "view", groups):
             raise SavedMapError(
                 403,

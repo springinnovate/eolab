@@ -1,5 +1,6 @@
 /** Capture a temporal dataset, UTC period and observation statistic for model setup. */
 import { getTemporalMonthBoundaries, temporalPeriodError } from "../temporal-period.js";
+import { modelSourceKey } from "./raster-input.js";
 
 /** Statistics accepted by the temporal_reduction input contract. */
 export const TEMPORAL_STATISTICS = [
@@ -63,6 +64,8 @@ export function createTemporalDraft(datasets, statisticType, precipitation) {
 export function temporalSelectionError(temporal, reducer) {
     if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset from Map layers." :
         "Add a temporal dataset from Catalog to Map layers, then choose it here.";
+    const selected = temporal.datasets.find(source => modelSourceKey(source) === temporal.datasetKey);
+    if (selected?.analysisRestriction) return `${selected.analysisRestriction}. Choose another dataset.`;
     if (temporal.loading) return "Loading available variables and dates…";
     if (temporal.error) return temporal.error;
     if (!temporal.item) return "Load the dataset's variables before running the analysis.";

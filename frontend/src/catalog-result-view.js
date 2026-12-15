@@ -57,7 +57,7 @@ export function createCatalogResultView({
     } else if (access?.view === "disabled" || access?.view === "key_required") {
         accessLabel = documentContext.createElement("small");
         accessLabel.className = "catalog-result-context";
-        accessLabel.textContent = access.view === "disabled" ? "Access restricted" : "Unlocked";
+        accessLabel.textContent = access.allowed?.view ? "Unlocked" : "Access restricted";
         element.append(accessLabel);
     }
     if (presentation.context !== null) {

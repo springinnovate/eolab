@@ -147,7 +147,7 @@ def test_revoke_key_after_a_chained_model_and_transfer(
     item = mounted_geotiff_item(source.as_uri())
     item["properties"][RULES_KEY] = [
         FolderRule(
-            groups=(group,), analyze="key_required", downloads="key_required"
+            groups=(group,), analyze="key_required", downloads="disabled"
         ).model_dump(mode="json")
     ]
     catalog.state.additional_raster_items[SOURCE["itemId"]] = item
@@ -195,7 +195,7 @@ def test_revoke_key_after_a_chained_model_and_transfer(
         stored = store.get(child["jobId"], owner)
         assert {
             (entry["item"], entry["action"]) for entry in stored["catalog_inputs"]
-        } == {(SOURCE["itemId"], "analyze"), (SOURCE["itemId"], "downloads")}
+        } == {(SOURCE["itemId"], "analyze")}
         assert session not in str(stored) and key.block not in str(stored)
         with psycopg.connect(store.conninfo) as connection:
             connection.execute(

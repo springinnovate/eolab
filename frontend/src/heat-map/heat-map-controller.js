@@ -54,15 +54,24 @@ export class HeatMapController {
     setAvailable(allowed) { this.available = allowed; if (!allowed && this.active) this.exit(); this.render(); }
 
     /** Update all retained numeric inputs, including hidden layers. Preserve settings across ordinary stack updates.
-     * @param {Object[]} layers Stable view keys, source identities, labels and units. @return {void} */
+     * @param {Object[]} layers View keys, source identities, labels, units and any analysis restriction.
+     * @return {void} */
     setLayers(layers) {
         const old = new Map(this.rows.map(row => [row.key, row]));
         this.rows = layers.map(layer => {
             const identity = rasterSourceKey(layer.source);
             const row = old.get(layer.key);
-            if (row?.identity === identity) { Object.assign(row, layer); return row; }
-            return {...layer, identity, included: true, custom: false, hasCustomCutoff: false, unit: "percentile", percentile: this.overall,
+            const current = row?.identity === identity ? row : {identity, included: true, custom: false,
+                hasCustomCutoff: false, unit: "percentile", percentile: this.overall,
                 value: null, atMost: false, stats: null, failure: null};
+            if (layer.analysisRestriction && !current.analysisRestriction) {
+                if (this.openKey === layer.key) this.openKey = null;
+                this.statsRequests.get(current)?.abort();
+                Object.assign(current, {includeWhenAllowed: current.included, included: false, stats: null, failure: null});
+            } else if (!layer.analysisRestriction && current.analysisRestriction) {
+                current.included = current.includeWhenAllowed;
+            }
+            return Object.assign(current, layer, {analysisRestriction: layer.analysisRestriction});
         });
         for (const [row, request] of this.statsRequests) if (!this.rows.includes(row)) request.abort();
         if (this.active) { this.loadMissing(); this.schedule(); }
@@ -113,6 +122,7 @@ export class HeatMapController {
      * @param {string|null} [key] Retained map view key. @return {void} */
     edit(action, value, key = null) {
         const row = this.rows.find(item => item.key === key);
+        if (row?.analysisRestriction) return;
         if (action === "open") this.openKey = this.openKey === key ? null : key;
         else if (action === "retry") {
             for (const item of this.rows) item.failure = null;

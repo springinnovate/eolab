@@ -95,7 +95,6 @@ def test_clip_submission_preserves_canonical_hashes_and_stored_inputs(
     jobs.get.return_value = {
         "operation": "model.run.v1",
         "catalog_inputs": [],
-        "summary": {"catalogOutputUses": {}},
     }
     service = ProcessingService(
         jobs, MagicMock(spec=JobArtifactStore), catalog_lookup=public_fixture_item

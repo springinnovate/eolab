@@ -584,7 +584,6 @@ class JobStore(Protocol):
         identifier: str,
         owner: str,
         catalog_subject: dict[str, str] | None = None,
-        catalog_output: str | None = None,
     ) -> tuple[dict[str, Any], str]:
         """Atomically acquire a result lease before worker expiry can remove it.
 
@@ -592,7 +591,6 @@ class JobStore(Protocol):
             identifier: Owned ready job.
             owner: Current session hash.
             catalog_subject: Non-redeemable browser session references for checking later reads.
-            catalog_output: Opaque file ID or result/provenance selector to recheck when renewing.
 
         Returns:
             Job metadata and renewable opaque transfer ID.

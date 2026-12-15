@@ -61,9 +61,14 @@ class FolderGuard(ContractModel):
 
 
 class FolderRule(Permissions):
-    """Store the effective uses and eligible groups for one contributing folder."""
+    """Store effective uses and the inherited administrator of a scanned folder.
+
+    Only an explicitly recorded administrator can override disabled uses.
+    Invalid guards and records without an administrator have no override.
+    """
 
     groups: tuple[GroupName, ...] = ()
+    admin_group: GroupName | None = None
     provider: NonemptyText | None = None
     license: GuardLicense | None = None
 
@@ -95,9 +100,12 @@ def permits(
         groups: Active groups issued to the requesting session.
 
     Returns:
-        True when every contributing rule permits the requested use.
+        True when each rule permits this use or its administrator is present.
+        An administrator of one folder cannot override another folder's rule.
     """
     for rule in rules:
+        if rule.admin_group is not None and rule.admin_group in groups:
+            continue
         requirement = getattr(rule, action)
         if requirement == "disabled" or (
             requirement == "key_required" and groups.isdisjoint(rule.groups)
@@ -149,6 +157,7 @@ def read_folder_rule(mount: Path, directory: Path) -> FolderRule | None:
         ),
     ]
     groups: list[str] = []
+    admin_group = None
     effective = Permissions().model_dump()
     ceilings: dict[str, str] = {}
     terms: dict[str, Any] = {}
@@ -168,7 +177,8 @@ def read_folder_rule(mount: Path, directory: Path) -> FolderRule | None:
                     raise ValueError(
                         "The restricted root requires admin_group and defaults"
                     )
-                groups.append(guard.admin_group)
+                admin_group = guard.admin_group
+                groups.append(admin_group)
                 effective = guard.defaults.model_dump()
             elif (
                 guard.defaults is not None
@@ -199,7 +209,12 @@ def read_folder_rule(mount: Path, directory: Path) -> FolderRule | None:
         except (OSError, ValueError, yaml.YAMLError, RecursionError, RuntimeError):
             LOGGER.warning("Invalid or unreadable catalog access guard at %s", path)
             return CLOSED
-    return FolderRule(**effective, groups=tuple(dict.fromkeys(groups)), **terms)
+    return FolderRule(
+        **effective,
+        groups=tuple(dict.fromkeys(groups)),
+        admin_group=admin_group,
+        **terms
+    )
 
 
 def public_access_summary(rules: Iterable[FolderRule]) -> dict[str, Any]:

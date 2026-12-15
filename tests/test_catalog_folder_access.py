@@ -44,10 +44,22 @@ def test_recursive_access_and_provider_ceiling(tmp_path: Path) -> None:
     for group in ("site-admins", "group-one", "subgroup"):
         assert permits([rule], "view", frozenset({group}))
         assert permits([rule], "shared_maps", frozenset({group}))
-        assert not permits([rule], "downloads", frozenset({group}))
+        assert permits([rule], "downloads", frozenset({group})) == (
+            group == "site-admins"
+        )
     assert not permits([rule], "view", frozenset({"sibling"}))
     assert not permits([rule], "shared_maps", frozenset())
     assert permits([], "view", frozenset())
+    (subgroup / "eolab-access.yaml").write_text(
+        "schema: eolab/access/v1\naccess_group: subgroup\nrecursive: true\n"
+        "permissions: {view: disabled, analyze: disabled, downloads: disabled, shared_maps: disabled}"
+    )
+    restricted = read_folder_rule(tmp_path, subgroup)
+    assert restricted is not None
+    for action in ("view", "analyze", "downloads", "shared_maps"):
+        assert permits([restricted], action, frozenset({"site-admins"}))
+        assert not permits([restricted], action, frozenset({"subgroup", "group-one"}))
+        assert not permits([restricted, CLOSED], action, frozenset({"site-admins"}))
 
 
 @pytest.mark.parametrize(

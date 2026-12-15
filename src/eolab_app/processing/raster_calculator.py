@@ -44,7 +44,6 @@ from eolab_app.processing.raster_calculator_models import (
 )
 from eolab_app.processing.raster_expression import (
     AREA_FUNCTIONS,
-    Node,
     evaluate_pixel_expression,
     is_known_mask_formula,
     walk,
@@ -71,7 +70,6 @@ from eolab_app.raster.models import CatalogRasterRequest, Wgs84Bounds
 from eolab_app.raster.source_access import describe_projected_grid
 from eolab_app.raster.source_models import (
     RasterAnalysisSourceReference,
-    RunArtifactReference,
     TemporalRasterSelection,
 )
 from eolab_app.raster.tile_cache import RasterTileCache, open_tile_cache
@@ -118,72 +116,6 @@ def bind_raster_calculator(
     return RasterCalculatorRequest(
         calculation=RasterFormulaInput.model_validate(inputs["calculation"]),
         **bind_area_arguments(inputs["area"]),
-    )
-
-
-def _compares_cutoff(node: Node, alias: str) -> bool:
-    """Recognize one inclusive comparison of an unmodified pixel with a cutoff.
-
-    Args:
-        node: Parsed expression for one raster's contribution.
-        alias: Binding expected to supply the pixel value.
-
-    Returns:
-        True for a direct comparison with a finite, optionally negative literal.
-    """
-    if node.op not in {">=", "<="}:
-        return False
-    pixel, cutoff = node.args
-    if cutoff.op == "unary-":
-        cutoff = cutoff.args[0]
-    return pixel.op == "source" and pixel.value == alias and cutoff.op == "number"
-
-
-def counts_map_matches(request: RasterCalculatorRequest) -> bool:
-    """Identify map formulas that expose only threshold matches from input rasters.
-
-    Args:
-        request: Bound calculator inputs, area and validated expression tree.
-
-    Returns:
-        True for one comparison per raster or a cutoff change applied to a
-        previous result. The previous file keeps its own permissions through
-        run ownership and input inheritance.
-    """
-    calculation = request.calculation
-    grid = calculation.grid
-    if (
-        request.selectedBounds is None
-        or not isinstance(grid, CustomRasterGrid)
-        or grid.crs != "EPSG:3857"
-        or grid.pixelSize[0] != grid.pixelSize[1]
-    ):
-        return False
-
-    layers = calculation.layers
-    formula = calculation.formula
-    terms = (
-        tuple(term.args[0] for term in formula.args)
-        if formula.op == "sum_available"
-        else (formula,)
-    )
-    if len(terms) != len(layers):
-        return False
-    if len(terms) == 2 and terms[0].op == "source":
-        # Add the new match and subtract the old match from the previous count.
-        previous, edited = layers
-        count, change = terms
-        return (
-            isinstance(previous.source, RunArtifactReference)
-            and previous.resampling == "nearest"
-            and count.value == previous.alias
-            and edited.resampling == "overview"
-            and change.op == "-"
-            and all(_compares_cutoff(term, edited.alias) for term in change.args)
-        )
-    return all(
-        layer.resampling == "overview" and _compares_cutoff(term, layer.alias)
-        for layer, term in zip(layers, terms, strict=True)
     )
 
 

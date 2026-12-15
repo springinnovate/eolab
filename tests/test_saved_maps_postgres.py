@@ -401,7 +401,13 @@ def test_shared_map_publication_and_viewer_permissions(
         assert guest.post(
             url + "/unlock", json={"password": "changed map password"}
         ).is_success
-        rule["downloads"] = "key_required"
+        if publisher_group == "catalog-admins":
+            rule.update(admin_group=publisher_group, shared_maps="disabled")
+            assert author.post(layer_endpoint, json=linked).status_code == 200
+            assert author.get(layer_url).json() == linked
+            assert guest.get(layer_url).status_code == 403
+        else:
+            rule["downloads"] = "key_required"
         second = {**candidate, "slug": "download-map"}
         assert author.post(BASE, json={**second, "sharing": consent}).status_code == 409
         revised = author.post(BASE + "/review", json=second["view"]).json()
@@ -468,6 +474,7 @@ def test_shared_map_publication_and_viewer_permissions(
         assert guest.post(
             url + "/unlock", json={"password": consent["password"]}
         ).is_success
+        rule.pop("admin_group", None)
         rule["shared_maps"] = "disabled"
         blocked = author.post(BASE + "/review", json=candidate["view"]).json()
         assert [

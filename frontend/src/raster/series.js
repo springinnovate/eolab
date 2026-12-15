@@ -326,7 +326,7 @@ export class RasterSeriesController {
         const dataset = reference ? this.temporal.datasets.find(source =>
             source.collectionId === reference.collectionId && source.itemId === reference.itemId) :
             this.temporal.datasets.find(source => source.key === key);
-        if (!dataset) return;
+        if (!dataset || dataset.analysisRestriction) return;
         const sameDataset = this.temporal.datasetKey === dataset.key;
         const sameView = this.temporal.viewKey === key;
         this.sourceMode = "temporal";
@@ -377,7 +377,7 @@ export class RasterSeriesController {
     async loadTemporalItem() {
         const temporal = this.temporal;
         const source = temporal.datasets.find(dataset => dataset.key === temporal.datasetKey);
-        if (!source) return;
+        if (!source || source.analysisRestriction) return;
         this.areaStatistics.discardTemporalResults();
         this.temporalAbort?.abort();
         const abort = this.temporalAbort = new AbortController();
@@ -401,6 +401,8 @@ export class RasterSeriesController {
     temporalSelectionError() {
         const temporal = this.temporal;
         if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a raster time series." : "Add a raster time series from Catalog.";
+        const dataset = temporal.datasets.find(item => item.key === temporal.datasetKey);
+        if (dataset?.analysisRestriction) return dataset.analysisRestriction;
         if (temporal.loading) return "Loading dataset variables…";
         if (temporal.error) return temporal.error;
         if (!temporal.item?.properties["cube:variables"][temporal.variable]) return "Choose a variable.";

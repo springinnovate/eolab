@@ -369,6 +369,9 @@ test("named temporal views supply their variables and retain ordinary multi-rast
 test("a named retained dataset offers a range without a displayed or published snapshot", async () => {
     const h = fixture();
     try {
+        h.controller.updateAvailableRasters([], [{...DATASET, analysisRestriction: "Analysis disabled"}]);
+        await h.controller.chooseTimeRange(DATASET.key);
+        assert.equal(h.view.state.sources[0].rangeSelected, false);
         h.controller.updateAvailableRasters([], [DATASET]);
         assert.deepEqual(h.view.state.sources, [{...DATASET, hasSnapshot: false, selected: false,
             temporalDatasetKey: DATASET.key, rangeSelected: false}]);
