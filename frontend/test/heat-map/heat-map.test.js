@@ -59,6 +59,18 @@ test("collapsed rows distinguish estimated percentiles from entered values and m
     assert.doesNotMatch(status.textContent, /estimated/);
 });
 
+test("empty Heat map recommends only available raster sources", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = Object.assign(Object.create(HeatMapView.prototype), {get: id => doc.querySelector("#" + id)});
+    for (const catalog of [false, true]) for (const rasterUploads of [false, true]) {
+        view.setRasterSources({catalog, rasterUploads});
+        const message = doc.querySelector("#heat-empty").textContent;
+        assert.match(message, /Exit heat map.*View runs/);
+        assert.equal(message.includes("Catalog"), catalog);
+        assert.equal(message.includes("Your uploads"), rasterUploads);
+    }
+});
+
 test("both mode bars give a dataset error the space used for the previous update time", () => {
     const doc = new FakeRasterControlDocument();
     const bars = ["top", "bottom"].map(() => ({

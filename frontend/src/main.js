@@ -1221,8 +1221,11 @@ async function initializeCatalog(
             mapLegend.setDisplayLegend(layers !== null, legend);
         },
     });
-    /** Apply the publisher’s Heat map choice independently of the Data tools list. @return {void} */
-    const updateHeatAvailability = () => heatMap.setAvailable(visitorAvailability.heatMap);
+    /** Apply the Heat map choice and name the available ways to add rasters. @return {void} */
+    const updateHeatAvailability = () => {
+        heatView.setRasterSources(visitorAvailability);
+        heatMap.setAvailable(visitorAvailability.heatMap);
+    };
     updateHeatAvailability();
     heatMap.setLayers(mapLayerController.snapshots().filter(layer => layer.capabilities?.calculations && layer.source));
     mapInspection.subscribeActiveTool(tool => heatMap.setPanel(tool === "heat-map"));
@@ -2144,6 +2147,7 @@ async function initializeCatalog(
         vectorMapLayerAdapter
     );
     const catalogItemClient = new SavedMapViewCatalogClient(catalogUrl);
+    const savedMapView = new SavedMapViewDomView(document, { privateEditor: privateMapEdit !== null });
     /** Restore a temporal view with its requested key, position and style.
      * @param {Object} snapshot Removed map-layer snapshot.
      * @param {()=>boolean} isCurrent Whether restoration still belongs to the current action.
@@ -2161,7 +2165,7 @@ async function initializeCatalog(
         if (record && isCurrent()) mapLayerController.reorder(snapshot.key, Math.min(snapshot.index, mapLayerController.snapshots().length - 1));
     }
     savedMapViewController = new SavedMapViewController({
-        view: new SavedMapViewDomView(document, { privateEditor: privateMapEdit !== null }),
+        view: savedMapView,
         viewport: createSavedMapLeafletViewport(leafletMap.visibleView),
         mapLayers: mapLayerController,
         catalogVisualization,
@@ -2193,9 +2197,7 @@ async function initializeCatalog(
             timeline.setLayers(mapLayerController.snapshots());
             const {catalog, polygonUploads, rasterUploads} = visitorAvailability;
             const uploads = polygonUploads || rasterUploads;
-            const reset = document.querySelector("#reset-map-view");
-            reset.hidden = !(catalog || uploads || visitorAvailability.mapContents);
-            reset.title = "Remove your added layers and reopen the published map. Uploaded files are kept.";
+            savedMapView.setVisitorResetLocation(catalog || uploads || visitorAvailability.mapContents);
             dataSources.setAvailableSources({catalog, uploads, drawings: false, shared: false});
             uploadsDialog.setAvailability(visitorAvailability);
             if (uploads) void uploadsDialog.refreshUsage();
