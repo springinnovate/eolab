@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from time import monotonic, sleep
 from urllib.parse import urlencode
 
 import httpx2
@@ -13,6 +14,8 @@ from fastapi.testclient import TestClient
 from starlette.types import Message, Scope
 
 from eolab_app.catalog.folder_access import FolderRule, permits
+from raster_source_support import local_request_slots
+from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
 from eolab_app.main import create_app
 from eolab_app.rendering.render_queue import GeoServerRenderQueue
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
@@ -29,7 +32,6 @@ from tests.app_support import (
     RASTER_STYLE_ENVIRONMENT_ERROR,
     TEST_GEOTIFF_ITEM_ID,
     VALID_GEOSERVER_METRICS,
-    mounted_geotiff_item as _mounted_geotiff_item,
     write_geotiff as _write_geotiff,
 )
 from tests.diagnostics_support import empty_wms_styles
@@ -818,6 +820,7 @@ def test_wms_proxy_forwards_supported_read_operation(
     "min:0;med:50;max:100;cmin:#2b83ba;cmed:#ffffbf;cmax:#d7191c;amin:0;amed:0.25;amax:1",
 ])
 @pytest.mark.parametrize("style_name", ["dynamic-raster", "eolab:dynamic-raster"])
+@pytest.mark.usefixtures("local_request_slots")
 def test_wms_proxy_allows_bounded_png_rendering(
     configured_environment: None,
     monkeypatch: pytest.MonkeyPatch,
@@ -830,7 +833,7 @@ def test_wms_proxy_allows_bounded_png_rendering(
 
     Args:
         configured_environment: Applied baseline application environment.
-        monkeypatch: Environment mutation fixture for the scan mount.
+        monkeypatch: Supply the scan mount and in-memory Catalog storage.
         tmp_path: Temporary directory containing the controlled raster.
         version_file_path: Baked application-version fixture path.
         style_environment: Full custom ramp, or None to request the named defaults.
@@ -840,13 +843,39 @@ def test_wms_proxy_allows_bounded_png_rendering(
         None.
     """
 
-    source_path = tmp_path / "raster.tif"
+    source_path = tmp_path / "restricted_by_license" / "raster.tif"
+    source_path.parent.mkdir()
     _write_geotiff(source_path)
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     monkeypatch.setenv("SCAN_PATHS_WITHIN_MOUNT", '["."]')
-    item = _mounted_geotiff_item(source_path.as_uri())
+    writer = RecordingCatalogWriter()
+    database = RecordingCatalogDatabase(writer)
+    monkeypatch.setattr("eolab_app.main.PgStacCatalogDatabase", lambda: database)
+    monkeypatch.setattr("eolab_app.main.StacApiWriter", lambda *args, **kwargs: writer)
+    items = writer.write_session.items
+    catalog_reads = []
     wms_requests = []
-    publication_mock = GeoServerPublicationMock()
+
+    def scan_with_view_policy(client: TestClient, view: str) -> None:
+        """Publish the folder policy through the same scan that updates real layers.
+
+        Args:
+            client: Application serving the registered WMS layer.
+            view: Provider's new view requirement.
+        """
+        (source_path.parent / "eolab-access.yaml").write_text(
+            "schema: eolab/access/v1\nadmin_group: workshop\nrecursive: true\n"
+            f"defaults: {{view: {view}}}\n"
+        )
+        assert client.post("/api/scans").status_code == 202
+        deadline = monotonic() + 10
+        while True:
+            status = client.get("/api/scans/current").json()
+            if status["state"] == "completed":
+                assert status["catalogItemsWritten"] == 1, status
+                return
+            assert status["state"] != "failed" and monotonic() < deadline, status
+            sleep(0.01)
 
     def upstream_response(request: httpx2.Request) -> httpx2.Response:
         """Return the controlled catalog, publication, or WMS response.
@@ -861,7 +890,8 @@ def test_wms_proxy_allows_bounded_png_rendering(
             AssertionError: If the proxied WMS request exceeds its contract.
         """
         if request.url.host == "stac-api":
-            return httpx2.Response(200, json=item)
+            catalog_reads.append(request.url.path)
+            return httpx2.Response(200, json=items[("eolab-mounted-geotiffs", item_id)])
         if request.url.path.startswith((
             "/geoserver/rest/",
             "/geoserver/gwc/rest/",
@@ -911,17 +941,20 @@ def test_wms_proxy_allows_bounded_png_rendering(
             ),
         )
     ) as client:
+        scan_with_view_policy(client, "public")
+        ((_, item_id),) = items
+        publication_mock = GeoServerPublicationMock(item_id)
         publication_response = client.post(
             "/api/rendering/layers",
             json={
                 "collectionId": "eolab-mounted-geotiffs",
-                "itemId": TEST_GEOTIFF_ITEM_ID,
+                "itemId": item_id,
             },
         )
         tile_url = (
             "/geoserver/eolab/wms"
             "?service=WMS&version=1.3.0&request=GetMap"
-            f"&layers=eolab%3A{TEST_GEOTIFF_ITEM_ID}"
+            f"&layers=eolab%3A{item_id}"
             f"&styles={style_name}&crs=EPSG%3A3857"
             "&bbox=0%2C0%2C1%2C1&width=256&height=256"
             "&format=image%2Fpng&transparent=true"
@@ -947,10 +980,12 @@ def test_wms_proxy_allows_bounded_png_rendering(
             assert empty_environment.status_code == 400
             assert empty_environment.json() == {"detail": RASTER_STYLE_ENVIRONMENT_ERROR}
         # A freshly tightened folder policy applies to the same already-published tile.
-        item["properties"]["eolab:access-rules"] = [{"groups": ["workshop"], "view": "key_required"}]
+        assert len(catalog_reads) == 1
+        scan_with_view_policy(client, "key_required")
         locked_tile = client.get(tile_url)
         assert locked_tile.status_code == 403
         assert locked_tile.headers["cache-control"] == "private, no-store"
+        assert len(catalog_reads) == 2
 
     assert publication_response.status_code == 200
     assert response.status_code == 200
