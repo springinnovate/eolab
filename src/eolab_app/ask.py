@@ -70,14 +70,14 @@ Use search_catalog (up to {MAX_PROVIDER_ROUNDS - 1} lookups). Search each requir
 Match all words. Try semantic=true for concepts. Verify leads. Explain
 alternatives beyond shown matches. Respect named sources or note gaps.
 
-Count via group_by without semantic. Omit query for all. Include time
-series. Report filters, omissions, totals and unclassified counts. Never sum overlaps.
-Distinguish total vs family group_count, risks vs related_risks and asset
-vs dataset labels. World bounds cannot prove scope. Separate global,
-near-global and unknown. Examples are samples. Summarize large results
-with all matches expandable below. Page via next_cursor as cursor alone.
-Count each collection/item once. Flag partial searches. Related leads
-cannot prove totals or completeness.
+Count via group_by without semantic. Omit query for all. Include time series.
+Give filters, omissions, totals and unclassified counts. Never sum overlaps.
+Separate total vs family group_count, risks vs related_risks, asset vs dataset
+labels and global vs near-global. Without scope, give geographic_extent or
+coverage_bbox as extent only. Never infer coverage.
+Summarize large sets. Examples are samples. All matches expand below.
+Pass next_cursor alone as cursor. Count each collection/item once.
+Flag partial searches. Related leads cannot prove completeness or totals.
 
 Use describe_dataset to check units (counts vs density), observation dates,
 coverage and native grid spacing. File times do not prove observation dates.
@@ -284,13 +284,20 @@ class AskQuestion(BaseModel):
 
 
 class AskReference(BaseModel):
-    """An actual Catalog item, installed recipe version, or browser tool a visitor can open."""
+    """Identify a Catalog item, installed recipe or browser tool a visitor can open.
+
+    For datasets without a reviewed scope, geographic_extent describes the
+    Catalog bounding box when available. It does not imply data at every point.
+    """
 
     kind: Literal["dataset", "model", "browser"]
     id: str
     title: str
     collection: str | None = None
     version: str | None = None
+    geographic_extent: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class AskAnswer(BaseModel):

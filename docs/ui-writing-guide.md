@@ -382,6 +382,10 @@ labels as the map for the next step. If a search comes up empty, say what
 you looked for and where, for example “I couldn’t find rainfall data for
 that area in 2021.”
 
+Use **Geographic extent** for the outer bounds of a dataset when it has no
+reviewed coverage. **Worldwide** describes the bounds and still allows gaps in
+the data. Use **Unknown coverage** only when both are missing.
+
 ## Feedback
 
 Match the message to the decision someone can make.

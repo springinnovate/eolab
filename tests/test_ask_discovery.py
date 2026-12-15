@@ -556,6 +556,11 @@ def test_catalog_inventory_with_late_match(
         else:
             if has_grid and years == 120:
                 assert any(page.get("labels_omitted") for page in pages)
+                assert all(
+                    match["coverage_bbox"] == [-180, -90, 180, 90]
+                    for page in pages
+                    for match in page["matches"]
+                )
             refs = [
                 f"[[{match['reference']}]]"
                 for page in pages
@@ -725,6 +730,8 @@ def test_catalog_inventory_filters_and_groups() -> None:
             guarded, series = categories["examples"]
             assert guarded["reference"] != series["reference"]
             assert not guarded["access"]["allowed"]["analyze"]
+            assert "geographic_extent" not in guarded
+            assert series["geographic_extent"] == "Worldwide"
             (criteria,) = discovery.cited_answer(AskAnswer(answer="Totals")).searches
             extent = await search(SearchDatasets(group_by="bounds"))
             assert extent["groups"] == {"world": 2, "other": 1, "unknown": 1}
@@ -789,6 +796,8 @@ def test_catalog_inventory_filters_and_groups() -> None:
             ]
             assert [r["groups"] for r in rows] == [["climate", "hazards", "water"], []]
             assert [r["scope"] for r in rows] == ["near-global", None]
+            assert "geographic_extent" not in rows[0]
+            assert rows[1]["geographic_extent"] == "Worldwide"
             assert [r["dataset_kind"] for r in rows] == ["raster", "temporal"]
             assert rows[0]["observation_dates"] == {"datetime": "2020-05-04T00:00:00Z"}
             assert "observation_dates" not in rows[1]
@@ -907,8 +916,10 @@ def test_semantic_pages_use_public_evidence_and_current_access() -> None:
     series = {
         "collection": temporal,
         "id": "shared",
+        "bbox": [170, -20, -175, 10],
         "properties": {
             "title": "Estuaries",
+            "eolab:metadata": {"discovery": {"needs_review": True, "scope": "global"}},
             "cube:variables": {"mass": {"description": "Saltmarsh", "unit": "t"}},
             RULES_KEY: [FolderRule(groups=("private-group",)).model_dump()],
         },
@@ -1016,6 +1027,8 @@ def test_semantic_pages_use_public_evidence_and_current_access() -> None:
             assert not match["access"]["allowed"]["analyze"]
             assert match["reference"] != first["matches"][0]["reference"]
             assert match["variables"]["mass"]["unit"] == "t"
+            extent = "170°E to 175°W, 20°S to 10°N (crosses the date line)"
+            assert match["geographic_extent"] == extent
             temporal_only = await search(
                 SearchDatasets(
                     query=["saltmarsh", "tidal"], kind="temporal", semantic=True
@@ -1033,6 +1046,10 @@ def test_semantic_pages_use_public_evidence_and_current_access() -> None:
             ]
             assert rows[0]["id"] == "shared" and not rows[0].get("related")
             assert all(row["related"] for row in rows[1:])
+            suggestion = next(r for r in rows if r["collection"] == temporal)
+            assert suggestion["scope"] is None
+            assert suggestion["geographic_extent"] == extent
+            assert "geographic_extent" not in rows[0]
             assert [(r["collection"], r["id"]) for r in rows[1:]] == [
                 (r["collection"], r["id"]) for r in related
             ]
@@ -1236,6 +1253,7 @@ def test_dataset_refresh_after_access_revocation() -> None:
     item = {
         "collection": "eolab-temporal-datasets",
         "id": "rain",
+        "bbox": [-12.5, 35, 0, 4, 41, 800],
         "properties": {
             "title": "Rain",
             "start_datetime": "2020-01-01T00:00:00Z",
@@ -1280,6 +1298,8 @@ def test_dataset_refresh_after_access_revocation() -> None:
             (first,) = (await discovery.search(args))["matches"]
             assert first["access"]["allowed"]["analyze"]
             assert first["variables"]["rain"]["unit"] == "mm"
+            extent = "12.5°W to 4°E, 35°N to 41°N"
+            assert first["geographic_extent"] == extent
             assert first["resolution"] == {
                 "column_step": 0.5,
                 "row_step": 0.25,
@@ -1294,6 +1314,7 @@ def test_dataset_refresh_after_access_revocation() -> None:
                 DescribeReference(reference=first["reference"])
             )
             assert latest["title"] == "Monthly rainfall"
+            assert latest["geographic_extent"] == extent
             assert latest["shown"] == [
                 {"answers_ago": 1, "position": 2},
                 {"answers_ago": 3, "position": 1},
@@ -1306,6 +1327,7 @@ def test_dataset_refresh_after_access_revocation() -> None:
                 AskAnswer(answer="Rain [[D1]] and rain [[D1]]")
             )
             assert [ref.title for ref in answer.references] == ["Monthly rainfall"]
+            assert answer.references[0].geographic_extent == extent
 
     asyncio.run(exercise())
 

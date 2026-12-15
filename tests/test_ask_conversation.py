@@ -238,6 +238,7 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
             record["properties"]["eolab:metadata"]["risks"].append(
                 f"Local hazard {index}"
             )
+    records[0]["bbox"] = [-180, -90, 180, 90]
     records.extend(
         [
             records[0],
@@ -312,6 +313,8 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                     "heat" in example["groups"] for example in result["examples"]
                 )
                 example = result["examples"][0]
+                assert example["geographic_extent"] == "Worldwide"
+                assert "geographic_extent" in body["instructions"]
                 text = (
                     f"{result['total']} datasets. Flood {result['groups']['flood']}, "
                     f"heat {result['groups']['heat']}, unclassified {result['unclassified']}. "
@@ -374,6 +377,7 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                         "262 datasets. Flood 261, heat 1, unclassified 1. Groups overlap. Example [1]."
                     )
                     (source,) = reply["references"]
+                    assert source["geographic_extent"] == "Worldwide"
                     assert (source["collection"], source["id"]) == (
                         "eolab-mounted-geotiffs",
                         "0",
@@ -408,6 +412,8 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                 assert updates.pop() == {"type": "done"}
                 rows = [row for update in updates for row in update["matches"]]
                 assert len(rows) == 262
+                assert rows[0]["geographic_extent"] == "Worldwide"
+                assert rows[0]["scope"] is None
                 assert {(r["collection"], r["id"]) for r in rows} == {
                     (r["collection"], r["id"]) for r in records
                 }

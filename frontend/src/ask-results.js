@@ -1,7 +1,7 @@
 /** Browse the current Catalog matches for a completed AskEO answer. */
 
 /** @typedef {{query?:string|string[],kind?:string,bounds?:string|null,group_by?:string|null,semantic?:boolean}} CatalogSearch Repeatable filters without page tokens or permission decisions. */
-/** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,groups:string[],observation_dates?:{datetime?:string,start_datetime?:string,end_datetime?:string},related?:boolean}} CatalogMatch A public result. Related suggestions are separate from exact matches. */
+/** @typedef {{kind:"dataset",collection:string,id:string,title:string,dataset_kind:string|null,scope:string|null,geographic_extent?:string,groups:string[],observation_dates?:{datetime?:string,start_datetime?:string,end_datetime?:string},related?:boolean}} CatalogMatch A public result with reviewed scope or an optional extent from its bounds. Related suggestions are separate from exact matches. */
 
 const kinds = {raster:"raster",vector:"vector",temporal:"time series",nonspatial:"nonspatial"};
 const extents = {world:"world bounds",other:"smaller bounds",unknown:"unknown bounds"};
@@ -57,7 +57,7 @@ function appendPages(host, entries, noun, render, resize) {
     if (entries.length) appendPage();
 }
 
-/** Show distinct exact matches, overlapping labels and suggestions in separate lists.
+/** Show exact matches and related suggestions, keeping bounds separate from reviewed coverage.
  * @param {HTMLElement} host Open results for this search.
  * @param {CatalogSearch} search Original filters and optional grouping.
  * @param {CatalogMatch[]} matches Completed current search, in server order.
@@ -69,7 +69,7 @@ function showMatches(host, search, matches, dataset, resize) {
     const doc = host.ownerDocument;
     const exact = matches.filter(match => !match.related);
     const related = matches.filter(match => match.related);
-    const unknown = exact.filter(match => !match.scope);
+    const unknown = exact.filter(match => !match.scope && !match.geographic_extent);
     const titleCounts = new Map();
     const dateCounts = new Map();
     const dateLabels = new Map();
@@ -135,7 +135,10 @@ function showMatches(host, search, matches, dataset, resize) {
             const name = search.group_by === "bounds" ? extents[label] : search.group_by === "kind" ? kinds[label] : label;
             return group(search.group_by === "measurement" ? name : name[0].toUpperCase() + name.slice(1), items);
         }, resize);
-        if (missing.length && search.group_by !== "scope") {
+        if (search.group_by === "scope") {
+            const bounded = missing.filter(match => match.geographic_extent);
+            if (bounded.length) host.append(group("Geographic extent only", bounded));
+        } else if (missing.length) {
             host.append(group("No " + groupNames[search.group_by] + " label", missing));
         }
     }
