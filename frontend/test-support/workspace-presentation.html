@@ -1749,21 +1749,45 @@
       }
       layerView.setLassoTarget(null, [], 0);
       checkMapLayerFilename(rows[0], filename);
+      const painted = [];
+      const copyable = layers.map(layer => ({...layer, styleClipboard: {canCopy: true}}));
+      layerView.bind({
+        onCopyStyle: () => copyable.map(layer => ({...layer, styleEditingEnabled: true,
+          styleClipboard: {canCopy: true, canPaste: layer.datasetKind === "raster", pasting: false}})),
+        onPasteStyle: async key => { painted.push(key); return true; },
+        onExitStyleBrush: () => layers,
+      });
+      layerView.render(copyable, null);
+      const firstRow = () => document.querySelector("#raster-layer-list > li");
+      const bounds = action => firstRow().querySelector(`[data-layer-action="${action}"]`).getBoundingClientRect();
+      const nameWidth = bounds("name").width;
+      check(bounds("style").right <= bounds("details").left, "Style overlaps More");
+      firstRow().querySelector('[data-layer-action="details"]').click();
+      const originalTop = firstRow().getBoundingClientRect().top;
+      firstRow().querySelector('[data-layer-action="copy-style"]').click();
+      check(firstRow().getBoundingClientRect().top === originalTop, "Copy shifted the layer list");
+      const targets = document.querySelectorAll('[data-layer-action="style-target"]');
+      check(targets.length === layers.length && bounds("name").width >= nameWidth - 1, "Brush changed the layer columns");
+      check(getComputedStyle(targets[0]).cursor.includes("edcf57"), "Brush is missing the source color");
+      targets[1].focus();
+      targets[1].click();
+      const tooltip = document.querySelector(".map-layer-brush-tooltip");
+      check(tooltip.textContent.includes("needs a vector style") && painted.length === 0, "Incompatible row lost its explanation");
+      targets[2].scrollIntoView({block: "center"});
+      targets[2].focus();
+      const rect = targets[2].getBoundingClientRect();
+      check(isReachable(targets[2]) && rect.width >= nameWidth && (!matchMedia("(pointer: coarse)").matches || rect.height >= 44),
+        "The whole hidden row must remain reachable");
+      const tip = tooltip.getBoundingClientRect();
+      check(tip.left >= 0 && tip.right <= innerWidth && tip.bottom <= innerHeight && tip.top >= 0,
+        "Brush tip outside the viewport");
+      targets[2].click();
+      await settleLayout();
+      check(painted.length === 1 && painted[0] === layers[2].key, "Brush missed the hidden row");
+      document.body.click();
+      check(!tooltip.isConnected && !targets[2].isConnected, "Outside click did not exit the brush");
+      layerView.unbind();
       if (innerWidth === 320) {
-        const firstRow = () => document.querySelector("#raster-layer-list > li");
-        const bounds = action => firstRow().querySelector(`[data-layer-action="${action}"]`).getBoundingClientRect();
-        const nameWidth = bounds("name").width;
-        check(bounds("style").right <= bounds("details").left, "Style overlaps More on a small phone");
-        layerView.render([{...layers[0], styleClipboard: {canCopy: true, canPaste: true, pasting: false,
-          sourceLabel: "Source", pasteReason: "Paste style from Source."}}, ...layers.slice(1)], null);
-        const paste = bounds("paste-style");
-        if (matchMedia("(pointer: coarse)").matches) {
-          check(bounds("name").width >= nameWidth - 1 && paste.top >= bounds("style").bottom && paste.height >= 44,
-            "Paste must leave the layer name readable and keep its own touch target");
-        }
-        const pasteButton = firstRow().querySelector('[data-layer-action="paste-style"]');
-        pasteButton.scrollIntoView({block: "center"});
-        check(isReachable(pasteButton), "Paste is unreachable on a small phone");
         const workspace = document.querySelector("#eomap-map-layers-region");
         workspace.style.maxHeight = "72px";
         const metadata = document.createElement("details");

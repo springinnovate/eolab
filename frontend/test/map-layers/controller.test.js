@@ -677,7 +677,7 @@ test("controller copies portable style and layer opacity onto a compatible targe
         ({ key }) => key === targetKey,
     ).styleClipboard;
     assert.equal(targetClipboard.canPaste, true);
-    assert.equal(targetClipboard.sourceLabel, "raster source");
+    assert.equal(controller.styleClipboard.sourceLabel, "raster source");
 
     styleEditing = false;
     assert.equal(controller.copyStyle(targetKey), false);
@@ -702,11 +702,14 @@ function layerStackDocument() {
     return document;
 }
 
-test("direct pastes retain the current action through concurrent completion and clipboard replacement", async t => {
+test("the style brush stays active after all targets and through concurrent completion and clipboard replacement", async t => {
     const doc = layerStackDocument(), view = new MapLayerStackView(doc);
     const controller = new MapLayerController({leafletMap: createMap(), view});
     t.after(() => controller.destroy());
     const pending = new Map(), adapter = createAdapter("raster");
+    doc.body = doc.createElement("body");
+    const snapshot = adapter.snapshot;
+    adapter.snapshot = record => ({...snapshot(record), datasetKind: record.entry.item.id === "incompatible" ? "vector" : "raster"});
     let applyCalls = 0;
     adapter.createState = ({item}) => ({owner: "raster", item, style: {color: "red"}});
     adapter.exportSavedState = record => ({kind: record.entry.item.id === "incompatible" ? "vector" : "raster", definition: record.state.style});
@@ -735,71 +738,106 @@ test("direct pastes retain the current action through concurrent completion and 
         pending.delete(key); await new Promise(resolve => setImmediate(resolve));
     };
 
-    assert.equal(action(first, "paste-style"), undefined);
+    /** End this brush with Escape before any workspace shortcut runs. @return {void} */
+    const exit = () => {
+        const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
+        doc.defaultView.dispatchEvent(escape);
+        assert.equal(escape.defaultPrevented, true);
+        assert.equal(controller.styleClipboard, null);
+        assert.equal(action(first, "style-target"), undefined);
+    };
+    controller.setVisible(first, false);
+    assert.equal(action(first, "style-target"), undefined);
     controller.setOpacity(source, 0.37);
     click(source, "copy-style");
-    assert.equal(doc.activeElement, action(source, "copy-style"));
-    assert.equal(action(incompatible, "paste-style"), undefined);
-    assert.equal(action(first, "paste-style").textContent, "Paste style");
-    assert.match(action(first, "paste-style").getAttribute("aria-label"), /^Paste style onto raster first/);
+    assert.equal(action(source, "details").getAttribute("aria-expanded"), "false", "copying closes the menu to paint rows");
+    assert.equal(doc.activeElement, action(source, "style-target"));
+    assert.equal(action(first, "paste-style"), undefined);
+    assert.equal(action(first, "style-target").getAttribute("aria-label"), "Paste style to raster first");
+    assert.match(action(incompatible, "style-target").getAttribute("aria-description"), /needs a vector style.*copied a raster style from raster source/);
+    click(incompatible, "style-target");
+    click(source, "style-target");
+    assert.equal(applyCalls, 0, "neither an incompatible row nor the source starts a paste");
 
-    click(first, "paste-style");
-    assert.equal(doc.activeElement, action(first, "paste-style"));
-    assert.equal(action(first, "paste-style").textContent, "Paste style");
-    assert.equal(action(first, "paste-style").getAttribute("aria-disabled"), "true");
-    assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "true");
-    assert.equal(action(first, "paste-style").disabled, false);
-    click(first, "paste-style");
+    click(first, "style-target");
+    assert.equal(doc.activeElement, action(first, "style-target"));
+    assert.equal(action(first, "style-target").getAttribute("aria-disabled"), "true");
+    assert.equal(action(first, "style-target").getAttribute("aria-busy"), "true");
+    assert.equal(action(first, "style-target").disabled, false);
+    click(first, "style-target");
     assert.equal(applyCalls, 1, "a busy button cannot start another paste");
-    click(second, "paste-style");
+    click(second, "style-target");
     await complete(second);
     assert.ok(view.status.classList.contains("visually-hidden"), view.status.textContent);
-    assert.equal(doc.activeElement, action(second, "paste-style"));
-    assert.equal(action(second, "paste-style").getAttribute("aria-busy"), "false");
+    assert.equal(doc.activeElement, action(second, "style-target"));
+    assert.equal(action(second, "style-target").getAttribute("aria-busy"), "false");
     await complete(first);
-    assert.equal(doc.activeElement, action(second, "paste-style"), "the earlier paste cannot steal focus back");
+    assert.equal(doc.activeElement, action(second, "style-target"), "the earlier paste cannot steal focus back");
     for (const key of [first, second]) {
         assert.equal(action(key, "details").getAttribute("aria-expanded"), "false");
-        assert.equal(action(key, "paste-style").getAttribute("aria-disabled"), "false");
+        assert.equal(action(key, "style-target").getAttribute("aria-disabled"), "true");
         assert.equal(controller.getRecord(key).entry.opacity, 0.37);
     }
 
-    click(first, "paste-style");
+    assert.equal(controller.getRecord(first).entry.visible, false, "pasting does not reveal the hidden layer");
+    click(first, "style-target");
+    assert.equal(applyCalls, 2, "clicking an already painted layer is harmless");
+    exit();
+    assert.equal(doc.activeElement, action(first, "name"));
+    click(source, "copy-style");
+    click(first, "style-target");
+    exit();
     controller.getRecord(second).state.style.color = "green";
     click(second, "copy-style");
-    click(first, "paste-style");
+    click(first, "style-target");
     assert.equal(applyCalls, 3);
-    assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "true");
+    assert.equal(action(first, "style-target").getAttribute("aria-busy"), "true");
     const outside = doc.querySelector("#models-query"); outside.focus();
     await complete(first);
     assert.equal(doc.activeElement, outside);
     assert.equal(controller.getRecord(first).state.style.color, "red", "an in-flight paste keeps its captured source");
 
+    assert.equal(action(first, "style-target").getAttribute("aria-disabled"), "false",
+        "success with an earlier brush does not mark the current style as pasted");
     controller.remove(items[2]);
-    click(first, "paste-style");
+    click(first, "style-target");
     await complete(first);
     assert.equal(controller.getRecord(first).state.style.color, "green", "the copied style survives source removal");
-    assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "false");
+    assert.equal(action(first, "style-target").getAttribute("aria-busy"), "false");
 
-    click(first, "paste-style");
+    click(source, "style-target");
+    exit();
     click(incompatible, "copy-style");
-    action(first, "paste-style").focus();
-    await complete(first);
-    assert.equal(action(first, "paste-style"), undefined);
-    assert.equal(doc.activeElement, action(first, "style"), "focus returns to the same layer when Paste is no longer compatible");
+    action(first, "style-target").focus();
+    await complete(source);
+    assert.equal(action(first, "style-target").getAttribute("aria-disabled"), "true");
+    assert.match(action(first, "style-target").getAttribute("aria-description"), /needs a raster style/);
+    assert.equal(doc.activeElement, action(first, "style-target"), "a stale completion preserves focus");
+    doc.defaultView.dispatchEvent(new Event("click"));
+    assert.equal(controller.styleClipboard, null);
+    assert.equal(action(first, "style-target"), undefined);
 
+    controller.getRecord(source).state.style.color = "red";
     click(source, "copy-style");
-    click(first, "paste-style");
+    click(first, "style-target");
     await complete(first, new Error("Style service unavailable"));
-    assert.equal(doc.activeElement, action(first, "paste-style"));
-    assert.equal(action(first, "paste-style").getAttribute("aria-busy"), "false");
+    assert.equal(doc.activeElement, action(first, "style-target"));
+    assert.equal(action(first, "style-target").getAttribute("aria-busy"), "false");
     assert.match(view.status.textContent, /Style service unavailable/);
     assert.equal(view.status.classList.contains("visually-hidden"), false);
     assert.equal(controller.getRecord(first).state.style.color, "green");
-    click(first, "paste-style");
+    click(first, "style-target");
     await complete(first);
     assert.equal(controller.getRecord(first).state.style.color, "red");
     assert.equal(view.status.classList.contains("visually-hidden"), true, "a successful retry clears the visible error");
+
+    exit();
+    adapter.checkSavedStateCompatibility = () => "The style requires a different band.";
+    click(source, "copy-style");
+    assert.equal(action(first, "style-target").getAttribute("aria-description"), "The style requires a different band.");
+    click(first, "style-target");
+    assert.equal(pending.size, 0);
+    exit();
 });
 
 test("controller rejects incompatible and failed pastes without changing opacity", async () => {

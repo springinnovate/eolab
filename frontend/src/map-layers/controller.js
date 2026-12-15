@@ -185,8 +185,12 @@ export class MapLayerController {
                 record.adapter.info?.(record);
             },
             onGroupAction: id => this.onGroupAction?.(id),
-            onCopyStyle: (key) => this.copyStyle(key),
-            onPasteStyle: (key) => void this.pasteStyle(key),
+            onCopyStyle: key => this.copyStyle(key) ? this.snapshots() : null,
+            onExitStyleBrush: () => {
+                this.styleClipboard = null;
+                return this.snapshots();
+            },
+            onPasteStyle: key => this.pasteStyle(key),
             onAddView: key => void this.addAnotherView(key),
             onLegendInclusion: (key, included) => this.setLegendIncluded(key, included),
             onVisibility: (key, visible) => this.setVisible(key, visible),
@@ -733,13 +737,12 @@ export class MapLayerController {
                 throw new TypeError("The layer returned an invalid style.");
             }
             this.styleClipboard = Object.freeze({
-                sourceKey: key,
+                pasted: new WeakSet(),
                 sourceLabel: record.entry.label,
                 opacity: record.entry.opacity,
                 savedState,
             });
             this.view.announceStatus("Style copied.");
-            this.render({ key, action: "copy-style" });
             return true;
         } catch (error) {
             this.view.setStatus(
@@ -771,7 +774,7 @@ export class MapLayerController {
         }
         const clipboard = this.styleClipboard;
         this.pendingStylePastes.add(key);
-        this.render({ key, action: "paste-style" });
+        this.render();
         try {
             await record.adapter.applySavedState(
                 record,
@@ -781,6 +784,7 @@ export class MapLayerController {
                 return false;
             }
             this.setOpacity(key, clipboard.opacity);
+            clipboard.pasted.add(record);
             this.view.announceStatus(`Style pasted to ${record.entry.label}.`);
             return true;
         } catch (error) {
@@ -1629,22 +1633,20 @@ export class MapLayerController {
      * Build neutral copy/paste presentation state for one retained record.
      *
      * Dataset-specific compatibility remains delegated to the target adapter.
-     * The controller handles only clipboard presence, pending lifecycle, and
-     * the shared portable-style protocol.
+     * Track completed layers against the captured copy so a late response cannot
+     * mark a target as painted with a newer style.
      *
      * @param {Object} record Retained map-layer record.
-     * @return {{canCopy:boolean,canPaste:boolean,pasting:boolean,sourceLabel:string|null,
-     * pasteReason:string}} Presentation-ready clipboard availability.
+     * @return {{canCopy:boolean,canPaste:boolean,pasting:boolean,pasted?:boolean,
+     * pasteReason:string|null}} Presentation-ready clipboard availability.
      */
     #styleClipboardSnapshot(record) {
         const canCopy = typeof record.adapter.exportSavedState === "function";
-        const sourceLabel = this.styleClipboard?.sourceLabel ?? null;
         if (this.styleClipboard === null) {
             return Object.freeze({
                 canCopy,
                 canPaste: false,
                 pasting: false,
-                sourceLabel,
                 pasteReason: "Copy a layer style before pasting.",
             });
         }
@@ -1653,7 +1655,6 @@ export class MapLayerController {
                 canCopy,
                 canPaste: false,
                 pasting: true,
-                sourceLabel,
                 pasteReason: `Pasting style onto ${record.entry.label}.`,
             });
         }
@@ -1665,7 +1666,6 @@ export class MapLayerController {
                 canCopy,
                 canPaste: false,
                 pasting: false,
-                sourceLabel,
                 pasteReason: "Pasting styles is unavailable for this layer.",
             });
         }
@@ -1683,16 +1683,14 @@ export class MapLayerController {
                 canCopy,
                 canPaste: reason === null,
                 pasting: false,
-                sourceLabel,
-                pasteReason: reason ??
-                    `Paste the style copied from ${sourceLabel}.`,
+                pasted: this.styleClipboard.pasted.has(record),
+                pasteReason: reason,
             });
         } catch (error) {
             return Object.freeze({
                 canCopy,
                 canPaste: false,
                 pasting: false,
-                sourceLabel,
                 pasteReason: `Copied style is invalid: ${asErrorMessage(error)}`,
             });
         }
