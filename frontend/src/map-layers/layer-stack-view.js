@@ -155,6 +155,8 @@ export class MapLayerStackView {
         this.onLassoHere = onLassoHere;
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
+        /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
+        this.visitorLabels = new Map();
         this.lasso = {key:null, keys:[], count:0};
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
@@ -895,6 +897,7 @@ export class MapLayerStackView {
         row.append(details.panel);
         title.append(kind);
         this.layerRows.set(layer.key, {row, kind, label:kind.textContent});
+        this.#appendVisitorLabel(layer.key, kind);
         if (layer.filterStatus) {
             const filterStatus = this.#button(
                 layer.filterStatus, `Edit filter for ${accessibleName}: ${layer.filterStatus}`,
@@ -1053,8 +1056,44 @@ export class MapLayerStackView {
                 change.addEventListener("click", () => this.onLassoHere(id));
                 kind.textContent = "Map only · ";
                 kind.append(change);
-            } else kind.textContent = label;
+            } else {
+                kind.textContent = label;
+                this.#appendVisitorLabel(id, kind);
+            }
         }
+    }
+
+    /** Mark the visitor's additions and edits without rebuilding focused rows or replacing lasso actions.
+     * @param {(string|null)[]} added Added row keys. Unavailable layers have no row.
+     * @param {(string|null)[]} restyled Published row keys with a different style or opacity.
+     * @return {void}
+     */
+    setVisitorChanges(added, restyled) {
+        const labels = new Map();
+        for (const key of added) if (key !== null) labels.set(key, "Added by you");
+        for (const key of restyled) labels.set(key, "Style changed");
+        const previous = this.visitorLabels;
+        this.visitorLabels = labels;
+        for (const [key, {kind, label}] of this.layerRows) {
+            if (kind.dataset.lasso || previous.get(key) === labels.get(key)) continue;
+            kind.textContent = label;
+            this.#appendVisitorLabel(key, kind);
+        }
+    }
+
+    /** Append the current change label beside the layer type, when applicable.
+     * @param {string} key Runtime layer identity.
+     * @param {HTMLElement} kind Layer type line outside lasso mode.
+     * @return {void}
+     */
+    #appendVisitorLabel(key, kind) {
+        const label = this.visitorLabels.get(key);
+        if (!label) return;
+        const status = this.documentContext.createElement("span");
+        status.className = "visitor-layer-change";
+        status.classList.toggle("is-restyled", label === "Style changed");
+        status.textContent = label;
+        kind.append(" · ", status);
     }
 
     /** Reflect which layer has an open appearance sheet, including rows rebuilt during edits.

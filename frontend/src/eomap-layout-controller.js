@@ -123,6 +123,7 @@ function bindPanelActivity(doc, app) {
 /**
  * @typedef {Object} EomapLayoutDependencies
  * @property {() => void} invalidateMapSize Notifies the map after transitions.
+ * @property {(visible:boolean)=>void} [onPanelVisibility] Position controls that must remain available outside the closed panel.
  * @property {Document} [documentContext=globalThis.document] Layout document.
  * @property {(callback: () => void, delay: number) => *} [schedule]
  * Transition scheduler; defaults to the browser timer.
@@ -150,6 +151,7 @@ export class EomapLayoutController {
      */
     constructor({
         invalidateMapSize,
+        onPanelVisibility,
         documentContext = globalThis.document,
         schedule = globalThis.setTimeout.bind(globalThis),
         allowAddData = true,
@@ -165,6 +167,7 @@ export class EomapLayoutController {
             throw new TypeError("Layout transition scheduling must be callable");
         }
         this.invalidateMapSize = invalidateMapSize;
+        this.onPanelVisibility = onPanelVisibility;
         this.documentContext = documentContext;
         this.schedule = schedule;
         this.allowAddData = allowAddData;
@@ -534,6 +537,7 @@ export class EomapLayoutController {
         const focused = this.documentContext.activeElement;
         const unavailable = !this.allowAddData && !this.allowMapContents;
         const collapsed = this.controlPanelIsCollapsed || unavailable;
+        this.onPanelVisibility?.(!collapsed);
         const compactLayerActions = collapsed && this.allowMapContents && !this.dataPanelLocked;
         const focusOnLayerActions = this.layerActionsMenu.contains(focused) || focused === this.layerActionsOpener;
         this.layerActionsMenu.hidePopover();

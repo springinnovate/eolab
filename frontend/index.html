@@ -247,6 +247,19 @@
             </button>
           </div>
         </header>
+        <div id="visitor-map-changes" hidden>
+          <div class="visitor-change-status" role="status" aria-atomic="true">
+            <strong>
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l4.2-1L21 6.2a1.4 1.4 0 0 0 0-2L19.8 3a1.4 1.4 0 0 0-2 0L5 15.8ZM13 20h8"/></svg>
+              Your view differs from the published map
+            </strong>
+            <span id="visitor-map-summary"></span>
+          </div>
+          <button id="review-visitor-reset" type="button" class="secondary-button" aria-haspopup="dialog" aria-controls="visitor-reset-dialog">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.8-6.5L3 8m0-6v6h6"/></svg>
+            Reset to base map
+          </button>
+        </div>
         </div>
 
         <div
@@ -2466,6 +2479,31 @@
       </form>
     </dialog>
 
+    <div id="published-view-restored" role="status" popover="manual">
+      <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m4 12 5 5 11-11"/></svg>
+      Published view restored
+    </div>
+    <dialog id="visitor-reset-dialog" class="saved-map-view-dialog" aria-labelledby="visitor-reset-heading" aria-describedby="visitor-reset-summary visitor-reset-consequence">
+      <form method="dialog">
+        <h2 id="visitor-reset-heading">Reset to base map?</h2>
+        <p id="visitor-reset-summary">You’ll return to the published version of <strong id="visitor-reset-title"></strong>. Only your view will change.</p>
+        <div class="visitor-reset-layers">
+          <section id="visitor-removals">
+            <h3 id="visitor-removals-heading"></h3>
+            <ul id="visitor-removal-list"></ul>
+          </section>
+          <section id="visitor-restyles">
+            <h3 id="visitor-restyles-heading"></h3>
+            <ul id="visitor-restyle-list"></ul>
+          </section>
+        </div>
+        <p id="visitor-reset-consequence"></p>
+        <div class="saved-map-view-dialog-actions">
+          <button type="submit" value="cancel" class="secondary-button" autofocus>Cancel</button>
+          <button type="submit" value="reset" class="secondary-button is-danger">Reset to base map</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="published-map-delete-dialog" class="saved-map-view-dialog" aria-labelledby="published-map-delete-heading" aria-describedby="published-map-delete-warning">
       <form method="dialog">
         <h2 id="published-map-delete-heading">Delete <span id="published-map-delete-target"></span>?</h2>

@@ -974,6 +974,11 @@ for (const foreign of [false, true]) {
 
 test("shared viewer restores its starting presentation and never reads or writes author autosave", async () => {
   const view = createView(), storage = createStorage("private map"), visitorStorage = createStorage(), applied = [];
+  let changes;
+  let restored;
+  let color = "red";
+  const snapshots = () => records.map(({entry}) => ({...entry, label: entry.customName ?? entry.item.id,
+    legend: {kind: "fixed", symbol: {stroke: color}}}));
   const saved = emptySavedMap(10, 20, 6);
   const layer = { catalogItem: { collection: "vectors", id: "included" },
     visible: true, opacity: 0.6, style: { kind: "vector", definition: { color: "red" } },
@@ -983,9 +988,10 @@ test("shared viewer restores its starting presentation and never reads or writes
   const visitorControls = {version: 1, choices: {workspacePanels: true, catalog: true}};
   const publication = createNamedMapFixture({ ...saved, layers: [layer], visitorControls });
   const controller = createController({ ...publication.viewer, view, storage, visitorStorage,
+    onVisitorChanges: (current, reset) => { changes = current; restored = reset; },
     setTimer: setImmediate, clearTimer: clearImmediate,
     viewport: { snapshot: () => position, restore: value => { position = value; } },
-    mapLayers: { retainedRecords: records, commitStaged: staged => records.push(...staged.map(item => item.record)),
+    mapLayers: { retainedRecords: records, snapshots, commitStaged: staged => records.push(...staged.map(item => item.record)),
       setLegendIncluded(key, value) { records.find(record => record.entry.key === key).entry.legendIncluded = value; } },
     catalogItems: { get: async identity => identity },
     catalogVisualization: {
@@ -993,13 +999,30 @@ test("shared viewer restores its starting presentation and never reads or writes
       stage: async (item, presentation) => ({ record: { entry: { item, ...presentation }, adapter: {
         applySavedState: (_record, style) => applied.push(style),
         applyFilterState: (_record, filter) => applied.push(filter),
-        exportSavedState: () => layer.style,
+        exportSavedState: () => ({kind: "vector", definition: {color}}),
       } } }),
     }, viewerVersion: "0.6.0", viewerOrigin: "https://viewer.example",
   });
   await controller.restoreStartupView();
   assert.equal(records.length, 1);
+  assert.deepEqual(changes, {added: [], restyled: []});
+  assert.equal(restored, false);
   records[0].entry.visible = false;
+  controller.updateVisitorChanges(snapshots());
+  assert.deepEqual(changes.restyled, []);
+  color = "blue";
+  controller.updateVisitorChanges(snapshots());
+  assert.equal(changes.restyled[0].published.legend.symbol.stroke, "red");
+  assert.equal(changes.restyled[0].current.legend.symbol.stroke, "blue");
+  records[0].entry.opacity = 0.3;
+  controller.updateVisitorChanges(snapshots());
+  assert.equal(changes.restyled.length, 1, "one change per published row");
+  color = "red";
+  controller.updateVisitorChanges(snapshots());
+  assert.equal(changes.restyled.length, 1, "opacity alone differs");
+  records[0].entry.opacity = 0.6;
+  controller.updateVisitorChanges(snapshots());
+  assert.deepEqual(changes.restyled, []);
   position = emptySavedMap(0, 0, 2).viewport;
   controller.scheduleRemember();
   await flushAsyncWork();
@@ -1025,11 +1048,15 @@ test("shared viewer restores its starting presentation and never reads or writes
   controller.flushWorkspace();
   await controller.restoreStartupView();
   assert.deepEqual(records.map(record => record.entry.visible), [false, true], "a quick reload keeps just the visitor's change");
+  assert.deepEqual(changes.added.map(row => row.label), ["My roads"]);
+  assert.deepEqual(changes.restyled, [], "the new published opacity is the baseline");
   controller.scheduleRemember();
   await controller.resetView();
   await flushAsyncWork();
   assert.deepEqual(records.map(record => record.entry.item.id), ["included"]);
   assert.equal(visitorStorage.read(), null);
+  assert.equal(restored, true);
+  assert.deepEqual(changes, {added: [], restyled: []});
   assert.equal(publication.record.revision, 1);
   assert.deepEqual([storage.reads, storage.writes.length, storage.clears], [0, 0, 0]);
   assert.equal(storage.serialized, "private map");

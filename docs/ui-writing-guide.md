@@ -342,6 +342,10 @@ Use **Deleted** after removal.
   **Visitor access** sets what visitors can use. Give visitors the shared
   link. Explain that anyone with the private link can edit or delete the
   map. Drawings keep their own editing permissions.
+- On a published map, **Reset to base map** restores the published view
+  for one visitor. Identify layers **Added by you** separately from layers
+  marked **Style changed**. Explain which layers leave the map and that
+  uploaded files are kept.
 - In **Planning**, a **planning tool** defines the available choices.
   An **intervention** is one choice, such as planting trees. A **scenario**
   records which intervention, if any, is assigned to each parcel. Use

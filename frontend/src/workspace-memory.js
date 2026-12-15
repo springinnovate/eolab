@@ -39,7 +39,7 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
         document.querySelector("#workspace-privacy").textContent =
             "This also saves your personal workspace. Anyone using this browser profile can reopen saved layers if they have access.";
         document.querySelector("#workspace-help").textContent =
-            "Save your personal workspace and the layers you add to each shared map in this browser. Reset map removes your additions from this map only.";
+            "Save your personal workspace and the layers you add to each shared map in this browser. Reset to base map removes your additions from this map only.";
     }
     /** Latest serialized values in this tab, including edits made before opting in.
      * @type {Map<WorkspaceStore, string>}

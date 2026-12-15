@@ -115,6 +115,8 @@ export class SavedMapViewDomView {
      * @param {Document} documentContext Application document.
      * @param {Object} [browserContext] Injected browser interfaces.
      * @param {boolean} [browserContext.privateEditor=false] Offer deletion after a private edit link loads.
+     * @param {(doc:Document,legend:Object,opacity:number)=>Element|null} [browserContext.buildLegendSwatch]
+     * Draw the same layer key used in Map layers for reset review.
      * @param {{href:string}} [browserContext.locationContext] Current location.
      * @param {{writeText:(value:string)=>Promise<void>}} [browserContext.clipboard]
      * Clipboard writer, when browser permissions permit it.
@@ -123,6 +125,7 @@ export class SavedMapViewDomView {
         documentContext = globalThis.document,
         {
             privateEditor = false,
+            buildLegendSwatch,
             locationContext = globalThis.location,
             clipboard = globalThis.navigator?.clipboard,
         } = {}
@@ -133,6 +136,14 @@ export class SavedMapViewDomView {
         this.openPublishButton = documentContext.querySelector("#open-publish-map");
         this.resetButton = documentContext.querySelector("#reset-map-view");
         this.resetTitle = this.resetButton.title;
+        this.buildLegendSwatch = buildLegendSwatch;
+        this.visitorNotice = documentContext.querySelector("#visitor-map-changes");
+        this.visitorSummary = documentContext.querySelector("#visitor-map-summary");
+        this.reviewReset = documentContext.querySelector("#review-visitor-reset");
+        this.resetDialog = documentContext.querySelector("#visitor-reset-dialog");
+        this.restoredNotice = documentContext.querySelector("#published-view-restored");
+        /** @type {import("./controller.js").VisitorChanges} */
+        this.visitorChanges = {added: [], restyled: []};
         this.resetDrawingNotice = documentContext.querySelector("#reset-drawing-notice");
         this.resetLabel = documentContext.querySelector("#reset-map-label");
         this.undoLabel = documentContext.querySelector("#undo-reset-label");
@@ -224,6 +235,14 @@ export class SavedMapViewDomView {
             cancelDestination: () => this.destinationDialog.close(),
             clearDestination: () => { this.destinationLink.value = ""; },
             resetOrUndo: onResetOrUndo,
+            reviewReset: () => {
+                this.#renderResetReview();
+                this.resetDialog.returnValue = "cancel";
+                this.resetDialog.showModal();
+            },
+            confirmReset: () => {
+                if (this.resetDialog.returnValue === "reset") onResetOrUndo();
+            },
             showUnavailable: () => onShowUnavailableLayers(),
             removeUnavailable: index => onRemoveUnavailableLayer(index),
             askToDelete: () => {
@@ -279,6 +298,8 @@ export class SavedMapViewDomView {
         this.destinationCancel.addEventListener("click", this.handlers.cancelDestination);
         this.destinationDialog.addEventListener("close", this.handlers.clearDestination);
         this.resetButton.addEventListener("click", this.handlers.resetOrUndo);
+        this.reviewReset.addEventListener("click", this.handlers.reviewReset);
+        this.resetDialog.addEventListener("close", this.handlers.confirmReset);
         this.unavailableButton.addEventListener("click", this.handlers.showUnavailable);
         this.publishForm.addEventListener("submit", this.handlers.publish);
         this.publishTitle.addEventListener("input", this.handlers.title);
@@ -614,6 +635,77 @@ export class SavedMapViewDomView {
         this.publishUrl.select();
     }
 
+    /** Show the changes to this visitor's map and replace the immediate reset action with a review.
+     * @param {import("./controller.js").VisitorChanges} changes Current additions and edited published styles.
+     * @param {boolean} restored Whether a confirmed reset just succeeded without warnings.
+     * @return {void}
+     */
+    showVisitorChanges(changes, restored) {
+        this.visitorChanges = changes;
+        const {added, restyled} = changes;
+        const summary = [];
+        if (added.length) summary.push(formatCount(added.length, "layer") + " added");
+        if (restyled.length) summary.push(formatCount(restyled.length, "style") + " changed");
+        const text = summary.join(" · ");
+        if (text !== this.visitorSummary.textContent) this.visitorSummary.textContent = text;
+        this.visitorNotice.hidden = !text;
+        this.resetButton.hidden = Boolean(text);
+        if (this.resetDialog.open) {
+            if (text) this.#renderResetReview();
+            else this.resetDialog.close("cancel");
+        }
+        if (restored || text) {
+            clearTimeout(this.restoredTimer);
+            this.restoredNotice.hidePopover();
+            if (restored && !text) {
+                this.restoredNotice.showPopover();
+                this.restoredTimer = setTimeout(() => this.restoredNotice.hidePopover(), 3200);
+            }
+        }
+    }
+
+    /** List each affected row before reset, even if hidden or currently unavailable.
+     * @return {void}
+     */
+    #renderResetReview() {
+        const {added, restyled} = this.visitorChanges;
+        const doc = this.document;
+        doc.querySelector("#visitor-reset-title").textContent = doc.querySelector("#app-title").textContent;
+        doc.querySelector("#visitor-removals").hidden = !added.length;
+        doc.querySelector("#visitor-removals-heading").textContent = "Remove " + formatCount(added.length, "layer") + " from your map";
+        doc.querySelector("#visitor-removal-list").replaceChildren(...added.map(row => this.#resetRow(row)));
+        doc.querySelector("#visitor-restyles").hidden = !restyled.length;
+        doc.querySelector("#visitor-restyles-heading").textContent = restyled.length === 1
+            ? "Restore the published style" : "Restore the published styles";
+        doc.querySelector("#visitor-restyle-list").replaceChildren(...restyled.map(row => this.#resetRow(row)));
+        doc.querySelector("#visitor-reset-consequence").textContent = added.length
+            ? "Your uploaded files won’t be deleted. You can’t undo this reset."
+            : "No layers will be removed. You can’t undo this reset.";
+    }
+
+    /** Pair a layer name with its current swatch and, for a style reset, its published swatch.
+     * @param {import("./controller.js").VisitorLayerChange} change One layer in the reset review.
+     * @return {HTMLLIElement} A list entry using the full layer label.
+     */
+    #resetRow({label, current, published}) {
+        const item = this.document.createElement("li");
+        for (const sample of [current, published]) {
+            if (!sample?.legend) continue;
+            const graphic = this.buildLegendSwatch(this.document, sample.legend, sample.opacity);
+            if (!graphic) continue;
+            const key = this.document.createElement("span");
+            key.className = "map-layer-color-key";
+            key.setAttribute("aria-hidden", "true");
+            key.append(graphic);
+            if (item.children.length) item.append("→");
+            item.append(key);
+        }
+        const name = this.document.createElement("span");
+        name.textContent = label;
+        item.append(name);
+        return item;
+    }
+
     /** Keep Publish map and Reset map beside workspace settings when the map has no panel footer.
      * @param {boolean} hasPanel Whether the visitor can open Add data or Map layers.
      * @returns {void}
@@ -851,6 +943,7 @@ export class SavedMapViewDomView {
         }
         this.openPublishButton.disabled = busy;
         this.resetButton.disabled = busy;
+        this.reviewReset.disabled = busy;
         this.unavailableButton.disabled = busy;
         this.openPublishButton.setAttribute("aria-busy", String(busy));
         this.resetButton.setAttribute("aria-busy", String(busy));
@@ -863,6 +956,7 @@ export class SavedMapViewDomView {
      */
     unbind() {
         this.#modelRequests.clear();
+        clearTimeout(this.restoredTimer);
         this.#setCancelBlocked(false);
         if (this.handlers !== null) {
             this.openPublishButton.removeEventListener("click", this.handlers.openPublication);
@@ -873,6 +967,8 @@ export class SavedMapViewDomView {
             this.destinationDialog.removeEventListener("cancel", this.blockCancel);
             this.destinationLink.value = "";
             this.resetButton.removeEventListener("click", this.handlers.resetOrUndo);
+            this.reviewReset.removeEventListener("click", this.handlers.reviewReset);
+            this.resetDialog.removeEventListener("close", this.handlers.confirmReset);
             this.unavailableButton.removeEventListener("click", this.handlers.showUnavailable);
             this.publishForm.removeEventListener("submit", this.handlers.publish);
             this.publishTitle.removeEventListener("input", this.handlers.title);

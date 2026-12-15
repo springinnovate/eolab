@@ -17,10 +17,40 @@ const REMEMBER_DEBOUNCE_MILLISECONDS = 350;
  * Track which rows came from the publisher so only the visitor's own additions are saved.
  * @typedef {Object} VisitorWorkspace
  * @property {ReturnType<typeof resolveVisitorControls>} controls Current publisher choices.
- * @property {Set<string>} publishedKeys Runtime keys of the publisher's rows.
+ * @property {Map<string,PublishedStyle|null>} publishedStyles Publisher rows by runtime key. Styles are captured after the batch is attached.
  * @property {number} addedCount Number of private rows before the published rows during restore.
  * @property {string} lastLayers Last private layer list seen in this tab, excluding volatile timestamps.
  */
+
+/**
+ * @typedef {{opacity:number,legend?:Object}} LayerSwatch Colors and opacity used by Map layers.
+ * @typedef {{signature:string,swatch:LayerSwatch}} PublishedStyle Initial appearance of one restored row.
+ * @typedef {{key:string|null,label:string,current?:LayerSwatch,published?:LayerSwatch}} VisitorLayerChange
+ * One row affected by reset. Unavailable additions have a saved label but no runtime key or swatch.
+ * @typedef {{added:VisitorLayerChange[],restyled:VisitorLayerChange[]}} VisitorChanges
+ * Layers to remove and published styles to restore, in map order.
+ */
+
+/** Compare the active saved appearance independently of visibility, filters and editor history.
+ * @param {Object} record Attached published layer with its source adapter.
+ * @return {string} Stable representation of its style and layer opacity.
+ */
+function appearanceSignature(record) {
+    const style = record.adapter.exportSavedState(record);
+    const active = style.kind === "raster"
+        ? (style.mode === "categorical" ? style.categorical : style.continuous.definition)
+        : style;
+    return layerSettingsJson([record.entry.opacity, active]);
+}
+
+/** Return the same saved label for an unavailable layer in review and reset.
+ * @param {Object} layer Saved layer without an attached source.
+ * @return {string} Custom name, source label or source kind.
+ */
+function unavailableLayerLabel(layer) {
+    return layer.customName ?? layer.resultName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
+        (layer.pinId ? "Saved raster" : layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result");
+}
 
 /**
  * Check a private addition against the current map's available sources. View runs
@@ -92,6 +122,8 @@ export class SavedMapViewController {
      * @param {(title:string,subtitle:string)=>void} [configuration.applyMapHeading] Display a loaded map's identity.
      * @param {(settings:import("../visitor-controls.js").VisitorControls|undefined)=>void}
      * [configuration.applyVisitorControls] Apply a validated public map's choices before restoring its layers.
+     * @param {(changes:VisitorChanges,restored:boolean)=>void} [configuration.onVisitorChanges]
+     * Present the visitor's changes and indicate a completed reset without warnings.
      * @param {{snapshot:()=>string,restore:(id:string)=>Promise<string|null>}} [configuration.basemap] Public basemap interface.
      * @param {{snapshot:()=>{visible:boolean,collapsed:boolean},restore:(state:Object)=>void}|null} [configuration.mapLegend] Map legend presentation preferences.
      * @param {()=>Date} [configuration.clock] Creation-time provider.
@@ -135,6 +167,7 @@ export class SavedMapViewController {
         listPublisherModels = async () => [],
         applyMapHeading = () => {},
         applyVisitorControls = () => {},
+        onVisitorChanges,
         basemap = { snapshot: () => "detailed", restore: async () => null },
         mapLegend = null,
         clock = () => new Date(),
@@ -194,6 +227,7 @@ export class SavedMapViewController {
         this.editorModelRequest = null;
         this.applyMapHeading = applyMapHeading;
         this.applyVisitorControls = applyVisitorControls;
+        this.onVisitorChanges = onVisitorChanges;
         this.basemap = basemap;
         this.mapLegend = mapLegend;
         /** @type {{snapshot:Object,choices:Object[],target:import("./api-client.js").ReplacementTarget|null}|null}
@@ -354,11 +388,11 @@ export class SavedMapViewController {
             if (this.destroyed || generation !== this.restoreGeneration) return;
             if (!this.editPublishedMap) this.applyVisitorControls(saved.view.visitorControls);
             this.applyMapHeading(saved.title, saved.subtitle);
-            this.visitorWorkspace = null;
-            const visitor = this.visitorStorage && {controls: resolveVisitorControls(saved.view.visitorControls),
-                publishedKeys: new Set(), addedCount: 0, lastLayers: "[]"};
+            const visitor = this.restoreSharedMap && !this.editPublishedMap
+                ? {controls: resolveVisitorControls(saved.view.visitorControls),
+                    publishedStyles: new Map(), addedCount: 0, lastLayers: "[]"} : null;
             let openingView = saved.view;
-            if (visitor && !reset) {
+            if (visitor && this.visitorStorage && !reset) {
                 const additions = this.#readVisitorLayers(saved.view, visitor);
                 visitor.addedCount = additions.length;
                 openingView = {...saved.view, layers: [...additions, ...saved.view.layers]};
@@ -376,6 +410,9 @@ export class SavedMapViewController {
             this.allowPublishing = true;
             if (reset) this.visitorStorage?.clear();
             this.view.showResults(report);
+            if (visitor && this.onVisitorChanges) {
+                this.#reportVisitorChanges(this.mapLayers.snapshots(), reset && report.loaded === total && !report.details.length);
+            }
             if (this.editPublishedMap) {
                 const complete = report.loaded === report.total && report.details.length === 0;
                 this.editorModelRequest = this.#loadPublisherModels();
@@ -557,6 +594,45 @@ export class SavedMapViewController {
         }
     }
 
+    /** Refresh the reset preview after a layer change, ignoring intermediate restoration frames.
+     * @param {Object[]} layers Current presentation snapshots in map order.
+     * @return {void}
+     */
+    updateVisitorChanges(layers) {
+        if (this.busy || this.destroyed || !this.visitorWorkspace || !this.onVisitorChanges) return;
+        this.#reportVisitorChanges(layers, false);
+    }
+
+    /** Capture published styles on first attachment and compare subsequent edits by row identity.
+     * @param {Object[]} layers Current presentation snapshots in the same order as retained records.
+     * @param {boolean} restored Whether a confirmed reset just finished without warnings.
+     * @return {void}
+     */
+    #reportVisitorChanges(layers, restored) {
+        const {publishedStyles} = this.visitorWorkspace;
+        const records = this.mapLayers.retainedRecords;
+        /** @type {VisitorChanges} */
+        const changes = {added: [], restyled: []};
+        for (const [index, {key, label, legend, opacity}] of layers.entries()) {
+            const current = {legend, opacity};
+            const published = publishedStyles.get(key);
+            if (published === undefined) {
+                changes.added.push({key, label, current});
+                continue;
+            }
+            const signature = appearanceSignature(records[index]);
+            if (published === null) {
+                publishedStyles.set(key, {signature, swatch: structuredClone(current)});
+            } else if (published.signature !== signature) {
+                changes.restyled.push({key, label, current, published: published.swatch});
+            }
+        }
+        for (const {layer, published, index} of this.unavailableLayers) {
+            if (!published) changes.added.splice(index, 0, {key: null, label: unavailableLayerLabel(layer)});
+        }
+        this.onVisitorChanges(changes, restored);
+    }
+
     /**
      * Remember map changes and retire reset undo when a new layer joins the map.
      *
@@ -605,7 +681,7 @@ export class SavedMapViewController {
         if (!layer?.calculatedFields?.length) return;
         let savedIndex = index;
         for (const entry of this.unavailableLayers) if (entry.index <= savedIndex) savedIndex += 1;
-        this.unavailableLayers.push({index: savedIndex, origin: this.viewerOrigin, published: this.visitorWorkspace?.publishedKeys.has(key),
+        this.unavailableLayers.push({index: savedIndex, origin: this.viewerOrigin, published: this.visitorWorkspace?.publishedStyles.has(key),
             layer: {...structuredClone(layer),
             isCustom: record.entry.isCustom, ...(record.entry.legendIncluded === false ? {legendIncluded: false} : {})}});
         this.unavailableLayers.sort((left, right) => left.index - right.index);
@@ -621,8 +697,7 @@ export class SavedMapViewController {
     showUnavailableLayers() {
         if (this.busy || this.destroyed) return;
         this.view.showUnavailableLayers(this.unavailableLayers.map(({index, layer, origin}) => ({index,
-            label: layer.customName ?? layer.resultName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
-                (layer.pinId ? "Saved raster" : layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result"),
+            label: unavailableLayerLabel(layer),
             sourceSite: origin === this.viewerOrigin ? null : origin,
             fields: (layer.calculatedFields ?? []).map(field => field.name)})));
     }
@@ -642,6 +717,7 @@ export class SavedMapViewController {
         for (const entry of this.unavailableLayers) if (entry.index > index) entry.index -= 1;
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
         this.showUnavailableLayers();
+        if (this.visitorWorkspace && this.onVisitorChanges) this.updateVisitorChanges(this.mapLayers.snapshots());
         this.scheduleRemember();
     }
 
@@ -988,7 +1064,7 @@ export class SavedMapViewController {
         const records = this.mapLayers.retainedRecords;
         const retainedLayers = [];
         for (const record of records) {
-            if (visitor?.publishedKeys.has(record.entry.key)) continue;
+            if (visitor?.publishedStyles.has(record.entry.key)) continue;
             const layer = this.#exportRetainedLayer(record);
             if (!layer || (visitor && !allowsVisitorLayer(layer, visitor.controls))) continue;
             if (choices && layer.style?.kind === "raster" && !isWorkspaceOnlyResult(layer)) {
@@ -1138,7 +1214,7 @@ export class SavedMapViewController {
         }
         for (const [index, result] of preparations.entries()) {
             const key = result.key ?? result.staged?.record.entry.key;
-            if (key && visitor && index >= visitor.addedCount) visitor.publishedKeys.add(key);
+            if (key && visitor && index >= visitor.addedCount) visitor.publishedStyles.set(key, null);
             if (key) this.mapLayers.setLegendIncluded(key, savedMapView.layers[index].legendIncluded !== false);
             if (result.key && Object.hasOwn(savedMapView.layers[index], "isCustom")) {
                 this.mapLayers.setCustomLayer(result.key, savedMapView.layers[index].isCustom);
@@ -1333,7 +1409,7 @@ export class SavedMapViewController {
      * @return {void}
      */
     #queueRemember() {
-        if ((!this.storage && !this.visitorWorkspace) || this.destroyed || this.keepUnsupportedMap) return;
+        if ((!this.storage && !(this.visitorWorkspace && this.visitorStorage)) || this.destroyed || this.keepUnsupportedMap) return;
         this.rememberGeneration += 1;
         const generation = this.rememberGeneration;
         if (this.rememberTimer !== null) {
