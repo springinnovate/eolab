@@ -1,5 +1,6 @@
 import { buildLegendSwatch, buildLegendContents } from "./legend-view.js";
 
+import { LayerStyleBrush } from "./style-brush.js";
 import { createLayerActionIcon } from "./action-icon.js";
 import { getLayerNamesWithSuffix } from "./layer-stack.js";
 
@@ -45,7 +46,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {LayerLegend|null} legend Owner-supplied legend appearance.
  * @property {boolean} [legendIncluded] Include in the map legend unless false.
  * @property {boolean} [styleEditingEnabled] Whether to offer appearance and clipboard actions.
- * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,sourceLabel:string|null,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
+ * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,pasted?:boolean,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
  * @property {string|null} error Visible layer failure, when present.
  * @property {string|null} [sourceName] Current source name for resetting custom names; null for owner-specific editors.
  * @property {string|null} [customName] Editable text chosen for this layer.
@@ -104,8 +105,9 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(layer: MapLayerStackSnapshot) => void} onInfo Open information for the displayed view.
  * @property {(layer: MapLayerStackSnapshot) => void} [onShareLayer] Share this catalog view or drawing with another person's map.
  * @property {(id:string)=>void} [onGroupAction] Open the owner-supplied group action through composition.
- * @property {(key: string) => void} onCopyStyle Copy one retained layer style.
- * @property {(key: string) => void} onPasteStyle Paste onto one retained layer.
+ * @property {(key:string)=>MapLayerStackSnapshot[]|null} onCopyStyle Copy a style and return current targets, or null on failure.
+ * @property {()=>MapLayerStackSnapshot[]} onExitStyleBrush Discard the copy and return ordinary layer rows.
+ * @property {(key:string)=>Promise<boolean>} onPasteStyle Apply the copied appearance and report success.
  * @property {(key: string, visible: boolean) => void} onVisibility Change
  * map visibility.
  * @property {(key:string,included:boolean)=>void} onLegendInclusion Include a layer in the on-map legend.
@@ -151,6 +153,8 @@ export class MapLayerStackView {
     constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
+        /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
+        this.styleBrush = null;
         this.onLassoHere = onLassoHere;
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
@@ -388,6 +392,8 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.styleBrush?.destroy();
+        this.styleBrush = null;
         this.#hideActionTooltip();
         this.documentContext.removeEventListener("keydown", this.onTooltipKeydown, true);
         this.documentContext.removeEventListener("scroll", this.onDocumentScroll, true);
@@ -410,7 +416,7 @@ export class MapLayerStackView {
      * explicit focus after reordering or removal may still bring its target into view.
      * Details and legends retain expansion; focus returns to the visible legend control when
      * its Legend button has been replaced by the full graphic.
-     * Clipboard actions keep the visible row stationary and remain focusable when unavailable.
+     * Keep the active brush target stationary and focusable even when a paste is unavailable.
      *
      * @param {MapLayerStackSnapshot[]} layers Owner-supplied layer snapshots and retained controls.
      * @param {string|null} activeKey Active layer key.
@@ -429,7 +435,7 @@ export class MapLayerStackView {
         this.#hideActionTooltip();
         if (this.#addition && !layers.some(layer => layer.key === this.#addition.key)) this.#clearAddition();
         this.layerRows.clear();
-        const preserveViewport = (requestedFocus === null || ["visibility", "copy-style", "paste-style"].includes(requestedFocus.action)) &&
+        const preserveViewport = (requestedFocus === null || ["visibility", "style-target", "name"].includes(requestedFocus.action)) &&
             layers.length === this.layers.length &&
             layers.every((layer, index) => layer.key === this.layers[index].key);
         const scrollTop = this.scrollContainer.scrollTop;
@@ -491,6 +497,7 @@ export class MapLayerStackView {
             name.tabIndex = 0;
             name.dataset.layerKey = layer.key; name.dataset.layerAction = "group-name";
             this.#rememberFocusTarget(focusTargets, name);
+            heading.inert = Boolean(this.styleBrush);
             heading.append(name);
             if (layer.group.actionLabel && this.allowRemoval) {
                 const action = this.#button(layer.group.actionLabel, `${layer.group.actionLabel}: ${layer.group.label}`,
@@ -517,9 +524,8 @@ export class MapLayerStackView {
         if (retainRemovalFocus && !requestedFocus) focusedControl.focus({ preventScroll: true });
         else if (retainLocalFocus) focusedControl.focus({ preventScroll: true });
         else if (retainedFocus !== null) {
-            let focusTarget = focusTargets.get(
-                `${retainedFocus.key}\u0000${retainedFocus.action}`
-            );
+            const action = this.styleBrush ? "style-target" : retainedFocus.action;
+            let focusTarget = focusTargets.get(`${retainedFocus.key}\u0000${action}`);
             if (!focusTarget || focusTarget.disabled) {
                 focusTarget = focusTargets.get(
                     `${retainedFocus.key}\u0000style`
@@ -537,6 +543,7 @@ export class MapLayerStackView {
             if (details?.panel.contains(focusTarget)) this.#toggleDetails(retainedFocus.key, true);
             focusTarget?.focus({ preventScroll: preserveViewport || retainedFocus.action === "remove" });
         }
+        this.styleBrush?.refresh();
     }
 
     /**
@@ -696,7 +703,7 @@ export class MapLayerStackView {
         row.dataset.layerKey = layer.key;
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
-        row.classList.toggle("is-just-added", this.#addition?.key === layer.key);
+        row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
             this.keyboardDrag?.key === layer.key
@@ -911,17 +918,50 @@ export class MapLayerStackView {
             error.textContent = layer.error;
             row.append(error);
         }
+        if (this.styleBrush) {
+            const source = layer.key === this.styleBrush.source.key;
+            if (source || layer.styleClipboard.pasted) {
+                kind.textContent += source ? " · Style copied" : " · Style pasted";
+                kind.classList.add(source ? "is-style-source" : "is-style-pasted");
+            }
+            const brush = this.styleBrush;
+            const target = brush.addTarget(layer, row, accessibleName, async () => {
+                if (await this.handlers.onPasteStyle(layer.key) && brush === this.styleBrush) {
+                    this.layerRows.get(layer.key)?.row.querySelector(".map-layer-color-key")?.classList.add("is-freshly-pasted");
+                }
+            });
+            this.#rememberFocusTarget(focusTargets, target);
+        }
         return row;
+    }
+
+    /** Activate the brush after copying succeeds, or leave the menu open to show the error.
+     * @param {MapLayerStackSnapshot} layer Source layer at copy time.
+     * @param {PointerEvent} event Activation of Copy style.
+     * @return {void}
+     */
+    #copyStyle(layer, event) {
+        const layers = this.handlers?.onCopyStyle(layer.key);
+        if (!layers) return;
+        this.#toggleDetails(layer.key, false);
+        this.styleBrush = new LayerStyleBrush(this.documentContext, this.list, layer, event, () => {
+            const focus = this.#readFocusedAction();
+            this.styleBrush.destroy();
+            this.styleBrush = null;
+            this.render(this.handlers.onExitStyleBrush(), this.activeKey,
+                focus?.action === "style-target" ? {key: focus.key, action: "name"} : null);
+        });
+        this.render(layers, this.activeKey, {key: layer.key, action: "style-target"});
     }
 
     /**
      * Use the swatch to open the appearance editor, or show “Style” when no swatch is available.
-     * Add the layer's copy and paste controls according to clipboard compatibility.
+     * Offer Copy style in More actions for layers with an exportable appearance.
      * @param {MapLayerStackSnapshot} layer Layer and clipboard compatibility.
      * @param {string} accessibleName Layer name and type used by action labels.
      * @param {HTMLElement|null} stylePreview Decorative legend key for the Style button.
      * @param {Map<string,HTMLElement>} focusTargets Keyboard destinations after the card refreshes.
-     * @param {HTMLElement} row Visible swatch and compatible Paste destination.
+     * @param {HTMLElement} row Row containing the visible swatch.
      * @param {HTMLElement} details Menu containing Copy and its explanation.
      * @return {void}
      */
@@ -935,27 +975,13 @@ export class MapLayerStackView {
         }
         style.setAttribute("aria-controls", "layer-style-editor");
         style.setAttribute("aria-expanded", String(layer.key === this.styleTarget));
-        const clipboard = layer.styleClipboard ?? {
-            canCopy: false,
-            canPaste: false,
-            pasting: false,
-            sourceLabel: null,
-            pasteReason: "Pasting styles is unavailable for this layer.",
-        };
+        const canCopy = layer.styleClipboard?.canCopy;
         row.append(style);
         const copyStyle = this.#button("Copy style", `Copy style from ${accessibleName}`, layer.key, "copy-style",
-            () => { if (clipboard.canCopy) this.handlers?.onCopyStyle(layer.key); }, focusTargets);
-        copyStyle.setAttribute("aria-disabled", String(!clipboard.canCopy));
-        details.append(copyStyle, this.#buildActionTooltip(copyStyle, clipboard.canCopy
+            event => { if (canCopy) this.#copyStyle(layer, event); }, focusTargets);
+        copyStyle.setAttribute("aria-disabled", String(!canCopy));
+        details.append(copyStyle, this.#buildActionTooltip(copyStyle, canCopy
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
-        if (clipboard.canPaste || clipboard.pasting) {
-            const paste = this.#button("Paste style", `Paste style onto ${accessibleName}`, layer.key, "paste-style",
-                () => { if (clipboard.canPaste && !clipboard.pasting) this.handlers?.onPasteStyle(layer.key); }, focusTargets);
-            paste.setAttribute("aria-disabled", String(clipboard.pasting));
-            paste.setAttribute("aria-busy", String(clipboard.pasting));
-            row.append(paste, this.#buildActionTooltip(paste, clipboard.pasteReason ??
-                `Paste style and opacity from ${clipboard.sourceLabel}.`));
-        }
     }
 
     /** Give the layer name and More button one actions panel and restore its state after a refresh.
@@ -1038,6 +1064,7 @@ export class MapLayerStackView {
     setLassoTarget(key, keys, count) {
         if (key === null && this.lasso.key === null) return;
         this.lasso = {key, keys, count};
+        if (this.styleBrush) return;
         const eligible = new Set(keys);
         for (const [id, {row, kind, label}] of this.layerRows) {
             const active = key === id;
@@ -1764,7 +1791,7 @@ export class MapLayerStackView {
      * @param {string} accessibleName Full accessible name.
      * @param {string} key Stable layer key.
      * @param {string} action Stable focus action.
-     * @param {() => void} callback Intent callback.
+     * @param {(event:PointerEvent) => void} callback Intent callback.
      * @param {Map<string,Element>} [focusTargets] Register controls that need focus restored after a row rebuild.
      * @param {string|null} [iconAction=action] Action whose icon to display, or null for a label or swatch only.
      * @return {HTMLButtonElement} Configured button.

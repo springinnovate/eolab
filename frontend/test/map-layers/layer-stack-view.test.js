@@ -432,21 +432,20 @@ test("shared viewer omits removal but retains included-layer interaction tools",
   const view = new MapLayerStackView(documentContext, { allowRemoval: false });
   const calls = [];
   view.bind({ onStyle: key => calls.push(key), onAllVisibility: visible => calls.push(visible) });
-  view.render(LAYERS.map(layer => ({...layer, canAddView: true,
-    styleClipboard: {...layer.styleClipboard, canPaste: true, sourceLabel: "Copied source"}})), LAYERS[0].key);
+  view.render(LAYERS.map(layer => ({...layer, canAddView: true})), LAYERS[0].key);
   const list = documentContext.querySelector("#raster-layer-list");
   for (const action of ["remove", "menu-remove"]) {
     assert.equal(list.querySelector(`[data-layer-action="${action}"]`), null);
   }
   assert.throws(() => actionControl(list, "add-view"), /expected one add-view/);
   actionControl(list.children[0], "style").dispatchEvent(new Event("click"));
-  for (const action of ["info", "zoom", "visibility", "copy-style", "paste-style"]) {
+  for (const action of ["info", "zoom", "visibility", "copy-style"]) {
     actionControl(list.children[0], action);
   }
   documentContext.querySelector("#map-layers-hide-all").dispatchEvent(new Event("click"));
   assert.deepEqual(calls, [LAYERS[0].key, false]);
   view.render(LAYERS.map(layer => ({ ...layer, styleEditingEnabled: false })), LAYERS[0].key);
-  for (const action of ["style", "copy-style", "paste-style"]) {
+  for (const action of ["style", "copy-style"]) {
     assert.throws(() => actionControl(list.children[0], action), /expected one/);
   }
   for (const action of ["visibility", "zoom", "legend"]) actionControl(list.children[0], action);
@@ -591,21 +590,21 @@ test("calculator and clipboard explanations share focus, dismissal and viewport 
   t.mock.timers.enable({apis: ["setTimeout"]});
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const layer = {...LAYERS[0], datasetKind: "vector", canCalculateFields: true,
-    styleClipboard: {...LAYERS[0].styleClipboard, canPaste: true, sourceLabel: "Source"}};
+    styleClipboard: {...LAYERS[0].styleClipboard, canCopy: true}};
   view.render([layer], layer.key);
   const row = view.list.children[0];
-  const paste = actionControl(row, "paste-style"), calculator = actionControl(row, "field-calculator");
-  const pasteHelp = actionTooltip(row, "paste-style"), calculatorHelp = actionTooltip(row, "field-calculator");
-  paste.focus();
-  paste.dispatchEvent(new Event("focus"));
-  assert.equal(pasteHelp.hidden, false);
+  const copy = actionControl(row, "copy-style"), calculator = actionControl(row, "field-calculator");
+  const copyHelp = actionTooltip(row, "copy-style"), calculatorHelp = actionTooltip(row, "field-calculator");
+  copy.focus();
+  copy.dispatchEvent(new Event("focus"));
+  assert.equal(copyHelp.hidden, false);
   calculator.focus();
-  paste.dispatchEvent(new Event("blur"));
+  copy.dispatchEvent(new Event("blur"));
   calculator.dispatchEvent(new Event("focus"));
   calculator.dispatchEvent(new Event("pointerenter"));
   calculator.dispatchEvent(new Event("pointerleave"));
   t.mock.timers.tick(100);
-  assert.equal(pasteHelp.hidden, true);
+  assert.equal(copyHelp.hidden, true);
   assert.equal(calculatorHelp.hidden, false, "pointer crossing retains the focused calculator explanation");
   assert.equal(elementsByClass(row, "map-layer-action-tooltip").filter(tooltip => !tooltip.hidden).length, 1);
   doc.defaultView.dispatchEvent(new Event("resize"));
@@ -614,13 +613,13 @@ test("calculator and clipboard explanations share focus, dismissal and viewport 
   calculator.dispatchEvent(new Event("blur"));
   calculator.dispatchEvent(new Event("pointerenter"));
   t.mock.timers.tick(90);
-  paste.dispatchEvent(new Event("pointerenter"));
+  copy.dispatchEvent(new Event("pointerenter"));
   t.mock.timers.tick(80);
   assert.equal(calculatorHelp.hidden, true, "a clipboard hover cancels the calculator's pending explanation");
-  assert.equal(pasteHelp.hidden, false);
+  assert.equal(copyHelp.hidden, false);
   view.unbind();
   t.mock.timers.tick(100);
-  assert.equal(pasteHelp.hidden, true);
+  assert.equal(copyHelp.hidden, true);
   assert.equal(calculatorHelp.hidden, true);
 });
 
@@ -855,7 +854,6 @@ const LAYERS = [
       canCopy: true,
       canPaste: false,
       pasting: false,
-      sourceLabel: null,
       pasteReason: "Copy a layer style before pasting.",
     },
     error: null,
@@ -879,7 +877,6 @@ const LAYERS = [
       canCopy: true,
       canPaste: false,
       pasting: false,
-      sourceLabel: null,
       pasteReason: "Copy a layer style before pasting.",
     },
     error: null,
@@ -903,7 +900,6 @@ const LAYERS = [
       canCopy: true,
       canPaste: false,
       pasting: false,
-      sourceLabel: null,
       pasteReason: "Copy a layer style before pasting.",
     },
     error: "Statistics unavailable.",
@@ -1248,48 +1244,36 @@ test("Download opens the requested raster view from its own More actions", () =>
   assert.throws(() => actionControl(unavailableRow, "download"), /expected one download/);
 });
 
-test("Paste appears on compatible rows and remains visible but inactive during a pending paste", () => {
+test("a disabled or unsuccessful copy leaves ordinary layer actions available", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc), actions = [];
-  view.bind({onCopyStyle: key => actions.push(["copy", key]), onPasteStyle: key => actions.push(["paste", key])});
-  const states = [
-    {canCopy: false, canPaste: false, pasting: false, sourceLabel: null, pasteReason: "Copy a style first."},
-    {canCopy: true, canPaste: false, pasting: false, sourceLabel: "Raster", pasteReason: "A raster style cannot be pasted onto a vector."},
-    {canCopy: true, canPaste: true, pasting: false, sourceLabel: "Raster", pasteReason: "Paste style from Raster."},
-    {canCopy: true, canPaste: false, pasting: true, sourceLabel: "Raster", pasteReason: "Pasting style onto Temperature."},
-  ];
-  for (const styleClipboard of states) {
-    view.render([{...LAYERS[0], styleClipboard}], null);
-    const row = doc.querySelector("#raster-layer-list").children[0];
-    assert.ok(elementsByClass(row, "map-layer-details")[0].contains(actionControl(row, "copy-style")));
-    if (styleClipboard.pasting || styleClipboard.canPaste) {
-      const paste = actionControl(row, "paste-style");
-      assert.ok(row.children.includes(paste), "Paste is directly reachable with More closed");
-      assert.equal(paste.getAttribute("aria-disabled"), String(styleClipboard.pasting));
-      assert.equal(paste.getAttribute("aria-busy"), String(styleClipboard.pasting));
-      assert.equal(actionTooltip(row, "paste-style").textContent, styleClipboard.pasteReason);
-      paste.dispatchEvent(new Event("click"));
-    } else {
-      assert.throws(() => actionControl(row, "paste-style"));
-    }
-    if (!styleClipboard.canCopy) actionControl(row, "copy-style").dispatchEvent(new Event("click"));
+  view.bind({onCopyStyle: key => { actions.push(key); return null; }});
+  for (const canCopy of [false, true]) {
+    view.render([{...LAYERS[0], styleClipboard: {canCopy}}], null);
+    const row = view.list.children[0];
+    const copy = actionControl(row, "copy-style");
+    assert.ok(elementsByClass(row, "map-layer-details")[0].contains(copy));
+    assert.equal(copy.getAttribute("aria-disabled"), String(!canCopy));
+    copy.dispatchEvent(new Event("click"));
+    assert.throws(() => actionControl(row, "style-target"));
+    assert.equal(actionControl(row, "visibility").disabled, false);
   }
-  assert.deepEqual(actions, [["paste", LAYERS[0].key]]);
+  assert.deepEqual(actions, [LAYERS[0].key]);
   view.unbind();
 });
 
 test("clipboard explanations debounce hover, open immediately on focus, and clean up on Escape, scrolling and rerender", t => {
   t.mock.timers.enable({apis: ["setTimeout"]});
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
-  view.render([{...LAYERS[0], styleClipboard: {...LAYERS[0].styleClipboard, canPaste: true, sourceLabel: "Source"}}], null);
+  view.render([{...LAYERS[0], styleClipboard: {...LAYERS[0].styleClipboard, canCopy: true}}], null);
   let row = doc.querySelector("#raster-layer-list").children[0];
-  let paste = actionControl(row, "paste-style");
-  const tooltip = actionTooltip(row, "paste-style");
-  paste.dispatchEvent(new Event("pointerenter"));
+  let copy = actionControl(row, "copy-style");
+  const tooltip = actionTooltip(row, "copy-style");
+  copy.dispatchEvent(new Event("pointerenter"));
   t.mock.timers.tick(79);
   assert.equal(tooltip.hidden, true);
   t.mock.timers.tick(1);
   assert.equal(tooltip.popoverOpen, true);
-  paste.dispatchEvent(new Event("pointerleave"));
+  copy.dispatchEvent(new Event("pointerleave"));
   tooltip.dispatchEvent(new Event("pointerenter"));
   t.mock.timers.tick(100);
   assert.equal(tooltip.hidden, false, "the explanation remains readable under the pointer");
@@ -1302,11 +1286,11 @@ test("clipboard explanations debounce hover, open immediately on focus, and clea
   assert.equal(workspaceEscapes, 0, "the same Escape must not collapse the contents panel");
   doc.dispatchEvent(interactionEvent("keydown", {key: "Escape"}));
   assert.equal(workspaceEscapes, 1, "a later Escape remains available to the owning workspace");
-  paste.focus();
-  paste.dispatchEvent(new Event("focus"));
+  copy.focus();
+  copy.dispatchEvent(new Event("focus"));
   assert.equal(tooltip.hidden, false, "keyboard focus does not wait for the hover delay");
-  paste.dispatchEvent(new Event("pointerenter"));
-  paste.dispatchEvent(new Event("pointerleave"));
+  copy.dispatchEvent(new Event("pointerenter"));
+  copy.dispatchEvent(new Event("pointerleave"));
   t.mock.timers.tick(100);
   assert.equal(tooltip.hidden, false, "a quick pointer crossing cannot hide a keyboard-focused explanation");
   tooltip.dispatchEvent(new Event("pointerenter"));
@@ -1314,23 +1298,23 @@ test("clipboard explanations debounce hover, open immediately on focus, and clea
   t.mock.timers.tick(100);
   assert.equal(tooltip.hidden, false, "leaving the tooltip also preserves its focused action's explanation");
   doc.querySelector("#map-layers-show-all").focus();
-  paste.dispatchEvent(new Event("blur"));
+  copy.dispatchEvent(new Event("blur"));
   assert.equal(tooltip.hidden, true, "moving keyboard focus away dismisses the explanation");
-  paste.dispatchEvent(new Event("focus"));
+  copy.dispatchEvent(new Event("focus"));
   doc.dispatchEvent(new Event("scroll"));
   assert.equal(tooltip.hidden, true);
-  paste.dispatchEvent(new Event("pointerenter"));
-  view.render([{...LAYERS[0], styleClipboard: {...LAYERS[0].styleClipboard, canPaste: true, sourceLabel: "Source"}}], null);
+  copy.dispatchEvent(new Event("pointerenter"));
+  view.render([{...LAYERS[0], styleClipboard: {...LAYERS[0].styleClipboard, canCopy: true}}], null);
   t.mock.timers.tick(100);
   assert.equal(tooltip.hidden, true, "a removed row cannot display a delayed explanation");
   row = doc.querySelector("#raster-layer-list").children[0];
-  paste = actionControl(row, "paste-style");
-  const nextTooltip = actionTooltip(row, "paste-style");
-  paste.dispatchEvent(interactionEvent("pointerdown", {pointerType: "touch"}));
+  copy = actionControl(row, "copy-style");
+  const nextTooltip = actionTooltip(row, "copy-style");
+  copy.dispatchEvent(interactionEvent("pointerdown", {pointerType: "touch"}));
   assert.equal(nextTooltip.hidden, false);
   doc.dispatchEvent(new Event("pointerdown"));
   assert.equal(nextTooltip.hidden, true);
-  paste.dispatchEvent(new Event("pointerenter"));
+  copy.dispatchEvent(new Event("pointerenter"));
   view.unbind();
   t.mock.timers.tick(100);
   assert.equal(nextTooltip.hidden, true, "destruction cancels pending hover work");
@@ -1598,8 +1582,7 @@ test("direct row actions forward stable identity", () => {
     onStyle: key => received.push(["style", key]),
     onZoom: key => received.push(["zoom", key]),
     onInfo: layer => received.push(["info", layer.key]),
-    onCopyStyle: key => received.push(["copy-style", key]),
-    onPasteStyle: key => received.push(["paste-style", key]),
+    onCopyStyle: key => { received.push(["copy-style", key]); return null; },
     onVisibility: (key, visible) => received.push(["visibility", key, visible]),
     onReorder: (key, targetIndex) => received.push(["reorder", key, targetIndex]),
     onRemove: key => received.push(["remove", key]),
@@ -1607,13 +1590,7 @@ test("direct row actions forward stable identity", () => {
   view.render([
     {
       ...LAYERS[0],
-      styleClipboard: {
-        canCopy: true,
-        canPaste: true,
-        pasting: false,
-        sourceLabel: "Vegetation health index",
-        pasteReason: "Paste the copied style.",
-      },
+      styleClipboard: {canCopy: true},
     },
     ...LAYERS.slice(1),
   ], null);
@@ -1622,7 +1599,6 @@ test("direct row actions forward stable identity", () => {
   actionControl(first, "zoom").dispatchEvent(new Event("click"));
   actionControl(first, "info").dispatchEvent(new Event("click"));
   actionControl(first, "copy-style").dispatchEvent(new Event("click"));
-  actionControl(first, "paste-style").dispatchEvent(new Event("click"));
   const visibility = actionControl(first, "visibility");
   visibility.checked = false;
   visibility.dispatchEvent(new Event("change"));
@@ -1632,14 +1608,13 @@ test("direct row actions forward stable identity", () => {
     ["zoom", "temperature"],
     ["info", "temperature"],
     ["copy-style", "temperature"],
-    ["paste-style", "temperature"],
     ["visibility", "temperature", false],
     ["remove", "moisture"],
   ]);
   assert.equal(doc.querySelector("#raster-layer-stack").hidden, false);
   view.unbind();
   actionControl(third, "remove").dispatchEvent(new Event("click"));
-  assert.equal(received.length, 7);
+  assert.equal(received.length, 6);
 });
 
 test("pointer dragging emits one atomic reorder with insertion feedback", () => {
@@ -1780,7 +1755,7 @@ test("the layer list leaves Escape to its owning workspace", () => {
   view.unbind();
 });
 
-test("visibility, clipboard and background updates keep the visible row stationary across layout changes", () => {
+test("visibility and background updates keep the visible row stationary across layout changes", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const list = doc.querySelector("#raster-layer-list"), scroller = doc.layerScrollContainer;
   let extraHeight = 0;
@@ -1809,14 +1784,6 @@ test("visibility, clipboard and background updates keep the visible row stationa
     assert.equal(list.children[1].getBoundingClientRect().top, originalTop);
     assert.equal(doc.activeElement.dataset.layerAction, "visibility");
     assert.deepEqual(doc.activeElement.lastFocusOptions, { preventScroll: true });
-  }
-  const copied = LAYERS.map(layer => ({...layer, styleClipboard: {...layer.styleClipboard, canPaste: true, sourceLabel: "Copied source"}}));
-  for (const action of ["copy-style", "paste-style"]) {
-    view.render(copied, null, {key: LAYERS[1].key, action});
-    assert.equal(scroller.scrollTop, 120);
-    assert.equal(list.children[1].getBoundingClientRect().top, originalTop);
-    assert.equal(doc.activeElement.dataset.layerAction, action);
-    assert.deepEqual(doc.activeElement.lastFocusOptions, {preventScroll: true});
   }
   // A status row above the viewport grows during rebuilding; preserve the row, not just scrollTop.
   list.replaceChildren = (...rows) => { replaceChildren(...rows); extraHeight = 20; scroller.scrollTop = 0; };
