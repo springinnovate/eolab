@@ -267,7 +267,8 @@ function initializeMap(appGlobalConfiguration) {
     const panels = [document.getElementById("control-panel"), document.getElementById("map-inspection")];
     const leafletMap = createSingleWorldMap(L, appGlobalConfiguration, control => { basemapControl = control; }, panels);
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#show-unavailable-map-layers"));
-    // Leaflet prepends bottom controls. Add Coordinates last so Timeline follows it in the same row.
+    // Leaflet prepends bottom controls. Keep Coordinates first, followed by Timeline and AskEO.
+    addBottomLeftMapButton(L, leafletMap, document.querySelector("#ask-restore"));
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#open-map-timeline"));
     addMapCoordinateGuide(L, leafletMap);
 
