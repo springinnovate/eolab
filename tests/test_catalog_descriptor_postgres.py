@@ -236,6 +236,26 @@ def test_nonspatial_admission_retrieval_search_and_replacement(
         },
     )["features"][0]
     assert "geometry" not in without_geometry
+    # Ranked search retrieves one page by identity, omitting retired records.
+    ranked = api_request(
+        base,
+        "POST",
+        "/search",
+        {
+            "ids": [item["id"], "retired"],
+            "collections": [COLLECTION],
+            "fields": {"exclude": ["geometry"]},
+            "limit": 256,
+        },
+    )
+    assert [(row["collection"], row["id"]) for row in ranked["features"]] == [
+        (COLLECTION, item["id"])
+    ]
+    assert "links" in ranked
+    assert (
+        ranked["features"][0]["properties"]["eolab:metadata"]
+        == returned["properties"]["eolab:metadata"]
+    )
     search = {
         "collections": [COLLECTION],
         "filter-lang": "cql2-json",

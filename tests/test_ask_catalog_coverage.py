@@ -151,14 +151,19 @@ async def run_inventory(
     terms: tuple[str, ...],
     catalog: dict[CatalogIdentity, tuple[str, str]] = CATALOG,
     history: tuple[AskMessage, ...] = (),
+    *,
+    semantic: bool = False,
+    context_tokens: int = AskSettings.context_tokens,
 ) -> InventoryTurn:
     """Send one question through Ask with a fixed search plan and no network.
 
     Args:
         question: Current question, sent separately from earlier answers.
-        terms: Single words to search in order. An empty word lists the Catalog.
+        terms: Literal queries to search in order. An empty query lists the Catalog.
         catalog: Synthetic identities mapped to public titles and descriptions.
         history: Earlier messages and bounded citation hints from this map.
+        semantic: Ask for related datasets alongside each literal search.
+        context_tokens: Request budget shared by discovery and the provider.
 
     Returns:
         Verified answer, fetched and retained identities and provider call count.
@@ -180,9 +185,14 @@ async def run_inventory(
         body = json.loads(request.content)
         if request.url.host == "catalog":
             assert request.url.path == "/search"
-            word = ""
+            words = []
             if "filter" in body:
-                word = body["filter"]["args"][0]["args"][1]["args"][0].strip("%")
+                predicate = body["filter"]
+                clauses = predicate["args"] if predicate["op"] == "and" else [predicate]
+                words = [
+                    clause["args"][0]["args"][1]["args"][0].strip("%")
+                    for clause in clauses
+                ]
             rows = [
                 {
                     "collection": collection,
@@ -190,7 +200,9 @@ async def run_inventory(
                     "properties": {"title": title, "description": description},
                 }
                 for (collection, item_id), (title, description) in catalog.items()
-                if word in title.lower()
+                if all(word in title.lower() for word in words)
+                and ("ids" not in body or item_id in body["ids"])
+                and ("collections" not in body or collection in body["collections"])
             ]
             start = int(body.get("token", 0))
             end = start + body["limit"]
@@ -204,14 +216,21 @@ async def run_inventory(
                 200, json={"features": rows[start:end], "links": links}
             )
 
+        assert len(request.content) + body["max_output_tokens"] + 1024 <= context_tokens
+        if semantic:
+            assert "semantic=true" in body["instructions"]
         if len(reservations) == 1:
             assert body["input"][-1]["content"] == question
             assert body["input"][:-2] == [
                 {"role": message.role, "content": message.text} for message in history
             ]
         pages = search_results(body["input"])
+        if pages:
+            assert "error" not in pages[-1], pages[-1]
         cursor = pages[-1]["next_cursor"] if pages else None
         args = {"cursor": cursor} if cursor else {"query": next(remaining, None)}
+        if semantic and not cursor:
+            args["semantic"] = True
         if body["tool_choice"] != "none" and None not in args.values():
             output = {
                 "type": "function_call",
@@ -242,13 +261,16 @@ async def run_inventory(
             "http://catalog",
             AsyncMock(),
             AskUploadPolicy(7, 10, 10, 1, 10),
+            context_tokens=context_tokens,
         )
         turn = AskQuestion(
             question=question, workspace=workspace, history=list(history)
         )
         discovery.note_shown_datasets(turn.history)
         adviser = AskAdviser(
-            AskSettings("test", "test", 100), client, reservations.append
+            AskSettings("test", "test", 100, context_tokens=context_tokens),
+            client,
+            reservations.append,
         )
         (reply,) = [
             update
@@ -360,6 +382,94 @@ def test_global_hazards_followup() -> None:
     check_inventory(second, HAZARDS)
     assert "ISIMIP" in first.answer.answer
     assert "ISIMIP" not in second.answer.answer
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("disaster risk", HAZARDS),
+        ("risk layers", HAZARDS),
+        (
+            "climate resilience",
+            {
+                key: HAZARDS[key]
+                for key in ("river flooding", "wildfire", "extreme heat")
+            },
+        ),
+        (
+            "food security",
+            {
+                "agriculture": {(RASTER, "maize"), (VECTOR, "canals")},
+                "soil moisture": {(TEMPORAL, "moisture")},
+            },
+        ),
+        (
+            "water security",
+            {
+                "hydrology": {(TEMPORAL, "streamflow"), (VECTOR, "intakes")},
+                "pollution": {("eolab-described-nonspatial", "quality")},
+            },
+        ),
+        ("inundation", {"river flooding": FLOODS}),
+        ("burned area", {"wildfire": FIRES}),
+        ("burned areas", {"wildfire": FIRES}),
+        ("flood risk", {"river flooding": FLOODS}),
+    ],
+)
+def test_concept_search_coverage(
+    query: str, expected: dict[str, set[CatalogIdentity]]
+) -> None:
+    """Measure incremental recall and false positives on identical public metadata.
+
+    Args:
+        query: Wording that only some relevant records use literally.
+        expected: Independently labeled global data, grouped by hazard.
+    """
+    catalog = {
+        key: value for key, value in CATALOG.items() if value[1].startswith("Global")
+    }
+    catalog.update(
+        {
+            (VECTOR, "museums"): ("Museum attendance", "Global tourism"),
+            (RASTER, "signal"): ("Mobile signal strength", "Global communications"),
+            (VECTOR, "footprints"): ("Building floor area", "Global buildings"),
+            (VECTOR, "protected"): ("Protected areas", "Global biodiversity"),
+            (VECTOR, "temperature-plot"): (
+                "Population heat map",
+                "Global demographics",
+            ),
+            (RASTER, "maize"): ("Crop yields", "Global agriculture"),
+            (VECTOR, "canals"): ("Irrigation canals", "Global agriculture"),
+            (TEMPORAL, "moisture"): ("Root zone water content", "Global soil moisture"),
+            (TEMPORAL, "streamflow"): ("Mean river discharge", "Global hydrology"),
+            (VECTOR, "intakes"): ("Water withdrawal permits", "Global hydrology"),
+            ("eolab-described-nonspatial", "quality"): (
+                "River contamination",
+                "Global pollution",
+            ),
+            (VECTOR, "network"): ("Network security events", "Global infrastructure"),
+        }
+    )
+    question = f"Find global datasets about {query}."
+    budget = 12_000 if query == "food security" else AskSettings.context_tokens
+    literal = asyncio.run(
+        run_inventory(question, (query,), catalog, context_tokens=budget)
+    )
+    hybrid = asyncio.run(
+        run_inventory(question, (query,), catalog, semantic=True, context_tokens=budget)
+    )
+    wanted = set.union(*expected.values())
+    print(
+        f"\n{query} | keyword {len(literal.evidence & wanted)}/{len(wanted)} | "
+        f"hybrid {len(hybrid.evidence & wanted)}/{len(wanted)} | "
+        f"unrelated {len(hybrid.evidence - wanted)}"
+    )
+    assert literal.evidence == (
+        {(TEMPORAL, "burned")} if query == "burned area" else set()
+    )
+    assert hybrid.evidence == wanted
+    assert hybrid.calls == literal.calls == 2
+    check_inventory(hybrid, expected)
 
 
 def test_large_inventory() -> None:

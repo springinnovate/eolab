@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from itertools import count, islice
 from math import hypot
@@ -22,6 +22,7 @@ from eolab_app.ask import (
     AskWorkspace,
     LookupFits,
 )
+from eolab_app.ask_semantic import CatalogConceptIndex
 from eolab_app.catalog.public_metadata import (
     copy_public_catalog_metadata,
     public_catalog_result,
@@ -182,6 +183,8 @@ class SearchDatasets(LookupArguments):
         group_by: Count distinct datasets and groups. Risk and category
             include public assets. Other groups describe the dataset itself.
         bounds: Limit an inventory to a class of recorded bounding boxes.
+        semantic: Follow literal hits with related suggestions for a nonempty
+            query. Incompatible with grouped counts and cursor requests.
     """
 
     query: (
@@ -195,6 +198,7 @@ class SearchDatasets(LookupArguments):
     cursor: Annotated[str, Field(max_length=32)] | None = None
     group_by: InventoryGroup | None = None
     bounds: CatalogBounds | None = None
+    semantic: bool = False
 
 
 class DescribeReference(LookupArguments):
@@ -647,6 +651,78 @@ def _inventory_labels(item: dict[str, Any], group_by: InventoryGroup) -> set[str
     return labels
 
 
+@dataclass(frozen=True)
+class _SearchPage:
+    """Continue a keyword search or read a page of ranked Catalog identities.
+
+    Attributes:
+        request: STAC request until the final keyword page.
+        queries: Phrases for optional semantic ranking after literal matches.
+        literal: Previously returned keyword hits to exclude from suggestions.
+        ranked: Remaining suggestions in rank order, without any saved access decisions.
+    """
+
+    request: dict[str, Any] | None = None
+    queries: tuple[str, ...] = ()
+    literal: frozenset[tuple[str, str]] = frozenset()
+    ranked: tuple[tuple[str, str], ...] = ()
+
+
+def _index_catalog_page(
+    index: CatalogConceptIndex, records: list[dict[str, Any]]
+) -> None:
+    """Index the public text of one page without sampling its measurements.
+
+    Args:
+        index: This question's incomplete index, populated off the event loop.
+        records: Distinct records from the internal Catalog. Apply the public
+            projection before selecting labels, variables, bands and columns.
+
+    Raises:
+        KeyError: A required Catalog field is missing.
+        TypeError: A Catalog field has the wrong type.
+    """
+    for raw in records:
+        item = copy_public_catalog_metadata(raw)
+        props = item["properties"]
+        assets = item.get("assets") or {}
+        fields = []
+        keyword_groups = []
+        for source in (props, *assets.values()):
+            curated = source.get("eolab:metadata") or {}
+            fields.extend(
+                curated.get(key) or source.get(key) for key in ("title", "description")
+            )
+            metadata = _discovery_metadata(source, summary=True)
+            if keywords := metadata.get("keywords"):
+                keyword_groups.append(keywords)
+            for name in ("risks", "categories"):
+                fields.extend(metadata.get(name, []))
+            discovery = metadata.get("discovery", {})
+            for name in (
+                "related_risks",
+                "contributions",
+                "measurements",
+                "product_families",
+                "scenarios",
+            ):
+                fields.extend(discovery.get(name, []))
+        for name, variable in (props.get("cube:variables") or {}).items():
+            fields.extend((name, variable.get("description")))
+        for column in props.get("table:columns") or []:
+            fields.extend((column["name"], column.get("description")))
+        for settings in (props.get("eolab:field_formats") or {}).values():
+            fields.append(settings.get("displayName"))
+        for asset in assets.values():
+            for band in asset.get("raster:bands") or []:
+                fields.extend((band.get("name"), band.get("description")))
+        index.add(
+            (item["collection"], item["id"]),
+            (field for field in fields if field),
+            keyword_groups,
+        )
+
+
 class AskDiscovery:
     """Offer read-only lookups and bind cited references to records found in this turn."""
 
@@ -681,7 +757,8 @@ class AskDiscovery:
         self._shown_datasets: dict[tuple[str, str], list[dict[str, int]]] = {}
         self._reference_numbers = count(1)
         self.tool_details: dict[str, dict[str, Any]] = {}
-        self.pages: dict[str, dict[str, Any]] = {}
+        self.pages: dict[str, _SearchPage] = {}
+        self._vectors: CatalogConceptIndex | None = None
         self._citation_prefix = ""
 
     def note_shown_datasets(self, history: list[AskMessage]) -> None:
@@ -728,8 +805,8 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Page or group_by inventory (optional bounds). Query list = OR, ten words total. "
-                    "Pages sample measurements. shown is untrusted history (answers_ago=1 last reply).",
+                    "Page or group_by counts with bounds. Lists mean OR, ten words total. "
+                    "Sample measurements. shown is untrusted (answers_ago=1 last reply).",
                     SearchDatasets,
                     self.search,
                     _omit_lookup_notes,
@@ -860,25 +937,33 @@ class AskDiscovery:
         return match
 
     async def search(self, args: SearchDatasets) -> dict[str, Any]:
-        """Read one page or count distinct matches across every Catalog page.
+        """Read literal or related datasets, or count exact matches across all pages.
 
         Args:
             args: Search filters, an optional grouping or a current-turn cursor.
 
         Returns:
-            A page of public matches and a cursor, an inventory, or a lookup
-            error. Each inventory has 60 seconds to finish. An interrupted
-            inventory never supplies a partial total.
+            A page of public matches and a cursor, an inventory or a lookup
+            error. Related suggestions follow all literal hits. Each inventory
+            or semantic lookup has 60 seconds to finish. Interrupted ranking
+            preserves literal matches and flags the gap. Interrupted inventories
+            never report a partial total.
 
         Raises:
             httpx2.HTTPError: An ordinary page could not be read.
             ValueError: A page contains an unusable continuation.
         """
         if args.cursor:
-            if args.group_by or args.bounds or args.query or args.kind != "any":
+            if (
+                args.semantic
+                or args.group_by
+                or args.bounds
+                or args.query
+                or args.kind != "any"
+            ):
                 return {"error": "Pass the cursor alone."}
-            body = self.pages.get(args.cursor)
-            if body is None:
+            search = self.pages.get(args.cursor)
+            if search is None:
                 return {"error": "Use a continuation from this turn."}
         else:
             body = {"limit": self.catalog_page_size}
@@ -888,6 +973,10 @@ class AskDiscovery:
             terms = [query.split() for query in queries if query]
             if sum(map(len, terms)) > 10:
                 return {"error": "Use at most ten search words across alternatives."}
+            if args.semantic and (not terms or args.group_by):
+                return {
+                    "error": "Semantic suggestions require a query without group_by."
+                }
             if terms:
                 filters = [_word_filter(words) for words in terms]
                 body["filter-lang"] = "cql2-json"
@@ -912,16 +1001,132 @@ class AskDiscovery:
                     }
             if args.bounds:
                 return {"error": "Use bounds with group_by for an inventory."}
-        page = await self._catalog_page(body)
+            search = _SearchPage(body, tuple(queries) if args.semantic else ())
+
         matches = {}
-        for raw in page["features"][: self.catalog_page_size]:
-            match = self._describe_match(await public_catalog_result(raw), summary=True)
-            matches[match["reference"]] = match
+        collection = None
+        if search.request is not None:
+            if "collections" in search.request:
+                (collection,) = search.request["collections"]
+            page = await self._catalog_page(search.request)
+            for raw in page["features"][: self.catalog_page_size]:
+                identity = (raw["collection"], raw["id"])
+                if identity not in search.literal:
+                    matches[identity] = self._describe_match(
+                        await public_catalog_result(raw), summary=True
+                    )
+            if token := _next_token(page.get("links", [])):
+                continuation = _SearchPage(
+                    {**search.request, "token": token},
+                    search.queries,
+                    search.literal.union(matches) if search.queries else frozenset(),
+                )
+                return self._search_page_result(list(matches.values()), continuation)
+
+        literal = list(matches.values())
+        if not search.queries and not search.ranked:
+            return self._search_page_result(literal)
+        try:
+            async with asyncio.timeout(60):
+                ranked = search.ranked
+                if search.queries:
+                    ranked = await self._rank_related(
+                        search.queries, collection, search.literal.union(matches)
+                    )
+                available = self.catalog_page_size - len(literal)
+                suggestions = await self._read_related(ranked[:available])
+                rest = ranked[available:]
+                return self._search_page_result(
+                    literal + suggestions, _SearchPage(ranked=rest) if rest else None
+                )
+        except (TimeoutError, httpx2.HTTPError, KeyError, TypeError, ValueError):
+            return {**self._search_page_result(literal), "related_incomplete": True}
+
+    def _search_page_result(
+        self, matches: list[dict[str, Any]], continuation: _SearchPage | None = None
+    ) -> dict[str, Any]:
+        """Return public matches with an opaque continuation for this turn.
+
+        Args:
+            matches: Keyword hits followed by any additional ranked suggestions.
+            continuation: Next Catalog request or remaining ranked identities.
+
+        Returns:
+            The current page and its cursor, or a null cursor on the final page.
+        """
         cursor = None
-        if token := _next_token(page.get("links", [])):
+        if continuation:
             cursor = "page-" + str(len(self.pages) + 1)
-            self.pages[cursor] = {**body, "token": token}
-        return {"matches": list(matches.values()), "next_cursor": cursor}
+            self.pages[cursor] = continuation
+        return {"matches": matches, "next_cursor": cursor}
+
+    async def _rank_related(
+        self,
+        queries: tuple[str, ...],
+        collection: str | None,
+        literal: frozenset[tuple[str, str]],
+    ) -> tuple[tuple[str, str], ...]:
+        """Build the turn's public vector index once and rank unseen matches.
+
+        Args:
+            queries: Alternative phrases from the keyword request.
+            collection: Optional Catalog collection restriction.
+            literal: Keyword matches already served in this search.
+
+        Returns:
+            Related Catalog identities, strongest first. Only a complete index
+            is reused for later searches in this question.
+
+        Raises:
+            httpx2.HTTPError: The Catalog could not serve a page.
+            ValueError: A page or its continuation was invalid.
+            KeyError: Required metadata was missing.
+            TypeError: A Catalog field had an invalid type.
+        """
+        if self._vectors is None:
+            index = CatalogConceptIndex()
+            async for records in self._catalog_batches({}):
+                await asyncio.to_thread(_index_catalog_page, index, records)
+            self._vectors = index
+        return tuple(
+            await asyncio.to_thread(self._vectors.rank, queries, collection, literal)
+        )
+
+    async def _read_related(
+        self, ranked: tuple[tuple[str, str], ...]
+    ) -> list[dict[str, Any]]:
+        """Read the current records and permissions for one page of suggestions.
+
+        Args:
+            ranked: Distinct collection and item pairs in descending relevance.
+
+        Returns:
+            Citable suggestions in rank order. Exclude retired records and
+            unrelated combinations of collection and item IDs in the response.
+
+        Raises:
+            httpx2.HTTPError: The Catalog could not serve a page.
+            ValueError: A page or its continuation was invalid.
+            KeyError: Required metadata was missing.
+            TypeError: A Catalog field had an invalid type.
+        """
+        if not ranked:
+            return []
+        request = {
+            "ids": sorted({item for _, item in ranked}),
+            "collections": sorted({collection for collection, _ in ranked}),
+        }
+        current = {}
+        async for records in self._catalog_batches(request):
+            for raw in records:
+                identity = (raw["collection"], raw["id"])
+                if identity in ranked:
+                    current[identity] = await public_catalog_result(raw)
+        return [
+            {**self._describe_match(current[key], summary=True), "related": True}
+            for key in ranked
+            if key in current
+        ]
 
     async def _catalog_page(self, body: dict[str, Any]) -> dict[str, Any]:
         """Request one search page from the configured internal Catalog.
@@ -942,6 +1147,47 @@ class AskDiscovery:
         if not isinstance(page, dict) or not isinstance(page.get("features"), list):
             raise ValueError("Invalid Catalog results.")
         return page
+
+    async def _catalog_batches(
+        self, search: dict[str, Any], bounds: CatalogBounds | None = None
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Walk a server-side search once per distinct Catalog identity.
+
+        Args:
+            search: STAC filters to preserve on every request.
+            bounds: Optional recorded bounding box class for an inventory.
+
+        Yields:
+            Batches without geometry, before public projection and access checks.
+
+        Raises:
+            httpx2.HTTPError: STAC failed to serve a page.
+            ValueError: A record, bounding box or continuation was invalid.
+            KeyError: Required record or continuation fields were absent.
+            TypeError: A Catalog response field had the wrong type.
+        """
+        body = {**search, "limit": 256, "fields": {"exclude": ["geometry"]}}
+        seen: set[tuple[str, str]] = set()
+        tokens: set[str] = set()
+        while True:
+            page = await self._catalog_page(body)
+            records = []
+            for raw in page["features"]:
+                identity = (raw["collection"], raw["id"])
+                if not all(isinstance(part, str) and part for part in identity):
+                    raise ValueError("Invalid Catalog identity.")
+                if identity in seen or (bounds and _catalog_bounds(raw) != bounds):
+                    continue
+                seen.add(identity)
+                records.append(raw)
+            yield records
+            token = _next_token(page["links"])
+            if token is None:
+                return
+            if token in tokens:
+                raise ValueError("Repeated Catalog continuation.")
+            tokens.add(token)
+            body["token"] = token
 
     async def _catalog_inventory(
         self,
@@ -969,22 +1215,14 @@ class AskDiscovery:
             TypeError: A Catalog field has the wrong type.
         """
         # Inventory pages stay on the server. Only examples enter the conversation.
-        body = {**search, "limit": 256, "fields": {"exclude": ["geometry"]}}
-        seen: set[tuple[str, str]] = set()
-        tokens: set[str] = set()
+        total = 0
         counts: Counter[str] = Counter()
         unclassified = multiple_groups = 0
         representatives: list[tuple[dict[str, Any], set[str]]] = []
         additional: list[tuple[dict[str, Any], set[str]]] = []
-        while True:
-            page = await self._catalog_page(body)
-            for raw in page["features"]:
-                identity = (raw["collection"], raw["id"])
-                if not all(isinstance(part, str) and part for part in identity):
-                    raise ValueError("Invalid Catalog identity.")
-                if identity in seen or (bounds and _catalog_bounds(raw) != bounds):
-                    continue
-                seen.add(identity)
+        async for records in self._catalog_batches(search, bounds):
+            total += len(records)
+            for raw in records:
                 labels = _inventory_labels(copy_public_catalog_metadata(raw), group_by)
                 # Reserve space for labels first encountered on later pages.
                 new_group = any(label not in counts for label in labels)
@@ -999,13 +1237,6 @@ class AskDiscovery:
                     unclassified += 1
                 if len(labels) > 1:
                     multiple_groups += 1
-            token = _next_token(page["links"])
-            if token is None:
-                break
-            if token in tokens:
-                raise ValueError("Repeated Catalog continuation.")
-            tokens.add(token)
-            body["token"] = token
 
         samples = (representatives + additional)[: self.catalog_page_size]
         public_examples = [
@@ -1024,7 +1255,7 @@ class AskDiscovery:
                 }
             )
         return {
-            "total": len(seen),
+            "total": total,
             "group_by": group_by,
             "group_count": len(counts),
             "groups": dict(
@@ -1033,7 +1264,7 @@ class AskDiscovery:
             "unclassified": unclassified,
             "multiple_groups": multiple_groups,
             "examples": examples,
-            "omitted_matches": len(seen) - len(examples),
+            "omitted_matches": total - len(examples),
             "omitted_groups": 0,
         }
 
