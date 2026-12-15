@@ -6847,8 +6847,30 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .coordinate-crosshair line { stroke: rgb(30 65 90 / 45%); stroke-width: 1; stroke-dasharray: 3 4; }
 .coordinate-crosshair rect { fill: rgb(255 255 255 / 94%); }
 .coordinate-crosshair text { fill: #164d70; }
-.coordinate-guide-toggle, #open-map-timeline { padding: 3px 6px; font-size: 0.75rem; }
-.leaflet-left #open-map-timeline { clear: none; margin-left: 4px; }
+.coordinate-guide-toggle, #open-map-timeline, #ask-restore { padding: 3px 6px; font-size: 0.75rem; }
+.leaflet-left :is(#open-map-timeline, #ask-restore) { clear: none; margin-left: 4px; }
+/* Leave room for the map credits below the row and the basemap selector on its right. */
+#app:has(#ask-restore:not([hidden])) {
+  --map-row-height: 24px;
+  @media (pointer: coarse), (max-width: 359px) { --map-row-height: 44px; }
+  --map-row-space: calc(var(--map-row-height) + var(--workspace-gap) + var(--unavailable-layers-space, 0px));
+  /* The saved map recovery button takes a second row below Coordinates. */
+  &:has(#show-unavailable-map-layers:not([hidden])) { --unavailable-layers-space: 48px; }
+  .coordinate-guide-toggle, #open-map-timeline, #ask-restore { min-height: var(--map-row-height); }
+  .leaflet-bottom.leaflet-left { bottom: 8px; }
+  @media (max-width: 359px) {
+    #open-map-timeline:not([hidden]) + #ask-restore { width: 48px; padding-inline: 2px; }
+  }
+  @media (max-width: 1199px) {
+    --map-workspace-height: calc(100dvh - var(--map-row-space));
+    #map-inspection { margin-bottom: var(--map-row-space); }
+  }
+  @media (min-width: 1200px) {
+    /* A narrow gap between open panels can push the row under the map panel. */
+    .leaflet-bottom.leaflet-left { left: min(0px, 100% - 370px); }
+    #control-panel { max-height: calc(var(--map-workspace-height) - 3 * var(--workspace-edge) - var(--map-row-space)); }
+  }
+}
 .coordinate-guide-toggle[aria-pressed="true"] { border-color: var(--brand); }
 .has-coordinate-guide .map-position { display: none; }
 

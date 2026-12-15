@@ -3,13 +3,13 @@
 /** @typedef {{x:number,y:number,width:number,height:number}} AskBox Window bounds in viewport pixels. */
 
 /**
- * Place Ask alongside the open panels where space allows. A user position takes priority.
- * @param {Document} doc Map document containing the window and its directory button.
+ * Position AskEO beside the map panels and let the user minimize it to a map button.
+ * @param {Document} doc Map document containing the window, directory and restore buttons.
  * @param {object} options Host elements and actions provided by the map application.
  * @param {HTMLElement} options.leftPanel Space occupied on the left.
  * @param {HTMLElement} options.dock Space occupied at the right or bottom.
  * @param {()=>void} options.onLaunch Restore the task that opened the directory.
- * @param {(open:boolean)=>void} options.onActiveChange Notify the conversation when the window opens or closes.
+ * @param {(open:boolean)=>void} options.onActiveChange Activate on launch and deactivate on dismissal. Minimized conversations stay active.
  * @param {()=>void} options.returnFocus Focus the nearest visible launcher on dismissal.
  * @returns {{close:()=>void,destroy:()=>void}} Close the window or release all event handlers.
  */
@@ -23,7 +23,6 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     const listeners = new AbortController();
     const options = {signal:listeners.signal};
     const margin = 6, minWidth = 290, minHeight = 315;
-    let small = false;
     /** @type {AskBox|null} Last user placement at full size. */
     let custom = null;
     /** @type {AskBox} Current visible rectangle. */
@@ -52,31 +51,35 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         const proposed = custom ?? initialBox();
         const right = view.innerWidth - margin;
         const bottom = view.innerHeight - margin;
-        const width = Math.min(right - margin, small ? 220 : Math.max(minWidth, proposed.width));
-        const height = Math.min(bottom - margin, small ? panel.querySelector("header").offsetHeight + 4 : Math.max(minHeight, proposed.height));
+        const width = Math.min(right - margin, Math.max(minWidth, proposed.width));
+        const height = Math.min(bottom - margin, Math.max(minHeight, proposed.height));
         const x = Math.min(right - width, Math.max(margin, proposed.x));
         const y = Math.min(bottom - height, Math.max(margin, proposed.y));
         box = {x, y, width, height};
         Object.assign(panel.style, {left:x+"px", top:y+"px", width:width+"px", height:height+"px"});
     }
 
-    /** Switch between the draggable title and the conversation without losing the draft.
-     * @param {boolean} minimized Whether only the title should be visible.
-     * @returns {void}
-     */
-    function setMinimized(minimized) {
-        small = minimized;
-        panel.classList.toggle("is-minimized", small);
-        minimize.hidden = small;
-        restore.hidden = !small;
+    /** Show the conversation at its last placement within the current viewport. @returns {void} */
+    function showWindow() {
+        restore.hidden = true;
+        panel.showPopover();
+        launcher.setAttribute("aria-expanded", "true");
         place();
-        (small ? restore : minimize).focus({preventScroll:true});
     }
 
-    /** Dismiss Ask without closing another map panel or clearing its conversation. @returns {void} */
+    /** Keep the conversation active and move focus to its restore button on the map. @returns {void} */
+    function minimizeWindow() {
+        panel.hidePopover();
+        launcher.setAttribute("aria-expanded", "false");
+        restore.hidden = false;
+        restore.focus({preventScroll:true});
+    }
+
+    /** Dismiss the window or its restore button without clearing the conversation. @returns {void} */
     function close() {
-        if (!panel.matches(":popover-open")) return;
-        const hadFocus = panel.contains(doc.activeElement);
+        if (restore.hidden && !panel.matches(":popover-open")) return;
+        const hadFocus = panel.contains(doc.activeElement) || doc.activeElement === restore;
+        restore.hidden = true;
         panel.hidePopover();
         launcher.setAttribute("aria-expanded", "false");
         onActiveChange(false);
@@ -120,8 +123,7 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
             if (edges) {
                 custom = resizeBox(origin, edges, dx, dy);
             } else {
-                const size = small ? custom ?? initialBox() : origin;
-                custom = {...size, x:origin.x + dx, y:origin.y + dy};
+                custom = {...origin, x:origin.x + dx, y:origin.y + dy};
             }
             place();
         }
@@ -151,24 +153,27 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     for (const handle of doc.querySelectorAll("[data-ask-resize]")) bindHandle(handle);
     launcher.addEventListener("click", () => {
         onLaunch();
-        const opened = panel.matches(":popover-open");
-        if (!opened) panel.showPopover();
-        launcher.setAttribute("aria-expanded", "true");
-        setMinimized(false);
+        const active = !restore.hidden || panel.matches(":popover-open");
+        showWindow();
         const form = doc.querySelector("#ask-form");
-        (opened && !form.hidden ? doc.querySelector("#ask-question") : move).focus({preventScroll:true});
-        onActiveChange(true);
+        (active && !form.hidden ? doc.querySelector("#ask-question") : move).focus({preventScroll:true});
+        if (!active) onActiveChange(true);
     }, options);
-    move.addEventListener("dblclick", () => setMinimized(!small), options);
-    minimize.addEventListener("click", () => setMinimized(true), options);
-    restore.addEventListener("click", () => setMinimized(false), options);
+    move.addEventListener("dblclick", minimizeWindow, options);
+    minimize.addEventListener("click", minimizeWindow, options);
+    restore.addEventListener("click", () => {
+        showWindow();
+        minimize.focus({preventScroll:true});
+    }, options);
     doc.querySelector("#ask-close").addEventListener("click", close, options);
-    panel.addEventListener("keydown", event => {
-        if (event.key === "Escape" && !event.isComposing) {
-            event.stopPropagation();
-            close();
-        }
-    }, options);
+    for (const target of [panel, restore]) {
+        target.addEventListener("keydown", event => {
+            if (event.key === "Escape" && !event.isComposing) {
+                event.stopPropagation();
+                close();
+            }
+        }, options);
+    }
     view.addEventListener("resize", place, options);
     const observer = new view.ResizeObserver(place);
     observer.observe(leftPanel);
