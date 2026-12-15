@@ -3,7 +3,7 @@
 /** @typedef {{x:number,y:number,width:number,height:number}} AskBox Window bounds in viewport pixels. */
 
 /**
- * Position AskEO beside the map panels and let the user minimize it to a map button.
+ * Fit AskEO beside the map panels and remember each window size and position until map teardown.
  * @param {Document} doc Map document containing the window, directory and restore buttons.
  * @param {object} options Host elements and actions provided by the map application.
  * @param {HTMLElement} options.leftPanel Space occupied on the left.
@@ -11,24 +11,28 @@
  * @param {()=>void} options.onLaunch Restore the task that opened the directory.
  * @param {(open:boolean)=>void} options.onActiveChange Activate on launch and deactivate on dismissal. Minimized conversations stay active.
  * @param {()=>void} options.returnFocus Focus the nearest visible launcher on dismissal.
- * @returns {{close:()=>void,destroy:()=>void}} Close the window or release all event handlers.
+ * @returns {{expandForAnswer:()=>void,close:()=>void,destroy:()=>void}} Expand on the first question, dismiss or release the window.
  */
 export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveChange, returnFocus}) {
     const view = doc.defaultView;
     const panel = doc.querySelector("#ask-eolab-page");
     const launcher = doc.querySelector("#open-ask-eolab");
     const move = doc.querySelector("#ask-move");
+    const sizeButton = doc.querySelector("#ask-size");
     const minimize = doc.querySelector("#ask-minimize");
     const restore = doc.querySelector("#ask-restore");
     const listeners = new AbortController();
     const options = {signal:listeners.signal};
     const margin = 6, minWidth = 290, minHeight = 315;
-    /** @type {AskBox|null} Last user placement at full size. */
-    let custom = null;
+    /** @type {"compact"|"expanded"} */
+    let size = "compact";
+    let expandOnSend = true;
+    /** @type {Record<"compact"|"expanded", AskBox|null>} User placement for each size, or null to follow the map panels. */
+    const placements = {compact:null, expanded:null};
     /** @type {AskBox} Current visible rectangle. */
     let box;
 
-    /** Prefer the gap below the left panel or beside it when it is tall.
+    /** Fit the selected size between the panels or below the left panel when the gap is too narrow.
      * @returns {AskBox} Starting bounds before viewport constraints.
      */
     function initialBox() {
@@ -40,15 +44,15 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         const beside = left.width && end - left.right >= 414;
         const start = beside ? left.right : 0;
         const top = bottomSheet ? 12 : Math.max(65, Math.min(bottom - minHeight, beside ? 120 : left.bottom + 14));
-        const width = Math.min(390, end - start - 24);
-        const height = Math.min(454, bottom - top);
+        const width = Math.min(size === "expanded" ? 560 : 390, end - start - 24);
+        const height = Math.min(size === "expanded" ? 640 : 454, bottom - top);
         return {x:Math.round((start + end - width) / 2), y:Math.round((top + bottom - height) / 2), width, height};
     }
 
     /** Keep the title and resize handles reachable after a move or viewport change. @returns {void} */
     function place() {
         if (!panel.matches(":popover-open")) return;
-        const proposed = custom ?? initialBox();
+        const proposed = placements[size] ?? initialBox();
         const right = view.innerWidth - margin;
         const bottom = view.innerHeight - margin;
         const width = Math.min(right - margin, Math.max(minWidth, proposed.width));
@@ -57,6 +61,16 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         const y = Math.min(bottom - height, Math.max(margin, proposed.y));
         box = {x, y, width, height};
         Object.assign(panel.style, {left:x+"px", top:y+"px", width:width+"px", height:height+"px"});
+    }
+
+    /** Switch to the other size and restore its last placement without moving keyboard focus. @returns {void} */
+    function toggleSize() {
+        expandOnSend = false;
+        size = size === "compact" ? "expanded" : "compact";
+        sizeButton.dataset.expanded = String(size === "expanded");
+        sizeButton.title = size === "expanded" ? "Use compact window" : "Expand AskEO";
+        sizeButton.setAttribute("aria-label", size === "expanded" ? "Use compact window for AskEO" : "Expand AskEO");
+        place();
     }
 
     /** Show the conversation at its last placement within the current viewport. @returns {void} */
@@ -120,10 +134,11 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
          * @returns {void}
          */
         function change(origin, dx, dy) {
+            expandOnSend = false;
             if (edges) {
-                custom = resizeBox(origin, edges, dx, dy);
+                placements[size] = resizeBox(origin, edges, dx, dy);
             } else {
-                custom = {...origin, x:origin.x + dx, y:origin.y + dy};
+                placements[size] = {...origin, x:origin.x + dx, y:origin.y + dy};
             }
             place();
         }
@@ -160,6 +175,7 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         if (!active) onActiveChange(true);
     }, options);
     move.addEventListener("dblclick", minimizeWindow, options);
+    sizeButton.addEventListener("click", toggleSize, options);
     minimize.addEventListener("click", minimizeWindow, options);
     restore.addEventListener("click", () => {
         showWindow();
@@ -179,6 +195,10 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     observer.observe(leftPanel);
     observer.observe(dock);
     return {
+        /** Give the first reply more room on desktop unless the user already placed or sized AskEO. @returns {void} */
+        expandForAnswer() {
+            if (expandOnSend && view.innerWidth > 700) toggleSize();
+        },
         close,
         /** Release geometry observers and controls at map shutdown. @returns {void} */
         destroy() {

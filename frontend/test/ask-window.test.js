@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
+import {setImmediate as nextEvent} from "node:timers/promises";
+import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeAskWindow} from "../src/ask-window.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 import {createFakeResizeObservers} from "../test-support/raster/fakes.js";
@@ -82,6 +84,8 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     assert.equal(panel.style.top,"6px");
     get("ask-resize").dispatchEvent(Object.assign(new Event("keydown"), {key:"ArrowRight",shiftKey:true}));
     assert.equal(panel.style.width,"422px");
+    controls.expandForAnswer();
+    assert.equal(panel.style.width,"422px", "sending a question must respect an earlier manual resize");
     get("ask-question").value = "Where did it rain?";
     get("ask-minimize").click();
     assert.equal(panel.matches(":popover-open"), false, "Minimizing must clear the floating window from the map");
@@ -125,4 +129,67 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     launcher.click();
     assert.equal(panel.matches(":popover-open"),false);
     assert.equal(instances[0].disconnected,true);
+});
+
+test("the first accepted question expands within the map gap and later questions keep the chosen size", async () => {
+    const doc = new FakeRasterControlDocument();
+    const {ResizeObserver} = createFakeResizeObservers();
+    const view = Object.assign(new EventTarget(), {innerWidth:1440, innerHeight:900, ResizeObserver});
+    doc.defaultView = view;
+    const get = id => doc.querySelector("#" + id);
+    const window = get("ask-eolab-page"), size = get("ask-size");
+    const leftPanel = get("control-panel"), dock = get("map-inspection");
+    leftPanel.getBoundingClientRect = () => ({right:386, width:370, bottom:240});
+    dock.getBoundingClientRect = () => ({left:view.innerWidth - 422, width:406, top:16});
+    get("ask-restore").hidden = true;
+    get("ask-resize").setAttribute("data-ask-resize", "bottom right");
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:[]}),
+        onFirstQuestion: () => controls.expandForAnswer(),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"Use the rainfall layer.",references:[]}) + "\n"),
+    });
+    const controls = initializeAskWindow(doc, {
+        leftPanel, dock, onLaunch:() => {}, onActiveChange:panel.setActive, returnFocus:() => {},
+    });
+    get("open-ask-eolab").click();
+    await nextEvent();
+    /** Submit the draft through the same form that handles Enter and Send question.
+     * @param {string} text Draft question, including any whitespace.
+     * @returns {void}
+     */
+    function submit(text) {
+        get("ask-question").value = text;
+        get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    }
+    submit("   ");
+    assert.equal(window.style.width, "390px");
+    assert.equal(window.style.height, "454px");
+    submit("Where did it rain?");
+    assert.equal(window.style.width, "560px");
+    assert.equal(window.style.height, "640px");
+    assert.equal(size.getAttribute("aria-label"), "Use compact window for AskEO");
+    assert.equal(doc.activeElement, get("ask-question"));
+    await nextEvent();
+    view.innerWidth = 1280;
+    view.dispatchEvent(new Event("resize"));
+    assert.equal(window.style.width, "448px");
+    assert.equal(window.style.left, "398px");
+    assert.equal(window.style.height, "640px");
+    size.click();
+    assert.equal(window.style.width, "390px");
+    assert.equal(size.getAttribute("aria-label"), "Expand AskEO");
+    get("ask-resize").dispatchEvent(Object.assign(new Event("keydown"), {key:"ArrowRight",shiftKey:true}));
+    submit("Which month?");
+    await nextEvent();
+    assert.equal(window.style.width, "422px");
+    assert.equal(window.style.height, "454px");
+    size.click();
+    get("ask-minimize").click();
+    get("ask-restore").click();
+    assert.equal(window.style.width, "448px");
+    size.click();
+    assert.equal(window.style.width, "422px");
+    controls.destroy();
+    panel.destroy();
 });

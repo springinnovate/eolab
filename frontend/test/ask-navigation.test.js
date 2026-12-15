@@ -94,9 +94,15 @@ test("scrolling up pauses live text and following again includes final actions w
     const {doc, get, transcript, navigation, addAnswer} = mountConversation();
     const tool = doc.querySelector("#histogram-area-box");
     tool.focus();
-    const answer = addAnswer(320);
+    const answer = addAnswer(60);
+    assert.equal(get("edge-nav").hidden, true, "no jump is needed while the whole live answer fits");
+    answer.offsetHeight = 320;
+    navigation.update();
     answer.offsetHeight += 100;
     navigation.update();
+    assert.equal(transcript.scrollTop, 40, "the beginning of a long reply stays visible until the reader follows it");
+    assert.equal(get("end").getAttribute("aria-label"), "Follow live answer");
+    get("end").click();
     assert.equal(transcript.scrollTop, 260);
     transcript.scrollTop = 120;
     // The next chunk can arrive before the browser dispatches the scroll event.
@@ -113,6 +119,20 @@ test("scrolling up pauses live text and following again includes final actions w
     assert.equal(transcript.scrollTop, 385);
     assert.equal(get("end").getAttribute("aria-label"), "End of this answer");
     assert.equal(doc.activeElement, tool);
+});
+
+test("a short wait below a long reply does not start following the next answer", () => {
+    const {addAnswer, navigation, transcript} = mountConversation();
+    addAnswer(400);
+    navigation.finish();
+    const next = addAnswer(60);
+    // The browser clamps the scroll offset when the previous answer's jump row disappears.
+    transcript.scrollTop = transcript.scrollHeight - transcript.clientHeight;
+    transcript.dispatchEvent(new Event("scroll"));
+    next.offsetHeight = 460;
+    navigation.finish();
+    assert.equal(next.getBoundingClientRect().top, transcript.getBoundingClientRect().top);
+    navigation.destroy();
 });
 
 test("reading an older answer survives streaming, resizing, reopening and cancellation", () => {
@@ -164,6 +184,7 @@ test("expanding results keeps the reader by the group with a way to reach the ne
 test("an explicit start stays put as a live reply grows and finishes", () => {
     const {doc, get, addAnswer, navigation, transcript} = mountConversation();
     const answer = addAnswer(300);
+    get("end").click();
     get("start").focus();
     get("start").click();
     answer.offsetHeight = 450;

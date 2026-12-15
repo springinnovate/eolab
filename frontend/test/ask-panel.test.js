@@ -543,6 +543,7 @@ test("show formatted text before the final reply and keep interrupted turns out 
     await nextEvent();
     const transcript = get("ask-transcript");
     assert.equal(get("ask-progress").textContent, "Waiting for an answer…");
+    assert.equal(get("ask-question").value, "", "the pending question is already visible in the conversation");
     assert.equal(transcript.querySelector(".ask-waiting").children.length, 3);
     assert.equal(transcript.querySelector("button"), null);
     const bytes = new TextEncoder().encode('{"type":"delta","text":"See **café**"}\n');

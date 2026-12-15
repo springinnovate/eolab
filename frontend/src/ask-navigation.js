@@ -2,8 +2,8 @@
 
 /**
  * Connect the answer controls to the transcript in the floating Ask window.
- * Only the transcript scrolls. Submitting a question starts following the new answer.
- * Scrolling up or choosing a different position suspends following until the reader returns to its end.
+ * Only the transcript scrolls. Keep each new answer readable from the start.
+ * Readers can follow the live answer at its end and pause by scrolling up.
  * @param {Document} doc Map document with the Ask transcript and navigation controls.
  * @returns {{begin:(answer:HTMLElement)=>number, update:()=>void, resizeAnswer:()=>void, finish:()=>void, discard:()=>void,
  *   refresh:()=>void, destroy:()=>void}} Hooks for the panel's reply and window lifecycle.
@@ -31,7 +31,7 @@ export function initializeAskNavigation(doc) {
 
     /**
      * Keep the selected answer's edge or reading offset in view after text, size or visibility changes.
-     * Measure the end with its button hidden because hiding it makes the transcript taller.
+     * Measure both edges without the jump row so removing it cannot look like a scroll to the end.
      * @returns {void}
      */
     function refresh() {
@@ -53,7 +53,7 @@ export function initializeAskNavigation(doc) {
             end.title = live ? label : "End of this answer";
             end.setAttribute("aria-label", end.title);
         }
-        if (position === "end") edgeNav.hidden = true;
+        if (position !== "reading") edgeNav.hidden = true;
         const height = transcript.clientHeight;
         if (!height) return;
         const viewTop = transcript.getBoundingClientRect().top;
@@ -67,7 +67,7 @@ export function initializeAskNavigation(doc) {
         const visibleTop = viewTop + lastScrollTop - before;
         const atBottom = answer.bottom <= visibleTop + height + 1;
         start.disabled = Math.abs(answer.top - visibleTop) <= 1 || (answer.top > visibleTop && atBottom);
-        end.disabled = atBottom && (!live || position === "end");
+        end.disabled = atBottom && (!live || position !== "reading");
         edgeNav.hidden = end.disabled;
         if (focused?.disabled) {
             const target = controls.find(button => !button.disabled);
@@ -135,7 +135,7 @@ export function initializeAskNavigation(doc) {
     observer?.observe(transcript);
 
     return {
-        /** Follow a newly appended assistant section as the reply arrives.
+        /** Show the opening of a new reply until the reader scrolls or chooses to follow it.
          * @param {HTMLElement} answer Section containing the reply and its eventual actions.
          * @returns {number} One-based answer number for the transcript and its reference actions.
          */
@@ -143,7 +143,7 @@ export function initializeAskNavigation(doc) {
             answers.push(answer);
             current = answers.length - 1;
             streaming = true;
-            position = "end";
+            position = "start";
             refresh();
             return answers.length;
         },
