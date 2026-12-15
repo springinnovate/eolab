@@ -5,7 +5,7 @@ import https from "node:https";
 import {isIPv4} from "node:net";
 
 /** @typedef {{address:string, site:string, port:number, secure:boolean}} Target */
-/** @typedef {{path:string, status:number, sent:number, received:number}} Transfer */
+/** @typedef {{path:string, status:number, sent:number, received:number, action?:string}} Transfer */
 
 /**
  * Pin the connection address for this process. Only the HTTPS name goes into
@@ -57,12 +57,12 @@ export class Session {
     }
 
     /**
-     * Perform the single JSON request made by a browser API client. Count the
+     * Send one JSON, map tile or form request for a browser API client. Count the
      * actual HTTP stream including headers, without TCP or TLS framing.
      * @param {Transfer} transfer Live counters for this request only.
      * @param {AbortSignal} signal Cancel on removal, stop or timeout.
      * @param {string} path EOLab route chosen by the client.
-     * @param {RequestInit} [options] Browser client's JSON request options.
+     * @param {RequestInit} [options] Browser client's request headers, method and optional JSON or form body.
      * @returns {Promise<Response>} Complete response for the client's normal decoder.
      * @throws {Error} On transport failure, cancellation or an oversized response.
      */
@@ -73,7 +73,12 @@ export class Session {
         headers.set("Accept-Encoding", "identity");
         headers.set("User-Agent", "EOLab-local-testbench");
         if (this.#cookies.size) headers.set("Cookie", [...this.#cookies.values()].join("; "));
-        transfer.path = path;
+        // Group map tiles together. The per-plan token and coordinates stay off disk.
+        transfer.path = path.startsWith("/api/map-rendering/plans/") ? "/api/map-rendering/plans/{plan}/wms" : path;
+        const body = options.body;
+        if (body instanceof URLSearchParams) {
+            headers.set("Content-Type", "application/x-www-form-urlencoded;charset=UTF-8");
+        }
         const client = secure ? https : http;
         const request = client.request({
             hostname: address, port, servername: secure ? site : undefined, path,
@@ -98,7 +103,7 @@ export class Session {
             const response = await new Promise((resolve, reject) => {
                 request.once("response", resolve);
                 request.once("error", reject);
-                request.end(options.body);
+                request.end(body instanceof URLSearchParams ? body.toString() : body);
             });
             transfer.status = response.statusCode;
             for (const cookie of response.headers["set-cookie"] ?? []) {

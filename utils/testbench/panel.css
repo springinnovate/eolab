@@ -39,6 +39,8 @@ legend, fieldset label { font-weight: 600; font-size: .86rem; }
 legend { color: #00695d; padding: 0 9px 0 0; }
 fieldset input, select { display: block; width: 100%; min-width: 0; margin-top: 4px; font-size: .94rem; font-weight: 400; }
 fieldset label { min-width: 0; }
+.layer-counts:not([hidden]) { grid-column: 1 / -1; display: grid; grid-template-columns: 150px 150px 1fr; align-items: center; gap: 12px; }
+.layer-counts p { margin: 0; }
 .scroll { max-height: 350px; overflow: auto; margin-top: 10px; }
 table { width: 100%; border-collapse: collapse; font-size: .86rem; white-space: nowrap; }
 th { position: sticky; top: 0; background: #eaf0f5; }
@@ -48,6 +50,8 @@ td:last-child { white-space: normal; min-width: 160px; overflow-wrap: anywhere; 
 @media (max-width: 800px) {
     fieldset { grid-template-columns: 1fr 1fr; }
     fieldset button { justify-self: start; }
+    .layer-counts:not([hidden]) { grid-template-columns: 1fr 1fr; }
+    .layer-counts p { grid-column: 1 / -1; }
     .metrics { grid-template-columns: repeat(2, 1fr); }
     main, section { padding: 12px; }
     .metrics strong { font-size: 1.3rem; }

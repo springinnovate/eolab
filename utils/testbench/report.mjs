@@ -4,8 +4,9 @@ import {basename, join} from "node:path";
 import {createInterface} from "node:readline";
 import {recordingDirectory} from "./recording.mjs";
 
-/** @typedef {{revision:number,fromMs:number,group:number,users:number,activity:string,requestsPerUserPerMinute:number}} Load */
-/** @typedef {{revision:number,users:number,path:string,finished:number,failed:number,cancelled:number,
+/** @typedef {{revision:number,fromMs:number,group:number,users:number,activity:string,
+ * requestsPerUserPerMinute:number,rasterCount?:number,vectorCount?:number}} Load */
+/** @typedef {{revision:number,users:number,path:string,action?:string,finished:number,failed:number,cancelled:number,
  * medianMs:number|null,p95Ms:number|null,maxMs:number|null}} Row */
 
 /**
@@ -27,8 +28,9 @@ function timings(counts, finished) {
 }
 
 /**
- * Read an entire session without contacting EOLab. Attribute late completions
- * to the configuration that sent them. Count cancellations separately.
+ * Report user settings, requested layer counts and timings offline. Attribute late completions
+ * to the configuration that sent them. Separate map actions that share one
+ * endpoint, such as opening, panning and zooming. Count cancellations separately.
  * @param {string} file Path to a published recording.
  * @returns {Promise<{loads:Load[],rows:Row[],reason:string,elapsedMs:number,started:number,failed:number,
  * cancelled:number,sent:number,received:number}>} Slowest routes first within each load change.
@@ -50,16 +52,18 @@ export async function summarize(file) {
             users.set(event.revision, event.users);
             for (const group of event.groups) {
                 loads.push({revision: event.revision, fromMs: event.elapsedMs, group: group.id,
-                    users: group.users, activity: group.behavior, requestsPerUserPerMinute: group.pace});
+                    users: group.users, activity: group.behavior, requestsPerUserPerMinute: group.pace,
+                    ...(group.behavior === "explore" && {rasterCount: group.rasterCount, vectorCount: group.vectorCount})});
             }
         }
         if (event.type === "stop") reason = event.reason;
         if (event.type !== "request") continue;
-        const {revision, path, ms, outcome} = event;
+        const {revision, path, action, ms, outcome} = event;
         if (!users.has(revision)) throw new Error("A request is missing its user configuration.");
-        const key = revision + " " + path;
+        const key = revision + " " + path + " " + (action ?? "");
         if (!routes.has(key)) {
-            routes.set(key, {revision, users: event.user === "Check" ? 0 : users.get(revision), path, finished: 0, failed: 0,
+            routes.set(key, {revision, users: event.user === "Check" ? 0 : users.get(revision), path,
+                ...(action && {action}), finished: 0, failed: 0,
                 cancelled: 0, counts: new Map()});
         }
         const row = routes.get(key);

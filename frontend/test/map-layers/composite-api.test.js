@@ -39,6 +39,19 @@ test("composite plan client sends one exact top-first plan", async () => {
     }
 });
 
+test("composite plan requests can use the current visitor's transport", async () => {
+    const signal = new AbortController().signal;
+    const planId = "d".repeat(64);
+    const plan = {planId, wmsUrl: "/api/map-rendering/plans/" + planId + "/wms"};
+    const client = new CompositeMapPlanClient();
+    const result = await client.create([], signal, async (url, options) => {
+        assert.equal(url, "/api/map-rendering/plans");
+        assert.equal(options.signal, signal);
+        return Response.json(plan);
+    });
+    assert.deepEqual(result, plan);
+});
+
 test("composite plan client rejects an invalid response contract", async () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () => new Response(JSON.stringify({

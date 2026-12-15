@@ -2,14 +2,17 @@
 import {
     buildCatalogSearchRequest, CatalogSearchClient, MOUNTED_GEOTIFF_COLLECTION_ID,
 } from "../../frontend/src/catalog.js";
-import {sampleRasterPixel, loadSamplingBoxPreview} from "../../frontend/src/raster/analysis-api.js";
+import {exploreMap, inspectPixel, layerSearchLimit} from "./explore.mjs";
+import {loadSamplingBoxPreview} from "../../frontend/src/raster/analysis-api.js";
 
-/** @typedef {{id:number, users:number, behavior:"search"|"pixel"|"box", pace:number, query:string}} Group */
+/** @typedef {{id:number, users:number, pace:number, query:string} & (
+ * {behavior:"explore", rasterCount:number, vectorCount:number} |
+ * {behavior:"search"|"pixel"|"box", rasterCount?:never, vectorCount?:never})} Group */
 /** @typedef {{collection:string,id:string,bbox:number[]}} Raster */
-/** @typedef {{ready:boolean, rasters:Raster[], index:number}} VisitorState */
+/** @typedef {{ready:boolean, rasters:Raster[], index:number, exploration?:ReturnType<typeof exploreMap>}} VisitorState */
 
 /**
- * Check the entire proposed user mix before changing any live sessions.
+ * Check the proposed user mix and per-search counts before changing any live sessions.
  * @param {Group[]} groups Editable rows from the local panel.
  * @returns {Group[]} Only the fields the scheduler needs.
  * @throws {Error} If any row, Catalog search or the combined load is invalid.
@@ -20,16 +23,23 @@ export function checkGroups(groups) {
     }
     const ids = new Set();
     let total = 0;
-    const checked = groups.map(({id, users, behavior, pace, query}) => {
+    const checked = groups.map(({id, users, behavior, pace, query, rasterCount, vectorCount}) => {
         if (!Number.isSafeInteger(id) || id < 1 || ids.has(id)) throw new Error("Use distinct group numbers.");
         ids.add(id);
         if (!Number.isInteger(users) || users < 0 || !Number.isInteger(pace) || pace < 1 || pace > 60) {
             throw new Error("Use whole user counts and 1 to 60 requests per minute per user.");
         }
-        if (!["search", "pixel", "box"].includes(behavior)) throw new Error("Choose a listed activity.");
+        if (!["search", "pixel", "box", "explore"].includes(behavior)) throw new Error("Choose a listed activity.");
         if (typeof query !== "string" || query.length > 160) throw new Error("Use up to 160 characters for a search.");
         buildCatalogSearchRequest(query);
         total += users;
+        if (behavior === "explore") {
+            if (![rasterCount, vectorCount].every(count => Number.isInteger(count) && count >= 0 && count <= layerSearchLimit)) {
+                throw new Error("Use whole raster and vector counts from 0 to " + layerSearchLimit + ".");
+            }
+            if (!rasterCount && !vectorCount) throw new Error("Choose at least one raster or vector per search.");
+            return {id, users, behavior, pace, query, rasterCount, vectorCount};
+        }
         return {id, users, behavior, pace, query};
     });
     if (total > 80) throw new Error("Reduce the total to 80 users or fewer.");
@@ -55,15 +65,22 @@ function canSample(item) {
  * @param {Group} group Active task and Catalog search.
  * @param {typeof fetch} send One-session transport bound to this read.
  * @param {AbortSignal} signal Visitor lifetime and request deadline.
+ * @param {(action:string)=>void} describe Name this request for the session report.
  * @returns {Promise<string>} Brief result to display alongside the HTTP status.
  * @throws {Error} On rejected requests, unreadable results or no eligible rasters.
  */
-export async function takeStep(visitor, group, send, signal) {
+export async function takeStep(visitor, group, send, signal, describe) {
     if (!visitor.ready) {
         const config = await (await send("/api/config")).json();
         if (!config.appVersion) throw new Error("EOLab startup settings are missing.");
         visitor.ready = true;
         return "Session started";
+    }
+    if (group.behavior === "explore") {
+        visitor.exploration ??= exploreMap(group);
+        const [action, request] = visitor.exploration.next().value;
+        describe(action);
+        return request(send, signal);
     }
     if (group.behavior === "search" || visitor.index >= visitor.rasters.length) {
         const catalog = new CatalogSearchClient("/stac", send);
@@ -86,14 +103,7 @@ export async function takeStep(visitor, group, send, signal) {
         longitude: west + (east - west) * (0.1 + 0.8 * Math.random()),
         latitude: south + (north - south) * (0.1 + 0.8 * Math.random()),
     };
-    if (group.behavior === "pixel") {
-        const pixel = await sampleRasterPixel(item, center, signal, send);
-        if (typeof pixel?.inBounds !== "boolean" || !(pixel.value === null || Number.isFinite(pixel.value))) {
-            throw new Error("The pixel response was incomplete.");
-        }
-        if (!pixel.inBounds) return "Outside raster";
-        return pixel.value === null ? "NoData" : "Pixel sampled";
-    }
+    if (group.behavior === "pixel") return inspectPixel(item, center, signal, send);
     const preview = await loadSamplingBoxPreview(item, {center, sideLengthKm: 10}, ["mean"], signal, send);
     return preview.method === "unavailable" ? "No valid values" : "Box mean (" + preview.method + ")";
 }

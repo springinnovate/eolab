@@ -17,11 +17,12 @@ export class CompositeMapPlanClient {
      * @param {Object[]} layers Feature-owned render descriptors with neutral
      * opacity already applied.
      * @param {AbortSignal} signal Cancellation for a superseded presentation.
+     * @param {typeof fetch} [fetchImplementation] Same-origin transport for this visitor.
      * @return {Promise<{planId:string,wmsUrl:string}>} Published plan identity.
      * @throws {Error} If the backend rejects or cannot publish the plan.
      */
-    async create(layers, signal) {
-        const response = await fetch(this.url, {
+    async create(layers, signal, fetchImplementation = globalThis.fetch) {
+        const response = await fetchImplementation(this.url, {
             method: "POST", credentials: "same-origin", cache: "no-store",
             headers: {
                 Accept: "application/json",

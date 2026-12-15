@@ -73,7 +73,7 @@ export class Recording {
     }
 
     /**
-     * Keep each applied mix. The same search has a stable tag only within
+     * Keep each applied mix and its requested layer counts. A search has a stable tag only within
      * this run. The random key and the operator's search text stay in memory.
      * @param {number} revision Configuration number captured on request dispatch.
      * @param {Group[]} groups Validated user counts and behavior.
@@ -82,8 +82,8 @@ export class Recording {
     configure(revision, groups) {
         this.event("configuration", {
             revision, users: groups.reduce((count, group) => count + group.users, 0),
-            groups: groups.map(({id, users, pace, behavior, query}) => ({
-                id, users, pace, behavior,
+            groups: groups.map(({id, users, pace, behavior, query, rasterCount, vectorCount}) => ({
+                id, users, pace, behavior, rasterCount, vectorCount,
                 search: query ? createHmac("sha256", this.#searchKey).update(query).digest("hex").slice(0, 16) : null,
             })),
         });
@@ -99,7 +99,7 @@ export class Recording {
     request(result, traffic) {
         const {revision, user, path, status, ms, sent, received, outcome, startedAt} = result;
         this.event("request", {
-            revision, user, path, status, ms, sent, received, outcome,
+            revision, user, path, status, ms, sent, received, outcome, action: result.action,
             startedMs: Math.round(startedAt - this.startTime), failure: result.failure,
         });
         this.#finishIfDrained(traffic);
