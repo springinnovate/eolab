@@ -112,8 +112,52 @@ test("Point shows one pixel per visible layer without a bar, even at zero", () =
     assert.equal(h.result.children[0].children[0].children[1].textContent, "0");
     const choices = [];
     h.view.actions.onArea = choice => { choices.push(choice); };
+    const edit = h.view.control("edit");
+    assert.equal(edit.hidden, false);
+    edit.click();
+    assert.equal(h.view.control("area-page").hidden, false);
+    assert.equal(h.document.activeElement, h.view.control("edit-selection"));
+    h.view.control("cancel-area").click();
+    assert.equal(h.view.control("area-page").hidden, true);
+    assert.equal(h.document.activeElement, edit);
+    assert.deepEqual(choices, [], "cancel keeps the point and its results");
     h.view.control("range-box").click();
     assert.deepEqual(choices, ["selection"]);
+});
+
+test("Edit statistics from Point opens the chosen area's statistics and respects sampling availability", () => {
+    const h = comparisonFixture([["pixel", "Pixel value", [8, 17, 31]]]);
+    const edit = h.view.control("edit");
+    const box = h.view.control("edit-selection");
+    h.state.area.areaChoice = "point";
+    h.draw();
+    h.view.actions.onArea = () => "boundary";
+    edit.click();
+    box.click();
+    assert.equal(h.view.control("summary-page").hidden, false);
+    assert.match(h.view.control("choice-error").textContent, /date line/);
+    for (const choice of ["selection", "vector"]) {
+        h.state.area.areaChoice = "point";
+        h.view.setSamplingAvailability({rasterValues: true, histogramBox: choice === "selection"});
+        h.view.actions.onArea = mode => {
+            assert.equal(mode, choice);
+            h.state.area.areaChoice = mode;
+            h.state.statistics[0].preset = "mean";
+            h.draw();
+        };
+        edit.click();
+        assert.equal(box.disabled, choice === "vector");
+        const button = h.view.control("edit-" + choice);
+        assert.equal(h.document.activeElement, button);
+        button.click();
+        assert.equal(h.view.control("area-page").hidden, true);
+        assert.equal(h.view.control("picker-page").hidden, false);
+        assert.equal(h.document.querySelector("#series-choices").children[2].children[0].checked, true);
+        h.document.querySelector("#series-formula-page").onclick();
+        assert.equal(h.view.control("editor-page").hidden, false);
+        h.document.querySelector("#series-editor-done").click();
+        assert.equal(h.document.activeElement, edit);
+    }
 });
 
 test("three layer rows keep color, full value and unit through sorting and changing results", () => {
@@ -159,6 +203,12 @@ test("range markers use the selected measurements and Table separates the point 
     const h = comparisonFixture([["min", "Minimum", [18, 11, 13]], ["mean", "Mean", [37.8, 22.4, 33.6]],
         ["max", "Maximum", [65, 43, 57]], ["pixel", "Pixel value", [42, 17, 31]]]);
     const march = h.result.children[0];
+    const edit = h.view.control("edit");
+    assert.equal(edit.hidden, false);
+    edit.click();
+    assert.equal(h.view.control("picker-page").hidden, false);
+    assert.equal(h.document.querySelector("#series-formula-page").disabled, false);
+    h.document.querySelector("#series-cancel-choice").onclick();
     const ticks = march.children[1].children.filter(node => ["series-cap", "series-average"].includes(node.className));
     assert.deepEqual(ticks.map(node => parseFloat(node.style.left).toFixed(2)), ["22.50", "47.25", "81.25"]);
     assert.match(march.getAttribute("aria-label"), /Minimum 18 mm, Mean 37.8 mm, Maximum 65 mm/);

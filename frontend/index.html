@@ -1109,8 +1109,8 @@
               </div>
               <div id="raster-series-area-picker" class="raster-series-picker" role="group" aria-label="Choose sample area">
                 <button id="raster-series-pick-point" class="secondary-button" type="button" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0"/></svg>Point</button>
-                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M3 11v2m8-10h2m8 8v2M11 21h2"/></svg>Sampling box</button>
-                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 7l11-3 5 12-10 5-8-9zM4 5h3v3H4zM15 2h3v3h-3zM19 15h3v3h-3zM9 19h3v3H9z"/></svg>Vector layer</button>
+                <button id="raster-series-pick-selection" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path id="series-box-icon" d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M3 11v2m8-10h2m8 8v2M11 21h2"/></svg>Sampling box</button>
+                <button id="raster-series-pick-vector" class="secondary-button" type="button" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24"><path id="series-vector-icon" d="M5 7l11-3 5 12-10 5-8-9zM4 5h3v3H4zM15 2h3v3h-3zM19 15h3v3h-3zM9 19h3v3H9z"/></svg>Vector layer</button>
                 <div id="raster-series-box-controls"></div>
                 <section id="raster-series-vector-area" class="vector-selection-card summary-vector-area" aria-label="Vector layer for raster statistics" hidden>
                   <label>Layer <select data-vector-sampling="layer" aria-label="Vector layer to sample"></select></label>
@@ -1138,10 +1138,10 @@
               </div>
               <div class="series-line series-actions">
                 <span id="raster-series-count"></span>
-                <button class="summary-text-button" id="raster-series-edit" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3m6 0h9M3 18h9m6 0h3"/><circle cx="9" cy="6" r="2.5"/><circle cx="15" cy="18" r="2.5"/></svg>Edit statistics</button>
                 <button class="summary-text-button" id="raster-series-sort" type="button" hidden><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h10M3 10h7M3 15h4M18 5v15m-4-4 4 4 4-4"/></svg><span id="raster-series-order-label">Highest first</span></button>
                 <button class="summary-text-button" id="raster-series-options" type="button" hidden>Plot options</button>
                 <span id="raster-series-key" hidden></span>
+                <button class="analysis-panel-action" id="raster-series-edit" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h3m6 0h9M3 18h9m6 0h3"/><circle cx="9" cy="6" r="2.5"/><circle cx="15" cy="18" r="2.5"/></svg>Edit statistics</button>
               </div>
               <label id="raster-series-measure-choice" hidden>Show statistic <select id="raster-series-selected-statistic"></select></label>
               <p id="raster-series-choice-error" role="status" hidden></p>
@@ -1193,6 +1193,15 @@
               </div>
             </div>
             </div>
+            <section id="raster-series-area-page" aria-labelledby="series-area-title" hidden>
+              <header class="raster-series-bar"><h2 id="series-area-title">Choose a sample area</h2></header>
+              <p id="series-area-help">Point shows one pixel per raster. Choose an area to calculate statistics.</p>
+              <div class="raster-series-picker" role="group" aria-labelledby="series-area-title" aria-describedby="series-area-help">
+                <button id="raster-series-edit-selection" class="secondary-button" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#series-box-icon"/></svg>Sampling box</button>
+                <button id="raster-series-edit-vector" class="secondary-button" type="button"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#series-vector-icon"/></svg>Vector layer</button>
+              </div>
+              <button id="raster-series-cancel-area" class="summary-text-button" type="button">Cancel</button>
+            </section>
             <section id="raster-series-picker-page" hidden>
               <header class="raster-series-bar"><h2>Choose statistics</h2><span id="series-choice-count" role="status"></span></header>
               <div id="series-choices"></div>
