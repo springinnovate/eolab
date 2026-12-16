@@ -255,11 +255,13 @@ test("Edit statistics stages at most five choices and Cancel retains the current
     const chosen = [];
     h.view.actions.onChooseStatistics = values => chosen.push(values);
     const edit = h.view.control("edit");
+    const formulas = h.document.querySelector("#series-formula-page");
     edit.click();
     const inputs = h.document.querySelector("#series-choices").children.map(label => label.children[0]);
     for (const index of [0, 1, 3, 4]) {
         inputs[index].checked = true;
         inputs[index].dispatchEvent(new Event("change"));
+        assert.equal(formulas.disabled, false, "each valid selection can open the formula editor");
     }
     assert.equal(inputs[5].disabled, true);
     assert.deepEqual(chosen, []);
@@ -270,6 +272,25 @@ test("Edit statistics stages at most five choices and Cancel retains the current
     h.document.querySelector("#series-choices").children[1].children[0].checked = true;
     h.document.querySelector("#series-apply-choice").onclick();
     assert.deepEqual(chosen, [["min", 1]]);
+
+    edit.click();
+    formulas.onclick();
+    assert.equal(h.view.control("editor-page").hidden, false);
+    assert.deepEqual(chosen, [["min", 1]], "opening unchanged formulas does not recalculate");
+    h.document.querySelector("#series-editor-done").click();
+    edit.click();
+    const choices = h.document.querySelector("#series-choices").children.map(label => label.children[0]);
+    choices[2].checked = false;
+    choices[2].dispatchEvent(new Event("change"));
+    assert.equal(formulas.disabled, true, "no formulas are selected");
+    choices[4].checked = true;
+    choices[4].dispatchEvent(new Event("change"));
+    assert.equal(formulas.disabled, false);
+    formulas.onclick();
+    assert.deepEqual(chosen, [["min", 1], ["stdev"]], "the editor uses the checked statistic instead of the old formula");
+    assert.equal(h.view.control("picker-page").hidden, true);
+    assert.equal(h.view.control("editor-page").hidden, false);
+    assert.equal(h.document.activeElement, h.document.querySelector("#series-editor-done"));
 });
 
 test("only temporal layers offer a time range and changing it retains keyboard focus", () => {

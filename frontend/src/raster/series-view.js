@@ -273,7 +273,7 @@ export class RasterSeriesView {
         this.control(this.editingPlot ? "options" : "edit").focus();
     }
 
-    /** Stage multiple formula choices locally so Cancel leaves the current result and requests intact.
+    /** Stage statistics until Apply or Edit formulas. Cancel keeps the current result and requests intact.
      * @return {void}
      */
     editStatistics() {
@@ -289,15 +289,15 @@ export class RasterSeriesView {
         }
         for (const stat of stats) if (!choices.has(stat.id)) choices.set(stat.id, stat.label || stat.expression || "Custom statistic");
         const inputs = new Map();
-        /** Keep the five-measure limit visible before the selection is applied.
+        /** Enable both actions for one to five statistics and prevent a sixth choice.
          * @return {void}
          */
         const update = () => {
             const count = [...inputs.values()].filter(input => input.checked).length;
             setCaption(this.document.querySelector("#series-choice-count"), count + " of 5 selected");
             apply.disabled = !count;
+            formulas.disabled = !count;
             for (const input of inputs.values()) input.disabled = !input.checked && count >= 5;
-            formulas.disabled = [...inputs].some(([key, input]) => input.checked !== (typeof key === "number"));
         };
         list.replaceChildren();
         for (const [key, caption] of choices) {
@@ -318,12 +318,22 @@ export class RasterSeriesView {
             list.append(label);
         }
         update();
-        formulas.onclick = () => this.openEditor(false);
-        this.document.querySelector("#series-cancel-choice").onclick = () => this.closeEditor();
-        apply.onclick = () => {
+        /** Apply the checked formula IDs and new presets together and show all range markers.
+         * @return {void}
+         */
+        const applyChoices = () => {
             const chosen = [...inputs].filter(([, input]) => input.checked).map(([key]) => key);
             this.actions.onChooseStatistics(chosen);
             for (const marker of this.markers) marker.checked = true;
+        };
+        formulas.onclick = () => {
+            const changed = [...inputs].some(([key, input]) => input.checked !== (typeof key === "number"));
+            if (changed) applyChoices();
+            this.openEditor(false);
+        };
+        this.document.querySelector("#series-cancel-choice").onclick = () => this.closeEditor();
+        apply.onclick = () => {
+            applyChoices();
             this.closeEditor();
         };
         show(this.control("summary-page"), false);
