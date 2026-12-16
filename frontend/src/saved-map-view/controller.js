@@ -1353,7 +1353,8 @@ export class SavedMapViewController {
     }
 
     /**
-     * Resolve, validate, publish, and style one detached saved Catalog source.
+     * Resolve and style one detached Catalog source. Hidden published views can
+     * wait for first display unless fields or predicates require validation.
      * Restore its exact appearance when the adapter distinguishes restoration from style paste.
      * Retain its explicit Catalog or Custom card presentation independently of its row key.
      *
@@ -1372,9 +1373,12 @@ export class SavedMapViewController {
             const preparedItem = await this.catalogVisualization.prepare(
                 catalogItem
             );
+            const deferRendering = this.namedMapSlug !== null && !layer.visible &&
+                !layer.calculatedFields?.length && !layer.filter?.rules?.length && !layer.filter?.featureIds;
             staged = await this.catalogVisualization.stage(
                 preparedItem,
                 { key: `local:view:${globalThis.crypto.randomUUID()}`, visible: layer.visible, opacity: layer.opacity,
+                    ...(deferRendering ? {deferredStyle: layer.style} : {}),
                     isCustom: layer.isCustom ?? false,
                     ...(layer.customName ? { customName: layer.customName } : {}) }
             );

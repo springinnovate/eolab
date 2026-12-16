@@ -26,6 +26,8 @@ function normalizeCustomLayerName(value) {
  * @property {(item:Object)=>string} label Return a readable layer label.
  * @property {(item:Object)=>Promise<Object>} publish Publish one Catalog Item.
  * The result may supply initialOpacity from zero to one for a new view only.
+ * @property {(record:Object)=>Promise<Object>} [publishSaved] Publish a deferred view with its saved appearance.
+ * @property {(item:Object,appearance:Object)=>boolean} [canDeferStyle] Whether the saved view supports deferred publication.
  * @property {(context:Object)=>Object} createState Create adapter-owned state.
  * @property {(record:Object,onTileError:()=>void)=>Object} createLayer Create a
  * Leaflet-compatible layer for one publication.
@@ -340,7 +342,7 @@ export class MapLayerController {
     }
 
     /**
-     * Publish and construct one map layer without retaining or attaching it.
+     * Prepare a detached layer. A hidden saved view can wait for its first display to publish.
      *
      * The returned record supports the existing adapter-owned saved-style
      * contract while its Leaflet layer remains detached. Callers may therefore
@@ -354,13 +356,15 @@ export class MapLayerController {
      * @param {number} [presentation.opacity=1] Initial opacity in [0, 1].
      * @param {string|null} [presentation.customName=null] Optional map-specific display name.
      * @param {boolean} [presentation.isCustom=false] Explicit Catalog or Custom layer presentation.
+     * @param {Object|null} [presentation.deferredStyle] Saved appearance for a hidden view that can wait for first display.
      * @param {string} [presentation.key=getCatalogItemKey(item)] View identity,
      * separate from its source when retaining multiple views of one Item.
      * @return {Promise<{key:string,record:Object,layer:Object}>} Detached
      * publication, owner state, and Leaflet layer.
      * @throws {Error} If publication or detached construction fails.
      */
-    async stage(item, adapter, { visible = true, opacity = 1, customName = null, isCustom = false, key = getCatalogItemKey(item) } = {}) {
+    async stage(item, adapter, { visible = true, opacity = 1, customName = null, isCustom = false,
+        key = getCatalogItemKey(item), deferredStyle = null } = {}) {
         this.#requireAdapter(adapter);
         customName = normalizeCustomLayerName(customName);
         if (this.destroyed) {
@@ -377,7 +381,8 @@ export class MapLayerController {
         if (this.records.has(key) || this.pendingPublications.has(key)) {
             throw new Error(`Map layer is already retained or pending: ${key}`);
         }
-        const publication = await adapter.publish(item);
+        const deferPublication = !visible && deferredStyle && adapter.canDeferStyle?.(item, deferredStyle) !== false;
+        const publication = deferPublication ? null : await adapter.publish(item);
         if (this.destroyed) {
             throw new Error("Map-layer controller is destroyed.");
         }
@@ -385,7 +390,7 @@ export class MapLayerController {
             item,
             adapter,
             publication,
-            { visible, opacity, customName, isCustom, key }
+            { visible, opacity, customName, isCustom, key, deferredStyle }
         );
     }
 
@@ -686,9 +691,57 @@ export class MapLayerController {
      */
     #applyVisibility(key, visible) {
         this.stack.setVisible(key, visible);
-        this.leafletLayers.setVisible(key, visible);
         const record = this.#requireRecord(key);
+        if (record.ensurePublication) {
+            if (visible) {
+                // The row reports publication failures and allows another Show.
+                record.ensurePublication().catch(() => {});
+            } else {
+                this.#invalidatePublication(key);
+            }
+        } else {
+            this.leafletLayers.setVisible(key, visible);
+        }
         record.adapter.visibilityChanged?.(record, visible);
+    }
+
+    /** Publish a retained hidden view once, preserving edits made before first display.
+     * @param {Object} record Catalog layer awaiting its first display or rendering edit.
+     * @return {Promise<Object|null>} Authorized publication, or null if hidden again, removed or replaced.
+     * @throws {Error} If the current publication or layer construction fails. The row remains available to retry.
+     */
+    #publishRetained(record) {
+        const {entry, adapter} = record;
+        const {key} = entry;
+        if (this.records.get(key) !== record) return Promise.resolve(null);
+        const pending = this.pendingPublications.get(key);
+        if (pending) return pending;
+        record.error = null;
+        const ensurePublication = record.ensurePublication;
+        const publication = adapter.publishSaved ? adapter.publishSaved(record) : adapter.publish(entry.item);
+        const request = publication.then(result => {
+            if (this.pendingPublications.get(key) !== request) return null;
+            record.publication = result;
+            const layer = this.#createLayer(record);
+            this.leafletLayers.replace(key, layer);
+            this.leafletLayers.setVisible(key, entry.visible);
+            delete record.ensurePublication;
+            this.render();
+            return result;
+        }).catch(error => {
+            if (this.pendingPublications.get(key) !== request) return null;
+            record.ensurePublication = ensurePublication;
+            record.publication = null;
+            record.error = error.message;
+            this.leafletLayers.setVisible(key, false);
+            this.#applyVisibility(key, false);
+            this.render();
+            throw error;
+        }).finally(() => {
+            if (this.pendingPublications.get(key) === request) this.pendingPublications.delete(key);
+        });
+        this.pendingPublications.set(key, request);
+        return request;
     }
 
     /**
@@ -1377,7 +1430,7 @@ export class MapLayerController {
         this.leafletLayers.render(
             layers.map(entry => {
                 const record = this.#requireRecord(entry.key);
-                const available = record.adapter.renderingAvailable?.(record) !== false;
+                const available = !record.ensurePublication && record.adapter.renderingAvailable?.(record) !== false;
                 return {
                     key: entry.key,
                     label: entry.label,
@@ -1525,8 +1578,8 @@ export class MapLayerController {
      *
      * @param {Object} item Supported Catalog Item.
      * @param {MapLayerAdapter} adapter Feature-owned adapter.
-     * @param {Object} publication Completed owner publication response.
-     * @param {{visible:boolean,opacity:number,customName?:string|null,isCustom?:boolean,key:string}} presentation Initial state, optional display name, layer kind and view identity.
+     * @param {Object|null} publication Owner response or null for a deferred display.
+     * @param {{visible:boolean,opacity:number,customName?:string|null,isCustom?:boolean,key:string,deferredStyle?:Object|null}} presentation Initial state, saved style, optional display name, layer kind and view identity.
      * @return {{key:string,record:Object,layer:Object}} Detached layer.
      */
     #createStaged(item, adapter, publication, presentation) {
@@ -1548,7 +1601,19 @@ export class MapLayerController {
             state: null,
             error: null,
         };
-        record.state = adapter.createState({ entry, publication, item });
+        record.state = adapter.createState({ entry, publication, item, deferredStyle: presentation.deferredStyle });
+        if (publication === null) {
+            /** @return {Promise<Object|null>} Shared publication for the first display or rendering edit. */
+            record.ensurePublication = () => this.#publishRetained(record);
+            // The row retains opacity and order until the first Leaflet layer exists.
+            const layer = {
+                /** @param {number} _opacity No tiles to fade yet. @return {void} */
+                setOpacity(_opacity) {},
+                /** @param {number} _index No tiles to order yet. @return {void} */
+                setZIndex(_index) {},
+            };
+            return {key, record, layer};
+        }
         return { key, record, layer: this.#createLayer(record) };
     }
 

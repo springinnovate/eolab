@@ -92,17 +92,18 @@ function canonicalJson(candidate) {
 }
 
 /**
- * Check one copied vector style against a target vector record.
+ * Check a saved or copied vector style against the target geometry and fields.
  *
  * Geometry and Catalog field compatibility are feature-owned concerns. The
  * backend remains authoritative when the style is applied, but this bounded
  * check prevents known-incompatible paste actions from being offered.
  *
- * @param {Object} record Target retained vector record.
+ * @param {string} targetGeometry Geometry kind from the Catalog assessment or the current layer.
+ * @param {Array<{name:string,type:string}>} fields Fields available on the target.
  * @param {Object} savedState Candidate portable style envelope.
  * @return {string|null} Null when compatible or a user-facing reason.
  */
-function checkPortableVectorStyleCompatibility(record, savedState) {
+function checkPortableVectorStyleCompatibility(targetGeometry, fields, savedState) {
     if (savedState?.kind !== "vector") {
         return "Only copied vector styles can be pasted onto vector layers.";
     }
@@ -114,14 +115,10 @@ function checkPortableVectorStyleCompatibility(record, savedState) {
             ? `Copied vector style is invalid: ${error.message}`
             : "Copied vector style is invalid.";
     }
-    const targetGeometry = normalizeVectorStyle(
-        record.state.style
-    ).geometryKind;
     if (style.geometryKind !== targetGeometry) {
         return `A ${style.geometryKind} style cannot be pasted onto a ` +
             `${targetGeometry} layer.`;
     }
-    const fields = record.state.labelFields;
     const fieldNames = new Set(fields.map(({ name }) => name));
     if (style.label !== null && !fieldNames.has(style.label.field)) {
         return `The target layer does not contain label field ` +
@@ -351,7 +348,9 @@ export function createVectorMapLayerAdapter({
      * @return {Promise<Object>} Filtered publication and available whole-layer counts.
      * @throws {Error} If the original layers cannot be authorized or read.
      */
-    function prepareMapFilter(record, candidate, signal) {
+    async function prepareMapFilter(record, candidate, signal) {
+        if (record.ensurePublication && !await record.ensurePublication()) throw new DOMException("Cancelled", "AbortError");
+        signal?.throwIfAborted();
         if (candidate.enabled && candidate.rules.some(rule => rule.operator === "intersects")) {
             const selection = record.adapter.describeSource(record).selection;
             return applySpatialFilter("map", {layerName: record.publication.layerName, selection: {...selection, filter: candidate}}, signal);
@@ -360,6 +359,26 @@ export function createVectorMapLayerAdapter({
     }
 
     return Object.freeze({
+        /** Keep the ordinary default style fallback when geometry or source fields changed.
+         * @param {Object} item Prepared Catalog vector.
+         * @param {Object} appearance Saved portable style.
+         * @return {boolean} Whether this view can restore the exact style without a default publication.
+         */
+        canDeferStyle(item, appearance) {
+            const geometry = item.properties["eolab:vector_rendering"].geometry_kind;
+            return !checkPortableVectorStyleCompatibility(geometry, getVectorSourceFields(item), appearance);
+        },
+        /** Publish a previously hidden vector using the saved symbols and class ranges.
+         * @param {Object} record Retained view with a validated appearance.
+         * @return {Promise<Object>} Authorized WMS source and its accepted style.
+         * @throws {Error} If source or style publication fails.
+         */
+        async publishSaved(record) {
+            const {source, style: appearance} = record.state;
+            const publication = await publish(source);
+            const result = await style(source, appearance);
+            return {...publication, styleName: result.styleName, style: normalizeVectorStyle(result.style)};
+        },
         /**
          * Copy admitted inspector defaults for a new catalog view.
          * @param {Object} item Admitted vector catalog Item.
@@ -427,10 +446,11 @@ export function createVectorMapLayerAdapter({
          * @param {Object} [context.item] Catalog Item supplied by catalog addition.
          * @param {{upload?:import("./api.js").UploadedVectorSource,vector?:import("./api.js").RunArtifactVectorSource,restore?:Object,lifecycle?:Object}} [context.source]
          * Private source, restored filter/count and source-owner lifecycle callbacks.
-         * @param {Object} context.publication Published layer and current appearance.
+         * @param {Object|null} context.publication Published layer and current appearance, if displayed.
+         * @param {Object|null} [context.deferredStyle] Saved style of a hidden Catalog view.
          * @return {Object} Vector-owned source, filter, appearance and request state.
          */
-        createState({ item, source, publication }) {
+        createState({ item, source, publication, deferredStyle }) {
             const vectorSource = item ?? source.vector ?? source.upload;
             return {
                 source: vectorSource,
@@ -445,9 +465,9 @@ export function createVectorMapLayerAdapter({
                 filterCountAbort: null,
                 downloadAbort: null,
                 disposed: false,
-                style: normalizeVectorStyle(publication.style),
+                style: normalizeVectorStyle(publication?.style ?? deferredStyle.definition),
                 labelFields: getVectorSourceFields(vectorSource),
-                defaultStyleNotice: publication.defaultStyleNotice ?? "",
+                defaultStyleNotice: publication?.defaultStyleNotice ?? "",
                 layer: null,
                 fieldRenderingReady: true,
                 fieldRenderingError: null,
@@ -649,7 +669,9 @@ export function createVectorMapLayerAdapter({
          * @param {Object} record Retained vector view.
          * @return {boolean} False while display authorization is pending or failed.
          */
-        renderingAvailable(record) { return record.state.fieldRenderingReady && !record.state.spatialFilterUnavailable; },
+        renderingAvailable(record) {
+            return !record.ensurePublication && record.state.fieldRenderingReady && !record.state.spatialFilterUnavailable;
+        },
         /** Reconstruct saved fields before restoring any dependent style or filter.
          * @param {Object} record Staged or retained vector view.
          * @param {ReadonlyArray<import("../calculated-fields.js").CalculatedField>} definitions Saved ordered field definitions.
@@ -752,6 +774,7 @@ export function createVectorMapLayerAdapter({
          */
         async applyStyle(record, candidate) {
             const normalized = normalizeVectorStyle(candidate);
+            if (record.ensurePublication && !await record.ensurePublication()) throw new DOMException("Cancelled", "AbortError");
             const source = record.state.source;
             const result = await style(source, normalized);
             if (record.state.disposed || record.state.source !== source) {
@@ -802,6 +825,9 @@ export function createVectorMapLayerAdapter({
         async applyFilterState(record, candidate) {
             const normalized = normalizeVectorFilter(candidate, record.state.labelFields);
             this.cancelPendingFilter(record);
+            if (record.ensurePublication && !normalized.rules.length && !normalized.featureIds) {
+                return commitFilterState(record, normalized, null);
+            }
             const generation = record.state.filterGeneration;
             const controller = new AbortController();
             record.state.filterApplyAbort = controller;
@@ -923,7 +949,7 @@ export function createVectorMapLayerAdapter({
          * @return {string|null} Null when compatible or a user-facing reason.
          */
         checkSavedStateCompatibility(record, savedState) {
-            return checkPortableVectorStyleCompatibility(record, savedState);
+            return checkPortableVectorStyleCompatibility(record.state.style.geometryKind, record.state.labelFields, savedState);
         },
         /**
          * Paste a portable vector appearance, recalculating numeric ranges for the target source.
@@ -952,13 +978,14 @@ export function createVectorMapLayerAdapter({
         /**
          * Restore the exact appearance of the same vector source, including chosen class ranges.
          * Use for saved maps, removal Undo and independent views of the original source.
-         * @param {Object} record Freshly published vector layer.
+         * @param {Object} record Newly staged vector layer.
          * @param {Object} savedState Previously exported appearance.
-         * @return {Promise<void>} Completion after the style service validates and applies it.
+         * @return {Promise<void>} Completion after validation. A hidden view publishes the style at first display.
          * @throws {Error} If the current source no longer supports the saved appearance or styling fails.
          */
         async restoreSavedState(record, savedState) {
-            const problem = checkPortableVectorStyleCompatibility(record, savedState);
+            if (record.ensurePublication) return;
+            const problem = checkPortableVectorStyleCompatibility(record.state.style.geometryKind, record.state.labelFields, savedState);
             if (problem) throw new Error(problem);
             await this.applyStyle(record, savedState.definition);
         },
@@ -1036,7 +1063,7 @@ export function createVectorMapLayerAdapter({
          * @return {void}
          */
         zoom(record) {
-            leafletMap.fitBounds(vectorMapBounds(record.publication.bbox),
+            leafletMap.fitBounds(vectorMapBounds(record.publication?.bbox ?? record.entry.item.bbox),
                 { maxZoom: 14, padding: [24, 24] });
         },
         /** Open the private source owner's details through its composed callback.

@@ -2372,6 +2372,7 @@ export function initializeRasterViewer(
                 empty.setZIndex = (_index) => {};
                 return empty;
             }
+            record.state.publishedRaster = record.publication;
             record.state.layer = createRasterWmsLayer(
                 leaflet, wmsUrl, record.publication,
                 rasterWmsParameters(sessionStyleDescriptor(record.state)), reportTileError
@@ -5332,10 +5333,10 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Publish and construct one raster layer without retaining or attaching it.
+     * Prepare a detached raster, optionally waiting for first display to publish it.
      *
      * @param {Object} item Selected mounted GeoTIFF STAC Item.
-     * @param {{visible:boolean,opacity:number,customName?:string|null,isCustom?:boolean,key?:string}} presentation Initial neutral
+     * @param {{visible:boolean,opacity:number,customName?:string|null,isCustom?:boolean,key?:string,deferredStyle?:Object}} presentation Initial neutral
      * layer visibility, opacity, optional name, layer kind and independent view key.
      * @return {Promise<{key:string,record:Object,layer:Object}>} Detached raster
      * layer prepared by the neutral retained-layer owner.
