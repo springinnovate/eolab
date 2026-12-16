@@ -230,7 +230,7 @@ test('release closes a freehand polygon and preserves the chosen hidden view and
     assert.equal(h.attached.size, 0, 'Completing a lasso on a hidden view leaves the map clear');
 });
 
-test('lasso outlines follow their own layer through visibility changes and a pending read', async () => {
+test('only feature highlights remain after a lasso finishes or its layer is shown again', async () => {
     const geometry = {type:'FeatureCollection', features:[{type:'Feature', id:3, geometry:polygon, properties:{}}]};
     let finish, reads = 0;
     const h = fixture(() => {
@@ -244,22 +244,24 @@ test('lasso outlines follow their own layer through visibility changes and a pen
     h.tools.refresh();
     h.tools.requestMode('lasso');
     const first = h.tools.select(source, polygon);
+    assert.deepEqual([...h.attached].map(layer => layer.geometry), [polygon]);
+    assert.equal(h.layers.at(-1).options.style.fill, false);
     finish();
     await first;
-    const outlines = [...h.attached];
-    assert.deepEqual(outlines.map(layer => layer.geometry), [polygon, geometry]);
+    const highlights = [...h.attached];
+    assert.deepEqual(highlights.map(layer => layer.geometry), [geometry]);
     assert.match(h.status.textContent, /1 feature selected/);
     h.select.value = other.key;
     other.visible = false;
     h.tools.refresh();
-    assert.deepEqual([...h.attached], outlines, 'The other view has the same source and label');
+    assert.deepEqual([...h.attached], highlights, 'The other view has the same source and label');
     source.visible = false;
     h.tools.refresh();
-    assert.equal(h.attached.size, 0, 'Hiding the selected layer removes the gesture and feature outlines');
+    assert.equal(h.attached.size, 0, 'Hiding the selected layer removes its highlights');
     assert.equal(h.clear.hidden, false);
     source.visible = true;
     h.tools.refresh();
-    assert.deepEqual([...h.attached], outlines, 'Showing the layer restores the same outlines');
+    assert.deepEqual([...h.attached], highlights, 'Showing the layer restores the same highlights');
     assert.equal(reads, 1);
 
     h.tools.setPanOnly(true);
@@ -275,12 +277,13 @@ test('lasso outlines follow their own layer through visibility changes and a pen
     assert.equal(h.attached.size, 0, 'Refreshing layers leaves the selection hidden');
     h.tools.setPanOnly(false);
     assert.equal(h.tools.mode, 'pan');
-    assert.deepEqual([...h.attached], outlines, 'Restore the original lasso and selected features without reading again');
+    assert.deepEqual([...h.attached], highlights, 'Restore the selected features without reading again');
     h.tools.requestMode('lasso');
     h.select.value = source.key;
     h.tools.refresh();
     const second = h.tools.select(source, polygon);
-    assert.equal(h.attached.size, 3, 'The submitted outline is visible while the read runs');
+    assert.deepEqual([...h.attached].map(layer => layer.geometry), [geometry, polygon],
+        'The next outline appears alongside the selection while the read runs');
     source.visible = false;
     h.tools.refresh();
     assert.equal(h.attached.size, 0);
@@ -289,7 +292,7 @@ test('lasso outlines follow their own layer through visibility changes and a pen
     assert.equal(h.attached.size, 0, 'The reply respects the current visibility');
     source.visible = true;
     h.tools.refresh();
-    assert.deepEqual([...h.attached].map(layer => layer.geometry), [polygon, geometry]);
+    assert.deepEqual([...h.attached].map(layer => layer.geometry), [geometry]);
     source.visible = false;
     h.tools.refresh();
     h.clear.dispatchEvent(new Event('click'));
@@ -423,10 +426,10 @@ test('published map choices govern inspection from the directory and keyboard', 
 
 test('disabling Lasso releases captured pointers and rejects late replacements of the completed result', async () => {
     const h = fixture();
+    h.getTargets()[0].visible = true;
     h.tools.requestMode('lasso');
     await h.tools.select(h.getTargets()[0], polygon);
     const previous = h.tools.highlight;
-    const previousOutline = h.tools.outline;
     const none = resolveVisitorControls({version:1, choices:{}});
     h.tools.beginStroke(pointer(10,10));
     assert.equal(h.container.hasPointerCapture(1), true);
@@ -448,7 +451,7 @@ test('disabling Lasso releases captured pointers and rejects late replacements o
     assert.equal(h.lassoPage.attributes['aria-busy'], 'false');
     finish({matched:99, geometry:null});
     await pending;
-    assert.equal(h.tools.outline, previousOutline);
+    assert.deepEqual([...h.attached], [previous]);
     assert.equal(h.tools.highlight, previous);
     h.tools.setAvailability(resolveVisitorControls());
     h.tools.requestMode('lasso');
@@ -458,6 +461,7 @@ test('disabling Lasso releases captured pointers and rejects late replacements o
 test('clear and source replacement cancel reads and reject a late successful response',async()=>{
     let finish,signal;
     const h=fixture((_source,_polygon,abort)=>{signal=abort;return new Promise(resolve=>{finish=resolve;});});
+    h.getTargets()[0].visible = true;
     h.tools.requestMode('lasso');
     const pending=h.tools.select(h.getTargets()[0],polygon);
     h.tools.clear();assert.equal(signal.aborted,true);
@@ -466,7 +470,7 @@ test('clear and source replacement cancel reads and reject a late successful res
     const second=h.tools.select(h.getTargets()[0],polygon);
     const targets=structuredClone(h.getTargets());targets[0].selection.filter.rules[0].value='grass';h.setTargets(targets);h.tools.refresh();
     assert.equal(signal.aborted,true);finish({matched:9,geometry:null});await second;
-    assert.doesNotMatch(h.status.textContent,/9 features/);assert.equal(h.tools.outline,null);
+    assert.doesNotMatch(h.status.textContent,/9 features/);assert.equal(h.attached.size,0);
 });
 
 test('clearing Features or revisiting history during a drag releases the pointer without submitting it', async () => {
@@ -516,8 +520,11 @@ test('Escape and pan-only navigation cancel pending work and keep the last compl
 });
 
 test('counts stay exact without a highlight and zero matches clear earlier highlighted features',async()=>{
-    const h=fixture(async()=>({matched:1900,featureIds:[],geometry:null}));h.tools.requestMode('lasso');
+    const h=fixture(async()=>({matched:1900,featureIds:[],geometry:null}));
+    h.getTargets()[0].visible = true;
+    h.tools.requestMode('lasso');
     await h.tools.select(h.getTargets()[0],polygon);assert.match(h.status.textContent,/1,900 features selected/);assert.match(h.status.textContent,/highlights are unavailable/);
+    assert.equal(h.attached.size, 0, 'Unavailable highlights leave no lasso on the map');
     const geometry = {type:'FeatureCollection', simplified:true, features:[{type:'Feature', id:1, properties:{}, geometry:polygon}]};
     h.tools.setSelectionDisplay({key:h.getTargets()[0].key, polygon, geometry, count:1, label:'Filtered sites'});
     assert.equal(h.tools.highlight.geometry, geometry);
@@ -525,6 +532,7 @@ test('counts stay exact without a highlight and zero matches clear earlier highl
     assert.match(h.status.textContent, /simplified shapes or points/);
     h.tools.selectFeatures=async()=>h.tools.setSelectionDisplay({key:h.getTargets()[0].key,polygon,geometry:null,count:0,label:'Filtered sites'});
     await h.tools.select(h.getTargets()[0],polygon);assert.match(h.status.textContent,/0 features selected/);
+    assert.equal(h.attached.size, 0, 'An empty result clears both the outline and the previous highlights');
 });
 
 test('removing the chosen source and switching modes release active pointer work',()=>{
@@ -577,7 +585,7 @@ test('the active lasso reports one target and reuses its map renderer across ges
         assert.equal(line.options.color, '#ffe12e');
         assert.equal(line.options.fill, false);
         assert.equal(line.options.renderer, renderer);
-        assert.equal(h.tools.outline.options.style.fill, false);
+        assert.deepEqual([...h.attached], [h.tools.highlight]);
     }
     assert.deepEqual(modes, ['replace', 'add', 'remove']);
 });

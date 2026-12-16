@@ -60,9 +60,7 @@ export class MapInteractionTools {
         /** @type {string|null} User-picked layer, including an intentionally hidden one. */
         this.chosenLassoKey = null;
         this.stroke = null;
-        /** @type {string|null} View whose completed lasso the outlines represent. */
-        this.outlineViewKey = null;
-        this.outline = null;
+        /** @type {import("leaflet").FeatureGroup|null} Highlights for the completed selection. */
         this.highlight = null;
         /** @type {{key:string,layer:import("leaflet").Layer}|null} Submitted area awaiting a selection response. */
         this.pendingOutline = null;
@@ -370,14 +368,13 @@ export class MapInteractionTools {
         ui['display-note'].textContent = note;
     }
 
-    /** Show outlines for visible layers when inspection is available.
+    /** Show selected features and any pending lasso on their respective visible layers.
      * @return {void}
      */
     #syncOutlineVisibility() {
-        if (this.outline) {
-            const visible = !this.#panOnly && this.targets.some(target => target.key === this.outlineViewKey && target.visible);
-            setMapOverlayVisible(this.map, this.outline, visible);
-            if (this.highlight) setMapOverlayVisible(this.map, this.highlight, visible);
+        if (this.highlight) {
+            const visible = !this.#panOnly && this.targets.some(target => target.key === this.display.key && target.visible);
+            setMapOverlayVisible(this.map, this.highlight, visible);
         }
         if (this.pendingOutline) {
             const {key, layer} = this.pendingOutline;
@@ -521,8 +518,8 @@ export class MapInteractionTools {
         }
     }
 
-    /** Display the selection owner's completed Lasso, including history restoration.
-     * This presentation carries no feature IDs or analytical state.
+    /** Show the completed selection's highlights and report, including when restoring history.
+     * The submitted polygon identifies the last gesture for the report only.
      * @param {{key:string,polygon:Object|null,geometry:Object|null,count:number,label:string,report?:string}|null} display Source view key and current Lasso display, or null for another selection or Clear.
      * @param {Object} [options] Gesture handling for explicit user actions.
      * @param {boolean} [options.cancelGesture=false] Clear or history navigation supersedes a drawing or pending selection.
@@ -531,20 +528,17 @@ export class MapInteractionTools {
     setSelectionDisplay(display, {cancelGesture = false} = {}) {
         if (cancelGesture) this.#cancelLassoWork();
         this.highlight?.remove(); this.highlight = null;
-        this.outline?.remove(); this.outline = null;
         this.display = display;
         if (display && this.layerSelect.value !== display.key) {
             this.layerSelect.value = display.key;
             this.refresh();
         }
-        this.outlineViewKey = display?.key ?? null;
         this.selectionMessage = null;
         if (display === null) {
             if (this.mode === 'lasso' && !this.stroke) this.status.textContent = 'Drag around the features you want to select.';
             this.#renderLasso();
             return;
         }
-        if (display.polygon) this.outline = this.leaflet.geoJSON(display.polygon, {style:LASSO_EDGE, interactive:false});
         if (display.geometry) {
             // One shared canvas for both strokes keeps large selections out of the SVG DOM.
             this.renderer ??= this.leaflet.canvas();
