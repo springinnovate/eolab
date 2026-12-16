@@ -59,6 +59,7 @@ test("standard layer rename and restore stay in sync with saved drawings and the
     const original = layer.name;
     annotations.attachLayer(layer);
     assert.equal(layers.snapshots()[0].sourceName, original);
+    assert.equal(layers.snapshots()[0].canShowAsReference, true);
     layers.renameLayer(key, "  Survey sites  ");
     assert.deepEqual(labels.at(-1), [key, "Survey sites"]);
     assert.equal(annotations.controls.get(layer.id).draw.getAttribute("aria-label"), "Edit geometry: Survey sites");
@@ -78,6 +79,7 @@ test("standard layer rename and restore stay in sync with saved drawings and the
 
     const session = {name: "Survey", collections: [], contributors: [], canContribute: false};
     annotations.updateSharedLayer(layer.id, session);
+    assert.equal(layers.snapshots()[0].canShowAsReference, true);
     layers.renameLayer(key, "My survey");
     annotations.updateSharedLayer(layer.id, session);
     assert.equal(layers.snapshots()[0].label, "My survey");

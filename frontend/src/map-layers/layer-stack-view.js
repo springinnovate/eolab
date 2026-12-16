@@ -53,6 +53,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {string} [nameSuffix] Read-only selection details supplied by the layer owner.
  * @property {number} retentionOrder Creation order used to distinguish copies in a rename preview.
  * @property {boolean} [canEditFieldDisplay] This view supplies fields for the units and names editor.
+ * @property {boolean} [canShowAsReference] This layer can appear over an alternate map display with independent visibility.
  * @property {boolean} [canFilter] Owner supports filtering.
  * @property {boolean} [canCalculateFields] Owner supports view-owned numeric fields.
  * @property {boolean} [canEditGeometry] Owner supports editing vertices in this duplicate.

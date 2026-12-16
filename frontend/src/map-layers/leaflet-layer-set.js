@@ -222,7 +222,7 @@ export class LeafletLayerSet {
         this.#applyRenderingStrategy();
     }
 
-    /** Show retained grids above an alternate composite without replacing its tiles.
+    /** Show retained local overlays and published grids above an alternate composite without replacing its tiles.
      * @param {string[]} keys Layer keys selected for this display, independent of ordinary visibility.
      * @return {void} The selection starts with the next override if none is active and ends on exit.
      */
@@ -438,7 +438,7 @@ export class LeafletLayerSet {
         const selected = new Set();
         for (const {key, descriptor, available, visible} of this.rendering) {
             if (this.displayOverride !== null) {
-                if (available !== false && descriptor && this.displayOverlays.has(key)) selected.add(key);
+                if (available !== false && this.displayOverlays.has(key)) selected.add(key);
             } else if (visible && (descriptor === null || this.individualRenderingKeys === null || this.individualRenderingKeys.has(key))) {
                 selected.add(key);
             }

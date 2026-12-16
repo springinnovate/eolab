@@ -587,6 +587,7 @@ export class AnnotationController {
             createLayer: () => rendering,
             snapshot: () => ({ datasetKind: "annotation", collaborativeDrawing: this.shared.has(layer.id),
                 typeLabel: this.shared.has(layer.id) ? "Shared drawing" : "Drawing",
+                canShowAsReference: true,
                 legend: this.layerLegend(layer),
                 requestRemoval: remove => this.isPersonalDrawing(layer) ? remove() : controls.requestRemoval(remove),
                 canFilter: true, detailsControl: controls.viewPolygons, primaryControl: controls.cardActions,

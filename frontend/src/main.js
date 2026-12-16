@@ -1131,7 +1131,7 @@ async function initializeCatalog(
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
             savedMapViewController?.updateVisitorChanges(layers);
-            if (heatMap?.active) heatReferences.setLayers(layers.filter(layer => layer.datasetKind === "vector"));
+            if (heatMap?.active) heatReferences.setLayers(layers);
             const inputs = analysisLayers(layers);
             timeline.setLayers(inputs);
             planning?.refreshMapLayers();
@@ -1230,7 +1230,7 @@ async function initializeCatalog(
             mapInteractionTools?.setPanOnly(active);
             vectorFeatureInspector?.setHighlightVisible(!active);
             timeline.setSuspended(active);
-            heatReferences.setLayers(active ? mapLayerController.snapshots().filter(layer => layer.datasetKind === "vector") : []);
+            heatReferences.setLayers(active ? mapLayerController.snapshots() : []);
             onDataPanelLockChange(active);
             if (!active) mapInspection.closeHeatMapPage();
         },
