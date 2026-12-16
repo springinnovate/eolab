@@ -125,6 +125,17 @@ export class RasterPins {
         state.label.textContent = busy ? "Saving…" : pinned ? "Saved" : state.caption;
     }
 
+    /** Identify the new layer while Save is adding the displayed heat map to the stack.
+     * @return {string|null} View key during insertion, or null for ordinary map changes and restores.
+     */
+    get savingHeatMapKey() {
+        const pending = this.buttons.get("heat")?.pending;
+        if (pending?.size) {
+            for (const [key, pin] of this.layers) if (pending.has(pin.identity)) return key;
+        }
+        return null;
+    }
+
     /** Clear pending save controls before replacing the map. A copy already being
      * written must finish so its returned ID can be released without adding a layer.
      * @return {void}
@@ -225,6 +236,7 @@ export class RasterPins {
         }
         const label = (metadata.kind === "heat" ? [name, detail] : [detail, name]).join(" · ").slice(0, 512);
         const raster = {label, bbox: metadata.grid.bounds,
+            analysisItems: (metadata.datasets ?? []).map(([collection, id]) => ({collection, id})),
             /** @return {{kind:"pinnedRaster",pinId:string}} Current copy after any explicit publication. */
             get source() { return {kind: "pinnedRaster", pinId: pin.pinId}; },
             /** @return {"sharedPin"|"privatePin"} Origin to display for the current copy. */
@@ -232,7 +244,7 @@ export class RasterPins {
             /** @return {string} Layer type and privacy label for the current copy. */
             get typeLabel() { return pin.shared ? "Raster" : "Saved · Private"; },
             assets: {data: {"raster:bands": [{unit: metadata.unit ?? metadata.grid.unit}]}},
-            capabilities: {pixels: true, statistics: true, calculations: false, modelInput: false}};
+            capabilities: {pixels: true, statistics: true, calculations: true, modelInput: true}};
         const key = presentation.key ?? rasterSourceKey(raster);
         this.layers.set(key, pin);
         try {

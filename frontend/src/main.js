@@ -942,12 +942,17 @@ async function initializeCatalog(
     let rasterVisualization = null;
     let rasterSeries = null;
     const analysisAccess = new CatalogAnalysisAccess();
+    /** Describe a map input's current analysis restrictions, including inherited ones.
+     * @param {Object} layer Retained map layer snapshot.
+     * @return {{available?:false,analysisRestriction?:string}} Restrictions to show with the input.
+     */
+    const analysisChoice = layer => analysisAccess.choice(layer.informationItem ?? layer.item, layer.analysisItems);
     /** Supply current Catalog permissions to every raster calculation control.
      * @param {Object[]} layers Retained map views, including hidden layers.
      * @return {Object[]} Snapshots with restricted analysis choices marked unavailable.
      */
     const analysisLayers = layers => layers.map(layer => {
-        const choice = analysisAccess.choice(layer.informationItem ?? layer.item);
+        const choice = analysisChoice(layer);
         return choice.analysisRestriction ? {...layer, ...choice} : layer;
     });
     /** List each retained temporal dataset once, independent of its displayed observations.
@@ -1141,8 +1146,11 @@ async function initializeCatalog(
                 savedMapViewController?.scheduleRemember();
                 return;
             }
+            const checking = analysisAccess.checkNewItems(layers.flatMap(layer => layer.analysisItems ?? []),
+                (item, signal) => catalogItemClient.get(item, signal));
+            if (checking) void checking.then(updateRasterChoices);
             const calculationLayers = inputs.filter(layer => layer.capabilities?.calculations);
-            heatMap?.setLayers(calculationLayers.filter(layer => layer.source));
+            heatMap?.setLayers(calculationLayers.filter(layer => layer.source), pins.savingHeatMapKey);
             rasterClips?.syncLayerDownloads(calculationLayers);
             refreshCatalogMapAction();
             uploadsDialog?.syncMapActions();
@@ -2067,7 +2075,7 @@ async function initializeCatalog(
             return {
                 rasters: layers.filter(layer => layer.capabilities?.modelInput)
                     .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible,
-                        ...analysisAccess.choice(layer.informationItem ?? layer.item)})),
+                        ...analysisChoice(layer)})),
                 temporalDatasets: temporalDatasets(layers),
                 vectors: getModelVectorSources(),
                 area: modelArea, areaDescription: modelAreaDescription,
@@ -3289,25 +3297,28 @@ async function initializeCatalog(
         }
     );
 
+    /** Synchronize raster inputs with the latest permissions without changing map visibility.
+     * @return {void}
+     */
+    function updateRasterChoices() {
+        const layers = analysisLayers(mapLayerController.snapshots());
+        const calculations = layers.filter(layer => layer.capabilities?.calculations);
+        heatMap.setLayers(calculations.filter(layer => layer.source));
+        timeline.setLayers(layers);
+        rasterSeries.updateAvailableRasters(calculations, temporalDatasets(layers.filter(layer => layer.visible)));
+        models.refreshMapLayers();
+    }
+
     /** Update retained raster choices immediately and again after the Catalog replies.
      * @return {Promise<void>} Completion after the current session's permissions are reflected.
      */
     async function refreshRasterAccess() {
-        const items = mapLayerController.snapshots().filter(layer => layer.source?.collectionId)
-            .map(layer => layer.informationItem ?? layer.item);
+        const items = mapLayerController.snapshots().flatMap(layer =>
+            layer.analysisItems ?? (layer.source?.collectionId ? [layer.informationItem ?? layer.item] : []));
         const refresh = analysisAccess.refresh(items, (item, signal) => catalogItemClient.get(item, signal));
-        /** Synchronize the controls that can start a model from a map layer. @return {void} */
-        function updateChoices() {
-            const layers = analysisLayers(mapLayerController.snapshots());
-            const calculations = layers.filter(layer => layer.capabilities?.calculations);
-            heatMap.setLayers(calculations.filter(layer => layer.source));
-            timeline.setLayers(layers);
-            rasterSeries.updateAvailableRasters(calculations, temporalDatasets(layers.filter(layer => layer.visible)));
-            models.refreshMapLayers();
-        }
-        updateChoices();
+        updateRasterChoices();
         await refresh;
-        updateChoices();
+        updateRasterChoices();
     }
 
     /**

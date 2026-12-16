@@ -5,6 +5,7 @@ import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapSubmission, 
 import {HeatMapView} from "../../src/heat-map/heat-map-view.js";
 import {FakeRasterControlDocument} from "../../test-support/raster/fake-controls-document.js";
 import {HeatMapController} from "../../src/heat-map/heat-map-controller.js";
+import {RasterPins} from "../../src/raster/pins.js";
 import {HeatMapReferences} from "../../src/heat-map/reference-layers.js";
 import {MAX_TILE_BATCHES} from "../../src/map-tiles.js";
 
@@ -55,7 +56,10 @@ test("collapsed rows distinguish estimated percentiles from entered values and m
         HeatMapView.prototype.showRow(rain, card, {overall});
         assert.ok(status.textContent.endsWith("≥ " + expected + " mm"), status.textContent);
     }
-    HeatMapView.prototype.showRow({...row, included: false, stats: null}, card, {overall: 90});
+    const excluded = {...row, included: false, stats: null};
+    HeatMapView.prototype.showRow(excluded, card, {overall: 90});
+    assert.equal(status.textContent, "Excluded · Default 90th percentile");
+    HeatMapView.prototype.showRow.call({doc: card}, excluded, card, {overall: 90, openKey: row.key});
     assert.match(status.textContent, /Excluded.*Waiting for histogram/);
     assert.doesNotMatch(status.textContent, /estimated/);
     HeatMapView.prototype.showRow({...row, included: false, analysisRestriction: "Analysis disabled"}, card, {overall: 90});
@@ -231,7 +235,80 @@ test("saved heat maps identify the actual raster, cutoff, direction and units", 
     await settle();
     assert.match(c.pinSelection().name, /Rainfall ≤ 90 mm/);
     assert.equal(c.pinSelection().rules[0].label, "Rainfall (mm)");
+    const sameName = ["b", "a"].map((letter, index) => ({key: "view-" + index, label: "Rain", valueUnit: "mm", visible: false,
+        source: {kind: "pinnedRaster", pinId: letter.repeat(32)}}));
+    c.setLayers(sameName);
+    await settle();
+    assert.deepEqual(c.pinSelection().rules.map(rule => rule.label), ["Rain (2) (mm)", "Rain (1) (mm)"]);
+    const card = new FakeRasterControlDocument();
+    HeatMapView.prototype.showRow(c.rows[0], card, c);
+    assert.equal(card.querySelector(".raster-histogram-summary-name").textContent, "Rain (2)");
+    assert.equal(card.querySelector('[type="checkbox"]').getAttribute("aria-label"), "Include Rain (2)");
+    c.setLayers([sameName[1], sameName[0]]);
+    assert.equal(c.rows[0].label, "Rain (1)");
+    c.setLayers(sameName.map(layer => ({...layer, label: "R".repeat(512)})));
+    await settle();
+    const labels = c.pinSelection().rules.map(rule => rule.label);
+    assert.ok(labels.every(label => label.length <= 512));
+    assert.ok(labels[0].endsWith("(2) (mm)") && labels[1].endsWith("(1) (mm)"));
     c.exit();
+});
+
+test("saving the displayed counts preserves the current heat map until the new layer is included", async t => {
+    const settle = startHeatMapClock(t);
+    const doc = new FakeRasterControlDocument();
+    for (const kind of ["observation", "summary", "heat"]) {
+        doc.querySelector("#pin-" + kind).append(doc.createElement("span"));
+    }
+    const pinId = "d".repeat(32);
+    t.mock.method(globalThis, "fetch", async (url, options) => Response.json({pinId, shared: false,
+        metadata: {...JSON.parse(options.body), grid: {bounds: [0, 0, 1, 1]}}}));
+    const layers = [{key: "first", label: "Elevation", source: source(0), visible: false}];
+    const submissions = [], retired = [], reads = [];
+    const pins = new RasterPins({doc, canSave: () => true, changed() {}, notify() {},
+        display: async (raster, lifecycle, presentation) => {
+            layers.push({key: presentation.key, label: raster.label, source: raster.source, visible: presentation.visible});
+            controller.setLayers(layers, pins.savingHeatMapKey);
+            return {entry: {key: presentation.key}};
+        }});
+    const controller = new HeatMapController({
+        api: {discoverModels: async () => [model], deleteModelRun: async id => retired.push(id),
+            submitModelRun: async request => {
+                submissions.push(request);
+                return {status: "ready", jobId: String(submissions.length).repeat(32),
+                    artifacts: {files: [{artifactId: "a".repeat(32), role: "result", mediaType: "image/tiff"}]}};
+            }},
+        view: {render() {}}, viewport: () => viewport, loadStatistics: async ref => { reads.push(ref); return stats; },
+        showPin: pins.offer.bind(pins), publish: async ({source}) => ({layerName: source.jobId}),
+        prepare: async () => {}, display() {},
+    });
+    t.after(() => controller.exit());
+    controller.setAvailable(true);
+    controller.setLayers(layers);
+    controller.setPanel(true);
+    controller.edit("minimum", "all");
+    layers.push({key: "late", label: "Rainfall", visible: false, source: {kind: "pinnedRaster", pinId: "b".repeat(32)}});
+    controller.setLayers(layers);
+    await settle();
+    const original = controller.pinSelection();
+    assert.match(original.detail, /2 of 2/);
+    controller.setPanel(false);
+    await pins.capture("heat");
+    assert.equal(layers.length, 3);
+    controller.setLayers(layers, pins.savingHeatMapKey);
+    controller.setPanel(true);
+    await settle();
+    assert.deepEqual(controller.pinSelection(), original);
+    assert.deepEqual(controller.rows.map(row => row.included), [true, true, false]);
+    assert.equal(doc.querySelector("#pin-heat").disabled, true);
+    assert.equal(submissions.length, 1);
+    assert.equal(reads.length, 2);
+    assert.deepEqual(retired, []);
+    controller.edit("included", true, layers[2].key);
+    await settle();
+    assert.equal(submissions.length, 2);
+    assert.deepEqual(submissions[1].inputs.calculation.layers[2].source, {kind: "pinnedRaster", pinId});
+    assert.match(controller.pinSelection().detail, /3 of 3/);
 });
 
 test("missing source statistics wait for the layer or an explicit value; no partial heat map is submitted", async t => {

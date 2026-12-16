@@ -182,6 +182,19 @@ test("Point opens without submitting an area and samples only the visible raster
         await h.finish();
         assert.deepEqual(h.view.state.rows.map(row => row.unit), ["years", "m"]);
         assert.deepEqual(csvParse(h.controller.exportCsv()).map(row => row.unit), ["years", "m"]);
+        const saved = {key: "saved", label: "February", source: {kind: "pinnedRaster", pinId: "f".repeat(32)},
+            valueUnit: "mm", visible: true};
+        h.controller.updateAvailableRasters([saved, {...saved, key: "hidden", visible: false,
+            source: {kind: "pinnedRaster", pinId: "a".repeat(32)}}]);
+        await h.tick();
+        const latest = h.requests.filter(([kind]) => kind === "submit").slice(submitted.length);
+        assert.equal(latest.length, 1);
+        assert.deepEqual(latest[0][1].source, {...saved.source, label: "February"});
+        await h.finish();
+        assert.deepEqual(h.view.state.rows.map(row => row.unit), ["mm"]);
+        const [measurement] = csvParse(h.controller.exportCsv());
+        assert.equal(measurement.unit, "mm");
+        assert.deepEqual(JSON.parse(measurement.source), saved.source);
         h.controller.updateAvailableRasters(layers.map(layer => ({...layer, visible: false})));
         await h.tick();
         assert.deepEqual(h.view.state.rows, []);
@@ -1729,9 +1742,12 @@ test("reload finishes cancelling a box submission whose acceptance arrived after
 
 test("visible duplicate, empty and outside rasters keep their own results beside native jobs", async () => {
     const layers = [source("2"), source("3"), source("1"), {...source("3"), key: "copy", label: "Second view"}, source("empty"), source("outside")];
+    layers.unshift({key: "saved", label: "Saved counts", source: {kind: "pinnedRaster", pinId: "d".repeat(32)},
+        visible: true, valueUnit: "matches"});
     const reads = [];
     const h = fixture({readBoxPreview: async (layer, box) => {
         reads.push([layer.key, box.center.longitude]);
+        if (layer.key === "saved") return {method: "exact", values: [{value: 0, unit: null}]};
         if (layer.key === "outside") throw Object.assign(new Error("Box outside raster"), {code: "sampling_box_outside_raster"});
         if (layer.key === "empty") return {method: "exact", values: [{value: null, unit: "cm"}]};
         const exact = layer.key === "3";
@@ -1746,6 +1762,7 @@ test("visible duplicate, empty and outside rasters keep their own results beside
         await h.finish(); await h.finish();
         const means = csvParse(h.controller.exportCsv());
         assert.deepEqual(means.map(row => row.raster), layers.map(layer => layer.label));
+        assert.deepEqual([means[0].value, means[0].unit], ["0", "matches"]);
         assert.deepEqual(means.filter(row => ["1", "2"].includes(row.item_id)).map(row => [row.value, row.unit]),
             [["-123.4567890123456789", "m"], ["-123.4567890123456789", "m"]]);
         assert.deepEqual(means.filter(row => row.item_id === "3").map(row => [row.value, row.unit, row.method, row.job_id]),
@@ -1753,7 +1770,7 @@ test("visible duplicate, empty and outside rasters keep their own results beside
         assert.deepEqual(means.slice(-2).map(row => [row.status, row.value, row.error]),
             [["no_valid_data", "", ""], ["error", "", "Box outside raster"]]);
         assert.equal(means.at(-1).method, "unavailable");
-        assert.deepEqual(reads, [["2", -93], ["3", -93], ["1", -93], ["empty", -93], ["outside", -93]]);
+        assert.deepEqual(reads, [["saved", -93], ["2", -93], ["3", -93], ["1", -93], ["empty", -93], ["outside", -93]]);
     } finally { h.close(); }
 });
 

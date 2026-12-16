@@ -6505,11 +6505,17 @@ test("Map layers distinguishes saved timeline and heat map copies from shared ra
     ]) {
         const pinId = "a".repeat(32);
         const key = await pins.add({pinId, shared, metadata: {kind, name: "Rainfall", detail: "March",
+            datasets: [["weather", "rain"], ["climate", "wind"]], unit: kind === "heat" ? "matches" : "mm",
             grid: {bounds: [77,20,79,24]}}}, {visible: false});
         const [layer] = h.mapLayers.snapshots();
         assert.equal(layer.typeLabel, typeLabel);
         assert.equal(layer.sourceOrigin, shared ? "sharedPin" : "privatePin");
         assert.deepEqual(layer.source, {kind: "pinnedRaster", pinId});
+        assert.equal(layer.visible, false);
+        assert.deepEqual(layer.capabilities, {pixels: true, statistics: true, calculations: true, modelInput: true});
+        assert.equal(layer.valueUnit, kind === "heat" ? "matches" : "mm");
+        assert.deepEqual(layer.bounds, [77,20,79,24]);
+        assert.deepEqual(layer.analysisItems, [{collection: "weather", id: "rain"}, {collection: "climate", id: "wind"}]);
         if (!shared) {
             const published = "b".repeat(32);
             Object.assign(pins.layers.get(key), {shared: true, pinId: published});

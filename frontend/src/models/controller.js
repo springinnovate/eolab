@@ -1,5 +1,6 @@
 /** Own model setup and run navigation while accepted work remains on the server. */
 import { loadSourceDatasets } from "../provenance.js";
+import { getNumberedRasterLabels } from "../raster-choice-labels.js";
 import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
@@ -777,20 +778,7 @@ export class ModelsController {
             if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
             rasters.set(key, run ? {...source, expiresAt: run.expiresAt} : source);
         }
-        const keysByLabel = new Map();
-        for (const [key, source] of rasters) {
-            if (!keysByLabel.has(source.label)) keysByLabel.set(source.label, []);
-            keysByLabel.get(source.label).push(key);
-        }
-        for (const [label, keys] of keysByLabel) {
-            if (keys.length === 1) continue;
-            let number = 1;
-            for (const key of keys.sort()) {
-                while (keysByLabel.has(`${label} (${number})`)) number++;
-                rasters.set(key, {...rasters.get(key), label: `${label} (${number})`});
-                number++;
-            }
-        }
+        for (const [key, label] of getNumberedRasterLabels(rasters)) rasters.set(key, {...rasters.get(key), label});
         return {...context, rasters: [...rasters.values()]};
     }
 
