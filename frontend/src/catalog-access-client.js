@@ -8,46 +8,71 @@ let pendingChange = Promise.resolve();
 export class CatalogAnalysisAccess {
     /** @type {WeakMap<object, object|null>} Latest permission summary for each retained item. */
     #access = new WeakMap();
-    /** @type {AbortController|null} Current refresh, superseded when the session changes. */
-    #request = null;
+    /** @type {AbortController} Cancel lookups when the session changes. */
+    #request = new AbortController();
+    /** @type {Map<string,Promise<Object>>} Concurrent views share one Catalog lookup per dataset. */
+    #pending = new Map();
 
-    /** Describe a choice without changing the Catalog item or its visibility.
-     * @param {Object|null} item Retained Catalog item, absent for browser-owned data.
+    /** Describe analysis availability across every dataset used by a raster.
+     * @param {Object|null} item Retained Catalog item, absent for derived or local data.
+     * @param {{collection:string,id:string}[]} [contributors] Catalog identities retained with the source.
      * @return {{available?:false,analysisRestriction?:string}} Restrictions for a model input, empty when allowed.
      */
-    choice(item) {
-        const access = this.#access.has(item) ? this.#access.get(item) : item?.properties?.["eolab:license-access"];
-        if (!access || access.allowed?.analyze) return {};
-        const analysisRestriction = access.analyze === "disabled" ? "Analysis disabled" :
-            access.analyze === "key_required" ? "Access key required for analysis" : "Analysis unavailable";
-        return {available: false, analysisRestriction};
+    choice(item, contributors = []) {
+        for (const source of item ? [item, ...contributors] : contributors) {
+            const access = this.#access.has(source) ? this.#access.get(source) :
+                source === item ? item.properties?.["eolab:license-access"] : {};
+            if (!access || access.allowed?.analyze) continue;
+            const analysisRestriction = access.analyze === "disabled" ? "Analysis disabled" :
+                access.analyze === "key_required" ? "Access key required for analysis" : "Analysis unavailable";
+            return {available: false, analysisRestriction};
+        }
+        return {};
     }
 
-    /** Recheck guarded items after a key change, sharing one request across views of each item.
+    /** Check newly retained dataset references without interrupting other map inputs.
+     * @param {{collection:string,id:string}[]} items Original datasets of retained rasters.
+     * @param {(item:Object,signal:AbortSignal)=>Promise<Object>} read Fetch current Catalog metadata.
+     * @return {Promise<void>|null} Completion of new lookups, or null when all references were checked.
+     */
+    checkNewItems(items, read) {
+        const added = items.filter(item => !this.#access.has(item));
+        return added.length ? this.#check(added, read) : null;
+    }
+
+    /** Recheck guarded items and contributing datasets after a key change.
      * Pending or failed checks leave the affected item unavailable for analysis.
-     * @param {Iterable<Object|null>} items Retained items in the current workspace.
+     * @param {Iterable<Object|null>} items Retained Catalog items and original dataset identities.
      * @param {(item:Object, signal:AbortSignal)=>Promise<Object>} read Fetch current Catalog metadata.
      * @return {Promise<void>} Completion after all current choices have been updated.
      */
     async refresh(items, read) {
-        this.#request?.abort();
-        const request = new AbortController();
-        this.#request = request;
-        const groups = new Map();
-        for (const item of items) {
-            if (!item?.properties?.["eolab:license-access"]) continue;
+        this.#request.abort();
+        this.#request = new AbortController();
+        this.#pending.clear();
+        this.#access = new WeakMap();
+        const guarded = [...items].filter(item => item && (!item.properties || item.properties["eolab:license-access"]));
+        await this.#check(guarded, read);
+    }
+
+    /** Keep each item unavailable until its current Catalog lookup succeeds.
+     * @param {Object[]} items Guarded Catalog items or contributing dataset identities.
+     * @param {(item:Object,signal:AbortSignal)=>Promise<Object>} read Fetch current Catalog metadata.
+     * @return {Promise<void>} Completion after all selected datasets have been checked.
+     */
+    async #check(items, read) {
+        const {signal} = this.#request;
+        await Promise.all(items.map(async item => {
             this.#access.set(item, {});
             const key = getCatalogItemKey(item);
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key).push(item);
-        }
-        await Promise.all([...groups.values()].map(async group => {
             try {
-                const current = await read(group[0], request.signal);
-                if (request.signal.aborted) return;
-                for (const item of group) this.#access.set(item, current.properties["eolab:license-access"] ?? null);
+                if (!this.#pending.has(key)) this.#pending.set(key, read(item, signal));
+                const current = await this.#pending.get(key);
+                if (!signal.aborted) this.#access.set(item, current.properties["eolab:license-access"] ?? null);
             } catch {
                 // Keep a failed lookup unavailable until the next Catalog refresh.
+            } finally {
+                if (!signal.aborted) this.#pending.delete(key);
             }
         }));
     }

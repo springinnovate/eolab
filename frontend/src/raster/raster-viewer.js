@@ -2396,7 +2396,7 @@ export function initializeRasterViewer(
          * @param {Object} record Retained raster entry and interaction state.
          * @return {{datasetKind:"raster",typeLabel?:"Temporal raster"|"Raster"|"Saved · Private",
          * sourceOrigin:"upload"|"runArtifact"|"catalog"|"sharedPin"|"privatePin",canInfo:boolean,informationItem?:Object,timeline?:TemporalMapTimeline|null,opacityLocked:boolean,effectiveOpacity:number,
-         * valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
+         * analysisItems?:{collection:string,id:string}[],valueUnit:string,roleBadge:({label:"X"|"Y",description:string}|null),
          * legend:import("../map-layers/layer-stack-view.js").LayerLegend}}
          * Opacity in [0, 1], an optional paired-axis badge, and either a
          * discrete categorical legend or a continuous gradient legend.
@@ -2409,6 +2409,7 @@ export function initializeRasterViewer(
             const selection = record.state.temporal?.selection;
             const variable = record.state.temporal?.item.properties["cube:variables"][selection.variable];
             const metadata = {source, bounds: record.state.item.bbox,
+                analysisItems: record.state.item.analysisItems,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
                 sourceOrigin: selection ? "catalog" : record.state.item.sourceOrigin ?? "catalog",
                 ...(record.state.item.typeLabel && {typeLabel: record.state.item.typeLabel}),

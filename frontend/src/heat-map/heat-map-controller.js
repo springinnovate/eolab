@@ -1,5 +1,6 @@
 /** Own heat-map edits and the lifecycle of their temporary calculator results. */
 import {formatRasterLabelWithUnit, formatRasterValue} from "../raster/value-format.js";
+import {getNumberedRasterLabels} from "../raster-choice-labels.js";
 import {rasterSourceKey} from "../raster-source.js";
 import {calculateHeatCounts, changedCutoff, classifyHeatCounts, heatCutoff, heatMapStyle, heatPercentileLabel, releaseHeatRun} from "./heat-map-calculation.js";
 import {mapTileGrid, mapTileSelection, MAX_TILE_BATCHES, planMapTiles} from "../map-tiles.js";
@@ -55,13 +56,16 @@ export class HeatMapController {
 
     /** Update all retained numeric inputs, including hidden layers. Preserve settings across ordinary stack updates.
      * @param {Object[]} layers View keys, source identities, labels, units and any analysis restriction.
-     * @return {void} */
-    setLayers(layers) {
+     * @param {string|null} [newResultKey] Leave the result being saved out of its own calculation on insertion.
+     * @return {void}
+     * @throws {TypeError} If a layer has an invalid raster identity.
+     */
+    setLayers(layers, newResultKey = null) {
         const old = new Map(this.rows.map(row => [row.key, row]));
         this.rows = layers.map(layer => {
             const identity = rasterSourceKey(layer.source);
             const row = old.get(layer.key);
-            const current = row?.identity === identity ? row : {identity, included: true, custom: false,
+            const current = row?.identity === identity ? row : {identity, included: !this.active || layer.key !== newResultKey, custom: false,
                 hasCustomCutoff: false, unit: "percentile", percentile: this.overall,
                 value: null, atMost: false, stats: null, failure: null};
             if (layer.analysisRestriction && !current.analysisRestriction) {
@@ -73,6 +77,8 @@ export class HeatMapController {
             }
             return Object.assign(current, layer, {analysisRestriction: layer.analysisRestriction});
         });
+        const views = new Map(this.rows.map(row => [row.key, row]));
+        for (const [key, label] of getNumberedRasterLabels(views)) views.get(key).label = label;
         for (const [row, request] of this.statsRequests) if (!this.rows.includes(row)) request.abort();
         if (this.active) { this.loadMissing(); this.schedule(); }
     }
@@ -431,9 +437,14 @@ export class HeatMapController {
         const sources = frame.batches.flatMap(batch => batch.source ? [batch.source] : []);
         if (!sources.length) return null;
         const included = this.rows.filter(row => row.included);
-        const rules = frame.batches[0].rules.map(({cutoff, atMost}, i) => ({
-            label: formatRasterLabelWithUnit(included[i].label, included[i].valueUnit).slice(0, 512), cutoff, atMost,
-        }));
+        const rules = frame.batches[0].rules.map(({cutoff, atMost}, i) => {
+            const name = formatRasterLabelWithUnit(included[i].label, included[i].valueUnit);
+            // Keep the distinguishing number and unit within the saved rule's 512-character limit.
+            const characters = Array.from(name);
+            const label = characters.length <= 512 ? name :
+                characters.slice(0, 255).join("") + "…" + characters.slice(-256).join("");
+            return {label, cutoff, atMost};
+        });
         const minimum = this.minimum === "all" ? frame.total : Math.min(frame.total, Number(this.minimum));
         const descriptions = [];
         if (included.some(row => !row.custom)) descriptions.push(heatPercentileLabel(this.overall));

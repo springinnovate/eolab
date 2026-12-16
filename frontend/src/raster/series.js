@@ -109,17 +109,18 @@ function statisticUnit(formula, rowUnit, sourceUnit) {
  * Custom formulas keep the unit assigned by Processing to their result row.
  * @param {Object|undefined} result Captured measurements for one original source.
  * @param {Object} formula Current named statistic, including its preset identity.
- * @param {Object} item Catalog item for this map layer, including any band unit.
+ * @param {{valueUnit?:string,item?:Object|null}} source Map layer with a display unit or Catalog band metadata.
  * @return {{row:Object|undefined,label:string,method:string|null,error:string,job:Object|null}} Value for both the plot and export.
  */
-function seriesValue(result, formula, item) {
+function seriesValue(result, formula, source) {
     const label = formula.label || formula.expression || "Custom statistic";
     const capturedLabel = getCapturedStatisticLabel(result, formula);
     const row = result?.job?.result?.rows.find(candidate => candidate.label === capturedLabel);
     const definition = formula.preview && result?.calculationInputs.area?.kind === "samplingBox"
         ? samplingBoxFormula(formula.preview) : null;
+    const sourceUnit = result?.job?.grid?.storedUnit ?? source.valueUnit ?? getRasterBandDisplayUnit(source.item);
     if (!definition) {
-        const unit = row && statisticUnit(formula, row.unit, result.job.grid?.storedUnit ?? getRasterBandDisplayUnit(item));
+        const unit = row && statisticUnit(formula, row.unit, sourceUnit);
         return {row: row && {...row, unit}, label, method: null, job: result?.job ?? null, error: result?.error || result?.boxPreview?.error || ""};
     }
     const preview = result.boxPreview;
@@ -128,11 +129,11 @@ function seriesValue(result, formula, item) {
         const {method} = preview;
         return {label: boxStatisticLabel(label, definition.label, method), method, job: null,
             error: method === "estimated" ? result.error || "" : "",
-            row: {value: sample.value == null ? null : String(sample.value), unit: sample.unit,
+            row: {value: sample.value == null ? null : String(sample.value), unit: sample.unit ?? definition.unit ?? sourceUnit,
                 state: sample.value == null ? "no_valid_data" : "ok"}};
     }
     if (row) {
-        const unit = definition.unit ?? result.job.grid?.storedUnit;
+        const unit = definition.unit ?? sourceUnit;
         return {label: boxStatisticLabel(label, definition.label, "exact"), method: "exact",
             row: {...row, unit}, job: result.job, error: ""};
     }
@@ -740,7 +741,7 @@ export class RasterSeriesController {
          */
         const rowsFor = (results, formula) => sources.map(source => {
             const result = results.get(source.key);
-            const value = seriesValue(result, formula, source.item);
+            const value = seriesValue(result, formula, source);
             const row = value.row;
             return {key: source.key, label: source.label, statisticId: formula.id, statisticLabel: value.label,
                 method: value.method, state: row?.state === "ok" ? "value" : value.error ? "error" : row?.state ?? "waiting",
@@ -866,7 +867,7 @@ export class RasterSeriesController {
             const result = area.results.get(source.key);
             const reference = rasterSourceReference(source);
             for (const formula of this.formulas) {
-                const measurement = seriesValue(result, formula, source.item);
+                const measurement = seriesValue(result, formula, source);
                 const {row, job} = measurement;
                 // Values are validated decimal strings from Processing, not user text.
                 const scalar = row?.value == null ? "" : { scalar: row.value };

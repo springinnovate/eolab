@@ -543,6 +543,59 @@ for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "revoked"));
 });
 
+test("a restored raster rechecks analysis on all contributing datasets after their views are removed", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({}, view);
+    t.after(() => { h.controller.destroy(); h.jobs.destroy(); });
+    const permissions = new CatalogAnalysisAccess();
+    const items = [{collection: "climate", id: "wind"}, {collection: "climate", id: "rain"}];
+    const layer = {kind: "pinnedRaster", pinId: "f".repeat(32), visible: false, label: "Storms"};
+    h.controller.getContext = () => ({...h.context, rasters: [{...layer, ...permissions.choice(null, items)}]});
+    const reads = [];
+    let restricted = true;
+    const read = async item => {
+        reads.push(item.id);
+        const analyze = item.id === "wind" || !restricted;
+        return {properties: {"eolab:license-access": {allowed: {view: true, analyze, downloads: false},
+            analyze: analyze ? "public" : "key_required"}}};
+    };
+    const initial = permissions.checkNewItems(items, read);
+    const otherView = [{...items[1]}];
+    const concurrent = permissions.checkNewItems(otherView, read);
+    assert.equal(permissions.choice(null, items).available, false);
+    await Promise.all([initial, concurrent]);
+    assert.equal(permissions.checkNewItems(items, read), null);
+    assert.equal(permissions.choice(null, otherView).available, false);
+    h.controller.setActive(true);
+    h.controller.chooseModel(model);
+    const control = view.setup.inputs.raster.source;
+    const choice = () => control.querySelectorAll("option").find(value => value.value === modelSourceKey(layer));
+    assert.equal(choice().disabled, true);
+    assert.match(choice().textContent, /Access key required for analysis/);
+    assert.deepEqual(reads, ["wind", "rain"]);
+    restricted = false;
+    await permissions.refresh(items, read);
+    h.controller.refreshMapLayers();
+    assert.equal(choice().disabled, false);
+    control.value = modelSourceKey(layer);
+    control.dispatchEvent(new Event("change"));
+    assert.equal(view.setup.run.disabled, false);
+    restricted = true;
+    await permissions.refresh(items, read);
+    h.controller.refreshMapLayers();
+    assert.equal(view.setup.run.disabled, true);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "denied-input"), /Access key required/);
+    restricted = false;
+    await permissions.refresh(items, read);
+    h.controller.refreshMapLayers();
+    assert.equal(control.value, modelSourceKey(layer));
+    assert.equal(view.setup.run.disabled, false);
+    await permissions.refresh(items, async () => { throw new Error("Catalog unavailable"); });
+    h.controller.refreshMapLayers();
+    assert.equal(view.setup.run.disabled, true);
+    assert.match(choice().textContent, /Analysis unavailable/);
+});
+
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {
     const recipe = {...model, parameters: {}, inputs: {
         source: {type, label: "Input raster"}, area: {type: "explicit_area", label: "Analysis area"},

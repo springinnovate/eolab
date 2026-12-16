@@ -496,7 +496,8 @@ test("Habitat duplicates a large mixed stack and preserves unavailable private s
     h.controller.rememberRun(parent);
     h.context.rasters.push(...Array.from({length: 17}, (_, index) => ({collectionId: "eolab-mounted-geotiffs",
         itemId: `geotiff-${(index + 10).toString(16).padStart(24, "0")}`, label: `Response ${index + 1}`})));
-    h.context.rasters.push(runRasterLayer(parent));
+    const saved = {kind: "pinnedRaster", pinId: "a".repeat(32)};
+    h.context.rasters.push(runRasterLayer(parent), {...saved, label: "Rainfall", visible: false});
     h.controller.refreshMapLayers(); chooseStack(h);
     const source = h.controller.state.draft.sources.find(value => value.kind === "runArtifact");
     const controls = h.view.setup.inputs.stack;
@@ -508,6 +509,12 @@ test("Habitat duplicates a large mixed stack and preserves unavailable private s
     }
     await chooseVector(h, "area", h.context.vectors[0], "North");
     await chooseVector(h, "references", h.context.vectors[1], "South");
+    edit(controls.responses[1].source, modelSourceKey(saved));
+    edit(h.view.setup.inputs.habitat_mask.source, modelSourceKey(saved));
+    const withSaved = captureModelSubmission(h.controller.state.draft, "saved-stack").inputs;
+    assert.deepEqual(withSaved.stack.responses[1].source, saved);
+    assert.deepEqual(withSaved.habitat_mask, saved);
+    edit(controls.responses[1].source, modelSourceKey(h.context.rasters[5]));
     edit(h.view.setup.inputs.habitat_mask.source, modelSourceKey(source));
     assert.equal(h.view.setup.inputs.habitat_mask.reason.hidden, true);
     assert.equal(controls.responses[0].raster.reason.hidden, true);

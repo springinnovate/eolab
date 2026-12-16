@@ -11,6 +11,7 @@ import { getCatalogItemKey } from "./catalog-item-identity.js";
  * @property {string} label Readable file name.
  * @property {string} [sourceOrigin] Map layer origin supplied by its owner. Defaults to Catalog.
  * @property {string} [typeLabel] Type or status shown beside the map layer name.
+ * @property {{collection:string,id:string}[]} [analysisItems] Original Catalog datasets whose analysis permissions apply to this raster.
  * @property {number[]} bbox Original extent in WGS84 west/south/east/north order.
  * @property {{id:string,label:string}} [group] Originating run identity and display name.
  * @property {{pixels:boolean,statistics:boolean,calculations:boolean,modelInput:boolean}} capabilities Format support, independent of display state.

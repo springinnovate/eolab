@@ -184,8 +184,12 @@ export class HeatMapView {
         return {row, controls, dispose() { controls.dispose(); menu.dispose(); clearRasterHistogramChart(svg); host.replaceChildren(); }};
     }
 
-    /** Synchronize one visible row without recreating focused inputs or its histogram.
-     * @param {Object} row Raster settings. @param {HTMLElement} card Row element. @param {Object} state Heat map state. @return {void} */
+    /** Synchronize one row without recreating focused controls or its histogram.
+     * @param {Object} row Current raster choice and cutoff settings.
+     * @param {HTMLElement} card Retained row element.
+     * @param {Object} state Heat map settings and expanded row key.
+     * @return {void}
+     */
     showRow(row, card, state) {
         const get = s => card.querySelector(s), cutoff = heatCutoff(row, state.overall), unit = row.valueUnit ?? "";
         const label = row.custom ? "Custom" : "Default";
@@ -203,13 +207,15 @@ export class HeatMapView {
             }
         }
         get(".raster-histogram-summary-name").textContent = row.label;
-        get(".raster-histogram-summary-status").textContent = row.analysisRestriction || (row.included ? "" : "Excluded · ") + label + rank +
-            (cutoff === null ? " · " + (row.failure ?? (row.stats ? "No valid values" : "Waiting for histogram")) :
-                " · " + (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, 17, unit) + estimate);
+        const open = state.openKey === row.key;
+        const waiting = row.included || open ? "Waiting for histogram" : "";
+        const detail = cutoff === null ? row.failure ?? (row.stats ? "No valid values" : waiting) :
+            (row.custom && row.atMost ? "≤ " : "≥ ") + formatHistogramMagnitude(cutoff, 17, unit) + estimate;
+        get(".raster-histogram-summary-status").textContent = row.analysisRestriction ||
+            [row.included ? "" : "Excluded", label + rank, detail].filter(Boolean).join(" · ");
         const check = get('[type="checkbox"]'); check.checked = row.included;
         check.disabled = get(".raster-histogram-summary-select").disabled = Boolean(row.analysisRestriction);
         check.setAttribute("aria-label", ["Include " + row.label, row.analysisRestriction].filter(Boolean).join(" · "));
-        const open = state.openKey === row.key;
         get(".raster-histogram-summary-select").setAttribute("aria-expanded", String(open));
         get(".heat-detail").hidden = !open;
         if (!open) return;
