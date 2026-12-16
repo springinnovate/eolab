@@ -1524,6 +1524,24 @@
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
+      if (new URLSearchParams(location.search).has("tools")) {
+        const home = document.querySelector("#workspace-tool-actions");
+        const point = directoryButton("task-inspect-point");
+        const description = point.querySelector("small");
+        check(description.offsetHeight > 0 && home.scrollWidth <= home.clientWidth &&
+          description.getBoundingClientRect().bottom <= point.getBoundingClientRect().bottom,
+          "Choose a tool must keep the Inspect point description inside its row");
+        if (matchMedia("(pointer: coarse)").matches) {
+          check([...home.querySelectorAll("button")].every(button => !button.offsetWidth || button.offsetHeight >= 44),
+            "Choose a tool must preserve 44px touch targets");
+        } else if (home.clientWidth >= 400) {
+          check(point.offsetHeight === 43 && directoryButton("open-model-runs").offsetHeight === 36,
+            "Choose a tool must fit a single-line description in 43px and a name alone in 36px");
+        }
+        inspection.destroy();
+        layout.destroy();
+        return;
+      }
       const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
         mapLayersPane: document.querySelector("#eomap-map-layers-region"),
       });
@@ -1942,6 +1960,7 @@
           addEventListener("message", receive);
         });
         frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
+        if (new URLSearchParams(location.search).has("tools")) frame.src += "&tools";
         if (new URLSearchParams(location.search).has("built")) frame.src += "&built";
         document.body.append(frame);
         const outcome = await result;
