@@ -11,18 +11,24 @@ from fastapi.testclient import TestClient
 
 from eolab_app.catalog.folder_access import RULES_KEY, FolderRule
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
+from eolab_app.catalog.raster_pins import PinRecord, RasterPinCatalog
 from eolab_app.catalog.rule_cache import CatalogRuleCache
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.catalog_keys import SESSION_COOKIE, CatalogKeyStore
 from eolab_app.main import create_app
 from eolab_app.raster.catalog_contract import GEOTIFF_MEDIA_TYPE
 from eolab_app.vector.catalog import StacVectorCatalog
+from raster_source_support import local_request_slots
 from test_composite_map import _tile_url
+from test_raster_source_access import write_source
 from test_temporary_raster_publication import OutputGeoServer, map_query, plan_request
 
 
+@pytest.mark.parametrize("saved_raster", [False, True])
 def test_published_raster_reuses_rules_but_rechecks_the_visitor(
     configured_environment: None,
+    local_request_slots: None,
+    saved_raster: bool,
     tmp_path: Path,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -31,6 +37,8 @@ def test_published_raster_reuses_rules_but_rechecks_the_visitor(
 
     Args:
         configured_environment: Isolated application settings.
+        local_request_slots: Local capacity for reading the saved raster's bounds.
+        saved_raster: Read the original dataset or a published copy governed by it.
         tmp_path: Temporary mount for the catalog source.
         version_file_path: Application version fixture.
         monkeypatch: Set the mount and control live visitor grants.
@@ -77,6 +85,23 @@ def test_published_raster_reuses_rules_but_rechecks_the_visitor(
         return httpx2.Response(status, json=item)
 
     upstream = OutputGeoServer()
+    publication: dict[str, Any] = {"collectionId": collection, "itemId": item_id}
+    headers = {}
+    if saved_raster:
+        pins = RasterPinCatalog(tmp_path / "vector-uploads" / ".raster-pins")
+        with pins.stage() as directory:
+            write_source(directory / "data.tif")
+            pin_id = pins.admit(
+                directory,
+                PinRecord(
+                    owner=None,
+                    expires=None,
+                    datasets=((collection, item_id),),
+                    metadata={},
+                ),
+            )
+        publication = {"source": {"kind": "pinnedRaster", "pinId": pin_id}}
+        headers = {"X-EOLab-Processing": "1"}
     app = create_app(
         version_file_path,
         catalog_transport=httpx2.MockTransport(catalog),
@@ -86,11 +111,14 @@ def test_published_raster_reuses_rules_but_rechecks_the_visitor(
         browser.cookies.set(SESSION_COOKIE, "holder")
         published = browser.post(
             "/api/rendering/layers",
-            json={"collectionId": collection, "itemId": item_id},
+            json=publication,
+            headers=headers,
         )
         assert published.status_code == 200, published.text
         layer = published.json()["layerName"]
-        plan = browser.post("/api/map-rendering/plans", json=plan_request(layer))
+        plan = browser.post(
+            "/api/map-rendering/plans", json=plan_request(layer), headers=headers
+        )
         assert plan.status_code == 200, plan.text
         tile = _tile_url(plan.json()["wmsUrl"])
         direct = "/geoserver/eolab/wms"
@@ -120,7 +148,7 @@ def test_published_raster_reuses_rules_but_rechecks_the_visitor(
         status = 503
         assert browser.get(tile).status_code == 503
         status = 404
-        assert browser.get(tile).status_code == 403
+        assert browser.get(tile).status_code == (404 if saved_raster else 403)
         assert len(upstream.requests) == rendered
         status = 200
         del item["assets"]["data"][RULES_KEY]

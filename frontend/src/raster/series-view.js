@@ -214,9 +214,28 @@ export class RasterSeriesView {
         });
         this.control("edit").addEventListener("click", () => {
             this.choiceError("");
-            if (this.snapshot.temporal) this.openEditor(false);
-            else this.editStatistics();
+            if (this.snapshot.area.areaChoice !== "point") {
+                this.editStatistics();
+                return;
+            }
+            this.editingPlot = false;
+            show(this.control("summary-page"), false);
+            show(this.control("area-page"), true);
+            const box = this.control("edit-selection");
+            (box.disabled ? this.control("edit-vector") : box).focus();
         });
+        for (const choice of ["selection", "vector"]) {
+            this.control("edit-" + choice).addEventListener("click", () => {
+                this.selectArea(choice);
+                if (this.snapshot.area.areaChoice !== choice) {
+                    this.closeEditor();
+                    return;
+                }
+                show(this.control("area-page"), false);
+                this.editStatistics();
+            });
+        }
+        this.control("cancel-area").addEventListener("click", () => this.closeEditor());
         this.control("options").addEventListener("click", () => this.openEditor(true));
         this.document.querySelector("#series-editor-done").addEventListener("click", () => this.closeEditor());
         this.root.addEventListener("keydown", event => {
@@ -267,16 +286,22 @@ export class RasterSeriesView {
      * @return {void}
      */
     closeEditor() {
+        show(this.control("area-page"), false);
         show(this.control("picker-page"), false);
         show(this.control("editor-page"), false);
         show(this.control("summary-page"), true);
         this.control(this.editingPlot ? "options" : "edit").focus();
     }
 
-    /** Stage statistics until Apply or Edit formulas. Cancel keeps the current result and requests intact.
+    /** Stage area statistics until Apply or Edit formulas. Temporal series edit formulas directly.
+     * Cancel keeps the current result and requests intact.
      * @return {void}
      */
     editStatistics() {
+        if (this.snapshot.temporal) {
+            this.openEditor(false);
+            return;
+        }
         this.editingPlot = false;
         const list = this.document.querySelector("#series-choices");
         const apply = this.document.querySelector("#series-apply-choice");
@@ -380,7 +405,6 @@ export class RasterSeriesView {
         const units = new Set(values.filter(row => row.state === "value").map(row => formatRasterUnit(row.unit, "dimensionless")));
         show(this.control("sort"), summary && !intervals && units.size === 1);
         setCaption(this.control("order-label"), this.highest ? "Layer order" : "Highest first");
-        show(this.control("edit"), !point && !intervals);
         const difference = state.statistics.filter(s => s.preset === "range");
         const differenceInput = this.document.querySelector("#series-show-range");
         show(this.control("range-difference"), this.valuesSelected && range.length > 0 && difference.length <= 1 &&
@@ -405,6 +429,7 @@ export class RasterSeriesView {
     setSamplingAvailability({rasterValues, histogramBox}) {
         this.document.querySelector("#raster-series-pick-point").disabled = !rasterValues;
         this.document.querySelector("#raster-series-pick-selection").disabled = !histogramBox;
+        this.control("edit-selection").disabled = !histogramBox;
     }
 
     /**

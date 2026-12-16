@@ -1255,7 +1255,7 @@ def saved_rasters(
     client, worker, service = model_boundary
     client.get("/api/processing/models")
     owner = hashlib.sha256(client.cookies[COOKIE].encode()).hexdigest()
-    pins = RasterPinCatalog(tmp_path / "pins", service.catalog_lookup)
+    pins = RasterPinCatalog(tmp_path / "pins")
     service.pins = worker.pins = pins
     sources = []
     for values in ([0, 7, 8, -9999], [0, 1, -9999, -9999]):
@@ -1338,7 +1338,7 @@ def test_calculator_retains_saved_heat_map_inputs(
     assert submit(client, body)["jobId"] == job["jobId"]
     assert post_model_run(client, {**body, "requestId": uuid4().hex}).status_code == 404
     client.portal.call(service.reconcile_upload_inputs)
-    worker.pins = RasterPinCatalog(pins.root, service.catalog_lookup)
+    worker.pins = RasterPinCatalog(pins.root)
     assert client.portal.call(worker.run_once)
     base = f"/api/processing/jobs/{job['jobId']}"
     ready = client.get(base).json()

@@ -110,7 +110,7 @@ export class CatalogVisualizationCoordinator {
         /** Find the topmost map view of the same source, fields and predicate. @return {Object|undefined} Matching vector record. */
         const matchingView = () => layers.retainedRecords.find(record => {
             if (record.adapter !== adapter || record.entry.item?.id !== item.id || record.entry.item.collection !== item.collection ||
-                !adapter.renderingAvailable(record)) return false;
+                (!record.ensurePublication && !adapter.renderingAvailable(record))) return false;
             const current = adapter.exportFilterState(record);
             if (current.rules.some(rule => rule.operator === "intersects" && !rule.source)) return false;
             return vectorSelectionsEqual({...adapter.describeSource(record).selection, filter: current.rules.length ? current : EMPTY_VECTOR_FILTER}, mapSelection);
@@ -151,15 +151,19 @@ export class CatalogVisualizationCoordinator {
                 }
             }
         }
+        if (record.ensurePublication) {
+            if (!await record.ensurePublication()) throw new DOMException("Cancelled", "AbortError");
+            signal.throwIfAborted();
+        }
         if (!record.entry.visible) layers.setVisible(record.entry.key, true);
         return extent?.bbox ?? record.publication.bbox;
     }
 
     /**
-     * Publish and construct one supported layer without attaching it to a map.
+     * Prepare a detached Catalog layer, optionally deferring a hidden view's publication.
      *
      * @param {Object} item Supported and prepared Catalog Item.
-     * @param {{visible:boolean,opacity:number,customName?:string|null,key?:string,isCustom?:boolean}} presentation Initial neutral
+     * @param {{visible:boolean,opacity:number,customName?:string|null,key?:string,isCustom?:boolean,deferredStyle?:Object}} presentation Initial neutral
      * visibility, opacity, optional map-specific name and independent view key.
      * isCustom marks a user-created Custom layer; omitted or false identifies an ordinary Catalog dataset.
      * @return {Promise<{key:string,record:Object,layer:Object}>} Detached layer

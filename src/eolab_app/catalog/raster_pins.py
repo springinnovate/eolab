@@ -7,13 +7,11 @@ from pathlib import Path
 import re
 import shutil
 import time
-from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
-from eolab_app.catalog.asset_access import primary_asset_keys
-from eolab_app.catalog.data_permissions import CatalogIdentity, require_catalog_use
+from eolab_app.catalog.data_permissions import CatalogIdentity, CatalogLayerRules
 from eolab_app.source_files import SourceFileError
 
 PRIVATE_PIN_LIFETIME_SECONDS = 365 * 86_400
@@ -35,17 +33,20 @@ class RasterPinCatalog:
     def __init__(
         self,
         root: Path,
-        lookup: Callable[[str, str], Awaitable[dict[str, Any] | None]],
+        lookup_rules: (
+            Callable[[CatalogIdentity], Awaitable[CatalogLayerRules | None]] | None
+        ) = None,
     ) -> None:
         """Configure an isolated namespace on the private raster volume.
 
         Args:
             root: Managed directory outside the scanner and Processing result trees.
-            lookup: Authoritative item reader for inherited access checks. Returns
-                None for retired items and raises SourceFileError for an outage.
+            lookup_rules: Current provider rules for each original dataset.
+                Omit for storage operations such as retaining files for a job.
+                Resolving a raster for a new read requires this lookup.
         """
         self.root = root.resolve()
-        self.lookup = lookup
+        self.lookup_rules = lookup_rules
         self._next_cleanup = 0.0
 
     def read(self, identifier: str, owner: str | None) -> PinRecord:
@@ -122,12 +123,13 @@ class RasterPinCatalog:
             CatalogPermissionDenied: If the current operation is no longer permitted.
         """
         record = await asyncio.to_thread(self.read, identifier, owner)
-        for collection, item_id in record.datasets:
-            item = await self.lookup(collection, item_id)
-            if item is None:
+        if self.lookup_rules is None:
+            raise SourceFileError("Catalog access is unavailable.", 503)
+        for identity in record.datasets:
+            rules = await self.lookup_rules(identity)
+            if rules is None:
                 raise SourceFileError("A pinned layer's source is unavailable.", 404)
-            for asset in (None, *primary_asset_keys(item)):
-                await require_catalog_use(item, asset_key=asset)
+            await rules.require()
         return self.root / identifier / "data.tif"
 
     def _retained_directory(self) -> Path:

@@ -1365,6 +1365,71 @@ test("raster adapter exports and reapplies only validated portable appearance", 
     h.destroy();
 });
 
+test("hidden published rasters wait for first show, retry failures and ignore obsolete publications", async t => {
+    const calls = [], pending = [];
+    const h = visibleLayerFixture(undefined, {publishRaster: async item => {
+        calls.push(item.id);
+        if (pending.length) await pending.shift().promise;
+        return {layerName: "eolab:" + item.id, bbox: [-180, -90, 180, 90]};
+    }});
+    t.after(() => h.destroy());
+    const deferredStyle = {kind: "raster", appearanceVersion: 1, mode: "continuous", categorical: null,
+        continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}};
+    const visible = await h.viewer.stage(createRasterItem("visible"), {visible: true});
+    const hidden = await Promise.all(Array.from({length: 13}, async (_, index) => {
+        const staged = await h.viewer.stage(createRasterItem(String(index)), {visible: false, opacity: 0.4, deferredStyle});
+        staged.record.adapter.applySavedState(staged.record, deferredStyle);
+        return staged;
+    }));
+    h.mapLayers.commitStaged([visible, ...hidden], {fitToBounds: false});
+    assert.deepEqual(calls, ["geotiff-visible"]);
+    const [{key, record}, removed, third] = hidden;
+    assert.deepEqual(record.adapter.exportSavedState(record), deferredStyle);
+    assert.equal(h.mapLayers.snapshots()[1].visible, false);
+    const first = createDeferred(), retry = createDeferred();
+    pending.push(first, retry);
+    h.mapLayers.setVisible(key, true);
+    h.mapLayers.setVisible(key, true);
+    assert.equal(calls.length, 2);
+    h.mapLayers.setVisible(key, false);
+    h.mapLayers.setVisible(key, true);
+    first.resolve();
+    await new Promise(setImmediate);
+    assert.equal(record.publication, null);
+    retry.reject(new Error("Viewing requires access."));
+    await new Promise(setImmediate);
+    assert.equal(h.mapLayers.snapshots()[1].visible, false);
+    assert.match(h.mapLayers.snapshots()[1].error, /access/);
+    h.mapLayers.setVisible(key, true);
+    await new Promise(setImmediate);
+    assert.equal(record.publication.layerName, "eolab:geotiff-0");
+    assert.equal(record.state.layer.opacity, 0.4);
+    assert.equal(h.mapLayers.snapshots()[1].error, null);
+    assert.deepEqual(record.adapter.exportSavedState(record), deferredStyle);
+    h.mapLayers.setVisible(key, false);
+    const late = createDeferred();
+    pending.push(late);
+    h.mapLayers.setAllVisible(true);
+    h.mapLayers.removeKey(removed.key);
+    late.resolve();
+    await new Promise(setImmediate);
+    assert.equal(removed.record.publication, null);
+    assert.equal(calls.length, 16);
+    assert.ok(h.mapLayers.retainedRecords.every(row => row.publication && row.entry.visible));
+    assert.equal(third.record.publication.layerName, "eolab:geotiff-2");
+    h.mapLayers.clear({preserveLocal: true});
+    const reset = await h.viewer.stage(createRasterItem("reset"), {visible: false, deferredStyle});
+    h.mapLayers.commitStaged([reset], {fitToBounds: false});
+    const obsolete = createDeferred();
+    pending.push(obsolete);
+    h.mapLayers.setVisible(reset.key, true);
+    h.mapLayers.clear({preserveLocal: true});
+    obsolete.resolve();
+    await new Promise(setImmediate);
+    assert.equal(reset.record.publication, null);
+    assert.deepEqual(h.mapLayers.snapshots(), []);
+});
+
 test("saved style updates a staged raster before it is attached", async () => {
     const h = visibleLayerFixture();
     const staged = await h.viewer.stage(
@@ -6515,6 +6580,67 @@ test("expiry, run deletion, artifact removal and loss of access remove every res
         assert.match(h.owner.state(h.run.jobId, h.file.artifactId, h.file).error, /no longer available/);
         h.destroy();
     });
+});
+
+test("published raster batch draws only at its saved zoom and discards a cancelled restore", async t => {
+    const h = visibleLayerFixture(), renders = [], errors = [];
+    const pins = new RasterPins({display: h.viewer.showSource, changed() {}});
+    const style = {kind: "raster", appearanceVersion: 1, mode: "continuous", categorical: null,
+        continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}};
+    const layers = Array.from({length: 13}, (_, index) => ({
+        pinId: (index + 1).toString(16).repeat(32), visible: true, opacity: 0.6, style, isCustom: true,
+    }));
+    const item = createRasterItem("background");
+    layers.splice(3, 0, {catalogItem: {collection: item.collection, id: item.id}, visible: true, opacity: 1, style});
+    layers.push({...layers[0], pinId: "f".repeat(32)});
+    const viewer = {version: "1", origin: "https://viewer.example"};
+    const saved = createSavedMapView({viewer, createdAt: "2026-10-06T00:00:00Z", layers,
+        viewport: {center: {latitude: -15, longitude: -60}, zoom: 5}});
+    let zoom = 2, cancel = false;
+    let lastPlan = null;
+    const render = h.mapLayers.leafletLayers.render.bind(h.mapLayers.leafletLayers);
+    t.mock.method(h.mapLayers.leafletLayers, "render", (rows, options) => {
+        const plan = JSON.stringify([zoom, rows.map(row => row.key)]);
+        if (rows.length && plan !== lastPlan) renders.push([zoom, rows.length]);
+        lastPlan = plan;
+        render(rows, options);
+    });
+    t.mock.method(globalThis, "fetch", async path => {
+        const pinId = path.split("/").at(-1);
+        if (pinId === layers.at(-1).pinId) return Response.json({}, {status: 403});
+        return Response.json({pinId, shared: true, metadata: {kind: "heat", name: "Risk", detail: "March",
+            grid: {bounds: [77,20,79,24]}}});
+    });
+    const controller = new SavedMapViewController({...createNamedMapFixture(saved).viewer,
+        viewerVersion: viewer.version, viewerOrigin: viewer.origin, mapLayers: h.mapLayers,
+        viewport: {restore(viewport) { zoom = viewport.zoom; if (cancel) controller.destroy(); }},
+        catalogItems: {get: async () => item}, catalogVisualization: {clear: () => h.mapLayers.clear(),
+            prepare: async source => source, stage: h.viewer.stage},
+        pinForRecord: record => pins.layers.get(record.entry.key),
+        restorePin: (layer, current) => pins.restore(layer, current),
+        view: {bind() {}, unbind() {}, setBusy() {}, setUnavailableLayerCount() {}, showLoading() {},
+            showLayerProgress() {}, showResults() {}, showError: error => errors.push(error.message)}});
+    t.after(() => { controller.destroy(); h.destroy(); });
+    await controller.restoreStartupView();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(renders, [[5, 14]]);
+    assert.deepEqual(h.mapLayers.retainedRecords.map(r => pins.layers.get(r.entry.key)?.pinId),
+        layers.slice(0, -1).map(layer => layer.pinId));
+    assert.equal(h.mapLayers.snapshots()[0].opacity, 0.6);
+    for (const {entry} of h.mapLayers.retainedRecords) h.mapLayers.removeKey(entry.key);
+    const first = await pins.restore(layers[0], () => true);
+    const last = await pins.restore(layers[1], () => true);
+    last.record.adapter = {...last.record.adapter, added() { throw new Error("Attachment failed"); }};
+    assert.throws(() => h.mapLayers.commitStaged([first, last]), /Attachment failed/);
+    for (const {record} of [first, last]) record.adapter.discardStaged(record);
+    assert.equal(pins.layers.size, 0);
+    renders.length = 0;
+    cancel = true;
+    await controller.restoreStartupView();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(renders, []);
+    assert.equal(pins.layers.size, 0);
+    assert.equal(h.mapLayers.retainedRecords.length, 0);
 });
 
 test("Map layers distinguishes saved timeline and heat map copies from shared rasters", async t => {

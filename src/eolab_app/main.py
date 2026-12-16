@@ -65,6 +65,8 @@ from eolab_app.ask_discovery import AskDiscovery, AskUploadPolicy
 from eolab_app.routes.ask import create_ask_router
 from eolab_app.vector_field_values import CatalogVectorFieldValueQuery, VectorFieldValuePage
 from eolab_app.catalog.data_permissions import (
+    CatalogIdentity,
+    CatalogLayerRules,
     CatalogPermissionDenied,
     catalog_read_scope,
     require_catalog_use,
@@ -435,27 +437,26 @@ def create_app(
     )
     ask_adviser = AskAdviser(ask_settings, ask_client, ask_allowance.reserve)
 
-    async def lookup_pin_item(collection: str, item_id: str) -> dict[str, Any] | None:
-        """Read a pin's source item and report catalog failures to raster readers.
+    async def lookup_pin_rules(identity: CatalogIdentity) -> CatalogLayerRules | None:
+        """Return the current provider rules for one input to a saved raster.
 
         Args:
-            collection: Original catalog collection.
-            item_id: Dataset whose permissions govern the pin.
+            identity: Collection and item whose permissions govern the raster.
 
         Returns:
-            The current item or None if it has been withdrawn.
+            Dataset and primary file rules, or None if the item was withdrawn.
 
         Raises:
             SourceFileError: The catalog is unavailable or returned an invalid item.
         """
         try:
-            return await lookup_item(collection, item_id)
+            return await access_rules.for_layer(identity)
         except (httpx2.HTTPError, ValueError) as error:
             raise SourceFileError("Catalog access is unavailable.", 503) from error
 
     pins = RasterPinCatalog(
         app_global_configuration.vector_upload_data_path / ".raster-pins",
-        lookup_pin_item,
+        lookup_pin_rules,
     )
     map_access = SharedMapAccess(
         saved_maps,
@@ -1409,10 +1410,7 @@ async def run_processing_worker() -> None:
                 )
                 await asyncio.sleep(5)
         cleanup_lock = asyncio.Lock()
-        pins = RasterPinCatalog(
-            settings.vector_upload_data_path / ".raster-pins",
-            partial(read_access_item, client, settings.catalog_internal_url),
-        )
+        pins = RasterPinCatalog(settings.vector_upload_data_path / ".raster-pins")
         cleanup_habitat_inputs = HabitatInputCacheCleanup(
             settings.processing_data_path / "habitat-aligned",
             limits.calculation_cache_ttl_seconds,
