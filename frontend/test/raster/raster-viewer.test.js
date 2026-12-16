@@ -139,6 +139,8 @@ function createFakeMap() {
  */
 function createFakeLayer(details = {}) {
     let container = { style: {} };
+    const events = new FakeEventSource();
+    let loading = false;
     return {
         ...details,
         wmsParams: { ...details.wmsOptions },
@@ -152,9 +154,15 @@ function createFakeLayer(details = {}) {
         getContainer() {
             return container;
         },
+        /** Attach a fresh tile container after removal and notify Leaflet listeners.
+         * @param {Object} map Fake map receiving the layer.
+         * @return {Object} Attached layer.
+         */
         addTo(map) {
             container ??= { style: {} };
             map.layers.add(this);
+            loading = true;
+            this.fire("add");
             return this;
         },
         detach() {
@@ -163,6 +171,22 @@ function createFakeLayer(details = {}) {
         once(type, handler) {
             this.eventHandlers.set(type, handler);
         },
+        on: events.addEventListener.bind(events),
+        off: events.removeEventListener.bind(events),
+        /** Deliver a grid event to its one-time and persistent listeners.
+         * @param {string} type Leaflet event name.
+         * @return {void}
+         */
+        fire(type) {
+            if (type === "load") loading = false;
+            this.eventHandlers.get(type)?.({target: this});
+            this.eventHandlers.delete(type);
+            for (const handler of events.listeners.get(type) ?? []) handler.call(this, {target: this});
+        },
+        /** @return {boolean} Whether the current tile cycle is unfinished. */
+        isLoading() { return loading; },
+        /** Start a fresh tile cycle in the same container. @return {void} */
+        redraw() { loading = true; },
         setBounds(bounds) {
             this.boundsHistory.push(bounds);
         },
@@ -762,7 +786,8 @@ test("matching keeps a constant histogram value in the style and reports renderi
  * @param {Function} [loadStatistics] Raster statistics loader.
  * @param {Object} [dependencies={}] Raster-viewer dependency overrides.
  * @param {Object} [configuration={}] Raster-viewer configuration overrides.
- * @param {Object} [layerConfiguration={}] Neutral layer-controller dependencies.
+ * @param {Object} [layerConfiguration={}] Layer-controller dependencies, including
+ * the shared Leaflet map when providing a custom layer set.
  * @return {Object} Viewer, map, views, layers, and cleanup helper.
  */
 function visibleLayerFixture(
@@ -771,7 +796,7 @@ function visibleLayerFixture(
     configuration = {},
     layerConfiguration = {},
 ) {
-    const leafletMap = createFakeMap();
+    const leafletMap = layerConfiguration.leafletMap ?? createFakeMap();
     const { leaflet, wmsLayers } = createFakeLeaflet();
     const controlsView = createFakeControlsView();
     const layerStackView = createFakeLayerStackView();
@@ -2781,6 +2806,47 @@ test('2D click requests both axes even when neither published extent contains th
     h.destroy();
 });
 
+test("manual retry restores both 2D raster colors after the automatic redraw fails", async () => {
+    const leafletMap = createFakeMap();
+    const leafletLayers = new LeafletLayerSet(leafletMap, {update() {}, clear() {}});
+    const h = visibleLayerFixture(undefined, {}, {
+        onBivariateRenderingChange: keys => h.mapLayers.setIndividualRendering(keys),
+    }, {leafletMap, leafletLayers});
+    try {
+        await h.viewer.show(createRasterItem("bottom"));
+        await h.viewer.show(createRasterItem("top"));
+        h.controlsView.handlers.onBivariateModeChange("bivariate");
+        await flushPromises();
+        const [bottom, top] = h.wmsLayers;
+        const ramps = h.wmsLayers.map(layer => layer.wmsParams.env);
+        assert.notEqual(ramps[0], ramps[1]);
+        assert.equal(top.container.style.mixBlendMode, "plus-lighter");
+
+        top.fire("load");
+        bottom.fire("tileerror");
+        bottom.fire("load");
+        await flushPromises();
+        assert.equal(bottom.isLoading(), true);
+        bottom.fire("tileerror");
+        bottom.fire("load");
+        await flushPromises();
+        assert.equal(top.container, null);
+        assert.equal(bottom.container, null);
+
+        leafletLayers.retryFailedTiles();
+        bottom.fire("load");
+        top.fire("load");
+        await flushPromises();
+        assert.deepEqual(h.wmsLayers.map(layer => layer.wmsParams.env), ramps);
+        for (const layer of [bottom, top]) {
+            assert.equal(layer.container.hidden, false);
+            assert.equal(layer.opacity, 1);
+        }
+        assert.equal(bottom.container.style.mixBlendMode || "normal", "normal");
+        assert.equal(top.container.style.mixBlendMode || "normal", "plus-lighter");
+    } finally { h.destroy(); }
+});
+
 test('2D keeps the chosen axes on reorder and updates samples, colors and badges on selection', async () => {
     const pairedRequests = [];
     const pointRequests = [];
@@ -3543,6 +3609,10 @@ test("selecting 2D opens paired analysis without a map interaction", async () =>
 
     controlsView.handlers.onBivariateModeChange("overlay");
     assert.equal(controlsView.bivariateMode.active, false);
+    layerStackView.handlers.onVisibility(top.key, true);
+    assert.equal(wmsLayers[1].container.style.mixBlendMode || "normal", "normal",
+        "leaving 2D while the top layer is hidden must clear its blend on reattachment");
+    layerStackView.handlers.onVisibility(top.key, false);
     controlsView.handlers.onBivariateModeChange("bivariate");
     await flushPromises();
     assert.equal(wmsLayers[0].container.style.mixBlendMode, "normal");

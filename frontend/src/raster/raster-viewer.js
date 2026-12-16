@@ -2174,7 +2174,7 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Restore ordinary retained style, opacity, and normal CSS blending.
+     * Restore ordinary style, opacity and blending even for temporarily detached grids.
      *
      * @param {string[]} keys Retained raster keys to restore when available.
      * @return {void}
@@ -2186,9 +2186,7 @@ export function initializeRasterViewer(
             if (record === null || record.publication === null || layer === null) continue;
             setRasterWmsStyle(layer, rasterWmsParameters(sessionStyleDescriptor(record.state)));
             layer.setOpacity(record.entry.opacity);
-            if (mapLayers.isAttached(key)) {
-                setRasterLayerAdditiveBlend(layer, false);
-            }
+            setRasterLayerAdditiveBlend(layer, false);
         }
     }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 
 import {
@@ -137,7 +138,7 @@ test("Leaflet adapters own WMS and sample-window presentation options", () => {
 
 test("raster WMS blending uses the ESOS-C plus-lighter mode", () => {
   const container = { style: {} };
-  const layer = { getContainer: () => container };
+  const layer = Object.assign(new EventEmitter(), { getContainer: () => container });
 
   setRasterLayerAdditiveBlend(layer, true);
   assert.equal(container.style.mixBlendMode, "plus-lighter");
