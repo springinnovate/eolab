@@ -21,10 +21,11 @@ LOG = logging.getLogger(__name__)
 _reservation_cancelled: ContextVar[Event | None] = ContextVar(
     "ask_reservation_cancelled", default=None
 )
-MAX_PROVIDER_ROUNDS = 8
+MAX_TOOL_CALLS = 300
+MAX_PROVIDER_ROUNDS = MAX_TOOL_CALLS + 1  # The last round is for the answer.
 MAX_OUTPUT_TOKENS = 2500
 PROVIDER_OVERHEAD_TOKENS = 1024
-INSTRUCTIONS = f"""\
+INSTRUCTIONS = """\
 Guide EOLab users plainly and neutrally. Use exact control names. Explain
 science as needed. Skip role-play, praise, personal remarks and invitations.
 
@@ -63,7 +64,7 @@ Compare totals. One footprint cannot show change.
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
-Use search_catalog (up to {MAX_PROVIDER_ROUNDS - 1} lookups). Search each required input separately.
+Use search_catalog. Search each required input separately.
 Match all words. Try semantic=true for concepts. Verify leads. Explain
 alternatives beyond shown matches. Respect named sources or note gaps.
 
@@ -219,7 +220,7 @@ class AskMessage(BaseModel):
 
     searches: list[CatalogSearch] = Field(
         default_factory=list,
-        max_length=MAX_PROVIDER_ROUNDS - 1,
+        max_length=MAX_TOOL_CALLS,
         exclude_if=lambda value: not value,
     )
 
@@ -729,9 +730,7 @@ class AskAdviser:
             "stream": True,
         }
         for round_index in range(MAX_PROVIDER_ROUNDS):
-            request["tool_choice"] = (
-                "none" if round_index == MAX_PROVIDER_ROUNDS - 1 else "auto"
-            )
+            request["tool_choice"] = "none" if round_index == MAX_TOOL_CALLS else "auto"
             try:
                 body = self._request_body(request, history, details)
                 await self._reserve_provider_call(session)
