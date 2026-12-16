@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
 
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
+from eolab_app.raster.errors import RasterPublicationError
 from eolab_app.raster.geoserver import GeoServerRasterPublisher
 from eolab_app.raster.publication import (
     RasterPublicationService,
@@ -48,6 +49,7 @@ class OutputGeoServer:
         self.names: set[str] = set()
         self.requests: list[httpx2.Request] = []
         self.fail_delete = False
+        self.fail_configure = False
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         """Respond to publication, discovery, cleanup and ordinary map rendering.
@@ -96,6 +98,8 @@ class OutputGeoServer:
             self.names.add(path.split("/coveragestores/")[1].split("/")[0])
             return httpx2.Response(201)
         if request.method == "PUT":
+            if self.fail_configure and "/gwc/rest/layers/" in path:
+                return httpx2.Response(503)
             return httpx2.Response(200)
         if path.endswith("/workspaces/eolab.json") or path.endswith(
             "/styles/dynamic-raster.sld"
@@ -103,6 +107,62 @@ class OutputGeoServer:
             return httpx2.Response(200)
         name = path.rsplit("/", 1)[-1].removesuffix(".json")
         return httpx2.Response(200 if name in self.names else 404)
+
+
+def test_repeat_pin_publication_reuses_only_recent_complete_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recheck live resources and retry missing, expired or failed pin setup.
+
+    Args:
+        tmp_path: Isolated saved raster directory.
+        monkeypatch: Control elapsed time without sleeping.
+    """
+    upstream = OutputGeoServer()
+    name = "pin_" + "a" * 32
+    path = tmp_path / "data.tif"
+    now = 100.0
+    monkeypatch.setattr(
+        "eolab_app.raster.geoserver.monotonic", lambda: now, raising=False
+    )
+
+    async def exercise() -> None:
+        """Open the same layer repeatedly through a single GeoServer adapter."""
+        nonlocal now
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(upstream)
+        ) as client:
+            publisher = GeoServerRasterPublisher(client, "http://geoserver/geoserver")
+
+            async def writes() -> int:
+                """Return the number of configuration writes for this open."""
+                upstream.requests.clear()
+                await publisher.publish(name, path, advertised=False)
+                return sum(r.method == "PUT" for r in upstream.requests)
+
+            assert await writes() == 4
+            assert await writes() == 0
+            assert len(upstream.requests) == 5
+            upstream.names.clear()
+            assert await writes() == 4
+            now += 61
+            upstream.fail_configure = True
+            with pytest.raises(RasterPublicationError):
+                await writes()
+            upstream.fail_configure = False
+            assert await writes() == 3
+            assert await writes() == 0
+            publisher = GeoServerRasterPublisher(client, "http://geoserver/geoserver")
+            assert await writes() == 3
+            upstream.fail_delete = True
+            with pytest.raises(RasterPublicationError):
+                await publisher.remove(name)
+            assert await writes() == 3
+            upstream.fail_delete = False
+            await publisher.remove(name)
+            assert await writes() == 4
+
+    asyncio.run(exercise())
 
 
 def attach_output_rendering(
