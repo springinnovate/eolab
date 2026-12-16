@@ -193,6 +193,7 @@ function canRetryRasterStatistics(error) {
  * @property {(choices:{rasterValues:boolean,histogramBox:boolean})=>void} setMapInspectionAvailability
  * Apply this viewer's permission to pick values or create and resize map boxes.
  * @property {(enabled:boolean,options?:{explicit?:boolean})=>void} setSamplingBoxPointerEnabled Enable or clear box previews and first-sample guidance.
+ * @property {(visible:boolean)=>void} setSamplingBoxVisible Show the sampling overlay only while the foreground task uses it.
  * @property {()=>boolean} useHistogramBox Restore the box sampled before selected polygons, or prepare to place the first box.
  * @property {() => void} clear Remove all retained raster interactions.
  * @property {() => void} reset Clear the raster and restore default styling.
@@ -447,7 +448,7 @@ export function initializeRasterViewer(
         session.initialRangeRequest = null;
     }
 
-    ensureRasterSampleWindowPane(leafletMap);
+    const sampleWindowPane = ensureRasterSampleWindowPane(leafletMap);
     const ownsMapLayerController = mapLayerController === null;
     const mapLayers = mapLayerController ?? new MapLayerController({
         leafletMap,
@@ -3985,7 +3986,7 @@ export function initializeRasterViewer(
      */
     function handleSampleBoxWheel(event) {
         const placingBox = explicitBoxPlacement && canUseRasterMapInteractions() && !pendingVectorSelection;
-        if (!histogramBoxAvailable || !pointerInspectionEnabled ||
+        if (sampleWindowPane.hidden || !histogramBoxAvailable || !pointerInspectionEnabled ||
             !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !event.deltaY ||
             !(placingBox || controlsView.isSamplingBoxSelected()) ||
             event.target.closest(".leaflet-control, .leaflet-popup")) {
@@ -4204,6 +4205,18 @@ export function initializeRasterViewer(
         pixelPickingActive = enabled;
         if (enabled) showPixelPicker();
         else hidePixelPicker();
+    }
+
+    /** Hide or restore the map outline without changing the sampled area or requesting new statistics.
+     * @param {boolean} visible Whether the foreground task uses the sampling box.
+     * @return {void}
+     */
+    function setSamplingBoxVisible(visible) {
+        sampleWindowPane.hidden = !visible;
+        if (!visible) {
+            boxWheelRemainder = 0;
+            rasterSampleWindowController.clearPreview();
+        }
     }
 
     /** Enable box previews and first-sample guidance independently of pixel picking.
@@ -4666,7 +4679,8 @@ export function initializeRasterViewer(
             return;
         }
         const overMapControl = mapEvent.originalEvent?.target?.closest?.(".leaflet-control");
-        if (histogramBoxAvailable && samplingBoxPointerEnabled && !overMapControl && canUseRasterMapInteractions() && (explicitBoxPlacement || controlsView.isSamplingBoxSelected() ||
+        if (!sampleWindowPane.hidden && histogramBoxAvailable && samplingBoxPointerEnabled && !overMapControl &&
+            canUseRasterMapInteractions() && (explicitBoxPlacement || controlsView.isSamplingBoxSelected() ||
             (canOfferFirstSample() && shouldOpenRasterHistogram(point)))) {
             rasterSampleWindowController.previewAt(mapEvent.latlng);
         } else {
@@ -5551,6 +5565,7 @@ export function initializeRasterViewer(
         setPointerInspectionEnabled,
         setMapInspectionAvailability,
         setPixelPickingEnabled,
+        setSamplingBoxVisible,
         setSamplingBoxPointerEnabled,
         useHistogramBox,
         setFirstSampleHintEnabled,
