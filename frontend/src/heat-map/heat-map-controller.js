@@ -55,7 +55,7 @@ export class HeatMapController {
     setAvailable(allowed) { this.available = allowed; if (!allowed && this.active) this.exit(); this.render(); }
 
     /** Update all retained numeric inputs, including hidden layers. Preserve settings across ordinary stack updates.
-     * @param {Object[]} layers View keys, source identities, labels, units and any analysis restriction.
+     * @param {Object[]} layers Map views with keys, visibility, source identities, labels, units and any analysis restriction.
      * @param {string|null} [newResultKey] Leave the result being saved out of its own calculation on insertion.
      * @return {void}
      * @throws {TypeError} If a layer has an invalid raster identity.
@@ -83,9 +83,15 @@ export class HeatMapController {
         if (this.active) { this.loadMissing(); this.schedule(); }
     }
 
-    /** Enter the map-wide display independently of its tool panel. @return {void} */
+    /** Start each visit with the rasters visible in Map layers. Reopening the editor keeps local choices.
+     * @return {void}
+     */
     enter() {
         if (!this.available || this.active) return;
+        for (const row of this.rows) {
+            if (row.analysisRestriction) row.includeWhenAllowed = row.visible;
+            else row.included = row.visible;
+        }
         this.active = true; this.onModeChange(true); this.display([]); this.loadMissing(); this.schedule();
     }
 
@@ -123,14 +129,19 @@ export class HeatMapController {
      * @param {boolean} visible Whether the heat-map form is visible. @return {void} */
     setPanel(visible) { this.panel = visible; if (visible) this.enter(); this.render(); }
 
-    /** Apply one control edit without disturbing unrelated histograms or raster choices.
-     * @param {string} action Control name. @param {number|string|boolean} value New setting.
-     * @param {string|null} [key] Retained map view key. @return {void} */
+    /** Apply a cutoff or inclusion edit and update the heat map once for the whole selection.
+     * @param {string} action Control name. Use "includeAll" to change all available rasters.
+     * @param {number|string|boolean} value New setting, or whether to include the rasters.
+     * @param {string|null} [key] Retained map view key for an individual edit.
+     * @return {void}
+     */
     edit(action, value, key = null) {
         const row = this.rows.find(item => item.key === key);
         if (row?.analysisRestriction) return;
         if (action === "open") this.openKey = this.openKey === key ? null : key;
-        else if (action === "retry") {
+        else if (action === "includeAll") {
+            for (const item of this.rows) if (!item.analysisRestriction) item.included = value;
+        } else if (action === "retry") {
             for (const item of this.rows) item.failure = null;
         } else if (action === "overall") this.overall = Number(value);
         else if (action === "minimum") {
