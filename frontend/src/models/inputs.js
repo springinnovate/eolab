@@ -121,7 +121,8 @@ export function modelSupportsArea(type, area) {
 
 /** Create independent setup state for each declared raster and spatial input.
  * The selectedArea input is the sampling area used by raster histograms.
- * Models with a starting mask require the user to choose that mask explicitly.
+ * Suggest a map layer only for the first required raster. Additional factors
+ * and tools with a starting mask require explicit choices.
  * Registered model setup owns specialized initial choices and cross-input state.
  * @param {Object} model Installed recipe.
  * @param {Object} context Available raster, vector and area choices supplied by composition.
@@ -138,7 +139,8 @@ export function createModelDraft(model, context, id, integration = getModelSetup
     const mapRasters = sources.filter(source => source.kind !== "runArtifact" && source.available !== false);
     const visibleRasters = mapRasters.filter(source => source.visible);
     const suggestedRaster = visibleRasters.length === 1 ? visibleRasters[0] : mapRasters.length === 1 ? mapRasters[0] : null;
-    const usesStartingMask = modelHasInput(model, "mask_source");
+    const suggestedInput = modelHasInput(model, "mask_source") ? null :
+        Object.keys(model.inputs).find(name => model.inputs[name].type === "raster");
     const usesTemporal = modelHasInput(model, "temporal_interval");
     const statisticType = Object.values(model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type))?.type;
     const inputs = {};
@@ -149,7 +151,7 @@ export function createModelDraft(model, context, id, integration = getModelSetup
         else if (handler) inputs[name] = handler.createDraft(input, context);
         else if (["raster", "optional_raster"].includes(input.type)) {
             inputs[name] = {
-                raster: input.type !== "optional_raster" && !usesStartingMask && suggestedRaster ? structuredClone(suggestedRaster) : null,
+                raster: name === suggestedInput && suggestedRaster ? structuredClone(suggestedRaster) : null,
                 copiedFromRun: false,
             };
         } else if (isModelSpatialInput(input.type)) {

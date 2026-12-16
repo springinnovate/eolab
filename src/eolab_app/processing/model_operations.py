@@ -88,6 +88,7 @@ from eolab_app.processing.downstream_models import (
 from eolab_app.processing.prepared_hydrology import HydrologySources
 from eolab_app.processing import flow_area, flow_area_operation as flow
 from eolab_app.processing import monthly_aet as aet
+from eolab_app.processing import sdr
 from eolab_app.processing import forest_runoff
 from eolab_app.processing import outlet_runoff
 from eolab_app.processing.habitat_runtime import estimate_habitat_completion
@@ -1020,6 +1021,89 @@ OPERATIONS = MappingProxyType(
                 primary_input="dem",
                 execution_inputs=flow.resolve_flow_sources,
                 progress_descriptions=flow.PROGRESS_DESCRIPTIONS,
+            ),
+            ModelOperation[sdr.SdrInputs, sdr.QueuedSdr, sdr.SdrPlan](
+                id=sdr.OPERATION,
+                inputs=(
+                    ("area", "vector"),
+                    ("dem", "raster"),
+                    ("erosivity", "raster"),
+                    ("erodibility", "raster"),
+                    ("usle_c", "raster"),
+                    ("usle_p", "optional_raster"),
+                    ("drainage", "optional_raster"),
+                ),
+                input_adapters=(
+                    ("optional_raster", TypeAdapter(RasterSourceReference | None)),
+                ),
+                parameters=(
+                    ("threshold_flow_accumulation", "number"),
+                    ("k_param", "number"),
+                    ("ic_0_param", "number"),
+                    ("sdr_max", "number"),
+                    ("l_max", "number"),
+                ),
+                output=OperationOutput(
+                    "sed_export",
+                    "raster",
+                    "map",
+                    "image/tiff",
+                    sdr.OUTPUT_LABELS["sed_export"],
+                ),
+                additional_outputs=tuple(
+                    OperationOutput(name, "raster", "map", "image/tiff", label)
+                    for name, label in sdr.OUTPUT_LABELS.items()
+                    if name != "sed_export"
+                )
+                + (
+                    OperationOutput(
+                        "watersheds",
+                        "featureTable",
+                        "download",
+                        "text/csv",
+                        "Annual sediment totals by watershed (t/yr)",
+                    ),
+                ),
+                execution_profile="invest-sdr",
+                queued_type=sdr.QueuedSdr,
+                prepared_type=sdr.SdrPlan,
+                policy_type=sdr.SdrPolicy,
+                bind=lambda inputs, parameters, request_id, label: sdr.SdrInputs(
+                    **{**inputs, "area": inputs["area"]["selection"]}, **parameters
+                ),
+                primary_input="dem",
+                source=lambda value: (
+                    value.request if isinstance(value, sdr.QueuedSdr) else value
+                ).dem,
+                extra_sources=sdr.factor_sources,
+                polygon_inputs=lambda request: {},
+                vector_selections=lambda request: {"area": request.area},
+                queue=lambda request, polygons: PreparedJobPlan(
+                    operation=sdr.OPERATION,
+                    specification=sdr.QueuedSdr(request=request).model_dump(
+                        mode="json", by_alias=True
+                    ),
+                    summary={},
+                ),
+                prepare=sdr.prepare_sdr,
+                execution_inputs=sdr.resolve_sources,
+                execution=lambda spec, context: (
+                    sdr.sdr_target,
+                    "calculate",
+                    context.aggregate_limits,
+                ),
+                policy=lambda spec: sdr.SdrPolicy(),
+                result=raster.describe_raster_result,
+                outcome=raster.describe_raster_outcome,
+                timed_stages=True,
+                progress_descriptions=(
+                    ("preparing", "Checking watershed and sediment inputs"),
+                    ("preparing_rasters", "Aligning inputs to the elevation grid"),
+                    ("sdr_routing", "Routing sediment to streams with D8"),
+                    ("sdr_watersheds", "Calculating annual totals by watershed"),
+                    ("creating_cog", "Writing sediment and stream maps"),
+                    ("publishing_outputs", "Checking and saving the sediment results"),
+                ),
             ),
             ModelOperation[
                 aet.MonthlyAetInputs, aet.QueuedMonthlyAet, aet.MonthlyAetPlan

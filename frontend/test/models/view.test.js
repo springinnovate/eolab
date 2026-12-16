@@ -301,6 +301,19 @@ test("the period map leads Time series without changing discovery order or selec
     assert.deepEqual(h.actions, [["Choose", period]]);
 });
 
+test("SDR opens from Water and explains what the deposition map measures", () => {
+    const h = fixture();
+    const sdr = {...model, id: "invest-sdr", title: "Map erosion and sediment delivery with InVEST SDR"};
+    Object.assign(h.state, {page: "library", library: [sdr], query: "deposition"});
+    h.view.render(h.state);
+    const library = h.view.elements["library-items"];
+    assert.equal(library.querySelector("summary")?.textContent, "Water");
+    const button = library.querySelector("button");
+    assert.equal(button.getAttribute("aria-label"), "Sediment delivery (InVEST SDR)");
+    button.click();
+    assert.deepEqual(h.actions.at(-1), ["Choose", sdr]);
+});
+
 test("watershed and forest searches lead with the relevant calculations before incidental examples", () => {
     const h = fixture();
     const flow = {...model, id: "polygon-flow-area", title: "Upstream and downstream area"};

@@ -86,6 +86,15 @@ const topics = new Map([
             output: "A map of the land that drains into your polygons, the paths water takes as it leaves, or both. The starting cells are excluded.",
         },
         {
+            id: "invest-sdr", version: "1.0.0", name: "Sediment delivery (InVEST SDR)",
+            result: "Annual erosion, export and deposition",
+            keywords: "soil loss sediment delivery ratio deposition trapping retention erosion export USLE RKLS D8 streams",
+            caption: "Soil erodes on the slope. Some settles downslope in the gold area and the rest reaches the stream.",
+            inputs: "Watershed polygons, a projected elevation raster with square cells and heights in metres, rainfall erosivity, soil erodibility and a cover factor. You can also supply practice and drainage rasters.",
+            output: "Maps show soil loss, bare-soil erosion, sediment export, deposition from upslope, avoided erosion and avoided export in tonnes per hectare per year. Two maps show the delivery ratio and streams. Download the CSV for annual totals by watershed.",
+            caution: "Include the full catchment. D8 follows one path per cell and stops at the first stream or drain. Check the stream map against local waterways. Cells without a path to a stream have no delivery estimate.",
+        },
+        {
             id: "storm-runoff", version: "2.0.0", name: "Runoff with more forest",
             result: "Runoff depth across your area (mm)",
             keywords: "rain trees planting reforestation restoration woodland rainfall scenario forest cover hydrology compare forest runoff land cover",
