@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 import json
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -1110,17 +1111,210 @@ def test_request_size_boundary() -> None:
     asyncio.run(exercise())
 
 
+def question_summaries(caplog: pytest.LogCaptureFixture) -> list[dict[str, Any]]:
+    """Read the JSON usage records written by the adviser.
+
+    Args:
+        caplog: Logs captured while the questions ran.
+
+    Returns:
+        One record per question in completion order.
+    """
+    return [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.name == "eolab_app.ask.usage"
+    ]
+
+
+def test_question_usage(caplog: pytest.LogCaptureFixture) -> None:
+    """Compare the same map proposal with and without reported token counts.
+
+    Args:
+        caplog: Captured logs for checking the totals and their privacy.
+    """
+    caplog.set_level(logging.INFO, logger="eolab_app.ask")
+    requests: list[bytes] = []
+    reservations: list[str | None] = []
+    calls = [
+        ("search_catalog", {"query": "private-search"}),
+        ("prepare_map", {"references": ["D1"]}),
+    ]
+    reply = "Private result [[D1]]."
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        """Serve one dataset and replay a search, a map proposal and an answer.
+
+        Args:
+            request: Catalog or provider request from the application.
+
+        Returns:
+            Catalog results or provider events with usage on the first replay.
+        """
+        if request.url.host == "catalog":
+            item = {
+                "collection": "eolab-mounted-geotiffs",
+                "id": "private-dataset",
+                "properties": {"title": "Private dataset"},
+            }
+            return httpx2.Response(200, json={"features": [item], "links": []})
+        index = len(requests) % 3
+        requests.append(request.content)
+        if index < len(calls):
+            name, args = calls[index]
+            output = {
+                "type": "function_call",
+                "name": name,
+                "arguments": json.dumps(args),
+                "call_id": str(index),
+            }
+        else:
+            output = {
+                "type": "message",
+                "content": [{"type": "output_text", "text": reply}],
+            }
+        response: dict[str, Any] = {"status": "completed", "output": [output]}
+        if len(requests) <= 3:
+            n = index + 1
+            response["usage"] = {
+                "input_tokens": 100 * n,
+                "input_tokens_details": {
+                    "cached_tokens": 20 * n,
+                    "cache_write_tokens": 30 * n,
+                    "cache_write_tokens_details": {"ttl_30m_tokens": 30 * n},
+                },
+                "output_tokens": 10 * n,
+                "output_tokens_details": {"reasoning_tokens": 3 * n},
+                "total_tokens": 110 * n,
+                "other": "private-field",
+            }
+        return httpx2.Response(
+            200,
+            content=provider_event(
+                "response.output_text.delta", delta="Looking" if index < 2 else reply
+            )
+            + provider_event("response.completed", response=response),
+        )
+
+    async def exercise() -> None:
+        """Run both questions through the browser route on the same adviser."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(transport)
+        ) as client:
+            app = FastAPI()
+            app.include_router(
+                create_ask_router(
+                    AskAdviser(
+                        AskSettings("private-key", "test", 6),
+                        client,
+                        reservations.append,
+                    ),
+                    CatalogKeyStore(),
+                    lambda workspace: AskDiscovery(
+                        workspace, client, "http://catalog", AsyncMock(), UPLOAD_POLICY
+                    ),
+                )
+            )
+            with TestClient(app, base_url="https://example.test") as browser:
+                browser.cookies.set(SESSION_COOKIE, "private-session")
+                data = {
+                    "question": "Make me a map of private sites.",
+                    "workspace": {
+                        "run_models": False,
+                        "histogram": False,
+                        "inspect_point": False,
+                        "layers": ["private-layer"],
+                    },
+                }
+                responses = [
+                    browser.post(
+                        "/api/ask/messages", headers={"X-EOLab-Ask": "1"}, json=data
+                    )
+                    for _ in range(2)
+                ]
+                assert responses[0].content == responses[1].content
+                records = [json.loads(line) for line in responses[0].iter_lines()]
+                assert [r["type"] for r in records] == ["delta", "reset"] * 2 + [
+                    "delta",
+                    "done",
+                ]
+                answer = records[-1]
+                assert answer["answer"] == "Private result [1]."
+                assert [ref["id"] for ref in answer["references"]] == [
+                    "private-dataset"
+                ]
+                assert answer["map_layers"] == answer["references"]
+
+    asyncio.run(exercise())
+    assert requests[:3] == requests[3:] and len(requests) == 6
+    assert reservations == ["private-session"] * 6
+    measured, missing = question_summaries(caplog)
+    for summary in (measured, missing):
+        assert summary["event"] == "askeo_usage"
+        assert summary["model"] == "test"
+        assert summary["outcome"] == "completed"
+        assert summary["requests"] == 3
+        assert summary["elapsed_ms"] >= 0
+    assert "private" not in caplog.text.lower()
+    assert measured["reported_requests"] == 3
+    assert measured["usage_status"] == "complete"
+    assert measured["tokens"] == {
+        "input_tokens": 600,
+        "cached_tokens": 120,
+        "cache_write_tokens": 180,
+        "output_tokens": 60,
+        "reasoning_tokens": 18,
+        "total_tokens": 660,
+    }
+    assert missing["reported_requests"] == 0
+    assert missing["usage_status"] == "missing"
+    assert missing["tokens"] == {}
+
+
 @pytest.mark.parametrize(
-    "ending",
-    ["completed", "incomplete", "truncated", "disconnect", "revoked", "oversized"],
+    ("ending", "outcome"),
+    [
+        ("completed", "completed"),
+        ("incomplete", "incomplete"),
+        ("failed", "failed"),
+        ("truncated", "failed"),
+        ("disconnect", "cancelled"),
+        ("disconnect_after_lookup", "cancelled"),
+        ("revoked", "denied"),
+        ("oversized", "completed"),
+    ],
 )
-def test_ask_stream(ending: str) -> None:
+def test_ask_stream(
+    ending: str, outcome: str, caplog: pytest.LogCaptureFixture
+) -> None:
     """Observe real HTTP chunks while the provider waits for the first visible words.
 
     Args:
         ending: Completion, interruption, loss of access or excessive follow-up input.
+        outcome: Expected final state in the question summary.
+        caplog: Server logs captured through cancellation or completion.
     """
+    caplog.set_level(logging.INFO, logger="eolab_app.ask")
     exercise_ask_stream(ending)
+    (summary,) = question_summaries(caplog)
+    assert summary["outcome"] == outcome
+    second_request = ending in {"completed", "oversized", "disconnect_after_lookup"}
+    assert summary["requests"] == (2 if second_request else 1)
+    if ending in {"truncated", "disconnect"}:
+        assert summary["reported_requests"] == 0
+        assert summary["usage_status"] == "missing"
+        assert summary["tokens"] == {}
+    else:
+        assert summary["reported_requests"] == 1
+        assert summary["usage_status"] == "partial"
+        if ending == "failed":
+            assert summary["tokens"] == {"total_tokens": 75}
+        else:
+            assert summary["tokens"] == {
+                "input_tokens": 75,
+                "output_tokens": 0,
+                "total_tokens": 75,
+            }
 
 
 @pytest.mark.parametrize(
@@ -1217,14 +1411,35 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             yield first[:split]
             yield first[split:]
             await first_text.wait()
-            if ending == "disconnect":
+            if ending == "disconnect" or (
+                ending == "disconnect_after_lookup" and reservations == 2
+            ):
                 disconnected.set()
                 await asyncio.Event().wait()
             if ending == "truncated":
                 return
+            if ending == "failed":
+                yield provider_event(
+                    "response.failed",
+                    response={
+                        "status": "failed",
+                        "usage": {
+                            "total_tokens": 75,
+                            "input_tokens": False,
+                            "output_tokens": "private",
+                        },
+                    },
+                )
+                return
+            usage = {
+                "input_tokens": 75,
+                "output_tokens": 0,
+                "input_tokens_details": None,
+            }
             if ending == "incomplete":
                 yield provider_event(
-                    "response.incomplete", response={"status": "incomplete"}
+                    "response.incomplete",
+                    response={"status": "incomplete", "usage": usage},
                 )
                 return
             if store and ending == "revoked":
@@ -1254,7 +1469,12 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                     }
                 ]
             yield provider_event(
-                "response.completed", response={"status": "completed", "output": output}
+                "response.completed",
+                response={
+                    "status": "completed",
+                    "output": output,
+                    "usage": usage if reservations == 1 else None,
+                },
             )
 
         def provider(request: httpx2.Request) -> httpx2.Response:
@@ -1380,6 +1600,8 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
             ]
         elif ending == "disconnect":
             assert records == [first] and reservations == 1
+        elif ending == "disconnect_after_lookup":
+            assert records == [first, {"type": "reset"}, first] and reservations == 2
         elif ending == "revoked":
             assert reservations == 1
             assert records[1] == {"type": "reset"}
@@ -1419,7 +1641,7 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
     [("", False, 503), ("configured", False, 403), ("configured", True, 429)],
 )
 def test_denied_turn_cannot_contact_provider(
-    key: str, grant: bool, expected: int
+    key: str, grant: bool, expected: int, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Reject unavailable configuration, absent access and exhausted budgets before spending.
 
@@ -1427,6 +1649,7 @@ def test_denied_turn_cannot_contact_provider(
         key: Simulated server configuration, empty when Ask is disabled.
         grant: Whether the visitor has access but has used up the allowance.
         expected: HTTP error returned before any provider request.
+        caplog: Server logs for the one question admitted by the route.
     """
 
     def reserve(_: str | None) -> None:
@@ -1468,7 +1691,13 @@ def test_denied_turn_cannot_contact_provider(
                 if not key:
                     library.assert_not_awaited()
 
+    caplog.set_level(logging.INFO, logger="eolab_app.ask")
     asyncio.run(exercise())
+    (summary,) = question_summaries(caplog)
+    assert summary["outcome"] == ("denied" if key else "failed")
+    assert summary["requests"] == summary["reported_requests"] == 0
+    assert summary["usage_status"] == "no_requests"
+    assert summary["tokens"] == {}
 
 
 @pytest.mark.parametrize("session", [None, "malformed"])
