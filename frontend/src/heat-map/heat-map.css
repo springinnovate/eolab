@@ -91,6 +91,7 @@ body:has(#heat-mode-bar:not([hidden])) #app { position: relative; flex: 1; min-h
 @media (forced-colors: active) {
   #heat-minimum { appearance: auto; }
 }
+.heat-raster-heading { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 #heat-map-page .heat-layer { grid-template-columns: minmax(0, 1fr); }
 #heat-reference-toggle {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 25px;

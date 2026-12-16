@@ -307,6 +307,13 @@ export class HeatMapView {
         if (by("heat-overall-number") !== this.doc.activeElement) by("heat-overall-number").value = state.overall;
         this.syncMinimum(included, state.minimum);
         by("heat-empty").hidden = state.rows.length > 0;
+        const available = state.rows.filter(row => !row.analysisRestriction).length;
+        const showAll = included < available;
+        const toggle = by("heat-toggle-rasters");
+        toggle.hidden = available === 0;
+        toggle.textContent = showAll ? "Show all" : "Hide all";
+        toggle.setAttribute("aria-label", toggle.textContent + " rasters in the heat map");
+        toggle.onclick = () => this.edit("includeAll", showAll);
         const list = by("heat-layers");
         for (const [row, card] of this.cards) if (!panelRows.has(row)) { card.remove(); this.cards.delete(row); }
         state.rows.forEach((row, index) => {

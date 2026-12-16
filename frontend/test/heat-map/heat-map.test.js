@@ -173,9 +173,15 @@ test("only the latest calculation paints, minimum changes reuse the result, and 
         publish:async({source:s})=>({layerName:s.jobId}),prepare:async()=>{},display:layers=>drawn.push(layers)});
     c.setAvailable(true);
     c.setLayers([...Array.from({length:24},(_,i)=>({key:"k"+i,source:source(i),label:"Layer "+i,visible:false})),
-        {key:"restricted", source:source(24), label:"View only", analysisRestriction:"Analysis disabled"}]);
+        {key:"restricted", source:source(24), label:"View only", visible:true, analysisRestriction:"Analysis disabled"}]);
     c.setPanel(true);
+    await settle();
+    assert.deepEqual(reads, []);
+    assert.deepEqual(submissions, []);
+    c.edit("includeAll", true);
     await settle();assert.equal(reads.length,24);assert.equal(submissions.length,1);
+    assert.deepEqual(submissions[0].inputs.calculation.layers.map(layer => layer.source),
+        Array.from({length: 24}, (_, i) => source(i)));
     c.edit("overall",50);c.edit("overall",95);await settle();
     assert.ok(Number.isFinite(c.updateStartedAt));assert.equal(c.lastUpdateMs,null);
     assert.equal(submissions.length,2);assert.match(submissions[1].inputs.calculation.expression,/r23>=95/);
@@ -219,7 +225,9 @@ test("saved heat maps identify the actual raster, cutoff, direction and units", 
         publish: async ({source}) => ({layerName:source.jobId}), prepare: async () => {}, display() {},
     });
     c.setAvailable(true);
-    c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm"}]);
+    const rain = {key: "rain", label: "Rainfall", source: source(0), valueUnit: "mm", visible: true};
+    const slope = {key: "slope", label: "Slope", source: source(1), visible: false};
+    c.setLayers([rain, slope]);
     c.setPanel(true);
     for (const [value, atMost, expected] of [[10, false, "Rainfall ≥ 10 mm"], [90, true, "Rainfall ≤ 90 mm"]]) {
         c.edit("marker", value, "rain");
@@ -228,10 +236,21 @@ test("saved heat maps identify the actual raster, cutoff, direction and units", 
         assert.equal(c.pinSelection().name, "Heat map · " + expected);
         assert.equal(c.pinSelection().rules[0].cutoff, value);
     }
-    c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm", analysisRestriction:"Analysis disabled"}]);
+    c.edit("includeAll", false);
+    assert.equal(c.pinSelection(), null);
+    c.setPanel(false);
+    c.setLayers([rain, slope]);
+    c.setPanel(true);
+    await settle();
+    assert.equal(c.pinSelection(), null, "Reopening the editor must keep the empty selection");
+    c.exit();
+    c.setLayers([rain, {...slope, visible: true}]);
+    c.setPanel(true);
+    await settle();
+    assert.deepEqual(c.pinSelection().rules.map(rule => rule.label), ["Rainfall (mm)", "Slope"]);
+    c.setLayers([{...rain, analysisRestriction: "Analysis disabled"}]);
     assert.equal(c.rows[0].included, false);
-    c.setLayers([{key:"rain", label:"Rainfall", source:source(0), valueUnit:"mm"},
-        {key:"slope", label:"Slope", source:source(1)}]);
+    c.setLayers([rain, slope]);
     await settle();
     assert.match(c.pinSelection().name, /Rainfall ≤ 90 mm/);
     assert.equal(c.pinSelection().rules[0].label, "Rainfall (mm)");
@@ -286,6 +305,7 @@ test("saving the displayed counts preserves the current heat map until the new l
     controller.setAvailable(true);
     controller.setLayers(layers);
     controller.setPanel(true);
+    controller.edit("included", true, "first");
     controller.edit("minimum", "all");
     layers.push({key: "late", label: "Rainfall", visible: false, source: {kind: "pinnedRaster", pinId: "b".repeat(32)}});
     controller.setLayers(layers);
@@ -316,7 +336,7 @@ test("missing source statistics wait for the layer or an explicit value; no part
     const submitted=[], visible=[];
     const c=new HeatMapController({api:{discoverModels:async()=>[model],submitModelRun:async req=>{submitted.push(req);throw Error("stop");}},
         view:{render(){}},viewport:()=>viewport,loadStatistics:async()=>{throw Error("Source unavailable");},display:x=>visible.push(x)});
-    c.setAvailable(true);c.setLayers([{key:"k",label:"Flood",source:source(0)}]);c.setPanel(true);
+    c.setAvailable(true);c.setLayers([{key:"k",label:"Flood",source:source(0),visible:true}]);c.setPanel(true);
     await settle();assert.equal(submitted.length,0);assert.match(c.message,/Source unavailable/);
     c.edit("marker",0,"k");await settle();assert.equal(submitted.length,1);assert.match(submitted[0].inputs.calculation.expression,/r0>=0/);
     c.edit("included",false,"k");assert.equal(c.active,true);assert.deepEqual(visible.at(-1),[]);
@@ -411,7 +431,7 @@ function navigationFixture(t, count = 24) {
         display: layers => frames.push(layers?.map(layer => layer.layerName)),
     });
     controller.setAvailable(true);
-    controller.setLayers(Array.from({length: count}, (_, i) => ({key: String(i), source: source(i)})));
+    controller.setLayers(Array.from({length: count}, (_, i) => ({key: String(i), source: source(i), visible: true})));
     controller.enter();
     t.after(() => controller.exit());
     /** Navigate and wait for the new selection. @param {Object} next New viewport. @return {Promise<void>} */

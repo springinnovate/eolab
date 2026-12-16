@@ -1223,7 +1223,7 @@
       const retained = new LeafletLayerSet(map, {clear() {}, update: layers => composites.push(layers)});
       const references = new HeatMapReferences(document, buildLegendSwatch, keys => retained.setDisplayOverlays(keys));
       const vectors = ["Rivers", "Cities"].map((label, index) => ({
-        label, key: label, visible: index === 0, opacity: 0.75, descriptor: {layerName: label},
+        label, key: label, visible: index === 0, canShowAsReference: true, opacity: 0.75, descriptor: {layerName: label},
         legend: {kind: "fixed", symbol: {shape: index ? "point" : "line", pointSize: 8, fill: "#335511",
           fillOpacity: 1, stroke: "#003377", strokeOpacity: 1, strokeWidth: 2}},
       }));
@@ -1234,10 +1234,29 @@
       const workbench = by("eomap-tools-workbench"), notice = by("workspace-lock-notice");
       try {
         heat.setAvailable(true);
-        heat.setLayers(["Rain", "Flood", "Fire", "Footprint"].map(label => ({
-          key: label, label, source: {collectionId: "layers", itemId: label, assetKey: "data"}})));
+        const rasters = ["Rain", "Flood", "Fire", "Footprint"].map(label => ({
+          key: label, label, visible: label !== "Footprint", source: {collectionId: "layers", itemId: label, assetKey: "data"}}));
+        heat.setLayers(rasters);
         open();
         const progress = by("heat-map-progress");
+        const toggle = by("heat-toggle-rasters"), heading = by("heat-layers-title");
+        const checks = [...by("heat-layers").querySelectorAll('input[type="checkbox"]')];
+        check(checks.map(input => input.checked).join() === "true,true,true,false" && by("heat-minimum").max === "3" &&
+          top.innerText.includes("3 rasters included"), "Start with only the rasters visible in Map layers");
+        const button = toggle.getBoundingClientRect(), headingBox = heading.getBoundingClientRect();
+        check(toggle.textContent === "Show all" && toggle.getAttribute("aria-label") === "Show all rasters in the heat map" &&
+          button.left > headingBox.right && button.top < headingBox.bottom && button.bottom > headingBox.top &&
+          Math.abs(button.right - by("heat-layers").getBoundingClientRect().right) < 1,
+          "Align Show all at the right edge of the raster list beside its heading");
+        toggle.focus({preventScroll: true});
+        toggle.click();
+        check(document.activeElement === toggle && toggle.textContent === "Hide all" && checks.every(input => input.checked) &&
+          toggle.getAttribute("aria-label") === "Hide all rasters in the heat map", "Show all must keep focus and offer Hide all");
+        toggle.click();
+        check(checks.every(input => !input.checked) && by("heat-minimum").disabled && progress.hidden &&
+          toggle.textContent === "Show all" && by("heat-reference-list").querySelector(".layer-eye").checked,
+          "Hide all must clear only raster choices and offer Show all");
+        toggle.click();
         const save = by("pin-heat"), title = by("heat-map-title");
         const buttonBox = save.getBoundingClientRect(), titleBox = title.getBoundingClientRect();
         check(save.disabled && save.innerText.trim() === "Save to Map layers" && isReachable(save) &&
@@ -1392,10 +1411,16 @@
         open();
         check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("Include a raster to see matching areas."), "The empty heat map needs matching bars without a spinner");
         check(by("heat-references").hidden, "Hide the reference section when no vectors are loaded");
+        check(toggle.hidden, "Hide the bulk action when there are no raster layers");
+        const restricted = {...rasters[0], analysisRestriction: "Analysis disabled"};
+        heat.setLayers([restricted]);
+        check(toggle.hidden, "Hide the bulk action when no raster allows analysis");
+        heat.setLayers([restricted, rasters[1]]);
+        check(!toggle.hidden && toggle.textContent === "Hide all", "A disabled raster must not count as an unchecked choice");
         top.querySelector(".heat-mode-exit").click();
         check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
         failUpdate = false;
-        heat.setLayers(Array.from({length: 20}, (_, index) => ({key: String(index), label: "Raster " + index,
+        heat.setLayers(Array.from({length: 20}, (_, index) => ({key: String(index), label: "Raster " + index, visible: true,
           source: {collectionId: "layers", itemId: String(index), assetKey: "data"}})));
         open();
         await settleLayout();

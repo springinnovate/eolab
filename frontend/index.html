@@ -990,7 +990,10 @@
               <div id="heat-reference-list" role="group" aria-label="Reference layer visibility"></div>
             </section>
             <section class="task-section" aria-labelledby="heat-layers-title">
-              <h3 id="heat-layers-title">Raster layers</h3>
+              <div class="task-group heat-raster-heading">
+                <h3 id="heat-layers-title">Raster layers</h3>
+                <button id="heat-toggle-rasters" class="analysis-panel-action" type="button" aria-controls="heat-layers" hidden>Show all</button>
+              </div>
               <div id="heat-layers" class="raster-histogram-list"></div>
               <p id="heat-empty" class="map-inspection-context" hidden></p>
               <p id="heat-error" class="map-inspection-context" hidden></p>
