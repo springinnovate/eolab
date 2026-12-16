@@ -235,10 +235,11 @@ export class RasterPins {
     /** Prepare a saved raster with its source identity, appearance and layer lifetime.
      * @param {Object} pin Authorized metadata and private or published identity.
      * @param {Object} presentation Layer settings, including stage for a detached restore.
+     * @param {(name:string)=>void} [onName] Report the authorized layer label before rendering starts.
      * @return {Promise<Object|null>} Attached record, detached layer for a batch, or null after cancellation.
      * @throws {Error} If the raster cannot be published or displayed.
      */
-    async #display(pin, presentation) {
+    async #display(pin, presentation, onName) {
         const {metadata} = pin;
         const {name, detail} = metadata;
         if (metadata.rules?.length > 1) {
@@ -246,6 +247,7 @@ export class RasterPins {
                 `${label} ${atMost ? "≤" : "≥"} ${cutoff}`).join(" · ");
         }
         const label = (metadata.kind === "heat" ? [name, detail] : [detail, name]).join(" · ").slice(0, 512);
+        onName?.(label);
         const raster = {label, bbox: metadata.grid.bounds,
             analysisItems: (metadata.datasets ?? []).map(([collection, id]) => ({collection, id})),
             /** @return {{kind:"pinnedRaster",pinId:string}} Current copy after any explicit publication. */
@@ -283,13 +285,14 @@ export class RasterPins {
     /** Stage a saved raster for ordered attachment once its map has restored the viewport.
      * @param {Object} layer Private or published raster reference and saved appearance.
      * @param {()=>boolean} isCurrent Whether restoration is still wanted.
+     * @param {(name:string)=>void} [onName] Show the saved name while the raster is being prepared.
      * @return {Promise<Object|null>} Detached layer or null if superseded.
      * @throws {Error} If access or layer preparation fails.
      */
-    async restore(layer, isCurrent) {
+    async restore(layer, isCurrent, onName) {
         const pin = await requestRasterPin(layer.pinId);
         if (!isCurrent()) return null;
         return this.#display(pin, {stage: true, key: "local:view:" + crypto.randomUUID(), visible: layer.visible, opacity: layer.opacity,
-            isCurrent, appearance: layer.style, customName: layer.customName, isCustom: layer.isCustom});
+            isCurrent, appearance: layer.style, customName: layer.customName, isCustom: layer.isCustom}, onName);
     }
 }

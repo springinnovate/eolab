@@ -1236,6 +1236,7 @@ function createView() {
     result: null,
     loading: null,
     progress: [],
+    preparing: [],
     error: null,
     undoVisible: false,
     bind(handlers) { this.handlers = handlers; },
@@ -1254,7 +1255,10 @@ function createView() {
     setUnavailableLayerCount(count) { this.unavailableCount = count; },
     showUnavailableLayers(layers) { this.unavailableLayers = layers; },
     showLoading() { this.loading = true; },
-    showLayerProgress(checked, total) { this.progress.push([checked, total]); },
+    showLayerProgress(completed, total, names) {
+      this.progress.push([completed, total]);
+      this.preparing.push(names);
+    },
     showError(error, operation) {
       this.error = error;
       this.errorOperation = operation;
@@ -1555,6 +1559,7 @@ test("saved map restoration bounds work and isolates layer failures", async () =
   let committed = null;
   const layers = Array.from({ length: 9 }, (_, index) => ({
     catalogItem: { collection: "vectors", id: `layer-${index}` },
+    ...(index === 8 ? {customName: "March heat map"} : {}),
     visible: index % 2 === 0,
     opacity: 0.5,
     style: { kind: "vector", definition: {} },
@@ -1620,6 +1625,9 @@ test("saved map restoration bounds work and isolates layer failures", async () =
   await opening;
 
   assert.deepEqual(progressWhileWaiting, layers.map((_, checked) => [checked, layers.length]));
+  assert.deepEqual(view.preparing[0], ["Layer 1", "Layer 2", "Layer 3", "Layer 4"]);
+  assert.deepEqual(view.preparing[8], ["March heat map"]);
+  assert.deepEqual(view.preparing.at(-1), []);
   assert.deepEqual(view.progress.at(-1), [9, 9]);
   assert.equal(committedWhileWaiting, null);
   assert.equal(Math.max(...activeCounts), 4);

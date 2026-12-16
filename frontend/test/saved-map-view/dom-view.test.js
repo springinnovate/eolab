@@ -655,11 +655,16 @@ test("successful shared maps dismiss loading without a final click", () => {
   assert.equal(elements.get("#saved-map-view-dialog-title").textContent,
     "Opening map…");
   assert.equal(summary.textContent, "");
-  view.showLayerProgress(0, 2);
-  assert.equal(summary.textContent, "0 of 2 map items checked.");
-  view.showLayerProgress(1, 2);
-  assert.equal(summary.textContent, "1 of 2 map items checked.");
-  view.showLayerProgress(2, 2);
+  const details = elements.get("#saved-map-view-dialog-details");
+  view.showLayerProgress(0, 2, ["<March>", "Annual flood risk"]);
+  assert.equal(summary.textContent, "Preparing layers… 0 of 2 complete.");
+  assert.equal(details.hidden, false);
+  assert.deepEqual(details.children.map(item => item.textContent), ["<March>", "Annual flood risk"]);
+  view.showLayerProgress(1, 2, ["<March>"]);
+  assert.equal(summary.textContent, "Preparing layers… 1 of 2 complete.");
+  assert.deepEqual(details.children.map(item => item.textContent), ["<March>"]);
+  view.showLayerProgress(2, 2, []);
+  assert.deepEqual(details.children, []);
   assert.equal(summary.textContent, "Applying map settings…");
   assert.equal(dialog.returnValue, undefined, "progress never closes and reopens the dialog");
   assert.equal(elements.get("#saved-map-view-dialog-details").hidden, true);

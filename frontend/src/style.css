@@ -3432,6 +3432,7 @@ div.chart-tooltip {
   gap: 7px;
   max-height: min(42vh, 320px);
   overflow-y: auto;
+  overflow-wrap: anywhere;
   padding-left: 20px;
 }
 
