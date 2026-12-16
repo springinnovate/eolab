@@ -189,7 +189,7 @@ test("Leaflet layer set atomically isolates selected individual grids", () => {
     assert.equal(updates.length, 2);
 });
 
-test("Leaflet layer set ignores stale loads and retries only a failed grid", () => {
+test("Leaflet layer set ignores stale loads and retries only a failed grid", async () => {
     const map = {
         attached: new Set(),
         removeLayer(layer) {
@@ -224,6 +224,7 @@ test("Leaflet layer set ignores stale loads and retries only a failed grid", () 
 
     replacement.emit("tileerror");
     replacement.emit("load");
+    await Promise.resolve();
     assert.equal(clears, 0);
     assert.equal(replacement.redrawCount, 1);
     assert.deepEqual(map.attached, new Set([second, replacement]));
@@ -237,7 +238,7 @@ test("Leaflet layer set ignores stale loads and retries only a failed grid", () 
     assert.equal(replacement.container.hidden, false);
 });
 
-test("Leaflet layer set keeps the composite after the bounded retry fails", () => {
+test("Leaflet layer set keeps the composite after the bounded retry fails", async () => {
     const map = {
         attached: new Set(),
         removeLayer(layer) {
@@ -264,11 +265,13 @@ test("Leaflet layer set keeps the composite after the bounded retry fails", () =
     first.emit("tileerror");
     first.emit("load");
     second.emit("load");
+    await Promise.resolve();
     assert.equal(first.redrawCount, 1);
     assert.equal(clears, 0);
 
     first.emit("tileerror");
     first.emit("load");
+    await Promise.resolve();
     assert.equal(clears, 0);
     assert.equal(map.attached.size, 0);
 });

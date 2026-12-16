@@ -290,6 +290,24 @@ test("style and opacity updates preserve observations rather than reloading good
     f.set.clear();
 });
 
+test("a partially loaded 2D grid is never retained as a displayed date", async t => {
+    const f = fixture(), old = f.layers.get("a");
+    t.after(() => f.set.clear());
+    f.rendering[1].visible = false;
+    f.set.render(f.rendering);
+    f.set.setIndividualRendering(["a", "b"]);
+    old.emit("tileload", {tile: f.tile("a")});
+    await flush();
+    assert.equal(old.getContainer().hidden, true, "the pair is still loading");
+
+    const container = new FakeRasterControlElement();
+    const incoming = {...old, ...evented(), getContainer: () => container};
+    f.set.replace("a", incoming, {keepPreviousFrame: true});
+    f.set.render(f.rendering.map(row => row.key === "a" ? {...row, descriptor: {layerName: "next"}} : row));
+    assert.equal(f.map.attached.has(old), false, "a hidden grid must not appear during replacement");
+    assert.equal(container.hidden, true);
+});
+
 test("switching from paired grids starts tracking before their replacement tile cycle", async () => {
     const f = fixture();
     f.rendering[1].visible = false; f.set.render(f.rendering);
