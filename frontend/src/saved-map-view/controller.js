@@ -1377,10 +1377,12 @@ export class SavedMapViewController {
             );
             const deferRendering = this.namedMapSlug !== null && !layer.visible &&
                 !layer.calculatedFields?.length && !layer.filter?.rules?.length && !layer.filter?.featureIds;
+            const restoreVisibleStyle = layer.visible && !layer.calculatedFields?.length && layer.style.kind === "vector";
             staged = await this.catalogVisualization.stage(
                 preparedItem,
                 { key: `local:view:${globalThis.crypto.randomUUID()}`, visible: layer.visible, opacity: layer.opacity,
                     ...(deferRendering ? {deferredStyle: layer.style} : {}),
+                    ...(restoreVisibleStyle ? {savedStyle: layer.style} : {}),
                     isCustom: layer.isCustom ?? false,
                     ...(layer.customName ? { customName: layer.customName } : {}) }
             );

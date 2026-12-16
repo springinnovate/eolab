@@ -26,6 +26,7 @@ function normalizeCustomLayerName(value) {
  * @property {(item:Object)=>string} label Return a readable layer label.
  * @property {(item:Object)=>Promise<Object>} publish Publish one Catalog Item.
  * The result may supply initialOpacity from zero to one for a new view only.
+ * @property {(item:Object,appearance:Object)=>Promise<Object>} [publishForRestore] Prepare a visible layer whose saved appearance will be restored before attachment.
  * @property {(record:Object)=>Promise<Object>} [publishSaved] Publish a deferred view with its saved appearance.
  * @property {(item:Object,appearance:Object)=>boolean} [canDeferStyle] Whether the saved view supports deferred publication.
  * @property {(context:Object)=>Object} createState Create adapter-owned state.
@@ -357,6 +358,7 @@ export class MapLayerController {
      * @param {string|null} [presentation.customName=null] Optional map-specific display name.
      * @param {boolean} [presentation.isCustom=false] Explicit Catalog or Custom layer presentation.
      * @param {Object|null} [presentation.deferredStyle] Saved appearance for a hidden view that can wait for first display.
+     * @param {Object|null} [presentation.savedStyle] Appearance the caller will restore before attaching a visible layer.
      * @param {string} [presentation.key=getCatalogItemKey(item)] View identity,
      * separate from its source when retaining multiple views of one Item.
      * @return {Promise<{key:string,record:Object,layer:Object}>} Detached
@@ -364,7 +366,7 @@ export class MapLayerController {
      * @throws {Error} If publication or detached construction fails.
      */
     async stage(item, adapter, { visible = true, opacity = 1, customName = null, isCustom = false,
-        key = getCatalogItemKey(item), deferredStyle = null } = {}) {
+        key = getCatalogItemKey(item), deferredStyle = null, savedStyle = null } = {}) {
         this.#requireAdapter(adapter);
         customName = normalizeCustomLayerName(customName);
         if (this.destroyed) {
@@ -382,7 +384,12 @@ export class MapLayerController {
             throw new Error(`Map layer is already retained or pending: ${key}`);
         }
         const deferPublication = !visible && deferredStyle && adapter.canDeferStyle?.(item, deferredStyle) !== false;
-        const publication = deferPublication ? null : await adapter.publish(item);
+        let publication = null;
+        if (!deferPublication) {
+            publication = savedStyle && adapter.publishForRestore
+                ? await adapter.publishForRestore(item, savedStyle)
+                : await adapter.publish(item);
+        }
         if (this.destroyed) {
             throw new Error("Map-layer controller is destroyed.");
         }

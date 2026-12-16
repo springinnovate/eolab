@@ -423,8 +423,15 @@ test("adding a licensed Catalog area retains its WMS polygons and reuses only it
         parameters, addTo(target) {target.attached.add(this); return this;}, setZIndex() {}, setOpacity() {}, on() {}, once() {},
         setParams(changes) { Object.assign(this.parameters, changes); },
     }; }}};
+    const styles = [];
+    let rejectDefault = false;
     const adapter = createVectorMapLayerAdapter({leaflet, leafletMap: map, wmsUrl: "/wms", fitToBounds: false, onTileError() {},
-        style: async (_source, style) => ({styleName: "vector-polygon", style}),
+        style: async (_source, style) => {
+            styles.push(style.fillColor);
+            if (style.fillColor === "#000001") throw new Error("Style unavailable.");
+            if (rejectDefault) throw new Error("Default unavailable.");
+            return {styleName: "vector-polygon", style};
+        },
         filter: async (_source, requested) => {
             assert.deepEqual(requested, filter);
             if (denyFilter) throw new Error("Filter publication unavailable.");
@@ -470,6 +477,28 @@ test("adding a licensed Catalog area retains its WMS polygons and reuses only it
     assert.deepEqual(layers.retainedRecords, [whole], "a saved pick zooms to its own bounds and reuses the full source layer");
     const deferredStyle = adapter.exportSavedState(whole);
     layers.removeKey(whole.entry.key);
+    const savedStyle = structuredClone(deferredStyle);
+    savedStyle.definition.fillColor = "#ff8800";
+    styles.length = 0;
+    const visible = await catalog.stage(item, {key: "visible", visible: true, opacity: 0.7, savedStyle});
+    await adapter.restoreSavedState(visible.record, savedStyle);
+    assert.deepEqual(styles, ["#ff8800"], "the saved symbol is the first and only style submitted");
+    assert.deepEqual(adapter.exportSavedState(visible.record), savedStyle);
+    assert.equal(visible.record.entry.opacity, 0.7);
+    assert.equal(JSON.parse(visible.layer.parameters.vector_style).fillColor, "#ff8800");
+    const rejected = structuredClone(savedStyle);
+    rejected.definition.fillColor = "#000001";
+    styles.length = 0;
+    const fallback = await catalog.stage(item, {key: "fallback", visible: true, savedStyle: rejected});
+    await assert.rejects(adapter.restoreSavedState(fallback.record, rejected), /Style unavailable/);
+    assert.deepEqual(styles, ["#000001", "#2b83ba"]);
+    assert.deepEqual(adapter.exportSavedState(fallback.record), deferredStyle);
+    rejectDefault = true;
+    const fixed = await catalog.stage(item, {key: "fixed", visible: true, savedStyle: rejected});
+    await assert.rejects(adapter.restoreSavedState(fixed.record, rejected), /Style unavailable/);
+    assert.match(fixed.record.state.defaultStyleNotice, /single color/);
+    assert.deepEqual(adapter.exportSavedState(fixed.record), deferredStyle);
+    rejectDefault = false;
     const before = requests.length;
     const hidden = await catalog.stage(item, {key: "saved", visible: false, deferredStyle});
     assert.equal(requests.length, before, "a hidden published vector needs no initial WMS layer");
@@ -694,12 +723,17 @@ test("controller stages layers detached and commits one ordered snapshot", async
         ),
     });
     const adapter = createAdapter("batch");
+    const publish = adapter.publish.bind(adapter);
+    adapter.publish = (item, fetchImplementation = globalThis.fetch) => {
+        assert.equal(fetchImplementation, globalThis.fetch, "ordinary adapters keep their publication arguments");
+        return publish(item);
+    };
     adapter.added = (record, context) =>
         adapter.events.push(["added", record.entry.key, context.fitToBounds]);
     const top = await controller.stage(
         catalogItem("top"),
         adapter,
-        { visible: true, opacity: 0.4 }
+        { visible: true, opacity: 0.4, savedStyle: {kind: "vector"} }
     );
     const bottom = await controller.stage(
         catalogItem("bottom"),
