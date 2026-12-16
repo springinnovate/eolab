@@ -102,19 +102,38 @@ export function setRasterWmsStyle(rasterLayer, parameters) {
 }
 
 /**
- * Apply or clear the ESOS-C additive compositing mode on one WMS tile layer.
+ * Blend the top raster into its partner whenever Leaflet creates a tile container.
+ *
+ * @this {{getContainer: () => HTMLElement|null}} Attached Leaflet WMS layer.
+ * @return {void}
+ * @throws {Error} If the attached layer has no styled container.
+ */
+function applyAdditiveBlend() {
+    const container = this.getContainer?.();
+    if (!container?.style) {
+        throw new Error("Raster WMS layer container is unavailable.");
+    }
+    container.style.mixBlendMode = "plus-lighter";
+}
+
+/**
+ * Keep the top raster's additive blend across retries, or restore ordinary blending
+ * even if the comparison ends while the layer is detached.
  *
  * @param {Object} rasterLayer Leaflet-compatible WMS tile layer.
  * @param {boolean} isAdditive Whether this is the top additive raster.
  * @return {void}
- * @throws {Error} If Leaflet cannot provide its rendered container.
+ * @throws {Error} If enabling blending without a rendered container.
  */
 export function setRasterLayerAdditiveBlend(rasterLayer, isAdditive) {
-    const container = rasterLayer?.getContainer?.();
-    if (container === undefined || container === null || !container.style) {
-        throw new Error("Raster WMS layer container is unavailable.");
+    if (isAdditive) {
+        applyAdditiveBlend.call(rasterLayer);
+        rasterLayer.on("add", applyAdditiveBlend);
+    } else {
+        rasterLayer.off("add", applyAdditiveBlend);
+        const container = rasterLayer.getContainer();
+        if (container) container.style.mixBlendMode = "normal";
     }
-    container.style.mixBlendMode = isAdditive ? "plus-lighter" : "normal";
 }
 
 /**
