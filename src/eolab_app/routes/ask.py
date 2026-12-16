@@ -260,8 +260,16 @@ def create_ask_router(
             Newline-delimited JSON with delta or reset records followed by done or error.
 
         Raises:
-            HTTPException: The browser did not provide a valid same-origin request.
+            HTTPException: The origin is invalid or a prior answer exceeds the
+                site's limit on Catalog searches per question.
         """
+        if any(
+            len(message.searches) > adviser.settings.max_tool_calls
+            for message in question.history
+        ):
+            raise HTTPException(
+                422, "A previous answer has too many Catalog searches for this site."
+            )
         lookups = discovery(question.workspace)
         lookups.note_shown_datasets(question.history)
         updates = adviser.stream_answer(

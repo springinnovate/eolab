@@ -426,6 +426,7 @@ def create_app(
         api_key=app_global_configuration.openai_api_key,
         model=app_global_configuration.openai_model,
         context_tokens=app_global_configuration.ask_context_tokens,
+        calls_per_question=app_global_configuration.ask_calls_per_question,
         daily_calls=app_global_configuration.ask_daily_calls,
     )
     ask_client = httpx2.AsyncClient(timeout=60)

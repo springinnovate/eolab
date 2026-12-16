@@ -221,6 +221,8 @@ GeoPackage on the map.
 
 For local use, see the [Compose override](docker-compose.local.yml) and [environment settings](.env.example). Before upgrading, back up the volumes and [check published maps](scripts/saved-map-upgrade/).
 
+To limit AskEO spending, set `EOLAB_ASK_CALLS_PER_QUESTION` in the [deployment environment](.env.example) and redeploy the app. Each request to OpenAI counts, including the final answer. A limit of 25 allows up to 24 tool calls. The access key’s minute and daily limits and the site’s daily limit still apply, so a question can stop sooner.
+
 For restricted data, keys in the root `admin_group` allow viewing, analysis, downloads and sharing throughout that tree, including uses marked `disabled`. Publishing a map can give visitors access to those data. After setting or changing folder permissions, choose **Scan folders** in **Catalog & rendering**. A missing or invalid root permission file keeps the tree locked.
 
 To choose the starting colors for a raster, set `raster_palette` under `metadata.annotations` in its [`.eolab.yaml` file](tests/fixtures/catalog_descriptors/raster.eolab.yaml). Use a [palette name](frontend/src/raster/style.js) such as `blues`, `greens` or `dry-wet`, then choose **Scan folders** in **Catalog & rendering**. Without a recognized setting, EOLab suggests colors from the measurement name and other catalog details, using Viridis when uncertain. **Reset style** restores the starting palette. Saved maps keep their colors.

@@ -21,8 +21,6 @@ LOG = logging.getLogger(__name__)
 _reservation_cancelled: ContextVar[Event | None] = ContextVar(
     "ask_reservation_cancelled", default=None
 )
-MAX_TOOL_CALLS = 300
-MAX_PROVIDER_ROUNDS = MAX_TOOL_CALLS + 1  # The last round is for the answer.
 MAX_OUTPUT_TOKENS = 2500
 PROVIDER_OVERHEAD_TOKENS = 1024
 INSTRUCTIONS = """\
@@ -101,19 +99,26 @@ give useful steps without guessing values, permissions or references."""
 
 @dataclass(frozen=True)
 class AskSettings:
-    """Configure the provider and the limits on each request and each UTC day.
+    """Configure the provider and the limits per request, question and UTC day.
 
     Attributes:
         api_key: Server-only provider credential.
         model: Responses model selected by the site.
         daily_calls: Number of provider attempts available to the whole site.
         context_tokens: Site budget within this model's context window, including output.
+        calls_per_question: Maximum provider attempts including the final answer.
     """
 
     api_key: str = field(repr=False)
     model: str
     daily_calls: int
     context_tokens: int = 65_536
+    calls_per_question: int = 25
+
+    @property
+    def max_tool_calls(self) -> int:
+        """Return how many tools can run while leaving one request for the answer."""
+        return self.calls_per_question - 1
 
     @property
     def enabled(self) -> bool:
@@ -219,9 +224,7 @@ class AskMessage(BaseModel):
     )
 
     searches: list[CatalogSearch] = Field(
-        default_factory=list,
-        max_length=MAX_TOOL_CALLS,
-        exclude_if=lambda value: not value,
+        default_factory=list, exclude_if=lambda value: not value
     )
 
     @model_validator(mode="after")
@@ -729,8 +732,10 @@ class AskAdviser:
             "store": False,
             "stream": True,
         }
-        for round_index in range(MAX_PROVIDER_ROUNDS):
-            request["tool_choice"] = "none" if round_index == MAX_TOOL_CALLS else "auto"
+        for round_index in range(self.settings.calls_per_question):
+            request["tool_choice"] = (
+                "none" if round_index == self.settings.max_tool_calls else "auto"
+            )
             try:
                 body = self._request_body(request, history, details)
                 await self._reserve_provider_call(session)

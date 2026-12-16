@@ -633,13 +633,14 @@ def test_map_proposal(
     asyncio.run(exercise())
 
 
-@pytest.mark.parametrize("search_number", [1, 300])
+@pytest.mark.parametrize("search_number", [1, 24, 300])
 def test_dataset_followups(search_number: int) -> None:
     """Reuse a prior search and match browser citations to fresh results.
 
     Args:
-        search_number: Position of the population search in the previous answer.
+        search_number: Last search allowed before the previous answer.
     """
+    calls_per_question = search_number + 1
     reservations: list[str | None] = []
     population = {
         "collection": "census",
@@ -712,7 +713,11 @@ def test_dataset_followups(search_number: int) -> None:
             app.include_router(
                 create_ask_router(
                     AskAdviser(
-                        AskSettings("secret", "test", 6), client, reservations.append
+                        AskSettings(
+                            "secret", "test", 6, calls_per_question=calls_per_question
+                        ),
+                        client,
+                        reservations.append,
                     ),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
@@ -806,7 +811,10 @@ def test_dataset_followups(search_number: int) -> None:
                 assert browser.post(path, json=data).status_code == 422
                 data["history"] = [{"role": "user", "text": "Hi", "searches": [{}]}]
                 assert browser.post(path, json=data).status_code == 422
-                for invalid_searches in ([{"cursor": "page-1"}], [{}] * 301):
+                for invalid_searches in (
+                    [{"cursor": "page-1"}],
+                    [{}] * calls_per_question,
+                ):
                     data["history"] = [
                         {
                             "role": "assistant",
@@ -893,6 +901,7 @@ def test_eolab_guidance(
     monkeypatch.setenv("EOLAB_OPENAI_API_KEY", "provider-secret")
     monkeypatch.setenv("EOLAB_OPENAI_MODEL", "test")
     monkeypatch.setenv("EOLAB_ASK_CONTEXT_TOKENS", "12000")
+    monkeypatch.setenv("EOLAB_ASK_CALLS_PER_QUESTION", "2")
     monkeypatch.setenv("UPLOAD_MAX_BYTES", "2000000")
     monkeypatch.setenv("VECTOR_UPLOAD_MAX_BYTES", "1500000")
     monkeypatch.setenv("UPLOAD_OWNER_MAX_BYTES", "9000000")
@@ -913,6 +922,7 @@ def test_eolab_guidance(
         assert payload["store"] is False
         assert "provider-secret" not in request.content.decode()
         assert "describe_eolab" in payload["instructions"]
+        assert payload["tool_choice"] == ("auto" if len(calls) == 1 else "none")
         if len(calls) == 1:
             context, prompt = payload["input"]
             assert prompt["content"] == question
