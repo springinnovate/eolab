@@ -1,10 +1,12 @@
 """Recoverable GeoServer REST adapter for raster publication."""
 
 import asyncio
+from collections import OrderedDict
 import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import httpx2
@@ -26,6 +28,8 @@ from eolab_app.rendering.geowebcache import GeoWebCacheLayerConfigurator
 
 
 GEOSERVER_RASTER_STYLE_NAME = "dynamic-raster"
+_PIN_CONFIGURATION_SECONDS = 60
+_PIN_CONFIGURATION_LIMIT = 256
 LOGGER = logging.getLogger(__name__)
 _READER_REJECTION_PATTERN = re.compile(
     r"(?i)(could not acquire reader|unable to (?:find|determine).*crs|"
@@ -78,11 +82,16 @@ class GeoServerRasterPublisher:
             self._classify_response_failure,
         )
         self._tile_cache = GeoWebCacheLayerConfigurator(self._gateway)
+        self._pin_configuration_expiry: OrderedDict[str, float] = OrderedDict()
 
     async def publish(
         self, resource_name: str, source_path: Path, *, advertised: bool = True
     ) -> None:
-        """Create or reuse a GeoServer raster layer and apply its default style.
+        """Check live GeoServer resources and configure the raster for display.
+
+        For immutable pins, reuse successful style, visibility and tile cache
+        writes for up to a minute while all five resources still exist. This
+        adapter never remembers a visitor's permission to use the layer.
 
         Clean resources are created, complete resources are preserved, and a
         coverage-store-only orphan is deleted before one clean retry. Mixed
@@ -104,8 +113,19 @@ class GeoServerRasterPublisher:
                 initialized prerequisites are missing, its resource state is
                 unsafe to reconcile, or it rejects publication or styling.
         """
+        # Forget a previous success before any operation that could fail or be cancelled.
+        expiry = self._pin_configuration_expiry.pop(resource_name, None)
         state = await self._inspect_publication_state(resource_name)
         self._require_initialized_prerequisites(state)
+        is_pin = not advertised and resource_name.startswith("pin_")
+        if (
+            is_pin
+            and expiry is not None
+            and self._is_complete(state)
+            and monotonic() < expiry
+        ):
+            self._pin_configuration_expiry[resource_name] = expiry
+            return
 
         if self._is_coverage_store_only(state):
             await self._delete_coverage_store(
@@ -142,6 +162,12 @@ class GeoServerRasterPublisher:
             resource_name,
             allow_style_environment=True,
         )
+        if is_pin:
+            self._pin_configuration_expiry[resource_name] = (
+                monotonic() + _PIN_CONFIGURATION_SECONDS
+            )
+            if len(self._pin_configuration_expiry) > _PIN_CONFIGURATION_LIMIT:
+                self._pin_configuration_expiry.popitem(last=False)
 
     async def _store_names(self) -> tuple[str, ...]:
         """List workspace coverage stores without opening their sources.
@@ -238,6 +264,7 @@ class GeoServerRasterPublisher:
         Raises:
             RasterPublicationError: If cleanup fails; a later reconciliation retries.
         """
+        self._pin_configuration_expiry.pop(resource_name, None)
         await self._tile_cache.remove(resource_name)
         await self._request(
             "remove expired raster publication",
