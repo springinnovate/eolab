@@ -4,6 +4,14 @@ import { getCatalogItemKey } from "./catalog-item-identity.js";
 const sessionPath = "/api/catalog/access-session";
 let pendingChange = Promise.resolve();
 
+/** One active key's public ID, permissions and optional expiration, without the pasted secret.
+ * @typedef {{id:string, group_name:string|null, ask_enabled:boolean, expires_at:string|null}} BrowserKey
+ */
+
+/** All keys remembered by this browser and the combined permissions they provide.
+ * @typedef {{keys:BrowserKey[], groups:string[], ask_enabled:boolean}} BrowserKeyAccess
+ */
+
 /** Keep the current session's analysis choices for retained Catalog items. */
 export class CatalogAnalysisAccess {
     /** @type {WeakMap<object, object|null>} Latest permission summary for each retained item. */
@@ -83,11 +91,14 @@ export class CatalogAnalysisAccess {
  * @param {string} path Same-origin catalog session endpoint.
  * @param {"POST"|"DELETE"} method Requested change.
  * @param {string} [block] Complete pasted key for redemption.
- * @returns {Promise<string|null|undefined>} Redeemed group, null for an AskEO-only key or undefined for other changes.
+ * @returns {Promise<Response>} Successful response after the browser processes any cookie change.
  * @throws {Error} If the server rejects the request or cannot be reached.
  */
 function changeCatalogAccess(path, method, block) {
-    /** Apply a queued change. @returns {Promise<string|null|undefined>} Accepted group for key redemption only. */
+    /** Apply a queued change.
+     * @returns {Promise<Response>} Successful session response.
+     * @throws {Error} If the server rejects the request or cannot be reached.
+     */
     async function sendChange() {
         const response = await fetch(path, {
             method, cache: "no-store",
@@ -98,7 +109,7 @@ function changeCatalogAccess(path, method, block) {
             const error = await response.json().catch(() => null);
             throw new Error(typeof error?.detail === "string" ? error.detail : "Couldn’t change Catalog access.");
         }
-        if (block !== undefined) return (await response.json()).group;
+        return response;
     }
     const locks = globalThis.navigator?.locks;
     if (locks) return locks.request("eolab-catalog-access", sendChange);
@@ -110,16 +121,17 @@ function changeCatalogAccess(path, method, block) {
 /**
  * Redeem a pasted key and confirm the specific grant on a separate browser request.
  * @param {string} block Complete key including the BEGIN and END lines.
- * @returns {Promise<{access:{groups:string[],ask_enabled:boolean}|null,warning:string|null}>}
- * Active browser permissions, or null if the confirmation failed, with guidance for unconfirmed access.
+ * @returns {Promise<{keyId:string, access:BrowserKeyAccess|null, warning:string|null}>}
+ * Accepted ID and active permissions, or null permissions if the confirmation failed, with recovery guidance.
  * @throws {Error} If the initial key exchange fails.
  */
 export async function redeemCatalogKey(block) {
-    const group = await changeCatalogAccess(sessionPath, "POST", block);
+    const response = await changeCatalogAccess(sessionPath, "POST", block);
+    const {id:keyId} = await response.json();
     const access = await getBrowserKeyAccess().catch(() => null);
-    if (!access) return {access, warning: "Key accepted. Couldn’t check which permissions this browser saved."};
-    const confirmed = group === null ? access.ask_enabled : access.groups.includes(group);
-    return {access, warning: confirmed ? null :
+    if (!access) return {keyId, access, warning: "Key accepted. Couldn’t check which permissions this browser saved."};
+    const confirmed = access.keys.some(key => key.id === keyId);
+    return {keyId, access, warning: confirmed ? null :
         "Couldn’t confirm access in this browser. Allow cookies for this site, then enter the key again."};
 }
 
@@ -128,8 +140,8 @@ export async function redeemCatalogKey(block) {
  * @returns {Promise<void>} Completion after the server checks the browser's cookie.
  * @throws {Error} If the request fails.
  */
-export function rememberCatalogAccess() {
-    return changeCatalogAccess(sessionPath + "/remember", "POST");
+export async function rememberCatalogAccess() {
+    await changeCatalogAccess(sessionPath + "/remember", "POST");
 }
 
 /**
@@ -137,14 +149,25 @@ export function rememberCatalogAccess() {
  * @returns {Promise<void>} Completion after the server removes its grants and cookie.
  * @throws {Error} If the request fails.
  */
-export function forgetCatalogAccess() {
-    return changeCatalogAccess(sessionPath, "DELETE");
+export async function forgetCatalogAccess() {
+    await changeCatalogAccess(sessionPath, "DELETE");
 }
 
 /**
- * Read the folder groups and AskEO permission currently available to this browser.
- * @returns {Promise<{groups:string[],ask_enabled:boolean}>} Active key grants.
- * @throws {Error} If the groups cannot be retrieved.
+ * Forget one key in this browser, leaving its other keys and all other browsers alone.
+ * @param {string} keyId Public ID from this browser's active keys.
+ * @returns {Promise<BrowserKeyAccess>} Remaining keys and permissions after removal.
+ * @throws {Error} If the change fails or the remaining permissions cannot be read.
+ */
+export async function forgetBrowserKey(keyId) {
+    const response = await changeCatalogAccess(sessionPath + "/keys/" + encodeURIComponent(keyId), "DELETE");
+    return response.json();
+}
+
+/**
+ * Read this browser's active keys and combined Catalog and AskEO permissions.
+ * @returns {Promise<BrowserKeyAccess>} Active key grants.
+ * @throws {Error} If the permissions cannot be retrieved.
  */
 export async function getBrowserKeyAccess() {
     const response = await fetch(sessionPath + "/permissions", {cache: "no-store"});

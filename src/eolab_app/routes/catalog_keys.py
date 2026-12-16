@@ -158,7 +158,17 @@ def create_catalog_keys_router(
 
     @router.get(path + "/permissions")
     def session_permissions(request: Request) -> BrowserKeyAccess:
-        """Return the active folder names and AskEO permission for this browser."""
+        """List this browser's active keys and their combined permissions.
+
+        Args:
+            request: Request carrying the browser's Catalog cookie, if present.
+
+        Returns:
+            Key IDs, groups, AskEO access and key expirations without any secrets.
+
+        Raises:
+            CatalogKeyError: If the database is unavailable.
+        """
         return store.browser_access(request.cookies.get(SESSION_COOKIE))
 
     @router.post(path, dependencies=[Depends(require_catalog_write)])
@@ -173,7 +183,7 @@ def create_catalog_keys_router(
             response: Private response that sets the persistent browser cookie.
 
         Returns:
-            The optional folder group accepted for this browser.
+            The key ID for confirmation and its optional folder group.
 
         Raises:
             CatalogKeyError: If the block is too large, invalid, expired or revoked,
@@ -182,9 +192,9 @@ def create_catalog_keys_router(
         block = body.block.get_secret_value()
         if len(block) > 4096:
             raise CatalogKeyError(422, "Paste one catalog key at a time.")
-        cookie, group = store.redeem(block, request.cookies.get(SESSION_COOKIE))
+        cookie, key = store.redeem(block, request.cookies.get(SESSION_COOKIE))
         set_browser_cookie(response, cookie)
-        return {"group": group}
+        return {"id": str(key.id), "group": key.group_name}
 
     @router.post(
         path + "/remember",
@@ -205,6 +215,32 @@ def create_catalog_keys_router(
         if cookie and store.remember_browser(cookie):
             set_browser_cookie(response, cookie)
         return response
+
+    @router.delete(
+        path + "/keys/{key_id}", dependencies=[Depends(require_catalog_write)]
+    )
+    def forget_key(
+        key_id: UUID, request: Request, response: Response
+    ) -> BrowserKeyAccess:
+        """Forget one key in this browser without revoking the issued key.
+
+        Args:
+            key_id: ID from this browser's permissions list.
+            request: Same-origin request carrying the Catalog cookie.
+            response: Removes the cookie when no active keys remain.
+
+        Returns:
+            Remaining browser permissions, unchanged if the key was already absent.
+
+        Raises:
+            CatalogKeyError: If the database is unavailable.
+        """
+        access = store.forget_key(request.cookies.get(SESSION_COOKIE), key_id)
+        if not access.keys:
+            response.delete_cookie(
+                SESSION_COOKIE, secure=True, httponly=True, samesite="strict", path="/"
+            )
+        return access
 
     @router.delete(path, dependencies=[Depends(require_catalog_write)], status_code=204)
     def forget(request: Request) -> Response:

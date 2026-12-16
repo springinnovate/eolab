@@ -17,6 +17,7 @@ from pydantic import (
     ConfigDict,
     Field,
     StrictBool,
+    computed_field,
     model_validator,
 )
 
@@ -66,11 +67,37 @@ class IssuedKey(BaseModel):
     block: str
 
 
-class BrowserKeyAccess(BaseModel):
-    """List this browser's active folder grants and its independent AskEO permission."""
+class BrowserKey(BaseModel):
+    """Identify one active key in this browser without its recipient or secret.
 
-    groups: list[str]
+    The ID identifies the issued key. Access still requires the browser cookie.
+    The expiration belongs to the key, independent of browser cookie renewal.
+    """
+
+    id: UUID
+    group_name: str | None
     ask_enabled: bool
+    expires_at: datetime | None
+
+
+class BrowserKeyAccess(BaseModel):
+    """List the browser's active keys and the combined permissions they give."""
+
+    keys: list[BrowserKey]
+
+    @computed_field
+    @property
+    def groups(self) -> list[str]:
+        """Return each accessible Catalog group once, in name order."""
+        return sorted(
+            {key.group_name for key in self.keys if key.group_name is not None}
+        )
+
+    @computed_field
+    @property
+    def ask_enabled(self) -> bool:
+        """Return whether at least one active key includes AskEO."""
+        return any(key.ask_enabled for key in self.keys)
 
 
 class CatalogKeyError(Exception):
@@ -120,6 +147,8 @@ _LIVE_GRANTS = """
     JOIN eolab_access.catalog_keys k ON k.id=s.key_id
     WHERE s.session_digest=%s AND s.expires_at>now() AND k.revoked_at IS NULL
     AND (k.expires_at IS NULL OR k.expires_at>now())"""
+
+_BROWSER_KEY_COLUMNS = "k.id, k.group_name, k.ask_enabled, k.expires_at"
 
 
 class CatalogKeyStore:
@@ -241,10 +270,21 @@ class CatalogKeyStore:
         return frozenset(self.browser_access(session).groups)
 
     def browser_access(self, session: str | None) -> BrowserKeyAccess:
-        """Return current folder and AskEO permissions for the supplied browser cookie."""
+        """List the keys this browser can use without extending their lifetime.
+
+        Args:
+            session: Catalog cookie from the requesting browser, if present.
+
+        Returns:
+            Active keys and permissions, empty for an unknown or expired session.
+
+        Raises:
+            CatalogKeyError: If the database is unavailable.
+        """
         if not session or not TOKEN.fullmatch(session):
-            return BrowserKeyAccess(groups=[], ask_enabled=False)
-        return self._session_access(key_digest(session))
+            return BrowserKeyAccess(keys=[])
+        with self.transaction() as cur:
+            return self._session_access(cur, key_digest(session))
 
     def groups_for_session_digest(self, digest: bytes) -> frozenset[str]:
         """Return the groups that the recorded session can currently use.
@@ -254,23 +294,59 @@ class CatalogKeyStore:
 
         Returns:
             Active groups after applying current session expiry and key revocation.
-        """
-        return frozenset(self._session_access(digest).groups)
 
-    def _session_access(self, digest: bytes) -> BrowserKeyAccess:
-        """Read live key grants for the browser identified by its stored cookie digest."""
+        Raises:
+            CatalogKeyError: If the database is unavailable.
+        """
         with self.transaction() as cur:
             cur.execute(
-                "SELECT DISTINCT k.group_name, k.ask_enabled " + _LIVE_GRANTS,
+                f"SELECT DISTINCT k.group_name {_LIVE_GRANTS} AND k.group_name IS NOT NULL",
                 (digest,),
             )
-            grants = cur.fetchall()
-        return BrowserKeyAccess(
-            groups=sorted(
-                {row["group_name"] for row in grants if row["group_name"] is not None}
-            ),
-            ask_enabled=any(row["ask_enabled"] for row in grants),
+            return frozenset(row["group_name"] for row in cur.fetchall())
+
+    def _session_access(
+        self, cur: psycopg.Cursor[dict[str, Any]], digest: bytes
+    ) -> BrowserKeyAccess:
+        """Read the active keys in issuance order within a browser session transaction.
+
+        Args:
+            cur: Cursor for the current read or removal.
+            digest: Digest of the requesting browser's Catalog cookie.
+
+        Returns:
+            One row per live key, including keys with overlapping permissions.
+        """
+        cur.execute(
+            f"SELECT {_BROWSER_KEY_COLUMNS} {_LIVE_GRANTS} ORDER BY k.issued_at, k.id",
+            (digest,),
         )
+        return BrowserKeyAccess(
+            keys=[BrowserKey.model_validate(row) for row in cur.fetchall()]
+        )
+
+    def forget_key(self, session: str | None, key_id: UUID) -> BrowserKeyAccess:
+        """Remove one key from this browser and return its remaining access.
+
+        Args:
+            session: Catalog cookie from the requesting browser, if present.
+            key_id: Issued key to forget only for this session.
+
+        Returns:
+            Current access after removal. A missing key leaves access unchanged.
+
+        Raises:
+            CatalogKeyError: If the database is unavailable.
+        """
+        if not session or not TOKEN.fullmatch(session):
+            return BrowserKeyAccess(keys=[])
+        digest = key_digest(session)
+        with self.transaction() as cur:
+            cur.execute(
+                "DELETE FROM eolab_access.catalog_sessions WHERE session_digest=%s AND key_id=%s",
+                (digest, key_id),
+            )
+            return self._session_access(cur, digest)
 
     @contextmanager
     def ask_key_transaction(
@@ -308,7 +384,7 @@ class CatalogKeyStore:
             row = cur.fetchone()
             yield (row["id"], cur) if row else None
 
-    def redeem(self, block: str, session: str | None) -> tuple[str, str | None]:
+    def redeem(self, block: str, session: str | None) -> tuple[str, BrowserKey]:
         """Remember a live key for this browser.
 
         Args:
@@ -316,7 +392,7 @@ class CatalogKeyStore:
             session: Existing catalog cookie, if present.
 
         Returns:
-            The browser cookie and optional folder group granted by this key.
+            The browser cookie and the key this browser can now use.
 
         Raises:
             CatalogKeyError: If the key is invalid, expired, revoked, or unavailable.
@@ -324,7 +400,7 @@ class CatalogKeyStore:
         token = read_key_block(block)
         with self.transaction() as cur:
             cur.execute(
-                """SELECT id, group_name FROM eolab_access.catalog_keys WHERE digest=%s
+                f"""SELECT {_BROWSER_KEY_COLUMNS} FROM eolab_access.catalog_keys k WHERE digest=%s
                 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now()) FOR SHARE""",
                 (key_digest(token),),
             )
@@ -351,7 +427,7 @@ class CatalogKeyStore:
                 DO UPDATE SET expires_at=EXCLUDED.expires_at""",
                 (key_digest(session), key["id"], REMEMBER_BROWSER_DAYS),
             )
-            return session, key["group_name"]
+            return session, BrowserKey.model_validate(key)
 
     def remember_browser(self, session: str) -> bool:
         """Extend live grants when this browser returns to EOLab.

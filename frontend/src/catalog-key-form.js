@@ -20,8 +20,8 @@ export function initializeCatalogKeyForm(root, onAccessChanged) {
 
     /** Display this browser's grants unless a newer action has replaced the request.
      * @param {number} revision Identifies the dialog opening or key change that requested these grants.
-     * @param {{groups:string[],ask_enabled:boolean}} [confirmed] Permissions already read after key redemption.
-     * @returns {Promise<{groups:string[],ask_enabled:boolean}|null>} Displayed permissions, or null for a stale reply.
+     * @param {import("./catalog-access-client.js").BrowserKeyAccess} [confirmed] Permissions already read after key redemption.
+     * @returns {Promise<import("./catalog-access-client.js").BrowserKeyAccess|null>} Displayed permissions, or null for a stale reply.
      */
     async function showBrowserAccess(revision, confirmed) {
         const access = confirmed ?? await getBrowserKeyAccess();

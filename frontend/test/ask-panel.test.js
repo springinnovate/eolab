@@ -7,6 +7,17 @@ import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
 import {redeemCatalogKey} from "../src/catalog-access-client.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
+/** Represent one example key per folder and a separate AskEO key when enabled.
+ * @param {string[]} groups Accessible folders.
+ * @param {boolean} ask Whether this browser has the AskEO key.
+ * @returns {import("../src/catalog-access-client.js").BrowserKeyAccess} Active key permissions.
+ */
+function browserAccess(groups, ask) {
+    const keys = groups.map(group => ({id:group, group_name:group, ask_enabled:false, expires_at:null}));
+    if (ask) keys.push({id:"ask", group_name:null, ask_enabled:true, expires_at:null});
+    return {groups, ask_enabled:ask, keys};
+}
+
 test("AskEO opens with guidance and separate controls for sending and resizing", async () => {
     const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
     const launcher = markup.match(/<button id="open-ask-eolab"[\s\S]*?<\/button>/)?.[0];
@@ -40,11 +51,11 @@ async function exerciseConversation(context) {
     let action = "add";
     let hasKey = false, exhausted = false;
     context.mock.method(globalThis, "fetch", async (url, options) => {
-        if (url.endsWith("/permissions")) return Response.json({groups:[],ask_enabled:hasKey});
+        if (url.endsWith("/permissions")) return Response.json(browserAccess([], hasKey));
         assert.equal(url, "/api/catalog/access-session");
         assert.deepEqual(JSON.parse(options.body), {block:"Ask key"});
         hasKey = true;
-        return Response.json({group:null});
+        return Response.json({id:"ask", group:null});
     });
     const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall",geographic_extent:"Worldwide"};
     const tool = {kind:"browser",id:"point",title:"Inspect a point"};
@@ -866,11 +877,11 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     let ask = false;
     context.mock.method(globalThis, "fetch", async (url, options) => {
         if (url.endsWith("/status")) return Response.json({enabled:true,authorized:ask});
-        if (url.endsWith("/permissions")) return Response.json({groups,ask_enabled:ask});
+        if (url.endsWith("/permissions")) return Response.json(browserAccess(groups, ask));
         const {block} = JSON.parse(options.body);
         if (block === "Folder key") groups.push("basins");
         if (block === "Ask key") ask = true;
-        return Response.json({group:ask ? null : "basins"});
+        return Response.json({id:ask ? "ask" : "basins", group:ask ? null : "basins"});
     });
     const panel = initializeAskPanel(doc, {
         unlock:initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
@@ -908,21 +919,25 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
 test("Key entry distinguishes unconfirmed permissions from a failed AskEO status check", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
-    let access = {groups:[],ask_enabled:false};
+    let access = browserAccess([], false);
     let group = "basins";
+    let id;
     context.mock.method(globalThis, "fetch", async url =>
-        Response.json(url.endsWith("/permissions") ? access : {group}));
+        Response.json(url.endsWith("/permissions") ? access : {id,group}));
     const open = initializeCatalogKeyForm(doc, async () => null);
     await open(() => get("ask-question").focus());
-    for (const [accepted, groups, ask, saved] of [
+    for (const [accepted, groups, ask, saved, keyId] of [
         ["basins", [], false, false],
         ["basins", ["forests"], true, false],
         [null, ["basins"], false, false],
         [null, [], true, true],
         ["basins", ["basins"], false, true],
+        ["basins", ["basins"], false, false, "another-basin-key"],
+        [null, [], true, false, "another-ask-key"],
     ]) {
         group = accepted;
-        access = {groups,ask_enabled:ask};
+        id = keyId ?? group ?? "ask";
+        access = browserAccess(groups, ask);
         const result = await redeemCatalogKey("Inline key");
         if (saved) assert.equal(result.warning, null);
         else assert.match(result.warning, /cookies.*again/i);
@@ -944,11 +959,11 @@ test("an accepted key can be checked again without resubmitting it after a faile
     context.mock.method(globalThis, "fetch", async url => {
         if (url.endsWith("/permissions")) {
             if (offline) throw new TypeError("Failed to fetch");
-            return Response.json({groups:submitted ? ["forests"] : [],ask_enabled:false});
+            return Response.json(browserAccess(submitted ? ["forests"] : [], false));
         }
         submitted++;
         offline = true;
-        return Response.json({group:"forests"});
+        return Response.json({id:"forests", group:"forests"});
     });
     let refreshes = 0;
     const open = initializeCatalogKeyForm(doc, async () => { refreshes++; return null; });
@@ -975,7 +990,7 @@ test("forgetting keys clears this tab's Ask turns only after success, including 
     const late = Promise.withResolvers();
     let allowed = true, denyRemoval = true;
     context.mock.method(globalThis, "fetch", async (url, options) => {
-        if (url.endsWith("/permissions")) return Response.json({groups:[],ask_enabled:allowed});
+        if (url.endsWith("/permissions")) return Response.json(browserAccess([], allowed));
         if (url.endsWith("/status")) return Response.json({enabled:true,authorized:allowed});
         if (url.endsWith("/messages")) {
             submissions.push(JSON.parse(options.body));
@@ -984,7 +999,7 @@ test("forgetting keys clears this tab's Ask turns only after success, including 
         }
         if (options.method === "DELETE" && denyRemoval) return Response.json({detail:"Try again."},{status:503});
         allowed = options.method === "POST";
-        return allowed ? Response.json({group:null}) : new Response(null,{status:204});
+        return allowed ? Response.json({id:"ask", group:null}) : new Response(null,{status:204});
     });
     const open = initializeCatalogKeyForm(doc, async ({forgotten}) => {
         if (forgotten) panel.clearConversation();
@@ -1031,9 +1046,9 @@ test("a late AskEO check cannot dismiss a reopened key dialog or move focus", as
     const check = Promise.withResolvers();
     let ask = false;
     context.mock.method(globalThis, "fetch", async (url, options) => {
-        if (url.endsWith("/permissions")) return Response.json({groups:[],ask_enabled:ask});
+        if (url.endsWith("/permissions")) return Response.json(browserAccess([], ask));
         ask = options.method === "POST";
-        return Response.json({group:null});
+        return Response.json({id:"ask", group:null});
     });
     const open = initializeCatalogKeyForm(doc, () => check.promise);
     await open(() => get("ask-question").focus());
