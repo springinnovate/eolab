@@ -455,13 +455,16 @@ export class MapInspectionController {
         return true;
     }
 
-    /** Open the sampled square's histogram, or show where to place the first square.
+    /** Show the restored box result or start choosing an area without leaving obsolete results in Back or Panels.
      * @param {boolean} hasSampledSquare Whether the raster viewer has a current sampling square.
      * @return {void}
      */
     inspectAreaHistogram(hasSampledSquare) {
         if (hasSampledSquare) this.showHistogram();
-        else this.#visitPage("histogram-placement");
+        else {
+            this.#visitPage("histogram-placement");
+            this.closeHistogram(false);
+        }
     }
 
     /** Open the page for drawing a selection on one vector layer. @return {void} */

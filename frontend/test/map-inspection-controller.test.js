@@ -1336,10 +1336,15 @@ test("annotation click details remain active while independent raster and vector
 
 test("choosing the area histogram task reopens the sampled square or starts placement", () => {
     const h = fixture();
+    h.controller.showFilter("Countries");
     h.controller.inspectAreaHistogram(false);
     assert.equal(h.controller.activeTool, "histogram-placement");
     h.controller.inspectAreaHistogram(true);
     assert.equal(h.controller.activeTool, "histogram");
+    h.controller.inspectAreaHistogram(false);
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(h.controller.activeTool, "filter", "Back skips results from the superseded area");
+    assert.equal(h.histogram.hidden, true, "an unplaced box has no result to reopen from Panels");
     h.controller.destroy();
 });
 

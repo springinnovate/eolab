@@ -138,9 +138,9 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
 
 test("zero matches, changed predicates and late layer reads cannot sample the whole layer", async t => {
     const document = new FakeRasterControlDocument();
-    const reads = [], samples = [], releases = [];
+    const reads = [], samples = [], releases = [], areas = [];
     const picker = new HistogramAreaPicker(document, {
-        chooseArea() {}, samplePolygons: area => samples.push(area), releaseArea: area => releases.push(area),
+        chooseArea: area => areas.push(area), samplePolygons: area => samples.push(area), releaseArea: area => releases.push(area),
         readLayer: (selection, signal) => new Promise(resolve => reads.push({selection, signal, resolve})),
     });
     t.after(() => picker.destroy());
@@ -174,6 +174,14 @@ test("zero matches, changed predicates and late layer reads cannot sample the wh
     assert.deepEqual(samples, [selection]);
     assert.equal(document.querySelector("#histogram-layer-summary").querySelector(".histogram-layer-count").textContent,
         "1 of 253 polygons match");
+    picker.setActive(false);
+    picker.setChoices([], [{...layer, identity: "all", filterSummary: "", counts: {matched: 253, total: 253}}]);
+    assert.equal(areas.at(-1), "polygons", "editing the filter stays in the filter editor");
+    picker.setActive(true);
+    await nextTurn();
+    assert.equal(areas.at(-1), "box", "Back restores the box workflow before displaying any sample");
+    assert.match(document.querySelector("#histogram-area-scope").textContent, /polygon layer changed/);
+    assert.deepEqual(samples, [selection], "returning cannot automatically sample all countries");
     picker.setChoices([], []);
     assert.deepEqual(releases, [selection]);
     assert.equal(trigger.disabled, true);

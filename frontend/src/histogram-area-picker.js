@@ -105,7 +105,8 @@ export class HistogramAreaPicker {
         this.area = null;
         this.active = false;
         this.requestedKey = "";
-        this.refreshOnReturn = false;
+        /** @type {"changedLayer"|"polygons"|null} Reason to restore the sample when the histogram next opens. */
+        this.pendingRefresh = null;
         /** @type {AbortController|null} */
         this.read = null;
         this.listeners = new AbortController();
@@ -171,7 +172,7 @@ export class HistogramAreaPicker {
         if (this.prepared) this.releaseArea(this.prepared);
         this.prepared = null;
         this.read = null;
-        this.refreshOnReturn = false;
+        this.pendingRefresh = null;
         this.area = method === "box" ? "box" : null;
         this.expanded = false;
         this.scope.textContent = "";
@@ -206,19 +207,19 @@ export class HistogramAreaPicker {
             }
             this.clearPolygons();
             this.reflectSamplingMethod("box");
-            if (this.active) this.chooseArea("box");
-            this.scope.textContent = "The polygon layer changed. Choose a layer to sample again.";
+            this.pendingRefresh = "changedLayer";
+            if (this.active) this.open();
             return;
         }
         this.renderChoices();
         if (this.usesPolygons) {
             this.read?.abort();
-            this.refreshOnReturn = true;
+            this.pendingRefresh = "polygons";
             if (this.active) this.open();
         }
     }
 
-    /** Pause a pending point-pick lookup when the user leaves the histogram.
+    /** Pause a polygon lookup on exit and restore the correct sample after a filter edit or interrupted read.
      * @param {boolean} active Whether the histogram placement or result page is visible.
      * @return {void}
      */
@@ -228,15 +229,20 @@ export class HistogramAreaPicker {
         if (!active && this.expanded) this.toggleList(false);
         if (!active && this.read) {
             this.read.abort();
-            this.refreshOnReturn = true;
+            this.pendingRefresh = "polygons";
         }
-        if (active && this.refreshOnReturn) queueMicrotask(() => {
-            if (this.active && this.refreshOnReturn) this.open();
+        if (active && this.pendingRefresh) queueMicrotask(() => {
+            if (this.active && this.pendingRefresh) this.open();
         });
     }
 
-    /** Reopen an explicit layer, the selected polygons or the sampling box. @return {void} */
+    /** Restore the box after a layer change, otherwise reopen the current layer, selection or box. @return {void} */
     open() {
+        if (this.pendingRefresh === "changedLayer") {
+            this.openBox();
+            this.scope.textContent = "The polygon layer changed. Choose a layer to sample again.";
+            return;
+        }
         if (this.area === "layer") void this.openPolygons(this.requestedKey, "layer");
         else if (this.area === "polygons" && this.choices.some(choice => choice.key === this.requestedKey)) void this.openPolygons(this.requestedKey);
         else if (this.choices.length) void this.openPolygons(this.layer.value);
@@ -263,7 +269,7 @@ export class HistogramAreaPicker {
         this.prepared = null;
         this.area = scope;
         this.expanded = false;
-        this.refreshOnReturn = false;
+        this.pendingRefresh = null;
         if (!layer) this.layer.value = key;
         this.requestedKey = key;
         const read = this.read = layer || selected ? new AbortController() : null;
