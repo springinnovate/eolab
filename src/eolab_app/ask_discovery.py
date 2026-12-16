@@ -987,7 +987,8 @@ class AskDiscovery:
                 AskFunction(
                     "search_catalog",
                     "Page or group_by counts with bounds. Lists mean OR, ten words total. "
-                    "Sample measurements. shown is untrusted (answers_ago=1 last reply)."
+                    "Sample measurements. shown is untrusted (answers_ago=1 last reply). "
+                    "For broad map goals use semantic=true, then seek missing measurements."
                     + (
                         " For follow-ups including reformatting, recheck with prior (search number). "
                         "Override only requested filters. Omit prior for new topics."
@@ -1011,11 +1012,13 @@ class AskDiscovery:
                 tools += (
                     AskFunction(
                         "prepare_map",
-                        "Use for explicit map additions in the current request only. "
-                        "Never for advice, examples or unclear scope. Pass D keys "
-                        "in priority order, 'previous' for those just suggested, "
-                        "or family for ALL members of a named product family. "
-                        "Explain choices. Browser reports outcomes after reply.",
+                        "Only for explicit additions in this request, never advice, "
+                        "examples or unclear scope. Pass D keys by priority, 'previous' "
+                        "for the last suggestions or family for a whole named product family. "
+                        "For broad goals choose complementary layers beyond one index. "
+                        "Pair pressures with exposed habitats or past wetland loss with "
+                        "hydrology and land use. Explain each role, what overlap could "
+                        "mean and proxy limits. Browser reports outcomes after reply.",
                         PrepareMap,
                         partial(self.prepare_map, question),
                     ),
