@@ -176,7 +176,7 @@ export class CatalogMapActions {
      * @param {Object} commands Narrow commands supplied by browser composition.
      * @param {(item:Object)=>{key:string,label:string,count:number,visible:boolean}|null} commands.removalTarget Read the topmost matching view and count.
      * @param {(item:Object)=>Promise<Object>} commands.prepare Assess a vector or pass through a raster.
-     * @param {(item:Object)=>Promise<Object|null>} commands.show Publish the prepared Item; null means canceled.
+     * @param {(item:Object,addition?:import("./map-layers/controller.js").LayerAddition)=>Promise<Object|null>} commands.show Publish a prepared Item or return null on cancellation.
      * @param {(item:Object)=>void} commands.remove Remove with the existing Undo behavior.
      * @param {(item:Object|null)=>number[][]|null} commands.getBounds Read usable map corners.
      * @param {(key:string,item:Object)=>void} commands.openStyle Open the editor for a Catalog layer or the first temporal view.
@@ -248,9 +248,10 @@ export class CatalogMapActions {
      * @param {Object} [options] Which action the caller offered.
      * @param {boolean} [options.allowRemoval=true] Set false for an explicit Add
      * command so a view retained during Item lookup stays on the map.
+     * @param {import("./map-layers/controller.js").LayerAddition} [options.addition] Track a new view and cancel stale preparation.
      * @return {Promise<void>} Completion after feedback and pending cleanup.
      */
-    async toggle(item, {allowRemoval = true} = {}) {
+    async toggle(item, {allowRemoval = true, addition} = {}) {
         const visualization = getCatalogVisualization(item);
         if (visualization === null || this.#pending.get(item) !== null) return;
         const removalTarget = this.commands.removalTarget(item);
@@ -270,6 +271,7 @@ export class CatalogMapActions {
         this.commands.onChange();
         try {
             const preparedItem = await this.commands.prepare(item);
+            if (addition?.signal.aborted || (!allowRemoval && this.commands.removalTarget(item))) return;
             if (visualization.kind === "vector") {
                 this.#assessments.record(item, preparedItem);
             }
@@ -282,10 +284,11 @@ export class CatalogMapActions {
                 ) || "Can’t display this layer.", true);
                 return;
             }
-            const publication = await this.commands.show(preparedItem);
+            const publication = await this.commands.show(preparedItem, addition);
             if (publication === null) return;
             this.#setFeedback(item, `Added ${publication.entry?.label || item.properties?.title || item.id} to the map.`);
         } catch (error) {
+            if (addition?.signal.aborted) return;
             this.#setFeedback(item, formatCatalogVisualizationReason(
                 item, error.message
             ), true);

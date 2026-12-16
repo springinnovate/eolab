@@ -37,7 +37,8 @@ class AskResponse(Response):
     """Send provisional text and one final answer or error as newline-delimited JSON.
 
     Each delta adds text to the current preview. A reset discards that preview
-    before a lookup. Only done contains the verified answer, references and filters.
+    before a lookup. Only done contains verified references, filters and any
+    map additions requested for this answer.
     Errors before the first record retain their ordinary HTTP status and body.
     """
 
@@ -267,7 +268,7 @@ def create_ask_router(
             question,
             request.cookies.get(SESSION_COOKIE),
             lookups.tool_inventory,
-            lookups.functions(),
+            lookups.functions(question.question),
         )
         response = AskResponse(updates, lookups)
         get_browser_owner_hash(request, response, mutation_header="X-EOLab-Ask")

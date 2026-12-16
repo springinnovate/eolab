@@ -177,6 +177,114 @@ async function exerciseConversation(context) {
 
 test("unlock, follow a source and preserve conversation and failed question", exerciseConversation);
 
+test("Add all uses that answer's datasets, keeps existing layers and reports partial success", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const datasets = ["sites", "rain", "protected", "height", "existing", "table"].map(id =>
+        ({kind:"dataset",collection:id === "sites" ? "vector" : "other",id,title:id}));
+    const added = [], removed = [];
+    const visible = [];
+    const responses = [
+        {references:[...datasets, {kind:"browser",id:"point",title:"Inspect point"}],searches:[{query:"rain"}]},
+        {references:[],map_layers:"previous"},
+        {references:[],map_layers:"previous"},
+    ];
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:visible}),
+        request: async url => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            assert.equal(url, "/api/ask/messages");
+            return new Response(JSON.stringify({type:"done",answer:"Rain and height.",...responses.shift()}) + "\n");
+        },
+        layerKind: ref => ref.collection === "vector" ? "vector" : "raster",
+        datasetAction: ref => ref.id === "existing" ? "reveal" : ref.id === "table" ? null : "add",
+        addLayer: async (ref, opacity) => {
+            if (ref.id === "protected") throw new Error("Enter an access key.");
+            added.push([ref.id, opacity]);
+            return () => { removed.push(ref.id); return true; };
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which datasets cover this area?";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const answer = get("ask-transcript").children[1];
+    const batch = answer.children.find(child => child.className === "ask-map-batch");
+    const action = batch.querySelector("button");
+    assert.equal(action.textContent, "Add all to map");
+    assert.match(action.getAttribute("aria-label"), /6 layers from answer 1/);
+    assert.deepEqual(added, []);
+    action.click();
+    action.click();
+    await nextEvent();
+    const order = [["height", 1], ["rain", 0.5], ["sites", 0.8]];
+    assert.deepEqual(added, order);
+    assert.equal(batch.querySelector("span").textContent, "3 added · 1 already on map · 2 unavailable");
+    assert.ok(batch.querySelectorAll("li").some(row => row.textContent === "protected — Enter an access key."));
+    assert.equal(action.textContent, "Undo");
+    action.click();
+    assert.deepEqual(removed, ["sites", "rain", "height"]);
+    assert.equal(action.textContent, "Add all to map");
+    for (const changed of [false, true]) {
+        if (changed) panel.resetContext();
+        visible.push("Existing layer");
+        added.length = 0;
+        get("ask-question").value = "Add those layers.";
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        assert.deepEqual(added, changed ? [] : [["height", 0.5], ["rain", 1/3], ["sites", 0.8]]);
+    }
+});
+
+test("only the completed proposal runs, stopping during a lookup or when the map changes", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const layers = Array.from({length:12}, (_, index) =>
+        ({kind:"dataset", collection:"rain", id:String(index), title:"Rain " + index}));
+    const started = [];
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        request: async url => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            const reply = {type:"done",answer:"Rain.",references:layers.slice(0,1),map_layers:layers};
+            return new Response('{"type":"delta","text":"Add layers"}\n{"type":"reset"}\n' + JSON.stringify(reply) + "\n");
+        },
+        layerKind: () => "raster", datasetAction: () => "add",
+        addLayer: async (ref, opacity, signal) => {
+            started.push([ref.id, signal]);
+            if (ref.id === "10") await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+            signal.throwIfAborted();
+            return () => true;
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    for (const changeMap of [false,true]) {
+        started.length = 0;
+        get("ask-question").value = "Add all layers from Rain.";
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+        const answer = get("ask-transcript").children.at(-1);
+        const batch = answer.children.find(child => child.className === "ask-map-batch");
+        const [action, stop] = batch.querySelectorAll("button");
+        assert.equal(stop.textContent, "Stop adding");
+        assert.equal(stop.hidden, false);
+        if (changeMap) panel.resetContext();
+        else stop.click();
+        await nextEvent();
+        assert.deepEqual(started.map(([id]) => id), ["11", "10"]);
+        assert.ok(started[1][1].aborted);
+        if (changeMap) assert.ok(!answer.contains(batch));
+        else {
+            assert.equal(action.textContent, "Undo");
+            assert.equal(batch.querySelector("span").textContent, "Stopped. 1 added");
+        }
+    }
+});
+
 test("a disabled site or failed access check offers neither key entry nor management", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
