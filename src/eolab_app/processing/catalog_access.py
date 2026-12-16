@@ -1,8 +1,9 @@
 """Identify the original catalog datasets a queued calculation uses, including spatial filters."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
+from eolab_app.catalog.data_permissions import CatalogIdentity
 from eolab_app.catalog.selection_permissions import (
     catalog_layer_uses,
     selected_catalog_uses,
@@ -17,6 +18,7 @@ from eolab_app.processing.aggregate_models import AggregateSpec
 from eolab_app.processing.clip_models import ClipSpec
 from eolab_app.raster.models import CatalogRasterRequest
 from eolab_app.raster.source_models import (
+    PinnedRasterReference,
     RasterAnalysisSourceReference,
     RunArtifactReference,
     TemporalIntervalSelection,
@@ -31,6 +33,7 @@ def calculation_catalog_inputs(
     selections: Iterable[ModelVectorSelection],
     *,
     configured_vectors: Iterable[CatalogVectorRequest] = (),
+    pin_datasets: Mapping[str, tuple[CatalogIdentity, ...]] | None = None,
 ) -> tuple[CatalogUse, ...]:
     """List the source permissions required by a Processing job.
 
@@ -40,19 +43,31 @@ def calculation_catalog_inputs(
         rasters: Original raster layers or observations required by the job.
         selections: Vector inputs and their spatial filters.
         configured_vectors: Catalog layers supplied by the recipe.
+        pin_datasets: Original datasets from the saved raster authority, keyed by pin ID.
 
     Returns:
         Analysis uses for every Catalog input, plus download uses for rasters
         requested through the map download endpoint. Private run files inherit
         their parent jobs' permissions separately. A worker submitting a child
         retains only overrides for the exact reads that child needs.
+
+    Raises:
+        ValueError: A saved raster lacks its recorded dataset permissions.
     """
     uses: dict[CatalogUse, None] = {}
     for raster in rasters:
-        if isinstance(raster, (CatalogRasterRequest, TemporalVariableSelection)):
-            read = CatalogUse(
-                collection=raster.collection_id, item=raster.item_id, action="analyze"
-            )
+        if isinstance(raster, PinnedRasterReference):
+            if pin_datasets is None:
+                raise ValueError(
+                    "The saved raster's original datasets are unavailable."
+                )
+            datasets = pin_datasets[raster.pin_id]
+        elif isinstance(raster, (CatalogRasterRequest, TemporalVariableSelection)):
+            datasets = ((raster.collection_id, raster.item_id),)
+        else:
+            continue
+        for collection, item in datasets:
+            read = CatalogUse(collection=collection, item=item, action="analyze")
             uses[read] = None
             if job_operation == "raster.clip.v1":
                 uses[read.model_copy(update={"action": "downloads"})] = None

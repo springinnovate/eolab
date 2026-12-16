@@ -182,13 +182,14 @@ class ObservationLabelInterval(TemporalIntervalSelection):
 
 
 RasterSourceReference = (
-    CatalogRasterRequest | RunArtifactReference | UploadedRasterReference
+    CatalogRasterRequest
+    | RunArtifactReference
+    | UploadedRasterReference
+    | PinnedRasterReference
 )
 """Identify one raster file for a reader, independently of its storage and owner."""
 
-RasterAnalysisSourceReference = (
-    RasterSourceReference | TemporalRasterSelection | PinnedRasterReference
-)
+RasterAnalysisSourceReference = RasterSourceReference | TemporalRasterSelection
 
 
 class RasterSourceRequest(BaseModel):

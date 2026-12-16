@@ -478,6 +478,7 @@ def create_app(
         model_authorizer=raster_source_authorizer,
         uploads=vector_uploads,
         upload_storage=upload_storage,
+        pins=pins,
         areas=vector_selection_reader,
         read_filter_drawing=read_filter_drawing,
         operation_submission_dependencies={
@@ -1408,11 +1409,16 @@ async def run_processing_worker() -> None:
                 )
                 await asyncio.sleep(5)
         cleanup_lock = asyncio.Lock()
+        pins = RasterPinCatalog(
+            settings.vector_upload_data_path / ".raster-pins",
+            partial(read_access_item, client, settings.catalog_internal_url),
+        )
         cleanup_habitat_inputs = HabitatInputCacheCleanup(
             settings.processing_data_path / "habitat-aligned",
             limits.calculation_cache_ttl_seconds,
             lambda identifier: uploads.storage.is_available(identifier, "raster"),
             lambda identifier: jobs.available_result(identifier) is not None,
+            pins.available,
         )
         habitat_input_runtime = (
             settings.habitat_earth_engine
@@ -1431,6 +1437,7 @@ async def run_processing_worker() -> None:
                     areas=areas,
                     uploads=uploads,
                     upload_storage=uploads.storage,
+                    pins=pins,
                     cleanup_operation_files=cleanup_habitat_inputs,
                     tile_cache_path=settings.processing_data_path / "map-tiles.sqlite",
                     operation_settings={

@@ -12,7 +12,12 @@ from typing import Any
 import httpx2
 from pydantic import TypeAdapter
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
-from eolab_app.catalog.data_permissions import CatalogPermissionDenied, CatalogSubject
+from eolab_app.catalog.data_permissions import (
+    CatalogIdentity,
+    CatalogPermissionDenied,
+    CatalogSubject,
+)
+from eolab_app.catalog.raster_pins import RasterPinCatalog
 from eolab_jobs_protocol.catalog import CATALOG_USES, CatalogUse
 from eolab_app.catalog.job_access import (
     CatalogInputUnavailable,
@@ -35,6 +40,7 @@ from eolab_app.processing.shared_calculations import (
 from eolab_app.processing.statistics_csv import statistics_csv
 from eolab_jobs.scheduling import Urgency
 from eolab_app.processing.models import (
+    PIN_INPUT_PREFIX,
     ArtifactDownload,
     JobInputDocument,
     JobInputReference,
@@ -44,6 +50,7 @@ from eolab_app.processing.models import (
     PreparedJobPlan,
 )
 from eolab_app.raster.source_models import (
+    PinnedRasterReference,
     RasterAnalysisSourceReference,
     RunArtifactReference,
     UploadedRasterReference,
@@ -119,7 +126,11 @@ from eolab_app.processing.model_yaml import (
     encode_canonical_json,
     export_yaml,
 )
-from eolab_app.source_files import ResolvedSourceFile, finish_source_task
+from eolab_app.source_files import (
+    ResolvedSourceFile,
+    SourceFileError,
+    finish_source_task,
+)
 from eolab_app.catalog_selection import (
     ArtifactVectorSelection,
     CapturedVectorSelection,
@@ -372,6 +383,7 @@ class ProcessingService:
         model_authorizer: RasterSourceAuthorizer | None = None,
         uploads: VectorUploadStore | None = None,
         upload_storage: UploadStorage | None = None,
+        pins: RasterPinCatalog | None = None,
         areas: CatalogSelectionReader | None = None,
         operation_submission_dependencies: Mapping[str, object] | None = None,
         read_filter_drawing: (
@@ -396,6 +408,7 @@ class ProcessingService:
                 inputs at admission. Existing raster endpoints retain their behavior.
             uploads: Original GeoPackages and retained links for accepted jobs.
             upload_storage: Shared upload authority retaining raster originals alongside vectors.
+            pins: Saved raster authority for original datasets and retained GeoTIFFs.
             areas: Existing reader authorizing Catalog and uploaded vector selections.
             read_filter_drawing: Capture the selected drawing geometry when accepting a spatial filter.
             operation_submission_dependencies: Server-only dependencies keyed by
@@ -422,12 +435,13 @@ class ProcessingService:
         self.model_authorizer = model_authorizer
         self.uploads = uploads
         self.upload_storage = upload_storage
+        self.pins = pins
         self.areas = areas
         self.read_filter_drawing = read_filter_drawing
         self.operation_submission_dependencies = dict(
             operation_submission_dependencies or {}
         )
-        self._upload_admission_lock = asyncio.Lock()
+        self._input_admission_lock = asyncio.Lock()
 
     async def _require_catalog_inputs(
         self, inputs: tuple[CatalogUse, ...], *, admission: bool = False
@@ -602,7 +616,7 @@ class ProcessingService:
         *,
         configured_vectors: tuple[CatalogVectorRequest, ...] = (),
     ) -> tuple[CatalogUse, ...]:
-        """Authorize direct datasets and inherit permissions from selected private run files.
+        """Authorize datasets used directly, through saved rasters or through run files.
 
         Args:
             owner: Processing session entitled to the selected parent runs.
@@ -615,13 +629,32 @@ class ProcessingService:
             Catalog permissions inherited by this calculation and any run using its outputs.
 
         Raises:
-            ProcessingError: A selected dataset or parent run is unavailable.
+            ProcessingError: A selected dataset, saved raster or parent run is unavailable.
         """
+        pin_datasets: dict[str, tuple[CatalogIdentity, ...]] = {}
+        for source in rasters:
+            if (
+                not isinstance(source, PinnedRasterReference)
+                or source.pin_id in pin_datasets
+            ):
+                continue
+            if self.pins is None:
+                raise ProcessingError(
+                    "source_unavailable", "Saved rasters are unavailable.", 503
+                )
+            try:
+                record = await asyncio.to_thread(self.pins.read, source.pin_id, owner)
+            except SourceFileError as error:
+                raise ProcessingError(
+                    "source_unavailable", str(error), error.status
+                ) from error
+            pin_datasets[source.pin_id] = record.datasets
         direct = calculation_catalog_inputs(
             job_operation,
             rasters,
             selections.values(),
             configured_vectors=configured_vectors,
+            pin_datasets=pin_datasets,
         )
         uses = dict.fromkeys(await self._require_catalog_inputs(direct, admission=True))
         for identifier in parent_run_ids(rasters, selections.values()):
@@ -1307,7 +1340,7 @@ class ProcessingService:
 
         Args:
             owner: Processing session requesting the model run.
-            source: Catalog raster, dated observation, browser upload or owned run file.
+            source: Catalog raster, saved raster, dated observation, upload or run file.
             prepared: Queued plan containing any previously captured inputs.
             upload_owner: Separate browser identity for uploaded raster sources.
 
@@ -1320,6 +1353,9 @@ class ProcessingService:
                 published file cannot be used by this session.
             RasterFeatureError: If the Catalog raster cannot be authorized.
         """
+        if isinstance(source, PinnedRasterReference):
+            # The authorized immutable ID also identifies this saved grid in Run YAML.
+            return prepared, source
         if isinstance(source, UploadedRasterReference):
             if self.upload_storage is None or upload_owner is None:
                 raise ProcessingError(
@@ -1372,7 +1408,7 @@ class ProcessingService:
             RasterAnalysisSourceReference | TemporalIntervalSelection, ...
         ] = (),
     ) -> dict[str, Any]:
-        """Queue one job after retaining all its uploaded raster and polygon inputs.
+        """Queue one job after retaining its saved rasters and uploaded inputs.
 
         Args:
             owner: Processing session that owns the submitted job.
@@ -1381,7 +1417,7 @@ class ProcessingService:
             request_hash: Complete public request identity.
             selections: Vector selections keyed by the operation's input names.
             upload_owner: Browser identity for private uploaded originals.
-            raster_sources: Primary and additional raster inputs requiring upload retention.
+            raster_sources: Primary and additional raster inputs to check for retention.
 
         Returns:
             The accepted job or its previously accepted retry.
@@ -1390,7 +1426,8 @@ class ProcessingService:
             ProcessingError: If source access or job admission fails.
         """
         if not any(
-            isinstance(source, UploadedRasterReference) for source in raster_sources
+            isinstance(source, (UploadedRasterReference, PinnedRasterReference))
+            for source in raster_sources
         ) and not any(
             isinstance(source, UploadedSelection)
             for selection in selections.values()
@@ -1400,7 +1437,7 @@ class ProcessingService:
             return await asyncio.to_thread(
                 self.jobs.submit, owner, request_key, prepared, request_hash
             )
-        results = await self._submit_jobs_with_uploaded_inputs(
+        results = await self._submit_jobs_with_retained_inputs(
             owner,
             [JobSubmission(request_key, request_hash, prepared.operation, prepared)],
             [selections],
@@ -1515,7 +1552,7 @@ class ProcessingService:
             else prepared
         )
 
-    async def _submit_jobs_with_uploaded_inputs(
+    async def _submit_jobs_with_retained_inputs(
         self,
         owner: str,
         submissions: list[JobSubmission],
@@ -1525,11 +1562,11 @@ class ProcessingService:
             tuple[RasterAnalysisSourceReference | TemporalIntervalSelection, ...]
         ],
     ) -> list[dict[str, Any] | ProcessingError]:
-        """Submit jobs and keep their uploaded original files available until they stop.
+        """Keep uploaded files and saved raster originals available until their jobs stop.
 
         A hard link to each authorized original lets an accepted job read the
-        file even if the user deletes the upload. Cleanup removes that link once
-        the job stops. A batch may also contain jobs without uploaded inputs.
+        file even if the user deletes the original. Cleanup removes that link once
+        the job stops. A batch may also include jobs without files to retain.
 
         Link creation and job submission share a lock with cleanup. If the caller
         cancels, submission finishes before that lock is released. Failed or
@@ -1554,7 +1591,7 @@ class ProcessingService:
         """
 
         async def retain_and_submit() -> list[dict[str, Any] | ProcessingError]:
-            """Create hard links to uploaded originals, then submit the batch.
+            """Retain original files for each job, then submit the batch.
 
             Returns:
                 The store's accepted jobs and per-item failures.
@@ -1585,12 +1622,17 @@ class ProcessingService:
                     for source in rasters
                     if isinstance(source, UploadedRasterReference)
                 ]
-                if (uploaded or raster_uploads) and isinstance(
+                pin_ids = dict.fromkeys(
+                    source.pin_id
+                    for source in rasters
+                    if isinstance(source, PinnedRasterReference)
+                )
+                if (uploaded or raster_uploads or pin_ids) and isinstance(
                     prepared, PreparedJobPlan
                 ):
                     try:
                         if (
-                            upload_owner is None
+                            ((uploaded or raster_uploads) and upload_owner is None)
                             or (
                                 uploaded
                                 and (self.uploads is None or self.areas is None)
@@ -1601,6 +1643,11 @@ class ProcessingService:
                                 404, "This upload is not available to this browser."
                             )
                         retained: dict[str, str] = {}
+                        for pin_id in pin_ids:
+                            token = await asyncio.to_thread(
+                                self.pins.retain_source, pin_id, owner
+                            )
+                            retained[PIN_INPUT_PREFIX + pin_id] = token
                         for source in raster_uploads:
                             upload_id = str(source.upload_id)
                             if upload_id not in retained:
@@ -1626,7 +1673,7 @@ class ProcessingService:
                             input_uploads=retained,
                             work_key=None,
                         )
-                    except (VectorUploadError, UploadError) as error:
+                    except (SourceFileError, VectorUploadError, UploadError) as error:
                         prepared = ProcessingError(
                             "source_unavailable", str(error), error.status
                         )
@@ -1637,7 +1684,7 @@ class ProcessingService:
                 captured.append(replace(submission, prepared=prepared))
             return await asyncio.to_thread(self.jobs.submit_batch, owner, captured)
 
-        async with self._upload_admission_lock:
+        async with self._input_admission_lock:
             task = asyncio.create_task(retain_and_submit())
             try:
                 return await asyncio.shield(task)
@@ -1645,33 +1692,45 @@ class ProcessingService:
                 await finish_source_task(task)
 
     async def reconcile_upload_inputs(self) -> None:
-        """Release uploaded files once no queued or executing job needs them.
+        """Release uploaded files and saved raster links once their jobs stop.
 
         The API is the upload volume's sole writer. Its periodic reconciliation
         shares the admission lock, so a file cannot be removed between retention
         and the database commit. Database unavailability leaves all files intact.
 
         Raises:
-            ProcessingError: If active job inputs cannot be read.
+            ProcessingError: If reading active jobs or releasing saved rasters fails.
             UploadError: If shared retained files cannot be removed.
             VectorUploadError: If a vector-only store cannot remove retained files.
         """
         storage = self.upload_storage or self.uploads
-        if storage is None:
+        if storage is None and self.pins is None:
             return
 
         async def release_unused() -> None:
             """Remove retained links absent from the active job snapshot.
 
             Raises:
-                ProcessingError: If the job snapshot is unavailable.
+                ProcessingError: If reading active jobs or releasing saved rasters fails.
                 UploadError: If the shared upload directory cannot be cleaned.
                 VectorUploadError: If a vector-only upload directory cannot be cleaned.
             """
             retained = await asyncio.to_thread(self.jobs.active_input_uploads)
-            await asyncio.to_thread(storage.remove_unretained_sources, retained)
+            if storage is not None:
+                await asyncio.to_thread(storage.remove_unretained_sources, retained)
+            if self.pins is not None:
+                try:
+                    await asyncio.to_thread(
+                        self.pins.remove_unretained_sources, retained
+                    )
+                except (SourceFileError, OSError) as error:
+                    raise ProcessingError(
+                        "source_unavailable",
+                        "Unable to release saved raster links.",
+                        503,
+                    ) from error
 
-        async with self._upload_admission_lock:
+        async with self._input_admission_lock:
             task = asyncio.create_task(release_unused())
             try:
                 await asyncio.shield(task)
@@ -2192,7 +2251,7 @@ class ProcessingService:
         selections = [operation.vector_selections(request) for request in requests]
         raster_sources = [(operation.source(request),) for request in requests]
         if any(
-            isinstance(source, UploadedRasterReference)
+            isinstance(source, (UploadedRasterReference, PinnedRasterReference))
             for sources in raster_sources
             for source in sources
         ) or any(
@@ -2209,7 +2268,7 @@ class ProcessingService:
             for selection in inputs.values()
             for source in (selection, *referenced_layers(selection.filter))
         ):
-            results = await self._submit_jobs_with_uploaded_inputs(
+            results = await self._submit_jobs_with_retained_inputs(
                 owner, submissions, selections, upload_owner, raster_sources
             )
         else:

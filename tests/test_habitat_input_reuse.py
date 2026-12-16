@@ -28,6 +28,7 @@ from eolab_app.processing.habitat_raster_cache import (
 from eolab_app.processing.raster_preparation import RasterGrid, prepare_raster_stack
 from eolab_app.raster.models import AuthorizedRaster, CatalogRasterRequest
 from eolab_app.raster.source_identity import RasterSourceIdentity
+from eolab_app.raster.source_models import PinnedRasterReference
 
 
 def _source(path: Path, shift: float = 0) -> AuthorizedRaster:
@@ -336,13 +337,18 @@ def test_private_expiry_preserves_active_links_and_reclaims_cached_values(
     Args:
         tmp_path: Process cache and an independent authorized attempt directory.
     """
-    path = _source(tmp_path / "uploaded.tif").source_path
+    raster = _source(tmp_path / "uploaded.tif")
+    path = raster.source_path
     cache = tmp_path / "cache"
+    saved = PinnedRasterReference(kind="pinnedRaster", pinId="d" * 32)
+    saved_scope = manual_band_cache_directory(cache, saved, raster)
+    assert saved_scope == cache / "pins" / saved.pin_id
     upload = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
     run = "b" * 32
     scopes = {
         "predictor_0": cache / "uploads" / str(upload),
         "response_0": cache / "runs" / run / ("c" * 32),
+        "predictor_1": saved_scope,
     }
     inputs = {role: (path, Resampling.bilinear) for role in scopes}
     checked_uploads = []
@@ -376,7 +382,9 @@ def test_private_expiry_preserves_active_links_and_reclaims_cached_values(
         inputs, scopes, _grid(), (0, 0), tmp_path
     ) as active:
         assert all(tuple(scope.rglob("*.tif")) for scope in scopes.values())
-        HabitatInputCacheCleanup(cache, 86400, upload_available, run_available)()
+        HabitatInputCacheCleanup(
+            cache, 86400, upload_available, run_available, lambda identifier: False
+        )()
         assert checked_uploads == [upload] and checked_runs == [run]
         assert all(not scope.exists() for scope in scopes.values())
         with (

@@ -11,6 +11,7 @@ from typing import Any
 
 from eolab_app.processing.models import ProcessingError
 from eolab_app.raster.source_models import (
+    PinnedRasterReference,
     RasterAnalysisSourceReference,
     RunArtifactReference,
     UploadedRasterReference,
@@ -40,6 +41,8 @@ def raster_source_filename_prefix(source: RasterAnalysisSourceReference) -> str:
     Returns:
         A portable filename prefix containing no server path or user-supplied label.
     """
+    if isinstance(source, PinnedRasterReference):
+        return source.pin_id
     if isinstance(source, UploadedRasterReference):
         return source.upload_id.hex
     return (

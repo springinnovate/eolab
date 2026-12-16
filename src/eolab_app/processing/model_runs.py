@@ -57,6 +57,7 @@ from eolab_app.processing.artifact_manifest import (
 )
 from eolab_app.processing.model_operations import get_model_operation
 from eolab_app.raster.source_models import (
+    PinnedRasterReference,
     TemporalRasterSelection,
     TemporalVariableMetadata,
 )
@@ -64,7 +65,7 @@ from eolab_app.upload_storage import UploadRecord
 
 type ModelRasterSourceMetadata = tuple[
     int, int, int, int
-] | TemporalRasterSelection | JobInputFile | UploadRecord
+] | TemporalRasterSelection | PinnedRasterReference | JobInputFile | UploadRecord
 """Identity recorded at model admission for a raster file or a selected observation."""
 
 
@@ -313,14 +314,15 @@ def describe_model_raster_source(
     """Record which raster file or dated observation a model used in Run YAML.
 
     Args:
-        metadata: Authorized catalog metadata, dated selection, upload record or run file.
+        metadata: Authorized catalog metadata, saved raster, observation, upload or run file.
         band: Band one or all bands, according to the registered operation.
 
     Returns:
-        Source signature and band, plus the byte count for a private raster and
-        published checksum for a run file. Upload identity uses its immutable UUID
-        and admitted byte count. An observation signature identifies its catalog
-        item, variable and UTC time across refreshes. No source files are opened or hashed.
+        Source signature and band, plus the byte count for an upload or run file
+        and the published checksum for a run file. Upload signatures use the UUID
+        and admitted byte count. Saved rasters use their immutable pin ID.
+        Observations use the Catalog item, variable and UTC time across refreshes.
+        No source files are opened or hashed.
     """
     if isinstance(metadata, UploadRecord):
         return {
@@ -339,7 +341,7 @@ def describe_model_raster_source(
         }
     identity = (
         metadata.model_dump(mode="json", by_alias=True)
-        if isinstance(metadata, TemporalRasterSelection)
+        if isinstance(metadata, (TemporalRasterSelection, PinnedRasterReference))
         else metadata
     )
     return {"sourceSignature": compute_document_checksum(identity), "band": band}
