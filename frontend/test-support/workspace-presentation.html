@@ -1239,30 +1239,38 @@
         heat.setLayers(rasters);
         open();
         const progress = by("heat-map-progress");
-        const toggle = by("heat-toggle-rasters"), heading = by("heat-layers-title");
-        const checks = [...by("heat-layers").querySelectorAll('input[type="checkbox"]')];
-        check(checks.map(input => input.checked).join() === "true,true,true,false" && by("heat-minimum").max === "3" &&
-          top.innerText.includes("3 rasters included"), "Start with only the rasters visible in Map layers");
-        const button = toggle.getBoundingClientRect(), headingBox = heading.getBoundingClientRect();
-        check(toggle.textContent === "Show all" && toggle.getAttribute("aria-label") === "Show all rasters in the heat map" &&
-          button.left > headingBox.right && button.top < headingBox.bottom && button.bottom > headingBox.top &&
-          Math.abs(button.right - by("heat-layers").getBoundingClientRect().right) < 1,
-          "Align Show all at the right edge of the raster list beside its heading");
-        toggle.focus({preventScroll: true});
-        toggle.click();
-        check(document.activeElement === toggle && toggle.textContent === "Hide all" && checks.every(input => input.checked) &&
-          toggle.getAttribute("aria-label") === "Hide all rasters in the heat map", "Show all must keep focus and offer Hide all");
-        toggle.click();
-        check(checks.every(input => !input.checked) && by("heat-minimum").disabled && progress.hidden &&
-          toggle.textContent === "Show all" && by("heat-reference-list").querySelector(".layer-eye").checked,
-          "Hide all must clear only raster choices and offer Show all");
-        toggle.click();
         const save = by("pin-heat"), title = by("heat-map-title");
         const buttonBox = save.getBoundingClientRect(), titleBox = title.getBoundingClientRect();
         check(save.disabled && save.innerText.trim() === "Save to Map layers" && isReachable(save) &&
           buttonBox.left > titleBox.right && buttonBox.top < titleBox.bottom && buttonBox.bottom > titleBox.top &&
           by("heat-map-page").scrollWidth <= by("heat-map-page").clientWidth,
           "Save to Map layers must sit beside Heat map and wait for a completed result");
+        const showAll = by("heat-show-all"), hideAll = by("heat-hide-all");
+        const checks = [...by("heat-layers").querySelectorAll('input[type="checkbox"]')];
+        check(checks.map(input => input.checked).join() === "true,true,true,false" && by("heat-minimum").max === "3" &&
+          top.innerText.includes("3 rasters included"), "Start with only the rasters visible in Map layers");
+        check(showAll?.checkVisibility() && hideAll?.checkVisibility() && !showAll.disabled && !hideAll.disabled,
+          "A partial selection must offer both Show all and Hide all");
+        const headingBox = by("heat-layers-title").getBoundingClientRect();
+        const showBox = showAll.getBoundingClientRect(), hideBox = hideAll.getBoundingClientRect();
+        check(showAll.textContent === "Show all" && showAll.getAttribute("aria-label") === "Show all rasters in the heat map" &&
+          hideAll.textContent === "Hide all" && hideAll.getAttribute("aria-label") === "Hide all rasters in the heat map" &&
+          showBox.left > headingBox.right && hideBox.left > showBox.right && showBox.top === hideBox.top &&
+          showBox.top < headingBox.bottom && showBox.bottom > headingBox.top &&
+          Math.abs(hideBox.right - by("heat-layers").getBoundingClientRect().right) < 1,
+          "Align both actions at the right edge of the raster list beside its heading");
+        hideAll.focus({preventScroll: true});
+        hideAll.click();
+        check(checks.every(input => !input.checked) && by("heat-minimum").disabled && progress.hidden &&
+          hideAll.checkVisibility() && hideAll.disabled && document.activeElement === showAll &&
+          by("heat-reference-list").querySelector(".layer-eye").checked,
+          "Hide all must clear a partial selection in one step and leave Show all focused");
+        showAll.click();
+        check(checks.every(input => input.checked) && showAll.checkVisibility() && showAll.disabled &&
+          document.activeElement === hideAll, "Show all must include every raster and leave Hide all focused");
+        checks[0].click();
+        check(!showAll.disabled && !hideAll.disabled, "Unchecking one raster must enable both actions");
+        showAll.click();
         check(progress && !progress.hidden && progress.innerText.includes("Reading layer histograms"),
           "The map must immediately show progress while waiting for layer histograms");
         histograms.resolve(RASTER_STATISTICS);
@@ -1411,12 +1419,14 @@
         open();
         check(progress.hidden && top.innerText === bottom.innerText && top.innerText.includes("Include a raster to see matching areas."), "The empty heat map needs matching bars without a spinner");
         check(by("heat-references").hidden, "Hide the reference section when no vectors are loaded");
-        check(toggle.hidden, "Hide the bulk action when there are no raster layers");
+        check(showAll.checkVisibility() && hideAll.checkVisibility() && showAll.disabled && hideAll.disabled,
+          "Keep both actions visible and disabled when there are no raster layers");
         const restricted = {...rasters[0], analysisRestriction: "Analysis disabled"};
         heat.setLayers([restricted]);
-        check(toggle.hidden, "Hide the bulk action when no raster allows analysis");
+        check(showAll.checkVisibility() && hideAll.checkVisibility() && showAll.disabled && hideAll.disabled,
+          "Keep both actions visible and disabled when no raster allows analysis");
         heat.setLayers([restricted, rasters[1]]);
-        check(!toggle.hidden && toggle.textContent === "Hide all", "A disabled raster must not count as an unchecked choice");
+        check(showAll.disabled && !hideAll.disabled, "A disabled raster must not count as an unchecked choice");
         top.querySelector(".heat-mode-exit").click();
         check(bars.every(bar => bar.hidden) && !workbench.inert, "Exiting from the top bar must also restore the workspace");
         failUpdate = false;

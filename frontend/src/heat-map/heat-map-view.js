@@ -66,6 +66,8 @@ export class HeatMapView {
             this.minimumTimer = setTimeout(commitMinimum, 150);
         });
         minimum.addEventListener("change", commitMinimum);
+        by("heat-show-all").addEventListener("click", () => edit("includeAll", true));
+        by("heat-hide-all").addEventListener("click", () => edit("includeAll", false));
         by("heat-retry").addEventListener("click", () => edit("retry", true));
     }
 
@@ -307,13 +309,12 @@ export class HeatMapView {
         if (by("heat-overall-number") !== this.doc.activeElement) by("heat-overall-number").value = state.overall;
         this.syncMinimum(included, state.minimum);
         by("heat-empty").hidden = state.rows.length > 0;
-        const available = state.rows.filter(row => !row.analysisRestriction).length;
-        const showAll = included < available;
-        const toggle = by("heat-toggle-rasters");
-        toggle.hidden = available === 0;
-        toggle.textContent = showAll ? "Show all" : "Hide all";
-        toggle.setAttribute("aria-label", toggle.textContent + " rasters in the heat map");
-        toggle.onclick = () => this.edit("includeAll", showAll);
+        const showAll = by("heat-show-all"), hideAll = by("heat-hide-all");
+        const focused = this.doc.activeElement;
+        showAll.disabled = !state.rows.some(row => !row.analysisRestriction && !row.included);
+        hideAll.disabled = included === 0;
+        if (focused === showAll && showAll.disabled && !hideAll.disabled) hideAll.focus();
+        if (focused === hideAll && hideAll.disabled && !showAll.disabled) showAll.focus();
         const list = by("heat-layers");
         for (const [row, card] of this.cards) if (!panelRows.has(row)) { card.remove(); this.cards.delete(row); }
         state.rows.forEach((row, index) => {
