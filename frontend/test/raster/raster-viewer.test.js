@@ -1365,6 +1365,71 @@ test("raster adapter exports and reapplies only validated portable appearance", 
     h.destroy();
 });
 
+test("hidden published rasters wait for first show, retry failures and ignore obsolete publications", async t => {
+    const calls = [], pending = [];
+    const h = visibleLayerFixture(undefined, {publishRaster: async item => {
+        calls.push(item.id);
+        if (pending.length) await pending.shift().promise;
+        return {layerName: "eolab:" + item.id, bbox: [-180, -90, 180, 90]};
+    }});
+    t.after(() => h.destroy());
+    const deferredStyle = {kind: "raster", appearanceVersion: 1, mode: "continuous", categorical: null,
+        continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}};
+    const visible = await h.viewer.stage(createRasterItem("visible"), {visible: true});
+    const hidden = await Promise.all(Array.from({length: 13}, async (_, index) => {
+        const staged = await h.viewer.stage(createRasterItem(String(index)), {visible: false, opacity: 0.4, deferredStyle});
+        staged.record.adapter.applySavedState(staged.record, deferredStyle);
+        return staged;
+    }));
+    h.mapLayers.commitStaged([visible, ...hidden], {fitToBounds: false});
+    assert.deepEqual(calls, ["geotiff-visible"]);
+    const [{key, record}, removed, third] = hidden;
+    assert.deepEqual(record.adapter.exportSavedState(record), deferredStyle);
+    assert.equal(h.mapLayers.snapshots()[1].visible, false);
+    const first = createDeferred(), retry = createDeferred();
+    pending.push(first, retry);
+    h.mapLayers.setVisible(key, true);
+    h.mapLayers.setVisible(key, true);
+    assert.equal(calls.length, 2);
+    h.mapLayers.setVisible(key, false);
+    h.mapLayers.setVisible(key, true);
+    first.resolve();
+    await new Promise(setImmediate);
+    assert.equal(record.publication, null);
+    retry.reject(new Error("Viewing requires access."));
+    await new Promise(setImmediate);
+    assert.equal(h.mapLayers.snapshots()[1].visible, false);
+    assert.match(h.mapLayers.snapshots()[1].error, /access/);
+    h.mapLayers.setVisible(key, true);
+    await new Promise(setImmediate);
+    assert.equal(record.publication.layerName, "eolab:geotiff-0");
+    assert.equal(record.state.layer.opacity, 0.4);
+    assert.equal(h.mapLayers.snapshots()[1].error, null);
+    assert.deepEqual(record.adapter.exportSavedState(record), deferredStyle);
+    h.mapLayers.setVisible(key, false);
+    const late = createDeferred();
+    pending.push(late);
+    h.mapLayers.setAllVisible(true);
+    h.mapLayers.removeKey(removed.key);
+    late.resolve();
+    await new Promise(setImmediate);
+    assert.equal(removed.record.publication, null);
+    assert.equal(calls.length, 16);
+    assert.ok(h.mapLayers.retainedRecords.every(row => row.publication && row.entry.visible));
+    assert.equal(third.record.publication.layerName, "eolab:geotiff-2");
+    h.mapLayers.clear({preserveLocal: true});
+    const reset = await h.viewer.stage(createRasterItem("reset"), {visible: false, deferredStyle});
+    h.mapLayers.commitStaged([reset], {fitToBounds: false});
+    const obsolete = createDeferred();
+    pending.push(obsolete);
+    h.mapLayers.setVisible(reset.key, true);
+    h.mapLayers.clear({preserveLocal: true});
+    obsolete.resolve();
+    await new Promise(setImmediate);
+    assert.equal(reset.record.publication, null);
+    assert.deepEqual(h.mapLayers.snapshots(), []);
+});
+
 test("saved style updates a staged raster before it is attached", async () => {
     const h = visibleLayerFixture();
     const staged = await h.viewer.stage(
