@@ -545,7 +545,10 @@ test("the drawn interval keeps its inclusive start while the next month loads", 
     t.after(() => widget.destroy());
     drawn(time, {intervalStart});
     widget.setLayers([{...layer, timeline: {...layer.timeline, month: "2020-05", times: [], loading: true}}]);
-    assert.equal(controls.onDate.textContent, "2020-01-02 12:00:00 to 2020-02-01 00:00:00 UTC (end excluded)");
+    assert.equal(controls.onDate.childNodes.map(node => node.textContent).join(""),
+        "2020-01-02 12:00:00 to 2020-02-01 00:00:00 UTC (end excluded)");
+    assert.deepEqual(controls.onDate.children.filter(node => node.nodeName === "SPAN").map(node => node.textContent),
+        ["2020-01-02 12:00:00", "2020-02-01 00:00:00 UTC"], "Each timestamp should wrap as a unit");
 });
 
 test("a held drag previews the nearest actual time across months and commits only on release", t => {

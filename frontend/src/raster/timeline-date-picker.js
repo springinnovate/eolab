@@ -35,6 +35,27 @@ export function dateParts(time, period, start) {
     return [dateFormat.format(date), ["day", "calendar_day"].includes(period) ? "" : clock + " UTC"];
 }
 
+/** Keep each UTC timestamp on one line while the surrounding Timeline text wraps.
+ * @param {HTMLElement} element Date heading, range summary or selected interval.
+ * @param {string} text Visible label with ISO or abbreviated month dates.
+ * @return {void}
+ */
+export function setTimelineDateText(element, text) {
+    if (element.textContent === text) return;
+    const parts = text.split(/((?:\d{1,2} [A-Z][a-z]+ \d{4},|\d{4}-\d{2}-\d{2}) \d{2}:\d{2}(?::\d{2})?(?: UTC)?)/g);
+    if (parts.length === 1) {
+        element.textContent = text;
+        return;
+    }
+    element.replaceChildren(...parts.map((part, index) => {
+        if (index % 2 === 0) return part;
+        const timestamp = element.ownerDocument.createElement("span");
+        timestamp.className = "timeline-timestamp";
+        timestamp.textContent = part;
+        return timestamp;
+    }));
+}
+
 /** Show only the years, months or times needed to choose one actual observation. */
 export class TimelineDatePicker {
     /** @param {Object<string,HTMLElement>} c Timeline controls by name.
@@ -81,7 +102,7 @@ export class TimelineDatePicker {
         (c.dayField.hidden ? c.year : c.day).focus();
     }
 
-    /** Limit the next field to available dates and disable an unavailable choice.
+    /** Offer available dates and times, show a lone interval in full and disable unavailable choices.
      * @param {string} [preferred] Initial UTC key when opening the picker.
      * @return {void}
      */
@@ -108,6 +129,10 @@ export class TimelineDatePicker {
                     key.slice(11, 19).replace(/:00$/, "")]);
             }
             setOptions(c.hour, choices);
+            // A lone period can wrap in full instead of being clipped by the native time menu.
+            c.hour.hidden = (period === "explicit" || period === "ending") && choices.length === 1;
+            c.interval.hidden = !c.hour.hidden;
+            if (c.hour.hidden) setTimelineDateText(c.interval, choices[0][1]);
             c.hourField.hidden = ["day", "calendar_day"].includes(period) && choices.length <= 1;
             c.hour.value = choices.some(([key]) => key === retain) ? retain : this.choice ?? "";
             this.choice = c.hour.value || null;
