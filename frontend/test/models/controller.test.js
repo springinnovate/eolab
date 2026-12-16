@@ -353,6 +353,48 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     assert.match(await summary(), /b = Canopy cover in 2020/);
 });
 
+test("Raster calculator restores each saved raster by its own identity even when the names match", async t => {
+    const calculator = {...model, id: "raster-calculator", parameters: {}, inputs: {
+        calculation: {type: "raster_formula", label: "Input rasters"},
+        area: {type: "explicit_area", label: "Analysis area"},
+    }};
+    const originals = ["a", "b"].map(letter => ({kind: "pinnedRaster", pinId: letter.repeat(32)}));
+    const calculation = {expression: "b - a", grid: {kind: "match", alias: "a"},
+        layers: originals.map((source, index) => ({alias: index ? "b" : "a", source, resampling: "nearest"}))};
+    const saved = {...invocation, model: {...calculator, definition: calculator}, parameters: {}, inputs: {calculation, area}};
+    const view = new ModelsView(new SummaryControlDocument());
+    const h = fixture({discoverModels: async () => [calculator], readModelInvocation: async () => saved}, view);
+    t.after(() => h.controller.destroy());
+    const [first, second] = originals.map(source => ({...source, label: "Rainfall", visible: false}));
+    h.context.rasters = [second, first, {...first}];
+    await h.controller.loadLibrary();
+    await h.controller.showRun(job().jobId);
+    const settings = previewText(view.run.inputsBody);
+    await h.controller.duplicateRun();
+    const capture = () => captureModelSubmission(h.controller.state.draft, "saved-raster-request").inputs.calculation;
+    assert.deepEqual(capture(), calculation);
+    assert.equal(h.controller.state.draft.sources.length, 2);
+    assert.deepEqual(h.controller.state.draft.sources.map(source => source.label), ["Rainfall (2)", "Rainfall (1)"]);
+    assert.match(settings, /a = Rainfall \(1\)/);
+    assert.match(settings, /b = Rainfall \(2\)/);
+    h.context.rasters = [first, second, {...raster, label: "Rainfall (1)"}];
+    h.controller.refreshMapLayers();
+    assert.deepEqual(h.controller.state.draft.sources.map(source => source.label),
+        ["Rainfall (2)", "Rainfall (3)", "Rainfall (1)"]);
+    assert.deepEqual(capture(), calculation);
+    h.context.rasters = [second];
+    h.controller.refreshMapLayers();
+    assert.throws(capture, /Raster a is unavailable/);
+    h.context.rasters.push({...first, label: "January"});
+    h.controller.refreshMapLayers();
+    assert.deepEqual(capture(), calculation);
+    h.context.rasters = [];
+    await h.controller.showRun(job().jobId);
+    const absent = previewText(view.run.inputsBody);
+    assert.match(absent, /a = Saved raster ending in aaaaaaaa/);
+    assert.match(absent, /b = Saved raster ending in bbbbbbbb/);
+});
+
 test("Raster calculator keeps formula aliases and captures the chosen output grid", async t => {
     const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
         outputs: {raster: {source: "calculate.raster", role: "result", presentation: "map"}},
@@ -443,6 +485,12 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     assert.equal(editor.rows.get("a").method.value, "overview");
     assert.deepEqual(handler.capture(restored), saved);
     saved.expression = "sum_available((a<=110.6),(c>=0.6213))";
+    handler.restore(restored, saved);
+    assert.deepEqual(handler.capture(restored), saved);
+    const dates = ["01", "02"].map(month => ({collectionId: "weather", itemId: "rain", variable: "total",
+        time: `2025-${month}-01T00:00:00Z`}));
+    handler.refresh(restored, calculator.inputs.calculation, {rasters: dates});
+    saved.layers.forEach((layer, index) => { layer.source = dates[index]; });
     handler.restore(restored, saved);
     assert.deepEqual(handler.capture(restored), saved);
 });

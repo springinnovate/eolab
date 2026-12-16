@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 
 import { MapLayerController } from "../../src/map-layers/controller.js";
 import { ModelOutputLayers, artifactLayerKey } from "../../src/model-output-preview/controller.js";
+import { RasterPins } from "../../src/raster/pins.js";
 import { fileManifest, job } from "../../test-support/models/fixtures.js";
 import { MapLayerStyleEditor } from "../../src/map-layers/style-editor.js";
 import { LeafletLayerSet } from "../../src/map-layers/leaflet-layer-set.js";
@@ -6423,6 +6424,7 @@ test("Map layers distinguishes saved timeline and heat map copies from shared ra
     const h = visibleLayerFixture(async () => RASTER_STATISTICS, {
         publishRaster: async item => ({layerName: "eolab:result", bbox: item.bbox})});
     t.after(() => h.destroy());
+    const pins = new RasterPins({display: h.viewer.showSource, changed() {}});
     for (const [kind, shared, typeLabel] of [
         ["heat", false, "Saved · Private"],
         ["heat", true, "Raster"],
@@ -6431,13 +6433,23 @@ test("Map layers distinguishes saved timeline and heat map copies from shared ra
         ["observation", true, "Raster"],
         ["summary", true, "Raster"],
     ]) {
-        const source = {kind: "pinnedRaster", pinId: "a".repeat(32)};
-        const raster = {source, label: kind, bbox: [77,20,79,24], pin: {shared, metadata: {kind}}};
-        const record = await h.viewer.showSource(raster, {removed() {}}, {visible: false});
+        const pinId = "a".repeat(32);
+        const key = await pins.add({pinId, shared, metadata: {kind, name: "Rainfall", detail: "March",
+            grid: {bounds: [77,20,79,24]}}}, {visible: false});
         const [layer] = h.mapLayers.snapshots();
         assert.equal(layer.typeLabel, typeLabel);
         assert.equal(layer.sourceOrigin, shared ? "sharedPin" : "privatePin");
-        h.mapLayers.removeKey(record.entry.key);
+        assert.deepEqual(layer.source, {kind: "pinnedRaster", pinId});
+        if (!shared) {
+            const published = "b".repeat(32);
+            Object.assign(pins.layers.get(key), {shared: true, pinId: published});
+            const [updated] = h.mapLayers.snapshots();
+            assert.equal(updated.typeLabel, "Raster");
+            assert.equal(updated.sourceOrigin, "sharedPin");
+            assert.deepEqual(updated.source, {kind: "pinnedRaster", pinId: published});
+            assert.equal(layer.source.pinId, pinId);
+        }
+        h.mapLayers.removeKey(key);
     }
 });
 

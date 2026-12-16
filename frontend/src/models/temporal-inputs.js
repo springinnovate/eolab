@@ -2,6 +2,15 @@
 import { getTemporalMonthBoundaries, temporalPeriodError } from "../temporal-period.js";
 import { modelSourceKey } from "./raster-input.js";
 
+/** Identify a Timeline dataset across changes to the displayed variable or observation.
+ * @param {{collectionId:string,itemId:string}} source Dataset choice, observation or recorded interval.
+ * @return {string} Catalog identity for selecting the dataset in a period control.
+ * @throws {TypeError} If the Catalog identity is invalid.
+ */
+export function temporalDatasetKey({collectionId, itemId}) {
+    return modelSourceKey({collectionId, itemId});
+}
+
 /** Statistics accepted by the temporal_reduction input contract. */
 export const TEMPORAL_STATISTICS = [
     {value: "mean", label: "Mean"}, {value: "sum", label: "Sum of observation values"},
@@ -64,7 +73,7 @@ export function createTemporalDraft(datasets, statisticType, precipitation) {
 export function temporalSelectionError(temporal, reducer) {
     if (!temporal.datasetKey) return temporal.datasets.length ? "Choose a temporal dataset from Map layers." :
         "Add a temporal dataset from Catalog to Map layers, then choose it here.";
-    const selected = temporal.datasets.find(source => modelSourceKey(source) === temporal.datasetKey);
+    const selected = temporal.datasets.find(source => temporalDatasetKey(source) === temporal.datasetKey);
     if (selected?.analysisRestriction) return `${selected.analysisRestriction}. Choose another dataset.`;
     if (temporal.loading) return "Loading available variables and dates…";
     if (temporal.error) return temporal.error;

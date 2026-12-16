@@ -69,7 +69,7 @@ export function outputRasterSource(source, file, metadata) {
     const bbox = metadata.bounds;
     if (!bbox) throw new Error("This raster cannot be placed on the map. You can still download it from View runs.");
     if (bbox[0] >= bbox[2] || bbox[1] >= bbox[3]) throw new Error("This result crosses unsupported map bounds.");
-    return {source, version: metadata.version, bbox, capabilities: {pixels: metadata.capabilities.pixels.supported,
+    return {source, sourceOrigin: "runArtifact", version: metadata.version, bbox, capabilities: {pixels: metadata.capabilities.pixels.supported,
         statistics: metadata.capabilities.statistics.supported, calculations: true, modelInput: true}};
 }
 

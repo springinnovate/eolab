@@ -1594,7 +1594,7 @@ async function initializeCatalog(
         const metadata = await describeRasterSource(source);
         if (presentation.isCurrent?.() === false) return null;
         if (!metadata.bounds) throw new Error("This raster cannot be placed on the map. Choose a GeoTIFF with a valid geographic extent.");
-        const raster = {source, version: metadata.version, label: upload.name, bbox: metadata.bounds,
+        const raster = {source, sourceOrigin: "upload", version: metadata.version, label: upload.name, bbox: metadata.bounds,
             capabilities: {pixels: metadata.capabilities.pixels.supported, statistics: metadata.capabilities.statistics.supported,
                 calculations: true, modelInput: true}};
         const record = await rasterVisualization.showSource(raster, {
@@ -3459,7 +3459,8 @@ async function initializeCatalog(
             const title = document.createElement("h4");
             title.textContent = "Calculation settings";
             const settings = metadata ? createCatalogMetadataList(describePinnedSettings(metadata))
-                : modelsView.createCalculationSettings(record, {sourceDatasets: datasets, runs: processingJobs.jobs});
+                : modelsView.createCalculationSettings(record, {sourceDatasets: datasets, runs: processingJobs.jobs,
+                    rasterNames: models.mapRasterNames()});
             if (!metadata) {
                 const tool = document.createElement("dt");
                 tool.textContent = "Tool";

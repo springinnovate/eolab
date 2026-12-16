@@ -425,7 +425,7 @@ test("polygon downloads with the same extent keep each scope in the card and its
     }
 });
 
-test("recent downloads distinguish observations after their layer is gone", () => {
+test("recent downloads distinguish observations and saved rasters after their layer is gone", () => {
     const view = new RasterClipsView(new ClipControlDocument());
     for (const date of ["2024-05-01", "2024-05-02"]) {
         const job = {...ready, source: {collectionId: "eolab-temporal-datasets", itemId: "weather",
@@ -437,6 +437,10 @@ test("recent downloads distinguish observations after their layer is gone", () =
         const link = card.children.find(child => child.className === "downloads-actions").children[0];
         assert.equal(link.getAttribute("aria-label"), "Download GeoTIFF for " + heading);
     }
+    const source = {kind: "pinnedRaster", pinId: "c".repeat(32)};
+    const card = view.jobCard({...ready, source}, {sources: [], jobActions: new Set()});
+    assert.match(textOf(card), /Download details\s+Saved raster/);
+    assert.equal(card.children[0].textContent, ready.result.filename);
 });
 
 test("the limit uses the finished file for both the current and earlier downloads", async () => {

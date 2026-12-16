@@ -2412,9 +2412,8 @@ export function initializeRasterViewer(
             const variable = record.state.temporal?.item.properties["cube:variables"][selection.variable];
             const metadata = {source, bounds: record.state.item.bbox,
                 valueUnit: getRasterBandDisplayUnit(record.state.item),
-                sourceOrigin: selection ? "catalog" : source.kind === "pinnedRaster"
-                    ? (record.state.item.pin.shared ? "sharedPin" : "privatePin")
-                    : source.kind === "uploadedRaster" ? "upload" : source.kind === "runArtifact" ? "runArtifact" : "catalog",
+                sourceOrigin: selection ? "catalog" : record.state.item.sourceOrigin ?? "catalog",
+                ...(record.state.item.typeLabel && {typeLabel: record.state.item.typeLabel}),
                 canInfo: record.entry.item !== null || Boolean(record.state.lifecycle?.info),
                 ...(record.state.temporal ? {typeLabel: "Temporal raster", informationItem: record.state.temporal.item,
                     controls: record.state.temporal.controls.element,
@@ -2435,9 +2434,6 @@ export function initializeRasterViewer(
                     } : null} : {}),
                 group: record.state.item.group,
                 capabilities: record.state.item.capabilities ?? {pixels: true, statistics: true, calculations: true, modelInput: true}};
-            if (source.kind === "pinnedRaster") {
-                metadata.typeLabel = record.state.item.pin.shared ? "Raster" : "Saved · Private";
-            }
             let presentationStyle = record.state.rasterStyle;
             if (record.state.appearanceMode === "categorical") {
                 return {

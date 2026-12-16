@@ -14,7 +14,7 @@ import { buildOutputNames } from "./output-names.js";
 import { getModelSetupIntegration } from "./model-setup.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { buildToolIntroduction, groupToolChoices, toolDiagram } from "./tool-library.js";
-import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult } from "./temporal-inputs.js";
+import { describeTemporalInterval, describeTemporalReduction, describeTemporalResult, temporalDatasetKey } from "./temporal-inputs.js";
 
 const UPLOADED_REFERENCE_RULE = "1 marks a reference site. 0 and NoData exclude a cell.";
 const CATALOG_REFERENCE_RULE = "Nonzero cells inside the analysis area are reference sites, including negative values. Excludes NoData and nonfinite values.";
@@ -66,15 +66,20 @@ function savedMaskName(source, names) {
     return names?.get(source.uploadId) ?? `Mask ending in ${source.uploadId.slice(-8)} (name unavailable)`;
 }
 
-/** Describe a saved raster using its Catalog identity, private upload origin or completed-run label.
- * @param {Object} source Catalog, uploaded raster or owned run-file reference.
- * @param {Object} state Loaded run statuses, artifact manifests and exact Catalog titles.
+/** Describe a recorded raster input in run and layer details.
+ * @param {Object} source Path-free raster reference captured with the calculation.
+ * @param {Object} state Map input names, run statuses, artifact manifests and exact Catalog titles.
  * @return {string} Readable source identity without a filesystem path.
+ * @throws {TypeError} If the source identity is malformed.
  */
 function describeModelRaster(source, state) {
     if (source.kind === "uploadedRaster") return "Uploaded by you · Raster mask";
+    if (source.collectionId) {
+        const title = state.sourceDatasets?.get(temporalDatasetKey(source))?.properties?.title ?? `${source.collectionId} / ${source.itemId}`;
+        return source.time ? `${title} · ${source.variable} · ${source.time}` : title;
+    }
     if (source.kind !== "runArtifact") {
-        return state.sourceDatasets?.get(modelSourceKey(source))?.properties?.title ?? `${source.collectionId} / ${source.itemId}`;
+        return state.rasterNames?.get(modelSourceKey(source)) ?? `Saved raster ending in ${source.pinId.slice(-8)} (name unavailable)`;
     }
     const run = state.runs.find(value => value.jobId === source.jobId);
     const file = run?.artifacts?.files.find(value => value.artifactId === source.artifactId);
