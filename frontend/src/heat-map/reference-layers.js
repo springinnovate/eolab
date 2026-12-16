@@ -1,6 +1,6 @@
-/** Keep vector visibility local to one visit to heat map mode. */
+/** Keep reference visibility local to one visit to heat map mode. */
 
-/** @typedef {{key:string,label:string,visible:boolean,opacity:number,legend:Object}} ReferenceLayer */
+/** @typedef {{key:string,label:string,visible:boolean,opacity:number,legend:Object,canShowAsReference?:boolean}} ReferenceLayer */
 
 /** Display independent reference switches without changing the ordinary layer stack or raster inputs. */
 export class HeatMapReferences {
@@ -29,7 +29,7 @@ export class HeatMapReferences {
     }
 
     /** Create a switch with the layer’s ordinary visibility as its initial value.
-     * @param {boolean} visible Whether the vector was visible on entry.
+     * @param {boolean} visible Whether the layer was visible on entry.
      * @return {{label:HTMLLabelElement,input:HTMLInputElement,symbol:HTMLSpanElement,name:HTMLSpanElement}} Reusable row controls.
      */
     createRow(visible) {
@@ -44,15 +44,16 @@ export class HeatMapReferences {
         return {label, input, symbol, name};
     }
 
-    /** Reconcile membership, styling and order while preserving each retained switch and its focus.
-     * @param {ReferenceLayer[]} layers Vector snapshots in map order. Pass an empty list on exit.
+    /** Offer layers that support independent display, preserving each retained switch and its focus.
+     * @param {ReferenceLayer[]} layers Map snapshots in drawing order. Pass an empty list on exit.
      * @return {void} Removed choices are discarded so reentry starts with ordinary visibility.
      */
     setLayers(layers) {
+        const references = layers.filter(layer => layer.canShowAsReference);
         const previous = this.rows;
         this.rows = new Map();
-        this.section.hidden = layers.length === 0;
-        for (const [index, layer] of layers.entries()) {
+        this.section.hidden = references.length === 0;
+        for (const [index, layer] of references.entries()) {
             const row = previous.get(layer.key) ?? this.createRow(layer.visible);
             this.rows.set(layer.key, row);
             row.name.textContent = layer.label;

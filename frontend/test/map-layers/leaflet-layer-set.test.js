@@ -309,6 +309,7 @@ test("reference toggles reuse the selected composite and respect rendering avail
         key, visible: key !== "places", opacity: 0.7, available: true,
         descriptor: {layerName: key, styleName: "style-" + key},
     }));
+    rows.push({key: "drawing", visible: false, opacity: 0.45, available: true, descriptor: null});
     for (const row of rows) layers.add(row.key, createLayer(), row);
     layers.render(rows);
     const ordinary = stacks.at(-1);
@@ -322,6 +323,11 @@ test("reference toggles reuse the selected composite and respect rendering avail
     assert.deepEqual(map.attached, new Set([places, rivers]));
     assert.ok(places.zIndex > rivers.zIndex);
     assert.equal(places.opacity, 0.7);
+    const drawing = layers.get("drawing");
+    layers.setDisplayOverlays(["rivers", "drawing"]);
+    assert.deepEqual(map.attached, new Set([rivers, drawing]), "selected local geometry stays beside published references");
+    assert.ok(rivers.zIndex > drawing.zIndex);
+    assert.equal(drawing.opacity, 0.45);
     layers.setDisplayOverlays(["places"]);
     assert.deepEqual(map.attached, new Set([places]));
     assert.equal(stacks.length, updates, "leave the prepared heat tiles alone");

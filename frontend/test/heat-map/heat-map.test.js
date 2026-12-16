@@ -5,6 +5,7 @@ import {calculateHeatCounts, classifyHeatCounts, heatCutoff, heatMapSubmission, 
 import {HeatMapView} from "../../src/heat-map/heat-map-view.js";
 import {FakeRasterControlDocument} from "../../test-support/raster/fake-controls-document.js";
 import {HeatMapController} from "../../src/heat-map/heat-map-controller.js";
+import {HeatMapReferences} from "../../src/heat-map/reference-layers.js";
 import {MAX_TILE_BATCHES} from "../../src/map-tiles.js";
 
 const source = i => ({collectionId:"flood", itemId:"band-" + i});
@@ -61,6 +62,36 @@ test("collapsed rows distinguish estimated percentiles from entered values and m
     assert.equal(card.querySelector('[type="checkbox"]').disabled, true);
     assert.equal(card.querySelector(".raster-histogram-summary-select").disabled, true);
     assert.equal(status.textContent, "Analysis disabled");
+});
+
+test("reference switches follow map order and keep independent visibility until exit", () => {
+    const doc = new FakeRasterControlDocument();
+    doc.getElementById = id => doc.querySelector("#" + id);
+    const selections = [];
+    const references = new HeatMapReferences(doc, () => null, keys => selections.push(keys));
+    const list = doc.getElementById("heat-reference-list");
+    const drawing = {key: "d", label: "Survey", visible: false, canShowAsReference: true};
+    const boundary = {key: "b", label: "Boundary", visible: true, canShowAsReference: true};
+    const raster = {key: "r", label: "Rain", visible: true};
+    references.setLayers([drawing, raster, boundary]);
+    assert.deepEqual(selections.at(-1), ["b"]);
+    const [toggle, other] = list.querySelectorAll("input");
+    assert.equal(toggle.getAttribute("aria-label"), "Survey visible");
+    assert.equal(other.getAttribute("aria-label"), "Boundary visible");
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change"));
+    assert.deepEqual(selections.at(-1), ["d", "b"]);
+    references.setLayers([boundary, {...drawing, label: "Transects"}]);
+    assert.deepEqual(selections.at(-1), ["b", "d"]);
+    assert.equal(toggle.getAttribute("aria-label"), "Transects visible");
+    references.setLayers([drawing]);
+    assert.deepEqual(selections.at(-1), ["d"]);
+    references.setLayers([{...drawing, key: "new", label: "Sites", visible: true}, drawing]);
+    assert.deepEqual(selections.at(-1), ["new", "d"]);
+    assert.equal(list.querySelectorAll("input").length, 2);
+    references.setLayers([]);
+    references.setLayers([drawing]);
+    assert.deepEqual(selections.at(-1), []);
 });
 
 test("empty Heat map recommends only available raster sources", () => {

@@ -55,6 +55,7 @@ test("run artifacts use ordinary vector metadata, style actions and owner lifecy
   assert.deepEqual(described.selection, {...described.source, layerName: "processed"});
   assert.deepEqual(described.numericFields.map(field => field.name), ["region_code", "score"]);
   assert.equal(adapter.snapshot(record).canFilter, true);
+  assert.equal(adapter.snapshot(record).canShowAsReference, true);
   await adapter.applyStyle(record, {...PUBLICATION.style, fillColor: "#00ff00"});
   assert.equal(fixture.wmsCalls[0].layer.styleRequests[0].styles, "vector-style-0123456789abcdef01234567-aaaaaaaaaaaa");
   const copied = adapter.copyLayerForUndo(record);
@@ -210,6 +211,7 @@ test("vector map-layer adapter owns publication, WMS, legend, and optional fit",
   assert.deepEqual(fitted.adapter.snapshot(record), {
     datasetKind: "vector",
     sourceOrigin: "catalog",
+    canShowAsReference: true,
     canInfo: true,
     canFilter: true,
     canEditFieldDisplay: true,
