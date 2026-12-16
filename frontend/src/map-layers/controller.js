@@ -1338,7 +1338,9 @@ export class MapLayerController {
     }
 
     /**
-     * Update a layer's exhausted-tile warning without restarting map rendering.
+     * Show or clear a layer's tile warning without restarting rendering.
+     * A grid failure uses the adapter message because only per-image recovery
+     * offers the map's Retry missing tiles action.
      * @param {string} key Retained map-layer key; obsolete keys are ignored.
      * @param {import('./tile-recovery.js').MapTileStatus} status Current visible tile counts.
      * @return {void}
@@ -1346,9 +1348,12 @@ export class MapLayerController {
     updateTileStatus(key, status) {
         const record = this.records.get(key);
         if (!record || this.destroyed) return;
-        const error = status.failed > 0
-            ? `${status.failed} map tile${status.failed === 1 ? "" : "s"} could not be loaded. Use Retry missing tiles on the map.`
-            : null;
+        let error = null;
+        if (status.phase === "error") {
+            error = record.adapter.tileErrorMessage;
+        } else if (status.failed > 0) {
+            error = `${status.failed} map tile${status.failed === 1 ? "" : "s"} could not be loaded. Use Retry missing tiles on the map.`;
+        }
         if (record.error === error) return;
         record.error = error;
         this.view.render(this.snapshots(), this.presentationActiveKey);

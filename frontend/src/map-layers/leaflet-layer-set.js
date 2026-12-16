@@ -368,11 +368,12 @@ export class LeafletLayerSet {
             this.#renderWithLocalLayers();
             return;
         }
-        this.#clearLocalTileRecovery();
         if (this.individualRenderingKeys !== null) {
+            this.showingLocalLayers = false;
             this.#prepareIndividualRendering();
             return;
         }
+        this.#clearLocalTileRecovery();
         this.#cancelPendingIndividualRendering();
         for (const record of this.layers.values()) {
             this.#removeDrawnFrame(record);
@@ -455,7 +456,7 @@ export class LeafletLayerSet {
         }
     }
 
-    /** Retry failed visible independent tiles without reloading successful ones. @return {void} */
+    /** Retry missing overlay images or restart a failed comparison as a pair. @return {void} */
     retryFailedTiles() {
         for (const [layer, {key, recovery}] of this.localTileRecovery) {
             if (this.#require(key).layer === layer) recovery.retryFailedTiles();
@@ -474,9 +475,12 @@ export class LeafletLayerSet {
         return this.localTileRecovery.has(this.layers.get(key)?.layer);
     }
 
-    /** Observe selected published grids and reveal range rasters as their tiles arrive.
-     * @param {Set<string>} selected Layer keys to attach in this display. @return {void} */
-    #watchLocalTiles(selected) {
+    /** Track visible failures for each selected grid. Only the failed grids redraw before a pair appears.
+     * @param {Set<string>} selected Layer keys to attach in this display.
+     * @param {{paired?:boolean}} [options] Leave redraws and frame changes to the paired transition when paired.
+     * @return {void}
+     */
+    #watchLocalTiles(selected, {paired = false} = {}) {
         if (!this.tileStatus) return;
         const watched = new Set();
         for (const {key, descriptor} of this.rendering) {
@@ -484,16 +488,24 @@ export class LeafletLayerSet {
             const record = this.#require(key), layer = record.layer;
             watched.add(layer);
             if (record.drawnFrame) watched.add(record.drawnFrame.layer);
-            if (!this.localTileRecovery.has(layer)) {
+            if (this.localTileRecovery.get(layer)?.paired !== paired) {
+                this.#removeLocalTileRecovery(layer);
                 // A grid arriving from paired mode needs an observable tile cycle.
-                if (record.attached) {
+                if (record.attached && !paired) {
                     this.leafletMap.removeLayer(layer);
                     record.attached = false;
                     if (record.drawnFrame?.layer === layer) record.drawnFrame = null;
                 }
-                const watch = {key, status: {phase: "loading", total: 0, loaded: 0, failed: 0}};
+                const watch = {key, paired, status: {phase: "loading", total: 0, loaded: 0, failed: 0}};
                 watch.recovery = new TileRecovery(this.leafletMap, layer, status => {
                     watch.status = status;
+                    if (paired) {
+                        // Detaching a failed pair unloads all its images. Keep the warning until recovery.
+                        if (record.layer !== layer || !record.attached) return;
+                        if (status.failed) this.tileStatus.onLayerStatus(key, {...status, phase: "error"});
+                        else if (status.phase === "complete") this.tileStatus.onLayerStatus(key, status);
+                        return;
+                    }
                     if (record.layer === layer) {
                         if ((status.loaded > 0 && record.frame?.observation?.range) ||
                             (status.phase === "complete" && (watch.recovery.hasLoadedTilesInView || this.#heldFrame(record)))) {
@@ -502,7 +514,7 @@ export class LeafletLayerSet {
                         this.tileStatus.onLayerStatus(key, status);
                     }
                     this.#reportLocalTileStatus();
-                });
+                }, {observeOnly: paired});
                 this.localTileRecovery.set(layer, watch);
             }
             this.localTileRecovery.get(layer).recovery.refresh();
@@ -627,6 +639,7 @@ export class LeafletLayerSet {
         this.individualRenderingGeneration += 1;
         this.#cancelPendingIndividualRendering();
         const selected = new Set(keys);
+        this.#watchLocalTiles(selected, {paired: true});
         for (const [key, record] of this.layers) {
             if (!selected.has(key)) this.#removeDrawnFrame(record);
             if (!selected.has(key) && record.attached) {
@@ -694,8 +707,11 @@ export class LeafletLayerSet {
             if (this.#require(key).layer.isLoading()) return;
         }
         if (pending.failed.size > 0) {
-            if (this.#retryFailedIndividualLayers(pending)) return;
-            this.#failIndividualRendering(generation);
+            // Let both grids report their final tile counts before a redraw or removal discards the images.
+            queueMicrotask(() => {
+                if (this.pendingIndividualRendering !== pending || !pending.failed.size) return;
+                if (!this.#retryFailedIndividualLayers(pending)) this.#failIndividualRendering(generation);
+            });
             return;
         }
         this.#removePendingIndividualListeners(pending);

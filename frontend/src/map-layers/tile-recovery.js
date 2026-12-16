@@ -1,6 +1,6 @@
 /** Track and retry visible images in one Leaflet tile grid. */
 
-// One browser retry schedule for both individual and composite WMS layers.
+// Per-image retry schedule for grids without their own recovery policy.
 // Server queue wait limits are configured separately through environment variables.
 // Immediate busy responses retry at 1, 5, 15, 30, and 60 seconds.
 // Time spent awaiting each HTTP response is additional to these delays.
@@ -11,7 +11,7 @@ const RETRY_DELAYS_MILLISECONDS = Object.freeze([1000, 4000, 10000, 15000, 30000
  * @property {"idle"|"preparing"|"loading"|"retrying"|"complete"|"incomplete"|"error"} phase Rendering state.
  * @property {number} total Tiles intersecting the current viewport.
  * @property {number} loaded Successfully loaded visible tiles, including transparent images.
- * @property {number} failed Visible tiles whose automatic retries are exhausted.
+ * @property {number} failed Visible failures with no per-image retry pending.
  * @property {string} [message] Optional preparation error.
  */
 
@@ -23,11 +23,13 @@ export class TileRecovery {
      * @param {Object} layer Leaflet WMS layer with public tile events and optional
      * reloadTile(image) transport for requests that cannot reload an image URL.
      * @param {(status:MapTileStatus)=>void} onStatus Current-view status observer.
+     * @param {{observeOnly?:boolean}} [options] Report visible tile counts without retrying images when the grid owner handles retries.
      */
-    constructor(map, layer, onStatus) {
+    constructor(map, layer, onStatus, {observeOnly = false} = {}) {
         this.map = map;
         this.layer = layer;
         this.onStatus = onStatus;
+        this.observeOnly = observeOnly;
         this.tiles = new Map();
         /** Whether a loaded tile covers the viewport, including one Leaflet retains during a zoom. @type {boolean} */
         this.hasLoadedTilesInView = false;
@@ -56,9 +58,9 @@ export class TileRecovery {
         map.on("moveend zoomend", this.onMove);
     }
 
-    /** Retry exhausted visible tiles without replacing successful neighbors. @return {void} */
+    /** Retry exhausted visible images unless the grid owner handles retries. @return {void} */
     retryFailedTiles() {
-        if (this.destroyed) return;
+        if (this.destroyed || this.observeOnly) return;
         for (const [tile, record] of this.tiles) {
             if (record.phase !== "failed" || !this.isVisible(record)) continue;
             record.attempts = 0;
@@ -79,9 +81,9 @@ export class TileRecovery {
     }
 
     /**
-     * Retry a failed visible image up to five times with increasing delays.
-     * Exhausted tiles remain available for manual retry; leaving the view cancels
-     * pending retry timers.
+     * Record a failed image and, when enabled, retry it up to five times while visible.
+     * Leaving the view cancels pending timers. In observation mode the grid owner
+     * decides when to retry.
      * @param {HTMLImageElement} tile Failed image.
      * @return {void}
      */
@@ -89,7 +91,7 @@ export class TileRecovery {
         const record = this.tiles.get(tile);
         if (this.destroyed || !record || record.timer !== null) return;
         record.phase = "failed";
-        if (this.isVisible(record) && record.attempts < RETRY_DELAYS_MILLISECONDS.length) {
+        if (!this.observeOnly && this.isVisible(record) && record.attempts < RETRY_DELAYS_MILLISECONDS.length) {
             record.phase = "retrying";
             record.timer = setTimeout(() => {
                 record.timer = null;

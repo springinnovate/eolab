@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
 import { LeafletLayerSet } from "../../src/map-layers/leaflet-layer-set.js";
@@ -33,6 +34,84 @@ test("tile recovery updates and clears warnings without republishing layers or r
     controller.leafletLayers.render = () => {};
     controller.destroy();
 });
+
+for (const retryFails of [false, true]) {
+    test(`2D layer warning ${retryFails ? "stays when the retry still misses a tile" : "clears after a successful retry"}`, async t => {
+        const map = Object.assign(new EventEmitter(), createMap(), {
+            getZoom: () => 1,
+            getPixelBounds: () => ({min: {x: 0, y: 0}, max: {x: 512, y: 256}}),
+        });
+        const view = createView();
+        const leafletLayers = new LeafletLayerSet(map, {update() {}, clear() {}}, {
+            onStatus() {},
+            onLayerStatus: (key, status) => controller.updateTileStatus(key, status),
+        });
+        const controller = new MapLayerController({leafletMap: map, view, leafletLayers});
+        t.after(() => controller.destroy());
+        const adapter = createAdapter("Raster");
+        const {createLayer} = adapter;
+        adapter.createLayer = (record, onTileError) => {
+            const grid = Object.assign(new EventEmitter(), createLayer(record, onTileError), {
+                loading: true, redraws: 0,
+                isLoading: () => grid.loading,
+                getTileSize: () => ({x: 256, y: 256}),
+                redraw() { grid.loading = true; grid.redraws++; },
+            });
+            grid.once("tileerror", onTileError);
+            grid.on("load", () => { grid.loading = false; });
+            return grid;
+        };
+        const x = catalogItem("future"), y = catalogItem("historical");
+        await controller.show(x, adapter);
+        await controller.show(y, adapter);
+        controller.setIndividualRendering([getCatalogItemKey(x), getCatalogItemKey(y)]);
+        const xGrid = controller.getLeafletLayer(getCatalogItemKey(x));
+        const yGrid = controller.getLeafletLayer(getCatalogItemKey(y));
+        /** Read the warning shown for the historical layer. @return {string|null} Current row error. */
+        const warning = () => view.layers.find(layer => layer.item === y).error;
+        const coords = {x: 0, y: 0, z: 1};
+        const right = {tile: {}, coords: {...coords, x: 1}};
+        // Both axes need the first retry. The last grid to finish always recovers.
+        for (const grid of [yGrid, xGrid]) {
+            grid.left = {tile: {}, coords};
+            grid.emit("tileloadstart", grid.left);
+            grid.emit("tileerror", grid.left);
+            grid.emit("load");
+        }
+        await Promise.resolve();
+        for (const grid of [yGrid, xGrid]) {
+            assert.equal(grid.redraws, 1);
+            grid.emit("tileunload", grid.left);
+            grid.left = {tile: {}, coords};
+            grid.emit("tileloadstart", grid.left);
+        }
+        assert.equal(warning(), adapter.tileErrorMessage);
+        yGrid.emit("tileloadstart", right);
+        await Promise.resolve();
+        assert.equal(warning(), adapter.tileErrorMessage, "starting the retry has not filled the gap");
+        yGrid.emit(retryFails ? "tileerror" : "tileload", yGrid.left);
+        yGrid.emit("tileload", right);
+        yGrid.emit("load"); // Leaflet also ends an unsuccessful batch with load.
+        xGrid.emit("tileload", xGrid.left);
+        xGrid.emit("load");
+        await Promise.resolve();
+        assert.equal(warning(), retryFails ? adapter.tileErrorMessage : null);
+        assert.equal(view.layers.find(layer => layer.item === x).error, null, "the other grid recovered");
+        if (retryFails) return;
+
+        // The same grid stays attached when the user pans after the comparison appears.
+        yGrid.emit("tileunload", yGrid.left);
+        const missing = {tile: {}, coords};
+        yGrid.emit("tileloadstart", missing);
+        yGrid.emit("tileerror", missing);
+        yGrid.emit("load");
+        await Promise.resolve();
+        assert.equal(warning(), adapter.tileErrorMessage, "a later failure still reaches this row");
+        yGrid.emit("tileunload", missing);
+        await Promise.resolve();
+        assert.equal(warning(), null, "the failed image left the view");
+    });
+}
 
 test("initial opacity applies on first display and leaves retained and saved views alone", async () => {
     const controller = new MapLayerController({leafletMap: createMap(), view: createView()});
