@@ -518,19 +518,20 @@ export class SavedMapViewController {
     }
 
     /**
-     * Review current provider terms and any loss of password protection, even for
-     * a map with only drawings left.
+     * Review the same selected layers after each key change and confirm any
+     * removal of password protection, even for a map with only drawings left.
      * @param {Object} view Captured map document.
      * @param {boolean} editing Whether the destination already exists.
      * @param {boolean} passwordProtected Whether the destination currently requires a password.
-     * @return {Promise<Object|undefined|null>} Access confirmation, undefined for unchanged
+     * @return {Promise<import("./sharing-dialogs.js").SharingDecision>} Access confirmation, undefined for unchanged
      * public access, or null on cancel.
      * @throws {Error} If the server cannot review the datasets.
      */
     async #reviewSharing(view, editing, passwordProtected) {
         const review = await this.publicationApi.review(view);
         if (!review.datasets.length && !passwordProtected) return undefined;
-        return this.view.reviewMapSharing(review, editing, passwordProtected);
+        return this.view.reviewMapSharing(review, editing, passwordProtected,
+            () => this.publicationApi.review(view));
     }
 
     /**

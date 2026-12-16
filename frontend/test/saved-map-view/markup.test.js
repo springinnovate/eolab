@@ -39,6 +39,9 @@ test("map publishers can tell who gets dataset access and which link to share", 
   const consent = markup.match(/<input name="confirmed" type="checkbox">\s*([^<]+)/)?.[1];
   assert.equal(consent, "I have permission to share the listed datasets with anyone who has the map link and password.");
   assert.match(markup, /<ul id="shared-map-blocker-reasons">/);
+  assert.match(markup, /<label for="shared-map-access-key">Access key<\/label>/);
+  assert.match(markup, /<textarea id="shared-map-access-key"[^>]*autocomplete="off"[^>]*spellcheck="false"/);
+  assert.match(markup, /<button type="button" data-use-key>Use key<\/button>/);
   assert.match(markup, /aria-describedby="shared-map-blocker-reasons">Publish map<\/button>/);
   assert.match(markup, /<label>Shared map link<input id="publish-map-url"/);
   assert.match(markup, /<label>Private edit link<input id="publish-map-edit-link"/);

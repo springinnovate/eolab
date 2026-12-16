@@ -371,8 +371,14 @@ test("sharing review names every blocker beside the action and clears them on th
   dialog.querySelector = () => form;
   const controls = new Map([
     ["[data-datasets]", doc.createElement("ul")],
+    ["[data-licenses]", doc.createElement("details")],
     ["#shared-map-blockers", doc.createElement("div")],
     ["#shared-map-blocker-reasons", doc.createElement("ul")],
+    ["[data-key-entry]", doc.createElement("div")],
+    ["[data-access-key]", doc.createElement("textarea")],
+    ["[data-use-key]", doc.createElement("button")],
+    ["[data-recheck]", doc.createElement("button")],
+    ["[data-key-status]", doc.createElement("p")],
     ["[data-restricted]", doc.createElement("div")],
     ["[data-remove-password]", doc.createElement("p")],
     ["#shared-map-review-heading", doc.createElement("h2")],
@@ -386,17 +392,47 @@ test("sharing review names every blocker beside the action and clears them on th
   form.reset = () => { confirmed.checked = false; password.value = ""; };
 
   const eligible = { title: "Forest cover", licenses: [], actions: ["view"], blocker: null };
-  const provider = { ...eligible, title: "Routes", blocker: "Sharing is turned off." };
-  const missingKey = { ...eligible, title: "Wetlands", blocker: "Enter a sharing key." };
-  const review = { datasets: [provider, eligible, missingKey], password_required: true, review_id: "review" };
+  const provider = { ...eligible, title: "Routes", layer_names: ["Routes"], needs_access_key: false, blocker: "Sharing is turned off." };
+  const missingKey = { ...eligible, title: "Wetlands", layer_names: ["Study area", "Risk heat map"],
+    needs_access_key: true, blocker: "Enter a publishing key." };
+  const another = {...missingKey, title: "Waterways", layer_names: ["Waterways"]};
+  const review = { datasets: [provider, eligible, missingKey, another], password_required: true, review_id: "review" };
   const notice = controls.get("#shared-map-blockers");
   const reasons = controls.get("#shared-map-blocker-reasons");
   const fields = controls.get("[data-restricted]");
   const submit = controls.get('button[type="submit"]');
-  const blocked = view.reviewMapSharing(review, false, false);
+  const key = controls.get("[data-access-key]"), use = controls.get("[data-use-key]");
+  const entry = controls.get("[data-key-entry]"), status = controls.get("[data-key-status]");
+  const retry = controls.get("[data-recheck]");
+  const keys = [];
+  view.useAccessKey = async block => {
+    keys.push(block);
+    if (block === "incorrect") throw new Error("Invalid access key.");
+    return null;
+  };
+  let checks = 0;
+  const blocked = view.reviewMapSharing(review, false, false, async () => {
+    checks++;
+    return {...review, datasets: [provider, eligible]};
+  });
   assert.deepEqual(reasons.children.map(item => item.textContent), [
-    "Routes — Sharing is turned off.", "Wetlands — Enter a sharing key.",
+    "Sharing is turned off.", "Enter a publishing key.",
   ]);
+  assert.deepEqual(reasons.children[1].children[0].children.map(item => item.textContent),
+    ["Study area (from Wetlands)", "Risk heat map (from Wetlands)", "Waterways"]);
+  assert.equal(controls.get("[data-licenses]").open, false);
+  assert.equal(entry.hidden, false);
+  key.value = "incorrect";
+  await use.onclick();
+  assert.equal(status.textContent, "Invalid access key.");
+  assert.equal(key.value, "");
+  assert.equal(checks, 0);
+  key.value = "partial";
+  await use.onclick();
+  assert.equal(entry.hidden, true);
+  assert.equal(checks, 1);
+  assert.equal(reasons.children.length, 1);
+  assert.equal(reasons.children[0].children[0].children[0].textContent, "Routes");
   assert.equal(notice.hidden, false);
   assert.equal(submit.disabled, true);
   assert.equal(fields.hidden, true);
@@ -407,7 +443,43 @@ test("sharing review names every blocker beside the action and clears them on th
   controls.get("[data-cancel]").onclick();
   assert.equal(await blocked, null);
 
+  const updated = view.reviewMapSharing({...review, datasets: [missingKey]}, true, true, async () => {
+    if (++checks === 2) throw new Error("Review unavailable.");
+    return {...review, datasets: [eligible], review_id: "new"};
+  });
+  key.value = "administrator";
+  await use.onclick();
+  assert.equal(submit.disabled, true);
+  assert.equal(retry.hidden, false);
+  await retry.onclick();
+  assert.deepEqual(keys, ["incorrect", "partial", "administrator"]);
+  assert.equal(controls.get("[data-licenses]").open, true);
+  assert.equal(dialog.open, true);
+  assert.equal(notice.hidden, true);
+  assert.equal(submit.disabled, false);
+  assert.equal(confirmed.required, true);
+  assert.equal(confirmed.checked, false);
+  assert.equal(password.required, false);
+  confirmed.checked = true;
+  form.onsubmit({preventDefault() {}});
+  assert.deepEqual(await updated, {confirmed: true, review_id: "new"});
+
+  let finishKey;
+  view.useAccessKey = () => new Promise(resolve => { finishKey = resolve; });
+  const canceled = view.reviewMapSharing(review, true, true, async () => {
+    checks++;
+    return review;
+  });
+  key.value = "delayed";
+  const pending = use.onclick();
+  assert.equal(use.disabled, true);
+  controls.get("[data-cancel]").onclick();
+  assert.equal(await canceled, null);
   const allowed = view.reviewMapSharing({ ...review, datasets: [eligible] }, false, false);
+  finishKey(null);
+  await pending;
+  assert.equal(checks, 3);
+  assert.equal(status.textContent, "");
   assert.equal(notice.hidden, true);
   assert.equal(reasons.children.length, 0);
   assert.equal(submit.disabled, false);

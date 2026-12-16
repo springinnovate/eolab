@@ -718,8 +718,10 @@ test("a shared view can replace a different protected map or publish a new indep
   const token = "c".repeat(64), link = `${original.viewer.origin}/maps/park/edit#${token}`;
   const visitorControls = {version: 1, choices: {catalog: false, workspacePanels: false}};
   let position, decision = null, stale = true;
-  view.reviewMapSharing = async (_review, editing, protectedMap) => {
+  const reviewedViews = [];
+  view.reviewMapSharing = async (_review, editing, protectedMap, reviewAgain) => {
     reviews.push([editing, protectedMap]);
+    if (reviews.length === 1) await reviewAgain();
     return decision;
   };
   const controller = createController({view, namedMapSlug: "source", restoreSharedMap: true,
@@ -730,6 +732,7 @@ test("a shared view can replace a different protected map or publish a new indep
       if (url === "/api/saved-maps/source") return Response.json({slug: "source", title: "Source", view: original});
       if (url.endsWith("/review")) {
         assert.equal(options.headers.Authorization, undefined);
+        reviewedViews.push(JSON.parse(options.body));
         return Response.json({datasets: [], password_required: false});
       }
       if (options.method === "GET") {
@@ -756,6 +759,8 @@ test("a shared view can replace a different protected map or publish a new indep
   const fields = {title: "New park", subtitle: "", slug: "ignored", visitorControls};
   await controller.publishMap(fields);
   assert.deepEqual(reviews, [[true, true]]);
+  assert.equal(reviewedViews.length, 2);
+  assert.deepEqual(reviewedViews[1], reviewedViews[0]);
   assert.deepEqual(writes, [], "declining password removal must cancel the replacement");
   decision = {confirmed: true, remove_password: true, review_id: "review"};
   await controller.publishMap(fields);

@@ -1,4 +1,4 @@
-/** License review and password entry for a single published map. */
+/** Review map publication permissions and open password-protected maps. */
 import { safeCatalogHttpReference } from "../catalog-curated-metadata.js";
 
 const actionLabels = { view: "View on the map", analyze: "Analyze", downloads: "Download source data" };
@@ -9,19 +9,25 @@ const actionLabels = { view: "View on the map", analyze: "Analyze", downloads: "
  * @property {Array<{summary:string, url:string|null}>} licenses Terms recorded for this dataset.
  * @property {Array<keyof typeof actionLabels>} actions Uses available to map visitors.
  * @property {string|null} blocker Reason this dataset cannot be shared, when applicable.
+ * @property {string[]} layer_names Included layers using this blocked dataset.
+ * @property {boolean} needs_access_key Whether this browser can use a key to resolve the blocker.
  */
 
 /**
- * Show each dataset's sharing terms and confirm any change to who can open the map.
+ * @typedef {{datasets:ReviewedDataset[], password_required:boolean, review_id:string}} PublicationReview
+ * @typedef {{confirmed:boolean, review_id:string, password?:string, remove_password?:boolean}|undefined|null} SharingDecision
+ */
+
+/**
+ * Replace the dataset disclosures and reset consent to match the latest review.
  * @param {Document} doc Authoring page.
- * @param {{datasets:ReviewedDataset[], password_required:boolean, review_id:string}} review Server decision for the captured map.
+ * @param {HTMLDialogElement} dialog Map review dialog.
+ * @param {PublicationReview} review Server decision for the captured map.
  * @param {boolean} editing Whether the publisher is updating an existing map.
  * @param {boolean} passwordProtected Whether the saved revision requires a password.
- * @return {Promise<{confirmed:boolean, review_id:string, password?:string, remove_password?:boolean}|undefined|null>}
- * Access confirmation, undefined for unchanged public access, or null on cancel.
+ * @return {void}
  */
-export function reviewMapSharing(doc, review, editing, passwordProtected) {
-    const dialog = doc.querySelector("#shared-map-review");
+function showPublicationReview(doc, dialog, review, editing, passwordProtected) {
     const form = dialog.querySelector("form");
     const list = form.querySelector("[data-datasets]");
     const blockerNotice = form.querySelector("#shared-map-blockers");
@@ -30,6 +36,7 @@ export function reviewMapSharing(doc, review, editing, passwordProtected) {
     const { password, confirmed } = form.elements;
     list.replaceChildren();
     blockerReasons.replaceChildren();
+    const layersByReason = new Map();
     for (const dataset of review.datasets) {
         const item = doc.createElement("li");
         const title = doc.createElement("strong");
@@ -50,9 +57,20 @@ export function reviewMapSharing(doc, review, editing, passwordProtected) {
             item.append(line);
         }
         if (dataset.blocker) {
-            const reason = doc.createElement("li");
-            reason.textContent = `${dataset.title} — ${dataset.blocker}`;
-            blockerReasons.append(reason);
+            let layers = layersByReason.get(dataset.blocker);
+            if (!layers) {
+                const reason = doc.createElement("li");
+                reason.textContent = dataset.blocker;
+                layers = doc.createElement("ul");
+                layersByReason.set(dataset.blocker, layers);
+                reason.append(layers);
+                blockerReasons.append(reason);
+            }
+            for (const name of dataset.layer_names) {
+                const layer = doc.createElement("li");
+                layer.textContent = name === dataset.title ? name : `${name} (from ${dataset.title})`;
+                layers.append(layer);
+            }
         } else {
             const uses = doc.createElement("p");
             uses.textContent = dataset.actions.map(action => actionLabels[action]).join(" · ");
@@ -61,7 +79,7 @@ export function reviewMapSharing(doc, review, editing, passwordProtected) {
         list.append(item);
     }
     form.reset();
-    const hasBlockers = review.datasets.some(dataset => dataset.blocker);
+    const hasBlockers = layersByReason.size > 0;
     const needsConsent = review.password_required && !hasBlockers;
     const removePassword = passwordProtected && !review.password_required && !hasBlockers;
     form.querySelector("#shared-map-review-heading").textContent = removePassword
@@ -69,6 +87,10 @@ export function reviewMapSharing(doc, review, editing, passwordProtected) {
     form.querySelector("[data-remove-password]").hidden = !removePassword;
     dialog.setAttribute("aria-describedby", removePassword ? "shared-map-password-warning" : "shared-map-blocker-reasons");
     blockerNotice.hidden = !hasBlockers;
+    const licenses = form.querySelector("[data-licenses]");
+    licenses.hidden = !review.datasets.length;
+    licenses.open = !hasBlockers;
+    form.querySelector("[data-key-entry]").hidden = !review.datasets.some(dataset => dataset.needs_access_key);
     form.querySelector("[data-restricted]").hidden = !needsConsent;
     confirmed.required = needsConsent;
     password.required = needsConsent && !passwordProtected;
@@ -76,14 +98,84 @@ export function reviewMapSharing(doc, review, editing, passwordProtected) {
         ? "Map password (leave blank to keep the current password)" : "Map password";
     submit.textContent = removePassword ? "Remove password and save" : editing ? "Save map" : "Publish map";
     submit.disabled = hasBlockers;
+}
+
+/**
+ * Keep the draft open while the publisher registers keys and reviews current terms.
+ * Only explicit submission can confirm the latest review or remove a password.
+ * @param {Document} doc Authoring page.
+ * @param {PublicationReview} initialReview Server decision for the captured map.
+ * @param {boolean} editing Whether the publisher is updating an existing map.
+ * @param {boolean} passwordProtected Whether the destination already requires a password.
+ * @param {(block:string)=>Promise<string|null>} useAccessKey Register a key and return any browser warning.
+ * @param {()=>Promise<PublicationReview>} reviewAgain Request fresh permissions for exactly the captured map.
+ * @return {Promise<SharingDecision>} Confirmation, undefined for public access or null on cancel.
+ */
+export function reviewMapSharing(doc, initialReview, editing, passwordProtected, useAccessKey, reviewAgain) {
+    const dialog = doc.querySelector("#shared-map-review");
+    const form = dialog.querySelector("form");
+    const submit = form.querySelector('button[type="submit"]');
+    const key = form.querySelector("[data-access-key]");
+    const use = form.querySelector("[data-use-key]");
+    const retry = form.querySelector("[data-recheck]");
+    const status = form.querySelector("[data-key-status]");
+    const {password, confirmed} = form.elements;
+    let review = initialReview;
+    let active = true;
+    showPublicationReview(doc, dialog, review, editing, passwordProtected);
+    status.textContent = key.value = "";
+    retry.hidden = true;
+    key.disabled = use.disabled = retry.disabled = false;
+
+    /**
+     * Recheck this draft without submitting it. Ignore replies after Back or Escape.
+     * @param {boolean} register Whether to use the pasted key before checking permissions.
+     * @return {Promise<void>} Completion after displaying new terms or recovery instructions.
+     */
+    async function checkAccess(register) {
+        if (use.disabled) return;
+        if (register && !key.value.trim()) {
+            status.textContent = "Paste an access key first.";
+            key.focus();
+            return;
+        }
+        key.disabled = use.disabled = retry.disabled = true;
+        status.textContent = "Checking access…";
+        try {
+            const block = key.value;
+            key.value = "";
+            const warning = register ? await useAccessKey(block) : null;
+            if (!active || !dialog.open) return;
+            retry.hidden = false;
+            const updated = await reviewAgain();
+            if (!active || !dialog.open) return;
+            review = updated;
+            showPublicationReview(doc, dialog, review, editing, passwordProtected);
+            retry.hidden = !warning;
+            status.textContent = submit.disabled
+                ? warning ?? "Access checked. The listed layers still can’t be published."
+                : "Access confirmed. Review the datasets before saving.";
+        } catch (error) {
+            if (!active || !dialog.open) return;
+            status.textContent = error.message;
+        } finally {
+            if (active && dialog.open) {
+                key.disabled = use.disabled = retry.disabled = false;
+                if (!form.querySelector("[data-key-entry]").hidden) key.focus();
+                else form.querySelector("#shared-map-review-heading").focus();
+            }
+        }
+    }
+    use.onclick = () => checkAccess(true);
+    retry.onclick = () => checkAccess(false);
     return new Promise(resolve => {
         let decision = null;
         form.onsubmit = event => {
             event.preventDefault();
             if (submit.disabled) return;
-            if (removePassword) {
+            if (passwordProtected && !review.password_required) {
                 decision = {confirmed: true, review_id: review.review_id, remove_password: true};
-            } else if (needsConsent) {
+            } else if (review.password_required) {
                 decision = {
                     confirmed: confirmed.checked, review_id: review.review_id,
                     ...(password.value ? { password: password.value } : {}),
@@ -95,6 +187,9 @@ export function reviewMapSharing(doc, review, editing, passwordProtected) {
         };
         form.querySelector("[data-cancel]").onclick = () => dialog.close();
         dialog.addEventListener("close", () => {
+            active = false;
+            use.onclick = retry.onclick = null;
+            key.value = "";
             form.reset();
             form.onsubmit = null;
             resolve(decision);

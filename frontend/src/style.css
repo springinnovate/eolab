@@ -3590,7 +3590,55 @@ div.chart-tooltip {
   overflow-wrap: anywhere;
 }
 
-#shared-map-blockers ul { margin-block-start: 4px; }
+#shared-map-blocker-reasons {
+  padding: 0;
+  margin-block-start: 4px;
+  list-style: none;
+  color: var(--text-1);
+}
+#shared-map-blocker-reasons ul {
+  margin-top: 5px;
+  max-height: none;
+  gap: 3px;
+  list-style: disc;
+}
+
+#shared-map-review form { grid-template-columns: minmax(0, 1fr); }
+#shared-map-review summary { cursor: pointer; font-weight: 600; font-size: var(--font-size-ui); }
+#shared-map-review [data-datasets] { overflow-wrap: anywhere; margin-top: 10px; }
+#shared-map-review [data-restricted]:not([hidden]) { display: grid; gap: 6px; }
+#shared-map-review [data-restricted] input[type="password"] { min-width: 0; padding: 7px; }
+#shared-map-review [data-restricted] label { font-size: var(--font-size-ui); }
+#shared-map-review [data-key-status]:empty { display: none; }
+#shared-map-review [data-key-entry] label { font-weight: 600; }
+#shared-map-review [data-key-entry] p { color: var(--text-2); margin-block: 4px 8px; }
+#shared-map-access-key {
+  display: block;
+  min-height: 54px;
+  margin-bottom: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  font-size: var(--font-size-ui);
+}
+#shared-map-review button {
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  color: var(--text-1);
+  background: var(--surface-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+#shared-map-review :is([data-use-key], button[type="submit"]) {
+  background: var(--brand);
+  color: var(--surface-2);
+  border-color: var(--brand);
+}
+#shared-map-review button:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
+#shared-map-review :is([data-use-key], button[type="submit"]):enabled:hover { background: var(--brand-hover); }
+#shared-map-review :is(button, textarea):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 
 .operational-status-region {

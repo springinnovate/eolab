@@ -247,6 +247,9 @@ def test_shared_map_publication_and_viewer_permissions(
             }
         }
         assert guest.post(layer_endpoint, json=linked).status_code == 403
+        initial = author.post(BASE + "/review", json=candidate["view"]).json()
+        assert initial["datasets"][1]["needs_access_key"]
+        assert initial["datasets"][1]["layer_names"] == ["Regional boundaries"]
         assert author.post(
             "/api/catalog/access-session",
             headers={"X-EOLab-Catalog": "1"},
@@ -272,6 +275,7 @@ def test_shared_map_publication_and_viewer_permissions(
         )
         review = author.post(BASE + "/review", json=candidate["view"]).json()
         assert review["password_required"] and len(review["datasets"]) == 2
+        assert initial["review_id"] != review["review_id"]
         restricted = review["datasets"][1]
         assert (
             restricted["title"] == "Regional boundaries" and not restricted["blocker"]
@@ -403,6 +407,18 @@ def test_shared_map_publication_and_viewer_permissions(
         ).is_success
         if publisher_group == "catalog-admins":
             rule.update(admin_group=publisher_group, shared_maps="disabled")
+            renamed = deepcopy(candidate["view"])
+            renamed["layers"][1]["customName"] = "Study area"
+            guest_review = guest.post(BASE + "/review", json=renamed).json()
+            blocked = guest_review["datasets"][1]
+            assert blocked["layer_names"] == ["Study area"]
+            assert blocked["needs_access_key"] is True
+            assert "administrator" in blocked["blocker"]
+            assert publisher_group not in json.dumps(guest_review)
+            allowed = author.post(BASE + "/review", json=renamed).json()
+            assert allowed["datasets"][1]["blocker"] is None
+            assert allowed["datasets"][1]["needs_access_key"] is False
+            assert allowed["password_required"]
             assert author.post(layer_endpoint, json=linked).status_code == 200
             assert author.get(layer_url).json() == linked
             assert guest.get(layer_url).status_code == 403
@@ -477,6 +493,7 @@ def test_shared_map_publication_and_viewer_permissions(
         rule.pop("admin_group", None)
         rule["shared_maps"] = "disabled"
         blocked = author.post(BASE + "/review", json=candidate["view"]).json()
+        assert not blocked["datasets"][1]["needs_access_key"]
         assert [
             (dataset["title"], dataset["blocker"])
             for dataset in blocked["datasets"]
@@ -484,7 +501,7 @@ def test_shared_map_publication_and_viewer_permissions(
         ] == [
             (
                 "Regional boundaries",
-                "Sharing is turned off for this dataset. Remove it from the map to continue.",
+                "Publishing is disabled. Go back and exclude these layers.",
             )
         ]
         assert guest.get(url).status_code == 403
@@ -501,27 +518,30 @@ def test_shared_map_publication_and_viewer_permissions(
             (
                 "disabled",
                 "key_required",
-                "Viewing is turned off for this dataset. Remove it from the map to continue.",
+                "Viewing is disabled. Go back and exclude these layers.",
             ),
             (
                 "public",
                 "key_required",
-                "Enter a catalog key that allows sharing this dataset.",
+                "Use an access key that allows publishing.",
             ),
             (
                 "key_required",
                 "public",
-                "Enter a catalog key that allows viewing this dataset.",
+                "Use an access key that allows viewing.",
             ),
             (
                 "key_required",
                 "key_required",
-                "Enter a catalog key that allows viewing and sharing this dataset.",
+                "Use an access key that allows viewing and publishing.",
             ),
         ):
             rule.update(view=view_rule, shared_maps=share_rule)
             review = guest.post(BASE + "/review", json=candidate["view"]).json()
             assert review["datasets"][1]["blocker"] == reason
+            assert review["datasets"][1]["needs_access_key"] == (
+                view_rule != "disabled"
+            )
 
 
 def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:
