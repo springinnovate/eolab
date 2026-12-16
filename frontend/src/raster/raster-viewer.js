@@ -2661,13 +2661,22 @@ export function initializeRasterViewer(
             }
             onTileError(record.error, record.entry.item);
         },
+        /** Release a detached renderer and undo registration if a batch failed during attachment.
+         * @param {Object} record Uncommitted raster record.
+         * @return {void}
+         */
+        discardStaged(record) {
+            record.state.layer?.release?.();
+            record.state.lifecycle?.removed?.();
+        },
         /**
-         * Synchronize a newly retained pair renderer with 2D presentation.
+         * Register a newly attached source and synchronize its 2D presentation.
          *
          * @param {Object} record Newly retained raster layer record.
          * @return {void}
          */
         added(record) {
+            record.state.lifecycle?.added?.();
             if (bivariateMode.contains(record.entry.key)) {
                 syncBivariateCandidate(record.state);
                 applyBivariatePresentation();
@@ -4826,18 +4835,20 @@ export function initializeRasterViewer(
         return publication;
     }
 
-    /** Publish and attach a source through ordinary raster tiles, style and analysis.
+    /** Publish a source for immediate attachment or the saved map's ordered batch.
      * @param {Object} raster Original source, metadata, label, group and capabilities.
      * @param {Object} lifecycle Composition-supplied info, Undo and removal callbacks.
-     * @param {Object} [presentation={}] Initial names and group, visibility, opacity, restored appearance, isCustom presentation flag, signal and isCurrent callback.
-     * @return {Promise<Object|null>} Retained raster record, or null after cancellation.
+     * @param {Object} [presentation={}] Initial names, group, visibility, opacity, appearance, isCustom flag, signal, isCurrent and stage flag.
+     * @return {Promise<Object|null>} Retained record, detached layer if stage is true, or null after cancellation.
      * @throws {Error} If identity, appearance or layer construction fails.
      */
     async function showSource(raster, lifecycle, presentation = {}) {
         const publication = await publishRaster(raster, undefined, presentation.signal);
         if (presentation.signal?.aborted || presentation.isCurrent?.() === false) return null;
         const key = rasterSourceKey(raster);
-        const record = mapLayers.addLocal({key, label: raster.label, isCustom: true, raster, lifecycle, ...presentation, publication}, rasterMapLayerAdapter);
+        const source = {key, label: raster.label, isCustom: true, raster, lifecycle, ...presentation, publication};
+        if (presentation.stage) return mapLayers.stageLocal(source, rasterMapLayerAdapter);
+        const record = mapLayers.addLocal(source, rasterMapLayerAdapter);
         renderLayerHistogramSummaries();
         return record;
     }

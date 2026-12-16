@@ -106,7 +106,7 @@ export class SavedMapViewController {
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
      * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} [configuration.restorePin] Reopen a private or published pin with current browser access.
+     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<Object|null>} [configuration.restorePin] Stage an authorized private or published raster for the batch.
      * @param {(pinId:string)=>void} [configuration.removePin] Release a private copy when the user discards its saved view.
      * @param {(record:Object)=>string|null} [configuration.thumbnail] Capture a styled preview URL for a raster.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreUpload Open this browser's upload with its saved appearance and return its map key, or null after supersession.
@@ -1346,7 +1346,9 @@ export class SavedMapViewController {
                 throw new Error(`${sourceLabel} can only be opened on their original EOLab site.`);
             }
             const restored = await restore(layer, isCurrent);
-            return layer.drawingLayerId ? {staged: restored, detail: null} : {key: restored, staged: null, detail: null};
+            return layer.drawingLayerId || layer.pinId
+                ? {staged: restored, detail: null}
+                : {key: restored, staged: null, detail: null};
         } catch (error) {
             return {staged: null, detail: `${label}: ${asError(error).message}`};
         }

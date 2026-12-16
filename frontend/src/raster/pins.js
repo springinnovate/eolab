@@ -68,7 +68,7 @@ export class RasterPins {
      * @param {Object} options Map controls and layer lifecycle callbacks.
      * @param {Document} [options.doc] Application document. Omit for restoration alone.
      * @param {()=>boolean} [options.canSave] Required with doc. Check current access to Map layers on each update.
-     * @param {(raster:Object,lifecycle:Object,presentation:Object)=>Promise<Object|null>} options.display Attach the saved raster.
+     * @param {(raster:Object,lifecycle:Object,presentation:Object)=>Promise<Object|null>} options.display Attach a raster or stage it for a saved map.
      * @param {(key:string)=>Object|null} options.record Look up a retained layer by its map key.
      * @param {(key:string)=>void} [options.reveal] Locate the saved Timeline layer without changing visibility.
      * @param {(message:string,failed?:boolean)=>void} options.notify Report a completed save or failure.
@@ -228,6 +228,17 @@ export class RasterPins {
      * @throws {Error} When publication or display fails.
      */
     async add(pin, presentation) {
+        const record = await this.#display(pin, presentation);
+        return record?.entry.key ?? null;
+    }
+
+    /** Prepare a saved raster with its source identity, appearance and layer lifetime.
+     * @param {Object} pin Authorized metadata and private or published identity.
+     * @param {Object} presentation Layer settings, including stage for a detached restore.
+     * @return {Promise<Object|null>} Attached record, detached layer for a batch, or null after cancellation.
+     * @throws {Error} If the raster cannot be published or displayed.
+     */
+    async #display(pin, presentation) {
         const {metadata} = pin;
         const {name, detail} = metadata;
         if (metadata.rules?.length > 1) {
@@ -246,35 +257,39 @@ export class RasterPins {
             assets: {data: {"raster:bands": [{unit: metadata.unit ?? metadata.grid.unit}]}},
             capabilities: {pixels: true, statistics: true, calculations: true, modelInput: true}};
         const key = presentation.key ?? rasterSourceKey(raster);
-        this.layers.set(key, pin);
+        if (!presentation.stage) this.layers.set(key, pin);
         try {
             const record = await this.display(raster, {
+                added: () => {
+                    this.layers.set(key, pin);
+                    this.changed();
+                },
                 copy: appearance => ({kind: "pinned-raster", pin, appearance}),
                 removed: () => {
-                    this.layers.delete(key);
+                    if (!this.layers.delete(key)) return;
                     for (const [kind, state] of this.buttons) this.offer(kind, state.current);
                     this.changed();
                 },
             }, {sourceName: label, ...presentation, key});
             if (!record) this.layers.delete(key);
-            this.changed();
-            return record?.entry.key ?? null;
+            if (!presentation.stage) this.changed();
+            return record;
         } catch (error) {
             this.layers.delete(key);
             throw error;
         }
     }
 
-    /** Open a saved layer independently of any editable timeline or calculator.
+    /** Stage a saved raster for ordered attachment once its map has restored the viewport.
      * @param {Object} layer Private or published raster reference and saved appearance.
      * @param {()=>boolean} isCurrent Whether restoration is still wanted.
-     * @return {Promise<string|null>} Added layer key or null if superseded.
-     * @throws {Error} If this map no longer has access.
+     * @return {Promise<Object|null>} Detached layer or null if superseded.
+     * @throws {Error} If access or layer preparation fails.
      */
     async restore(layer, isCurrent) {
         const pin = await requestRasterPin(layer.pinId);
         if (!isCurrent()) return null;
-        return this.add(pin, {key: "local:view:" + crypto.randomUUID(), visible: layer.visible, opacity: layer.opacity,
+        return this.#display(pin, {stage: true, key: "local:view:" + crypto.randomUUID(), visible: layer.visible, opacity: layer.opacity,
             isCurrent, appearance: layer.style, customName: layer.customName, isCustom: layer.isCustom});
     }
 }

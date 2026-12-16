@@ -6517,6 +6517,67 @@ test("expiry, run deletion, artifact removal and loss of access remove every res
     });
 });
 
+test("published raster batch draws only at its saved zoom and discards a cancelled restore", async t => {
+    const h = visibleLayerFixture(), renders = [], errors = [];
+    const pins = new RasterPins({display: h.viewer.showSource, changed() {}});
+    const style = {kind: "raster", appearanceVersion: 1, mode: "continuous", categorical: null,
+        continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}};
+    const layers = Array.from({length: 13}, (_, index) => ({
+        pinId: (index + 1).toString(16).repeat(32), visible: true, opacity: 0.6, style, isCustom: true,
+    }));
+    const item = createRasterItem("background");
+    layers.splice(3, 0, {catalogItem: {collection: item.collection, id: item.id}, visible: true, opacity: 1, style});
+    layers.push({...layers[0], pinId: "f".repeat(32)});
+    const viewer = {version: "1", origin: "https://viewer.example"};
+    const saved = createSavedMapView({viewer, createdAt: "2026-10-06T00:00:00Z", layers,
+        viewport: {center: {latitude: -15, longitude: -60}, zoom: 5}});
+    let zoom = 2, cancel = false;
+    let lastPlan = null;
+    const render = h.mapLayers.leafletLayers.render.bind(h.mapLayers.leafletLayers);
+    t.mock.method(h.mapLayers.leafletLayers, "render", (rows, options) => {
+        const plan = JSON.stringify([zoom, rows.map(row => row.key)]);
+        if (rows.length && plan !== lastPlan) renders.push([zoom, rows.length]);
+        lastPlan = plan;
+        render(rows, options);
+    });
+    t.mock.method(globalThis, "fetch", async path => {
+        const pinId = path.split("/").at(-1);
+        if (pinId === layers.at(-1).pinId) return Response.json({}, {status: 403});
+        return Response.json({pinId, shared: true, metadata: {kind: "heat", name: "Risk", detail: "March",
+            grid: {bounds: [77,20,79,24]}}});
+    });
+    const controller = new SavedMapViewController({...createNamedMapFixture(saved).viewer,
+        viewerVersion: viewer.version, viewerOrigin: viewer.origin, mapLayers: h.mapLayers,
+        viewport: {restore(viewport) { zoom = viewport.zoom; if (cancel) controller.destroy(); }},
+        catalogItems: {get: async () => item}, catalogVisualization: {clear: () => h.mapLayers.clear(),
+            prepare: async source => source, stage: h.viewer.stage},
+        pinForRecord: record => pins.layers.get(record.entry.key),
+        restorePin: (layer, current) => pins.restore(layer, current),
+        view: {bind() {}, unbind() {}, setBusy() {}, setUnavailableLayerCount() {}, showLoading() {},
+            showLayerProgress() {}, showResults() {}, showError: error => errors.push(error.message)}});
+    t.after(() => { controller.destroy(); h.destroy(); });
+    await controller.restoreStartupView();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(renders, [[5, 14]]);
+    assert.deepEqual(h.mapLayers.retainedRecords.map(r => pins.layers.get(r.entry.key)?.pinId),
+        layers.slice(0, -1).map(layer => layer.pinId));
+    assert.equal(h.mapLayers.snapshots()[0].opacity, 0.6);
+    for (const {entry} of h.mapLayers.retainedRecords) h.mapLayers.removeKey(entry.key);
+    const first = await pins.restore(layers[0], () => true);
+    const last = await pins.restore(layers[1], () => true);
+    last.record.adapter = {...last.record.adapter, added() { throw new Error("Attachment failed"); }};
+    assert.throws(() => h.mapLayers.commitStaged([first, last]), /Attachment failed/);
+    for (const {record} of [first, last]) record.adapter.discardStaged(record);
+    assert.equal(pins.layers.size, 0);
+    renders.length = 0;
+    cancel = true;
+    await controller.restoreStartupView();
+    assert.deepEqual(errors, []);
+    assert.deepEqual(renders, []);
+    assert.equal(pins.layers.size, 0);
+    assert.equal(h.mapLayers.retainedRecords.length, 0);
+});
+
 test("Map layers distinguishes saved timeline and heat map copies from shared rasters", async t => {
     const h = visibleLayerFixture(async () => RASTER_STATISTICS, {
         publishRaster: async item => ({layerName: "eolab:result", bbox: item.bbox})});
