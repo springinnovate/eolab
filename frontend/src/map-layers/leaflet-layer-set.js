@@ -170,7 +170,9 @@ export class LeafletLayerSet {
     replace(key, layer, {keepPreviousFrame = false, awaitingPublication = false} = {}) {
         const record = this.#require(key);
         const retain = Boolean(keepPreviousFrame && record.visible && record.opacity > 0 && record.frame);
-        if (retain && !record.drawnFrame && this.localTileRecovery.get(record.layer)?.recovery.hasLoadedTilesInView) {
+        // A paired grid can load images while hidden. Only revealing the pair makes it a drawn frame.
+        const watch = this.localTileRecovery.get(record.layer);
+        if (retain && !record.drawnFrame && watch && !watch.paired && watch.recovery.hasLoadedTilesInView) {
             record.drawnFrame = record.frame;
         }
         const drawn = record.drawnFrame ?? this.compositeRenderer?.drawnView?.(key) ?? record.frame;
