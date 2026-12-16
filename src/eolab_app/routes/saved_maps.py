@@ -40,9 +40,11 @@ from eolab_app.saved_maps.models import (
 from eolab_app.saved_maps.store import SavedMapStore
 from eolab_app.routes.admin_auth import create_administrator_dependency
 from eolab_app.saved_maps.sharing import (
+    MapPasswordReset,
     MapPublicationRequest,
     MapRevisionRequest,
     PublicationReview,
+    validate_new_map_password,
 )
 from eolab_app.routes.catalog_session import map_session_cookie_name
 from eolab_app.routes.shared_map_access import (
@@ -605,7 +607,7 @@ def create_saved_maps_router(
 def create_saved_maps_admin_router(
     store: SavedMapStore, password: str, map_access: SharedMapAccess | None = None
 ) -> APIRouter:
-    """Expose administrator editing, edit-link management and reversible deletion.
+    """Administer map edits, password resets, private edit links and reversible deletion.
 
     Args:
         store: Saved-map storage initialized by the existing public router.
@@ -627,7 +629,7 @@ def create_saved_maps_admin_router(
         """List active and deleted published maps for the admin page.
 
         Returns:
-            Map titles, URL names, deletion times and whether an edit link exists.
+            Map titles, URL names, revisions, deletion times and access settings.
 
         Raises:
             SavedMapError: If storage is unavailable.
@@ -676,6 +678,26 @@ def create_saved_maps_admin_router(
                 write_reviewed_map, store, map_access, request, payload, reviewed, slug
             )
         return await asyncio.to_thread(store.update_saved_map, slug, payload)
+
+    @router.post("/{slug}/password", status_code=204)
+    def reset_map_password(slug: Slug, payload: MapPasswordReset) -> Response:
+        """Reset the visitor password without republishing the map or its layers.
+
+        Args:
+            slug: URL name of the protected map.
+            payload: Selected revision and replacement password.
+
+        Returns:
+            Empty acknowledgement after previous visitor sessions lose access.
+
+        Raises:
+            SavedMapError: If the map is unavailable, unprotected or stale, the
+                password is invalid or unchanged, or storage fails.
+        """
+        store.reset_map_password(
+            slug, payload.revision, validate_new_map_password(payload.password)
+        )
+        return Response(status_code=204)
 
     @router.post("/{slug}/edit-link", response_model=SavedMapEditToken)
     def issue_map_edit_link(slug: Slug) -> SavedMapEditToken:

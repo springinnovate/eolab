@@ -23,6 +23,14 @@ dialog::backdrop { background: #0006; }
 .published-map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .published-map-actions button + button { margin-left: 0; }
 #map-edit-link-value { display: block; width: 100%; box-sizing: border-box; font: inherit; }
+#map-password-dialog { box-sizing: border-box; width: calc(100% - 2rem); overflow-wrap: anywhere; }
+#map-password-title { margin: 0; }
+#map-password-dialog fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#map-password-dialog fieldset div { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+#map-password-dialog button + button { margin-left: 0; }
+#new-map-password { font: inherit; flex: 1 1 12rem; min-width: 0; padding: .3rem; }
+#new-map-password:focus-visible { outline: 3px solid #008bc5; outline-offset: 3px; }
+#map-password-dialog button[type="submit"] { background: #005f94; color: white; border-color: #005f94; }
 
 #habitat-admin section { margin: 2rem 0; }
 #habitat-admin label { display: flex; flex-direction: column; gap: .25rem; margin: .75rem 0; }
