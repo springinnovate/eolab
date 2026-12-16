@@ -1683,11 +1683,12 @@
         kind: "gradient", gradient: "linear-gradient(90deg, #006688, #edcf57)",
         description: "Observation range", labels: [0, 5, 10],
       };
-      layers[1] = {...layers[1], datasetKind: "vector", label: "River basins exposed to annual flooding"};
+      layers[1] = {...layers[1], datasetKind: "vector", sourceOrigin: "catalog", isCustom: true,
+        label: "River basins exposed to annual flooding"};
       const cubeName = "ISIMIP3b annual river flood extent and frequency";
       const nameSuffix = " · Fraction of the catchment flooded at annual peak river flood depth (sum, 1995–2014)";
       layers[2] = {...layers[2], item: null, sourceName: cubeName, nameSuffix, label: cubeName + nameSuffix,
-        typeLabel: "Temporal raster", visible: false};
+        typeLabel: "Temporal raster", sourceOrigin: "catalog", visible: false};
       const layerView = new MapLayerStackView(document);
       layerView.render(layers, null);
       await settleLayout();
@@ -1741,6 +1742,16 @@
         return;
       }
       const rows = document.querySelector("#raster-layer-list").children;
+      const sourceRows = Array.from(rows).slice(0, 3);
+      const backgrounds = sourceRows.map(row => getComputedStyle(row).backgroundColor);
+      check(backgrounds[0] === backgrounds[1] && backgrounds[0] !== backgrounds[2],
+        "Only the hidden layer should have a gray background");
+      for (const row of sourceRows) {
+        const source = row.querySelector(".map-layer-source");
+        const title = row.querySelector(".map-layer-title").getBoundingClientRect();
+        check(source?.checkVisibility() && source.getBoundingClientRect().right <= title.right &&
+          source.scrollWidth <= source.clientWidth + 1, "Layer source must fit beside the swatch");
+      }
       layerView.setLassoTarget(layers[1].key, [layers[1].key], 28);
       for (const [index, layer] of layers.slice(0, 3).entries()) {
         const name = rows[index].querySelector('[data-layer-action="name"]');

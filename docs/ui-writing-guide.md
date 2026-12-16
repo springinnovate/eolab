@@ -106,6 +106,10 @@ original features and fields. The file size limit is 1 GB.
 - **Duplicate layer** makes another map entry. **Rename layer** changes its
   label. **Restore original name** brings the source name back. Name the
   ordering rule in **Sort layers**, as in **Sort by layer type**.
+- In **Map layers**, show the source beside the layer type. Use **From catalog**,
+  **Copied from catalog**, **From user upload**, **User drawing**, **Shared drawing**,
+  **Result of a run** or **From published map**. A copy of an upload or a run
+  result keeps its original source label. Gray rows indicate hidden layers.
 - **Pan map** moves the view. Name the target of a zoom with **Zoom to layer**,
   **Zoom to feature**, **Zoom to selection** or **Zoom to filtered features**.
 - Use **Hide panel** on either open panel. Give the way back a destination,

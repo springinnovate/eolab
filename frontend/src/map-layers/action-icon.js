@@ -1,4 +1,7 @@
 const ACTION_ICON_PATHS = {
+    catalog: "M3 5c0-4 18-4 18 0s-18 4-18 0v14c0 4 18 4 18 0V5M3 12c0 4 18 4 18 0",
+    file: "M5 2h9l5 5v15H5ZM14 2v6h5M8 12h8m-8 4h6",
+    map: "m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15m6-12v15",
     style: "m4 20 5-1L20 8l-4-4L5 15z",
     zoom: "M8 3H3v5m0-5 5 5m8-5h5v5m0-5-5 5M3 16v5h5m-5 0 5-5m13 0v5h-5m5 0-5-5",
     rename: "m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14v6Z",
@@ -21,10 +24,10 @@ const ACTION_ICON_PATHS = {
     "undo-removal": "m9 4-5 5 5 5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
 };
 
-/** Draw a decorative symbol for a layer action whose button supplies its accessible name.
+/** Draw a decorative symbol beside a layer label or inside a named button.
  * @param {Document} documentContext Document owning the control.
- * @param {string} action Layer command to illustrate.
- * @return {SVGSVGElement|null} Decorative icon, or null for a text-only command.
+ * @param {string} action Layer icon key.
+ * @return {SVGSVGElement|null} Decorative icon, or null for text alone.
  */
 export function createLayerActionIcon(documentContext, action) {
     const pathData = ACTION_ICON_PATHS[action];

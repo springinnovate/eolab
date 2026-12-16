@@ -14,7 +14,6 @@
   --surface-4: #eeeeeb;
   --surface-hover: #f2f7fa;
   --surface-selected: #e5f2f8;
-  --surface-custom-layer: color-mix(in srgb, var(--brand) 6%, var(--surface-4));
   --border-custom-layer: color-mix(in srgb, var(--brand) 15%, var(--border-1));
   --border-1: #d6d6d3;
   --border-2: #dfdfdc;
@@ -1173,16 +1172,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   background: var(--surface-hover);
 }
 
-.raster-layer-row.is-custom-layer {
-  border-bottom-color: var(--border-custom-layer);
-  background: var(--surface-custom-layer);
-}
-
-.raster-layer-row.is-custom-layer:hover,
-.raster-layer-row.is-custom-layer:focus-within {
-  border-color: var(--brand);
-}
-
 .raster-layer-row.is-just-added {
   box-shadow: inset 3px 0 var(--brand);
   background: var(--surface-selected);
@@ -1197,7 +1186,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   background-color: color-mix(in srgb, var(--surface-4) 50%, var(--border-1));
 }
 
-.raster-layer-row.is-hidden :is(.raster-layer-name, .map-layer-kind) {
+.raster-layer-row.is-hidden :is(.raster-layer-name, .map-layer-kind, .map-layer-source) {
   color: color-mix(in srgb, var(--text-3) 55%, var(--text-2));
 }
 
@@ -1273,9 +1262,20 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   padding: 1px 2px;
 }
 .map-layer-title .raster-layer-name, .map-layer-removal .raster-layer-name { padding: 0; font-size: 14px; line-height: 16px; }
-.map-layer-title .map-layer-kind, .map-layer-removal .map-layer-kind { display: block; font-size: 11px; line-height: 13px; }
-.map-layer-title .map-layer-kind { grid-column: 1 / -1; }
-.map-layer-kind { color: var(--text-3); white-space: nowrap; font-size: .65rem; }
+.map-layer-metadata {
+  grid-column: 1 / -1; container: layer-metadata / inline-size;
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 5px;
+}
+.map-layer-kind, .map-layer-source { color: var(--text-3); font-size: 11px; line-height: 13px; }
+.map-layer-title .map-layer-kind { min-width: 43px; }
+.map-layer-source { display: inline-flex; align-items: center; gap: 4px; }
+.map-layer-source svg { flex: none; width: 12px; height: 12px; }
+@container layer-metadata (width < 167px) {
+  .map-layer-source svg { display: none; }
+}
+@container layer-metadata (width < 150px) {
+  .map-layer-title .map-layer-kind { min-width: 0; }
+}
 .map-layer-kind:has(.visitor-layer-change) { white-space: normal; text-wrap: pretty; }
 .visitor-layer-change { color: var(--brand-hover); font-weight: 600; white-space: nowrap; }
 .visitor-layer-change.is-restyled { color: #814707; }
@@ -1578,7 +1578,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 .map-layer-removal > [data-layer-action="undo-removal"] { gap: 3px; padding-inline: 5px; color: var(--brand-hover); font-size: 12px; font-weight: 600; }
 .map-layer-removal > [data-layer-action="undo-removal"] svg { width: 13px; height: 13px; }
-.map-layer-removal .map-layer-kind { white-space: normal; }
 .map-layer-removal .raster-layer-name { contain: inline-size; color: var(--text-3); cursor: default; }
 .raster-layer-error { grid-column: 1 / -1; margin: 4px 0; font-size: var(--font-size-title); overflow-wrap: anywhere; }
 .temporal-layer-controls { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 6px; min-width: 0; }

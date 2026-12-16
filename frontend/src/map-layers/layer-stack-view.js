@@ -73,6 +73,26 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {HTMLElement} [controls] Retained owner controls below the action strip.
  */
 
+/** Describe the layer's origin independently of its name and visibility.
+ * A copy keeps the original upload or run as its source. Private rasters
+ * already carry a saved-layer label from their owner.
+ * @param {MapLayerStackSnapshot} layer Retained layer presentation.
+ * @return {{label:string,icon:string}|null} Source text and decorative icon, if known.
+ */
+function describeLayerSource(layer) {
+    if (layer.sourceOrigin === "privatePin") return null;
+    if (layer.sourceOrigin === "sharedPin") return {label: "From published map", icon: "map"};
+    if (layer.sourceOrigin === "upload") return {label: "From user upload", icon: "file"};
+    if (layer.sourceOrigin === "runArtifact" || layer.group) return {label: "Result of a run", icon: "calculate"};
+    if (layer.datasetKind === "annotation") {
+        return {label: layer.collaborativeDrawing ? "Shared drawing" : "User drawing", icon: "edit-geometry"};
+    }
+    if (layer.sourceOrigin === "catalog" || layer.item) {
+        return layer.isCustom ? {label: "Copied from catalog", icon: "add-view"} : {label: "From catalog", icon: "catalog"};
+    }
+    return null;
+}
+
 /**
  * Resolve one required stack element.
  *
@@ -122,7 +142,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(removal:LayerRemoval)=>void} onDismissRemoval Close this card and forget its Undo.
  *
  * @typedef {Object} LayerRemoval
- * @property {{key:string,label:string,isCustom:boolean}} snapshot Identity, name and appearance of the removed card.
+ * @property {{key:string,label:string}} snapshot Identity and name of the removed card.
  * @property {number} cardIndex Position in the list including other removal cards.
  * @property {string|null} error Source owner's explanation when restoration can be retried.
  * @typedef {{key:string,row:HTMLLIElement,undo:HTMLButtonElement,undoLabel:HTMLSpanElement,dismiss:HTMLButtonElement,error:HTMLElement,
@@ -332,7 +352,7 @@ export class MapLayerStackView {
      * @return {RemovalCard} Stable DOM controls and the original disclosure state.
      */
     #createRemovalCard(removal) {
-        const { key, label, isCustom } = removal.snapshot;
+        const { key, label } = removal.snapshot;
         const row = [...this.list.children].find(child => child.dataset.layerKey === key) ??
             this.documentContext.createElement("li");
         const bounds = row.getBoundingClientRect();
@@ -343,7 +363,6 @@ export class MapLayerStackView {
         if (bounds.height > 0) row.style.height = `${bounds.height}px`;
         row.style.paddingBlockStart = `${removeButtonTop}px`;
         row.className = "raster-layer-row map-layer-removal";
-        row.classList.toggle("is-custom-layer", Boolean(isCustom));
         delete row.dataset.layerKey;
         delete row.dataset.layerIndex;
         row.setAttribute("aria-label", `${label} removed from map`);
@@ -694,11 +713,11 @@ export class MapLayerStackView {
         focusTargets,
         duplicateName
     ) {
-        const typeLabel = layer.typeLabel ?? ({ raster: "Raster", vector: "Vector", annotation: "Shared layer" }[layer.datasetKind] ?? "Layer");
+        const typeLabel = layer.datasetKind === "annotation" ? "Polygons" :
+            layer.typeLabel ?? ({ raster: "Raster", vector: "Vector" }[layer.datasetKind] ?? "Layer");
         const accessibleName = duplicateName ? `${layer.label} (layer ${index + 1})` : layer.label;
         const row = this.documentContext.createElement("li");
         row.className = "raster-layer-row";
-        row.classList.toggle("is-custom-layer", Boolean(layer.isCustom));
         row.classList.toggle("has-layer-group", Boolean(layer.group));
         row.dataset.layerKey = layer.key;
         row.dataset.layerIndex = String(index);
@@ -731,15 +750,22 @@ export class MapLayerStackView {
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
         title.append(details.name);
+        const metadata = this.documentContext.createElement("span");
+        metadata.className = "map-layer-metadata";
         const kind = this.documentContext.createElement("span");
         kind.className = "map-layer-kind";
-        kind.textContent = layer.sourceOrigin === "upload" ? `Uploaded ${typeLabel.toLowerCase()}` : typeLabel;
+        kind.textContent = typeLabel;
         kind.classList.toggle("is-private-pin", layer.sourceOrigin === "privatePin");
-        const origin = layer.sourceOrigin === "upload" ? "Your uploads" :
-            layer.sourceOrigin === "runArtifact" || layer.group ? "Run result" :
-            layer.datasetKind === "annotation" || layer.sourceOrigin === "privatePin" || layer.sourceOrigin === "sharedPin" ? "" :
-            layer.isCustom ? "Duplicate" : "Catalog";
-        kind.title = [origin, typeLabel].filter(Boolean).join(" · ");
+        metadata.append(kind);
+        const origin = describeLayerSource(layer);
+        if (origin) {
+            const sourceLabel = this.documentContext.createElement("span");
+            sourceLabel.className = "map-layer-source";
+            sourceLabel.textContent = origin.label;
+            sourceLabel.prepend(createLayerActionIcon(this.documentContext, origin.icon));
+            metadata.append(sourceLabel);
+        }
+        visibility.setAttribute("aria-description", origin ? `${typeLabel} · ${origin.label}` : typeLabel);
         const canRename = layer.item !== null || Boolean(layer.sourceName);
         if (this.renameEditor?.key === layer.key) {
             this.renameEditor.updatePreview();
@@ -901,7 +927,7 @@ export class MapLayerStackView {
             details.panel.append(menuRemove);
         }
         row.append(details.panel);
-        title.append(kind);
+        title.append(metadata);
         this.layerRows.set(layer.key, {row, kind, label:kind.textContent});
         this.#appendVisitorLabel(layer.key, kind);
         if (layer.filterStatus) {
