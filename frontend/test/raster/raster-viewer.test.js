@@ -4472,6 +4472,17 @@ test("first sample previews the clicked footprint without opening a histogram or
         assert.deepEqual(selected.boundsHistory.at(-1), expectedOutline);
         assert.deepEqual(h.viewer.getSelectedArea().samplingBox.center, {longitude: 3, latitude: 0});
         assert.ok(h.controlsView.histogramWidgetOpenCount > 0);
+        const pane = h.leafletMap.getPane(selected.rectangleOptions.pane);
+        const sample = h.viewer.getSelectedArea();
+        const readsAfterClick = reads.length;
+        h.viewer.setSamplingBoxVisible(false);
+        assert.equal(pane.hidden, true);
+        assert.equal(hover(2), undefined);
+        h.viewer.setSamplingBoxVisible(true);
+        assert.equal(pane.hidden, false);
+        assert.ok(h.leafletMap.layers.has(selected));
+        assert.deepEqual(h.viewer.getSelectedArea(), sample);
+        assert.equal(reads.length, readsAfterClick, "showing the retained outline does not resample");
         h.viewer.selectWholeRaster();
         h.mapLayers.setVisible(key, false);
         h.mapLayers.setVisible(key, true);
@@ -5419,6 +5430,9 @@ test("Alt-scroll resizes the committed box around its center and leaves other ma
         }
         assert.equal(scroll(0), false);
         assert.equal(scroll(-100, {target: {closest: () => ({})}}), false, "scrolling a map control stays local");
+        h.viewer.setSamplingBoxVisible(false);
+        assert.equal(scroll(-100), false, "Alt-scroll leaves a hidden box alone");
+        h.viewer.setSamplingBoxVisible(true);
         h.viewer.setPointerInspectionEnabled(false);
         assert.equal(scroll(-100), false);
         h.viewer.setPointerInspectionEnabled(true);

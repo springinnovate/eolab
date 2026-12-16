@@ -1389,7 +1389,12 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     const composition = main.slice(main.indexOf("    let activeSamplingTool ="),
         main.indexOf("    const calculationRequests ="));
     const modes = [], selectedAreas = [];
-    const viewer = {useHistogramBox: () => true, setVectorSelection: area => selectedAreas.push(area)};
+    let boxVisible = true;
+    const viewer = {
+        useHistogramBox: () => true,
+        setVectorSelection: area => selectedAreas.push(area),
+        setSamplingBoxVisible: visible => { boxVisible = visible; },
+    };
     const [presentContext, picker] = new Function("document", "rasterControls", "mapInspection", "HistogramAreaPicker",
         "leafletMap", "visitorAvailability", "mapInteractionTools", "rasterVisualization", "latestHistogramPresentation",
         "readLocalVectorInput", "releasePolygonSamplingArea", "annotations", "processingApi",
@@ -1409,14 +1414,28 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     view.setSamplingAreaMode("selectedArea", "Sampling box");
     h.controller.showHistogram(1);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
+    assert.equal(boxVisible, true);
+    h.mapToolsButton.click();
+    assert.equal(boxVisible, false, "Choose a tool hides the box even with the histogram open in Panels");
+    h.controller.setClickResult("histogram", {state: "ready"});
+    assert.equal(boxVisible, false, "a late result cannot reveal the box");
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(boxVisible, true);
+    h.minimizeButton.click();
+    assert.equal(boxVisible, false);
+    h.expandButton.click();
+    assert.equal(boxVisible, true);
     presentContext("raster-series", {source: "Temperature", scope: "Reference polygons", usesSamplingBox: false});
     h.controller.showRasterSeries();
     assert.equal(editor.parentElement, h.doc.querySelector("#raster-series-box-controls"));
     assert.equal(view.mapBoxControls.hidden, true, "statistics keeps its own captured polygon area");
+    assert.equal(boxVisible, false);
     presentContext("raster-series", {source: "Temperature", scope: "Sampling box", usesSamplingBox: true});
     assert.equal(view.mapBoxControls.hidden, false);
+    assert.equal(boxVisible, true);
     for (const open of [() => h.controller.showModels(), () => h.controller.showFilter("Countries"), () => h.controller.showAnnotations()]) {
         open();
+        assert.equal(boxVisible, false);
         assert.equal(view.sampleWindowNumber.value, "200");
         assert.equal(view.isSamplingBoxSelected(), true);
     }
@@ -1428,6 +1447,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => selection}]);
     await picker.openPolygons("counties");
     assert.equal(modes.at(-1), "pan");
+    assert.equal(boxVisible, false);
     assert.deepEqual(selectedAreas, [{selection, label: "Counties · 2 polygons combined"}]);
     picker.setChoices([{key: "survey", label: "Survey", count: 1,
         read: async () => ({kind: "localVector", key: "survey", featureIds: ["east"]})}]);
@@ -1438,6 +1458,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     assert.equal(editor.hidden, true);
     picker.openBox();
     assert.equal(modes.at(-1), "box");
+    assert.equal(boxVisible, true);
     assert.equal(editor.hidden, false);
     assert.equal(h.controller.activeTool, "histogram");
     picker.destroy();

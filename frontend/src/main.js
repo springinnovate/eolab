@@ -1324,7 +1324,7 @@ async function initializeCatalog(
         },
     });
     leafletMap.on("unload", () => histogramAreaPicker.destroy());
-    /** Show the area switch, box editor and comparison controls on their active sampling task. @return {void} */
+    /** Show the sampling controls and map outline for the foreground task. @return {void} */
     const updateSamplingControls = () => {
         const slot = samplingSlots.get(activeSamplingTool);
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
@@ -1339,6 +1339,8 @@ async function initializeCatalog(
         const statistics = activeSamplingTool === "raster-series";
         const placingBox = activeSamplingTool === "histogram-placement";
         rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
+        const usesBox = header ? !samplingPolygons : statistics && statisticsSamplingContext?.usesSamplingBox;
+        rasterVisualization?.setSamplingBoxVisible(visitorAvailability.histogramBox && Boolean(usesBox));
     };
     /** Reflect tool-owned scope in the shared controls without changing calculation inputs.
      * @param {string} tool Sampling workflow name.
@@ -1447,6 +1449,7 @@ async function initializeCatalog(
         cursorValuesView: new RasterCursorValuesView(),
         getTemporalItem: identity => catalogItemClient.get(identity),
     });
+    updateSamplingControls();
     mapInspection.subscribeActiveTool(tool => rasterVisualization.setFirstSampleHintEnabled(tool === null));
     const vectorMapLayerAdapter = createVectorMapLayerAdapter({
         onFilterChange: record => {
