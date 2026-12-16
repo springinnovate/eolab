@@ -211,12 +211,13 @@ export class FakeRasterControlElement extends EventTarget {
     }
 
     /**
-     * Replace all child elements.
+     * Replace existing text and child elements with the supplied content.
      *
-     * @param {...FakeRasterControlElement} children Replacement elements.
+     * @param {...(FakeRasterControlElement|string)} children Replacement elements or text.
      * @return {void}
      */
     replaceChildren(...children) {
+        this.textContent = "";
         for (const child of this.children) child.parentNode = null;
         this.children = [];
         this.append(...children);

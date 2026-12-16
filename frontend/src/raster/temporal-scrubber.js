@@ -1,5 +1,5 @@
 /** Browse and play the actual observations of one visible temporal map layer. */
-import {dateParts, drawTimeTicks, setOptions, TimelineDatePicker} from "./timeline-date-picker.js";
+import {dateParts, drawTimeTicks, setOptions, setTimelineDateText, TimelineDatePicker} from "./timeline-date-picker.js";
 import {TimelineRange} from "./timeline-range.js";
 
 /** @typedef {{key:string,label:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
@@ -310,7 +310,8 @@ export class TemporalScrubber {
         if (this.playing && !next && !this.replay && !this.action && ready) this.pause();
         const [date, clock] = drawn ? dateParts(drawn.time, t.period, drawn.intervalStart) :
             [frame?.outsideViewport && ready ? "Outside visible map area" : failed ? "Unavailable" : "Loading…", ""];
-        c.onDate.textContent = date; c.onHour.textContent = clock; c.onHour.hidden = !clock;
+        setTimelineDateText(c.onDate, date);
+        c.onHour.textContent = clock; c.onHour.hidden = !clock;
         this.range.render(this.layer, drawn ? [date,clock].filter(Boolean).join(" ") : "",
             frame?.variable === t.variable ? frame.range : null,
             frame?.outsideViewport ? "outside" : this.phase);

@@ -6,7 +6,7 @@
 </head>
 <body>
   <h1>Workspace presentation checks</h1>
-  <p>Serve the frontend with Vite, then open this page. These browser checks use the current application markup, CSS and presentation controllers; Node does not run them.</p>
+  <p>Serve the frontend with Vite, then open this page. These browser checks use the current application markup, CSS and presentation controllers; Node does not run them. Add <code>?timeline&amp;built</code> after a production build to check the bundled Timeline styles.</p>
   <pre id="results" role="status">Running...</pre>
   <script type="module">
     import L from "leaflet";
@@ -158,10 +158,11 @@
         const jump = root.querySelector("[data-timeline=jump]");
         const saveBox = pinDate.getBoundingClientRect(), dateBox = jump.getBoundingClientRect();
         check(!pinDate.disabled && isReachable(pinDate) && pinDate.innerText.trim() === "Save to Map layers" &&
-          saveBox.left >= dateBox.right && saveBox.top < dateBox.bottom && saveBox.bottom > dateBox.top &&
+          ((saveBox.left >= dateBox.right && saveBox.top < dateBox.bottom && saveBox.bottom > dateBox.top) ||
+            (saveBox.top >= dateBox.bottom && saveBox.left === dateBox.left)) &&
           root.scrollWidth <= root.clientWidth &&
           document.getElementById(pinDate.getAttribute("aria-describedby")).innerText.includes("reopens for up to a year"),
-          "Save to Map layers must be available beside the drawn date with the workspace retention period");
+          "Save to Map layers must be available beside or below the drawn date with the workspace retention period");
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
         root.querySelector("[data-timeline=jump]").click();
@@ -223,6 +224,49 @@
         view.value = "single";
         view.dispatchEvent(new Event("change"));
         check(!requests[2].signal.aborted, "Leaving the range must preserve the pending pin");
+
+        // An explicit interval uses two full timestamps and the longest range captions.
+        const periods = new ObservationAxis({
+          times: [[Date.UTC(2001, 0, 1) / 1000, 0, 1], [Date.UTC(2026, 9, 1) / 1000, 0, 1]],
+          starts: [[Date.UTC(2000, 10, 1) / 1000, 0, 1], [Date.UTC(2026, 0, 1) / 1000, 0, 1]],
+          rangeCache: {width: 20, height: 10},
+        }, "explicit");
+        timeline.setLayers([{...rain, key: "fire", label: "Burned area fraction (mean value, November 2000 to October 2026)",
+          timeline: {...rain.timeline, variable: "fire", axis: periods, period: "explicit", time: periods.time(0),
+            intervalStart: periods.start(0), months: ["2000-12", "2026-09"], month: "2000-12"}}]);
+        timeline.setMapStatus({phase: "complete"}, new Map([["fire", {
+          variable: "fire", time: periods.time(0), intervalStart: periods.start(0),
+        }]]));
+        jump.click();
+        const interval = root.querySelector("[data-timeline=interval]");
+        check(isReachable(interval) && interval.scrollWidth <= interval.clientWidth &&
+          interval.textContent === "2000-11-01 00:00:00 to 2001-01-01 00:00:00 UTC (end excluded)" &&
+          root.querySelector("[data-timeline=hour]").hidden, "Show the entire single interval in the open date picker");
+        root.querySelector("[data-timeline=cancel]").click();
+        view.value = "range";
+        view.dispatchEvent(new Event("change"));
+        const start = root.querySelector("[data-timeline=start]"), end = root.querySelector("[data-timeline=end]");
+        const title = root.querySelector("[data-timeline=summaryTitle]");
+        check(start.labels[0].innerText.includes("First period end (UTC)") && end.labels[0].innerText.includes("Last period end (UTC)") &&
+          title.innerText.includes("UTC, end excluded"), "The range must identify the selected period ends and the excluded end");
+        if (innerWidth >= 800) {
+          for (const width of [596, 700, 340, 300]) {
+            root.style.width = width + "px";
+            await settleLayout();
+            const [first, last, statistic] = [start, end, metric].map(field => field.labels[0].getBoundingClientRect());
+            check([start, end, metric].every(isReachable) && root.scrollWidth <= root.clientWidth &&
+              (first.right <= last.left || first.bottom <= last.top) && (last.right <= statistic.left || last.bottom <= statistic.top),
+              `Range captions and inputs must be separate and reachable at ${width}px`);
+            check((width >= 596 ? first.top === last.top : first.bottom <= last.top) &&
+              (width === 700 ? last.top === statistic.top : last.bottom <= statistic.top),
+              `Dates and statistic should wrap as whole fields at ${width}px`);
+            const heading = title.getBoundingClientRect(), save = pin.getBoundingClientRect();
+            check((width === 700 ? heading.right <= save.left : heading.bottom <= save.top) &&
+              save.right <= close.getBoundingClientRect().left && isReachable(pin) && isReachable(close),
+              `Timeline actions must fit beside or below the summary at ${width}px`);
+          }
+          root.style.removeProperty("width");
+        }
       } finally {
         timeline.destroy();
         map.remove();
@@ -1438,7 +1482,8 @@
      * @throws {Error} If markup cannot load or a presentation outcome fails.
      */
     async function checkWorkspace() {
-      const response = await fetch("/index.html");
+      const built = new URLSearchParams(location.search).has("built");
+      const response = await fetch(built ? "/dist/index.html" : "/index.html");
       check(response.ok, "Application markup could not be loaded");
       const markup = new DOMParser().parseFromString(await response.text(), "text/html");
       markup.querySelectorAll("script").forEach(script => script.remove());
@@ -1448,7 +1493,7 @@
       document.body.replaceChildren(...markup.body.childNodes);
       const stylesheet = document.createElement("link");
       stylesheet.rel = "stylesheet";
-      stylesheet.href = "/src/style.css";
+      stylesheet.href = built ? "/dist" + markup.querySelector('link[rel="stylesheet"]').getAttribute("href") : "/src/style.css";
       await new Promise((resolve, reject) => {
         stylesheet.onload = resolve;
         stylesheet.onerror = () => reject(new Error("Application CSS could not be loaded"));
@@ -1897,6 +1942,7 @@
           addEventListener("message", receive);
         });
         frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
+        if (new URLSearchParams(location.search).has("built")) frame.src += "&built";
         document.body.append(frame);
         const outcome = await result;
         results.textContent += `${width}x${height}: ${outcome.workspacePresentation}${outcome.message ? ` - ${outcome.message}` : ""}\n`;

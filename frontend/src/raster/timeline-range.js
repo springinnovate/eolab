@@ -1,7 +1,7 @@
 /** Update the visible time range as the user changes the dates, statistic or map area. */
 import {observationDate} from "../observation-period.js";
 import {mapTileGrid, mapTileSelection, planMapTiles} from "../map-tiles.js";
-import {dateParts} from "./timeline-date-picker.js";
+import {dateParts, setTimelineDateText} from "./timeline-date-picker.js";
 import {formatRangeDescription} from "./temporal-layer-name.js";
 
 /** @typedef {{signature:string,source:{collectionId:string,itemId:string,variable:string,startTime:string,endTime:string},
@@ -337,7 +337,7 @@ export class TimelineRange {
         c.feedback.dataset.ready = String(shown);
         const calculation = draft.run ?? (ready ? draft.result.lifetime : null);
         const title = draft.choice?.runLabel.replace(/^./, letter => letter.toUpperCase()) ?? "Time range";
-        if (c.summaryTitle.textContent !== title) c.summaryTitle.textContent = title;
+        setTimelineDateText(c.summaryTitle, title);
         const hint = running ? "You can save this time range while it calculates." :
             "Starts hidden. With Remember your workspace on, the copy reopens for up to a year.";
         if (c.saveHint.textContent !== hint) c.saveHint.textContent = hint;
