@@ -40,18 +40,6 @@ function namedTemporalCalculations(calculations, names) {
  * @property {Record<string,Array<{id:string,variable:string,interpolationSource:string|null,bands:string[],categorical:boolean,periods:Record<string,string>}>>} inputsByRole Prepared variable names, source bands, dependencies and time periods for the calculations in each role.
  */
 
-/** Serialize one raster identity without carrying display state or file paths.
- * @param {Object} source Catalog item, exact temporal observation, uploaded raster or owned run-file source.
- * @return {Object} Path-free source accepted by Processing operations.
- * @throws {Error} If a private source has invalid opaque identifiers.
- */
-function processingRasterReference(source) {
-    if (source.kind === "uploadedRaster") return rasterSourceReference(source);
-    return source.kind === "runArtifact" ? {kind: "runArtifact", jobId: validateProcessingId(source.jobId), artifactId: validateProcessingId(source.artifactId)} :
-        {collectionId: source.collectionId, itemId: source.itemId,
-            ...(source.variable === undefined ? {} : {variable: source.variable, time: source.time})};
-}
-
 /** Browser-safe HTTP failure; transport failures remain ordinary errors. */
 export class ProcessingRequestError extends Error {
     /** @param {string} message User-facing detail. @param {number} status HTTP status.
@@ -379,9 +367,8 @@ export class ProcessingApiClient {
     async submitClip(submission) {
         const {source, requestId} = submission;
         const selected = normalizeClipSubmissionArea(submission.area);
-        const reference = processingRasterReference(source);
         return this.submitWithInputs("/raster-clips", {
-            source: reference, requestId,
+            source: rasterSourceReference(source), requestId,
             ...(selected.kind === "selectedArea" ? {selectedBounds: selected.selectedBounds}
                 : selected.kind === "samplingBox" ? {samplingBox: selected.samplingBox}
                 : selected.kind === "wholeRaster" ? {wholeRaster: true}
@@ -460,7 +447,7 @@ export class ProcessingApiClient {
         const pixelPoint = calculationPixelPoint(submission.calculations, submission.pixelPoint);
         const body = {
             requestId: submission.requestId,
-            sources: {a: processingRasterReference(submission.source)},
+            sources: {a: rasterSourceReference(submission.source)},
             calculations: submission.calculations,
             ...(pixelPoint ? { pixelPoint } : {}),
             ...(chunkPixels(submission.targetChunkPixels) == null ? {} : {targetChunkPixels: submission.targetChunkPixels}),

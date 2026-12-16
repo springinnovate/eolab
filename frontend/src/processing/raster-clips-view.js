@@ -125,7 +125,8 @@ export class RasterClipsView {
         const summary = this.element("summary", "Download details"); summary.setAttribute("data-download-action", `${job.jobId}-details`); details.append(summary);
         const identity = job.source ?? Object.values(job.sources ?? {})[0];
         if (current && identity?.variable) details.append(this.element("p", sourceName));
-        if (identity) details.append(this.element("p", identity.kind === "uploadedRaster" ? "Your uploads" : identity.kind === "runArtifact" ? "Tool result" : "Catalog"));
+        if (identity) details.append(this.element("p", identity.kind === "uploadedRaster" ? "Your uploads" :
+            identity.kind === "runArtifact" ? "Tool result" : identity.collectionId ? "Catalog" : "Saved raster"));
         if (job.grid) details.append(this.element("p", `${job.grid.width} × ${job.grid.height} pixels · ${describeClipCrs(job.grid.crs)}`),
             this.element("p", `GeoTIFF · original resolution · about ${formatDownloadBytes(job.grid.estimatedRawBytes)} uncompressed`));
         const actions = this.element("div", ""); actions.className = "downloads-actions";

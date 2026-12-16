@@ -217,18 +217,23 @@ export class RasterPins {
      * @throws {Error} When publication or display fails.
      */
     async add(pin, presentation) {
-        const {metadata, pinId} = pin;
-        const source = {kind: "pinnedRaster", pinId};
-        const key = presentation.key ?? rasterSourceKey(source);
+        const {metadata} = pin;
         const {name, detail} = metadata;
         if (metadata.rules?.length > 1) {
             pin.cutoffDetails = metadata.rules.map(({label, atMost, cutoff}) =>
                 `${label} ${atMost ? "≤" : "≥"} ${cutoff}`).join(" · ");
         }
         const label = (metadata.kind === "heat" ? [name, detail] : [detail, name]).join(" · ").slice(0, 512);
-        const raster = {source, label, bbox: metadata.grid.bounds, pin,
+        const raster = {label, bbox: metadata.grid.bounds,
+            /** @return {{kind:"pinnedRaster",pinId:string}} Current copy after any explicit publication. */
+            get source() { return {kind: "pinnedRaster", pinId: pin.pinId}; },
+            /** @return {"sharedPin"|"privatePin"} Origin to display for the current copy. */
+            get sourceOrigin() { return pin.shared ? "sharedPin" : "privatePin"; },
+            /** @return {string} Layer type and privacy label for the current copy. */
+            get typeLabel() { return pin.shared ? "Raster" : "Saved · Private"; },
             assets: {data: {"raster:bands": [{unit: metadata.unit ?? metadata.grid.unit}]}},
             capabilities: {pixels: true, statistics: true, calculations: false, modelInput: false}};
+        const key = presentation.key ?? rasterSourceKey(raster);
         this.layers.set(key, pin);
         try {
             const record = await this.display(raster, {

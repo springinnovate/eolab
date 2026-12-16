@@ -9,6 +9,8 @@ import { getCatalogItemKey } from "./catalog-item-identity.js";
  * @property {{collectionId:string,itemId:string}|{collectionId:string,itemId:string,variable:string,time:string}|{kind:"runArtifact",jobId:string,artifactId:string}|{kind:"uploadedRaster",uploadId:string}|{kind:"pinnedRaster",pinId:string}} source Path-free original identity.
  * @property {string} [version] Server source identity when metadata has been requested.
  * @property {string} label Readable file name.
+ * @property {string} [sourceOrigin] Map layer origin supplied by its owner. Defaults to Catalog.
+ * @property {string} [typeLabel] Type or status shown beside the map layer name.
  * @property {number[]} bbox Original extent in WGS84 west/south/east/north order.
  * @property {{id:string,label:string}} [group] Originating run identity and display name.
  * @property {{pixels:boolean,statistics:boolean,calculations:boolean,modelInput:boolean}} capabilities Format support, independent of display state.
@@ -16,7 +18,7 @@ import { getCatalogItemKey } from "./catalog-item-identity.js";
 
 /** Copy a source identity from a raster descriptor, catalog Item or API reference.
  * @param {Object} value Source-bearing presentation or identity.
- * @return {Readonly<Object>} Validated catalog, temporal observation, uploaded raster or owned run-file reference.
+ * @return {Readonly<Object>} Validated Catalog, temporal observation, upload, saved raster or run-file reference.
  * @throws {TypeError} If the source identity is missing or malformed.
  */
 export function rasterSourceReference(value) {

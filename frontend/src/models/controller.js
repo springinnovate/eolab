@@ -4,7 +4,7 @@ import { ACTIVE_JOB_STATES } from "../processing/jobs.js";
 import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js";
 import { ProcessingRequestError } from "../processing/api.js";
 import { createModelDraft, captureModelSubmission, modelRunNameError, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, isRunRasterAvailable, getModelRasterFields, getModelRasterSources, isModelSpatialInput } from "./inputs.js";
-import { getTemporalStatistics } from "./temporal-inputs.js";
+import { getTemporalStatistics, temporalDatasetKey } from "./temporal-inputs.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { eligibleVectorSources } from "./vector-input.js";
 import { snapTemporalHour } from "../temporal-period.js";
@@ -423,7 +423,7 @@ export class ModelsController {
         this.render(); this.view.focusPage();
         const draft = this.state.draft;
         if (draft.temporal?.datasets.length === 1 && draft.temporal.datasets[0].available !== false)
-            void this.chooseTemporalDataset(modelSourceKey(draft.temporal.datasets[0]));
+            void this.chooseTemporalDataset(temporalDatasetKey(draft.temporal.datasets[0]));
         this.bindModelSetup(draft);
         void this.setupSession?.start();
     }
@@ -540,7 +540,7 @@ export class ModelsController {
     async loadTemporalDates(month, reloadItem = false) {
         const draft = this.state.draft, temporal = draft?.temporal;
         if (!temporal?.datasetKey || this.state.submitting) return;
-        const source = temporal.datasets.find(value => modelSourceKey(value) === temporal.datasetKey);
+        const source = temporal.datasets.find(value => temporalDatasetKey(value) === temporal.datasetKey);
         if (!source || source.available === false) return;
         this.temporalAbort?.abort(); const revision = ++this.temporalRevision;
         const abort = new AbortController(); this.temporalAbort = abort;
@@ -757,9 +757,11 @@ export class ModelsController {
     }
 
     /** Offer each raster in Map layers once, including hidden and restricted layers.
+     * Number identical names by original identity so reordering the map preserves the choices.
      * A restored layer can precede its run's history page. When the run is known,
      * use its status and expiry without adding its other files to the picker.
      * @return {Object} Current map inputs with one choice per available raster.
+     * @throws {TypeError} If a map raster has an invalid identity.
      */
     inputContext() {
         const context = this.getContext();
@@ -775,7 +777,29 @@ export class ModelsController {
             if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
             rasters.set(key, run ? {...source, expiresAt: run.expiresAt} : source);
         }
+        const keysByLabel = new Map();
+        for (const [key, source] of rasters) {
+            if (!keysByLabel.has(source.label)) keysByLabel.set(source.label, []);
+            keysByLabel.get(source.label).push(key);
+        }
+        for (const [label, keys] of keysByLabel) {
+            if (keys.length === 1) continue;
+            let number = 1;
+            for (const key of keys.sort()) {
+                while (keysByLabel.has(`${label} (${number})`)) number++;
+                rasters.set(key, {...rasters.get(key), label: `${label} (${number})`});
+                number++;
+            }
+        }
         return {...context, rasters: [...rasters.values()]};
+    }
+
+    /** Look up current input names for calculation settings in run and layer details.
+     * @return {Map<string,string>} Names shown in setup, keyed by original raster identity.
+     * @throws {TypeError} If a map raster has an invalid identity.
+     */
+    mapRasterNames() {
+        return new Map(this.inputContext().rasters.map(source => [modelSourceKey(source), source.label]));
     }
 
     /** Refresh map choices and recheck live vector inputs when their filter or formulas change.
@@ -791,7 +815,7 @@ export class ModelsController {
         const context = this.inputContext();
         if (draft.temporal) {
             draft.temporal.datasets = structuredClone(context.temporalDatasets ?? []);
-            const selected = draft.temporal.datasets.find(source => modelSourceKey(source) === draft.temporal.datasetKey);
+            const selected = draft.temporal.datasets.find(source => temporalDatasetKey(source) === draft.temporal.datasetKey);
             if (draft.temporal.datasetKey && (!selected || selected.available === false)) {
                 this.temporalAbort?.abort(); this.temporalRevision += 1;
                 draft.temporal.loading = false;
@@ -803,9 +827,10 @@ export class ModelsController {
         for (const {state, field, optional} of getModelRasterFields(draft)) {
             const selected = state[field];
             state[field] = draft.sources.find(source => selected && modelSourceKey(source) === modelSourceKey(selected)) ?? null;
-            if (!state[field] && selected && (optional || selected.kind === "runArtifact" || selected.kind === "uploadedRaster")) {
+            if (!state[field] && selected && (optional || selected.kind)) {
                 state[field] = {...selected, available: false,
-                    label: selected.label ?? (selected.kind === "uploadedRaster" ? "Uploaded raster" : selected.kind === "runArtifact" ? "Raster from original run" : `${selected.collectionId} / ${selected.itemId}`)};
+                    label: selected.label ?? (selected.kind === "uploadedRaster" ? "Uploaded raster" :
+                        selected.collectionId ? `${selected.collectionId} / ${selected.itemId}` : "Raster from original run")};
             }
         }
         for (const [name, input] of Object.entries(draft.inputs)) {
@@ -1141,6 +1166,7 @@ export class ModelsController {
             else {
                 this.state.invocation = invocation;
                 this.state.maskNames = new Map();
+                this.state.rasterNames = this.mapRasterNames();
                 this.state.sourceDatasets = null;
                 void this.loadRunRasterNames(invocation, revision);
             }
@@ -1410,7 +1436,7 @@ export class ModelsController {
                 input.copiedFromRun = true;
             } else if (definition.type === "temporal_interval") {
                 const value = saved.inputs[name];
-                Object.assign(draft.temporal, {datasetKey: modelSourceKey(value), variable: value.variable,
+                Object.assign(draft.temporal, {datasetKey: temporalDatasetKey(value), variable: value.variable,
                     periodMode: "times", startTime: new Date(value.startTime).toISOString().slice(0, -1), endTime: new Date(value.endTime).toISOString().slice(0, -1)});
             } else if (definition.type === "temporal_reduction") {
                 draft.reduction = {...draft.reduction, ...saved.inputs[name]};

@@ -38,4 +38,10 @@ test("existing clip and calculation clients submit opaque private references wit
     assert.deepEqual(sent[1].body.items[0].sources, {a: reference});
     assert.doesNotMatch(JSON.stringify(sent), /preview|\/private\/|Previous result/);
     await assert.rejects(api.submitClip({source: {...source, jobId: "not-an-id"}, area, requestId: "invalid-private-request"}));
+    const saved = {kind: "pinnedRaster", pinId: "d".repeat(32)};
+    const layer = {...saved, label: "March rainfall", visible: false};
+    await api.submitClip({source: layer, area, requestId: "saved-clip-request"});
+    await api.submitCalculation({source: layer, area, requestId: "saved-summary-request", calculations: [{label: "Total", expression: "sum(a)"}]});
+    assert.deepEqual(sent[2].body.source, saved);
+    assert.deepEqual(sent[3].body.items[0].sources, {a: saved});
 });

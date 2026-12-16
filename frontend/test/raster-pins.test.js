@@ -62,8 +62,10 @@ test("saving a heat map follows the displayed result and leaves a hidden copy in
     await saving;
     assert.equal(layer.raster.label, selection.name + " · " + selection.detail);
     assert.equal(layer.presentation.visible, false);
-    assert.equal(layer.raster.pin.cutoffDetails, "Rain ≥ 10 · Flood ≥ 10 · Fire ≥ 10");
-    assert.deepEqual(describePinnedSettings(layer.raster.pin.metadata).map(row => row.value),
+    assert.equal("pin" in layer.raster, false);
+    const saved = pins.layers.get(layer.presentation.key);
+    assert.equal(saved.cutoffDetails, "Rain ≥ 10 · Flood ≥ 10 · Fire ≥ 10");
+    assert.deepEqual(describePinnedSettings(saved.metadata).map(row => row.value),
         ["1 of 3", "Rain ≥ 10", "Flood ≥ 10", "Fire ≥ 10"]);
     assert.equal(label.textContent, "Saved");
     assert.ok(button.disabled);

@@ -1,6 +1,6 @@
 /** Present temporal period and statistic choices inside the existing Models form. */
-import { modelSourceKey, rasterChoiceLabel } from "./raster-input.js";
-import { getTemporalStatistics, temporalSelectionError, captureTemporalReduction, hasWholeHourBoundaries } from "./temporal-inputs.js";
+import { rasterChoiceLabel } from "./raster-input.js";
+import { getTemporalStatistics, temporalDatasetKey, temporalSelectionError, captureTemporalReduction, hasWholeHourBoundaries } from "./temporal-inputs.js";
 import { TemporalPeriodView } from "../temporal-period-view.js";
 import { observationDisplayPeriod, observationLabel, observationMonthLabel, observationVariableLabel } from "../observation-period.js";
 
@@ -84,8 +84,8 @@ export class TemporalModelInputsView {
         this.temporal = temporal;
         this.reduction = reduction;
         this.options(this.dataset, [{value: "", label: "Choose a temporal dataset…"}, ...temporal.datasets.map(dataset =>
-            ({value: modelSourceKey(dataset), disabled: dataset.available === false,
-                label: rasterChoiceLabel(dataset, modelSourceKey(dataset) === temporal.datasetKey && temporal.item ?
+            ({value: temporalDatasetKey(dataset), disabled: dataset.available === false,
+                label: rasterChoiceLabel(dataset, temporalDatasetKey(dataset) === temporal.datasetKey && temporal.item ?
                     temporal.item.properties.title : dataset.label)}))], temporal.datasetKey);
         const variables = Object.entries(temporal.item?.properties["cube:variables"] ?? {});
         this.options(this.variable, [{value: "", label: "Choose a variable…"}, ...variables.map(([id, value]) => ({value: id,
@@ -119,7 +119,7 @@ export class TemporalModelInputsView {
             this.availabilityHelp.textContent = "These observations start or end between whole UTC hours. Choose whole-hour analysis dates for Total precipitation.";
         }
         const canRetry = !temporal.loading && temporal.datasets.some(dataset =>
-            modelSourceKey(dataset) === temporal.datasetKey && dataset.available !== false);
+            temporalDatasetKey(dataset) === temporal.datasetKey && dataset.available !== false);
         this.retryDataset.hidden = !canRetry || !temporal.error;
         this.retryDates.hidden = !canRetry || !temporal.datesError;
         this.availability.hidden = !temporal.datasetKey;
