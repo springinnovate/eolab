@@ -17,6 +17,7 @@ from eolab_app.catalog_keys import (
     CatalogKeyError,
     CatalogKeyStore,
     KeyRequest,
+    key_digest,
     read_key_block,
 )
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
@@ -35,7 +36,20 @@ def test_same_origin_and_administrator_routes() -> None:
         assert client.get(SESSION + "/permissions").json() == {
             "groups": [],
             "ask_enabled": False,
+            "keys": [],
         }
+        key_path = f"{SESSION}/keys/{uuid4()}"
+        assert client.delete(key_path).status_code == 403
+        assert (
+            client.delete(
+                key_path,
+                headers={"X-EOLab-Catalog": "1", "Sec-Fetch-Site": "cross-site"},
+            ).status_code
+            == 403
+        )
+        empty = client.delete(key_path, headers={"X-EOLab-Catalog": "1"})
+        assert empty.json() == {"groups": [], "ask_enabled": False, "keys": []}
+        assert empty.headers["Cache-Control"] == "private, no-store"
         assert client.get(API).status_code == 401
         assert (
             client.post(
@@ -138,6 +152,7 @@ def test_redeem_replace_and_revoke_across_browsers(
         assert read_key_block(block) not in organizer.get(API, **admin).text
         unlocked = visitor.post(SESSION, headers=headers, json={"block": block})
         assert unlocked.status_code == 200, unlocked.text
+        assert unlocked.json() == {"id": key_id, "group": group}
         cookie = unlocked.headers["Set-Cookie"].lower()
         assert (
             "httponly" in cookie and "secure" in cookie and "samesite=strict" in cookie
@@ -164,10 +179,19 @@ def test_redeem_replace_and_revoke_across_browsers(
             )
             assert cur.fetchone()["renewed"]
         assert visitor.get(SESSION).json() == [group]
-        assert visitor.get(SESSION + "/permissions").json() == {
+        folder_access = {
             "groups": [group],
             "ask_enabled": False,
+            "keys": [
+                {
+                    "id": key_id,
+                    "group_name": group,
+                    "ask_enabled": False,
+                    "expires_at": None,
+                }
+            ],
         }
+        assert visitor.get(SESSION + "/permissions").json() == folder_access
         for folder in (None, group):
             ask = organizer.post(
                 API,
@@ -187,10 +211,57 @@ def test_redeem_replace_and_revoke_across_browsers(
                 ).is_success
                 expected_groups = [folder] if folder else []
                 assert participant.get(SESSION).json() == expected_groups
-                assert participant.get(SESSION + "/permissions").json() == {
+                ask_id = ask.json()["key"]["id"]
+                ask_grant = {
+                    "id": ask_id,
+                    "group_name": folder,
+                    "ask_enabled": True,
+                    "expires_at": None,
+                }
+                ask_access = {
                     "groups": expected_groups,
                     "ask_enabled": True,
+                    "keys": [ask_grant],
                 }
+                assert participant.get(SESSION + "/permissions").json() == ask_access
+                # A key ID alone is never enough to change another browser's access.
+                assert (
+                    participant.delete(
+                        f"{SESSION}/keys/{key_id}", headers=headers
+                    ).json()
+                    == ask_access
+                )
+                for _ in range(2):
+                    assert visitor.post(
+                        SESSION, headers=headers, json={"block": ask.json()["block"]}
+                    ).is_success
+                assert visitor.get(SESSION + "/permissions").json() == {
+                    "groups": [group],
+                    "ask_enabled": True,
+                    "keys": folder_access["keys"] + [ask_grant],
+                }
+                removed = visitor.delete(f"{SESSION}/keys/{ask_id}", headers=headers)
+                assert removed.json() == folder_access
+                assert visitor.cookies.get(SESSION_COOKIE) == browser_cookie
+                assert visitor.get(SESSION + "/permissions").json() == folder_access
+                assert store.groups_for_session_digest(key_digest(browser_cookie)) == {
+                    group
+                }
+                with store.ask_key_transaction(browser_cookie) as grant:
+                    assert grant is None
+                assert participant.get(SESSION + "/permissions").json() == ask_access
+                other_cookie = participant.cookies.get(SESSION_COOKIE)
+                with store.ask_key_transaction(other_cookie) as grant:
+                    assert grant and str(grant[0]) == ask_id
+                assert participant.delete(
+                    f"{SESSION}/keys/{ask_id}", headers=headers
+                ).json() == {"groups": [], "ask_enabled": False, "keys": []}
+                assert SESSION_COOKIE not in participant.cookies
+                assert not store.groups_for_session_digest(key_digest(other_cookie))
+                assert store.browser_access(other_cookie).keys == []
+                assert participant.post(
+                    SESSION, headers=headers, json={"block": ask.json()["block"]}
+                ).is_success
                 replaced = organizer.post(
                     f"{API}/{ask.json()['key']['id']}/replace", **admin
                 )
@@ -201,6 +272,7 @@ def test_redeem_replace_and_revoke_across_browsers(
                 assert not participant.get(SESSION + "/permissions").json()[
                     "ask_enabled"
                 ]
+                assert participant.get(SESSION + "/permissions").json()["keys"] == []
                 assert participant.post(
                     SESSION, headers=headers, json={"block": replaced.json()["block"]}
                 ).is_success
@@ -212,11 +284,16 @@ def test_redeem_replace_and_revoke_across_browsers(
                 ]
         assert organizer.get(SESSION).json() == []
         assert visitor.get(API).status_code == 401
-        expiring = store.issue(KeyRequest(group_name="seasonal", recipient="Visitor"))
+        expires = datetime.now(timezone.utc) + timedelta(days=2)
+        expiring = store.issue(
+            KeyRequest(group_name="seasonal", recipient="Visitor", expires_at=expires)
+        )
         assert visitor.post(
             SESSION, headers=headers, json={"block": expiring.block}
         ).is_success
         assert visitor.get(SESSION).json() == sorted([group, "seasonal"])
+        listed = visitor.get(SESSION + "/permissions").json()["keys"]
+        assert datetime.fromisoformat(listed[1]["expires_at"]) == expires
         with store.transaction() as cur:
             cur.execute(
                 "UPDATE eolab_access.catalog_keys SET expires_at=now() WHERE id=%s",
@@ -224,9 +301,11 @@ def test_redeem_replace_and_revoke_across_browsers(
             )
         assert visitor.post(SESSION + "/remember", headers=headers).status_code == 204
         assert visitor.get(SESSION).json() == [group]
+        assert visitor.get(SESSION + "/permissions").json() == folder_access
         replacement = organizer.post(f"{API}/{key_id}/replace", **admin)
         assert replacement.status_code == 201
         assert visitor.get(SESSION).json() == []
+        assert visitor.get(SESSION + "/permissions").json()["keys"] == []
         assert (
             "set-cookie"
             not in visitor.post(SESSION + "/remember", headers=headers).headers

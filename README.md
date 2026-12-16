@@ -131,6 +131,8 @@ Some example models include…
 
 ## Visualization platform
 
+Open **Tools → Settings → Access keys** to see which Catalog groups and tools each key unlocks in this browser. Choose **Enter access key**, paste the complete key and choose **Use key**. Choose **Remove** beside a key to review what will change. Removing a key affects only this browser. Removing the last key that includes AskEO also clears the conversation in this tab.
+
 In **Tools → Settings**, turn on **Remember your workspace** to reopen your map view, layers, styles and panel settings in this browser. On a shared map, EOLab reopens the layers you added above the latest published layers while you still have access. Other visitors see the published map. Choose **Reset to base map** to review which layers will leave your view and which styles will return to their published settings. Your uploaded files stay in **Your uploads**. Turning off workspace saving removes the saved copies for all maps and leaves your open map unchanged.
 
 Choose **Publish map** from your workspace or a map you opened. If the shared map has no side panel, look in **Settings**. **Publish a new map** gives you new links and leaves the original unchanged. To keep an existing shared link, choose **Replace an existing map**, paste its **Private edit link** and check the map title and URL. Review the layers and visitor access before choosing **Save changes for everyone**. Keep the private edit link safe. Anyone with it can change or delete the map.

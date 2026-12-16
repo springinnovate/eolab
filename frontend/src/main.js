@@ -50,6 +50,7 @@ import { AnnotationSessionsController } from "./annotation-sessions/controller.j
 import "./annotation-sessions/style.css";
 import { CatalogVisualizationCoordinator } from "./catalog-visualization.js";
 import { initializeCatalogKeyForm } from "./catalog-key-form.js";
+import { initializeBrowserKeySettings } from "./browser-key-settings.js";
 import { initializeAskPanel } from "./ask-panel.js";
 import { initializeAskWindow } from "./ask-window.js";
 import "./ask-panel.css";
@@ -3089,6 +3090,7 @@ async function initializeCatalog(
                 onMapAction: item => catalogMapActions.toggle(item),
                 onUnlock: async (block, requestedItem) => {
                     const {access, warning} = await redeemCatalogKey(block);
+                    void keySettings.refresh();
                     void askPanel.refreshAccess();
                     if (!access) return warning + " Search for this dataset again to check access.";
                     if (warning) return warning;
@@ -3334,6 +3336,7 @@ async function initializeCatalog(
      */
     async function refreshCatalogAccess(item = null) {
         void refreshRasterAccess();
+        if (!catalogAvailable()) return;
         const key = item && getCatalogItemKey(item);
         const scrollTop = catalogResultsScrollElement.scrollTop;
         const moveFocus = key && catalogState.resultViews.get(key)?.element.contains(document.activeElement);
@@ -3344,10 +3347,23 @@ async function initializeCatalog(
         catalogResultsScrollElement.scrollTop = scrollTop;
         if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
     }
-    const openKeyDialog = initializeCatalogKeyForm(document, ({forgotten}) => {
-        if (forgotten) askPanel.clearConversation();
+
+    /** Update Catalog results, retained analysis choices and AskEO after a browser key change.
+     * @param {boolean} clearConversation Whether the visitor removed the last AskEO key or forgot all keys.
+     * @returns {ReturnType<typeof askPanel.refreshAccess>} Latest access check for the AskEO dialog.
+     */
+    function refreshAfterKeyChange(clearConversation) {
+        if (clearConversation) askPanel.clearConversation();
         void refreshCatalogAccess();
         return askPanel.refreshAccess();
+    }
+    const keySettings = initializeBrowserKeySettings(document, ({lostAsk}) => {
+        void refreshAfterKeyChange(lostAsk);
+    });
+    mapInspection.subscribeActiveTool(tool => keySettings.setActive(tool === "settings"));
+    const openKeyDialog = initializeCatalogKeyForm(document, ({forgotten}) => {
+        void keySettings.refresh();
+        return refreshAfterKeyChange(forgotten);
     });
     askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
