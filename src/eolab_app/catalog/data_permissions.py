@@ -339,11 +339,12 @@ class CatalogLayerRules:
         """
         return cls(_catalog_identity(item), tuple(_layer_rules(item)))
 
-    async def require(self, action: Action) -> bool:
+    async def require(self, action: Action | None = None) -> bool:
         """Authorize the dataset and every primary file for the current visitor.
 
         Args:
-            action: Operation on the layer or its spatial predicate.
+            action: Operation on the layer or its spatial predicate. Omit to
+                inherit the current request or worker operation.
 
         Returns:
             Whether any guarded source requires private response handling.

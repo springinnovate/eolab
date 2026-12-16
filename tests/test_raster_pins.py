@@ -17,6 +17,7 @@ import rasterio
 from rasterio.transform import from_origin
 
 from eolab_app.catalog.raster_pins import RasterPinCatalog
+from eolab_app.catalog.rule_cache import CatalogRuleCache
 from eolab_app.raster.publication import pinned_raster_source
 from eolab_app.raster.source_access import RasterReadSource, RasterSourceAccess
 from eolab_app.raster.source_models import (
@@ -115,7 +116,8 @@ def test_capture_and_publish_observation(
     lookup = AsyncMock(
         return_value={"id": "rain", "collection": SOURCE["collectionId"], "assets": {}}
     )
-    pins = RasterPinCatalog(tmp_path / "pins", lookup)
+    rules = CatalogRuleCache(lookup)
+    pins = RasterPinCatalog(tmp_path / "pins", rules.for_layer)
     catalog = Mock(
         get_observations=AsyncMock(return_value=(observation,)),
         get_temporal_metadata=AsyncMock(
@@ -200,7 +202,7 @@ def test_capture_and_publish_observation(
         assert client.delete(url, headers=headers).status_code == 204
         assert not pins.available(private.pinId)
         assert client.delete(url, headers=headers).status_code == 404
-    restarted = RasterPinCatalog(pins.root, lookup)
+    restarted = RasterPinCatalog(pins.root)
     restarted.remove_unretained_sources({token})
     with rasterio.open(restarted.get_retained_source(token)) as retained:
         assert retained.read(1)[0, 0] == 17.5
@@ -225,7 +227,8 @@ def test_capture_and_publish_observation(
         for level in range(len(levels)):
             with rasterio.open(data.data, overview_level=level) as overview:
                 np.testing.assert_array_equal(overview.read(1), 17.5)
-    lookup.return_value = None
+    with rules.writing():
+        lookup.return_value = None
     with pytest.raises(SourceFileError):
         asyncio.run(access.resolve(ref))
 
@@ -285,7 +288,7 @@ def test_capture_numeric_results(
             ]
         )
     )
-    pins = RasterPinCatalog(tmp_path / "pins", AsyncMock())
+    pins = RasterPinCatalog(tmp_path / "pins")
     started = time.time()
     captured = asyncio.run(
         capture_pin(selection, OWNER, pins, readers, processing, LocalReadSlots(1))
