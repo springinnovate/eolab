@@ -2,11 +2,13 @@
 
 import asyncio
 from pathlib import Path
+from queue import SimpleQueue
 from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
+import rasterio
 from fastapi.testclient import TestClient
 
 from eolab_app.catalog.folder_access import RULES_KEY, FolderRule
@@ -16,6 +18,7 @@ from eolab_app.catalog.rule_cache import CatalogRuleCache
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.catalog_keys import SESSION_COOKIE, CatalogKeyStore
 from eolab_app.main import create_app
+from eolab_app.processing.pinned_grid import write_pin_grid
 from eolab_app.raster.catalog_contract import GEOTIFF_MEDIA_TYPE
 from eolab_app.vector.catalog import StacVectorCatalog
 from raster_source_support import local_request_slots
@@ -89,19 +92,29 @@ def test_published_raster_reuses_rules_but_rechecks_the_visitor(
     headers = {}
     if saved_raster:
         pins = RasterPinCatalog(tmp_path / "vector-uploads" / ".raster-pins")
+        with rasterio.open(write_source(tmp_path / "projected.tif"), "r+") as original:
+            original.crs = "EPSG:3857"
+            original.transform = rasterio.transform.from_origin(0, 4000, 1000, 1000)
         with pins.stage() as directory:
-            write_source(directory / "data.tif")
+            result: SimpleQueue[dict[str, Any]] = SimpleQueue()
+            write_pin_grid(result, (tmp_path / "projected.tif",), directory)
+            grid = result.get_nowait()
+            assert grid["bounds"] == pytest.approx([0, 0, 0.03593261, 0.03593261])
             pin_id = pins.admit(
                 directory,
                 PinRecord(
                     owner=None,
                     expires=None,
                     datasets=((collection, item_id),),
-                    metadata={},
+                    metadata={"grid": grid},
                 ),
             )
         publication = {"source": {"kind": "pinnedRaster", "pinId": pin_id}}
         headers = {"X-EOLab-Processing": "1"}
+        monkeypatch.setattr(
+            "eolab_app.raster.publication.read_raster_metadata",
+            AsyncMock(side_effect=AssertionError("Reopened a verified pin grid")),
+        )
     app = create_app(
         version_file_path,
         catalog_transport=httpx2.MockTransport(catalog),
@@ -115,6 +128,8 @@ def test_published_raster_reuses_rules_but_rechecks_the_visitor(
             headers=headers,
         )
         assert published.status_code == 200, published.text
+        if saved_raster:
+            assert published.json()["bbox"] == grid["bounds"]
         layer = published.json()["layerName"]
         plan = browser.post(
             "/api/map-rendering/plans", json=plan_request(layer), headers=headers

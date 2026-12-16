@@ -67,12 +67,14 @@ class RasterReadSource:
         cache_identity: Source selection identity, including private access when needed.
         version: Public source selection identity, without credentials or paths.
         private: Whether this raster is a browser-owned upload or run file.
+        bounds: WGS84 bounds recorded when the grid was admitted, if available.
     """
 
     data: RasterData
     cache_identity: tuple[object, ...]
     version: str
     private: bool = False
+    bounds: tuple[float, float, float, float] | None = None
 
 
 def raster_read_process(
@@ -424,12 +426,13 @@ class RasterSourceAccess:
         if isinstance(reference, PinnedRasterReference):
             if self.pins is None:
                 raise SourceFileError("Pinned layers are unavailable.", 503)
-            path = await self.pins.resolve(reference.pin_id, owner)
+            path, record = await self.pins.resolve(reference.pin_id, owner)
             return RasterReadSource(
                 path,
                 ("pinnedRaster", reference.pin_id),
                 hashlib.sha256(reference.pin_id.encode()).hexdigest(),
                 True,
+                bounds=record.grid_bounds,
             )
         if isinstance(reference, TemporalRasterSelection):
             (observation,) = await self.catalog.get_observations(reference)

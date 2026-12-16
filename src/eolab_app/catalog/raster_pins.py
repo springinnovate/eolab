@@ -9,12 +9,20 @@ import shutil
 import time
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    FiniteFloat,
+    JsonValue,
+    TypeAdapter,
+    ValidationError,
+)
 
 from eolab_app.catalog.data_permissions import CatalogIdentity, CatalogLayerRules
 from eolab_app.source_files import SourceFileError
 
 PRIVATE_PIN_LIFETIME_SECONDS = 365 * 86_400
+_GRID_BOUNDS = TypeAdapter(tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat])
 
 
 class PinRecord(BaseModel):
@@ -25,6 +33,21 @@ class PinRecord(BaseModel):
     expires: float | None
     datasets: tuple[CatalogIdentity, ...]
     metadata: dict[str, JsonValue]
+
+    @property
+    def grid_bounds(self) -> tuple[float, float, float, float] | None:
+        """Return the verified grid's WGS84 extent when it can be placed on a map.
+
+        Returns:
+            West, south, east and north, or None for missing or invalid stored bounds.
+        """
+        grid = self.metadata.get("grid")
+        if not isinstance(grid, dict):
+            return None
+        try:
+            return _GRID_BOUNDS.validate_python(grid.get("bounds"))
+        except ValidationError:
+            return None
 
 
 class RasterPinCatalog:
@@ -108,15 +131,17 @@ class RasterPinCatalog:
             # A concurrent removal or expiry sweep already removed the copy.
             pass
 
-    async def resolve(self, identifier: str, owner: str | None) -> Path:
-        """Authorize this operation against all original datasets, including cached reads.
+    async def resolve(
+        self, identifier: str, owner: str | None
+    ) -> tuple[Path, PinRecord]:
+        """Return the saved file and its record after checking every original dataset.
 
         Args:
             identifier: Pin to read.
             owner: Browser session hash.
 
         Returns:
-            Confined numeric raster path.
+            Confined numeric raster path and the record authorized for this read.
 
         Raises:
             SourceFileError: If the pin or its original datasets are unavailable.
@@ -130,7 +155,7 @@ class RasterPinCatalog:
             if rules is None:
                 raise SourceFileError("A pinned layer's source is unavailable.", 404)
             await rules.require()
-        return self.root / identifier / "data.tif"
+        return self.root / identifier / "data.tif", record
 
     def _retained_directory(self) -> Path:
         """Locate the private link directory, rejecting redirects off the volume.
