@@ -1946,6 +1946,120 @@ def drawing_attachment(collection: dict[str, Any]) -> tuple[dict[str, Any], dict
     return selection, {key: document}
 
 
+def test_invest_sdr_publishes_d8_maps_and_factor_provenance(
+    model_boundary: Any, boundary: Any
+) -> None:
+    """Run the installed SDR recipe on a uniform slope and read the delivered maps.
+
+    Args:
+        model_boundary: Model HTTP client and production worker.
+        boundary: Catalog source registration and disposable data directory.
+    """
+    from eolab_app.processing.native_processes import create_native_process
+
+    vectors, _, original, _, _ = boundary
+    client, worker, _ = model_boundary
+    polygon = original.with_name("sdr-study.gpkg")
+    write_geopackage_layer(
+        polygon,
+        "study",
+        crs="EPSG:32610",
+        geometry=rectangle(500000, 4000000, 500050, 4000010),
+    )
+    inputs = {
+        "area": {"selection": register_selection(vectors, polygon), "fields": {}},
+        "usle_p": None,
+        "drainage": None,
+    }
+    for role, values, scale in (
+        ("dem", [5, 4, 3, 2, 1], 1),
+        ("erosivity", [100] * 5, 1),
+        ("erodibility", [2] * 5, 0.1),
+        ("usle_c", [50] * 5, 0.01),
+    ):
+        path = original.with_name(f"{role}.tif")
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=5,
+            height=1,
+            count=1,
+            dtype="int16",
+            crs="EPSG:32610",
+            transform=rasterio.transform.from_origin(500000, 4000010, 10, 10),
+        ) as dataset:
+            dataset.write(numpy.array([values], dtype="int16"), 1)
+            dataset.scales = (scale,)
+        item = build_stac_item(original.parent, path)
+        vectors.app.state.additional_raster_items[item["id"]] = item
+        inputs[role] = {"collectionId": item["collection"], "itemId": item["id"]}
+
+    request = model_request(
+        client,
+        "invest-sdr",
+        inputs=inputs,
+        parameters={"threshold_flow_accumulation": 4},
+    )
+    assert (
+        post_model_run(client, {**request, "parameters": {"sdr_max": 1.1}}).status_code
+        == 422
+    )
+    run = submit(client, request)
+    worker.native = create_native_process(worker.limits)
+    try:
+        assert client.portal.call(worker.run_once)
+    finally:
+        client.portal.call(worker.native.close)
+    base = f"/api/processing/jobs/{run['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    assert ready["result"]["validPixels"] == 5
+    maps = {}
+    totals = []
+    for file in client.get(base + "/artifacts").json()["files"]:
+        if file["role"] != "result":
+            continue
+        name = file["name"]
+        response = client.get(file["url"])
+        assert response.status_code == 200
+        if name == "watersheds":
+            totals = list(csv.DictReader(response.text.splitlines()))
+            continue
+        with rasterio.MemoryFile(response.content) as memory, memory.open() as output:
+            assert output.crs.to_epsg() == 32610
+            assert output.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+            assert output.units == (("1" if name in {"sdr", "stream"} else "t/ha/yr"),)
+            maps[name] = output.read(1)[0]
+    numpy.testing.assert_array_equal(maps["stream"], [0, 0, 0, 1, 1])
+    # Constant C = 0.5 and slope = 0.1 give 0.5 m of upslope connectivity
+    # at the head. InVEST D8 adds 1 / (C * slope) for each departing cell.
+    head_ic = numpy.log10(0.5 / (3 * 20))
+    assert maps["sdr"][0] == pytest.approx(0.8 / (1 + numpy.exp((0.5 - head_ic) / 2)))
+    numpy.testing.assert_allclose(maps["usle"], maps["rkls"] * 0.5)
+    numpy.testing.assert_allclose(maps["sed_export"], maps["usle"] * maps["sdr"])
+    deposition = maps["sed_deposition"]
+    assert deposition[0] == deposition[-1] == 0
+    assert numpy.all(deposition[1:4] > 0)
+    assert deposition.sum() + maps["sed_export"].sum() == pytest.approx(
+        maps["usle"].sum()
+    )
+    numpy.testing.assert_allclose(maps["avoided_erosion"], maps["rkls"] - maps["usle"])
+    numpy.testing.assert_allclose(
+        maps["avoided_export"], maps["avoided_erosion"] * maps["sdr"] + deposition
+    )
+    execution = parse_yaml(client.get(base + "/run-yaml").content, run=True)[
+        "execution"
+    ]
+    assert len(totals) == 1
+    assert float(totals[0]["connected_ha"]) == pytest.approx(0.05)
+    for name in ("usle", "sed_export", "sed_deposition", "avoided_export"):
+        assert float(totals[0][name + "_t_yr"]) == pytest.approx(maps[name].sum() / 100)
+    assert execution["numericalPolicy"]["routing"] == "D8"
+    assert set(execution["sources"]) == {"dem"}
+    assert set(execution["additionalSources"]) == {"erosivity", "erodibility", "usle_c"}
+
+
 def test_monthly_aet_publishes_four_maps_and_records_all_input_bands(
     model_boundary: Any, boundary: Any
 ) -> None:

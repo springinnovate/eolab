@@ -1,0 +1,103 @@
+schema: eolab.model/v1
+id: invest-sdr
+version: "1.0.0"
+title: Map erosion and sediment delivery with InVEST SDR
+description: >-
+  Estimate annual hillslope erosion and sediment delivery to streams. Use a
+  projected elevation raster with square cells and elevations in metres.
+  Choose R in MJ mm/(ha h yr), K in t ha h/(ha MJ mm) and C and P as factors
+  from 0 to 1. P defaults to 1. EOLab aligns R and K by bilinear interpolation
+  and the remaining factors and drainage by nearest neighbour.
+  D8 routes flow within the selected polygons where all inputs have data.
+  A stream starts where the contributing cell count, including the cell itself,
+  reaches the threshold. Drainage cells marked 1 also stop flow. Lower the
+  threshold to include smaller streams. Check the stream map before using
+  the estimates. Delivery requires a path to a stream. Deposition records
+  sediment arriving from upslope. Remaining unexported sediment settles at
+  the first stream or drain cell. The model excludes
+  gully and bank erosion and sediment transport along streams. The CSV gives
+  annual tonnes for each watershed. Overlapping polygons each count shared cells.
+  Compare modeled_ha with connected_ha to check how much land drains to a stream.
+inputs:
+  area:
+    type: vector
+    geometry: polygon
+    label: Watershed polygons
+  dem:
+    type: raster
+    label: Elevation (DEM, m)
+  erosivity:
+    type: raster
+    label: Rainfall erosivity (R, MJ mm/(ha h yr))
+  erodibility:
+    type: raster
+    label: Soil erodibility (K, t ha h/(ha MJ mm))
+  usle_c:
+    type: raster
+    label: Cover and management factor (C, 0–1)
+  usle_p:
+    type: optional_raster
+    label: Support practice factor (P, 0–1, defaults to 1)
+  drainage:
+    type: optional_raster
+    label: Additional drainage (optional, 1 for drains and 0 elsewhere)
+parameters:
+  threshold_flow_accumulation:
+    type: number
+    label: Stream threshold
+    unit: contributing cells
+    minimum: 1
+    default: 1000
+  k_param:
+    type: number
+    label: Connectivity curve shape
+    unit: Borselli k
+    exclusiveMinimum: 0
+    default: 2
+  ic_0_param:
+    type: number
+    label: Connectivity midpoint
+    unit: IC₀
+    # The midpoint may be any finite number, including negative values.
+    minimum: -1.7976931348623157e+308
+    default: 0.5
+  sdr_max:
+    type: number
+    label: Maximum sediment delivery ratio
+    unit: 0–1
+    minimum: 0
+    default: 0.8
+  l_max:
+    type: number
+    label: Maximum slope length factor
+    unit: L
+    exclusiveMinimum: 0
+    default: 122
+steps:
+  - id: calculate
+    operation: hydrology.invest_sdr.v1
+    inputs:
+      area: {input: area}
+      dem: {input: dem}
+      erosivity: {input: erosivity}
+      erodibility: {input: erodibility}
+      usle_c: {input: usle_c}
+      usle_p: {input: usle_p}
+      drainage: {input: drainage}
+    parameters:
+      threshold_flow_accumulation: {parameter: threshold_flow_accumulation}
+      k_param: {parameter: k_param}
+      ic_0_param: {parameter: ic_0_param}
+      sdr_max: {parameter: sdr_max}
+      l_max: {parameter: l_max}
+outputs:
+  sed_export: {source: calculate.sed_export, role: result, presentation: map, saveEligible: true}
+  sed_deposition: {source: calculate.sed_deposition, role: result, presentation: map, saveEligible: true}
+  usle: {source: calculate.usle, role: result, presentation: map, saveEligible: true}
+  rkls: {source: calculate.rkls, role: result, presentation: map, saveEligible: true}
+  avoided_erosion: {source: calculate.avoided_erosion, role: result, presentation: map, saveEligible: true}
+  avoided_export: {source: calculate.avoided_export, role: result, presentation: map, saveEligible: true}
+  sdr: {source: calculate.sdr, role: result, presentation: map, saveEligible: true}
+  stream: {source: calculate.stream, role: result, presentation: map, saveEligible: true}
+  watersheds: {source: calculate.watersheds, type: featureTable, role: result, presentation: download, saveEligible: false}
+executionProfile: invest-sdr

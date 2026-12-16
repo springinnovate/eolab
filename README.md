@@ -116,6 +116,7 @@ The `analyze` permission controls which datasets you can use in models. A grayed
 
 Some example models include…
 
+- **Sediment delivery (InVEST SDR).** Select watershed polygons, a projected DEM with square cells in metres, rainfall erosivity (R), soil erodibility (K) and a cover factor (C). Supply C and optional practice (P) as rasters with values from 0 to 1. Omit P to use 1. D8 follows one flow path per cell. Check the stream threshold and optional drainage mask against local waterways. Maps show annual rates in tonnes per hectare. The CSV gives annual tonnes by watershed. See the [InVEST SDR guide](https://storage.googleapis.com/releases.naturalcapitalproject.org/invest-userguide/latest/en/sdr.html) for calibration.
 - **Storm runoff.** Compare existing land cover with a forest scenario in a study area or upstream of a selected outlet.
 - **Downstream population.** Trace flow paths from a site and sum the population within a buffer along those paths.
 - **Ecosystem condition.** Train a random forest or XGBoost model on reference sites. Map the difference between observed and expected conditions at 500 m resolution.

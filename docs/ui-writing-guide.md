@@ -263,6 +263,7 @@ or linking to a tool.
 | In Data tools | In setup |
 | --- | --- |
 | Trace water flow | Upstream and downstream area |
+| Sediment delivery (InVEST SDR) | Map erosion and sediment delivery with InVEST SDR |
 | Runoff with more forest | Compare storm runoff with a forest scenario |
 | Runoff upstream of an outlet | Compare storm runoff upstream of a selected outlet |
 | Downstream statistics | Map downstream areas and summarize raster values |

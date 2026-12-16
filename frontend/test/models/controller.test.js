@@ -1656,6 +1656,10 @@ test("multiple visible rasters require a choice and suggestions come from the ma
     assert.equal(draft.inputs.raster.raster, null); assert.equal(draft.sources.length, 3);
     draft = createModelDraft(model, {rasters: [raster], selectedRaster: hidden}, "draft");
     assert.equal(draft.inputs.raster.raster.itemId, "population"); assert.equal(draft.sources.length, 1);
+    const factors = {...model, inputs: {dem: model.inputs.raster, erosivity: model.inputs.raster}};
+    draft = createModelDraft(factors, {rasters: [raster, hidden]}, "sdr");
+    assert.equal(draft.inputs.dem.raster.itemId, "population");
+    assert.equal(draft.inputs.erosivity.raster, null);
 });
 
 test("named raster and vector controls preserve distinct inputs through refresh, submission and duplication", async () => {
