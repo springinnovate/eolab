@@ -319,9 +319,11 @@ test("source descriptions preserve missing geometry metadata and empty field cho
 });
 
 test("filter descriptions follow applied rules and independent count success or failure", async () => {
-    const fixture = createFixture();
+    const fixture = createFixture({properties: {"table:row_count": 10, "table:columns": FIELDS}});
     const { adapter, record, counts, calls } = fixture;
+    assert.deepEqual(adapter.describeFeatureCounts(record), {matched: 10, total: 10});
     await applyFilter(fixture, yearFilter(2020));
+    assert.equal(adapter.describeFeatureCounts(record), null, "pending filters must not report the full layer");
     const counting = adapter.describeFilter(record);
     assert.deepEqual(counting, { filter: yearFilter(2020), status: "Filter active · Counting…" });
     assert.deepEqual(calls, ["apply filter", "count filter"]);
@@ -329,12 +331,14 @@ test("filter descriptions follow applied rules and independent count success or 
     counts[0].resolve({ complete: true, matched: 7, total: 10 });
     await flush();
     assert.equal(adapter.describeFilter(record).status, "7 of 10 features match");
+    assert.deepEqual(adapter.describeFeatureCounts(record), {matched: 7, total: 10});
     assert.equal(counting.status, "Filter active · Counting…");
 
     await applyFilter(fixture, yearFilter(2024));
     assert.deepEqual(adapter.describeFilter(record).filter, yearFilter(2024));
     counts[1].reject(Object.assign(new Error("Queue is full"), { category: "filter_count_queue_full" }));
     await flush();
+    assert.equal(adapter.describeFeatureCounts(record), null);
     assert.deepEqual(adapter.describeFilter(record), {
         filter: yearFilter(2024),
         status: "Filter active · Count unavailable",

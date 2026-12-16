@@ -142,7 +142,7 @@ Choose **Save to Map layers** beside **Heat map** to keep a private copy. Choose
 
 ![A red band crosses Nepal where all three layers meet the thresholds shown in the Heat map panel.](docs/images/eolab-nepal-heat-map.jpg)
 
-**Histograms and percentile stretches.** Set the map’s color scale from pixels in a sampling box or selected polygons. In the lower Amazon, biomass averages 173 t/ha, with two distinct peaks near 0 and 280 t/ha.
+**Histograms and percentile stretches.** Set the map’s color scale from pixels in a sampling box, selected polygons or a polygon layer. Choose **Polygon layer** to sample all polygons matching its filter or the whole layer if unfiltered. In the lower Amazon, biomass averages 173 t/ha, with two distinct peaks near 0 and 280 t/ha.
 
 In **Style raster**, click the gradient to add a color stop. Drag a marker to move it, or choose a value under **Color stops** to edit its value, color and opacity. **Add before** and **Add after** can extend the scale past either end. **Reset style** restores the three starting stops.
 

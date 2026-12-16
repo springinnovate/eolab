@@ -13,7 +13,7 @@ test("whole-layer statistics keep their layer and field when another selection a
         key: label, label, geometryKind: i ? "line" : "polygon", numericFields: [{name: "area"}], filter,
         selection: {collectionId: "vectors", itemId: label, assetKey: "data", layerName: label, filter},
     }));
-    const requests = [], filtered = [], analyses = [], polygonChoices = [];
+    const requests = [], filtered = [], analyses = [], polygonChoices = [], layerChoices = [];
     t.mock.method(globalThis, "fetch", async (_url, options) => {
         requests.push(JSON.parse(options.body));
         return Response.json([{field: "area", count: 11, mean: 10, minimum: 0, maximum: 100}]);
@@ -21,10 +21,11 @@ test("whole-layer statistics keep their layer and field when another selection a
     let access = resolveVisitorControls();
     const analysis = new FeatureSelectionAnalysis({documentContext: document, getAvailability: () => access,
         selectFiltered: source => filtered.push(source), selectPointLayer: () => {},
-        onPolygonChoices: choices => polygonChoices.push(choices), openPolygonHistogram: () => {},
+        onPolygonChoices: (choices, views) => { polygonChoices.push(choices); layerChoices.push(views); }, openPolygonHistogram: () => {},
         openAnalysis: (source, action) => analyses.push({source, action})});
     t.after(() => analysis.destroy());
     analysis.setTargets(layers);
+    assert.deepEqual(layerChoices.at(-1).map(view => view.selection), [layers[0].selection]);
     assert.equal(requests.length, 0);
     analysis.setActivePage("vector-statistics");
     await nextTurn();
@@ -67,4 +68,5 @@ test("whole-layer statistics keep their layer and field when another selection a
     assert.equal(get("open-features").hidden, true);
     assert.equal(get("vector-filter-analysis").hidden, true);
     assert.deepEqual(polygonChoices.at(-1), []);
+    assert.deepEqual(layerChoices.at(-1), [], "a published map can withhold histogram access");
 });

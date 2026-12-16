@@ -134,7 +134,7 @@ calculations and their results. Use **Esc to pan** for the map shortcut.
 | Tool | Description |
 | --- | --- |
 | **Inspect point** | Click to read pixel values and find features at that location. |
-| **Raster histogram** | Sample around a clicked location or inside selected polygons. |
+| **Raster histogram** | Sample a box, selected polygons or a polygon layer. |
 | **Lasso features** | Draw around features in one vector layer. |
 | **Heat map** | See how many rasters meet their cutoffs at each location. |
 | **Raster statistics** | Compare pixel values or area statistics across rasters and dates. |
@@ -166,11 +166,12 @@ keeps that name after the person moves the map.
 | **Visible map area** | The area in view. Say when EOLab captures it if the person can move the map afterward. |
 | **Entire raster** | The raster's full extent, including the part beyond the screen. |
 | **Selected polygons** | The polygons picked or lassoed in the chosen **Polygon layer**. Give the sampled layer's count, as in **Selected polygons (8)**. |
+| **Polygon layer** | In **Raster histogram**, choose a layer to sample all polygons that match its active filter or the whole layer when unfiltered. Show **Filtered**, the matching and total counts and the conditions. |
 | **Matching features** | The features that meet the layer's filter. |
 | **Whole layer** | All features in the layer, including those outside a filter or selection. |
 
-When the person uses a drawing directly, the histogram can sample every
-polygon matching its filter. Say **all matching polygons** in that case.
+Use **Polygon layer** for drawings too. Keep the current histogram until
+the person chooses a layer, even when only one is available.
 When several layers are available, distinguish the total available across
 layers from the count used for the chosen layer.
 

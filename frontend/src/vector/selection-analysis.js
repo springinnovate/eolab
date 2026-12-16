@@ -8,6 +8,8 @@ import { readPickedSelection } from "./lasso.js";
 
 const METHODS = {click: "Map click", lasso: "Lasso", filter: "Layer filter"};
 
+/** @typedef {{key:string,label:string,identity:string,selection:Object,filterSummary:string,counts:{matched:number,total:number}|null}} PolygonLayerChoice One retained polygon view with its applied predicate, independent of point picks and lassos. */
+
 /** @typedef {{key:string,label:string,count:number,identity?:string,scope:'selection'|'layer',read:(signal:AbortSignal)=>Promise<Object>}} SelectedPolygonLayer Polygon membership keyed by layer and scope. A layer must be chosen explicitly after a selection clears. */
 
 /** Return the original source and predicate for the selected rows in one layer.
@@ -32,7 +34,7 @@ export class FeatureSelectionAnalysis {
      * @param {(source:Object,signal:AbortSignal)=>Promise<void>} options.selectFiltered Acquire all original features matching the applied filter.
      * @param {(sourceId:string,position:{lng:number,lat:number})=>void} options.selectPointLayer Open one layer from a mixed point result.
      * @param {(source:Object,action:string)=>Promise<void>|void} options.openAnalysis Open a data tool with captured membership.
-     * @param {(choices:SelectedPolygonLayer[])=>void} options.onPolygonChoices Publish the polygon layers available to area analysis.
+     * @param {(choices:SelectedPolygonLayer[],layers:PolygonLayerChoice[])=>void} options.onPolygonChoices Publish selected membership and independently selectable map layers.
      * @param {(key:string)=>void} options.openPolygonHistogram Open the histogram for the chosen feature layer.
      */
     constructor({documentContext, getAvailability, selectFiltered, selectPointLayer, openAnalysis, onPolygonChoices, openPolygonHistogram}) {
@@ -212,7 +214,14 @@ export class FeatureSelectionAnalysis {
                 }
             }
         }
-        this.onPolygonChoices(choices);
+        const layers = access.histogramBox && (access.featurePicking || access.lasso)
+            ? this.targets.filter(target => target.geometryKind === "polygon").map(target => ({
+                key: target.key, label: target.label, selection: target.selection,
+                identity: target.identity ?? JSON.stringify(target.selection),
+                counts: target.featureCounts ?? target.layerCounts ?? null,
+                filterSummary: target.filter.enabled && target.filter.rules.length ? vectorFilterSummary(target.filter) : "",
+            })) : [];
+        this.onPolygonChoices(choices, layers);
         this.actions.get("means").hidden = !ready || !polygons || rows.length < 2 || !canRun ||
             (access.allowedModelIds !== null && !access.allowedModelIds.includes("polygon-raster-statistics"));
         this.actions.get("tools").hidden = !ready || !source || !canRun;

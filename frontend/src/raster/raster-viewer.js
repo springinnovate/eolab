@@ -93,6 +93,7 @@ import { RasterControlsView } from "./controls-view.js";
  *
  * @typedef {Object} RasterAnalysisState
  * @property {Object|null} rasterStatistics Last presented statistics, possibly stale.
+ * @property {string|null} rasterStatisticsLayerLabel Polygon layer and filter scope of that result, retained while a replacement loads.
  * @property {boolean} rasterStatisticsIsApplicable Whether percentiles may be applied.
  * @property {Object|null} wholeRasterStatistics Last successful whole-raster result.
  * @property {"idle"|"loading"|"ready"|"error"} wholeRasterStatisticsState Request status.
@@ -515,6 +516,7 @@ export function initializeRasterViewer(
     function createRasterAnalysisState(selection = null) {
         return {
             rasterStatistics: null,
+            rasterStatisticsLayerLabel: null,
             histogramFilter: null,
             rasterStatisticsIsApplicable: false,
             wholeRasterStatistics: null,
@@ -1023,7 +1025,7 @@ export function initializeRasterViewer(
             return {
                 state: session.analysis.selectedRasterStatisticsState,
                 statistics: session.analysis.selectedRasterStatistics,
-                scope: `Selected polygons · ${session.analysis.selectedPolygonSampling.filename}`,
+                scope: session.analysis.selectedPolygonSampling.scopeLabel,
                 error: session.analysis.selectedRasterStatisticsError,
             };
         }
@@ -1624,7 +1626,7 @@ export function initializeRasterViewer(
         const state = loading ? "loading" : states.includes("error") ? "error" : "ready";
         const selection = bivariateMode.active ? bivariatePolygonSampling : rasterAnalysis.selectedPolygonSampling;
         const scope = bivariateMode.active
-            ? selection ? `Selected polygons · ${selection.filename}` : bivariateSelectedBounds ? "Sampling box · 2D comparison" : "Whole overlap · 2D comparison"
+            ? selection ? selection.scopeLabel : bivariateSelectedBounds ? "Sampling box · 2D comparison" : "Whole overlap · 2D comparison"
             : getLayerHistogramPresentation(sessions[0]).scope;
         const visibleCount = followsVisibleLayers ? allVisibleRasterRecords().length : sessions.length;
         const topPair = !bivariateMode.active || bivariateCandidates.slice(0, 2).every(layer => bivariateMode.contains(layer.key));
@@ -1738,6 +1740,7 @@ export function initializeRasterViewer(
     function storeLayerHistogramResult(session, statistics, samplingArea) {
         storeRasterStatisticsResult(session.analysis, statistics, samplingArea.kind);
         session.analysis.rasterStatistics = statistics;
+        session.analysis.rasterStatisticsLayerLabel = session.analysis.selectedPolygonSampling?.layerLabel ?? null;
         session.analysis.rasterStatisticsIsApplicable = true;
         restoreHistogramFilter(session, statistics);
         session.histogramPercentileError = "";
@@ -2019,7 +2022,7 @@ export function initializeRasterViewer(
                 ? "Sampling box"
                 : `Sampling box · ${presentedWindowSizeKm} × ${presentedWindowSizeKm} km`
             : ["catalogSelection", "polygonArea"].includes(presentedMode)
-                ? `Selected polygons · ${presentedSelection.filename}`
+                ? presentedSelection.scopeLabel
                 : presentedMode === "none"
                     ? "No raster selected"
                 : bivariateMode.active
@@ -3046,10 +3049,12 @@ export function initializeRasterViewer(
      * @param {Object} statistics Actual distribution being displayed.
      * @param {{state:string,statistics:Object|null,scope:string,error:Error|null}}
      * presentation Current requested scope and its lifecycle.
+     * @param {string|null} layerLabel Polygon layer used by the last displayed distribution, if any.
      * @return {string} Current scope or explicitly previous result scope.
      */
-    function styleHistogramScopeLabel(statistics, presentation) {
+    function styleHistogramScopeLabel(statistics, presentation, layerLabel) {
         if (presentation.state === "ready" && statistics === presentation.statistics) return presentation.scope;
+        if (layerLabel) return `Previous histogram · ${layerLabel}`;
         const scope = statistics.scope === "catalogSelection"
             ? `Selected polygons · ${statistics.catalogSelection.layerName}`
             : statistics.scope === "polygonArea" ? "Selected polygons"
@@ -3089,7 +3094,7 @@ export function initializeRasterViewer(
         } else {
             controlsView.renderCategoricalStyleHistogram?.(
                 presentCategoricalRasterDistribution(statistics, session.categoricalStyle),
-                styleHistogramScopeLabel(statistics, presentation), feedback);
+                styleHistogramScopeLabel(statistics, presentation, session.analysis.rasterStatisticsLayerLabel), feedback);
         }
     }
 
@@ -3493,6 +3498,7 @@ export function initializeRasterViewer(
      */
     function renderRasterStatistics(statistics, initialRangeApplied = false) {
         rasterAnalysis.rasterStatistics = statistics;
+        rasterAnalysis.rasterStatisticsLayerLabel = rasterAnalysis.selectedPolygonSampling?.layerLabel ?? null;
         rasterAnalysis.rasterStatisticsIsApplicable = rasterStatisticsMatchesSelection(
             statistics, currentRasterSamplingArea()
         );
@@ -3725,7 +3731,7 @@ export function initializeRasterViewer(
                 `E ${east.toFixed(3)}, N ${north.toFixed(3)}`;
         } else if ((bivariateMode.active ? bivariatePolygonSampling : rasterAnalysis.selectedPolygonSampling) !== null) {
             const area = bivariateMode.active ? bivariatePolygonSampling : rasterAnalysis.selectedPolygonSampling;
-            nextStatus = `Selected polygons · ${area.filename}`;
+            nextStatus = area.scopeLabel;
         } else if (bivariateMode.active) {
             nextStatus = "Entire overlap";
         } else {
@@ -5342,13 +5348,15 @@ export function initializeRasterViewer(
      * Validate a polygon area and label received from browser composition.
      *
      * @param {Readonly<Object>|null} value Candidate descriptor and display label.
+     * @param {"Selected polygons"|"Polygon layer"} scope Name of the sample area shown in the picker.
      * @return {Readonly<Object>|null} Validated immutable snapshot or null.
      * @throws {TypeError} If identity or predicate fields are invalid.
      */
-    function validatePolygonSamplingSnapshot(value) {
+    function validatePolygonSamplingSnapshot(value, scope) {
         if (value === null) return null;
         const area = polygonSamplingArea(value);
-        return Object.freeze({ area, id: JSON.stringify(area),
+        const scopeLabel = `${scope} · ${value.label}`;
+        return Object.freeze({ area, id: JSON.stringify(area), scopeLabel, layerLabel: scope === "Polygon layer" ? scopeLabel : null,
             filename: value.label, selectedDataset: area.catalogSelection?.layerName });
     }
 
@@ -5374,17 +5382,17 @@ export function initializeRasterViewer(
      * Adopt or invalidate a composition-supplied polygon selection.
      *
      * @param {Object|null} selection Catalog descriptor or private polygon reference with a label, or null to invalidate.
-     * @param {{fromSelectedFeatures?:boolean}} [options] Save the previous box when switching to selected features.
+     * @param {{fromSelectedFeatures?:boolean,scope?:"Selected polygons"|"Polygon layer"}} [options] Preserve the previous box and the name of the chosen polygon scope.
      * @return {void}
      */
-    function setVectorSelection(selection, {fromSelectedFeatures = false} = {}) {
+    function setVectorSelection(selection, {fromSelectedFeatures = false, scope = "Selected polygons"} = {}) {
         if (fromSelectedFeatures) {
             const area = getSelectedArea();
             if (area?.kind === "samplingBox") boxBeforeSelectedPolygons = area.samplingBox;
             onSamplingMethodChange("selectedFeatures");
         } else if (selection) boxBeforeSelectedPolygons = null;
         const previous = vectorSelection;
-        vectorSelection = validatePolygonSamplingSnapshot(selection);
+        vectorSelection = validatePolygonSamplingSnapshot(selection, scope);
         polygonForNextRaster = activeRasterItem === null ? vectorSelection : null;
         if (selection) {
             pendingVectorSelection = false;
