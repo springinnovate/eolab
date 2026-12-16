@@ -1313,13 +1313,14 @@ async function initializeCatalog(
             updateSamplingControls();
         },
         clearPolygons: () => rasterVisualization.setVectorSelection(null),
+        readLayer: (selection, signal) => createVectorSamplingArea(selection, selection.filter, signal),
         prepareArea: async selection => {
             const local = readLocalVectorInput(selection, key => annotations.exportVectorLayer(key));
             return local ? processingApi.uploadPolygonArea(local.features.map(feature => feature.geometry)) : {selection};
         },
         releaseArea: area => releasePolygonSamplingArea(area),
-        samplePolygons: (area, label) => {
-            rasterVisualization.setVectorSelection({...area, label}, {fromSelectedFeatures: true});
+        samplePolygons: (area, label, scope) => {
+            rasterVisualization.setVectorSelection({...area, label}, {fromSelectedFeatures: true, scope});
             mapInspection.showHistogram();
         },
     });
@@ -2685,7 +2686,9 @@ async function initializeCatalog(
                 spatialViews.matchingDrawingIds(view, predicate, () => !signal.aborted, signal)) : {key, label, selection};
             vectorTargets.set(key, {...target, filter, geometryKind: source.geometryKind,
                 filtered: filter.enabled && filter.rules.length > 0});
-            return {...source, identity: target.identity, selection: target.selection};
+            const layerCounts = !layer && source.geometryKind === "polygon"
+                ? vectorMapLayerAdapter.describeFeatureCounts(mapLayerController.getRecord(key)) : null;
+            return {...source, identity: target.identity, selection: target.selection, layerCounts};
         }));
     }
     vectorFeatureInspector = new VectorFeatureInspectorController({
@@ -2746,8 +2749,8 @@ async function initializeCatalog(
             await vectorFeatureInspector.inspectSelection(retainedVectorInspectionTargets().find(target => target.key === source.key), null, signal);
             if (mapInspection.activeTool === "vector-statistics" && !mapInspection.minimized) mapInspection.showFeatureInspector();
         },
-        onPolygonChoices: choices => {
-            histogramAreaPicker.setChoices(choices);
+        onPolygonChoices: (choices, layers) => {
+            histogramAreaPicker.setChoices(choices, layers);
             rasterClips.setPolygonChoices(choices);
         },
         openPolygonHistogram: key => histogramAreaPicker.openPolygons(key),

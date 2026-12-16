@@ -1213,6 +1213,19 @@ test("categorical style scopes successful polygons and labels a cancelled replac
     mapRead.pending.resolve(createCategoryStatistics(item, mapRead.area, mapRead.codes)); await flushPromises();
     assert.match(preview().scopeLabel, /^Sampling box\b/i);
     assert.equal(preview().feedback.message, ""); assert.equal(preview().feedback.isBusy, false);
+    h.viewer.setVectorSelection(selection, {fromSelectedFeatures: true, scope: "Polygon layer"});
+    await flushPromises();
+    assert.equal(h.controlsView.samplingAreaLabel, "Polygon layer · Countries.gpkg");
+    const layerRead = reads.at(-1);
+    layerRead.pending.resolve({...createCategoryStatistics(item, null, layerRead.codes),
+        scope: "catalogSelection", catalogSelection: CATALOG_SELECTION});
+    await flushPromises();
+    h.viewer.openStyle(key);
+    assert.equal(preview().scopeLabel, "Polygon layer · Countries.gpkg");
+    h.viewer.selectSamplingBox({lng: 0, lat: 0}); await flushPromises(); h.viewer.openStyle(key);
+    assert.equal(preview().scopeLabel, "Previous histogram · Polygon layer · Countries.gpkg");
+    const boxRead = reads.at(-1);
+    boxRead.pending.resolve(createCategoryStatistics(item, boxRead.area, boxRead.codes)); await flushPromises();
     h.viewer.exploreAt({ lng: 15, lat: 38 }); await flushPromises();
     const replacement = reads.at(-1);
     assert.notEqual(replacement, mapRead);

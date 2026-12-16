@@ -5,7 +5,7 @@
  * @property {boolean} inspectAndSelect Allow inspection and selection tools as a group.
  * @property {boolean} rasterValues Allow raster-value picking.
  * @property {boolean} featurePicking Allow vector and drawing feature picking.
- * @property {boolean} histogramBox Allow histograms for a sampling box or selected polygons.
+ * @property {boolean} histogramBox Allow histograms for a sampling box, selected polygons or a polygon layer.
  * @property {boolean} heatMap Allow visitors to compare raster cutoffs in Heat map.
  * @property {boolean} lasso Allow freehand feature selection.
  * @property {boolean} workspacePanels Allow workspace panels as a group.

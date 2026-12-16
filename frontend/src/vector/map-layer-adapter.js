@@ -662,6 +662,18 @@ export function createVectorMapLayerAdapter({
             const result = await calculateVectorFields(this.describeSource(record).source, definitions, signal);
             await this.installCalculatedFields(record, result, signal);
         },
+        /** Return exact counts for the applied predicate without starting another read.
+         * @param {Object} record Retained vector view.
+         * @return {{matched:number,total:number}|null} Known membership counts, or null while unavailable.
+         */
+        describeFeatureCounts(record) {
+            const {source, filter, filterCount} = record.state;
+            if (filter.enabled && filter.rules.length) {
+                return filterCount?.complete ? {matched: filterCount.matched, total: filterCount.total} : null;
+            }
+            const total = source.kind === "runArtifact" ? source.featureCount : source.properties?.["table:row_count"];
+            return total == null ? null : {matched: total, total};
+        },
         /**
          * Read the applied filter and its current whole-layer count feedback.
          * Rules are detached from adapter state. Read again after filter/count
