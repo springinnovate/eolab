@@ -130,6 +130,86 @@ class RasterPinCatalog:
                 await require_catalog_use(item, asset_key=asset)
         return self.root / identifier / "data.tif"
 
+    def _retained_directory(self) -> Path:
+        """Locate the private link directory, rejecting redirects off the volume.
+
+        Returns:
+            Directory reserved for active calculations on the saved raster volume.
+
+        Raises:
+            SourceFileError: The directory is a symlink or junction.
+        """
+        directory = self.root / ".retained"
+        if directory.is_symlink() or directory.is_junction():
+            raise SourceFileError("Saved raster storage is unavailable.", 503)
+        return directory
+
+    def retain_source(self, identifier: str, owner: str) -> str:
+        """Keep an authorized saved raster available after removal or expiry.
+
+        Args:
+            identifier: Immutable saved raster whose datasets were authorized.
+            owner: Processing session hash checked again at retention time.
+
+        Returns:
+            Server-only token identifying the hard link until the job stops.
+
+        Raises:
+            SourceFileError: The source expired, was removed or could not be linked.
+        """
+        self.read(identifier, owner)
+        directory = self._retained_directory()
+        token = uuid4().hex
+        try:
+            directory.mkdir(exist_ok=True)
+            (directory / f"{token}.tif").hardlink_to(
+                self.root / identifier / "data.tif"
+            )
+        except FileNotFoundError as error:
+            raise SourceFileError("This saved layer is unavailable.", 404) from error
+        except OSError as error:
+            raise SourceFileError(
+                "Could not keep the saved layer for this calculation. Try again.", 503
+            ) from error
+        return token
+
+    def get_retained_source(self, token: str) -> Path:
+        """Locate the immutable GeoTIFF held for an accepted calculation.
+
+        Args:
+            token: Private file token from the active job record.
+
+        Returns:
+            Confined hard link independent of the original layer's lifetime.
+
+        Raises:
+            SourceFileError: The retained token or file is unavailable.
+        """
+        unavailable = SourceFileError(
+            "This calculation's saved raster is unavailable.", 409
+        )
+        if not re.fullmatch("[0-9a-f]{32}", token):
+            raise unavailable
+        path = self._retained_directory() / f"{token}.tif"
+        if path.is_symlink() or not path.is_file():
+            raise unavailable
+        return path
+
+    def remove_unretained_sources(self, active: set[str]) -> None:
+        """Release saved raster links after their last reader stops.
+
+        Args:
+            active: All retained tokens in unfinished jobs, read under the same
+                admission lock used to create and commit new links.
+
+        Raises:
+            SourceFileError: The retained raster directory is unavailable.
+            OSError: A link could not be removed.
+        """
+        for path in self._retained_directory().glob("*.tif"):
+            if path.stem not in active:
+                path.unlink(missing_ok=True)
+
     @contextmanager
     def stage(self) -> Iterator[Path]:
         """Create a unique staging directory and discard any uncommitted output.

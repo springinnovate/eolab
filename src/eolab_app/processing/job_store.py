@@ -511,11 +511,11 @@ class PostgresJobStore:
             return self._inspect_input_file(cursor, owner, run_id, artifact_id)[1]
 
     def active_input_uploads(self) -> set[str]:
-        """Return retained upload tokens still needed by unfinished computations.
+        """Return upload and saved raster tokens needed by unfinished computations.
 
         Returns:
             Tokens belonging to queued, running or cancelling jobs. The API
-            serializes admission with upload cleanup before using this snapshot.
+            serializes admission with link cleanup before using this snapshot.
 
         Raises:
             ProcessingError: If the database cannot read the active jobs.

@@ -1,6 +1,7 @@
 """Application workflow and supervision for explicitly supported processing jobs."""
 
 from eolab_jobs_protocol.catalog import CATALOG_USES, worker_catalog_access
+from eolab_app.catalog.raster_pins import RasterPinCatalog
 from eolab_app.catalog_selection import (
     CatalogSelectionReader,
     SelectionUnavailableError,
@@ -23,7 +24,7 @@ from eolab_app.execution.bounded_process import (
     ProcessDeadlineError,
 )
 from eolab_app.execution.reusable_process import ReusableProcess, run_process
-from eolab_app.processing.models import Artifact, ProcessingError
+from eolab_app.processing.models import PIN_INPUT_PREFIX, Artifact, ProcessingError
 from eolab_app.processing.stage_progress import (
     merge_stage_progress,
     stage_snapshot,
@@ -34,6 +35,7 @@ from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.raster.models import AuthorizedRaster
 from eolab_app.raster.source_models import (
+    PinnedRasterReference,
     RasterAnalysisSourceReference,
     TemporalRasterSelection,
     RunArtifactReference,
@@ -48,7 +50,7 @@ from eolab_app.processing.vector_inputs import (
     RetainedVectorSelectionReader,
     write_captured_vector_input,
 )
-from eolab_app.source_files import finish_source_task
+from eolab_app.source_files import SourceFileError, finish_source_task
 from eolab_app.processing.ports import JobArtifactStore, JobStore, JobWakeup
 from eolab_app.raster.errors import RasterFeatureError
 from eolab_app.raster.ports import RasterSourceAuthorizer
@@ -104,6 +106,7 @@ class ProcessingWorker:
         areas: CatalogSelectionReader | None = None,
         uploads: VectorUploadStore | None = None,
         upload_storage: UploadStorage | None = None,
+        pins: RasterPinCatalog | None = None,
         operation_settings: Mapping[str, object] | None = None,
         tile_cache_path: Path | None = None,
         cleanup_operation_files: Callable[[], None] | None = None,
@@ -119,6 +122,7 @@ class ProcessingWorker:
             areas: Catalog vector reader used to resolve filtered calculation areas.
             uploads: Storage for original uploaded vectors retained by accepted jobs.
             upload_storage: Read-only shared storage for uploaded raster inputs retained by jobs.
+            pins: Read-only access to saved rasters retained for accepted jobs.
             cleanup_operation_files: Reclaim expired operation-owned input files
                 during the ordinary serialized worker cleanup cycle.
             operation_settings: Server-only dependencies keyed by operation ID;
@@ -128,6 +132,7 @@ class ProcessingWorker:
         self.areas = areas
         self.uploads = uploads
         self.upload_storage = upload_storage
+        self.pins = pins
         self.operation_settings = operation_settings or {}
         self._cleanup_operation_files = cleanup_operation_files
         self.authorizer = authorizer
@@ -154,7 +159,7 @@ class ProcessingWorker:
         """Supply source access and fenced preparation progress to an operation.
 
         Args:
-            row: Claimed job with its retained upload references.
+            row: Claimed job with its retained file references.
             reuse_results: Whether this attempt may reuse scalar results.
             source_checksum: Published checksum when using a private file.
 
@@ -166,9 +171,11 @@ class ProcessingWorker:
         """
         areas = self.areas
         if (
-            row["input_uploads"]
-            and self.upload_storage is None
+            self.upload_storage is None
             and (areas is None or self.uploads is None)
+            and any(
+                not key.startswith(PIN_INPUT_PREFIX) for key in row["input_uploads"]
+            )
         ):
             raise ProcessingError(
                 "uploads_unavailable",
@@ -284,7 +291,7 @@ class ProcessingWorker:
         Args:
             row: Claimed computation with its current attempt token.
             source: Operation-owned catalog raster, temporal observation/interval,
-                upload or published-file reference.
+                saved raster, upload or published-file reference.
 
         Returns:
             Confined raster input or temporal observations, and a checksum only for
@@ -294,6 +301,21 @@ class ProcessingWorker:
             ProcessingError: If an accepted source's retained file is unavailable.
             RasterFeatureError: If catalog authorization fails.
         """
+        if isinstance(source, PinnedRasterReference):
+            if self.pins is None:
+                raise ProcessingError(
+                    "source_unavailable", "Saved rasters are unavailable.", 503
+                )
+            try:
+                token = row["input_uploads"][PIN_INPUT_PREFIX + source.pin_id]
+                path = await asyncio.to_thread(self.pins.get_retained_source, token)
+            except (SourceFileError, KeyError, OSError) as error:
+                raise ProcessingError(
+                    "source_unavailable",
+                    "This calculation's saved raster is unavailable. Submit a new run.",
+                    409,
+                ) from error
+            return AuthorizedRaster(path, None), None
         if isinstance(source, UploadedRasterReference):
             if self.upload_storage is None:
                 raise ProcessingError(

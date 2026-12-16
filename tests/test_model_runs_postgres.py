@@ -27,6 +27,7 @@ import pytest
 
 from app_support import public_fixture_item
 from eolab_app.catalog.geotiff import build_stac_item
+from eolab_app.catalog.raster_pins import PinRecord, RasterPinCatalog
 from eolab_app.processing.model_definitions import ModelDefinition, ModelRegistry
 from eolab_app.processing.stage_progress import stage_snapshot, stage_start
 from eolab_app.processing import model_runs
@@ -1236,6 +1237,267 @@ def test_raster_calculator_publishes_an_owned_geotiff(
     )
     client.cookies.clear()
     assert client.get(result["url"]).status_code == 404
+
+
+@pytest.fixture
+def saved_rasters(
+    model_boundary: Any, tmp_path: Path
+) -> tuple[RasterPinCatalog, str, list[dict[str, str]]]:
+    """Admit two saved grids with different numeric values and the same dataset.
+
+    Args:
+        model_boundary: Browser, API and worker using real Processing storage.
+        tmp_path: Isolated volume shared by the API and worker.
+
+    Returns:
+        Saved raster authority, owning session and two path-free references.
+    """
+    client, worker, service = model_boundary
+    client.get("/api/processing/models")
+    owner = hashlib.sha256(client.cookies[COOKIE].encode()).hexdigest()
+    pins = RasterPinCatalog(tmp_path / "pins", service.catalog_lookup)
+    service.pins = worker.pins = pins
+    sources = []
+    for values in ([0, 7, 8, -9999], [0, 1, -9999, -9999]):
+        with pins.stage() as directory:
+            write_source(
+                directory / "data.tif", numpy.array([values], dtype="float32"), -9999
+            )
+            identifier = pins.admit(
+                directory,
+                PinRecord(
+                    owner=owner,
+                    expires=datetime.now(timezone.utc).timestamp() + 3600,
+                    datasets=((SOURCE["collectionId"], SOURCE["itemId"]),),
+                    metadata={"kind": "heat"},
+                ),
+            )
+        sources.append({"kind": "pinnedRaster", "pinId": identifier})
+    return pins, owner, sources
+
+
+@pytest.mark.parametrize(
+    ("include_catalog", "expression", "expected"),
+    [
+        (False, "sum_available((a>=5),(b>=1))", [0, 2, 1, numpy.nan]),
+        (True, "b + c", [0, 2, numpy.nan, numpy.nan]),
+    ],
+)
+def test_calculator_retains_saved_heat_map_inputs(
+    include_catalog: bool,
+    expression: str,
+    expected: list[float],
+    model_boundary: Any,
+    saved_rasters: tuple[RasterPinCatalog, str, list[dict[str, str]]],
+    store: PostgresJobStore,
+) -> None:
+    """Read exact saved counts, zero and NoData after both originals disappear.
+
+    Args:
+        include_catalog: Add the original Catalog grid as a third input.
+        expression: Compare saved counts or use one as the grid for a mixed calculation.
+        expected: Raw cell values in the saved grid.
+        model_boundary: Browser, worker and Processing service.
+        saved_rasters: Two distinct private rasters from the same source dataset.
+        store: Disposable database retaining the accepted inputs.
+    """
+    client, worker, service = model_boundary
+    pins, owner, sources = saved_rasters
+    layers = {"a": sources[0], "b": sources[1]}
+    if include_catalog:
+        layers["c"] = SOURCE
+    body = model_request(
+        client,
+        "raster-calculator",
+        label="Heat map",
+        inputs={
+            "calculation": {
+                "layers": [
+                    {"alias": alias, "source": source, "resampling": "overview"}
+                    for alias, source in layers.items()
+                ],
+                "expression": expression,
+                "grid": {"kind": "match", "alias": "a"},
+            },
+            "area": {
+                "kind": "selectedArea",
+                "selectedBounds": {
+                    "west": 0.0001,
+                    "south": 9.9901,
+                    "east": 0.0399,
+                    "north": 9.9999,
+                },
+            },
+        },
+    )
+    job = submit(client, body)
+    tokens = store.active_input_uploads()
+    assert len(tokens) == 2
+    for source in sources:
+        pins.remove_private(source["pinId"], owner)
+    assert submit(client, body)["jobId"] == job["jobId"]
+    assert post_model_run(client, {**body, "requestId": uuid4().hex}).status_code == 404
+    client.portal.call(service.reconcile_upload_inputs)
+    worker.pins = RasterPinCatalog(pins.root, service.catalog_lookup)
+    assert client.portal.call(worker.run_once)
+    base = f"/api/processing/jobs/{job['jobId']}"
+    ready = client.get(base).json()
+    assert ready["status"] == "ready", ready
+    with (
+        rasterio.MemoryFile(client.get(ready["result"]["url"]).content) as memory,
+        memory.open() as raster,
+    ):
+        numpy.testing.assert_array_equal(raster.read(1), [expected])
+    invocation = client.get(base + "/invocation").json()
+    assert invocation["inputs"] == body["inputs"]
+    assert invocation["datasets"] == [[SOURCE["collectionId"], SOURCE["itemId"]]]
+    document = client.get(base + "/run-yaml")
+    exported = parse_yaml(document.content, run=True)
+    recorded = exported["execution"]["additionalSources"]
+    assert recorded["a"]["sourceSignature"] != recorded["b"]["sourceSignature"]
+    assert all(token not in document.text for token in tokens)
+    client.portal.call(service.reconcile_upload_inputs)
+    assert not store.active_input_uploads()
+    assert not list(pins.root.rglob("*.tif"))
+
+
+def test_saved_raster_permissions_follow_direct_downloads_and_model_results(
+    model_boundary: Any,
+    saved_rasters: tuple[RasterPinCatalog, str, list[dict[str, str]]],
+    boundary: Any,
+) -> None:
+    """Require analysis for model clips and download access for direct map clips.
+
+    Args:
+        model_boundary: Model routes, worker and service.
+        saved_rasters: Saved grids used by a model and a download.
+        boundary: Original Catalog data and current access policy.
+    """
+    from app_support import mounted_geotiff_item
+    from eolab_app.catalog.folder_access import FolderRule, RULES_KEY
+
+    client, worker, _ = model_boundary
+    pins, owner, sources = saved_rasters
+    source = sources[0]
+    item = mounted_geotiff_item(boundary[2].as_uri())
+    rule = FolderRule(view="public", analyze="public", downloads="disabled").model_dump(
+        mode="json"
+    )
+    item["assets"]["data"][RULES_KEY] = [rule]
+    boundary[4].state.additional_raster_items[item["id"]] = item
+    body = model_request(
+        client,
+        "raster-clip",
+        inputs={
+            "raster": source,
+            "area": {
+                "kind": "selectedArea",
+                "selectedBounds": {
+                    "west": 0.0001,
+                    "south": 9.9901,
+                    "east": 0.0399,
+                    "north": 9.9999,
+                },
+            },
+        },
+    )
+    with TestClient(client.app, base_url="https://testserver") as visitor:
+        assert post_model_run(visitor, body).status_code == 404
+        with pins.sharing([source["pinId"]], owner) as published:
+            shared = {"kind": "pinnedRaster", "pinId": published[source["pinId"]]}
+        public_body = {**body, "inputs": {**body["inputs"], "raster": shared}}
+        accepted = submit(visitor, public_body)
+        assert client.portal.call(worker.run_once)
+        url = f"/api/processing/jobs/{accepted['jobId']}"
+        completed = visitor.get(url).json()
+        assert completed["status"] == "ready", completed
+        assert client.get(url).status_code == 404
+        download = visitor.get(completed["result"]["url"])
+        with rasterio.MemoryFile(download.content) as memory, memory.open() as raster:
+            numpy.testing.assert_array_equal(raster.read(1), [[0, 7, 8, -9999]])
+        route = "/api/processing/raster-clips"
+        clip = {"source": source, "wholeRaster": True, "requestId": uuid4().hex}
+        assert client.post(route, json=clip, headers=HEADERS).status_code == 403
+        rule["downloads"] = "public"
+        direct = client.post(route, json=clip, headers=HEADERS)
+        assert direct.status_code == 202, direct.text
+        assert client.portal.call(worker.run_once)
+        direct_url = f"/api/processing/jobs/{direct.json()['jobId']}"
+        ready = client.get(direct_url).json()
+        assert ready["status"] == "ready", ready
+        file = client.get(ready["result"]["url"])
+        assert f"{source['pinId']}-clip.tif" in file.headers["content-disposition"]
+        rule["downloads"] = "disabled"
+        assert client.get(direct_url).status_code == 403
+        assert visitor.get(url).status_code == 200
+        rule["analyze"] = "disabled"
+        assert post_model_run(client, body).status_code == 403
+        assert visitor.get(url).status_code == 403
+        assert visitor.get(completed["result"]["url"]).status_code == 403
+
+
+def test_saved_raster_statistics_isolate_cached_values_and_reject_expired_inputs(
+    model_boundary: Any,
+    saved_rasters: tuple[RasterPinCatalog, str, list[dict[str, str]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cache by immutable pin identity and check access before every reuse.
+
+    Args:
+        model_boundary: Processing endpoints and worker using real private storage.
+        saved_rasters: Two saved results from the same Catalog dataset.
+        monkeypatch: Advance only the saved raster clock beyond expiry.
+    """
+    client, worker, service = model_boundary
+    pins, owner, sources = saved_rasters
+    route = "/api/processing/raster-calculations"
+    for index, expected, hit in ((0, 15, False), (1, 1, False), (0, 15, True)):
+        body = {
+            "requestId": uuid4().hex,
+            "sources": {"a": sources[index]},
+            "wholeRaster": True,
+            "calculations": [{"label": "Total", "expression": "sum(a)"}],
+        }
+        if hit:
+            batch = client.post(
+                route + "/batch", json={"items": [body]}, headers=HEADERS
+            )
+            assert batch.status_code == 200, batch.text
+            job = batch.json()["items"][0]["job"]
+        else:
+            response = client.post(route, json=body, headers=HEADERS)
+            assert response.status_code == 202, response.text
+            job = response.json()
+        assert client.portal.call(worker.run_once)
+        result = client.get(f"/api/processing/jobs/{job['jobId']}").json()
+        assert result["status"] == "ready", result
+        assert float(result["result"]["rows"][0]["value"]) == expected
+        assert result["result"]["cacheHit"] is hit
+    with TestClient(client.app, base_url="https://testserver") as foreign:
+        assert foreign.post(route, json=body, headers=HEADERS).status_code == 404
+    run = model_request(
+        client, inputs={"raster": sources[1], "area": {"kind": "wholeRaster"}}
+    )
+    queued = submit(client, run)
+    deadline = pins.read(sources[0]["pinId"], owner).expires
+    with monkeypatch.context() as clock:
+        from unittest.mock import Mock
+
+        clock.setattr(
+            "eolab_app.catalog.raster_pins.time",
+            Mock(time=lambda: deadline + 60, monotonic=lambda: 1),
+        )
+        body["requestId"] = uuid4().hex
+        assert client.post(route, json=body, headers=HEADERS).status_code == 404
+        pins.sweep()
+    client.portal.call(service.reconcile_upload_inputs)
+    assert len(list(pins.root.rglob("*.tif"))) == 1
+    cancel = client.post(
+        f"/api/processing/jobs/{queued['jobId']}/cancel", headers=HEADERS
+    )
+    assert cancel.status_code == 202
+    client.portal.call(service.reconcile_upload_inputs)
+    assert not list(pins.root.rglob("*.tif"))
 
 
 def test_heat_map_counts_catalog_rasters_and_the_selected_observation(

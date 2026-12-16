@@ -12,7 +12,7 @@ class RasterInput(BaseModel):
 
     Attributes:
         kind: The literal string "raster" distinguishes this choice from polygons.
-        source: The original Catalog item, browser upload or owned run artifact.
+        source: The original Catalog item, saved layer, upload or owned run artifact.
             Processing authorizes and retains it for the worker as needed.
     """
 

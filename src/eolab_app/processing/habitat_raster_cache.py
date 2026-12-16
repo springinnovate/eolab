@@ -27,7 +27,11 @@ from eolab_app.processing.raster_preparation import (
     read_warped_tile,
 )
 from eolab_app.raster.models import AuthorizedRaster, CatalogRasterRequest
-from eolab_app.raster.source_models import RasterSourceReference, RunArtifactReference
+from eolab_app.raster.source_models import (
+    PinnedRasterReference,
+    RasterSourceReference,
+    RunArtifactReference,
+)
 
 _TILE_SIZE = 128
 
@@ -44,7 +48,7 @@ def manual_band_cache_directory(
 
     Returns:
         Source namespace, or None for a Catalog source without a stored identity.
-        Upload and run identifiers name immutable originals for their lifetimes.
+        Upload, saved raster and run identifiers name immutable originals for their lifetimes.
     """
     if isinstance(reference, CatalogRasterRequest):
         if source.source_signature is None:
@@ -58,6 +62,8 @@ def manual_band_cache_directory(
         return root / "catalog" / digest
     if isinstance(reference, RunArtifactReference):
         return root / "runs" / reference.job_id / reference.artifact_id
+    if isinstance(reference, PinnedRasterReference):
+        return root / "pins" / reference.pin_id
     return root / "uploads" / str(reference.upload_id)
 
 
@@ -94,12 +100,14 @@ class HabitatInputCacheCleanup:
         idle_seconds: Idle lifetime for source namespaces and individual full-grid warps.
         upload_available: Source-owner lifetime check for an original uploaded raster.
         run_available: Source-owner lifetime check for an immutable result's run.
+        pin_available: Check whether a saved raster still exists on the shared volume.
     """
 
     directory: Path
     idle_seconds: int
     upload_available: Callable[[UUID], bool]
     run_available: Callable[[str], bool]
+    pin_available: Callable[[str], bool] | None = None
     _next_sweep: float = field(default=0.0, init=False)
 
     def __call__(self) -> None:
@@ -117,6 +125,7 @@ class HabitatInputCacheCleanup:
         scope_names = {
             "uploads": r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}",
             "runs": r"[0-9a-f]{32}",
+            "pins": r"[0-9a-f]{32}",
             "catalog": r"[0-9a-f]{64}",
         }
         for kind, expected in scope_names.items():
@@ -126,6 +135,10 @@ class HabitatInputCacheCleanup:
                     expired = not self.upload_available(UUID(scope.name))
                 if not expired and kind == "runs":
                     expired = not self.run_available(scope.name)
+                if not expired and kind == "pins":
+                    expired = self.pin_available is None or not self.pin_available(
+                        scope.name
+                    )
                 if expired:
                     # Withdraw the whole namespace before removing its contents.
                     retired = self.directory / f".retired-{uuid4().hex}"

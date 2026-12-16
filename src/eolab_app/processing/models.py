@@ -16,6 +16,9 @@ from eolab_jobs_protocol.catalog import CatalogUse
 
 OpaqueId = Annotated[str, Field(pattern=r"^[a-f0-9]{32}$")]
 
+PIN_INPUT_PREFIX = "pin:"
+"""Separate saved raster IDs from upload UUIDs in a job's retained file map."""
+
 MAX_STAGED_INPUT_BYTES = 64 * 1024**2
 """Total compact UTF-8 bytes available to private inputs awaiting admission."""
 
@@ -84,7 +87,7 @@ class PreparedJobPlan:
             removed, for the configured metadata lifetime after the job finishes.
         input_files: Published files to authorize and retain atomically with admission.
             The parent retains each input until dependent work stops.
-        input_uploads: Original upload IDs mapped to private retained-file tokens.
+        input_uploads: Upload UUIDs and saved raster keys mapped to private file tokens.
             These files remain available until the accepted computation stops.
         input_references: Private JSON inputs to authorize and retain on admission.
         input_documents: New private inputs to insert in the same transaction as the job.

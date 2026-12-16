@@ -10,7 +10,7 @@ import fiona
 import pytest
 
 from eolab_app.processing.job_store import PostgresJobStore
-from eolab_app.processing.models import Artifact, PreparedJobPlan
+from eolab_app.processing.models import PIN_INPUT_PREFIX, Artifact, PreparedJobPlan
 from eolab_app.routes.browser_identity import COOKIE
 from eolab_app.vector_uploads import VectorUploadError, VectorUploadStore
 from test_processing_jobs import store
@@ -75,6 +75,7 @@ def test_job_retains_upload_until_execution_stops(
         outcome: Terminal lifecycle transition that releases the input.
     """
     retained = {str(uuid4()): uuid4().hex for _ in range(2)}
+    retained[PIN_INPUT_PREFIX + uuid4().hex] = uuid4().hex
     tokens = set(retained.values())
     plan = PreparedJobPlan(
         specification={"operation": "retention-test"},

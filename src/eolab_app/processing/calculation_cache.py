@@ -7,7 +7,10 @@ import json
 from pydantic import ValidationError
 
 from eolab_app.sampling_box import sampling_box_bounds
-from eolab_app.raster.source_models import UploadedRasterReference
+from eolab_app.raster.source_models import (
+    PinnedRasterReference,
+    UploadedRasterReference,
+)
 from eolab_app.processing.aggregate_models import (
     AggregateSpec,
     AggregateValue,
@@ -30,8 +33,8 @@ def calculation_result_cache_keys(
     Args:
         calculation: Validated request before planning, or a completed job plan.
         source_signature: Captured metadata for a catalog raster request.
-            Uploaded rasters carry their immutable UUID in the source reference;
-            stored plans carry the identity appropriate to their source.
+            Uploads and saved rasters carry immutable IDs in the source reference.
+            Stored plans carry the identity appropriate to their source.
         source_checksum: Published checksum when the input is a run file.
 
     Returns:
@@ -59,10 +62,10 @@ def calculation_result_cache_keys(
         if (
             source_signature is None
             and source_checksum is None
-            and not isinstance(source, UploadedRasterReference)
+            and not isinstance(source, (UploadedRasterReference, PinnedRasterReference))
         ):
             raise ValueError(
-                "Catalog metadata, an upload ID or a published checksum is required"
+                "Catalog metadata, a saved raster or upload ID, or a published checksum is required"
             )
         if calculation.polygonArea is not None:
             area = {"kind": "polygons", "geometryHash": calculation.polygonArea.sha256}

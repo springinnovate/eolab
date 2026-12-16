@@ -193,9 +193,22 @@ def test_capture_and_publish_observation(
         published_url = "/api/raster-pins/" + identifier
         assert client.delete(published_url, headers=headers).status_code == 404
         assert pins.available(private.pinId)
+        token = pins.retain_source(private.pinId, OWNER)
+        assert pins.get_retained_source(token).samefile(
+            pins.root / private.pinId / "data.tif"
+        )
         assert client.delete(url, headers=headers).status_code == 204
         assert not pins.available(private.pinId)
         assert client.delete(url, headers=headers).status_code == 404
+    restarted = RasterPinCatalog(pins.root, lookup)
+    restarted.remove_unretained_sources({token})
+    with rasterio.open(restarted.get_retained_source(token)) as retained:
+        assert retained.read(1)[0, 0] == 17.5
+    with pytest.raises(SourceFileError):
+        restarted.get_retained_source("../" + identifier)
+    restarted.remove_unretained_sources(set())
+    with pytest.raises(SourceFileError):
+        restarted.get_retained_source(token)
     ref = pinned_raster_source("eolab:pin_" + identifier)
     data = asyncio.run(access.resolve(ref))
     with rasterio.open(data.data) as result:
@@ -299,5 +312,27 @@ def test_capture_numeric_results(
     monkeypatch.setattr(time, "time", lambda: record.expires)
     with pytest.raises(SourceFileError):
         pins.read(captured.pinId, OWNER)
-    pins.sweep()
+
+    monkeypatch.setattr(time, "time", lambda: record.expires - 1)
+    link = Path.hardlink_to
+
+    def expire_before_link(target: Path, original: Path) -> None:
+        """Expire the original after authorization and before the atomic link.
+
+        Args:
+            target: Destination for the retained original.
+            original: Saved raster whose lifetime ends during admission.
+
+        Raises:
+            FileNotFoundError: The expiry sweep removed the original.
+        """
+        monkeypatch.setattr(time, "time", lambda: record.expires)
+        pins.sweep()
+        link(target, original)
+
+    monkeypatch.setattr(Path, "hardlink_to", expire_before_link)
+    with pytest.raises(SourceFileError) as expired:
+        pins.retain_source(captured.pinId, OWNER)
+    assert expired.value.status == 404
+    assert not list(pins.root.rglob("*.tif"))
     assert not pins.available(captured.pinId)
