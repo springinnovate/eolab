@@ -44,6 +44,11 @@ test("catalog rows can shrink while their action buttons wrap at compact widths"
   assert.match(STYLESHEET, /\.catalog-result-actions\s*\{[^}]*flex-wrap:\s*wrap;/s);
 });
 
+test("a long polygon layer name leaves the histogram Change action on one line", () => {
+  const change = STYLESHEET.match(/#histogram-layer-summary > span:last-child\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.match(change, /white-space:\s*nowrap;/);
+});
+
 test("map overlays and inspection surfaces retain contrast contracts", () => {
   assert.match(
     STYLESHEET,

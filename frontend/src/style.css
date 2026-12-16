@@ -5933,7 +5933,7 @@ article.raster-histogram-summary {
 #histogram-layer-options button > svg:last-child { margin-left: auto; stroke: var(--brand-hover); stroke-width: 2.3; }
 #histogram-layer-options button:not([aria-current="true"]) > svg:last-child { visibility: hidden; }
 #histogram-layer-summary { padding: 9px 11px; }
-#histogram-layer-summary > span:last-child { margin-left: auto; color: var(--brand-hover); font-size: var(--font-size-support); }
+#histogram-layer-summary > span:last-child { margin-left: auto; white-space: nowrap; color: var(--brand-hover); font-size: var(--font-size-support); }
 #histogram-layer-summary:hover > span:last-child { text-decoration: underline; }
 #histogram-layer-options button:is(:hover,:focus-visible):enabled, #histogram-layer-summary:is(:hover,:focus-visible) {
   background: var(--surface-hover);
