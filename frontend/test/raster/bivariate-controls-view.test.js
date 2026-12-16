@@ -535,6 +535,10 @@ test("paired bins keep their map colors and grow with pixel count", () => {
   const dark = view.histogram.children.find(child => child.style.fill === "#7a4f09");
   assert.ok(dark.classList.contains("raster-bivariate-outlined-square"));
   assert.equal(yellow.classList.contains("raster-bivariate-outlined-square"), false);
+
+  view.renderStatistics(mixed, {...PRESENTATION, paletteName: "redCyan"});
+  const red = view.histogram.children.find(child => child.style.fill === "#9b3715");
+  assert.equal(red.style.stroke, "#ce633c", "Give the dark red bin a lighter red edge on charcoal");
 });
 
 test("paired histogram ticks distinguish close values on both axes", () => {

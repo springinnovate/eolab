@@ -4915,7 +4915,6 @@ article.raster-histogram-summary {
 }
 
 .raster-bivariate-outlined-square {
-  stroke: var(--plot-ink);
   stroke-width: 1.5px;
   paint-order: stroke fill;
   vector-effect: non-scaling-stroke;
