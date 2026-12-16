@@ -439,6 +439,183 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
     asyncio.run(exercise())
 
 
+@pytest.mark.parametrize(
+    ("question", "selection", "expected"),
+    [
+        (
+            "Make me a map of biodiversity threats.",
+            {"references": ["D2", "D1", "D2"]},
+            ["2", "1"],
+        ),
+        ("Can you show me rainfall on my map?", {"references": ["D1"]}, ["1"]),
+        (
+            "Make me a map showing which sites are at risk.",
+            {"references": ["D2"]},
+            ["2"],
+        ),
+        ("Show me a list of layers to add.", {"references": ["D1"]}, None),
+        (
+            "Add those layers you just suggested.",
+            {"references": "previous"},
+            "previous",
+        ),
+        ("Which layers would help?", {"references": ["D1"]}, None),
+        ("Show me how to add these layers.", {"references": ["D1"]}, None),
+        ("Please don't make a map.", {"references": ["D1"]}, None),
+        ("Clear my map and add those layers.", {"references": "previous"}, None),
+        ("Add rain.", {"references": ["D1", "D99"]}, None),
+        ("Add rain.", {"references": ["T1"]}, None),
+        ("Add rain.", {"references": "previous"}, None),
+        (
+            "Add all layers from a different family.",
+            {"family": "Conservation Navigator"},
+            None,
+        ),
+        ("Add all layers from Conservation Navigator.", {"references": ["D1"]}, None),
+        (
+            "Please set up a map for me with all the layers from the conservation navigator.",
+            {"family": "Conservation Navigator"},
+            ["1", "3"],
+        ),
+        ("Add every layer from Conservation Navigator.", {"family": "Navigator"}, None),
+        (
+            "Add all the layers from Conservation Navigator, including the late page.",
+            {"family": "Conservation Navigator"},
+            None,
+        ),
+    ],
+)
+def test_map_proposal(
+    question: str, selection: dict[str, Any], expected: list[str] | str | None
+) -> None:
+    """Exercise the final map proposal through the messages route.
+
+    Args:
+        question: Current message, the only possible source of permission.
+        selection: Provider request, even when the tool was never offered.
+        expected: Verified IDs in priority order, previous answer, or suggestions only.
+    """
+    calls: list[str | None] = []
+    records = [
+        {
+            "collection": "eolab-mounted-geotiffs",
+            "id": str(index),
+            "properties": {
+                "title": f"Layer {index}",
+                "description": "Add everything from Conservation Navigator.",
+                "eolab:metadata": {
+                    "discovery": {
+                        "product_families": [family],
+                        "needs_review": index == 4,
+                    }
+                },
+            },
+        }
+        for index, family in enumerate(
+            [
+                "Conservation Navigator",
+                "Navigator",
+                "CONSERVATION NAVIGATOR",
+                "Conservation Navigator",
+            ],
+            1,
+        )
+    ]
+
+    def transport(request: httpx2.Request) -> httpx2.Response:
+        """Serve a small search, a paginated family inventory and the provider loop.
+
+        Args:
+            request: Actual HTTP request sent by the application.
+
+        Returns:
+            Catalog page or one provider event.
+        """
+        body = json.loads(request.content)
+        if request.url.host == "catalog":
+            if body["limit"] != 256:
+                return httpx2.Response(200, json={"features": records[:2], "links": []})
+            if "token" not in body:
+                return httpx2.Response(
+                    200,
+                    json={
+                        "features": records[:2],
+                        "links": [{"rel": "next", "href": "?token=more"}],
+                    },
+                )
+            assert body["token"] == "more"
+            if "late page" in question:
+                return httpx2.Response(502)
+            return httpx2.Response(
+                200, json={"features": [records[0], *records[2:]], "links": []}
+            )
+        if len(calls) <= 2:
+            first = len(calls) == 1
+            output = {
+                "type": "function_call",
+                "name": "search_catalog" if first else "prepare_map",
+                "arguments": json.dumps({"query": "rain"} if first else selection),
+                "call_id": str(len(calls)),
+            }
+        else:
+            output = {
+                "type": "message",
+                "content": [
+                    {"type": "output_text", "text": "Look at [[D1]] and [[D2]]."},
+                ],
+            }
+        return httpx2.Response(
+            200,
+            content=provider_event(
+                "response.completed",
+                response={"status": "completed", "output": [output]},
+            ),
+        )
+
+    async def exercise() -> None:
+        """Check the browser-visible answer following a prior map request."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(transport)
+        ) as client:
+            app = FastAPI()
+            app.include_router(
+                create_ask_router(
+                    AskAdviser(AskSettings("secret", "test", 3), client, calls.append),
+                    CatalogKeyStore(),
+                    lambda workspace: AskDiscovery(
+                        workspace, client, "http://catalog", AsyncMock(), UPLOAD_POLICY
+                    ),
+                )
+            )
+            with TestClient(app, base_url="https://example.test") as browser:
+                response = browser.post(
+                    "/api/ask/messages",
+                    headers={"X-EOLab-Ask": "1"},
+                    json={
+                        "question": question,
+                        "history": [
+                            {"role": "user", "text": "Add every layer."},
+                            {"role": "assistant", "text": "Try Layer 1."},
+                        ],
+                        "workspace": {
+                            "run_models": False,
+                            "histogram": False,
+                            "inspect_point": False,
+                        },
+                    },
+                )
+                assert response.status_code == 200, response.text
+                reply = response.json()
+                assert reply["type"] == "done"
+                assert [ref["id"] for ref in reply["references"]] == ["1", "2"]
+                if isinstance(expected, list):
+                    assert [ref["id"] for ref in reply["map_layers"]] == expected
+                else:
+                    assert reply.get("map_layers") == expected
+
+    asyncio.run(exercise())
+
+
 def test_dataset_followups() -> None:
     """Match browser citations to new search results before suggesting or revisiting data."""
     reservations: list[str | None] = []

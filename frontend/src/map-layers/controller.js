@@ -7,6 +7,12 @@ import { MapLayerStackView } from "./layer-stack-view.js";
 
 const REMOVAL_UNDO_MILLISECONDS = 4000;
 
+/** @typedef {Object} LayerAddition Options that apply only when this request creates a new view.
+ * @property {AbortSignal} signal Cancel before attaching a late publication.
+ * @property {number} [opacity] Starting opacity in (0, 1] for an overlay.
+ * @property {(entry:import("./layer-stack.js").MapLayerStackEntry)=>void} onAdded Identify the exact new view for Undo.
+ */
+
 /**
  * Trim a map-specific name, using null to restore its source name.
  * @param {unknown} value User-entered or saved display name; null resets it.
@@ -295,10 +301,11 @@ export class MapLayerController {
      *
      * @param {Object} item Supported Catalog Item.
      * @param {MapLayerAdapter} adapter Feature-owned map-layer adapter.
-     * @return {Promise<Object|null>} Publication or null after invalidation.
+     * @param {LayerAddition} [addition] Presentation and ownership for a new view only.
+     * @return {Promise<Object|null>} Publication or null after invalidation or cancellation.
      * @throws {Error} If publication or Leaflet construction fails.
      */
-    async show(item, adapter) {
+    async show(item, adapter, addition) {
         this.#requireAdapter(adapter);
         const key = getCatalogItemKey(item);
         const showRequestSequence = this.recordIntent();
@@ -327,7 +334,8 @@ export class MapLayerController {
             adapter,
             key,
             generation,
-            showRequestSequence
+            showRequestSequence,
+            addition
         );
         this.pendingPublications.set(key, publicationRequest);
         this.pendingAdapters.set(key, adapter);
@@ -1515,17 +1523,20 @@ export class MapLayerController {
      * @param {string} key Stable layer key.
      * @param {number} generation Publication generation.
      * @param {number} showRequestSequence Activation intent sequence.
-     * @return {Promise<Object|null>} Publication or null after invalidation.
+     * @param {LayerAddition} [addition] Presentation and ownership of the new view.
+     * @return {Promise<Object|null>} Publication or null after invalidation or cancellation.
+     * @throws {Error} Publication or construction failed.
      */
-    async #publish(item, adapter, key, generation, showRequestSequence) {
+    async #publish(item, adapter, key, generation, showRequestSequence, addition) {
         const publication = await adapter.publish(item);
         if (
-            this.destroyed ||
+            this.destroyed || addition?.signal.aborted ||
             this.publicationGenerations.get(key) !== generation
         ) {
             return null;
         }
-        const opacity = publication.initialOpacity ?? 1;
+        const opacity = addition?.opacity === undefined ? publication.initialOpacity ?? 1
+            : Math.min(addition.opacity, publication.initialOpacity || 1);
         const staged = this.#createStaged(
             item,
             adapter,
@@ -1570,6 +1581,7 @@ export class MapLayerController {
         }
         this.view.announceStatus(`${label} was added and is visible.`);
         this.render();
+        addition?.onAdded(entry);
         return publication;
     }
 

@@ -131,6 +131,33 @@ test("initial opacity applies on first display and leaves retained and saved vie
     }
 });
 
+test("a group addition owns only a new view and a canceled publication cannot join the map", async t => {
+    const controller = new MapLayerController({leafletMap:createMap(), view:createView()});
+    t.after(() => controller.destroy());
+    const item = catalogItem("sites"), key = getCatalogItemKey(item);
+    const adapter = createAdapter("Vector", async () => ({initialOpacity:0.7}));
+    const cancel = new AbortController();
+    const entries = [];
+    const addition = {opacity:0.5, signal:cancel.signal, onAdded:entry => entries.push(entry)};
+    await controller.show(item, adapter, addition);
+    assert.equal(entries[0], controller.getRecord(key).entry);
+    assert.equal(controller.getLeafletLayer(key).opacity, 0.5);
+    assert.equal(controller.getRecord(key).entry.visible, true);
+    controller.setVisible(key, false);
+    controller.setOpacity(key, 0.9);
+    await controller.show(item, adapter, addition);
+    assert.equal(controller.getRecord(key).entry.opacity, 0.9);
+    assert.equal(controller.getRecord(key).entry.visible, false);
+    controller.removeKey(key);
+    const pending = controller.show(item, adapter, addition);
+    cancel.abort();
+    assert.equal(await pending, null);
+    assert.equal(controller.getRecord(key), null);
+    await controller.show(item, adapter);
+    assert.notEqual(controller.getRecord(key).entry, entries[0]);
+    assert.equal(entries.length, 1);
+});
+
 test("only new catalog views copy inspector defaults and prefill the import template", async () => {
     const controller = new MapLayerController({leafletMap: createMap(), view: createView()});
     const item = {...catalogItem("parcels"), properties: {

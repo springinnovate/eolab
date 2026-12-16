@@ -2,6 +2,7 @@
 import {getAskMarkdownText, renderAskMarkdown} from "./ask-markdown.js";
 import {initializeAskNavigation} from "./ask-navigation.js";
 import {appendCatalogResults, createAnswerDatasetLists} from "./ask-results.js";
+import {appendMapBatch} from "./ask-map-layers.js";
 
 /** @typedef {import("./ask-results.js").CatalogSearch} CatalogSearch */
 /** @typedef {import("./ask-results.js").CatalogMatch} CatalogMatch */
@@ -12,7 +13,8 @@ import {appendCatalogResults, createAnswerDatasetLists} from "./ask-results.js";
 /** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
 /** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
 
-/** @typedef {{answer:string,references:AskReference[],searches?:CatalogSearch[]}} AskReply Verified content of a completed answer. */
+/** @typedef {Extract<AskReference,{kind:"dataset"}>} DatasetReference */
+/** @typedef {{answer:string,references:AskReference[],searches?:CatalogSearch[],map_layers?:DatasetReference[]|"previous"}} AskReply Verified content and one-time additions from a completed answer. */
 /** @typedef {{type:"delta",text:string}|{type:"reset"}|{type:"error",status:number,detail:string}|({type:"done"} & AskReply)} AnswerUpdate */
 /** @typedef {{type:"matches",matches:CatalogMatch[]}|{type:"error",detail:string}|{type:"done"}} ResultsUpdate */
 
@@ -71,13 +73,15 @@ async function readAnswer(response, preview) {
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
  * @param {(focusQuestion:()=>void)=>Promise<void>} options.unlock Open key entry and return focus after confirmed AskEO access.
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
+ * @param {import("./ask-map-layers.js").LayerKind} options.layerKind Identify supported map layers.
+ * @param {import("./ask-map-layers.js").AddLayer} options.addLayer Add a fresh Catalog item and return its Undo action.
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation, add its dataset or reveal its existing layer.
  * @param {()=>void} [options.onFirstQuestion] Give the first accepted question more reading space before the reply starts.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
  * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
  */
-export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openReference, onFirstQuestion, request = globalThis.fetch}) {
+export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layerKind, addLayer, openReference, onFirstQuestion, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
     const question = doc.querySelector("#ask-question");
     const send = doc.querySelector("#ask-send");
@@ -102,6 +106,9 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     /** @type {Set<()=>void>} Refresh the map command beside each current dataset. */
     const datasetUpdates = new Set();
     let searchContext = new AbortController();
+    /** @type {DatasetReference[]} Untruncated recommendations from the preceding answer on this map. */
+    let recommendations = [];
+    let mapAccess = new AbortController();
     let active = false;
     /** @type {"unknown"|"disabled"|"denied"|"allowed"} */
     let accessState = "unknown";
@@ -115,6 +122,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
     function setAccessState(next) {
         if (accessState === next) return;
         accessState = next;
+        if (next !== "allowed") {
+            mapAccess.abort();
+            mapAccess = new AbortController();
+        }
         for (const update of searchUpdates) update();
     }
 
@@ -428,7 +439,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         return {datasets, lists};
     }
 
-    /** Request room for the first question, then stream an answer and offer copying once its references arrive.
+    /** Stream a reply and offer or apply its verified datasets only after completion.
      * Keep only the last six completed exchanges for follow-ups.
      * Restore the original draft for retry if the question fails or is cancelled.
      * @param {SubmitEvent} event Native form submission.
@@ -478,6 +489,16 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
             });
             turn.signal.throwIfAborted();
             const {datasets, lists} = renderCompletedAnswer(answer, content, reply, answerNumber);
+            recommendations = reply.map_layers === "previous" ? recommendations
+                : reply.map_layers ?? reply.references.filter(ref => ref.kind === "dataset");
+            if (reply.map_layers || recommendations.length > 1) {
+                appendMapBatch(answer, recommendations, {
+                    answerNumber, automatic: Boolean(reply.map_layers), layerKind, addLayer, datasetAction,
+                    context: searchContext.signal, unavailable: searchUnavailable,
+                    hasVisibleLayers: () => workspace().layers.length > 0,
+                    access: () => mapAccess.signal, resize: navigation.resizeAnswer,
+                });
+            }
             for (const search of reply.searches ?? []) {
                 const refreshSearch = appendCatalogResults(answer, search, {
                     lists,
@@ -518,12 +539,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, openR
         }
     }
 
-    /** Drop previous searches and cancel reads on map replacement, keeping earlier answer text.
+    /** Cancel searches and layer additions on map replacement, keeping earlier answer text.
      * @returns {void}
      */
     function resetContext() {
         pending?.abort();
         searchContext.abort();
+        recommendations = [];
         searchUpdates.clear();
         searchContext = new AbortController();
         if (history.length) context.textContent = "Map changed. Name the dataset again in your next question.";

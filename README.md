@@ -167,6 +167,13 @@ In **Style raster**, click the gradient to add a color stop. Drag a marker to mo
 
 ## AskEO
 
+Ask “Which layers could help me assess wildfire risk?” to get suggestions.
+Choose **Add to map** beside one dataset or **Add all to map** for the set.
+To have AskEO choose and add layers, ask “Make me a map of wildfire risk.”
+For a whole product family, ask “Add all layers from the Conservation Navigator.”
+AskEO keeps your existing layers. Choose **Undo** in the answer to remove
+the layers it added.
+
 EOLab’s AI agent recommends datasets and tools based on your question and the layers on the map. Choose a number such as `[1]` in an answer to jump to the dataset or tool listed below it. From there, open a model, add a layer or inspect its Catalog entry.
 
 Try “Which datasets could help assess food security?” AskEO can suggest related measurements such as crop yields and soil moisture even when the catalog uses different wording. Check the suggested datasets for relevance. For an exact count, specify the catalog labels or search terms to count.

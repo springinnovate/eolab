@@ -4,6 +4,7 @@ import asyncio
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 from itertools import count, islice
 from math import hypot
 import re
@@ -185,6 +186,51 @@ class DescribeReference(LookupArguments):
     """Choose a tool or Catalog reference from this turn."""
 
     reference: Annotated[str, Field(min_length=1, max_length=32)]
+
+
+class PrepareMap(LookupArguments):
+    """Choose current dataset references, the preceding set or a named family.
+
+    References are in order of relevance, most important first. A family
+    names an entire reviewed product family, including uncited members.
+    """
+
+    references: (
+        list[Annotated[str, Field(pattern=r"^D[0-9]+$")]] | Literal["previous"]
+    ) = Field(default_factory=list)
+    family: Annotated[str, Field(max_length=180)] = ""
+
+
+def _requests_map(question: str) -> bool:
+    """Limit automatic additions to direct requests in the current message.
+
+    Args:
+        question: The visitor's message alone, without history or Catalog text.
+
+    Returns:
+        Whether to let the adviser propose additions. It must still confirm
+        the intent and select a specific set. Uncertain wording keeps the
+        ordinary Add to map controls.
+    """
+    text = " ".join(question.casefold().replace("’", "'").split())
+    if re.search(
+        r"\b(no|not|never|unless|if|except|reset|clear|remove|whether|"
+        r"instructions|example|tutorial|list)\b|n't\b|"
+        r"\bwithout (?:adding|making|loading|drawing|creating|changing)\b|"
+        r"\bshow (?:me )?(?:how|which|what|why)\b",
+        text,
+    ):
+        return False
+    return bool(
+        re.match(
+            r"^(?:please[,\s]+)?(?:(?:can|could|would|will) you |i(?:'d like| want) you to )?"
+            r"(?:please[,\s]+)?(?:(?:make|create|build|prepare|set up|put together|"
+            r"populate|configure) (?:me )?(?:(?:a|the|my|this) )?map|"
+            r"add|load|overlay|plot|map|show (?:me |.*\bon (?:the |my )?map)|"
+            r"put .*\bon (?:the |my )?map)\b",
+            text,
+        )
+    )
 
 
 class DescribeEOLab(LookupArguments):
@@ -889,6 +935,7 @@ class AskDiscovery:
         self._prior_searches: list[CatalogSearch] = []
         self._vectors: CatalogConceptIndex | None = None
         self._citation_prefix = ""
+        self._map_references: list[str] | Literal["previous"] | None = None
 
     def note_shown_datasets(self, history: list[AskMessage]) -> None:
         """Remember prior filters and citation positions for fresh Catalog lookups.
@@ -909,12 +956,16 @@ class AskDiscovery:
                     {"answers_ago": distance, "position": dataset.position}
                 )
 
-    def functions(self) -> tuple[AskFunction, ...]:
+    def functions(self, question: str = "") -> tuple[AskFunction, ...]:
         """List read operations available to the model for this map.
+
+        Args:
+            question: Current visitor request. Only direct map requests can
+                prepare a set of layers for the browser.
 
         Returns:
             EOLab guidance and tool descriptions on every map, plus dataset
-            lookups when the map offers Catalog access.
+            lookups and any requested map proposal when Catalog is available.
         """
         tools = (
             AskFunction(
@@ -956,7 +1007,89 @@ class AskDiscovery:
                     _omit_lookup_notes,
                 ),
             )
+            if _requests_map(question):
+                tools += (
+                    AskFunction(
+                        "prepare_map",
+                        "Use for explicit map additions in the current request only. "
+                        "Never for advice, examples or unclear scope. Pass D keys "
+                        "in priority order, 'previous' for those just suggested, "
+                        "or family for ALL members of a named product family. "
+                        "Explain choices. Browser reports outcomes after reply.",
+                        PrepareMap,
+                        partial(self.prepare_map, question),
+                    ),
+                )
         return tools
+
+    async def prepare_map(self, question: str, args: PrepareMap) -> dict[str, Any]:
+        """Verify the requested set without changing the map or granting access.
+
+        Args:
+            question: Current request that enabled this lookup.
+            args: Exactly one source of proposed layers.
+
+        Returns:
+            A summary for the adviser or guidance to clarify the request.
+            Only a complete, verified selection can reach the final answer.
+        """
+        self._map_references = None
+        if bool(args.references) == bool(args.family):
+            return {"error": "Choose either references or one family."}
+        named_set = re.search(
+            r"\b(?:all|every)\s+(?:of\s+)?(?:the\s+)?(?:layers?|datasets?|data)\s+(?:from|in)\s+",
+            question,
+            re.I,
+        )
+        if named_set:
+            source = question[named_set.end() :].casefold()
+            if not args.family or not re.match(
+                rf'(?:the )?["“]?{re.escape(args.family.casefold())}(?!\w)', source
+            ):
+                return {
+                    "error": "Use the full requested product family name. Never use a sample."
+                }
+        if args.references == "previous":
+            if not re.search(
+                r"\b(those|these|them|suggested|recommended|previous)\b", question, re.I
+            ):
+                return {"error": "Ask which layers to add."}
+            self._map_references = "previous"
+            return {"selection": "Previous answer on this map, if available."}
+        if args.family:
+            family = args.family.casefold()
+            if family not in question.casefold() or not re.search(
+                r"\b(all|every|whole|entire)\b", question, re.I
+            ):
+                return {"error": "Ask which product family to add in full."}
+            try:
+                search = CatalogSearch(query=args.family, group_by="family")
+                async with asyncio.timeout(60):
+                    members = [
+                        AskReference(
+                            kind="dataset",
+                            collection=row["collection"],
+                            id=row["id"],
+                            title=row["title"],
+                            geographic_extent=row.get("geographic_extent"),
+                        )
+                        async for batch in self.result_batches(search)
+                        for row in batch
+                        if family in row["groups"]
+                    ]
+            except (AskError, TimeoutError, ValueError):
+                return {"error": "Could not check the complete product family."}
+            if not members:
+                return {"error": "No matching product family. Ask for the exact name."}
+            self._map_references = [self._reference(member) for member in members]
+            return {"family": args.family, "datasets": len(members)}
+        if any(
+            key not in self.references or self.references[key].kind != "dataset"
+            for key in args.references
+        ):
+            return {"error": "Select current Catalog references only."}
+        self._map_references = list(dict.fromkeys(args.references))
+        return {"datasets": len(self._map_references)}
 
     async def describe_eolab(self, args: DescribeEOLab) -> dict[str, Any]:
         """Explain a visitor's options without examining their data or creating actions.
@@ -1601,14 +1734,15 @@ class AskDiscovery:
         return _CITATION.sub("", text[: suffix.start()] if suffix else text)
 
     def cited_answer(self, answer: AskAnswer) -> AskAnswer:
-        """Attach verified citations and expandable searches to the final reply.
+        """Attach verified citations, expandable searches and requested additions.
 
         Args:
             answer: Completed provider response with possible citation markers.
 
         Returns:
             Numbered citations in first-use order and distinct search filters
-            from this turn, including searches with no cited examples.
+            from this turn. Withdraw the proposal if a selected reference
+            disappeared before the answer finished.
         """
         cited: dict[str, AskReference] = {}
 
@@ -1621,6 +1755,15 @@ class AskDiscovery:
             return f"[{list(cited).index(key)+1}]"
 
         text = _CITATION.sub(replace, answer.answer)
+        selected = self._map_references
+        layers = None
+        if selected == "previous":
+            layers = "previous"
+        elif selected and all(key in self.references for key in selected):
+            layers = [self.references[key] for key in selected]
         return AskAnswer(
-            answer=text, references=list(cited.values()), searches=self._searches
+            answer=text,
+            references=list(cited.values()),
+            searches=self._searches,
+            map_layers=layers,
         )

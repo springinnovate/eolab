@@ -4827,11 +4827,12 @@ export function initializeRasterViewer(
      * Publish and retain one selected Catalog raster.
      *
      * @param {Object} item Selected mounted GeoTIFF STAC Item.
-     * @return {Promise<Object|null>} Published raster or null after invalidation.
+     * @param {import("../map-layers/controller.js").LayerAddition} [addition] Options for a new view only.
+     * @return {Promise<Object|null>} Published raster or null after invalidation or cancellation.
      * @throws {Error} If publication or Leaflet layer construction fails.
      */
-    async function show(item) {
-        const publication = await mapLayers.show(item, rasterMapLayerAdapter);
+    async function show(item, addition) {
+        const publication = await mapLayers.show(item, rasterMapLayerAdapter, addition);
         renderLayerHistogramSummaries();
         return publication;
     }

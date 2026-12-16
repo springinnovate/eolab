@@ -68,15 +68,25 @@ export class CatalogVisualizationCoordinator {
      * Add a dataset to Map layers, opening its first view for a temporal raster.
      *
      * @param {Object} item Selected supported and prepared STAC Item.
-     * @return {Promise<Object|null>} Publication or null after invalidation.
+     * @param {import("./map-layers/controller.js").LayerAddition} [addition] Options for a new view only.
+     * @return {Promise<Object|null>} Publication, retained temporal record or null after cancellation.
      * @throws {TypeError} If the Item has no visualization adapter.
+     * @throws {Error} Publication or layer construction failed.
      */
-    show(item) {
+    show(item, addition) {
         const descriptor = this.#requireDescriptor(item);
-        if (descriptor.metadata?.temporal) return this.rasterViewer.showTemporal(item);
+        if (descriptor.metadata?.temporal) {
+            if (!addition) return this.rasterViewer.showTemporal(item);
+            return this.rasterViewer.showTemporal(item, null, {
+                opacity: addition.opacity, isCurrent: () => !addition.signal.aborted,
+            }).then(record => {
+                if (record) addition.onAdded(record.entry);
+                return record;
+            });
+        }
         return descriptor.kind === "raster"
-            ? this.rasterViewer.show(item)
-            : this.mapLayerController.show(item, this.vectorMapLayerAdapter);
+            ? this.rasterViewer.show(item, addition)
+            : this.mapLayerController.show(item, this.vectorMapLayerAdapter, addition);
     }
 
     /**

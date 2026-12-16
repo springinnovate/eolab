@@ -862,8 +862,8 @@ async function initializeCatalog(
             return target && {...target, visible: mapLayerController.getRecord(target.key).entry.visible};
         },
         prepare: item => catalogVisualization.prepare(item),
-        show: async item => {
-            const publication = await catalogVisualization.show(item);
+        show: async (item, addition) => {
+            const publication = await catalogVisualization.show(item, addition);
             if (publication && visitorAvailability.mapContents) {
                 const added = catalogVisualization.removalTarget(item);
                 if (added) mapLayerStackView.markAdded(added.key);
@@ -1818,6 +1818,20 @@ async function initializeCatalog(
     }
     /** Whether Catalog commands are available on this map. @return {boolean} */
     const catalogAvailable = () => !isSharedViewer || visitorAvailability.catalog;
+    /** Add a freshly fetched source while preserving every retained view.
+     * @param {Object} item Catalog item with the current visitor's permissions.
+     * @param {import("./map-layers/controller.js").LayerAddition} [addition] Initial appearance, cancellation and ownership of a new view.
+     * @returns {Promise<void>} Completion after the map action or a concurrent addition.
+     * @throws {Error} The Catalog, source or layer is unavailable.
+     */
+    async function addSourceDataset(item, addition) {
+        if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
+        const restriction = datasetViewRestriction(item);
+        if (restriction) throw new Error(restriction);
+        await catalogMapActions.toggle(item, {allowRemoval: false, addition});
+        const {feedback} = catalogMapActions.state(item);
+        if (feedback?.isError) throw new Error(feedback.message);
+    }
     /** @type {import("./provenance.js").SourceDatasetActions} */
     const sourceActions = {
         available: catalogAvailable,
@@ -1841,14 +1855,7 @@ async function initializeCatalog(
             dataSources.open("catalog");
             selectCatalogItem(item);
         },
-        add: async item => {
-            if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-            const restriction = datasetViewRestriction(item);
-            if (restriction) throw new Error(restriction);
-            await catalogMapActions.toggle(item, {allowRemoval: false});
-            const {feedback} = catalogMapActions.state(item);
-            if (feedback?.isError) throw new Error(feedback.message);
-        },
+        add: addSourceDataset,
     };
     /** Resolve an input by its saved Catalog identifiers.
      * @param {{collectionId:string,itemId:string}} source Recorded identity.
@@ -3364,6 +3371,23 @@ async function initializeCatalog(
             };
         },
         datasetAction: sourceActions.action,
+        layerKind: ref => getCatalogVisualization(ref)?.kind,
+        addLayer: async (ref, opacity, signal) => {
+            const item = await catalogItemClient.get({collection: ref.collection, id: ref.id}, signal);
+            signal.throwIfAborted();
+            let undo = null;
+            await addSourceDataset(item, {
+                signal, opacity: canEditStyle() ? opacity : undefined,
+                onAdded: entry => {
+                    undo = () => {
+                        if (mapLayerController.getRecord(entry.key)?.entry !== entry) return false;
+                        mapLayerController.removeKey(entry.key, {focusNextLayer:false});
+                        return true;
+                    };
+                },
+            });
+            return undo;
+        },
         openReference: async (ref, button, action) => {
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
