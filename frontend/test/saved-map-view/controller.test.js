@@ -1073,13 +1073,13 @@ test("a visitor's private raster copies reopen on this map and only a successful
   const controller = createController({...publication.viewer, view, visitorStorage,
     viewerVersion: "1", viewerOrigin: saved.viewer.origin, viewport: {restore() {}},
     catalogVisualization: {clear() { records.length = 0; }},
-    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    mapLayers: {retainedRecords: records, commitStaged(staged) { records.push(...staged.map(value => value.record)); },
+      setCustomLayer() {}, setLegendIncluded() {}},
     pinForRecord: record => record.pin, removePin: id => removed.push(id),
     restorePin: async layer => {
       const {pinId, ...entry} = layer;
-      records.push({pin: {pinId, shared: pinId === published.pinId}, entry: {...entry, key: pinId, item: null},
-        adapter: {exportSavedState: () => layer.style}});
-      return pinId;
+      return {record: {pin: {pinId, shared: pinId === published.pinId}, entry: {...entry, key: pinId, item: null},
+        adapter: {exportSavedState: () => layer.style}}};
     },
   });
   t.after(() => controller.destroy());
@@ -2002,13 +2002,13 @@ test("remembered private raster copies reopen in order and expire only when rese
   const options = {view, storage, initialViewport: initial.viewport, viewerVersion: "1", viewerOrigin: initial.viewer.origin,
     viewport: {snapshot: () => initial.viewport, restore() {}},
     catalogVisualization: {clear() { records.length = 0; }},
-    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    mapLayers: {retainedRecords: records, commitStaged(staged) { records.push(...staged.map(value => value.record)); },
+      setCustomLayer() {}, setLegendIncluded() {}},
     pinForRecord: record => record.pin, removePin: id => expired.push(id),
     restorePin: async layer => {
       restored.push(layer);
       const original = originals.find(record => record.pin.pinId === layer.pinId);
-      records.push(original);
-      return original.entry.key;
+      return {record: original};
     },
     setTimer: timers.setTimer.bind(timers), clearTimer: timers.clearTimer.bind(timers)};
   const first = createController(options);
@@ -2045,13 +2045,13 @@ test("an unavailable private copy stays out of publication and can be removed se
   const records = [], removed = [], reviewed = [];
   const controller = createController({view, storage, viewerVersion: "1", viewerOrigin: initial.viewer.origin,
     viewport: {snapshot: () => initial.viewport, restore() {}}, catalogVisualization: {clear() {}},
-    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    mapLayers: {retainedRecords: records, commitStaged(staged) { records.push(...staged.map(value => value.record)); },
+      setCustomLayer() {}, setLegendIncluded() {}},
     pinForRecord: record => record.pin, removePin: id => removed.push(id),
     restorePin: async layer => {
       if (layer.pinId === layers[0].pinId) throw new Error("Access denied");
-      records.push({pin: {pinId: layer.pinId, shared: false, metadata: {name: "Rain", detail: "July"}},
-        entry: {key: "rain", item: null, isCustom: true, visible: false, opacity: 0.4}, adapter: {exportSavedState: () => style}});
-      return "rain";
+      return {record: {pin: {pinId: layer.pinId, shared: false, metadata: {name: "Rain", detail: "July"}},
+        entry: {key: "rain", item: null, isCustom: true, visible: false, opacity: 0.4}, adapter: {exportSavedState: () => style}}};
     },
     publicationApi: {review: async snapshot => { reviewed.push(snapshot.layers); return {datasets: []}; },
       create: async candidate => candidate},
@@ -2084,14 +2084,14 @@ test("reset undo remembers a restored private raster and reports an expired copy
     viewerVersion: "1", viewerOrigin: initial.viewer.origin,
     viewport: {snapshot: () => initial.viewport, restore() {}},
     catalogVisualization: {clear() { records.length = 0; }},
-    mapLayers: {retainedRecords: records, commitStaged() {}, setCustomLayer() {}, setLegendIncluded() {}},
+    mapLayers: {retainedRecords: records, commitStaged(staged) { records.push(...staged.map(value => value.record)); },
+      setCustomLayer() {}, setLegendIncluded() {}},
     pinForRecord: candidate => candidate.pin,
     restorePin: async (layer, isCurrent) => {
       if (expired) throw new Error("This pin has expired.");
       assert.equal(isCurrent(), true);
       restored.push(layer);
-      records.push(record);
-      return record.entry.key;
+      return {record};
     },
     setTimer: timers.setTimer.bind(timers), clearTimer: timers.clearTimer.bind(timers),
   });

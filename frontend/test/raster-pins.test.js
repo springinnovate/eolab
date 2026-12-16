@@ -106,11 +106,14 @@ test("restored views use their saved identity and only the final removal deletes
         notify: message => notices.push(message), display: async (raster, lifecycle, presentation) => {
             const record = {entry: {key: presentation.key}, raster, lifecycle, presentation};
             records.set(presentation.key, record);
-            return record;
+            return {key: presentation.key, record};
         }});
     const layer = {pinId, customName: "May rain", visible: true, opacity: 0.42, style: {kind: "raster"}};
-    const first = await pins.restore(layer, () => true);
-    const second = await pins.restore({...layer, visible: false}, () => true);
+    const {key: first} = await pins.restore(layer, () => true);
+    const {key: second} = await pins.restore({...layer, visible: false}, () => true);
+    assert.equal(pins.layers.size, 0);
+    records.get(first).lifecycle.added();
+    records.get(second).lifecycle.added();
     assert.notEqual(first, second);
     assert.equal(records.get(first).presentation.customName, layer.customName);
     assert.equal(records.get(first).presentation.opacity, layer.opacity);
