@@ -358,6 +358,30 @@ export function createVectorMapLayerAdapter({
         return filter(record.state.source, candidate, signal);
     }
 
+    /** Explain why a vector retained the fixed symbol from its initial publication.
+     * @param {import("./api.js").VectorSource} source Source whose default colors failed.
+     * @return {string} Notice with the appropriate editing action.
+     */
+    function defaultStyleFailureNotice(source) {
+        return source.properties?.["eolab:vector_style"]
+            ? "The Catalog style could not be applied. This layer uses a single color. Choose Edit style to change it."
+            : "Automatic coloring could not be applied. " +
+                "The layer uses a single color. Open Style to change it.";
+    }
+
+    /** Select authored or automatic symbols for a new layer or a rejected saved style.
+     * @param {import("./api.js").VectorSource} source Source with its original fields.
+     * @param {Object} initial Geometry-specific symbol returned by the server.
+     * @return {Promise<{candidate:Object,notice:string}>} Default appearance and any automatic-coloring notice.
+     * @throws {Error} If the Catalog appearance cannot be prepared.
+     */
+    async function prepareDefaultAppearance(source, initial) {
+        const defaults = source.properties?.["eolab:vector_style"];
+        return defaults
+            ? {candidate: await catalogStyle(source, defaults), notice: ""}
+            : automaticStyle(source, initial);
+    }
+
     return Object.freeze({
         /** Keep the ordinary default style fallback when geometry or source fields changed.
          * @param {Object} item Prepared Catalog vector.
@@ -388,6 +412,16 @@ export function createVectorMapLayerAdapter({
         initialFieldFormats(item) {
             return validateFeatureFieldFormats(item.properties?.["eolab:field_formats"] ?? {});
         },
+        /** Prepare a visible vector before restoreSavedState applies its saved symbol.
+         * @param {Object} item Prepared Catalog vector.
+         * @param {Object} appearance Saved style including the original class ranges.
+         * @return {Promise<Object>} Authorized layer with default styling deferred for compatible views.
+         * @throws {Error} If the source cannot be published.
+         */
+        async publishForRestore(item, appearance) {
+            if (!this.canDeferStyle(item, appearance)) return this.publish(item);
+            return {...await publish(item), deferredDefault: true};
+        },
         /**
          * Apply the Catalog style or automatic colors before attaching the first WMS layer.
          *
@@ -404,9 +438,7 @@ export function createVectorMapLayerAdapter({
             const publication = await publish(source);
             const defaults = source.properties?.["eolab:vector_style"];
             try {
-                const { candidate, notice } = defaults
-                    ? { candidate: await catalogStyle(source, defaults), notice: "" }
-                    : await automaticStyle(source, publication.style);
+                const {candidate, notice} = await prepareDefaultAppearance(source, publication.style);
                 // Content-address even a solid default so cached tiles from
                 // an older fixed initializer style cannot retain old colors.
                 const result = await style(source, candidate);
@@ -418,13 +450,7 @@ export function createVectorMapLayerAdapter({
                     defaultStyleNotice: notice,
                 };
             } catch {
-                return {
-                    ...publication,
-                    defaultStyleNotice: defaults
-                        ? "The Catalog style could not be applied. This layer uses a single color. Choose Edit style to change it."
-                        : "Automatic coloring could not be applied. " +
-                            "The layer uses a single color. Open Style to change it.",
-                };
+                return {...publication, defaultStyleNotice: defaultStyleFailureNotice(source)};
             }
         },
         /**
@@ -977,7 +1003,8 @@ export function createVectorMapLayerAdapter({
         },
         /**
          * Restore the exact appearance of the same vector source, including chosen class ranges.
-         * Use for saved maps, removal Undo and independent views of the original source.
+         * If a saved style fails during initial display, prepare the skipped default
+         * before reporting the error to the caller. Undo and copies retain their own fallback.
          * @param {Object} record Newly staged vector layer.
          * @param {Object} savedState Previously exported appearance.
          * @return {Promise<void>} Completion after validation. A hidden view publishes the style at first display.
@@ -986,8 +1013,24 @@ export function createVectorMapLayerAdapter({
         async restoreSavedState(record, savedState) {
             if (record.ensurePublication) return;
             const problem = checkPortableVectorStyleCompatibility(record.state.style.geometryKind, record.state.labelFields, savedState);
-            if (problem) throw new Error(problem);
-            await this.applyStyle(record, savedState.definition);
+            const deferredDefault = record.publication.deferredDefault;
+            if (deferredDefault) delete record.publication.deferredDefault;
+            try {
+                if (problem) throw new Error(problem);
+                await this.applyStyle(record, savedState.definition);
+            } catch (error) {
+                if (deferredDefault && !record.state.disposed) {
+                    const {source, style} = record.state;
+                    try {
+                        const {candidate, notice} = await prepareDefaultAppearance(source, style);
+                        await this.applyStyle(record, candidate);
+                        record.state.defaultStyleNotice = notice;
+                    } catch {
+                        record.state.defaultStyleNotice = defaultStyleFailureNotice(source);
+                    }
+                }
+                throw error;
+            }
         },
         /**
          * Read category values and their counts for a source attribute.

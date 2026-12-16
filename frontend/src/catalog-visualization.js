@@ -163,8 +163,9 @@ export class CatalogVisualizationCoordinator {
      * Prepare a detached Catalog layer, optionally deferring a hidden view's publication.
      *
      * @param {Object} item Supported and prepared Catalog Item.
-     * @param {{visible:boolean,opacity:number,customName?:string|null,key?:string,isCustom?:boolean,deferredStyle?:Object}} presentation Initial neutral
+     * @param {{visible:boolean,opacity:number,customName?:string|null,key?:string,isCustom?:boolean,deferredStyle?:Object,savedStyle?:Object}} presentation Initial neutral
      * visibility, opacity, optional map-specific name and independent view key.
+     * savedStyle identifies the appearance about to be restored on a visible view.
      * isCustom marks a user-created Custom layer; omitted or false identifies an ordinary Catalog dataset.
      * @return {Promise<{key:string,record:Object,layer:Object}>} Detached layer
      * prepared by the owning raster or vector adapter.

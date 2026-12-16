@@ -1527,7 +1527,8 @@ test("saved map controller stages concurrently and commits final saved order", a
   const restoredKeys = mapLayers.retainedRecords.map(record => record.entry.key);
   assert.equal(new Set(restoredKeys).size, 2);
   assert.deepEqual(calls.filter(([kind]) => kind === "stage"), [
-    ["stage", "top", { key: restoredKeys[0], visible: true, isCustom: false, opacity: 0.5, customName: "Protected areas" }],
+    ["stage", "top", { key: restoredKeys[0], visible: true, isCustom: false, opacity: 0.5, customName: "Protected areas",
+      savedStyle: saved.layers[0].style }],
     ["stage", "bottom", { key: restoredKeys[1], visible: false, isCustom: false, opacity: 0.8,
       deferredStyle: saved.layers[1].style }],
   ]);
