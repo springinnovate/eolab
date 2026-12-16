@@ -285,8 +285,7 @@ def create_raster_pin_router(
         """
         owner = get_processing_session_owner_hash(request, response, session_ttl)
         try:
-            await pins.resolve(pin_id, owner)
-            record = await asyncio.to_thread(pins.read, pin_id, owner)
+            _, record = await pins.resolve(pin_id, owner)
             return PinDescription(
                 pinId=pin_id, metadata=record.metadata, shared=record.owner is None
             )

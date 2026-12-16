@@ -363,7 +363,7 @@ class RasterPublicationService:
         owner: str | None,
         upload_owner: str | None = None,
     ) -> PublishedRaster:
-        """Publish a private original through ordinary GeoServer rendering and styling.
+        """Display a saved grid at its verified bounds or inspect a new private file.
 
         Args:
             reference: Opaque original-file identity, never a client path.
@@ -378,19 +378,23 @@ class RasterPublicationService:
             RasterConflictError: If its extent is unavailable.
             RasterFeatureError: If GeoServer cannot publish the raster.
         """
+
         if self._source_access is None:
             raise SourceFileError("Temporary raster publication is unavailable.", 503)
         source = await self._source_access.resolve(reference, owner, upload_owner)
-        async with self._source_access.open_for_metadata(
-            self._slots, reference, owner, upload_owner
-        ) as retained:
-            try:
-                metadata = await read_raster_metadata(retained.data)
-            except RasterConflictError as error:
-                raise RasterConflictError(
-                    "This raster could not be opened. Reopen its source and try again."
-                ) from error
-        bounds = metadata["bounds"]
+        if isinstance(reference, PinnedRasterReference):
+            bounds = source.bounds
+        else:
+            async with self._source_access.open_for_metadata(
+                self._slots, reference, owner, upload_owner
+            ) as retained:
+                try:
+                    metadata = await read_raster_metadata(retained.data)
+                except RasterConflictError as error:
+                    raise RasterConflictError(
+                        "This raster could not be opened. Reopen its source and try again."
+                    ) from error
+            bounds = metadata["bounds"]
         if bounds is None:
             raise RasterConflictError("This raster cannot be placed on the map.")
         resource_name = (
