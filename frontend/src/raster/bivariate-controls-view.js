@@ -28,6 +28,8 @@ const HISTOGRAM_PLOT_X = 160;
 const HISTOGRAM_PLOT_Y = 74;
 const HISTOGRAM_PLOT_SIZE = 420;
 const HISTOGRAM_MARGINAL_SIZE = 54;
+// At this Lab lightness, an edge contrasts with both white and charcoal.
+const HISTOGRAM_EDGE_LIGHTNESS = 55;
 const AXIS_TITLE_MAXIMUM_LINE_LENGTH = 40;
 const AXIS_TITLE_LINE_HEIGHT = 22;
 
@@ -620,7 +622,7 @@ export class BivariateRasterControlsView {
 
     /**
      * Draw the visible paired bins at their map colors with square size showing pixel count.
-     * Choose the plot background from the visible colors and outline squares that blend into it.
+     * Choose the background from the visible colors. Give low-contrast squares a lighter or darker edge in their own hue.
      * Refresh the marginal histograms, axes and inspection targets together.
      * @return {void}
      */
@@ -820,9 +822,9 @@ export class BivariateRasterControlsView {
                     yValue
                 );
                 square.style.fill = color;
-                // At about 55 on the Lab lightness scale, white and charcoal give similar contrast.
-                if (lab(color).l < 55) darkSquares.push(square);
-                else lightSquares.push(square);
+                const fill = lab(color);
+                const squares = fill.l < HISTOGRAM_EDGE_LIGHTNESS ? darkSquares : lightSquares;
+                squares.push({square, fill});
 
                 // Keep the full bin available for inspection, even for a single pixel.
                 const cell = svgElement(this.documentContext, "rect", {
@@ -884,8 +886,9 @@ export class BivariateRasterControlsView {
         // Choose the background that needs fewer outlines, counting each visible bin once.
         const darkPlot = lightSquares.length > 0 && lightSquares.length >= darkSquares.length;
         this.histogram.classList.toggle("has-dark-plot", darkPlot);
-        for (const square of darkPlot ? darkSquares : lightSquares) {
+        for (const {square, fill} of darkPlot ? darkSquares : lightSquares) {
             square.classList.add("raster-bivariate-outlined-square");
+            square.style.stroke = fill.copy({l: HISTOGRAM_EDGE_LIGHTNESS}).formatHex();
         }
 
         histogram.xMarginalCounts.forEach((count, xBin) => {
