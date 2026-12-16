@@ -2238,6 +2238,12 @@ async function initializeCatalog(
     const catalogItemClient = new SavedMapViewCatalogClient(catalogUrl);
     const savedMapView = new SavedMapViewDomView(document, {
         privateEditor: privateMapEdit !== null, buildLegendSwatch,
+        useAccessKey: async block => {
+            const {warning} = await redeemCatalogKey(block);
+            void refreshCatalogAccess();
+            void askPanel.refreshAccess();
+            return warning;
+        },
     });
     /** Restore a temporal view with its requested key, position and style.
      * @param {Object} snapshot Removed map-layer snapshot.

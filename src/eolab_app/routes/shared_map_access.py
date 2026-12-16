@@ -63,20 +63,22 @@ class SharedMapAccess:
         self.lookup = lookup
         self.pins = pins
 
-    def pin_inputs(self, view: SavedMapView, owner: str | None) -> tuple[CatalogIdentity, ...]:
-        """Recover the inputs that govern sharing each static layer.
+    def pin_inputs(
+        self, view: SavedMapView, owner: str | None
+    ) -> dict[CatalogIdentity, list[str]]:
+        """Group saved raster names by the original datasets governing publication.
 
         Args:
             view: Proposed or stored map, including hidden layers.
             owner: Creator's session, or None when opening a published map.
 
         Returns:
-            Original dataset identities from server records.
+            Names of every included raster using each server-recorded dataset.
 
         Raises:
             SavedMapError: If a pin is missing, expired or private to another session.
         """
-        inputs: dict[CatalogIdentity, None] = {}
+        inputs: dict[CatalogIdentity, list[str]] = {}
         for layer in view.layers:
             if isinstance(layer, MapPinnedLayer):
                 if self.pins is None:
@@ -85,8 +87,10 @@ class SharedMapAccess:
                     record = self.pins.read(layer.pinId, owner)
                 except SourceFileError as error:
                     raise SavedMapError(error.status, str(error)) from error
-                inputs.update(dict.fromkeys(record.datasets))
-        return tuple(inputs)
+                name = layer.customName or str(record.metadata["name"])
+                for identity in record.datasets:
+                    inputs.setdefault(identity, []).append(name)
+        return inputs
 
     async def require_layer_link_access(
         self, definition: SharedLayerDefinition, request: Request, *, creating: bool

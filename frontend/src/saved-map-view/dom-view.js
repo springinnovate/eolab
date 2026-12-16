@@ -115,6 +115,7 @@ export class SavedMapViewDomView {
      * @param {Document} documentContext Application document.
      * @param {Object} [browserContext] Injected browser interfaces.
      * @param {boolean} [browserContext.privateEditor=false] Offer deletion after a private edit link loads.
+     * @param {(block:string)=>Promise<string|null>} browserContext.useAccessKey Register a Catalog key in this browser and return any confirmation warning.
      * @param {(doc:Document,legend:Object,opacity:number)=>Element|null} [browserContext.buildLegendSwatch]
      * Draw the same layer key used in Map layers for reset review.
      * @param {{href:string}} [browserContext.locationContext] Current location.
@@ -125,12 +126,14 @@ export class SavedMapViewDomView {
         documentContext = globalThis.document,
         {
             privateEditor = false,
+            useAccessKey,
             buildLegendSwatch,
             locationContext = globalThis.location,
             clipboard = globalThis.navigator?.clipboard,
         } = {}
     ) {
         this.document = documentContext;
+        this.useAccessKey = useAccessKey;
         this.location = locationContext;
         this.clipboard = clipboard;
         this.openPublishButton = documentContext.querySelector("#open-publish-map");
@@ -593,14 +596,15 @@ export class SavedMapViewDomView {
     showPublicationError(message) { this.publishStatus.textContent = message; }
 
     /**
-     * Show the licenses and collect any required consent for the current map.
-     * @param {Object} review Server's current license and operation disclosure.
+     * Show the licenses, offer key entry for blocked layers and collect consent.
+     * @param {import("./sharing-dialogs.js").PublicationReview} review Server's current license and operation disclosure.
      * @param {boolean} editing Whether the map already exists.
      * @param {boolean} passwordProtected Whether the saved revision requires a password.
-     * @return {Promise<Object|undefined|null>} Access confirmation, public acceptance or cancellation.
+     * @param {()=>Promise<import("./sharing-dialogs.js").PublicationReview>} reviewAgain Recheck the captured map.
+     * @return {Promise<import("./sharing-dialogs.js").SharingDecision>} Access confirmation, public acceptance or cancellation.
      */
-    reviewMapSharing(review, editing, passwordProtected) {
-        return reviewMapSharing(this.document, review, editing, passwordProtected);
+    reviewMapSharing(review, editing, passwordProtected, reviewAgain) {
+        return reviewMapSharing(this.document, review, editing, passwordProtected, this.useAccessKey, reviewAgain);
     }
 
     /**

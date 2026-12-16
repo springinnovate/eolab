@@ -16,6 +16,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 
+from eolab_app.catalog.folder_access import RULES_KEY
 from eolab_app.catalog.raster_pins import RasterPinCatalog
 from eolab_app.catalog.rule_cache import CatalogRuleCache
 from eolab_app.raster.publication import pinned_raster_source
@@ -163,9 +164,9 @@ def test_capture_and_publish_observation(
     )
     store = Mock()
     authority = SharedMapAccess(store, Mock(), lookup, pins)
-    assert authority.pin_inputs(payload.view, OWNER) == (
-        (SOURCE["collectionId"], "rain"),
-    )
+    assert authority.pin_inputs(payload.view, OWNER) == {
+        (SOURCE["collectionId"], "rain"): ["Rain on July 2"]
+    }
     with pytest.raises(SavedMapError):
         authority.pin_inputs(payload.view, None)
     store.create_saved_map.side_effect = SavedMapError(409, "Name in use")
@@ -178,7 +179,42 @@ def test_capture_and_publish_observation(
     identifier = published.layers[0].pinId
     assert identifier != private.pinId
     assert payload.view.layers[0].pinId == private.pinId
-    assert authority.pin_inputs(published, None) == ((SOURCE["collectionId"], "rain"),)
+    assert authority.pin_inputs(published, None) == {
+        (SOURCE["collectionId"], "rain"): ["Rain on July 2"]
+    }
+    # A saved raster and a hidden source can share one dataset and its rules.
+    source_layer = {
+        **raster,
+        "catalogItem": {"collection": SOURCE["collectionId"], "id": "rain"},
+        "customName": "Daily rainfall",
+        "visible": False,
+    }
+    combined = MapPublicationRequest(
+        title="Rainfall",
+        slug="rainfall",
+        view={
+            **view,
+            "layers": [source_layer, {**view["layers"][0], "pinId": identifier}],
+        },
+    )
+    properties = {
+        "title": "Precipitation",
+        RULES_KEY: [
+            {"admin_group": "rain-admin", "shared_maps": "disabled"},
+            {"groups": ["weather"], "view": "public", "shared_maps": "key_required"},
+        ],
+    }
+    keys = Mock()
+    keys.active_groups.return_value = frozenset({"rain-admin"})
+    restricted = SharedMapAccess(
+        store, keys, AsyncMock(return_value={"properties": properties}), pins
+    )
+    review, grants = asyncio.run(restricted.review(combined.view, request))
+    (dataset,) = review.datasets
+    assert dataset.layer_names == ["Daily rainfall", "Rain on July 2"]
+    assert dataset.needs_access_key
+    assert dataset.blocker == "Use an access key that allows publishing."
+    assert not grants
     app = FastAPI()
     app.include_router(
         create_raster_pin_router(pins, access, Mock(), LocalReadSlots(1), 365 * 86400)

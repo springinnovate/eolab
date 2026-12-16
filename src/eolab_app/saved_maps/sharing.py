@@ -72,7 +72,19 @@ class LicenseNotice(BaseModel):
 
 
 class ReviewedDataset(BaseModel):
-    """Describe one included dataset and the operations available to viewers."""
+    """Describe visitor permissions and how a publisher can address a blocked dataset.
+
+    Attributes:
+        collection: Catalog collection identifier.
+        item: Dataset identifier within the collection.
+        title: Catalog dataset title, or the item identifier if unavailable.
+        restricted: Whether visitors need a map password for this dataset.
+        licenses: Terms included in the publisher's review.
+        actions: Permitted visitor uses.
+        blocker: Reason publication cannot proceed, or None when allowed.
+        layer_names: Included map layers that use the blocked dataset.
+        needs_access_key: Whether a Catalog key can address the blocker.
+    """
 
     collection: str
     item: str
@@ -81,6 +93,8 @@ class ReviewedDataset(BaseModel):
     licenses: list[LicenseNotice]
     actions: list[ViewerUse]
     blocker: str | None = None
+    layer_names: list[str] = Field(default_factory=list)
+    needs_access_key: bool = False
 
 
 class PublicationReview(BaseModel):
@@ -106,27 +120,30 @@ def has_restricted_use(rules: tuple[FolderRule, ...]) -> bool:
 
 
 def catalog_layers(
-    view: SavedMapView, pin_inputs: tuple[CatalogIdentity, ...] = ()
-) -> tuple[CatalogIdentity, ...]:
-    """Return every distinct catalog identity in display order, including hidden layers.
+    view: SavedMapView, pin_inputs: dict[CatalogIdentity, list[str]]
+) -> dict[CatalogIdentity, list[str | None]]:
+    """Group included layers by dataset so each source receives one access check.
 
     Args:
         view: Validated map containing regular catalog or temporal layers.
-        pin_inputs: Original datasets from authorized pin records.
+        pin_inputs: Saved raster names by original dataset from authorized records.
 
     Returns:
-        Collection and item ID pairs used for both publication and viewer reads.
+        Catalog identities and their layer names, including hidden layers.
+        A missing name means the layer uses the Catalog title.
     """
-    identities: dict[CatalogIdentity, None] = {}
+    layers: dict[CatalogIdentity, list[str | None]] = {}
     for layer in view.layers:
         if isinstance(layer, MapLayer):
-            identities[(layer.catalogItem.collection, layer.catalogItem.id)] = None
+            identity = (layer.catalogItem.collection, layer.catalogItem.id)
         elif isinstance(layer, MapTemporalLayer):
-            identities[
-                (layer.temporalSource.collectionId, layer.temporalSource.itemId)
-            ] = None
-    identities.update(dict.fromkeys(pin_inputs))
-    return tuple(identities)
+            identity = (layer.temporalSource.collectionId, layer.temporalSource.itemId)
+        else:
+            continue
+        layers.setdefault(identity, []).append(layer.customName)
+    for identity, names in pin_inputs.items():
+        layers.setdefault(identity, []).extend(names)
+    return layers
 
 
 def license_notices(item: dict[str, Any]) -> list[LicenseNotice]:
@@ -181,35 +198,48 @@ def license_notices(item: dict[str, Any]) -> list[LicenseNotice]:
 
 
 def _explain_sharing_blocker(
-    rules: tuple[FolderRule, ...], *, can_view: bool, can_share: bool
-) -> str | None:
-    """Explain how a publisher can address a dataset that blocks map sharing.
+    rules: tuple[FolderRule, ...],
+    groups: frozenset[str],
+    *,
+    can_view: bool,
+    can_share: bool,
+) -> tuple[str | None, bool]:
+    """Explain why publication is blocked and whether a key could allow it.
 
     Args:
         rules: Catalog rules used to decide the publisher's access to this dataset.
+        groups: Publisher's active groups, including any administrator access.
         can_view: Whether those rules allow the publisher to view the dataset.
         can_share: Whether those rules allow the publisher to include it in shared maps.
 
     Returns:
-        None when both uses are allowed. Otherwise, explain whether a use is turned
-        off for everyone or which permission the publisher needs from a catalog key.
+        The reason, or None when allowed, and whether to offer key entry.
+        Only a recorded administrator can override a disabled use.
     """
     if can_view and can_share:
-        return None
-    if any(rule.shared_maps == "disabled" for rule in rules):
-        return "Sharing is turned off for this dataset. Remove it from the map to continue."
-    if any(rule.view == "disabled" for rule in rules):
-        return "Viewing is turned off for this dataset. Remove it from the map to continue."
+        return None, False
+    if any(rule.shared_maps == "disabled" and not rule.admin_group for rule in rules):
+        return "Publishing is disabled. Go back and exclude these layers.", False
+    if any(rule.view == "disabled" and not rule.admin_group for rule in rules):
+        return "Viewing is disabled. Go back and exclude these layers.", False
+    if any(
+        rule.admin_group not in groups
+        and (rule.shared_maps == "disabled" or rule.view == "disabled")
+        for rule in rules
+    ):
+        return "Use a Catalog administrator key to publish these layers.", True
     if can_view:
-        return "Enter a catalog key that allows sharing this dataset."
+        return "Use an access key that allows publishing.", True
     if can_share:
-        return "Enter a catalog key that allows viewing this dataset."
-    return "Enter a catalog key that allows viewing and sharing this dataset."
+        return "Use an access key that allows viewing.", True
+    return "Use an access key that allows viewing and publishing.", True
 
 
 async def review_map(
-    view: SavedMapView, groups: frozenset[str], lookup: ItemLookup,
-    pin_inputs: tuple[CatalogIdentity, ...] = (),
+    view: SavedMapView,
+    groups: frozenset[str],
+    lookup: ItemLookup,
+    pin_inputs: dict[CatalogIdentity, list[str]],
 ) -> tuple[PublicationReview, list[SharedMapLayerGrant]]:
     """Review sharing permissions for every catalog dataset, including hidden layers.
 
@@ -217,7 +247,7 @@ async def review_map(
         view: Validated portable map definition.
         groups: Groups from the publisher's catalog keys, independent of any shared map session.
         lookup: Trusted catalog identity lookup.
-        pin_inputs: Original datasets recovered from the pin catalog.
+        pin_inputs: Saved raster names by original dataset from the pin catalog.
 
     Returns:
         Each dataset's terms, permitted uses and any reason it blocks publication,
@@ -225,7 +255,7 @@ async def review_map(
     """
     datasets: list[ReviewedDataset] = []
     grants: list[SharedMapLayerGrant] = []
-    for collection, item_id in catalog_layers(view, pin_inputs):
+    for (collection, item_id), names in catalog_layers(view, pin_inputs).items():
         item = await lookup(collection, item_id)
         if item is None:
             datasets.append(
@@ -236,26 +266,31 @@ async def review_map(
                     restricted=False,
                     licenses=[LicenseNotice(summary="License terms are unavailable.")],
                     actions=[],
-                    blocker="This dataset is no longer in the catalog. Remove it from the map to continue.",
+                    blocker="No longer in the Catalog. Go back and exclude these layers.",
+                    layer_names=[name or item_id for name in names],
                 )
             )
             continue
         rules = catalog_rules(item)
         actions = [a for a in ACTIONS if permits(rules, a, groups)]
         protected = has_restricted_use(rules)
-        blocker = _explain_sharing_blocker(
+        blocker, needs_access_key = _explain_sharing_blocker(
             rules,
+            groups,
             can_view="view" in actions,
             can_share=permits(rules, "shared_maps", groups),
         )
+        title = (item.get("properties") or {}).get("title") or item_id
         record = ReviewedDataset(
             collection=collection,
             item=item_id,
-            title=(item.get("properties") or {}).get("title") or item_id,
+            title=title,
             restricted=protected,
             licenses=license_notices(item),
             actions=actions,
             blocker=blocker,
+            layer_names=[name or title for name in names] if blocker else [],
+            needs_access_key=needs_access_key,
         )
         datasets.append(record)
         if protected and not blocker:
