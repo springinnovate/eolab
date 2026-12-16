@@ -6584,6 +6584,7 @@ test("expiry, run deletion, artifact removal and loss of access remove every res
 
 test("published raster batch draws only at its saved zoom and discards a cancelled restore", async t => {
     const h = visibleLayerFixture(), renders = [], errors = [];
+    const preparing = [];
     const pins = new RasterPins({display: h.viewer.showSource, changed() {}});
     const style = {kind: "raster", appearanceVersion: 1, mode: "continuous", categorical: null,
         continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}};
@@ -6617,13 +6618,16 @@ test("published raster batch draws only at its saved zoom and discards a cancell
         catalogItems: {get: async () => item}, catalogVisualization: {clear: () => h.mapLayers.clear(),
             prepare: async source => source, stage: h.viewer.stage},
         pinForRecord: record => pins.layers.get(record.entry.key),
-        restorePin: (layer, current) => pins.restore(layer, current),
+        restorePin: (layer, current, onName) => pins.restore(layer, current, onName),
         view: {bind() {}, unbind() {}, setBusy() {}, setUnavailableLayerCount() {}, showLoading() {},
-            showLayerProgress() {}, showResults() {}, showError: error => errors.push(error.message)}});
+            showLayerProgress(_done, _total, names) { preparing.push(names); },
+            showResults() {}, showError: error => errors.push(error.message)}});
     t.after(() => { controller.destroy(); h.destroy(); });
     await controller.restoreStartupView();
     assert.deepEqual(errors, []);
     assert.deepEqual(renders, [[5, 14]]);
+    assert.ok(preparing.some(names => names.includes("Risk · March")), "show the authorized pin name during preparation");
+    assert.deepEqual(preparing.at(-1), []);
     assert.deepEqual(h.mapLayers.retainedRecords.map(r => pins.layers.get(r.entry.key)?.pinId),
         layers.slice(0, -1).map(layer => layer.pinId));
     assert.equal(h.mapLayers.snapshots()[0].opacity, 0.6);

@@ -106,7 +106,7 @@ export class SavedMapViewController {
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
      * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<Object|null>} [configuration.restorePin] Stage an authorized private or published raster for the batch.
+     * @param {(layer:Object,isCurrent:()=>boolean,onName?:(name:string)=>void)=>Promise<Object|null>} [configuration.restorePin] Stage an authorized raster and report its name once available.
      * @param {(pinId:string)=>void} [configuration.removePin] Release a private copy when the user discards its saved view.
      * @param {(record:Object)=>string|null} [configuration.thumbnail] Capture a styled preview URL for a raster.
      * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<string|null>} configuration.restoreUpload Open this browser's upload with its saved appearance and return its map key, or null after supersession.
@@ -401,12 +401,10 @@ export class SavedMapViewController {
             }
             const discardedPins = reset ? this.#collectPrivatePinIds() : [];
             const total = openingView.layers.length;
-            let checked = 0;
-            this.view.showLayerProgress(checked, total);
             const report = await this.#restore(openingView, generation, {
                 visitor,
                 preserveProtectedSources: this.editPublishedMap && saved.passwordProtected,
-                onLayerChecked: () => this.view.showLayerProgress(++checked, total),
+                onProgress: (completed, names) => this.view.showLayerProgress(completed, total, names),
             });
             if (report === null || this.destroyed || generation !== this.restoreGeneration) return;
             this.visitorWorkspace = visitor;
@@ -1171,11 +1169,11 @@ export class SavedMapViewController {
      * @param {boolean} [options.privateStartup=false] Apply remembered appearance before preparing layers and retain unavailable Catalog views for the next startup.
      * @param {boolean} [options.preserveProtectedSources=false] Keep missing layers that can require a password until the editor removes them.
      * @param {VisitorWorkspace|null} [options.visitor] Record publisher keys separately from the visitor's top rows.
-     * @param {()=>void} [options.onLayerChecked] Report one completed layer check, including failures, while this map is still opening.
+     * @param {(completed:number,names:string[])=>void} [options.onProgress] Report finished attempts and the names of layers being prepared.
      * @return {Promise<{loaded:number,total:number,details:string[]}|null>}
      * Per-layer restoration report, or null after supersession.
      */
-    async #restore(savedMapView, restoreGeneration, { privateStartup = false, preserveProtectedSources = false, visitor, onLayerChecked } = {}) {
+    async #restore(savedMapView, restoreGeneration, { privateStartup = false, preserveProtectedSources = false, visitor, onProgress } = {}) {
         /** @type {()=>boolean} Whether this map still owns its restore and progress. */
         const isCurrent = () => !this.destroyed && restoreGeneration === this.restoreGeneration;
         const restoreReady = this.beforeRestore(isCurrent);
@@ -1187,13 +1185,39 @@ export class SavedMapViewController {
         }
         const preparingLayers = Promise.resolve(restoreReady).then(() => {
             if (!isCurrent()) return null;
+            const active = new Map();
+            const total = savedMapView.layers.length;
+            let completed = 0;
+            /** Wait for a free slot to refill before showing the next set of names.
+             * @return {void}
+             */
+            function reportProgress() {
+                if (onProgress && isCurrent() && active.size === Math.min(RESTORE_CONCURRENCY, total - completed)) {
+                    onProgress(completed, [...active.values()]);
+                }
+            }
+            if (!total) reportProgress();
             return mapWithConcurrencyLimit(
                 savedMapView.layers,
                 RESTORE_CONCURRENCY,
                 async (layer, index) => {
                     const origin = visitor && index < visitor.addedCount ? this.viewerOrigin : savedMapView.viewer.origin;
-                    const result = await this.#restoreLayer(layer, origin, isCurrent);
-                    if (onLayerChecked && isCurrent()) onLayerChecked();
+                    if (!onProgress) return this.#restoreLayer(layer, origin, isCurrent);
+                    /** Replace the numbered fallback once the authorized source provides a title.
+                     * @param {string} name Current display name.
+                     * @return {void}
+                     */
+                    function showName(name) {
+                        active.set(index, name);
+                        reportProgress();
+                    }
+                    showName(layer.customName ?? layer.resultName ?? layer.temporalSource?.variable ?? `Layer ${index + 1}`);
+                    const result = await this.#restoreLayer(layer, origin, isCurrent, {
+                        onName: layer.customName ? undefined : showName,
+                    });
+                    active.delete(index);
+                    completed += 1;
+                    reportProgress();
                     return result;
                 }
             );
@@ -1289,16 +1313,16 @@ export class SavedMapViewController {
 
     /** Restore one portable view through its source owner, staging Catalog and drawing views until commit.
      * Instance-local identifiers never reach a source owner on a different EOLab site.
-     * @param {Object} layer Validated portable layer definition.
+     * @param {Object} savedLayer Validated portable layer definition.
      * @param {string} origin Original EOLab site for instance-local sources.
      * @param {()=>boolean} isCurrent Whether the restore still owns its result.
-     * @param {{strictStyle?:boolean}} [options] Require exact Catalog appearance for atomic additions.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} [options] Require an exact style for atomic additions or report an authorized name during startup.
      * @return {Promise<{key?:string|null,staged:Object|null,detail:string|null}>} Detached view, attached source-owned key or failure detail.
      */
-    async #restoreLayer(savedLayer, origin, isCurrent, {strictStyle = false} = {}) {
+    async #restoreLayer(savedLayer, origin, isCurrent, options = {}) {
         const spatial = savedLayer.filter?.rules?.some(rule => rule.operator === "intersects");
         const layer = spatial ? {...savedLayer, filter: waitingForPolygonLayer(savedLayer.filter)} : savedLayer;
-        const result = await this.#openLayer(layer, origin, isCurrent, {strictStyle});
+        const result = await this.#openLayer(layer, origin, isCurrent, options);
         if (!savedLayer.filterViewId && !spatial && !savedLayer.fieldFormats) return result;
         const record = result.staged?.record ?? (result.key ? this.mapLayers.getRecord(result.key) : null);
         if (record && savedLayer.filterViewId) record.filterViewId = savedLayer.filterViewId;
@@ -1311,11 +1335,11 @@ export class SavedMapViewController {
      * @param {Object} layer Source and presentation ready to stage.
      * @param {string} origin Original EOLab site.
      * @param {()=>boolean} isCurrent Whether the caller still owns this restore.
-     * @param {{strictStyle:boolean}} options Whether a failed style prevents attachment.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} options Style requirements and optional name feedback.
      * @return {Promise<Object>} Staged or attached view, or the owner's error.
      */
-    async #openLayer(layer, origin, isCurrent, {strictStyle}) {
-        if (layer.catalogItem) return this.#prepareLayer(layer, {strictStyle});
+    async #openLayer(layer, origin, isCurrent, options) {
+        if (layer.catalogItem) return this.#prepareLayer(layer, options);
         let restore, label, sourceLabel;
         if (layer.drawingLayerId) {
             restore = this.stageDrawing;
@@ -1345,7 +1369,7 @@ export class SavedMapViewController {
             if (sourceLabel && origin !== this.viewerOrigin) {
                 throw new Error(`${sourceLabel} can only be opened on their original EOLab site.`);
             }
-            const restored = await restore(layer, isCurrent);
+            const restored = layer.pinId ? await restore(layer, isCurrent, options.onName) : await restore(layer, isCurrent);
             return layer.drawingLayerId || layer.pinId
                 ? {staged: restored, detail: null}
                 : {key: restored, staged: null, detail: null};
@@ -1361,17 +1385,18 @@ export class SavedMapViewController {
      * Retain its explicit Catalog or Custom card presentation independently of its row key.
      *
      * @param {Object} layer Validated saved-layer document.
-     * @param {{strictStyle?:boolean}} [options] Reject a failed style instead of restoring with a warning.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} [options] Report the Catalog title during loading or require exact styling.
      * @return {Promise<{staged:Object|null,detail:string|null}>} Detached layer and
      * ordered user-facing outcome, or a failure detail without a layer.
      */
-    async #prepareLayer(layer, {strictStyle = false} = {}) {
+    async #prepareLayer(layer, {strictStyle = false, onName} = {}) {
         const identityLabel = layer.customName ?? `${layer.catalogItem.collection}/${layer.catalogItem.id}`;
         let staged = null;
         try {
             const catalogItem = await this.catalogItems.get(
                 layer.catalogItem
             );
+            if (catalogItem.properties?.title) onName?.(catalogItem.properties.title);
             const preparedItem = await this.catalogVisualization.prepare(
                 catalogItem
             );

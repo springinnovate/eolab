@@ -878,18 +878,17 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Update the open dialog as each saved item succeeds or fails its check.
-     * @param {number} checked Number of completed layer checks.
-     * @param {number} total Number of items in the saved map.
+     * Show layers still being prepared and the number of finished attempts.
+     * @param {number} completed Finished layers, including those with warnings.
+     * @param {number} total Number of layers in the saved map.
+     * @param {string[]} [names] Display names of layers currently being prepared.
      * @return {void}
      */
-    showLayerProgress(checked, total) {
-        if (total === 0) {
-            this.dialogSummary.textContent = "Applying map settings…";
-            return;
-        }
-        const count = `${checked} of ${formatCount(total, "map item")} checked.`;
-        this.dialogSummary.textContent = checked === total ? "Applying map settings…" : count;
+    showLayerProgress(completed, total, names = []) {
+        this.dialogSummary.textContent = completed === total
+            ? "Applying map settings…"
+            : `Preparing layers… ${completed} of ${total} complete.`;
+        this.#showDetails(names);
     }
 
     /**
@@ -1005,9 +1004,17 @@ export class SavedMapViewDomView {
         this.dialogSummary.textContent = summary;
         this.dialogUrl.hidden = true;
         this.dialogUrl.value = "";
-        this.dialogDetails.replaceChildren();
         this.dialogDetails.removeAttribute("aria-busy");
         this.cancelButton.hidden = false;
+        this.#showDetails(details);
+    }
+
+    /** Replace the dialog list without changing focus or closing the dialog.
+     * @param {string[]} details Layer names or messages to display as text.
+     * @return {void}
+     */
+    #showDetails(details) {
+        this.dialogDetails.replaceChildren();
         this.dialogDetails.hidden = details.length === 0;
         for (const detail of details) {
             const item = this.document.createElement("li");

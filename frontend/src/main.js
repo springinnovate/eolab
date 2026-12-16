@@ -2355,7 +2355,7 @@ async function initializeCatalog(
         },
         restoreUpload: restoreSavedUpload,
         pinForRecord: record => pins.layers.get(record.entry.key),
-        restorePin: (layer, isCurrent) => pins.restore(layer, isCurrent),
+        restorePin: (layer, isCurrent, onName) => pins.restore(layer, isCurrent, onName),
         removePin: id => void pins.removePrivateCopy(id),
         thumbnail: record => record.publication?.layerName
             ? rasterThumbnailUrl(appGlobalConfiguration.wmsUrl, record.adapter.renderDescriptor(record),
