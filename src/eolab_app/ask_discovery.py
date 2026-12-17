@@ -27,7 +27,6 @@ from eolab_app.ask import (
     CatalogSearch,
     InventoryGroup,
     LookupFits,
-    MAX_PROVIDER_ROUNDS,
     recent_searches,
 )
 from eolab_app.ask_semantic import CatalogConceptIndex
@@ -178,7 +177,7 @@ class SearchDatasets(CatalogFilters):
         cursor: Continue this turn's search without other arguments.
     """
 
-    prior: Annotated[int, Field(ge=0, le=MAX_PROVIDER_ROUNDS - 1)] = 0
+    prior: Annotated[int, Field(ge=0)] = 0
     cursor: Annotated[str, Field(max_length=32)] | None = None
 
 

@@ -12,7 +12,6 @@ import pytest
 from raster_fixture_support import write_source
 
 from eolab_app.ask import (
-    MAX_PROVIDER_ROUNDS,
     AskAdviser,
     AskAnswer,
     AskMessage,
@@ -447,7 +446,8 @@ def test_complementary_inputs_in_one_answer() -> None:
                 )
             ]
             answer = discovery.cited_answer(reply)
-            assert len(reservations) == len(calls) + 1 <= MAX_PROVIDER_ROUNDS
+            assert len(reservations) == len(calls) + 1
+            assert len(reservations) <= adviser.settings.calls_per_question
             assert "Project boundaries [1]" in answer.answer
             assert "Population [2]" in answer.answer
             assert [(ref.collection, ref.id) for ref in answer.references] == [

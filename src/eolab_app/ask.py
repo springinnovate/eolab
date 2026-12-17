@@ -21,10 +21,9 @@ LOG = logging.getLogger(__name__)
 _reservation_cancelled: ContextVar[Event | None] = ContextVar(
     "ask_reservation_cancelled", default=None
 )
-MAX_PROVIDER_ROUNDS = 8
 MAX_OUTPUT_TOKENS = 2500
 PROVIDER_OVERHEAD_TOKENS = 1024
-INSTRUCTIONS = f"""\
+INSTRUCTIONS = """\
 Guide EOLab users plainly and neutrally. Use exact control names. Explain
 science as needed. Skip role-play, praise, personal remarks and invitations.
 
@@ -63,7 +62,7 @@ Compare totals. One footprint cannot show change.
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
-Use search_catalog (up to {MAX_PROVIDER_ROUNDS - 1} lookups). Search each required input separately.
+Use search_catalog. Search each required input separately.
 Match all words. Try semantic=true for concepts. Verify leads. Explain
 alternatives beyond shown matches. Respect named sources or note gaps.
 
@@ -100,19 +99,26 @@ give useful steps without guessing values, permissions or references."""
 
 @dataclass(frozen=True)
 class AskSettings:
-    """Configure the provider and the limits on each request and each UTC day.
+    """Configure the provider and the limits per request, question and UTC day.
 
     Attributes:
         api_key: Server-only provider credential.
         model: Responses model selected by the site.
         daily_calls: Number of provider attempts available to the whole site.
         context_tokens: Site budget within this model's context window, including output.
+        calls_per_question: Maximum provider attempts including the final answer.
     """
 
     api_key: str = field(repr=False)
     model: str
     daily_calls: int
     context_tokens: int = 65_536
+    calls_per_question: int = 25
+
+    @property
+    def max_tool_calls(self) -> int:
+        """Return how many tools can run while leaving one request for the answer."""
+        return self.calls_per_question - 1
 
     @property
     def enabled(self) -> bool:
@@ -218,9 +224,7 @@ class AskMessage(BaseModel):
     )
 
     searches: list[CatalogSearch] = Field(
-        default_factory=list,
-        max_length=MAX_PROVIDER_ROUNDS - 1,
-        exclude_if=lambda value: not value,
+        default_factory=list, exclude_if=lambda value: not value
     )
 
     @model_validator(mode="after")
@@ -728,9 +732,9 @@ class AskAdviser:
             "store": False,
             "stream": True,
         }
-        for round_index in range(MAX_PROVIDER_ROUNDS):
+        for round_index in range(self.settings.calls_per_question):
             request["tool_choice"] = (
-                "none" if round_index == MAX_PROVIDER_ROUNDS - 1 else "auto"
+                "none" if round_index == self.settings.max_tool_calls else "auto"
             )
             try:
                 body = self._request_body(request, history, details)

@@ -447,6 +447,12 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
             {"references": ["D2", "D1", "D2"]},
             ["2", "1"],
         ),
+        (
+            "Can you please make me a map with layers that would be useful "
+            "for evaluating risk to species?",
+            {"references": ["D2", "D1"]},
+            ["2", "1"],
+        ),
         ("Can you show me rainfall on my map?", {"references": ["D1"]}, ["1"]),
         (
             "Make me a map showing which sites are at risk.",
@@ -496,6 +502,13 @@ def test_map_proposal(
         expected: Verified IDs in priority order, previous answer, or suggestions only.
     """
     calls: list[str | None] = []
+    queries = (
+        ["species", "habitat", "forest loss", "fire", "drought", "roads", "land use"]
+        if "risk to species" in question
+        else ["rain"]
+    )
+    lookups = [("search_catalog", {"query": query}) for query in queries]
+    lookups.append(("prepare_map", selection))
     records = [
         {
             "collection": "eolab-mounted-geotiffs",
@@ -549,12 +562,12 @@ def test_map_proposal(
             return httpx2.Response(
                 200, json={"features": [records[0], *records[2:]], "links": []}
             )
-        if len(calls) <= 2:
-            first = len(calls) == 1
+        if len(calls) <= len(lookups) and body["tool_choice"] == "auto":
+            name, arguments = lookups[len(calls) - 1]
             output = {
                 "type": "function_call",
-                "name": "search_catalog" if first else "prepare_map",
-                "arguments": json.dumps({"query": "rain"} if first else selection),
+                "name": name,
+                "arguments": json.dumps(arguments),
                 "call_id": str(len(calls)),
             }
         else:
@@ -580,7 +593,11 @@ def test_map_proposal(
             app = FastAPI()
             app.include_router(
                 create_ask_router(
-                    AskAdviser(AskSettings("secret", "test", 3), client, calls.append),
+                    AskAdviser(
+                        AskSettings("secret", "test", len(lookups) + 1),
+                        client,
+                        calls.append,
+                    ),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
                         workspace, client, "http://catalog", AsyncMock(), UPLOAD_POLICY
@@ -616,8 +633,14 @@ def test_map_proposal(
     asyncio.run(exercise())
 
 
-def test_dataset_followups() -> None:
-    """Match browser citations to new search results before suggesting or revisiting data."""
+@pytest.mark.parametrize("search_number", [1, 24, 300])
+def test_dataset_followups(search_number: int) -> None:
+    """Reuse a prior search and match browser citations to fresh results.
+
+    Args:
+        search_number: Last search allowed before the previous answer.
+    """
+    calls_per_question = search_number + 1
     reservations: list[str | None] = []
     population = {
         "collection": "census",
@@ -663,11 +686,14 @@ def test_dataset_followups() -> None:
         else:
             assert all("datasets" not in message for message in body["input"])
             if pages:
-                assert '"1":{"query":"population"}' in body["input"][-3]["content"]
+                filters = body["input"][-3]["content"]
+                assert f'"{search_number}":{{"query":"population"}}' in filters
             output = {
                 "type": "function_call",
                 "name": "search_catalog",
-                "arguments": '{"prior":1}' if pages else '{"query":"population"}',
+                "arguments": json.dumps(
+                    {"prior": search_number} if pages else {"query": "population"}
+                ),
                 "call_id": "search",
             }
         return httpx2.Response(
@@ -687,7 +713,11 @@ def test_dataset_followups() -> None:
             app.include_router(
                 create_ask_router(
                     AskAdviser(
-                        AskSettings("secret", "test", 6), client, reservations.append
+                        AskSettings(
+                            "secret", "test", 6, calls_per_question=calls_per_question
+                        ),
+                        client,
+                        reservations.append,
                     ),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
@@ -720,7 +750,10 @@ def test_dataset_followups() -> None:
                     {
                         "role": "assistant",
                         "text": first["answer"],
-                        "searches": first["searches"],
+                        "searches": [
+                            *({"query": f"area {i}"} for i in range(1, search_number)),
+                            *first["searches"],
+                        ],
                         "datasets": [
                             {"collection": "census", "id": "2020", "position": 2},
                             {"collection": "census", "id": "2015", "position": 3},
@@ -778,7 +811,10 @@ def test_dataset_followups() -> None:
                 assert browser.post(path, json=data).status_code == 422
                 data["history"] = [{"role": "user", "text": "Hi", "searches": [{}]}]
                 assert browser.post(path, json=data).status_code == 422
-                for invalid_searches in ([{"cursor": "page-1"}], [{}] * 8):
+                for invalid_searches in (
+                    [{"cursor": "page-1"}],
+                    [{}] * calls_per_question,
+                ):
                     data["history"] = [
                         {
                             "role": "assistant",
@@ -865,6 +901,7 @@ def test_eolab_guidance(
     monkeypatch.setenv("EOLAB_OPENAI_API_KEY", "provider-secret")
     monkeypatch.setenv("EOLAB_OPENAI_MODEL", "test")
     monkeypatch.setenv("EOLAB_ASK_CONTEXT_TOKENS", "12000")
+    monkeypatch.setenv("EOLAB_ASK_CALLS_PER_QUESTION", "2")
     monkeypatch.setenv("UPLOAD_MAX_BYTES", "2000000")
     monkeypatch.setenv("VECTOR_UPLOAD_MAX_BYTES", "1500000")
     monkeypatch.setenv("UPLOAD_OWNER_MAX_BYTES", "9000000")
@@ -885,6 +922,7 @@ def test_eolab_guidance(
         assert payload["store"] is False
         assert "provider-secret" not in request.content.decode()
         assert "describe_eolab" in payload["instructions"]
+        assert payload["tool_choice"] == ("auto" if len(calls) == 1 else "none")
         if len(calls) == 1:
             context, prompt = payload["input"]
             assert prompt["content"] == question

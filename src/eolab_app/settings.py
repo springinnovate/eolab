@@ -176,6 +176,7 @@ class Settings:
         openai_api_key: Server-only credential for the AskEO provider.
         openai_model: Model available to the deployment for AskEO questions.
         ask_context_tokens: Portion of the model's context window available per request.
+        ask_calls_per_question: Maximum provider attempts per question, including the answer.
         ask_daily_calls: Maximum provider calls funded by the site per UTC day.
         ask_key_calls_per_minute: Maximum provider calls per key in any 60 seconds.
         ask_key_daily_calls: Maximum provider calls per key per UTC day.
@@ -257,6 +258,7 @@ class Settings:
     openai_api_key: str = field(default="", repr=False)
     openai_model: str = ""
     ask_context_tokens: int = 65_536
+    ask_calls_per_question: int = 25
     ask_daily_calls: int = 10_000
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
@@ -301,6 +303,8 @@ class Settings:
             )
         if self.ask_context_tokens < 12000:
             raise ValueError("EOLAB_ASK_CONTEXT_TOKENS must be at least 12000")
+        if self.ask_calls_per_question < 1:
+            raise ValueError("EOLAB_ASK_CALLS_PER_QUESTION must be positive")
         if self.ask_daily_calls < 0:
             raise ValueError("EOLAB_ASK_DAILY_CALLS must be at least zero")
         if self.ask_key_calls_per_minute < 1:
@@ -597,6 +601,11 @@ def load_settings(
         openai_model=os.environ.get("EOLAB_OPENAI_MODEL", "").strip(),
         ask_context_tokens=int(
             os.environ.get("EOLAB_ASK_CONTEXT_TOKENS", Settings.ask_context_tokens)
+        ),
+        ask_calls_per_question=int(
+            os.environ.get(
+                "EOLAB_ASK_CALLS_PER_QUESTION", Settings.ask_calls_per_question
+            )
         ),
         ask_daily_calls=int(
             os.environ.get("EOLAB_ASK_DAILY_CALLS", Settings.ask_daily_calls)
