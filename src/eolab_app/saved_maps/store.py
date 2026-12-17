@@ -40,6 +40,20 @@ ACTIVE_MAP_CONDITION = (
 )
 
 
+def _matches_map_password(password: str, verifier: str) -> bool:
+    """Compare a submitted map password with the saved verifier.
+
+    Args:
+        password: Password entered to open a map or proposed as its replacement.
+        verifier: Stored salt and digest for the current map revision.
+
+    Returns:
+        Whether the password matches the current one.
+    """
+    salt = verifier.split(".", 1)[0]
+    return compare_digest(verifier, password_verifier(password, salt))
+
+
 def _map_edit_token_digest(edit_token: str | None) -> bytes | None:
     """Hash a private edit token before using it in the saved-map database.
 
@@ -345,10 +359,7 @@ class SavedMapStore:
                 raise SavedMapError(
                     429, "Too many password attempts. Try again in five minutes."
                 )
-            verifier = row["workshop_password"]
-            correct = compare_digest(
-                verifier, password_verifier(password, verifier.split(".", 1)[0])
-            )
+            correct = _matches_map_password(password, row["workshop_password"])
             if correct:
                 cursor.execute(
                     "DELETE FROM saved_maps.workshop_attempts WHERE slug=%s AND address_digest=%s",
@@ -413,19 +424,57 @@ class SavedMapStore:
         """List active and deleted maps for administration without loading documents.
 
         Returns:
-            Titles, fixed URL names, deletion times and whether each map has a
-            private edit link, ordered by title and URL name.
+            Map identities, revisions, deletion times and password and edit-link
+            status, ordered by title and URL name.
 
         Raises:
             SavedMapError: If storage is unavailable.
         """
         with self.transaction() as cursor:
             cursor.execute(
-                'SELECT slug, title, deleted_at AS "deletedAt", '
+                'SELECT slug, title, revision, deleted_at AS "deletedAt", '
+                'workshop_password IS NOT NULL AS "passwordProtected", '
                 'edit_token_digest IS NOT NULL AS "hasEditLink" '
                 "FROM saved_maps.maps ORDER BY lower(title), slug"
             )
             return cast(list[PublishedMapSummary], cursor.fetchall())
+
+    def reset_map_password(self, slug: str, revision: int, password: str) -> None:
+        """Replace an active map's password and end its existing visitor sessions.
+
+        Advancing the revision also invalidates older editor drafts. The map
+        document, layer permissions and private edit link stay unchanged.
+
+        Args:
+            slug: URL name of the protected map.
+            revision: Map revision the administrator selected.
+            password: Validated replacement password.
+
+        Raises:
+            SavedMapError: If the map is unavailable, unprotected or stale, the
+                password is unchanged, or storage fails.
+        """
+        with self.transaction() as cursor:
+            cursor.execute(
+                "SELECT revision, workshop_password FROM saved_maps.maps "
+                "WHERE slug=%s AND deleted_at IS NULL AND workshop_password IS NOT NULL "
+                "FOR UPDATE",
+                (slug,),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise SavedMapError(404, "Password-protected map not found.")
+            if row["revision"] != revision:
+                raise SavedMapError(
+                    409, "This map changed. Refresh the map list and try again."
+                )
+            if _matches_map_password(password, row["workshop_password"]):
+                raise SavedMapError(422, "Choose a different map password.")
+            cursor.execute(
+                "UPDATE saved_maps.maps SET workshop_password=%s, revision=revision+1 "
+                "WHERE slug=%s",
+                (password_verifier(password), slug),
+            )
 
     def issue_edit_token(self, slug: str) -> str:
         """Issue a new private edit token for an active map and invalidate the old one.

@@ -69,6 +69,27 @@
   <button id="cancel-delete" type="button" autofocus>Cancel</button>
   <button id="accept-delete" type="button" class="delete">Delete layer</button>
 </dialog>
+<dialog id="map-password-dialog" aria-labelledby="map-password-title" aria-describedby="map-password-path map-password-warning">
+  <h2 id="map-password-title">Reset map password</h2>
+  <small id="map-password-path"></small>
+  <p id="map-password-warning">The current password will stop working. Visitors will need to enter the new password, even if they already have the map open.</p>
+  <form method="dialog">
+    <fieldset>
+      <label for="new-map-password">New map password</label>
+      <small id="map-password-help">Use at least 8 characters. You can’t view the password after you save it.</small>
+      <div>
+        <input id="new-map-password" type="password" required minlength="8" maxlength="256" autocomplete="new-password"
+               spellcheck="false" autocapitalize="off" aria-describedby="map-password-help" autofocus>
+        <button id="toggle-map-password" type="button" aria-controls="new-map-password">Show password</button>
+      </div>
+      <p id="map-password-status" role="status"></p>
+      <div>
+        <button id="cancel-map-password" type="button">Cancel</button>
+        <button type="submit">Reset password</button>
+      </div>
+    </fieldset>
+  </form>
+</dialog>
 <dialog id="map-edit-link-dialog" aria-labelledby="map-edit-link-title" aria-describedby="map-edit-link-help">
   <h2 id="map-edit-link-title">Private edit link</h2>
   <p id="map-edit-link-help">Give this link to the publisher privately. Anyone with it can edit or delete this map.</p>

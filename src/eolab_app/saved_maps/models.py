@@ -506,19 +506,23 @@ class PublishedSavedMap(SavedMap, SavedMapEditToken):
 
 
 class PublishedMapSummary(TypedDict):
-    """Administrator list entry with deletion and edit-link status.
+    """Identify a published map and the actions available to an administrator.
 
     Attributes:
         slug: Fixed public URL name.
         title: Published map title.
         deletedAt: When the map was hidden, or None for an active map.
         hasEditLink: Whether a private edit link has been issued and is not revoked.
+        passwordProtected: Whether visitors need a map password.
+        revision: Version to confirm when resetting the map password.
     """
 
     slug: str
     title: str
     deletedAt: datetime | None
     hasEditLink: bool
+    passwordProtected: bool
+    revision: int
 
 
 class UpdateSavedMap(CreateSavedMap):

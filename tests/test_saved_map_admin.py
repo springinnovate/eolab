@@ -21,6 +21,7 @@ BASE = "/api/admin/saved-maps"
     [
         ("DELETE", ""),
         ("POST", "/restore"),
+        ("POST", "/password"),
         ("POST", "/edit-link"),
         ("DELETE", "/edit-link"),
     ],
@@ -90,6 +91,15 @@ def test_edit_api_requires_admin_and_rejects_invalid_writes() -> None:
         assert (
             client.put(url, json={**candidate, "revision": revision}).status_code == 422
         )
+        reset = {"revision": revision, "password": "a new password"}
+        assert client.post(url + "/password", json=reset).status_code == 422
+    for invalid in ("", "short", "        ", "x" * 257):
+        rejected = client.post(
+            url + "/password", json={"revision": 1, "password": invalid}
+        )
+        assert rejected.status_code == 422
+        if invalid:
+            assert invalid not in rejected.text
     disabled = FastAPI()
     disabled.include_router(create_saved_maps_admin_router(SavedMapStore(), ""))
     assert TestClient(disabled).get(BASE, auth=("admin", PASSWORD)).status_code == 404

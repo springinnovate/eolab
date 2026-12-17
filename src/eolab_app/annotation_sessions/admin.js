@@ -1,5 +1,5 @@
 /** @typedef {{id: string, name: string, joinCode: string, deletedAt: string|null, contributorCount: number, polygonCount: number}} AdminSharedLayer */
-/** @typedef {{slug: string, title: string, deletedAt: string|null, hasEditLink: boolean}} AdminPublishedMap */
+/** @typedef {{slug: string, title: string, deletedAt: string|null, hasEditLink: boolean, passwordProtected: boolean, revision: number}} AdminPublishedMap */
 
 const status = document.querySelector('#status');
 const rows = document.querySelector('#layers');
@@ -12,7 +12,7 @@ document.querySelector('#accept-delete').addEventListener('click', () => confirm
  * Call the administrator API without storing credentials in JavaScript.
  * @param {string} path API path.
  * @param {string} [method='GET'] HTTP method.
- * @param {object} [payload] JSON input for key issuance.
+ * @param {object} [payload] JSON input for key issuance or a map password reset.
  * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|string[]|{block:string}|{editToken:string}|null>}
  * Admin list, newly issued edit token, or empty mutation result.
  * @throws {Error} When authentication, storage or transport fails.
@@ -178,6 +178,71 @@ mapEditLinkDialog.addEventListener('close', () => {
   document.querySelector(`[data-map-slug="${slug}"] .published-map-actions button`)?.focus();
 });
 
+const mapPasswordDialog = document.querySelector('#map-password-dialog');
+const mapPasswordForm = mapPasswordDialog.querySelector('form');
+const mapPasswordFields = mapPasswordForm.querySelector('fieldset');
+const newMapPassword = document.querySelector('#new-map-password');
+const toggleMapPassword = document.querySelector('#toggle-map-password');
+const mapPasswordStatus = document.querySelector('#map-password-status');
+
+/**
+ * Show or mask only the new password entered in the reset dialog.
+ * @param {boolean} visible Whether the administrator can read the entered characters.
+ * @returns {void}
+ */
+function setMapPasswordVisible(visible) {
+  newMapPassword.type = visible ? 'text' : 'password';
+  toggleMapPassword.textContent = visible ? 'Hide password' : 'Show password';
+}
+
+toggleMapPassword.addEventListener('click', () => setMapPasswordVisible(newMapPassword.type === 'password'));
+document.querySelector('#cancel-map-password').addEventListener('click', () => mapPasswordDialog.close());
+mapPasswordDialog.addEventListener('cancel', event => {
+  if (mapPasswordFields.disabled) event.preventDefault();
+});
+mapPasswordDialog.addEventListener('close', () => {
+  mapPasswordForm.reset();
+  mapPasswordForm.onsubmit = null;
+  setMapPasswordVisible(false);
+  mapPasswordStatus.textContent = '';
+});
+
+/**
+ * Ask for a replacement visitor password for the selected map revision.
+ * @param {AdminPublishedMap} map Active, password-protected map in the list.
+ * @param {string} path Shared map path that distinguishes maps with the same title.
+ * @returns {void}
+ */
+function showMapPasswordReset(map, path) {
+  document.querySelector('#map-password-title').textContent = `Reset map password for “${map.title}”`;
+  document.querySelector('#map-password-path').textContent = path;
+  mapPasswordForm.onsubmit = async event => {
+    event.preventDefault();
+    if (mapPasswordFields.disabled) return;
+    mapPasswordFields.disabled = true;
+    setMapPasswordVisible(false);
+    mapPasswordStatus.textContent = 'Resetting map password…';
+    try {
+      await request(`/api/admin/saved-maps/${encodeURIComponent(map.slug)}/password`, 'POST', {
+        revision: map.revision, password: newMapPassword.value,
+      });
+      newMapPassword.value = '';
+      const refreshed = await loadPublishedMaps();
+      document.querySelector('#maps-status').textContent = `Password reset for “${map.title}”.` +
+        (refreshed ? '' : ' Choose Refresh maps to reload the list.');
+      mapPasswordDialog.close();
+      const reset = document.querySelector(`[data-map-slug="${map.slug}"] .reset-map-password`);
+      (reset ?? document.querySelector('#refresh-maps')).focus();
+    } catch (error) {
+      mapPasswordStatus.textContent = error.message;
+    } finally {
+      mapPasswordFields.disabled = false;
+      if (mapPasswordDialog.open) newMapPassword.focus();
+    }
+  };
+  mapPasswordDialog.showModal();
+}
+
 /**
  * List published maps and their available administration actions.
  * @returns {Promise<boolean>} Whether the list loaded; failures keep the previous rows.
@@ -222,6 +287,14 @@ async function loadPublishedMaps() {
         revoke.setAttribute('aria-label', `${revoke.textContent}: ${map.title}`);
         revoke.addEventListener('click', () => changeMapEditLink(map, 'revoke'));
         actions.append(revoke);
+      }
+      if (!map.deletedAt && map.passwordProtected) {
+        const reset = document.createElement('button');
+        reset.className = 'reset-map-password';
+        reset.textContent = 'Reset map password';
+        reset.setAttribute('aria-label', `Reset map password for ${map.title} (${path})`);
+        reset.addEventListener('click', () => showMapPasswordReset(map, path));
+        actions.append(reset);
       }
       const state = document.createElement('td');
       state.textContent = map.deletedAt ? 'Deleted' : 'Active';

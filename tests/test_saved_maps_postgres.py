@@ -490,6 +490,39 @@ def test_shared_map_publication_and_viewer_permissions(
         assert guest.post(
             url + "/unlock", json={"password": consent["password"]}
         ).is_success
+        # An administrator can reset just this map without a publisher's access key.
+        summaries = guest.get("/api/admin/saved-maps", **admin).json()
+        summary = next(row for row in summaries if row["slug"] == "partner-map")
+        assert summary == {
+            "slug": "partner-map",
+            "title": candidate["title"],
+            "deletedAt": None,
+            "hasEditLink": True,
+            "passwordProtected": True,
+            "revision": restored.json()["revision"],
+        }
+        reset_url = admin_url + "/password"
+        reset = {"revision": summary["revision"], "password": "new visitor password"}
+        same_password = {**reset, "password": consent["password"]}
+        assert guest.post(reset_url, json=same_password, **admin).status_code == 422
+        assert guest.get(url).is_success
+        assert guest.get(data + "view", headers=context).is_success
+        response = guest.post(reset_url, json=reset, **admin)
+        assert response.status_code == 204 and not response.content
+        assert response.headers["cache-control"] == "no-store"
+        assert guest.post(reset_url, json=same_password, **admin).status_code == 409
+        assert guest.get(url).status_code == 401
+        assert guest.get(data + "view", headers=context).status_code == 403
+        assert guest.get(data + "downloads", headers=second_context).is_success
+        old_password = {"password": consent["password"]}
+        assert guest.post(url + "/unlock", json=old_password).status_code == 403
+        assert guest.post(
+            url + "/unlock", json={"password": reset["password"]}
+        ).is_success
+        updated = {**restored.json(), "revision": summary["revision"] + 1}
+        assert guest.get(url).json() == updated
+        assert guest.get(data + "view", headers=context).is_success
+        assert author.get(url + "/edit", headers=editor).json() == updated
         rule.pop("admin_group", None)
         rule["shared_maps"] = "disabled"
         blocked = author.post(BASE + "/review", json=candidate["view"]).json()
@@ -542,6 +575,10 @@ def test_shared_map_publication_and_viewer_permissions(
             assert review["datasets"][1]["needs_access_key"] == (
                 view_rule != "disabled"
             )
+
+        assert author.delete(admin_url, **admin).status_code == 204
+        deleted = {**reset, "revision": updated["revision"] + 1}
+        assert author.post(reset_url, json=deleted, **admin).status_code == 404
 
 
 def test_create_retrieve_restart_and_http_errors(store: SavedMapStore) -> None:
@@ -815,8 +852,12 @@ def test_admin_edit_preserves_identity_and_checks_revision(
             "title": original.title,
             "deletedAt": None,
             "hasEditLink": True,
+            "passwordProtected": False,
+            "revision": 1,
         }
     ]
+    reset = {"revision": 1, "password": "public map password"}
+    assert client.post(url + "/password", json=reset).status_code == 404
     changes = {
         **request,
         "title": "Corrected map",
@@ -874,6 +915,8 @@ def test_admin_edit_preserves_identity_and_checks_revision(
             "title": "Corrected map",
             "deletedAt": None,
             "hasEditLink": True,
+            "passwordProtected": False,
+            "revision": 2,
         }
     ]
     assert SavedMapStore(store.conninfo).get_saved_map(original.slug).revision == 2

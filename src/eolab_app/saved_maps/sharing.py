@@ -48,6 +48,38 @@ class MapSharingConfirmation(BaseModel):
     remove_password: bool = Field(default=False, strict=True)
 
 
+class MapPasswordReset(BaseModel):
+    """Replace the visitor password for the map revision selected by an administrator.
+
+    Attributes:
+        revision: Revision shown in the administrator's list of published maps.
+        password: New map password, kept out of the saved map document.
+    """
+
+    revision: int = Field(ge=1, strict=True)
+    password: SecretStr = Field(max_length=256)
+
+
+def validate_new_map_password(password: SecretStr) -> str:
+    """Check a new visitor password before hashing it for publication or reset.
+
+    Args:
+        password: Secret supplied by the publisher or administrator.
+
+    Returns:
+        The original password including any leading or trailing spaces.
+
+    Raises:
+        SavedMapError: If the password is too short or contains only whitespace.
+    """
+    value = password.get_secret_value()
+    if len(value) < 8 or not value.strip():
+        raise SavedMapError(
+            422, "Use at least 8 characters. The map password can’t be all spaces."
+        )
+    return value
+
+
 class MapPublicationRequest(CreateSavedMap):
     """Accept dataset sharing consent separately from the portable map definition."""
 
@@ -378,11 +410,9 @@ def prepare_publication(
             409,
             "Review the current dataset licenses and confirm you have permission to share them.",
         )
-    password = (
-        confirmation.password.get_secret_value() if confirmation.password else None
+    verifier = (
+        password_verifier(validate_new_map_password(confirmation.password))
+        if confirmation.password
+        else None
     )
-    if password is not None and (len(password) < 8 or not password.strip()):
-        raise SavedMapError(422, "Choose a map password of at least eight characters.")
-    return ReviewedMapSharing(
-        grants, password_verifier(password) if password is not None else None
-    )
+    return ReviewedMapSharing(grants, verifier)
