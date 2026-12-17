@@ -648,8 +648,12 @@ def test_dataset_followups(search_number: int) -> None:
         "id": "2020",
         "properties": {"title": "Population"},
     }
-    other = {**population, "collection": "forecast"}
-    earlier = {**population, "id": "2015"}
+    other = {
+        **population,
+        "collection": "forecast",
+        "bbox": [170.12345678, -11, -175, 22],
+    }
+    earlier = {**population, "id": "2015", "bbox": [-180, -90, 180, 90]}
     results = [population, earlier]
     pages: list[list[dict[str, Any]]] = []
 
@@ -671,6 +675,20 @@ def test_dataset_followups(search_number: int) -> None:
         if latest.get("type") == "function_call_output":
             matches = json.loads(latest["output"])["matches"]
             pages.append(matches)
+            for match in matches:
+                assert "description" not in match and "resolution" not in match
+                assert "observation_dates" not in match
+                if match["collection"] == "forecast":
+                    assert match["coverage_bbox"] == other["bbox"]
+                    assert "crosses the date line" in match["geographic_extent"]
+                elif match["id"] == "2015":
+                    assert match["geographic_extent"] == "Worldwide"
+                    assert "coverage_bbox" not in match
+                else:
+                    assert (
+                        "coverage_bbox" not in match
+                        and "geographic_extent" not in match
+                    )
             if len(pages) == 1:
                 text = "Inspect [[T1]]. Population [[D2]] and Population [[D3]]."
             elif len(pages) == 2:
@@ -746,6 +764,7 @@ def test_dataset_followups(search_number: int) -> None:
                     "2015",
                 ]
                 assert all("shown" not in m for m in pages[0])
+                assert first["references"][2]["geographic_extent"] == "Worldwide"
                 data["history"] = [
                     {"role": "user", "text": data["question"]},
                     {
