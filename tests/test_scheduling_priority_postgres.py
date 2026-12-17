@@ -408,6 +408,11 @@ def test_reserved_slot_counts_running_and_cancelling_attempts_at_their_start_cla
     store.cancel(late["id"], "late")
     assert store.cancel(first["id"], "first")["status"] == "cancelling"
     assert offer(2) is None, "A cancelling native job released its general slot early"
+    snapshot = store.read_queue_activity()
+    assert snapshot.interactiveOnly and snapshot.capacity == store.limits.worker_count
+    assert snapshot.running == snapshot.processing.running == snapshot.capacity - 1
+    assert snapshot.cancelling == snapshot.processing.cancelling == 1
+    assert snapshot.queued == 1 and snapshot.processing.queued == 0
     high = store.submit(
         "viewer",
         "visible",
@@ -420,8 +425,12 @@ def test_reserved_slot_counts_running_and_cancelling_attempts_at_their_start_cla
         assert store.claim_next_job()["id"] == high["job_id"]
         assert db.execute(next_turn_query).fetchone() == owed_turn
     assert offer(3) is None
+    assert not store.read_queue_activity().interactiveOnly
     assert store.finish(running["id"], running["attempt_id"], None)
     assert offer(4)["job_id"] == ticket
+    mixed = store.read_queue_activity()
+    assert mixed.running == mixed.processing.running + 1
+    assert mixed.queued == 0 and mixed.oldestQueuedSeconds is None
 
 
 @pytest.mark.parametrize("store", [ProcessingLimits(worker_count=2)], indirect=True)
@@ -439,6 +448,7 @@ def test_interactive_first_leaves_general_capacity_for_background(
         "claim", json={"sequence": 1, "attempt": str(uuid4()), "ticket_order": [ticket]}
     )
     assert grant.json()["job_id"] == ticket
+    assert not store.read_queue_activity().interactiveOnly
     plan = PreparedJobPlan({}, {}, "background.v1", urgency=Urgency.BACKGROUND)
     waiting = [store.submit("owner", str(i), plan, str(i)) for i in range(2)]
     first = store.claim_next_job()

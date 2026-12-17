@@ -127,6 +127,7 @@ from eolab_app.processing.native_processes import create_native_process
 from eolab_app.processing.job_events import PostgresJobEvents
 from eolab_app.processing.service import ProcessingService
 from eolab_app.processing.worker import ProcessingWorker, serve as serve_processing
+from eolab_app.processing.worker_status import report_worker_activity
 from eolab_app.raster.catalog import StacRasterCatalog
 from eolab_app.raster.geoserver import GeoServerRasterPublisher
 from eolab_app.raster.errors import (
@@ -1360,7 +1361,7 @@ def create_app(
 
 
 async def run_processing_worker() -> None:
-    """Start configured worker loops, each with its own native calculation process.
+    """Run the Processing loops and report their check-ins and container usage.
 
     No web application or GeoServer client is constructed.
     Install or verify the Processing schema and interrupt unfinished jobs once
@@ -1424,6 +1425,7 @@ async def run_processing_worker() -> None:
             or settings.processing_data_path / "habitat-cache"
         )
         async with asyncio.TaskGroup() as workers:
+            worker_loops = {}
             for index in range(limits.worker_count):
                 execution_native = create_native_process(limits)
                 lifecycle.push_async_callback(execution_native.close)
@@ -1448,6 +1450,8 @@ async def run_processing_worker() -> None:
                 )
                 with worker_cpu_scope(worker_masks[index] if worker_masks else frozenset()):
                     execution_native.warm()
-                    workers.create_task(
+                    loop_task = workers.create_task(
                         serve_processing(worker, PostgresJobWakeup(), cleanup_lock)
                     )
+                    worker_loops[loop_task] = worker
+            await report_worker_activity(jobs, worker_loops)

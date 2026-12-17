@@ -207,8 +207,9 @@ function createLayoutFixture() {
     const operationalRegion = new FakeLayoutElement();
     const operationalToggle = new FakeLayoutElement({
         "aria-expanded": "false",
+        "aria-label": "System status",
     });
-    operationalToggle.textContent = "Catalog & rendering";
+    operationalToggle.textContent = "System status";
     const operationalBody = new FakeLayoutElement({
         "aria-hidden": "true",
     });
@@ -708,14 +709,14 @@ test("operational status disclosure owns hidden state, Escape, and focus", () =>
     });
 
     assert.equal(fixture.operationalBody.hidden, true);
-    assert.equal(fixture.operationalToggle.textContent, "Catalog & rendering");
-    assert.equal(fixture.operationalToggle.getAttribute("aria-label"), "Catalog & rendering");
+    assert.equal(fixture.operationalToggle.textContent, "System status");
+    assert.equal(fixture.operationalToggle.getAttribute("aria-label"), "System status");
     fixture.operationalToggle.dispatchEvent(new Event("click"));
     assert.equal(fixture.operationalBody.hidden, false);
     assert.equal(fixture.operationalBody.getAttribute("aria-hidden"), "false");
     assert.equal(fixture.operationalToggle.getAttribute("aria-expanded"), "true");
-    assert.equal(fixture.operationalToggle.textContent, "Catalog & rendering");
-    assert.equal(fixture.operationalToggle.getAttribute("aria-label"), "Hide Catalog & rendering");
+    assert.equal(fixture.operationalToggle.textContent, "System status");
+    assert.equal(fixture.operationalToggle.getAttribute("aria-label"), "System status");
     assert.equal(
         fixture.operationalRegion.classList.contains("is-collapsed"),
         false
@@ -748,7 +749,7 @@ test("Escape on the header Status button closes details before the sidebar", () 
     assert.equal(escapeEvent.defaultPrevented, true);
     assert.equal(fixture.operationalBody.hidden, true);
     assert.equal(fixture.operationalToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(fixture.operationalToggle.getAttribute("aria-label"), "Catalog & rendering");
+    assert.equal(fixture.operationalToggle.getAttribute("aria-label"), "System status");
     assert.equal(fixture.document.activeElement, fixture.operationalToggle);
     assert.equal(fixture.panel.classList.contains("is-collapsed"), false);
     controller.destroy();

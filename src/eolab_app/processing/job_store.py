@@ -32,8 +32,11 @@ from eolab_jobs.request_slots import PostgresRequestSlots
 
 from eolab_app.processing.models import (
     MAX_STAGED_INPUT_BYTES,
+    WORKER_STALE_SECONDS,
     Artifact,
+    JobCounts,
     QueueActivity,
+    WorkerReport,
     PreparedJobPlan,
     JobSubmission,
     ProcessingError,
@@ -194,6 +197,7 @@ class PostgresJobStore:
         Version 32 gives view-only subscribers a renewable lifetime outside run history.
         Version 33 repairs prepared Habitat areas moved into licensed catalog folders.
         Version 34 applies analysis access to every model result and transfer.
+        Version 35 keeps the latest Processing worker report.
         An up-to-date database is checked without changing its contents.
 
         Raises:
@@ -202,7 +206,7 @@ class PostgresJobStore:
         """
 
         resources = files("eolab_jobs")
-        latest_version = 34
+        latest_version = 35
         with self._transaction(acquire_lock=True) as cursor:
             cursor.execute("SELECT to_regnamespace('processing') AS namespace")
             if cursor.fetchone()["namespace"] is None:
@@ -1040,11 +1044,38 @@ class PostgresJobStore:
             )
             return cursor.fetchall()
 
+    def record_worker_report(
+        self, check_in_ages: list[float], memory_bytes: int | None, cpu_cores: float | None
+    ) -> None:
+        """Replace the single supervisor sample independently of claims and leases.
+
+        Args:
+            check_in_ages: Seconds since each worker checked the queue or its job.
+            memory_bytes: Current container memory charge, if available.
+            cpu_cores: Average cores used by the container, if available.
+
+        Raises:
+            ProcessingError: If the database cannot store the report.
+        """
+        with self._transaction() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO processing.worker_report
+                    (observed_at, check_in_ages, memory_bytes, cpu_cores)
+                VALUES (statement_timestamp(), %s, %s, %s)
+                ON CONFLICT (singleton) DO UPDATE
+                SET observed_at=excluded.observed_at, check_in_ages=excluded.check_in_ages,
+                    memory_bytes=excluded.memory_bytes, cpu_cores=excluded.cpu_cores
+                """,
+                (check_in_ages, memory_bytes, cpu_cores),
+            )
+
     def read_queue_activity(self) -> QueueActivity:
-        """Count waiting jobs and occupied worker slots across the shared queue.
+        """Read one snapshot of shared slot use, waiting jobs and worker health.
 
         Returns:
-            Both totals from one snapshot, counting a shared job once.
+            Counts across all executors and their Processing subset. The database
+            clock ages both the supervisor sample and its individual check-ins.
 
         Raises:
             ProcessingError: If the job database cannot supply the snapshot.
@@ -1052,12 +1083,59 @@ class PostgresJobStore:
         with self._transaction() as cursor:
             cursor.execute(
                 """
-                SELECT count(*) FILTER (WHERE status IN ('running', 'cancelling')) AS running,
-                       count(*) FILTER (WHERE status = 'queued') AS queued
-                FROM processing.jobs WHERE status IN ('queued', 'running', 'cancelling')
+                WITH counts AS (
+                    SELECT count(*) FILTER (WHERE status <> 'queued') AS running,
+                           count(*) FILTER (WHERE status = 'cancelling') AS cancelling,
+                           count(*) FILTER (WHERE status = 'queued') AS queued,
+                           count(*) FILTER (WHERE status <> 'queued' AND executor_scope IS NULL) AS active_jobs,
+                           count(*) FILTER (WHERE status = 'cancelling' AND executor_scope IS NULL) AS stopping_jobs,
+                           count(*) FILTER (WHERE status = 'queued' AND executor_scope IS NULL) AS waiting_jobs,
+                           count(*) FILTER (WHERE status <> 'queued' AND NOT started_interactive) AS general,
+                           min(created_at) FILTER (WHERE status = 'queued') AS oldest
+                    FROM processing.jobs WHERE status IN ('queued', 'running', 'cancelling')
+                )
+                SELECT counts.*, statement_timestamp() AS checked,
+                       r.observed_at, r.check_in_ages, r.memory_bytes, r.cpu_cores
+                FROM counts LEFT JOIN processing.worker_report r ON r.singleton
                 """
             )
-            return QueueActivity(**cursor.fetchone())
+            row = cursor.fetchone()
+        checked = row["checked"]
+        report = None
+        if row["observed_at"] is not None:
+            age = max(0.0, (checked - row["observed_at"]).total_seconds())
+            if age >= WORKER_STALE_SECONDS:
+                report = WorkerReport(ageSeconds=age)
+            else:
+                report = WorkerReport(
+                    ageSeconds=age,
+                    reporting=sum(
+                        elapsed + age < WORKER_STALE_SECONDS
+                        for elapsed in row["check_in_ages"]
+                    ),
+                    memoryBytes=row["memory_bytes"],
+                    cpuCores=row["cpu_cores"],
+                )
+        capacity = self.limits.worker_count
+        return QueueActivity(
+            observedAt=checked,
+            capacity=capacity,
+            interactiveOnly=(
+                capacity > 1 and row["running"] < capacity and row["general"] == capacity - 1
+            ),
+            oldestQueuedSeconds=(
+                max(0.0, (checked - row["oldest"]).total_seconds()) if row["oldest"] else None
+            ),
+            running=row["running"],
+            cancelling=row["cancelling"],
+            queued=row["queued"],
+            processing=JobCounts(
+                running=row["active_jobs"],
+                cancelling=row["stopping_jobs"],
+                queued=row["waiting_jobs"],
+            ),
+            workers=report,
+        )
 
     def list_owned(
         self, owner: str, operations: tuple[str, ...] | None = None
