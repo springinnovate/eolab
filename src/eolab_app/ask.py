@@ -1,13 +1,16 @@
 """Answer EOLab questions through authorized, budgeted OpenAI Responses calls."""
 
 import asyncio
+from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import aclosing
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
 import json
 import logging
 from threading import Event
+from time import monotonic
 from typing import Annotated, Any, Literal, Self
 
 import httpx2
@@ -16,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from eolab_app.catalog_keys import CatalogKeyStore
 
 LOG = logging.getLogger(__name__)
+USAGE_LOG = LOG.getChild("usage")
 # asyncio.to_thread copies the context but cannot stop a worker waiting for a
 # database lock. Signal that worker before it commits a cancelled reservation.
 _reservation_cancelled: ContextVar[Event | None] = ContextVar(
@@ -560,6 +564,91 @@ def _final_answer_inputs(
     yield [question]
 
 
+@dataclass
+class _QuestionUsage:
+    """Sum reported tokens across one question's provider requests.
+
+    Attributes:
+        requests: Attempts admitted by the allowance check, including interruptions.
+        reported_requests: Attempts with at least one usable token count.
+        tokens: Sums of observed fields. Total tokens include input and output
+            once. Cache reads and writes are part of input, and reasoning is
+            part of output. A partial report may supply only the total.
+        partial: At least one report omitted a count or supplied an invalid value.
+        outcome: How the adviser finished, independent of reporting completeness.
+    """
+
+    requests: int = 0
+    reported_requests: int = 0
+    tokens: Counter[str] = field(default_factory=Counter)
+    partial: bool = False
+    outcome: str = "failed"
+
+    def record_response(self, response: object) -> None:
+        """Count available usage from a terminal provider event without retaining text.
+
+        Args:
+            response: Provider response, which may omit some or all usage details.
+        """
+        usage = response.get("usage") if isinstance(response, dict) else None
+        if not isinstance(usage, dict):
+            return
+        counts: dict[str, int] = {}
+        for source, names in (
+            (usage, ("input_tokens", "output_tokens")),
+            (
+                usage.get("input_tokens_details"),
+                ("cached_tokens", "cache_write_tokens"),
+            ),
+            (usage.get("output_tokens_details"), ("reasoning_tokens",)),
+        ):
+            for name in names:
+                count = source.get(name) if isinstance(source, dict) else None
+                if type(count) is int and count >= 0:
+                    counts[name] = count
+                else:
+                    self.partial = True
+        total = usage.get("total_tokens")
+        if type(total) is int and total >= 0:
+            counts["total_tokens"] = total
+        elif "input_tokens" in counts and "output_tokens" in counts:
+            counts["total_tokens"] = counts["input_tokens"] + counts["output_tokens"]
+        if counts:
+            self.reported_requests += 1
+            self.tokens.update(counts)
+
+    def log_summary(self, model: str, elapsed: float) -> None:
+        """Write one JSON summary, distinguishing missing usage from measured zeros.
+
+        Args:
+            model: Model configured by the site.
+            elapsed: Seconds since the adviser started handling this question.
+        """
+        if not self.requests:
+            status = "no_requests"
+        elif not self.reported_requests:
+            status = "missing"
+        elif self.partial or self.reported_requests < self.requests:
+            status = "partial"
+        else:
+            status = "complete"
+        USAGE_LOG.info(
+            json.dumps(
+                {
+                    "event": "askeo_usage",
+                    "model": model,
+                    "outcome": self.outcome,
+                    "elapsed_ms": round(elapsed * 1000),
+                    "requests": self.requests,
+                    "reported_requests": self.reported_requests,
+                    "usage_status": status,
+                    "tokens": self.tokens,
+                },
+                separators=(",", ":"),
+            )
+        )
+
+
 class AskAdviser:
     """Send visible conversation and read-only tool results to the configured provider."""
 
@@ -569,10 +658,20 @@ class AskAdviser:
         client: httpx2.AsyncClient,
         reserve_call: Callable[[str | None], None],
     ) -> None:
-        """Connect server-owned settings, provider transport and a live allowance check."""
+        """Connect the provider and enable question summaries in the app server log.
+
+        Args:
+            settings: Server-owned model, credential and request budget.
+            client: Shared transport for streaming provider responses.
+            reserve_call: Check live access and charge each admitted attempt.
+        """
         self.settings = settings
         self.client = client
         self.reserve_call = reserve_call
+        # Uvicorn's default handlers cover only its own loggers.
+        if not USAGE_LOG.hasHandlers():
+            USAGE_LOG.addHandler(logging.StreamHandler())
+            USAGE_LOG.setLevel(logging.INFO)
 
     def _request_body(
         self,
@@ -673,7 +772,7 @@ class AskAdviser:
         load_tool_inventory: Callable[[], Awaitable[dict[str, dict[str, str]]]],
         functions: tuple[AskFunction, ...] = (),
     ) -> AsyncGenerator[str | None | AskAnswer, None]:
-        """Stream a reply using the current map's tools and optional lookups.
+        """Stream a reply and log one usage summary when this question ends.
 
         Args:
             question: New question, recent messages and untrusted search filters.
@@ -688,6 +787,51 @@ class AskAdviser:
 
         Raises:
             AskError: Configuration, request size, permission, allowance, or provider failure.
+            CatalogKeyError: The live permission check failed.
+        """
+        started = monotonic()
+        usage = _QuestionUsage()
+        try:
+            updates = self._stream_rounds(
+                question, session, load_tool_inventory, functions, usage
+            )
+            async with aclosing(updates):
+                async for update in updates:
+                    yield update
+        except (asyncio.CancelledError, GeneratorExit):
+            # The route closes the stream immediately after receiving the answer.
+            if usage.outcome != "completed":
+                usage.outcome = "cancelled"
+            raise
+        except AskError as error:
+            if error.status in {403, 429}:
+                usage.outcome = "denied"
+            raise
+        finally:
+            usage.log_summary(self.settings.model, monotonic() - started)
+
+    async def _stream_rounds(
+        self,
+        question: AskQuestion,
+        session: str | None,
+        load_tool_inventory: Callable[[], Awaitable[dict[str, dict[str, str]]]],
+        functions: tuple[AskFunction, ...],
+        usage: _QuestionUsage,
+    ) -> AsyncGenerator[str | None | AskAnswer, None]:
+        """Run the provider and lookup rounds for one question and record usage.
+
+        Args:
+            question: Current question, history and map context.
+            session: Browser cookie used to check each provider attempt.
+            load_tool_inventory: Bind this map's available tools once.
+            functions: Lookups available for this question.
+            usage: Accumulate admitted requests, provider usage and final outcome.
+
+        Yields:
+            Text, preview resets and the final answer for citation verification.
+
+        Raises:
+            AskError: Configuration, budget, permission or provider failure.
             CatalogKeyError: The live permission check failed.
         """
         if not self.settings.enabled:
@@ -739,6 +883,7 @@ class AskAdviser:
             try:
                 body = self._request_body(request, history, details)
                 await self._reserve_provider_call(session)
+                usage.requests += 1
                 has_text = False
                 async with self.client.stream(
                     "POST",
@@ -752,6 +897,12 @@ class AskAdviser:
                     response.raise_for_status()
                     async for event in _provider_events(response):
                         kind = event["type"]
+                        if kind in {
+                            "response.completed",
+                            "response.incomplete",
+                            "response.failed",
+                        }:
+                            usage.record_response(event.get("response"))
                         if kind in {
                             "response.output_text.delta",
                             "response.refusal.delta",
@@ -770,6 +921,7 @@ class AskAdviser:
                             output = completed["output"]
                             break
                         elif kind == "response.incomplete":
+                            usage.outcome = "incomplete"
                             raise AskError(
                                 502,
                                 "AskEO could not finish the reply. Try a shorter question.",
@@ -793,6 +945,7 @@ class AskAdviser:
                     )
                     if not reply.strip():
                         raise ValueError("empty provider reply")
+                    usage.outcome = "completed"
                     yield AskAnswer(answer=reply)
                     return
                 if len(calls) != 1 or request["tool_choice"] == "none":
