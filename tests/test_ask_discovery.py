@@ -177,7 +177,12 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
                     assert dataset["discovery"]["evidence"] == [
                         "Published station list"
                     ]
-            assert dataset["observation_dates"] is None
+            if round_number == 1:
+                assert "observation_dates" not in dataset
+                assert "geographic_extent" not in dataset
+            else:
+                assert dataset["observation_dates"] is None
+                assert dataset["time_basis"] == "source-modified"
             assert dataset["coverage_bbox"] == item["bbox"]
             assert dataset["resolution"] == {
                 "column_step": 5,
@@ -289,7 +294,7 @@ def test_complementary_inputs_in_one_answer() -> None:
             "datetime": "2020-01-01T00:00:00Z",
             "eolab:time_basis": "observation",
         },
-        "assets": {"data": {"raster:bands": [{"unit": "people/cell"}]}},
+        "assets": {"data": {"raster:bands": [{"unit": "people/cell", "offset": 0}]}},
     }
     density = {
         **population,
@@ -414,6 +419,8 @@ def test_complementary_inputs_in_one_answer() -> None:
             assert repeated["reference"] == dense["reference"]
             assert counts["access"] == {"status": "public"}
             assert counts["bands"][0]["unit"] == "people/cell"
+            assert counts["bands"][0]["offset"] == 0
+            assert "coverage_bbox" not in counts
             assert counts["observation_dates"] == {"datetime": "2020-01-01T00:00:00Z"}
             text = (
                 f"Start with {project['title']} [[{project['reference']}]]. "
@@ -515,6 +522,9 @@ def test_catalog_inventory_with_late_match(
                 },
             }
         records.append(record)
+    if years == 120:
+        # These bounds round to worldwide at display precision. Retain the digits.
+        records[0]["bbox"] = [-180, -89.99999999, 180, 90]
     settings = AskSettings("test", "test", 8)
     calls: list[str | None] = []
     page_sizes: list[int] = []
@@ -565,10 +575,13 @@ def test_catalog_inventory_with_late_match(
         else:
             if has_grid and years == 120:
                 assert any(page.get("labels_omitted") for page in pages)
+                assert pages[0]["matches"][0]["coverage_bbox"] == records[0]["bbox"]
                 assert all(
-                    match["coverage_bbox"] == [-180, -90, 180, 90]
+                    match["geographic_extent"] == "Worldwide"
+                    and "coverage_bbox" not in match
                     for page in pages
                     for match in page["matches"]
+                    if match["id"] != records[0]["id"]
                 )
             refs = [
                 f"[[{match['reference']}]]"
@@ -1257,12 +1270,27 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
-def test_dataset_refresh_after_access_revocation() -> None:
-    """Report current analysis permission and reuse one citation after a title change."""
+@pytest.mark.parametrize(
+    ("bounds", "extent"),
+    [
+        ([-12.5, 35, 0, 4, 41, 800], "12.5°W to 4°E, 35°N to 41°N"),
+        ([-180, -90, 180, 90], "Worldwide"),
+        ([-180, -90, 0, 180, 90, 800], "Worldwide"),
+    ],
+)
+def test_dataset_refresh_after_access_revocation(
+    bounds: list[float], extent: str
+) -> None:
+    """Refresh permissions and retain full bounds when inspecting a preview.
+
+    Args:
+        bounds: Original Catalog coordinates, optionally including elevation.
+        extent: Geographic extent shared by the preview and browser citation.
+    """
     item = {
         "collection": "eolab-temporal-datasets",
         "id": "rain",
-        "bbox": [-12.5, 35, 0, 4, 41, 800],
+        "bbox": bounds,
         "properties": {
             "title": "Rain",
             "start_datetime": "2020-01-01T00:00:00Z",
@@ -1307,8 +1335,11 @@ def test_dataset_refresh_after_access_revocation() -> None:
             (first,) = (await discovery.search(args))["matches"]
             assert first["access"]["allowed"]["analyze"]
             assert first["variables"]["rain"]["unit"] == "mm"
-            extent = "12.5°W to 4°E, 35°N to 41°N"
             assert first["geographic_extent"] == extent
+            if len(bounds) == 6:
+                assert first["coverage_bbox"] == bounds
+            else:
+                assert "coverage_bbox" not in first
             assert first["resolution"] == {
                 "column_step": 0.5,
                 "row_step": 0.25,
@@ -1324,6 +1355,7 @@ def test_dataset_refresh_after_access_revocation() -> None:
             )
             assert latest["title"] == "Monthly rainfall"
             assert latest["geographic_extent"] == extent
+            assert latest["coverage_bbox"] == bounds
             assert latest["shown"] == [
                 {"answers_ago": 1, "position": 2},
                 {"answers_ago": 3, "position": 1},
@@ -1409,10 +1441,16 @@ def test_stale_results_map_choices_and_pagination() -> None:
             )
             first = await discovery.search(SearchDatasets(query="water"))
             match = first["matches"][0]
-            assert match["description"] is None
             assert match["access"]["allowed"]["analyze"] is False
-            assert match["observation_dates"] is None
-            assert match["resolution"] is None and match["coverage_bbox"] is None
+            assert match.keys().isdisjoint(
+                {
+                    "description",
+                    "observation_dates",
+                    "resolution",
+                    "coverage_bbox",
+                    "geographic_extent",
+                }
+            )
             assert "error" in await hidden.search(
                 SearchDatasets(cursor=first["next_cursor"])
             )

@@ -347,7 +347,8 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     Returns:
         Public evidence for Ask, keeping supporting file labels separate from
         dataset labels. Only an observation time or an explicit data interval
-        establishes observation dates. File times stay separate.
+        establishes observation dates. File times stay separate. Search previews omit
+        unknown fields while preserving explicit measurements and permissions.
     """
 
     def select_measurement_fields(
@@ -416,8 +417,9 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
             }
             for column in columns[: 4 if summary else 80]
         ],
-        "field_count": len(columns),
     }
+    if columns or not summary:
+        details["field_count"] = len(columns)
     asset_metadata = {
         key: labels
         for key, asset in (item.get("assets") or {}).items()
@@ -428,7 +430,11 @@ def dataset_details(item: dict[str, Any], *, summary: bool = False) -> dict[str,
     if study_time := curated.get("study_time"):
         details["study_time"] = study_time[:200]
     if summary:
-        return {key: value for key, value in details.items() if value is None or value}
+        return {
+            key: value
+            for key, value in details.items()
+            if value is not None and value != [] and value != {}
+        }
     details["catalog_dates"] = dates
     details["time_basis"] = props.get("eolab:time_basis")
     return details
@@ -494,22 +500,18 @@ def _compact_search(result: dict[str, Any], fits: LookupFits) -> dict[str, Any]:
         fits: Test whether a smaller inventory or page fits in this request.
 
     Returns:
-        An inventory with fewer examples, a page without nulls or repeated
-        extents and, if needed, a flag for omitted labels, or the original error.
-        Keep original bounds, measurements, zero values and access restrictions.
+        An inventory with fewer examples, a page without repeated extents and,
+        if needed, a flag for omitted labels, or the original error. Keep the
+        only extent, measurements, zero values and access restrictions.
     """
     if "omitted_matches" in result:
         return _fit_inventory(result, fits, trim_groups=False)
     if "matches" not in result:
         return result
-    matches = [
-        {
-            key: value
-            for key, value in match.items()
-            if value is not None and key != "geographic_extent"
-        }
-        for match in result["matches"]
-    ]
+    matches = [match.copy() for match in result["matches"]]
+    for match in matches:
+        if "coverage_bbox" in match:
+            match.pop("geographic_extent", None)
     page = {**result, "matches": matches}
     if any(_LABEL_KEYS.intersection(match) for match in matches) and not fits(page):
         page["labels_omitted"] = True
@@ -1186,16 +1188,23 @@ class AskDiscovery:
 
         Returns:
             Current title, reference and evidence, including an extent when
-            bounds are available without a reviewed scope. Attach earlier citation
-            positions only when the collection and item both match. The
-            browser reference retains its kind. These lookups return only
-            datasets, so the provider needs no repeated kind field.
+            bounds are available without a reviewed scope. Only an exact
+            two-dimensional world box can be replaced by its label in a preview.
+            Preserve other coordinates because labels round values and omit
+            elevation. Match earlier citations by collection and item. Only
+            the browser reference needs the dataset kind.
 
         Raises:
             ValueError: The bounding box used for the extent has an invalid length.
         """
         details = dataset_details(item, summary=summary)
         ref = _dataset_reference(item, scope=details.get("discovery", {}).get("scope"))
+        if (
+            summary
+            and ref.geographic_extent == "Worldwide"
+            and details.get("coverage_bbox") == [-180, -90, 180, 90]
+        ):
+            del details["coverage_bbox"]
         match = {
             "reference": self._reference(ref),
             **ref.model_dump(
