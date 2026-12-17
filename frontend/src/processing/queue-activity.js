@@ -69,7 +69,7 @@ function displayProcessingStatus(page, sample) {
 }
 
 /** Share one queue snapshot between Data tools and the Processing disclosure.
- * Refresh every ten seconds after a completed request while this document is visible.
+ * Wait two seconds after each response before polling again while the page is visible.
  * @param {Document} page Map document that owns the queue labels and their polling lifetime.
  * @param {import("./api.js").ProcessingApiClient} api Source of shared queue snapshots.
  * @return {void}
@@ -121,7 +121,7 @@ export function showQueueActivity(page, api) {
         } catch {
             if (!visible.aborted) display(null);
         }
-        if (!visible.aborted) timer = setTimeout(() => refresh(visible), 10000);
+        if (!visible.aborted) timer = setTimeout(() => refresh(visible), 2000);
     }
 
     /** Pause in the background and request a fresh snapshot when the map returns.

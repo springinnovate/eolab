@@ -32,7 +32,7 @@ def test_container_counters_can_be_missing_independently(tmp_path: Path) -> None
 def test_reporter_recovers_without_touching_running_work(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Count live check-ins, measure CPU deltas and retry a failed report.
+    """Measure CPU over two seconds and retry on time after a slow failed write.
 
     Args:
         monkeypatch: Supply a private mount, two deterministic samples and a
@@ -46,9 +46,11 @@ def test_reporter_recovers_without_touching_running_work(
     monkeypatch.setattr(
         worker_status,
         "read_container_counters",
-        Mock(side_effect=[(500, 100), (None, 7500100)]),
+        Mock(side_effect=[(500, 100), (None, 3000100)]),
     )
-    monkeypatch.setattr(worker_status, "monotonic", Mock(side_effect=[0, 5, 5, 10, 10]))
+    monkeypatch.setattr(
+        worker_status, "monotonic", Mock(side_effect=[0, 5, 5.25, 7, 7])
+    )
     jobs = Mock()
     jobs.record_worker_report.side_effect = [ProcessingError("db", "Unavailable"), None]
     task = Mock(done=Mock(return_value=False))
@@ -59,6 +61,6 @@ def test_reporter_recovers_without_touching_running_work(
     )
     first, second = jobs.record_worker_report.call_args_list
     assert first.args == ([1], 500, None)
-    assert second.args == ([6], None, 1.5)
-    assert [call.kwargs["timeout"] for call in wait.await_args_list] == [5, 5]
+    assert second.args == ([3], None, 1.5)
+    assert [call.kwargs["timeout"] for call in wait.await_args_list] == [1.75, 2]
     task.cancel.assert_not_called()

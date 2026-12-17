@@ -48,7 +48,9 @@ test("the map and Data tools show the same current counts without opening Runs",
     assert.equal(fields.get("processing-memory").textContent, "3.0 GiB");
     assert.equal(fields.get("processing-cpu").textContent, "1.25 cores");
     assert.equal(fields.get("processing-checked").textContent, "14:36:10 UTC");
-    t.mock.timers.tick(10000);
+    t.mock.timers.tick(1999);
+    assert.equal(calls.length, 1);
+    t.mock.timers.tick(1);
     await setImmediate();
     assert.equal(labels[0].textContent, "Idle");
     assert.equal(fields.get("processing-headline").textContent, "Idle");
@@ -64,7 +66,7 @@ test("the map and Data tools show the same current counts without opening Runs",
     assert.equal(fields.get("processing-snapshot").hidden, true);
     assert.equal(fields.get("processing-notice").hidden, false);
     replies.push({...idle, running: 1, queued: 0});
-    t.mock.timers.tick(10000);
+    t.mock.timers.tick(2000);
     await setImmediate();
     assert.equal(labels[0].textContent, "1 running · 0 queued");
     assert.deepEqual(calls, Array(4).fill("/api/processing/queue-activity"));
@@ -72,7 +74,7 @@ test("the map and Data tools show the same current counts without opening Runs",
         ...busy, cancelling: 1, processing: {...busy.processing, cancelling: 1},
         workers: {...idle.workers, reporting: 2, memoryBytes: null, cpuCores: 0},
     });
-    t.mock.timers.tick(10000);
+    t.mock.timers.tick(2000);
     await setImmediate();
     assert.equal(labels[0].textContent, "1 running · 1 cancelling · 5 queued");
     assert.deepEqual(cells.map(cell => cell.textContent), ["0", "1", "3", "1", "0", "2"]);
@@ -81,17 +83,17 @@ test("the map and Data tools show the same current counts without opening Runs",
     assert.equal(fields.get("processing-memory").textContent, "Unavailable");
     assert.equal(fields.get("processing-cpu").textContent, "0 cores");
     replies.push({...busy, workers: {ageSeconds: 46, reporting: null, memoryBytes: null, cpuCores: null}});
-    t.mock.timers.tick(10000);
+    t.mock.timers.tick(2000);
     await setImmediate();
     assert.equal(fields.get("processing-usage").hidden, true);
     assert.equal(fields.get("processing-snapshot").hidden, false);
     assert.match(fields.get("processing-state-announcement").textContent, /Worker report overdue/);
     assert.equal(fields.get("processing-wait").textContent, "2 min 14 s");
     replies.push({...idle, workers: null}, idle);
-    t.mock.timers.tick(10000);
+    t.mock.timers.tick(2000);
     await setImmediate();
     assert.match(fields.get("processing-notice").textContent, /No worker report/);
-    t.mock.timers.tick(10000);
+    t.mock.timers.tick(2000);
     await setImmediate();
     assert.equal(fields.get("processing-usage").hidden, false);
     assert.equal(fields.get("processing-notice").hidden, true);

@@ -135,8 +135,8 @@ class JobSubmission:
     prepared: "PreparedJobPlan | ProcessingError"
 
 
-WORKER_REPORT_SECONDS = 5
-WORKER_STALE_SECONDS = 3 * WORKER_REPORT_SECONDS
+WORKER_REPORT_SECONDS = 2
+WORKER_STALE_SECONDS = 15
 
 
 class JobCounts(BaseModel):
