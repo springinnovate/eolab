@@ -129,7 +129,8 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             return httpx2.Response(200, json=item)
         payload = json.loads(req.content)
         assert len(req.content) <= 32768 - 2500 - 1024
-        context, question, *exchanges = payload["input"]
+        rules, context, question, *exchanges = payload["input"]
+        assert rules["role"] == "developer"
         assert "Calculate a raster statistic within an area" in context["content"]
         assert question["content"] == "Which data describes rainfall here?"
         assert len(exchanges) == 2 * round_number
@@ -143,7 +144,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             ("describe_dataset", {"reference": "D2"}),
             ("describe_tool", {"reference": "T1"}),
         ]
-        instructions = payload["instructions"]
+        instructions = rules["content"]
         for function_name, _ in calls:
             assert function_name in instructions
         assert description not in instructions
@@ -355,15 +356,15 @@ def test_complementary_inputs_in_one_answer() -> None:
 
         assert "private-" not in request.content.decode()
         assert "Full band notes " * 100 not in request.content.decode()
-        assert "Search each required input separately" in body["instructions"]
-        assert "next_cursor" in body["instructions"]
+        assert "Search each required input separately" in body["input"][0]["content"]
+        assert "next_cursor" in body["input"][0]["content"]
         if body["input"][-1].get("type") == "function_call_output":
             results.append(json.loads(body["input"][-1]["output"]))
             if cursor := results[-1].get("next_cursor"):
                 calls.append(("search_catalog", {"cursor": cursor}))
         else:
             assert "Flow starting area" not in request.content.decode()
-            context = body["input"][0]
+            context = body["input"][1]
             assert context["role"] == "user"
             assert json.loads(
                 context["content"].removeprefix("Map context for this question: ")
@@ -545,8 +546,8 @@ def test_catalog_inventory_with_late_match(
             len(request.content) + body["max_output_tokens"] + 1024
             <= settings.context_tokens
         )
-        assert "Count each collection/item" in body["instructions"]
-        assert "near-global" in body["instructions"]
+        assert "Count each collection/item" in body["input"][0]["content"]
+        assert "near-global" in body["input"][0]["content"]
         pages = [
             json.loads(item["output"])
             for item in body["input"]
