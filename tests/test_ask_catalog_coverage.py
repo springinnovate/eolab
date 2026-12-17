@@ -384,6 +384,20 @@ def test_global_hazards_followup() -> None:
     assert "ISIMIP" not in second.answer.answer
 
 
+BIODIVERSITY_THREATS = {
+    "human pressure": {(RASTER, "hmi")},
+    "habitat change": {(TEMPORAL, "loss"), (RASTER, "patches")},
+    "biodiversity": {(VECTOR, "protected")},
+    "bird diversity": {(RASTER, "richness")},
+}
+WETLAND_RESTORATION = {
+    "wetlands": {(TEMPORAL, "drained"), (VECTOR, "mangroves")},
+    "hydrology": {(TEMPORAL, "water")},
+    "soils": {(RASTER, "hydric")},
+    "land use": {(RASTER, "cover")},
+}
+
+
 @pytest.mark.parametrize(
     "query, expected",
     [
@@ -406,10 +420,18 @@ def test_global_hazards_followup() -> None:
         (
             "water security",
             {
-                "hydrology": {(TEMPORAL, "streamflow"), (VECTOR, "intakes")},
+                "hydrology": {
+                    (TEMPORAL, "streamflow"),
+                    (VECTOR, "intakes"),
+                    (TEMPORAL, "water"),
+                },
                 "pollution": {("eolab-described-nonspatial", "quality")},
             },
         ),
+        ("biodiversity threats", BIODIVERSITY_THREATS),
+        ("threats to biodiversity", BIODIVERSITY_THREATS),
+        ("wetland restoration", WETLAND_RESTORATION),
+        ("restoration of wetlands", WETLAND_RESTORATION),
         ("inundation", {"river flooding": FLOODS}),
         ("burned area", {"wildfire": FIRES}),
         ("burned areas", {"wildfire": FIRES}),
@@ -448,6 +470,17 @@ def test_concept_search_coverage(
                 "Global pollution",
             ),
             (VECTOR, "network"): ("Network security events", "Global infrastructure"),
+            (RASTER, "hmi"): ("Human Modification Index", "Global human pressure"),
+            (TEMPORAL, "loss"): ("Annual forest loss", "Global habitat change"),
+            (RASTER, "patches"): ("Habitat fragmentation", "Global habitat change"),
+            (RASTER, "richness"): ("Bird species richness", "Global bird diversity"),
+            (TEMPORAL, "drained"): ("Historical wetland loss", "Global wetlands"),
+            (VECTOR, "mangroves"): ("Mangrove extent", "Global wetlands"),
+            (TEMPORAL, "water"): ("Surface water availability", "Global hydrology"),
+            (RASTER, "hydric"): ("Hydric soils", "Global soils"),
+            (RASTER, "cover"): ("Current land cover", "Global land use"),
+            (VECTOR, "buildings"): ("Building restoration permits", "Global buildings"),
+            (VECTOR, "alerts"): ("Network threats", "Global infrastructure"),
         }
     )
     question = f"Find global datasets about {query}."

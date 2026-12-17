@@ -50,6 +50,22 @@ _EQUIVALENTS = {
     "food security": ("food insecurity", "food supply"),
     "water security": ("water insecurity", "water scarcity", "water stress"),
     "climate resilience": ("climate adaptation", "climate vulnerability"),
+    "biodiversity threat": (
+        "biodiversity risk",
+        "threats to biodiversity",
+        "risk to biodiversity",
+        "species threat",
+        "species risk",
+        "threats to species",
+        "risk to species",
+    ),
+    "wetland restoration": (
+        "restore wetlands",
+        "restoring wetlands",
+        "restoration of wetlands",
+    ),
+    "wetland": ("wetlands",),
+    "floodplain": ("floodplains",),
 }
 _CLIMATE_RISKS = (
     "flood",
@@ -77,6 +93,26 @@ _RELATED = {
         "seasonal variability",
     ),
     "climate resilience": (*_CLIMATE_RISKS, "adaptation", "ecosystem protection"),
+    "biodiversity threat": (
+        "human modification",
+        "human footprint",
+        "habitat loss",
+        "forest loss",
+        "tree cover loss",
+        "deforestation",
+        "habitat fragmentation",
+        "forest fragmentation",
+        "species richness",
+        "biodiversity",
+    ),
+    "wetland restoration": (
+        "wetland",
+        "floodplain",
+        "surface water",
+        "hydroperiod",
+        "hydric soil",
+        "land cover",
+    ),
 }
 _ALIASES = {
     phrase: concept
@@ -84,6 +120,11 @@ _ALIASES = {
     for phrase in (concept, *aliases)
 }
 _ALIASES.update({topic: topic for topics in _RELATED.values() for topic in topics})
+_PHRASE_LENGTHS: dict[str, set[int]] = defaultdict(set)
+for _phrase in _ALIASES:
+    _words = _phrase.split()
+    if len(_words) > 1:
+        _PHRASE_LENGTHS[_words[0]].add(len(_words))
 _WORDS = re.compile(r"[^\W_]+")
 _COMMON = frozenset(
     "a an and are at by data dataset datasets for global in layer layers map maps of on or the to with worldwide".split()
@@ -91,7 +132,7 @@ _COMMON = frozenset(
 
 
 def _concepts(text: str) -> set[str]:
-    """Extract distinct concepts, preferring a recognized phrase to its parts.
+    """Extract overlapping Catalog phrases and words outside those phrases.
 
     Args:
         text: A query or one public metadata field, including machine names
@@ -102,22 +143,22 @@ def _concepts(text: str) -> set[str]:
         of a term within a record contribute only once.
     """
     words = _WORDS.findall(text.casefold())
-    terms = set()
-    index = 0
-    while index < len(words):
-        word = words[index]
-        if index + 1 < len(words):
-            phrase = f"{word} {words[index + 1]}"
-            # Prefer the whole expression, including regular plural forms
-            # such as "burned areas", over an isolated word like "areas".
+    terms: set[str] = set()
+    phrase_end = 0
+    for index, word in enumerate(words):
+        # A record about surface water quality describes both surface water
+        # and water quality. Keep both phrases without matching "water" alone.
+        for length in _PHRASE_LENGTHS.get(word, ()):
+            end = index + length
+            if end > len(words):
+                continue
+            phrase = " ".join(words[index:end])
             concept = _ALIASES.get(phrase) or _ALIASES.get(phrase.removesuffix("s"))
             if concept:
                 terms.add(concept)
-                index += 2
-                continue
-        if word not in _COMMON and not word.isdecimal():
+                phrase_end = max(phrase_end, end)
+        if index >= phrase_end and word not in _COMMON and not word.isdecimal():
             terms.add(_ALIASES.get(word, word))
-        index += 1
     return terms
 
 
