@@ -1,0 +1,227 @@
+# EOLab interaction architecture
+
+These are the required effects of UI actions across workspaces, entry
+points and layouts. Treat conflicting behavior in existing screens as a
+discrepancy to report, never a precedent.
+
+**Change only the named state.** Preserve everything else unless an
+explicit binding or a loss of eligibility requires a change. Make each
+dependency apparent before the action. Someone can inspect April rainfall,
+lasso Countries, open March's menu and review an earlier run. Each action
+must identify which of these subjects it uses.
+
+## State and authority
+
+Each feature owns its decisions. The existing browser composition root
+connects owners through public operations and supplied state. For example,
+navigation owns the visit, map interaction owns the next drag and the
+vector owner applies the selection. The dock presents their context. It
+cannot infer inputs or permission from another feature's controls.
+
+Shared behavior can have separate implementations. These terms require
+no new classes, shared store, command registry or coordinator.
+
+| State | Owner and identity | Lifetime and invalidation |
+| --- | --- | --- |
+| Workspace | Saved map and workspace owners · map, revision and author or visitor context | Opening or replacing a workspace invalidates old visits, targets and pending navigation. Reset only the advertised scope. |
+| Viewport and time | Map and Timeline · geographic view and observation or interval | Pan, zoom, time choice or explicit restore. Preserve geographic context through layout changes. |
+| Layout and visits | Panel and navigation owners · open pages, history, scroll and return locations | Hide retains the visit. Close dismisses that surface. Skip closed or unavailable destinations on Back. |
+| Current object | Each collection · its own current Catalog item, layer key or run ID | Activation or explicit restore. Keep the key through refresh, rename and reorder. Clear it on removal. |
+| Inspection | Inspector · named object, feature, sample or run | Properties follows its collection's current object. A detail or result stays bound until explicitly changed, closed or invalidated. |
+| Feature selection | Vector or drawing owner · layer, source context and exact members | Replace, Add, Remove, Clear or selection Undo. Check compatibility when the source or filter changes. |
+| Command target | Invoker then operation owner · action, subject and return control | Capture on invocation or opening. Release on dismissal, transfer to the operation on execution, invalidate on loss of target. |
+| Keyboard focus | Active surface · actual control and logical return location | Keyboard or pointer navigation, explicit entry and dismissal. Restore by control and object identity. |
+| Map gesture | Map interaction owner or active editor · mode, target and operation | Activate, resume, finish, cancel or lose eligibility. Only one owner receives the next map gesture. |
+| Display | Layer stack and renderer · per-copy visibility, order, style and render status | Change per view until removal. A rendering failure affects display only. |
+| Analysis inputs | Tool · source roles, inclusion, area, predicate, dates and parameters | Change by input edit or declared live dependency until capture. Submitted values are fixed. |
+| Pending edits | Editor · target, baseline, draft, validation and commit policy | Retain through passive navigation until saved, explicitly discarded or no longer permitted. |
+| Background work | Processing or the responsible service · session, request ID, then job or run ID | The service determines acceptance, progress and outcome. Retention and access govern recovery. |
+| Displayed result | Result owner · sample or run, settings, freshness and presentation | Change on explicit visit or matching update. Label retained older results. Respect expiry and access. |
+| Undo | Operation owner · exact change, subject and restoration conditions | Ends on use, invalidation or the owner's deadline. Independent of navigation history. |
+
+**Identity survives presentation.** Catalog identifies a source by
+collection, item and applicable asset. Use the owning service's opaque
+identifiers for private or temporary sources. Two map copies have distinct
+layer keys even with identical names. If a Catalog command affects one
+copy, identify that copy before execution. Never use a label, position,
+hover state or remaining copy as a substitute for the target key.
+
+If the target disappears, stop dependent actions and identify the unavailable
+input where permitted. Offer explicit replacement or recovery. Preserve
+unrelated work. Removing a map copy leaves independently captured
+inputs usable while their source and access remain valid. Loss of access
+must prevent further use or disclosure of protected data.
+
+## Transitions
+
+| Interaction | Required change | Must remain unchanged |
+| --- | --- | --- |
+| Focus or expand a row | Focus or disclosure only | Current object, inspection and membership |
+| Activate a layer row | Make the copy current and update Properties if it follows the row | Other collections, named tasks, visibility, feature selection and tool target |
+| Open actions on another row | Bind the menu to that row | Current object, inspection, edits, geometry and gesture |
+| Toggle visibility or reorder | Update that copy's display or position and any declared live inputs | Map membership, explicit inclusion, selection and source rights |
+| Change analysis inclusion | Update that operation's inputs | Visibility, order and other operations |
+| Start or resume a map tool | Set the eligible mode, target, operation and next gesture together | Completed selections, prior results and other drafts |
+| Finish a lasso | Apply the chosen operation once to that layer on a current, successful response | Other layers' sets, filters and captured inputs. On failure or cancellation keep the prior set. |
+| Switch, hide, close or resize a panel | Change layout or foreground visit | Scroll per view, valid drafts, active gesture, calculations and results |
+| View a result or switch Summary and Table | Present the named result | Map mode, sample, inputs and execution count |
+| Go Back | Return to the previous valid visit. Restore a gesture only if the Back action names it in advance. | Edits, submitted work and Undo history |
+
+A hidden layer is still on the map. A missing outline cannot erase a
+selection. A filter determines matches. A selection identifies members.
+Report matches, changes and total selected separately. If a changed
+predicate invalidates a selection, explain it and require a valid choice.
+Never widen an empty or invalid selection to the whole layer.
+
+**View result** always preserves the gesture. **Resume sampling** arms the
+named sampler and waits for the next gesture. Closing a panel alone does
+not exit a tool. Keep the active target identifiable with the dock hidden.
+An exclusive mode must state which gestures it suspends. If a gesture
+becomes invalid, stop it, explain why and return to **Pan map** without
+choosing another target.
+
+## Commands
+
+For each operation, identify the owner, action, valid target, eligibility,
+effect, feedback, focus destination and recovery. Route equivalent commands
+through the same feature operation regardless of how they were invoked.
+
+1. **Bind the subject.** A row button or right-click uses its own object.
+   Shift+F10 uses the focused object. Toolbars and shortcuts use their
+   declared scope. Inspectors and dialogs use the named subject. History,
+   provenance and AskEO actions use the referenced identity. If ambiguous,
+   require a choice. Opening a menu performs no action.
+2. **Check availability.** Use the same owner decision on every route.
+   Explain recoverable blockers and distinguish pending actions. Omit
+   commands outside the audience's rights and block their shortcuts.
+   Recheck the original subject, rights and relevant edits at execution,
+   including after a wait or confirmation. If the effect changed, ask
+   again. Service authorization remains authoritative.
+3. **Execute once.** Prevent duplicate activation of a nonrepeatable
+   operation on the same subject across surfaces while pending. Leave
+   unrelated commands usable. An explicit **Add to map** cannot become
+   removal if the dataset appeared during lookup.
+4. **Report the outcome.** Identify the affected object and result, or
+   the reason and available recovery. Removing one layer differs from
+   deleting its source. For a linked drawing with unsaved changes, row,
+   menu and inspector must offer the same protection. Cancelling leaves
+   the drawing intact.
+
+## Focus, cancellation and Undo
+
+- One key has one consumer. Respect handled events, text composition,
+  editing shortcuts and native controls. Scope shortcuts to the active
+  surface, mode and modifiers. Ignore repeat for single actions. A modal
+  takes and contains focus and blocks underlying commands and map input.
+- Esc acts only on the innermost applicable interaction, even if focus
+  stayed on its opener. Close suggestions before their editor. Cancel a
+  dialog only when safe. On the map, cancel an unfinished lasso stroke or
+  pending selection first. From idle Lasso, Esc returns to Pan map with the
+  last completed selection intact. Never let the same key discard other
+  edits or cancel a job.
+- Keep focus on an activated row unless entering details. For a new view,
+  focus its heading, relevant control or map. A menu takes focus on an
+  eligible item. Dismissal returns to the invoker unless a command
+  navigates. Hiding a panel with focus inside moves it to the reopen
+  control. Preserve focus through refresh and reorder. If the control
+  vanished, use a surviving neighbor, then the section heading.
+  Background updates cannot move focus.
+- Undo reverses the named completed change when the owner still permits
+  it. State any deadline. Restore the exact layer or selection in its
+  original context. A run deletion uses the service's recovery authority.
+  Never offer Undo for permanent deletion. Text Undo stays in the editor.
+  If that history is empty, never fall through to another owner's history.
+  Reset restores a defined baseline.
+
+## Drafts and scientific inputs
+
+**Protect edits.** Distinguish live changes, reversible previews and
+staged edits. Apply or Save commits only the reviewed changes to the
+bound target. Discard reverts the preview or draft. Keep incomplete
+values, formula text, custom names and the caret through refresh. A
+validation failure keeps the draft and identifies the first invalid field.
+
+Protect unsaved work before any command that would replace or destroy
+it. Offer to keep editing, discard or save where supported. A cancelled
+switch or failed save keeps the original. A feature may keep one draft.
+
+Reopening the same tool and version resumes the retained draft from any
+route, even after closing its panel, unless a different binding was
+requested. Compare source, layer key where relevant, scope, predicate
+and exact members. Identical counts alone are insufficient. A different
+binding or version starts a new setup, as does **Duplicate with changes**.
+
+**Bind each input independently.** State its source, role, scope and capture
+time. Invalidate outdated live values as soon as their inputs change.
+At submission, resolve and validate the requested values. Block if any
+required value is unavailable or still pending.
+
+| Binding | Consequence |
+| --- | --- |
+| Explicit | A raster checked for analysis remains included when hidden. |
+| Live | A tool using visible rasters follows visibility. A live map extent follows pans until Run tool. |
+| Captured | A raster download's Visible map area keeps the bounds at opening. A setup opened for selected polygons keeps the chosen IDs across later lassos. |
+| Submitted | Freeze the reviewed request, including tool version, source roles, area, predicates, dates, units, formula and parameters. A changed submission gets a new request ID. |
+
+State the effect before commitment. Map filters update automatically.
+**Apply filter** in Data tools updates the layer and inputs following
+its filter. It cannot rewrite a captured area. **Use filter** in Habitat
+preparation affects the next area. In a histogram's Polygon layer picker,
+keep the previous sample until a choice, even with one eligible layer.
+
+Bind Catalog vector inputs to immutable source and predicate descriptors.
+Never substitute display outlines or persist reusable geometry copies.
+A visible-only option selects sources in the UI. Analysis and Processing
+decide eligibility independently of visibility, rendering and GeoServer.
+
+**Preserve analytical meaning.** Keep each variable bound to its source
+through reordering and renaming. Derive provenance from the submitted
+settings and actual result. Keep source roles, sample location or bounds,
+requested and actual coverage, observation identity, units, precision,
+exclusions and aggregation consistent across plots, tables and downloads.
+Distinguish same-date measurements and zero from NoData. Three polygons
+can yield one combined distribution per raster or three separately
+identified statistics. Switching views cannot change the calculation.
+
+## Asynchronous work and recovery
+
+- **Separate acceptance from presentation.** Associate a response with its
+  workspace, subject and request. Apply a preview, error or navigation only
+  while the initiating view, input revision, intent and access still match.
+  Returning to the same layer after another edit is insufficient.
+  Cancel obsolete reads when supported. A late recommendation cannot
+  replace a newer draft.
+- **Preserve accepted work.** Record authorized updates against the original
+  job even after navigation. Older status reads cannot overwrite newer
+  decisions. Background completion updates status without opening a panel,
+  changing layers or replacing another result. Stopping observation can end
+  a view lease. Cancelling a retained run requires a separate command.
+- **Recover the original request.** When acceptance is uncertain, retain the
+  original request ID and payload within the permitted session. Reconcile
+  through the owner's supported recovery path. **Check run** can resend the
+  same request and start it if the original never arrived. A status read
+  cannot submit work. A definitive rejection permits correction, never a
+  silent retry. Checking March's download while viewing April must name
+  March and reuse only March's request.
+- **Trust the terminal outcome.** Request cancellation for the exact job.
+  Show cancelling until confirmed. Completion can win the race. Distinguish
+  failure, interruption, cancellation and expiry. Disable file actions
+  for expired outputs.
+- **Restore only permitted state.** Respect workspace preferences, personal
+  drawing storage, visitor boundaries, access and recovery lifetimes. A
+  visitor reset cannot change the published map. Reload may reconnect
+  eligible work. Never replay an old menu, gesture or focus request. Do
+  not assume drafts survive reload or copy credentials into workspace state.
+
+## Worked example
+
+1. Inspect raster A. Start Lasso features on polygon layer B. Open
+   and dismiss layer C's menu. Focus returns to C's trigger. A is still
+   current and the next drag selects features on B.
+2. Open a calculation for two selected polygons. Bind `a` to raster A and
+   enter `mean(a)`. Hide A, select another polygon and return to setup.
+   The formula still uses A and the two captured polygons.
+3. Submit once, start a new setup and return to an older histogram. When
+   the run finishes, its record identifies A, the original pair and the
+   mean. The histogram, new draft, pointer and focus remain as the user
+   left them.

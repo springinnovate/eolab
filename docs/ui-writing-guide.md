@@ -109,15 +109,16 @@ original features and fields. The file size limit is 1 GB.
 - In **Map layers**, show the source beside the layer type. Use **From catalog**,
   **Copied from catalog**, **From user upload**, **User drawing**, **Shared drawing**,
   **Result of a run** or **From published map**. A copy of an upload or a run
-  result keeps its original source label. Gray rows indicate hidden layers.
+  result keeps its original source label.
 - **Pan map** moves the view. Name the target of a zoom with **Zoom to layer**,
   **Zoom to feature**, **Zoom to selection** or **Zoom to filtered features**.
 - Use **Hide panel** on either open panel. Give the way back a destination,
   **Show map panel** or **Show tools**. Use **Panel fading** for the setting
   and **Idle opacity** for the amount that stays visible.
-- **Back** returns to the previous task. **Close** dismisses a window.
-  **Cancel** stops the current action. **Undo** reverses a completed change.
-  Say what someone can recover and how long the option lasts when it expires.
+- Name the destination after **Back**. Use **Close** for a window, **Cancel**
+  for abandoning the current action and **Undo** for reversing a completed
+  change. Distinguish **Cancel run** from stopping a status check. Name what
+  someone can recover and how long the option lasts when it expires.
 - Name what gets updated. **Refresh runs** updates run history. **Reload map**
   loads the map again. After a failed request, name what to retry, such as
   **Retry loading dates** or **Retry loading shared layers**.
@@ -127,9 +128,11 @@ original features and fields. The file size limit is 1 GB.
 In **Choose a tool**, name the task first. Use the short description to
 explain the gesture, the area or the question it answers.
 
-**Panels** lists work you can return to. **Open** beside a tool means choosing
-it resumes that panel. **Back** follows previous visits. **View runs** shows
-calculations and their results. Use **Esc to pan** for the map shortcut.
+**Panels** lists work you can return to. **Open** beside a tool means its
+panel can be resumed. Use **View result** for inspection and **Resume
+sampling** when the next map gesture will sample again. **View runs**
+shows calculations and their results. Use **Esc to pan** only when that
+is the next effect of Esc.
 
 | Tool | Description |
 | --- | --- |
@@ -170,8 +173,7 @@ keeps that name after the person moves the map.
 | **Matching features** | The features that meet the layer's filter. |
 | **Whole layer** | All features in the layer, including those outside a filter or selection. |
 
-Use **Polygon layer** for drawings too. Keep the current histogram until
-the person chooses a layer, even when only one is available.
+Use **Polygon layer** for drawings too.
 When several layers are available, distinguish the total available across
 layers from the count used for the chosen layer.
 
@@ -431,7 +433,7 @@ the following before publishing.
   repeated controls, as in **Edit filter** and **Edit filter for Rainfall**.
   Give icon buttons an action such as **Close AskEO**. Explain the
   effect of a shortcut when it matters. For example, with **Lasso features**
-  active and focus on the map, **Esc** returns to **Pan map** and keeps the
-  last completed selection.
+  waiting for the next stroke and focus on the map, **Esc** returns to
+  **Pan map** and keeps the last completed selection.
 - Do the result, chart, table and downloaded file agree on names, units,
   dates and which data they include?
