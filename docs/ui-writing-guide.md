@@ -1,8 +1,12 @@
 # EOLab UI writing guide
 
-Write for someone with a map open and a question about their data. Give them
-the words they need to choose an action, understand what it includes and
-recognize the result.
+Write for someone investigating their data. Give them the words they need
+to choose an action, understand what it includes and recognize the result.
+
+Use shared terms for the same concepts across workflows. Examples show
+how to name an effect wherever it occurs. They do not require a particular
+screen or route. Preserve scientific distinctions when simplifying a label.
+Check limits, dates and access promises against the responsible service.
 
 [Voice and names](#voice-and-names) · [Files](#files) ·
 [Catalog and map](#catalog-and-map) · [Map tools](#map-tools) ·
@@ -64,10 +68,11 @@ when the format helps identify it.
 
 **Downloading a raster**
 
-In **Map layers**, open the raster’s **More actions** menu and choose
-**Download**. The area choices are **Visible map area** (the view when the
-window opened), **Entire raster**, **Sampling box** and **Selected polygons**.
-Choose **Prepare GeoTIFF**, then **Download GeoTIFF** when the file is ready.
+Name the raster and area for **Download**. Distinguish **Visible map area**,
+**Entire raster**, **Sampling box** and **Selected polygons**. Say when
+the area was captured, for example “Area visible when you opened download
+settings.” Use **Prepare GeoTIFF** to start preparation. Use
+**Download GeoTIFF** when the file is ready.
 **Recent downloads** lists earlier requests. If the file exceeds 1 GB,
 use **Change area** to choose a smaller area.
 
@@ -79,9 +84,9 @@ leave the layer unchanged.
 
 **Downloading a GeoPackage layer**
 
-Use **Download** in the layer’s **More actions** menu. Use **Download whole
-layer** when a filter is active. Both save one GeoPackage with all the
-original features and fields. The file size limit is 1 GB.
+Use **Download** or, when a filter is active, **Download whole layer**.
+Both save one GeoPackage with all the original features and fields.
+The file size limit is 1 GB.
 
 ## Catalog and map
 
@@ -93,7 +98,7 @@ original features and fields. The file size limit is 1 GB.
 | **Dataset** | The data described in the Catalog. Use **Dataset details** for its description, coverage, dates and source. |
 | **Source** | The original data behind a layer or calculation. Name the source when origin, resolution or access affects the choice. |
 | **Provenance** | How a tool result or saved raster was made. Use this heading in run and layer details. |
-| **Source datasets** | The original Catalog datasets used in the calculation, including those used by earlier runs. Name each dataset once. Offer **Add to map** or **On map** beside each available dataset. |
+| **Source datasets** | The original Catalog datasets used in the calculation, including those used by earlier runs. Use **Add to map** for an available action and **On map** for membership. |
 | **Calculation settings** | The inputs and choices recorded for this result, such as a date range, statistic, area or heat map cutoffs. Include units. Identify private uploads here. |
 | **Layer** | One entry in **Map layers**, with its own name, visibility, style and filter. Two layers can use the same dataset. |
 | **Raster** | A grid of pixels. Name the value and unit a pixel represents. |
@@ -106,30 +111,31 @@ original features and fields. The file size limit is 1 GB.
 - **Duplicate layer** makes another map entry. **Rename layer** changes its
   label. **Restore original name** brings the source name back. Name the
   ordering rule in **Sort layers**, as in **Sort by layer type**.
-- In **Map layers**, show the source beside the layer type. Use **From catalog**,
+- Distinguish the source from the layer type. Use **From catalog**,
   **Copied from catalog**, **From user upload**, **User drawing**, **Shared drawing**,
   **Result of a run** or **From published map**. A copy of an upload or a run
-  result keeps its original source label. Gray rows indicate hidden layers.
+  result keeps its original source label.
 - **Pan map** moves the view. Name the target of a zoom with **Zoom to layer**,
   **Zoom to feature**, **Zoom to selection** or **Zoom to filtered features**.
-- Use **Hide panel** on either open panel. Give the way back a destination,
-  **Show map panel** or **Show tools**. Use **Panel fading** for the setting
-  and **Idle opacity** for the amount that stays visible.
-- **Back** returns to the previous task. **Close** dismisses a window.
-  **Cancel** stops the current action. **Undo** reverses a completed change.
-  Say what someone can recover and how long the option lasts when it expires.
+- Use **Hide panel** when the context identifies the panel. Name the
+  destination when bringing work back, for example **Show tools**. Use
+  **Panel fading** and **Idle opacity** for settings that control fading.
+- Name the destination after **Back**. Use **Close** for a window, **Cancel**
+  for abandoning the current action and **Undo** for reversing a completed
+  change. Distinguish **Cancel run** from stopping a status check. Name what
+  someone can recover and how long the option lasts when it expires.
 - Name what gets updated. **Refresh runs** updates run history. **Reload map**
   loads the map again. After a failed request, name what to retry, such as
   **Retry loading dates** or **Retry loading shared layers**.
 
 ## Map tools
 
-In **Choose a tool**, name the task first. Use the short description to
-explain the gesture, the area or the question it answers.
-
-**Panels** lists work you can return to. **Open** beside a tool means choosing
-it resumes that panel. **Back** follows previous visits. **View runs** shows
-calculations and their results. Use **Esc to pan** for the map shortcut.
+Name the task first. Use a short description to explain the gesture, area
+or question. **Open** alone is ambiguous when a person could view a result,
+resume editing or activate a tool. Use **View result** for inspection,
+**Resume tool setup** for editing and **Resume sampling** when the next map
+gesture will sample again. Use **Esc to pan** only when that is the next
+effect of Esc.
 
 | Tool | Description |
 | --- | --- |
@@ -170,8 +176,7 @@ keeps that name after the person moves the map.
 | **Matching features** | The features that meet the layer's filter. |
 | **Whole layer** | All features in the layer, including those outside a filter or selection. |
 
-Use **Polygon layer** for drawings too. Keep the current histogram until
-the person chooses a layer, even when only one is available.
+Use **Polygon layer** for drawings too.
 When several layers are available, distinguish the total available across
 layers from the count used for the chosen layer.
 
@@ -180,8 +185,10 @@ A lasso selects whole features that intersect the enclosed area and pass
 the filter.
 **Replace**, **Add** and **Remove** change membership. **Undo** restores
 the previous selection. **Clear selection** clears the chosen features.
-**Clear filter** removes the criteria. In **Filtered layers**, use
-**Edit filter** for the criteria and **Zoom to filtered features** for their extent.
+**Clear filter** removes the criteria. Use **Edit filter** for the criteria
+and **Zoom to filtered features** for their extent. Distinguish **Apply
+filter** to a layer from **Use filter** for the next analysis area. Name
+what will change when both are possible.
 
 Use **Lasso active** to mark the target layer. Show the selected total
 separately from the matches on the last lasso. For **Add** and **Remove**,
@@ -233,11 +240,10 @@ Use **Summary** for the main result, **Table** for the underlying rows and
   choose observations by their period end times, use **First period end (UTC)**
   and **Last period end (UTC)**. Explain that each period covers the time
   from its start up to, but excluding, its end.
-- Use **Save to Map layers** beside the date or time range. Explain that
-  the copy starts hidden. With **Remember your workspace** on, the copy
-  reopens in this browser for up to a year. Use **Saved · Private** for these
-  layers, including heat maps. After saving, link
-  **Map layers** to the copy so people can turn it on.
+- Use **Save to Map layers** for the chosen date or range. Explain that
+  the copy starts hidden and how to show it. With **Remember your workspace**
+  on, the copy reopens in this browser for up to a year. Use **Saved · Private**
+  for these layers, including heat maps.
 - Use the precision the data supports. Include units on axes, table headings
   and inputs. Write **12 mm**, **3.5 km**, **42 ha**, **80%** and
   **95th percentile**. Match the unit to the quantity, such as runoff depth
@@ -257,11 +263,11 @@ Use **Data tools** for the collection, **tool** for the task someone chooses,
 **Run tool** to start it and **View runs** for history and results. Use
 **model** when explaining a scientific model and its assumptions.
 
-Give each tool a short name people can scan. Use the setup title to spell
-out the calculation or output. Keep these pairs together when writing help
-or linking to a tool.
+Use a short name for scanning. Where more context is needed, spell out
+the calculation or output. Keep the two forms recognizable as the same
+task across search, setup, help and history.
 
-| In Data tools | In setup |
+| Short name | Calculation or output |
 | --- | --- |
 | Trace water flow | Upstream and downstream area |
 | Sediment delivery (InVEST SDR) | Map erosion and sediment delivery with InVEST SDR |
@@ -320,10 +326,9 @@ Use **Deleted** after removal.
 
 ## Drawings and sharing
 
-- Start a personal layer with **New drawing layer** in **Add data** under
-  **Drawing layers**. Change the label in **Map layers** with **Rename layer**
-  or **Restore original name**. Keep **Layer name**, **Polygon name** and
-  **Your name** distinct.
+- Use **New drawing layer** for a personal layer, **Rename layer** for
+  changing its label and **Restore original name** for resetting it.
+  Keep **Layer name**, **Polygon name** and **Your name** distinct.
 - **Edit geometry** starts a new polygon or lets the person select a saved
   polygon to reshape. **View polygons** opens the list of saved polygons.
 - Use **Close polygon** for a new outline and **Close and share** for a
@@ -336,8 +341,8 @@ Use **Deleted** after removal.
   Use **Delete drawing layer** for deleting the saved copy and offer
   **Download** before deletion.
 - Use **Download** for a drawing layer, even when a filter is active.
-  Explain in the dialog that the GeoJSON file includes all saved polygons,
-  including those hidden by a filter.
+  Explain that the GeoJSON file includes all saved polygons, including
+  those hidden by a filter.
 - Explain what **Share layer link** allows. For a personal drawing, anyone
   with the link can read all saved polygons, including hidden ones. The
   browser that created the drawing keeps editing rights.
@@ -384,7 +389,7 @@ key from one that supports analysis only and one that failed to load.
 
 ## AskEO
 
-When access is granted, open a new conversation with
+For a new conversation with access granted, use
 **What would you like to map, measure, or compare?** Use
 **Enter your question…** in the field and **Send question** on the action.
 **Waiting for an answer…** covers the wait until the answer starts.
@@ -431,7 +436,7 @@ the following before publishing.
   repeated controls, as in **Edit filter** and **Edit filter for Rainfall**.
   Give icon buttons an action such as **Close AskEO**. Explain the
   effect of a shortcut when it matters. For example, with **Lasso features**
-  active and focus on the map, **Esc** returns to **Pan map** and keeps the
-  last completed selection.
+  waiting for the next stroke and focus on the map, **Esc** returns to
+  **Pan map** and keeps the last completed selection.
 - Do the result, chart, table and downloaded file agree on names, units,
   dates and which data they include?

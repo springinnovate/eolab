@@ -49,6 +49,8 @@ Remediation mode implements one approved, bounded issue.
 In remediation mode:
 
 - Treat the current architecture and the approved issue as acceptance criteria.
+  For UI work, preserve engineering boundaries and use the UI specifications
+  to determine the intended presentation and behavior.
 - Do not broaden the issue into a repository-wide cleanup.
 - Do not perform adjacent findings merely because the same files are open.
 - Do not change an existing architectural boundary unless the issue explicitly
@@ -346,8 +348,10 @@ Audit CSS for:
 - inaccessible focus, disabled, busy, hidden, or error states;
 - responsive overflow or layout inconsistencies.
 
-Preserve cascade order, specificity, visual behavior, responsive behavior, and
-accessibility. Do not mass-reformat CSS while making a semantic change.
+For behavior-preserving cleanup, preserve cascade order, specificity,
+appearance and responsive behavior. An approved redesign can change layout,
+styles and breakpoints within scope. Maintain accessibility and verify
+unaffected surfaces. Do not mass-reformat CSS while making a semantic change.
 
 Do not introduce a CSS framework, CSS-in-JS system, naming convention rewrite,
 or wholesale stylesheet split as part of an ordinary cleanup issue.
@@ -390,7 +394,7 @@ affect layout, visibility, focus, or interaction.
 
 ## Documentation requirements
 
-Keep human-facing documentation in the README, limited to useful setup and
+Keep end-user documentation in the README, limited to useful setup and
 usage information. Link to configuration and executable examples instead of
 copying their contents. Do not create or maintain feature manuals,
 implementation recaps or change histories under `docs/` unless explicitly
@@ -425,9 +429,9 @@ Names and documentation must make sense to a developer reading the code:
 - Keep important contract details after the purpose. Explain concrete limits,
   session ownership, checksum contents, side effects, expiry and cancellation
   where relevant; do not replace those details with vague assurances.
-- Write documentation for its reader and the current behavior. Do not turn
-  README sections or docstrings into implementation plans, progress reports,
-  or narratives about how the code was generated.
+- Describe current behavior in the README and code documentation. The UI
+  specifications define the intended experience. Keep plans, progress
+  reports and generation history out of both.
 - Before renaming, trace callers, registration, serialization and public
   exports. Internal clarity must not silently change a supported API, CLI,
   environment setting, database field or wire format.
@@ -447,38 +451,61 @@ For JavaScript:
 Do not perform repository-wide docstring churn as part of an unrelated issue.
 Untouched undocumented code is a separate finding.
 
-## UI design and interaction
+## UI changes
 
-Every UI change must conform to [EOLab interface design](DESIGN.md).
-Read it before designing, implementing or reviewing a UI change. Apply its
-visual and interaction rules to the affected surfaces. Identify the relevant
-roles and check the applicable scenarios in its [review section](DESIGN.md#review).
-Report what was verified and what remains untested.
+Before designing, implementing or reviewing **any UI change**, read and
+apply the relevant sections of all three specifications. This file sets
+engineering boundaries, process and verification requirements.
 
-The inventory defines user-facing behavior. It does not require a shared
-implementation for each role. Keep feature-specific behavior with its owner
-and follow the dependency and consolidation rules above. When an approved
-change introduces a new interaction or changes a shared rule, update
-`DESIGN.md` in the same PR.
+| Question | Authority |
+| --- | --- |
+| Which states change, who decides, and what must survive? | [UI_ARCHITECTURE.md](UI_ARCHITECTURE.md) covers identity, transitions, commands and recovery. |
+| How should a person recognize and operate the control? | [DESIGN.md](DESIGN.md) covers component roles, control conventions, layout, density and visual states. |
+| What should a person read or hear? | [UI writing guide](docs/ui-writing-guide.md) covers terminology, labels, accessible names, help, messages, reports and instructions. |
 
-## UI wording and naming
+Read and apply the writing guide before adding, changing or reviewing any
+user-facing text, even outside the UI.
 
-Every agent must read and apply the [EOLab UI writing guide](docs/ui-writing-guide.md)
-before adding, changing or reviewing any user-facing text. This includes
-page and panel titles, headings, menu items, button and field labels,
-tooltips, help, status messages, errors, accessible names, reports and
-instructions for using the app. Check that the same terms carry through
-setup, results and downloads. Keep the guide current when introducing a
-shared term or changing what an existing term means.
+**For redesigns, begin with the user task.** Use the running application,
+code and tests to identify capabilities, scientific requirements and
+technical constraints. Widespread use, screenshots and passing tests alone
+give a UI convention no authority. Preserve meaningful tasks, scientific
+terms, computational correctness, access and recovery. Within scope,
+combine, split or replace views as needed. An arrangement that satisfies
+the specifications needs no exception simply because it differs from the
+current UI.
 
-Write for someone using the map. **Can someone new tell what this control
-does and what will happen next?** Name the action, its target and the scope
-that affects the result. Use help for details that change a decision. Give
-the cause of an error and a useful next step when known.
-
-Review the wording in the rendered UI with its surrounding controls and
-accessible names, including on narrow screens. Keep changes focused on the
-requested workflow.
+- Before implementation, name the applicable rules by section and the
+  relevant design roles in the architecture-impact statement. Identify
+  the owner, target, timing, changed and preserved state, and recovery.
+  Reuse the specified semantics across entry points. Shared behavior alone
+  does not justify shared code.
+- Evaluate navigation, hierarchy, language, layout, interaction and control
+  placement across the whole task. Trace any constraint to its owner. If a
+  view ties a capability to a panel or DOM location, separate that assumption
+  from the underlying contract. Seek approval before changing an engineering
+  boundary. A new presentation alone need not change one.
+- If a proposed change conflicts with a rule, stop that part and explain
+  the user need, affected workflows, alternative and trade-off. Obtain
+  explicit approval for a departure. Neither current behavior nor
+  implementation convenience changes a rule. Report unrelated discrepancies
+  separately. Reviewers must flag unapproved departures.
+- When an approved change introduces or revises a shared rule, role or
+  term, update its owning specification in the same PR. Give a contrasting
+  example where needed. Record the justification and scope of any approved
+  exception in the PR. Never weaken a specification to fit an implementation.
+- Add or extend regression tests for important interaction invariants at
+  their owner and across affected entry points. Assert what changed **and**
+  what was preserved. Cover invalid targets, cancellation and delayed
+  responses where relevant. Check scientific values, units and inclusion.
+  If a test requires a layout or route the redesign replaces, identify the
+  guarantee it protected and prove it through the new UI. Retain checks
+  for accessibility, safety and scientific outcomes.
+- Check the rendered controls together, including keyboard operation,
+  visible focus, accessible names, long labels, text zoom, narrow layouts
+  and applicable loading, empty, error, read-only and restricted states.
+  Verify wording from setup through results and downloads. Report evidence
+  and untested cases in the PR.
 
 ## Check that the app gives users the right result
 
