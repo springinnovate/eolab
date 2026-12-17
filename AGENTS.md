@@ -447,6 +447,20 @@ For JavaScript:
 Do not perform repository-wide docstring churn as part of an unrelated issue.
 Untouched undocumented code is a separate finding.
 
+## UI design and interaction
+
+Every UI change must conform to [EOLab interface design](DESIGN.md).
+Read it before designing, implementing or reviewing a UI change. Apply its
+visual and interaction rules to the affected surfaces. Identify the relevant
+roles and check the applicable scenarios in its [review section](DESIGN.md#review).
+Report what was verified and what remains untested.
+
+The inventory defines user-facing behavior. It does not require a shared
+implementation for each role. Keep feature-specific behavior with its owner
+and follow the dependency and consolidation rules above. When an approved
+change introduces a new interaction or changes a shared rule, update
+`DESIGN.md` in the same PR.
+
 ## UI wording and naming
 
 Every agent must read and apply the [EOLab UI writing guide](docs/ui-writing-guide.md)
