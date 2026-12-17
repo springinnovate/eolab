@@ -101,7 +101,7 @@ def store(request: pytest.FixtureRequest) -> PostgresJobStore:
     result.migrate()
     with psycopg.connect(dsn) as connection:
         connection.execute(
-            "TRUNCATE processing.habitat_preparation_selections, processing.input_files, processing.job_inputs, processing.view_leases, processing.job_subscribers, processing.job_turns, processing.transfers, processing.jobs, processing.calculation_results, processing.inputs"
+            "TRUNCATE processing.worker_report, processing.habitat_preparation_selections, processing.input_files, processing.job_inputs, processing.view_leases, processing.job_subscribers, processing.job_turns, processing.transfers, processing.jobs, processing.calculation_results, processing.inputs"
         )
         connection.execute(
             "UPDATE processing.scheduling_state SET next_opportunity=0, waiting_job=NULL, handoff_until=NULL"
@@ -958,6 +958,10 @@ def test_worker_composition_requires_only_catalog_and_processing_configuration(
         return
     asyncio.run(composition.run_processing_worker())
     assert len(composed_workers) == 2
+    with psycopg.connect(store.conninfo) as db:
+        assert db.execute(
+            "SELECT cardinality(check_in_ages) FROM processing.worker_report"
+        ).fetchall() == [(2,)]
     assert composed_workers[0].native is not composed_workers[1].native
     assert cleanup_locks[0] is cleanup_locks[1]
     assert store._pool.closed

@@ -91,7 +91,7 @@ test("saved-layer recovery stays outside every capability-disabled workspace", (
     assert.equal(countMarkupId("show-unavailable-map-layers"), 1);
 });
 
-test("the sidebar keeps catalog and rendering diagnostics behind one footer action", () => {
+test("the sidebar groups Catalog, GeoServer and Processing behind System status", () => {
     const panel = requireElementRange("control-panel");
     const operationalStatus = requireElementRange(
         "eomap-operational-status-region"
@@ -111,9 +111,9 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
     assert.doesNotMatch(panel.source, /role="tab(?:list|panel)?"/);
     assert.match(
         panel.source,
-        /id="toggle-operational-status"[^>]*aria-label="Catalog &amp; rendering"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>/s
+        /id="toggle-operational-status"[^>]*aria-label="System status"[^>]*aria-controls="eomap-operational-status-body"[^>]*aria-expanded="false"[^>]*>/s
     );
-    assert.match(toggle.source, /<svg[^>]*aria-hidden="true".*?<\/svg>.*?Catalog &amp; rendering.*?<svg[^>]*class="map-panel-icon status-chevron"/s);
+    assert.match(toggle.source, /<svg[^>]*aria-hidden="true".*?<\/svg>.*?System status.*?<svg[^>]*class="map-panel-icon status-chevron"/s);
     assert.match(requireElementRange("eomap-operational-status-body").source, /id="app-version"/);
     assert.match(
         panel.source,
@@ -139,7 +139,9 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(header.source, /class="panel-header-actions"/);
     assert.doesNotMatch(MARKUP, /Earth observation workspace|operational-status-heading/);
     assert.ok(header.end < status.start);
-    for (const id of ["catalog-state-announcement", "rendering-state-announcement"]) {
+    assert.match(body.source, /id="system-state".*id="rendering-diagnostics".*id="processing-status"/s);
+    assert.ok(requireElementRange("processing-notice").end < body.start);
+    for (const id of ["catalog-state-announcement", "rendering-state-announcement", "processing-state-announcement"]) {
         const announcement = requireElementRange(id);
         assert.ok(status.start < announcement.start && announcement.end < body.start);
         assert.match(announcement.source, /role="status"[^>]*aria-live="polite"/s);

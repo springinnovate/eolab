@@ -17,6 +17,7 @@ from eolab_app.processing.models import (
     JobSubmission,
     ProcessingError,
     JobInputFile,
+    QueueActivity,
 )
 
 
@@ -82,6 +83,32 @@ class JobWakeup(Protocol):
 
 class JobStore(Protocol):
     """Persist Processing jobs and enforce ownership, execution slots and renewable leases."""
+
+    def read_queue_activity(self) -> QueueActivity:
+        """Return shared counts and the latest aggregate Processing worker report.
+
+        Returns:
+            Browser-safe diagnostics across all sessions.
+
+        Raises:
+            ProcessingError: If the database cannot supply the snapshot.
+        """
+        ...
+
+    def record_worker_report(
+        self, check_in_ages: list[float], memory_bytes: int | None, cpu_cores: float | None
+    ) -> None:
+        """Replace the current worker observation without changing any jobs.
+
+        Args:
+            check_in_ages: Seconds since each loop last checked the queue or its job.
+            memory_bytes: Container memory charge, if available.
+            cpu_cores: Average CPU cores used by the container, if available.
+
+        Raises:
+            ProcessingError: If the database cannot save the observation.
+        """
+        ...
 
     def active_input_uploads(self) -> set[str]:
         """Return upload and saved raster tokens needed by unfinished computations.

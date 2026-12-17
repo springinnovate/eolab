@@ -592,7 +592,7 @@ export class RenderingDiagnosticsPoller {
      *
      * @param {Object} mode Current polling mode.
      * @param {boolean} mode.pageVisible Whether the document is visible.
-     * @param {boolean} mode.expanded Whether Catalog & rendering is open.
+     * @param {boolean} mode.expanded Whether System status is open.
      * @param {boolean} [mode.loading] Whether map layers are loading.
      * @return {void}
      */
