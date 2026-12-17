@@ -373,6 +373,14 @@ def test_complementary_inputs_in_one_answer() -> None:
                     "version": "5.0.0",
                 }
             }
+            search = next(
+                tool for tool in body["tools"] if tool["name"] == "search_catalog"
+            )
+            guidance = search["description"]
+            assert "Same filters? List alternatives in one query" in guidance
+            assert "10 words total" in guidance
+            assert "Split per-term counts/comparisons" in guidance
+            assert "Page or retry rare terms alone" in guidance
         if len(results) < len(calls):
             name, args = calls[len(results)]
             output = {

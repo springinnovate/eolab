@@ -25,7 +25,7 @@ from eolab_app.ask import (
     AskWorkspace,
     ShownDataset,
 )
-from eolab_app.ask_discovery import AskDiscovery, AskUploadPolicy
+from eolab_app.ask_discovery import AskDiscovery, AskUploadPolicy, SearchDatasets
 from eolab_app.catalog.data_permissions import CatalogIdentity
 
 RASTER = "eolab-mounted-geotiffs"
@@ -146,9 +146,26 @@ def scripted_summary(pages: list[dict[str, Any]], concise: bool) -> str:
     return "\n".join(lines)
 
 
+def title_matches(title: str, predicate: dict[str, Any]) -> bool:
+    """Evaluate the fixture's literal search against its only indexed field.
+
+    Args:
+        title: Dataset title in the synthetic Catalog.
+        predicate: CQL2 search for words within a phrase or alternative phrases.
+
+    Returns:
+        Whether any phrase has all its words in the title.
+    """
+    clauses = predicate["args"]
+    if predicate["op"] == "like":
+        return clauses[1]["args"][0].strip("%") in title.lower()
+    combine = {"and": all, "or": any}[predicate["op"]]
+    return combine(title_matches(title, clause) for clause in clauses)
+
+
 async def run_inventory(
     question: str,
-    terms: tuple[str, ...],
+    terms: tuple[str | list[str], ...],
     catalog: dict[CatalogIdentity, tuple[str, str]] = CATALOG,
     history: tuple[AskMessage, ...] = (),
     *,
@@ -159,7 +176,8 @@ async def run_inventory(
 
     Args:
         question: Current question, sent separately from earlier answers.
-        terms: Literal queries to search in order. An empty query lists the Catalog.
+        terms: Queries in order. Lists combine alternatives and an empty query
+            lists the Catalog.
         catalog: Synthetic identities mapped to public titles and descriptions.
         history: Earlier messages and bounded citation hints from this map.
         semantic: Ask for related datasets alongside each literal search.
@@ -185,14 +203,6 @@ async def run_inventory(
         body = json.loads(request.content)
         if request.url.host == "catalog":
             assert request.url.path == "/search"
-            words = []
-            if "filter" in body:
-                predicate = body["filter"]
-                clauses = predicate["args"] if predicate["op"] == "and" else [predicate]
-                words = [
-                    clause["args"][0]["args"][1]["args"][0].strip("%")
-                    for clause in clauses
-                ]
             rows = [
                 {
                     "collection": collection,
@@ -200,7 +210,7 @@ async def run_inventory(
                     "properties": {"title": title, "description": description},
                 }
                 for (collection, item_id), (title, description) in catalog.items()
-                if all(word in title.lower() for word in words)
+                if ("filter" not in body or title_matches(title, body["filter"]))
                 and ("ids" not in body or item_id in body["ids"])
                 and ("collections" not in body or collection in body["collections"])
             ]
@@ -347,12 +357,68 @@ def test_river_flood_inventory() -> None:
 
 def test_wildfire_inventory() -> None:
     """Combine fire and burned-area results, counting the shared season once."""
-    turn = asyncio.run(
-        run_inventory(
-            "List global fire risk and burned area datasets.", ("fire", "burn")
-        )
-    )
+    question = "List global fire risk and burned area datasets."
+    turn = asyncio.run(run_inventory(question, ("fire", "burn")))
     check_inventory(turn, {"wildfire": FIRES})
+    combined = asyncio.run(run_inventory(question, (["fire", "burn"],)))
+    check_inventory(combined, {"wildfire": FIRES})
+    assert combined.calls == 2 and turn.calls == 3
+    assert combined.evidence == turn.evidence == FIRES | {(RASTER, "local")}
+
+    # A page of common regional hits pushes the burned-area data onto page two.
+    crowded = {
+        **{
+            (RASTER, f"local-{i}"): ("Fire weather", "Regional wildfire")
+            for i in range(8)
+        },
+        **CATALOG,
+    }
+    paged = asyncio.run(
+        run_inventory(question, (["fire", "burn"],), crowded, context_tokens=32768)
+    )
+    check_inventory(paged, {"wildfire": FIRES})
+    assert paged.calls == 3
+
+
+def test_wildfire_counts() -> None:
+    """Distinguish the number of distinct matches from each term's count."""
+
+    def catalog(request: httpx2.Request) -> httpx2.Response:
+        """Return matching public titles for an exact inventory.
+
+        Args:
+            request: Catalog query generated for the requested terms.
+
+        Returns:
+            One complete page of matching datasets.
+        """
+        predicate = json.loads(request.content)["filter"]
+        rows = [
+            {"collection": collection, "id": key, "properties": {"title": title}}
+            for (collection, key), (title, _) in CATALOG.items()
+            if title_matches(title, predicate)
+        ]
+        return httpx2.Response(200, json={"features": rows, "links": []})
+
+    async def exercise() -> None:
+        """Count the shared fire season once in the union and once per term."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(catalog)
+        ) as client:
+            discovery = AskDiscovery(
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                AsyncMock(),
+                AskUploadPolicy(7, 10, 10, 1, 10),
+            )
+            for query, expected in ((["fire", "burn"], 6), ("fire", 4), ("burn", 3)):
+                counts = await discovery.search(
+                    SearchDatasets(query=query, group_by="kind")
+                )
+                assert counts["total"] == expected
+
+    asyncio.run(exercise())
 
 
 def test_global_hazards_followup() -> None:
