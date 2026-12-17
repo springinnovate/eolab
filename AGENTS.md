@@ -49,6 +49,8 @@ Remediation mode implements one approved, bounded issue.
 In remediation mode:
 
 - Treat the current architecture and the approved issue as acceptance criteria.
+  For UI work, preserve engineering boundaries and use the UI specifications
+  to determine the intended presentation and behavior.
 - Do not broaden the issue into a repository-wide cleanup.
 - Do not perform adjacent findings merely because the same files are open.
 - Do not change an existing architectural boundary unless the issue explicitly
@@ -346,8 +348,10 @@ Audit CSS for:
 - inaccessible focus, disabled, busy, hidden, or error states;
 - responsive overflow or layout inconsistencies.
 
-Preserve cascade order, specificity, visual behavior, responsive behavior, and
-accessibility. Do not mass-reformat CSS while making a semantic change.
+For behavior-preserving cleanup, preserve cascade order, specificity,
+appearance and responsive behavior. An approved redesign can change layout,
+styles and breakpoints within scope. Maintain accessibility and verify
+unaffected surfaces. Do not mass-reformat CSS while making a semantic change.
 
 Do not introduce a CSS framework, CSS-in-JS system, naming convention rewrite,
 or wholesale stylesheet split as part of an ordinary cleanup issue.
@@ -425,9 +429,9 @@ Names and documentation must make sense to a developer reading the code:
 - Keep important contract details after the purpose. Explain concrete limits,
   session ownership, checksum contents, side effects, expiry and cancellation
   where relevant; do not replace those details with vague assurances.
-- Write documentation for its reader and the current behavior. Do not turn
-  README sections or docstrings into implementation plans, progress reports,
-  or narratives about how the code was generated.
+- Describe current behavior in the README and code documentation. The UI
+  specifications define the intended experience. Keep plans, progress
+  reports and generation history out of both.
 - Before renaming, trace callers, registration, serialization and public
   exports. Internal clarity must not silently change a supported API, CLI,
   environment setting, database field or wire format.
@@ -462,11 +466,25 @@ engineering boundaries, process and verification requirements.
 Read and apply the writing guide before adding, changing or reviewing any
 user-facing text, even outside the UI.
 
+**For redesigns, begin with the user task.** Use the running application,
+code and tests to identify capabilities, scientific requirements and
+technical constraints. Widespread use, screenshots and passing tests alone
+give a UI convention no authority. Preserve meaningful tasks, scientific
+terms, computational correctness, access and recovery. Within scope,
+combine, split or replace views as needed. An arrangement that satisfies
+the specifications needs no exception simply because it differs from the
+current UI.
+
 - Before implementation, name the applicable rules by section and the
   relevant design roles in the architecture-impact statement. Identify
   the owner, target, timing, changed and preserved state, and recovery.
-  Reuse established semantics across entry points. Shared behavior alone
+  Reuse the specified semantics across entry points. Shared behavior alone
   does not justify shared code.
+- Evaluate navigation, hierarchy, language, layout, interaction and control
+  placement across the whole task. Trace any constraint to its owner. If a
+  view ties a capability to a panel or DOM location, separate that assumption
+  from the underlying contract. Seek approval before changing an engineering
+  boundary. A new presentation alone need not change one.
 - If a proposed change conflicts with a rule, stop that part and explain
   the user need, affected workflows, alternative and trade-off. Obtain
   explicit approval for a departure. Neither current behavior nor
@@ -480,6 +498,9 @@ user-facing text, even outside the UI.
   their owner and across affected entry points. Assert what changed **and**
   what was preserved. Cover invalid targets, cancellation and delayed
   responses where relevant. Check scientific values, units and inclusion.
+  If a test requires a layout or route the redesign replaces, identify the
+  guarantee it protected and prove it through the new UI. Retain checks
+  for accessibility, safety and scientific outcomes.
 - Check the rendered controls together, including keyboard operation,
   visible focus, accessible names, long labels, text zoom, narrow layouts
   and applicable loading, empty, error, read-only and restricted states.

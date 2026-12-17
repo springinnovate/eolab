@@ -1,26 +1,124 @@
 # EOLab interface design
 
-EOLab is a scientific map workspace. Keep the map, layer stack and current
-task usable together. Before acting, a person should be able to tell **what
-will change, which objects it affects, when it takes effect and how to
-recover**.
+Design EOLab as one scientific GIS workspace. People need to find data,
+compare layers, define an analysis and interpret its results without
+losing track of the subject. Before acting they should know **what will
+change, which objects it affects, when it takes effect and how to recover**.
 
-[Implementation boundaries](#implementation-boundaries) ·
 [Workspace](#workspace) · [Visual rules](#visual-rules) ·
+[Implementation boundaries](#implementation-boundaries) ·
 [Foundational roles](#foundational-roles) · [Compositions](#compositions)
 
-Use these roles and presentation rules across the map, published views,
-narrow layouts, dialogs and administration. A control expresses the effect
-defined in [UI_ARCHITECTURE.md](UI_ARCHITECTURE.md). Make different
-consequences distinguishable before activation.
+These are design targets for new and redesigned workflows, including
+published maps, administration and narrow layouts. The roles describe
+controls and combinations without requiring a particular set of screens.
+Choose the arrangement that makes the effects in
+[UI_ARCHITECTURE.md](UI_ARCHITECTURE.md) easiest to predict. Keep control
+meanings consistent. Adapt layout and density to the task, available space
+and input method.
+
+## Workspace
+
+Organize work around the object, question and decision. Combine steps
+that need the same evidence. Separate actions with different targets,
+lifetimes or consequences. A workflow can move between surfaces, share
+one with another task or lose a redundant navigation step entirely.
+
+### Hierarchy and placement
+
+- **Give the evidence room.** For repeated map inspection, consider an
+  object browser on the left, the map in the center and a stable inspector
+  on the right. For comparing runs, a wide plot or table can take the
+  main area. Keep source, scope, units and a direct return to the map in
+  reach. Adapt the arrangement as available space changes.
+- **Put commands where their scope is clear.** Workspace actions stay in
+  stable locations. Put object actions with the object, gesture controls
+  near the map and commit actions with the inputs being committed. Keep
+  frequent actions visible and keyboard accessible. Group occasional
+  commands by purpose. Keep destructive commands distinct from dismissal.
+- **Keep related work reachable.** Offer direct access to the active tool,
+  unfinished work and results. A person comparing samples should be able
+  to change the inspected layer without reopening a tool directory.
+  On narrow screens prioritize the working surface, its target and a
+  named return path.
+- **Spend space on distinctions.** Lead with the subject and primary
+  value or choice. Show the date, source, filter or count that tells two
+  similar objects apart. Put secondary settings and explanations behind
+  disclosure. Keep warnings and scope changes visible before commitment.
+
+### Show independent states
+
+| Where | What to make visible |
+| --- | --- |
+| Map layers | Highlight the current copy. Show a separate focus ring. A crossed eye and accessible name identify a hidden layer. Keep it readable and distinguish it from a disabled action. |
+| Catalog | Use **On map** for retained copies. Show how many are visible, for example **2 on map · 1 visible**. Name the copy a command affects. |
+| Inspector and task | Identify the inspected object in the heading. Keep the tool target near the map gesture and each input's inclusion and capture timing beside the choice. |
+| Results | Show the sample or run, its scope and freshness alongside the presentation choice. Keep units, precision and full values accessible across views. |
+
+### Choose a surface
+
+| Need | Use |
+| --- | --- |
+| Inspect or edit repeatedly alongside the work | A persistent region with a stable subject and a way to return |
+| Compare many values, dates or runs | Give the plot or table room for aligned comparison, with the relevant controls nearby |
+| Reveal optional settings under the same heading | An expandable section. Keep independent sections open together. |
+| Navigate to deeper details | A named destination with a trailing right chevron and a return action |
+| Choose a value | Visible choices for a short set, a dropdown for a finite list or a searchable field for many values |
+| Execute one predictable command | A verb-labeled button. Keep frequent actions visible. |
+| Offer secondary commands for an object | A visible More actions button and the equivalent contextual menu where supported |
+| Edit a few anchored values | A popover with an explicit live or staged effect |
+| Resolve a blocking decision or finish a bounded transaction | A dialog with a clear consequence and exit. Keep routine inspection nonmodal. |
+
+## Visual rules
+
+- **Density.** Use aligned rows, split panes, compact toolbars, ruled
+  sections and shared label and value columns. Align repeated icons and
+  controls even when a row lacks an action. Use indentation for hierarchy.
+  Avoid nested cards, decorative gradients, oversized headings and large
+  empty margins. Reserve ramps and gradients for data encodings.
+- **States.** Keep hover, press, current row, checked, mixed, hidden,
+  read-only, disabled, pending, invalid and stale distinguishable. Pair
+  color with shape, label or state. A persistent selection edge and a
+  separate focus ring can coexist. Reserve scientific color scales for
+  data. Identify selected features outside the map and on it where possible.
+- **Commands.** A filled button marks at most one principal action in
+  the current context. Use a verb and target for immediate actions. Append
+  an ellipsis to the base label when completion needs further input or
+  confirmation. Three horizontal dots alone mean **More actions**.
+  A leading chevron points right when collapsed and down when expanded.
+  A trailing down arrow inside a choice field opens its choices.
+- **Access.** Provide keyboard access and visible focus. Keep a visible
+  route to contextual and drag actions. Use native controls where possible.
+  Label icon buttons and give repeated controls a target.
+- **Feedback.** Show loading, empty, no matches, access required, partial,
+  stale, failed and ready states distinctly. Explain unavailable actions
+  where a person can resolve them. Keep errors near the cause with a next
+  step. Identify older results while replacements load. Do not show a
+  successful empty result as a failure.
+
+### Desktop scale
+
+Use these defaults in CSS pixels at normal zoom. Scale text with user
+settings. Grow rows and targets for wrapping, zoom and input method.
+Use shared styles that achieve these targets. Gain space by removing
+redundant controls before reducing type size.
+
+| Element | Default |
+| --- | --- |
+| Type | System sans, regular 400 and semibold 600. Use tabular numbers for measurements and monospace for expressions. |
+| Font size and line height | 13/18 for controls and values, 12/16 for supporting text, 14/20 for section titles, 16/22 for window titles. |
+| Spacing | 4 between icon and label, 8 between controls, 12 inset, 16 between sections or per hierarchy level. |
+| Rows and targets | 28 minimum for controls and single rows, 44 for two lines. Compact rows may use 24 for fine pointers. Give coarse pointers at least 44 × 44. |
+| Icons and edges | 16 px glyphs in full control targets, 1 px separators, 2 px focus rings visible over imagery, square pane edges. |
+| Alignment | Align labels and editors across rows. Right-align comparable numbers and put units beside fields or in column headings. |
 
 ## Implementation boundaries
 
-**A canonical design component describes what a person can expect.**
-The names below are vocabulary for design and review. They prescribe no
-class names, imports, inheritance hierarchy, framework or count of modules.
-Several implementations can satisfy one design rule. A single view can
-combine several roles. A native control often meets the whole requirement.
+Role names describe what a person should recognize. No corresponding
+class, module or framework is required. A native control can fulfill a
+role. Independent implementations can honor the same design. A shared
+surface can present operations from multiple owners without taking over
+their policies.
 
 ### Four cases where the distinction matters
 
@@ -28,14 +126,13 @@ combine several roles. A native control often meets the whole requirement.
 | --- | --- | --- | --- |
 | `ObjectTree` | `LayerTree` in Map layers | Row geometry, identity cues, focus, disclosure and action placement | Map layer keys, drawing order, visibility, inline rename, style, lasso target, undo and available actions |
 | `ObjectTree` | `CatalogTree` or flat Catalog results | The same row conventions wherever the same affordance appears | Catalog identity, search, grouping, paging, access keys, loading, retry, dataset details and Add to map |
-| `InspectorPanel` | `LayerInspector` | Named subject, dock placement, heading, sections, focus return and visible apply policy | Style previews, eligible fields, validation, drafts, source reads and recovery when the layer disappears |
+| `InspectorPanel` | `LayerInspector` | Named subject, consistent heading, grouping, focus return and visible apply policy | Style previews, eligible fields, validation, drafts, source reads and recovery when the layer disappears |
 | `DataTable` | `StatisticsTable` | Headers, units, alignment, focus, sort cues and access to full values | Statistic definitions, sample identity, missing values, precision, valid comparisons, matrix layout and CSV semantics |
 
-These feature names are examples. They are valid local names. **Keep the
-Catalog and layer stack implementations independent.** A Catalog item can
-have two map copies with different names, filters and visibility. A rename
-belongs to one copy. A search refresh belongs to the Catalog. Neither
-operation can safely use a shared row index or display name as identity.
+Catalog and layer controls can appear together. Keep their implementations
+independent. One dataset can have two map copies with different names,
+filters and visibility. Renaming belongs to a copy. Searching belongs to
+the Catalog.
 
 A flat list of results with buttons can use ordinary list and button
 semantics. A nested collection with tree navigation needs the corresponding
@@ -54,88 +151,19 @@ models while their headings, values and units line up the same way.
 1. **Name the promise.** Identify the target, gesture, result, timing, focus
    destination and recovery. Reuse an existing role when these match.
    A new workflow or noun alone does not justify a new design role.
-2. **Start with the smallest fit.** Prefer native semantics, existing style
-   tokens, icons and tested controls. Compose them locally. An icon-only
-   or destructive action is still an `ActionButton`.
+2. **Start with the smallest fit.** Prefer native semantics and compose
+   controls locally. An icon-only or destructive action is still an
+   `ActionButton`.
 3. **Share software on evidence.** Look for callers with matching
    semantics under the engineering rules. Keep separate implementations
    when sharing requires feature switches, incompatible flags or callbacks
    that override selection, loading or commit policy. A little repeated
    markup can be clearer. Common scenarios can test both implementations.
 
-The [Catalog result](frontend/src/catalog-result-view.js) and
-[Map layers row](frontend/src/map-layers/layer-stack-view.js) illustrate
-separate ownership. For a narrower example of reuse, the
-[vector filter controls](frontend/src/vector/filter-controls.js) let
-people enter conditions across workflows. Each workflow still states
-when the filter applies and what it changes.
-
 A `CommandMenu` lists commands. `ContextMenu` describes opening it for
 an object, for example with right-click or Shift+F10. Keep a visible
 **More actions** route. A group of settings with sliders and editable
 fields belongs in a section or popover.
-
-## Workspace
-
-In the full desktop map layout, keep the object browser on the left, the
-map in the center and the inspector or active task in a stable right dock.
-Keep workspace status at the edge. Tabs switch peer views and sections
-reveal detail. On narrow screens, show one pane at a time with a named
-way back. Keep the active tool and its target identifiable on the map.
-
-### Show independent states
-
-| Where | What to make visible |
-| --- | --- |
-| Map layers | Highlight the current copy. Give keyboard focus a separate ring. Gray hidden rows and expose eye state in text or the accessible name. A hidden row can still be current. |
-| Catalog | Use **On map** for retained copies. Show how many are visible, for example **2 on map · 1 visible**. Name the copy a command affects. |
-| Inspector and task | Identify the inspected object in the heading. Keep the tool target near the map gesture and each input's inclusion and capture timing beside the choice. |
-| Results | Show the sample or run, its scope and freshness alongside the presentation choice. Keep units, precision and full values accessible across views. |
-
-### Choose a surface
-
-| Need | Use |
-| --- | --- |
-| Work alongside the map, inspect repeatedly or return to a task | A persistent panel with a stable title and a way to reopen it |
-| Reveal optional settings under the same heading | An expandable section. Keep independent sections open together. |
-| Navigate to deeper details | A named destination with a trailing right chevron and a return action |
-| Choose a value | Visible choices for a short set, a dropdown for a finite list or a searchable field for many values |
-| Execute one predictable command | A verb-labeled button. Keep frequent actions visible. |
-| Offer secondary commands for an object | A visible More actions button and the equivalent contextual menu where supported |
-| Edit a few anchored values | A popover with an explicit live or staged effect |
-| Resolve a blocking decision or finish a bounded transaction | A dialog with a clear consequence and exit. Keep routine inspection nonmodal. |
-
-## Visual rules
-
-- **Density.** Use aligned rows, split panes, compact toolbars, ruled
-  sections and shared label and value columns. Align repeated icons and
-  controls even when a row lacks an action. Use indentation for hierarchy.
-  Avoid nested cards, decorative gradients, oversized headings and large
-  empty margins. Reserve ramps and gradients for data encodings.
-- **Type and spacing.** Follow the [workspace tokens](frontend/src/style.css).
-  Use `--font-sans` with `--font-size-ui` for controls and `--font-size-support`
-  for supporting text. Use weight for small headings. Match peer row height,
-  padding, icon size and indentation. Reuse existing values before adding
-  a new one. Allow text zoom, long names and larger touch targets.
-- **States.** Distinguish hover, focus, current row, pressed, checked,
-  mixed, hidden, read-only, disabled, busy, invalid and stale. Use
-  `--surface-selected` for the current row and `--focus-ring` for keyboard
-  focus. Pair color with a shape, label or state. Keep scientific color
-  scales separate from UI emphasis.
-- **Commands.** A filled button marks at most one principal action in
-  the current context. Use a verb and target for immediate actions. Append
-  an ellipsis to the base label when completion needs further input or
-  confirmation. Three horizontal dots alone mean **More actions**.
-  A leading chevron points right when collapsed and down when expanded.
-  A trailing down arrow inside a choice field opens its choices.
-- **Access.** Provide keyboard access and visible focus. Keep a visible
-  route to contextual and drag actions. Use native controls where possible.
-  Label icon buttons and give repeated controls a target.
-- **Feedback.** Show loading, empty, no matches, access required, partial,
-  stale, failed and ready states distinctly. Explain unavailable actions
-  where a person can resolve them. Keep errors near the cause with a next
-  step. Identify older results while replacements load. Do not show a
-  successful empty result as a failure.
 
 ## Foundational roles
 
@@ -210,7 +238,7 @@ replace a source, a calculation or a lifecycle contract.
 
 | Pattern | Presentation |
 | --- | --- |
-| `InspectorPanel` | Show the current object in Properties. Keep the subject, return path and edit state visible. |
+| `InspectorPanel` | Present properties for a named object. Keep the subject, return path and edit state visible. |
 | `PropertyEditor` | Group labeled fields for one named target. Distinguish live updates from previews and staged edits. Provide Apply or Save and a way to discard staged edits. |
 | `RecordNavigator` | Show position in a named set. Previous and Next preserve its membership, query and order. Distinguish these from Back and Undo. |
 | `ImportPreview` | Identify the target, mapping, rejected records and replacement effect. Apply only the reviewed changes. Discard leaves existing data intact. |
@@ -223,7 +251,7 @@ replace a source, a calculation or a lifecycle contract.
 | Pattern | Presentation |
 | --- | --- |
 | `MapViewport` | Show spatial feedback, scale and position for the active gesture. Keep the map usable while inspecting. |
-| `ToolSelector` | Indicate the active pointer mode, its target and a way out. Choosing an operation such as Add within Lasso features changes how that tool works. |
+| `ToolSelector` | Indicate the active pointer mode, target and exit. Distinguish the tool from a choice within it, such as Add within Lasso features. |
 | `MapToolPrompt` | State the active tool, target, next gesture and exit while needed. Update with the gesture. Keep it clear of the work and driven by the same mode as the selector. |
 | `SourcePicker` | Answer “Which dataset or layer?” Distinguish copies, units and eligibility. Preserve an unavailable choice until deliberate replacement. |
 | `ScopeEditor` | Answer “Which area or records, and when are they fixed?” Offer supported choices only. Name the source, count and capture timing. Use a task label such as Analysis area. |
