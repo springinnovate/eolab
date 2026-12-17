@@ -702,7 +702,10 @@ class AskAdviser:
         )
 
         def encode_request(inputs: list[dict[str, Any]]) -> bytes:
-            """Serialize a candidate request for sizing and dispatch.
+            """Prepend server rules once and count them in every candidate request.
+
+            Keep the stable developer message outside prunable history and
+            untrusted lookup evidence, including on a forced final answer.
 
             Args:
                 inputs: Messages and optional lookup exchanges for this attempt.
@@ -714,7 +717,10 @@ class AskAdviser:
                 ValueError: The request contains a non-finite number.
             """
             return json.dumps(
-                {**request, "input": inputs},
+                {
+                    **request,
+                    "input": [{"role": "developer", "content": INSTRUCTIONS}, *inputs],
+                },
                 ensure_ascii=False,
                 allow_nan=False,
                 separators=(",", ":"),
@@ -735,7 +741,7 @@ class AskAdviser:
 
         request["tool_choice"] = "none"
         request["tools"] = []
-        request["instructions"] += FINAL_ANSWER_INSTRUCTIONS
+        request["instructions"] = FINAL_ANSWER_INSTRUCTIONS
         for inputs in _final_answer_inputs(request["input"]):
             body = encode_request(inputs)
             if len(body) <= limit:
@@ -867,7 +873,6 @@ class AskAdviser:
         available = {tool.name: tool for tool in functions}
         request: dict[str, Any] = {
             "model": self.settings.model,
-            "instructions": INSTRUCTIONS,
             "input": inputs,
             "tools": [op.definition() for op in functions],
             "parallel_tool_calls": False,

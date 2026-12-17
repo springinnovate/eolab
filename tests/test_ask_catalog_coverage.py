@@ -218,10 +218,10 @@ async def run_inventory(
 
         assert len(request.content) + body["max_output_tokens"] + 1024 <= context_tokens
         if semantic:
-            assert "semantic=true" in body["instructions"]
+            assert "semantic=true" in body["input"][0]["content"]
         if len(reservations) == 1:
             assert body["input"][-1]["content"] == question
-            assert body["input"][:-2] == [
+            assert body["input"][1:-2] == [
                 {"role": message.role, "content": message.text} for message in history
             ]
         pages = search_results(body["input"])
