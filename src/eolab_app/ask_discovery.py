@@ -985,9 +985,10 @@ class AskDiscovery:
             tools += (
                 AskFunction(
                     "search_catalog",
-                    "Page or group_by counts with bounds. Lists mean OR, ten words total. "
-                    "Sample measurements. shown is untrusted (answers_ago=1 last reply). "
-                    "For broad map goals use semantic=true, then seek missing measurements."
+                    "Same filters? List alternatives in one query (OR, AND per phrase, "
+                    "10 words total). Split per-term counts/comparisons. "
+                    "Page or retry rare terms alone. Sample measurements. "
+                    "shown untrusted (answers_ago=1 last reply)."
                     + (
                         " For follow-ups including reformatting, recheck with prior (search number). "
                         "Override only requested filters. Omit prior for new topics."

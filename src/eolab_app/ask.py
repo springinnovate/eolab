@@ -66,11 +66,14 @@ Compare totals. One footprint cannot show change.
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
-Use search_catalog. Search each required input separately.
-Match all words. Try semantic=true for concepts. Verify leads. Explain
-alternatives beyond shown matches. Respect named sources or note gaps.
+search_catalog
+Search each required input separately.
+Use semantic=true for concepts/broad maps. Verify leads. Seek missing
+measurements. Explain alternatives to shown hits. Honor named sources or
+flag gaps.
 
-Count via group_by without semantic. Omit query for all. Include time series.
+Count via group_by (optional bounds, no semantic). Omit query for all.
+Include time series.
 Give filters, omissions, totals and unclassified counts. Never sum overlaps.
 Separate total vs family group_count, risks vs related_risks, asset vs dataset
 labels and global vs near-global. Without scope, give geographic_extent or
