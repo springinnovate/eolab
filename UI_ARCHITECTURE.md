@@ -80,6 +80,14 @@ an input or activate a tool.
 | View a result or switch between plot and table | Present the named result | Map mode, sample, inputs and execution count |
 | Go Back | Return to the previous valid visit. Restore a gesture only if the Back action names it in advance. | Edits, submitted work and Undo history |
 
+**Separate navigation from reordering.** With focus on a layer name,
+Up and Down activate the adjacent layer just as clicking its row does.
+Keep an open 2D comparison, its axes, ranges, sample and map extent
+intact. Only an explicit reorder interaction moves a layer. On the
+reorder handle, Space picks up the layer, Up and Down move it across
+rows and group boundaries, Space drops it and Esc cancels. Preserve the
+layer's identity, source and calculation bindings when its order changes.
+
 A hidden layer is still on the map. A missing outline cannot erase a
 selection. A filter determines matches. A selection identifies members.
 Report matches, changes and total selected separately. If a changed
@@ -157,6 +165,11 @@ Protect unsaved work before any command that would replace or destroy
 it. Offer to keep editing, discard or save where supported. A cancelled
 switch or failed save keeps the original.
 
+Keep one unsubmitted **Data tools** setup per open workspace. Browsing
+data, inspecting layers and viewing earlier results leave it intact.
+Protect edits before replacing it. This limit applies only to tool
+setup. Other editors, open views and submitted runs remain independent.
+
 Reopening the same tool and version resumes the retained draft from any
 route, even after leaving setup, unless a different binding was
 requested. Compare source, layer key where relevant, scope, predicate
@@ -195,6 +208,33 @@ exclusions and aggregation consistent across plots, tables and downloads.
 Distinguish same-date measurements and zero from NoData. Three polygons
 can yield one combined distribution per raster or three separately
 identified statistics. Switching views cannot change the calculation.
+
+### Raster investigation
+
+**Keep sampling rules local to each tool.** In **Raster statistics**,
+the visible raster set includes every eligible visible copy. Offer
+**Point**, **Sampling box** and **Vector layer**. Keep the chosen area
+and its inputs when changing presentations. For example, with 17 eligible
+visible rasters, all 17 belong in statistics even when the automatic
+histogram overview covers only the first 16 in map order. **Inspect point**
+and **Pixel picker** apply their own limits. Moving the pointer leaves
+the clicked point intact.
+
+**Keep display choices separate.** Showing a legend leaves layer
+visibility and analysis membership unchanged. Zooming a histogram
+changes the bins in view while preserving the sample and its denominator.
+
+**Preserve percentile matching when changing palettes.** If matching
+is on, the next valid sample updates the range using the chosen
+percentiles and the new palette. If it is off, changing palettes leaves
+the range fixed. Turning matching off holds the last applied range
+through later samples. Entering numeric bounds sets a manual range.
+
+**Compare in 2D** retains a separate range for each paired layer. Use
+the first valid paired percentiles to initialize each range. Keep it
+with its layer when swapping axes. Disabling matching for one axis
+keeps its last applied range and leaves the other axis alone. Leaving
+the comparison restores the ordinary layer styles.
 
 ## Asynchronous work and recovery
 

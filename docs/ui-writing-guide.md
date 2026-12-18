@@ -130,6 +130,11 @@ The file size limit is 1 GB.
 
 ## Map tools
 
+Use **Tools** to find an operation, **Open views** to return to a named
+subject and **View runs** to find submitted calculations and their results.
+Identify a view by its subject, such as **April rainfall**, and include
+the date, input or run name when needed to tell similar views apart.
+
 Name the task first. Use a short description to explain the gesture, area
 or question. **Open** alone is ambiguous when a person could view a result,
 resume editing or activate a tool. Use **View result** for inspection,
