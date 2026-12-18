@@ -6016,106 +6016,48 @@ article.raster-histogram-summary {
   font-size: 1rem;
   line-height: 1.25;
 }
-#histogram-result-controls #raster-map-box-controls { margin-bottom: 4px; }
-#histogram-area-picker {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-bottom: 8px;
-  font-size: 13px; container: histogram-area / inline-size; font-variant-numeric: tabular-nums;
-}
-#histogram-area-scope:empty, #histogram-placement-controls #histogram-current-sample { display: none; }
-#histogram-area-controls { --join: 5px; display: grid; grid-template-columns: minmax(0, 1fr); isolation: isolate; }
-#histogram-area-controls .raster-series-switch {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.48fr) minmax(0, 1.22fr); align-items: stretch; font-size: inherit;
-}
-#histogram-area-controls .secondary-button {
-  min-width: 0; padding: 5px 3px; min-height: 30px; line-height: 1.32; overflow-wrap: anywhere;
-}
-#histogram-area-controls .secondary-button:disabled {
-  opacity: 1; color: var(--text-3); background: var(--histogram-surface); border-color: var(--border-1); font-weight: 400;
-}
-.histogram-task-header h2 svg, #histogram-area-picker svg {
-  flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor;
+.histogram-task-header h2 svg {
+  flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; color: var(--brand-hover);
   stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
-.histogram-task-header h2 svg { color: var(--brand-hover); }
-#histogram-area-layer { display: flex; align-items: center; justify-content: center; gap: 4px; position: relative; }
-#histogram-area-layer svg { width: 14px; height: 14px; stroke-width: 2; }
-#histogram-area-layer[aria-expanded="true"] svg { transform: rotate(180deg); }
-#histogram-area-picker:has(#histogram-area-layer[aria-expanded="true"]) ~ :is(#raster-sampling-editor, #histogram-placement-hint) { display: none; }
-#histogram-area-controls:has([aria-expanded="true"]) .secondary-button:not(#histogram-area-layer):enabled {
-  color: var(--brand-hover); border-color: var(--brand); background: var(--surface-2);
+:is(#histogram-placement-controls, #histogram-result-controls) {
+  --area-label-width: 4.7rem;
+  font-variant-numeric: tabular-nums;
 }
-#histogram-area-controls:has([aria-expanded="true"]) .secondary-button:not(#histogram-area-layer):enabled:hover {
-  background: var(--surface-hover);
+#histogram-placement-controls { display: grid; grid-template-columns: minmax(0, 1fr); }
+#histogram-placement-hint { order: 1; margin-top: 5px; }
+#histogram-placement-controls #histogram-current-sample { display: none; }
+#histogram-area-picker {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-bottom: 5px;
+  font-size: var(--font-size-support);
 }
-#histogram-area-layer:is([aria-expanded="true"], [aria-pressed="true"]) {
-  border-radius: var(--radius) var(--radius) 0 0; background: var(--brand-hover); color: var(--surface-2);
-  border-color: var(--brand-hover); z-index: 1;
+#histogram-area-picker:has(#histogram-polygon-layer-choice:not([hidden])) { --area-label-width: 3.15rem; }
+#histogram-area-picker > label,
+:is(#histogram-placement-controls, #histogram-result-controls) #raster-map-box-controls:not([hidden]) {
+  display: grid; grid-template-columns: var(--area-label-width) minmax(0, 1fr);
+  align-items: center; column-gap: 0; font-size: var(--font-size-support);
 }
-#histogram-area-layer:is([aria-expanded="true"], [aria-pressed="true"])::after {
-  content: ""; position: absolute; top: 100%; inset-inline: -1px; height: calc(var(--join) + 3px);
-  background: var(--brand-hover); pointer-events: none;
+#histogram-area-picker select {
+  width: 100%; min-width: 0; min-height: 26px; padding: 2px 3px;
+  border: 1px solid var(--border-1); border-radius: var(--radius);
+  background-color: var(--surface-2); color: var(--text-1);
 }
-#histogram-layer-options, #histogram-layer-summary {
-  margin-top: var(--join); border: 1px solid var(--brand-hover); border-top-width: 2px;
-  border-radius: 4px 0 4px 4px; background: var(--surface-2); min-width: 0;
+#histogram-area-picker select:hover { border-color: var(--text-3); }
+#histogram-area-picker small {
+  font: inherit; color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere;
 }
-#histogram-layer-options { padding: 2px; box-shadow: 0 3px 7px rgb(13 52 78 / 13%); }
-#histogram-layer-options button, #histogram-layer-summary {
-  display: flex; align-items: center; gap: 9px; width: 100%; text-align: start; cursor: pointer;
-  min-width: 0; min-height: 44px; color: var(--text-1); overflow-wrap: anywhere;
+#histogram-area-scope:empty, #histogram-area-picker.is-choosing-layer ~ :is(#raster-sampling-editor, #histogram-placement-hint),
+#app:has(#histogram-area-picker.is-choosing-layer) #edit-sampling-width { display: none; }
+#histogram-area-retry { justify-self: start; }
+:is(#histogram-placement-controls, #histogram-result-controls) .sampling-width-title { font: inherit; }
+:is(#histogram-placement-controls, #histogram-result-controls) #raster-sample-window-number {
+  width: 4.3rem; text-align: right;
 }
-#histogram-layer-options button { border: none; border-radius: 0; padding: 8px 9px; background: var(--surface-2); }
-#histogram-layer-options button:disabled { cursor: not-allowed; opacity: 1; color: var(--text-3); }
-#histogram-layer-options button + button { border-top: 1px solid var(--border-2); }
-#histogram-layer-options button[aria-current="true"] { background: var(--surface-selected); }
-#histogram-layer-options button > svg:last-child { margin-left: auto; stroke: var(--brand-hover); stroke-width: 2.3; }
-#histogram-layer-options button:not([aria-current="true"]) > svg:last-child { visibility: hidden; }
-#histogram-layer-summary { padding: 9px 11px; }
-#histogram-layer-summary > span:last-child { margin-left: auto; white-space: nowrap; color: var(--brand-hover); font-size: var(--font-size-support); }
-#histogram-layer-summary:hover > span:last-child { text-decoration: underline; }
-#histogram-layer-options button:is(:hover,:focus-visible):enabled, #histogram-layer-summary:is(:hover,:focus-visible) {
-  background: var(--surface-hover);
-}
-#histogram-area-picker [data-swatch] > svg:first-child {
-  stroke: var(--swatch, var(--brand-hover));
-  fill: color-mix(in srgb, var(--swatch, var(--brand-hover)) 23%, var(--surface-2));
-}
-#histogram-area-picker [data-swatch="1"] { --swatch: #28634a; }
-#histogram-area-picker [data-swatch="2"] { --swatch: #8c510a; }
-#histogram-area-picker [data-swatch] > span:first-of-type, #histogram-selected-summary > span {
-  display: grid; gap: 2px; min-width: 0;
-}
-#histogram-area-picker [data-swatch] strong { line-height: 1.3; margin-bottom: 1px; }
-#histogram-area-picker [data-swatch] strong + span {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 3px 7px; font-size: 12px; color: var(--text-2);
-}
-.histogram-filter-flag {
-  display: inline-flex; align-items: center; gap: 3px; padding: 1px 5px; background: var(--surface-selected);
-  color: var(--brand-hover); border-radius: var(--radius); font-size: 11.5px; font-weight: 600;
-}
-#histogram-area-picker .histogram-filter-flag svg { width: 13px; height: 13px; }
-#histogram-area-picker small { color: var(--text-3); font-size: 12px; line-height: 1.4; }
-#histogram-selected-summary { display: flex; align-items: center; gap: 10px; padding: 7px 0 0; overflow-wrap: anywhere; }
-#histogram-selected-summary svg { color: var(--brand-hover); }
-#histogram-polygon-layer { max-width: 100%; }
-#histogram-current-sample { margin-top: 7px; border-top: 1px solid var(--border-1); padding-top: 10px; }
 @container map-inspection (max-width: 395px) {
   #histogram-placement-page, #map-histogram-panel { padding: 14px 12px; }
 }
-@container histogram-area (max-width: 355px) {
-  #histogram-area-controls .raster-series-switch { grid-template-columns: minmax(0, 1fr) minmax(0, 1.34fr) minmax(0, 1.16fr); }
-  #histogram-area-controls .secondary-button { text-wrap: balance; }
-  #histogram-area-layer { gap: 1px; }
-  #histogram-area-layer svg { width: 12px; }
-  #histogram-layer-options button, #histogram-layer-summary { padding: 8px 7px; gap: 6px; }
-  #histogram-area-picker [data-swatch] strong + span { column-gap: 5px; }
-}
-@container histogram-area (max-width: 318px) {
-  #histogram-layer-options button:not([aria-current="true"]) > svg:last-child { display: none; }
-  #histogram-layer-summary > span:last-child { display: none; }
-}
 @media (pointer: coarse) {
-  #histogram-area-controls .secondary-button { min-height: 44px; }
+  #histogram-area-picker select { min-height: 44px; }
 }
 #models-panel > .task-heading { margin-bottom: 12px; }
 #models-panel > .task-back { margin-bottom: 8px; }
@@ -7799,10 +7741,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #histogram-display:not(:has(button:not([hidden]))) { display: none; }
 #app .histogram-task-header { margin-bottom: 6px; gap: 5px; }
 #app #map-inspection :is(#histogram-result-title, #histogram-placement-title) { font: 600 var(--font-size-ui)/1.3 var(--font-sans); }
-#histogram-area-controls .raster-series-switch { grid-template-columns: 1fr .79fr 1.12fr; }
-#histogram-area-controls .raster-series-switch .secondary-button { min-height: 26px; padding: 2px; font-size: var(--font-size-support); }
-#app #histogram-area-picker { margin-bottom: 4px; gap: 2px; }
-#app #histogram-result-controls #raster-map-box-controls { margin: 0; }
 #app #histogram-display { height: 26px; }
 #app #histogram-display button { padding-inline: 3px; }
 #app #histogram-capacity, #app #histogram-inclusion { margin: 4px 0; font-size: var(--font-size-support); }

@@ -124,7 +124,7 @@ test("a footnote keeps its own answer and reading position while another answer 
 
 test("scrolling up pauses live text and following again includes final actions without taking tool focus", () => {
     const {doc, get, transcript, navigation, addAnswer} = mountConversation();
-    const tool = doc.querySelector("#histogram-area-box");
+    const tool = doc.querySelector("#histogram-area");
     tool.focus();
     const answer = addAnswer(60);
     assert.equal(get("edge-nav").hidden, true, "no jump is needed while the whole live answer fits");
