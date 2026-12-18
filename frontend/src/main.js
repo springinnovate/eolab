@@ -275,7 +275,12 @@ function initializeMap(appGlobalConfiguration) {
     addMapCoordinateGuide(L, leafletMap);
 
     const mapPositionElement = document.querySelector("#map-position");
-    leafletMap.getContainer().append(mapPositionElement);
+    document.querySelector("#workbench-zoom-in").addEventListener("click", () => leafletMap.zoomIn());
+    document.querySelector("#workbench-zoom-out").addEventListener("click", () => leafletMap.zoomOut());
+    document.querySelector("#workbench-extent").addEventListener("click", () => {
+        const {latitude, longitude, zoom} = appGlobalConfiguration.initialView;
+        leafletMap.visibleView.setView([latitude, longitude], zoom, {animate: false});
+    });
 
     /**
      * Displays a geographic position reported by Leaflet.
@@ -1038,7 +1043,21 @@ async function initializeCatalog(
     let selectingMapClick = false;
     let rasterClickSelected = false;
     let latestHistogramPresentation = null;
+    let inspectedRasterKey = null;
     const mapLayerStackView = new MapLayerStackView(document, {
+        onInspect: layer => {
+            if (heatMap?.active) return;
+            if (document.querySelector("#raster-comparison-mode").checked && histogramHeaders.has(activeSamplingTool)) {
+                showInspectionKey(layer);
+                return;
+            }
+            if (layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) {
+                inspectRetainedMapLayer(layer);
+                return;
+            }
+            mapInspection.inspectAreaHistogram(latestHistogramPresentation !== null);
+            inspectRaster(layer);
+        },
         allowRemoval: !isSharedViewer, onLassoHere: key => mapInteractionTools.chooseLassoTarget(key),
     });
     let rasterClips = null;
@@ -1049,6 +1068,7 @@ async function initializeCatalog(
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
+    mapLegend.restore({visible: false, collapsed: false});
     const mapRenderStatus = addMapRenderStatus(
         L, leafletMap, () => {
             compositeLeafletRenderer.retryFailedTiles();
@@ -1136,6 +1156,7 @@ async function initializeCatalog(
         leafletLayers,
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
+            showInspectionKey(layers.find(layer => layer.key === inspectedRasterKey));
             savedMapViewController?.updateVisitorChanges(layers);
             if (heatMap?.active) heatReferences.setLayers(layers);
             const inputs = analysisLayers(layers);
@@ -1327,6 +1348,16 @@ async function initializeCatalog(
     });
     leafletMap.on("unload", () => histogramAreaPicker.destroy());
     /** Show the sampling controls and map outline for the foreground task. @return {void} */
+    for (const id of ["compare-histograms", "compare-paired"]) {
+        const compare = document.querySelector("#" + id);
+        compare.addEventListener("click", () => mapInspection.setDetail(compare.getAttribute("aria-pressed") === "true"));
+    }
+    const widthButton = document.querySelector("#edit-sampling-width");
+    widthButton.addEventListener("click", () => {
+        const field = document.querySelector("#raster-sample-window-number");
+        field.focus();
+        field.select();
+    });
     const updateSamplingControls = () => {
         const slot = samplingSlots.get(activeSamplingTool);
         if (slot && samplingEditor.parentElement !== slot) slot.append(samplingEditor);
@@ -1342,7 +1373,8 @@ async function initializeCatalog(
         const placingBox = activeSamplingTool === "histogram-placement";
         rasterControls.setSamplingAreaContext(statistics ? statisticsSamplingContext : null, placingBox);
         const usesBox = header ? !samplingPolygons : statistics && statisticsSamplingContext?.usesSamplingBox;
-        rasterVisualization?.setSamplingBoxVisible(visitorAvailability.histogramBox && Boolean(usesBox));
+        widthButton.hidden = !visitorAvailability.histogramBox || !usesBox;
+        rasterVisualization?.setSamplingBoxVisible(!widthButton.hidden);
     };
     /** Reflect tool-owned scope in the shared controls without changing calculation inputs.
      * @param {string} tool Sampling workflow name.
@@ -2230,6 +2262,41 @@ async function initializeCatalog(
         },
     });
     mapLayerController.onStyle = key => layerStyleEditor.toggle(key);
+
+    /** Keep the inspected map key independent of any pinned style target.
+     * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} [layer] Inspected copy, if still retained.
+     * @return {void}
+     */
+    function showInspectionKey(layer) {
+        const target = document.querySelector("#inspected-layer-key");
+        target.replaceChildren();
+        if (!layer) return;
+        inspectedRasterKey = layer.key;
+        const swatch = mapLayerStackView.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
+        const name = document.createElement("span");
+        name.textContent = name.title = layer.label;
+        if (swatch) target.append(swatch);
+        target.append(name);
+    }
+
+    /** Show one retained copy without activating a new input or requesting a sample.
+     * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer Inspected raster.
+     * @return {void}
+     */
+    function inspectRaster(layer) {
+        showInspectionKey(layer);
+        rasterControls.inspectHistogram(layer.key, layer.label);
+        const slot = activeSamplingTool === "histogram-placement" ? "#placement-style" : "#inspected-style";
+        layerStyleEditor.inspect(layer.styleEditingEnabled !== false && canEditStyle() ? layer.key : null,
+            document.querySelector(slot));
+    }
+    mapInspection.subscribeActiveTool(tool => {
+        if (!histogramHeaders.has(tool)) return;
+        const rasters = mapLayerController.snapshots().filter(layer => layer.datasetKind === "raster");
+        const current = rasters.find(layer => layer.key === mapLayerStackView.inspectedKey)
+            ?? rasters.find(layer => layer.visible) ?? rasters[0];
+        if (current) inspectRaster(current);
+    });
     rasterVisualization.syncVisibleLayers();
     const catalogVisualization = new CatalogVisualizationCoordinator(
         rasterVisualization,
@@ -2796,7 +2863,7 @@ async function initializeCatalog(
         const validPosition = isCanonicalWgs84Position(point);
         if ((rasterValues || featurePicking) && validPosition) {
             pointInspection.begin(event.latlng, featurePicking && visibleVectorInspectionTargets().length > 0);
-            if (!mapInspection.minimized && ["home", "point"].includes(mapInspection.activeTool)) mapInspection.showPointInspection();
+            if (["home", "point"].includes(mapInspection.activeTool)) mapInspection.showPointInspection();
         }
         mapInspection.beginMapClick(event.latlng);
         rasterClickSelected = false;
@@ -2944,7 +3011,9 @@ async function initializeCatalog(
                 if (mapInteractionTools.mode !== mode) mapInspection.rememberPointerChange();
                 return;
             }
-            if (mode === "pan") mapInspection.showPanMap();
+            if (mode === "pan") {
+                if (!mapInspection.minimized && !histogramHeaders.has(mapInspection.activeTool)) mapInspection.showPanMap();
+            }
             else if (mode === "box") {
                 histogramAreaPicker.open();
                 return false;
@@ -3798,8 +3867,23 @@ async function startApplication() {
         workspaceStorage: workspace?.panels ?? null,
     });
     const mapInspection = new MapInspectionController({
+        startCollapsed: true,
         onLayoutChange: layout => layoutController.setInspectionLayout(layout),
     });
+    // The directory commands remain authoritative for availability on shared maps.
+    for (const shortcut of document.querySelectorAll("[data-command]")) {
+        const command = document.getElementById(shortcut.dataset.command);
+        const sync = () => {
+            shortcut.hidden = command.hidden || mapInspection.activeTool === "heat-map";
+            shortcut.disabled = command.disabled;
+            if (command.hasAttribute("aria-pressed")) shortcut.setAttribute("aria-pressed", command.getAttribute("aria-pressed"));
+        };
+        shortcut.addEventListener("click", () => command.click());
+        const observer = new MutationObserver(sync);
+        observer.observe(command, {attributeFilter: ["disabled", "hidden", "aria-pressed"]});
+        const unsubscribe = mapInspection.subscribeActiveTool(sync);
+        leafletMap.on("unload", () => { unsubscribe(); observer.disconnect(); });
+    }
     if (appGlobalConfiguration.placeSearch) {
         addMapPlaceSearch(L, leafletMap, {
             panel: document.querySelector("#map-place-search"),

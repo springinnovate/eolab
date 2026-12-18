@@ -1,6 +1,7 @@
 /** Focused presentation for bivariate map controls and paired histograms. */
 import { lab } from "d3";
 import { createChartTooltip } from "../charts/chart-presentation.js";
+import { clearRasterHistogramChart, renderRasterHistogramChart } from "./histogram-view.js";
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { PairedHistogramControls } from "./paired-histogram-controls.js";
 import { requireRasterControl } from "./required-control.js";
@@ -220,6 +221,16 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-comparison-mode"
         );
+        this.single = documentContext.querySelector("#histogram-1d");
+        this.paired = documentContext.querySelector("#histogram-2d");
+        this.single?.addEventListener("click", () => { if (this.mode.checked) this.mode.click(); });
+        this.paired?.addEventListener("click", () => { if (!this.mode.checked) this.mode.click(); });
+        this.compare = documentContext.querySelector("#compare-paired");
+        this.distributions = documentContext.querySelector("#paired-distributions");
+        this.compare?.addEventListener("click", () => {
+            this.compare.setAttribute("aria-pressed", String(this.distributions.hidden));
+            this.#presentDistributions();
+        });
         this.axisPicker = requireRasterControl(documentContext, "#raster-bivariate-axes");
         this.xRaster = requireRasterControl(documentContext, "#raster-bivariate-x");
         this.yRaster = requireRasterControl(documentContext, "#raster-bivariate-y");
@@ -441,6 +452,18 @@ export class BivariateRasterControlsView {
         this.#renderThresholdMarkers();
     }
 
+    /** Synchronize the dimension buttons with the selected mode and available pairs.
+     * @return {void}
+     */
+    #showAxes() {
+        this.axisPicker.hidden = !this.mode.checked;
+        this.single?.setAttribute("aria-pressed", String(!this.mode.checked));
+        if (this.paired) {
+            this.paired.setAttribute("aria-pressed", String(this.mode.checked));
+            this.paired.disabled = this.mode.disabled;
+        }
+    }
+
     /**
      * Offer distinct continuous rasters for comparison and explain unavailable choices.
      *
@@ -451,13 +474,13 @@ export class BivariateRasterControlsView {
      */
     setAvailability(choices, keys, guidance) {
         const canEnter = keys.length === 2;
-        this.root.hidden = choices.length < 2;
+        this.root.hidden = false;
         this.mode.disabled = !canEnter;
         if (!canEnter) this.mode.checked = false;
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
         this.root.title = guidance;
         this.status.textContent = guidance;
-        this.status.classList.toggle("visually-hidden", canEnter);
+        this.status.classList.toggle("visually-hidden", canEnter || choices.length < 2);
         // Keep a native menu open during unrelated map updates.
         const signature = JSON.stringify([choices, keys]);
         if (signature === this.axisSignature) return;
@@ -489,7 +512,7 @@ export class BivariateRasterControlsView {
         if (placingBox === this.placingBox) return;
         this.placingBox = placingBox;
         this.mode.checked = !this.panel.hidden;
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
     }
 
     /** @return {boolean} Whether the user chose a paired histogram for the square about to be placed. */
@@ -505,7 +528,7 @@ export class BivariateRasterControlsView {
      */
     renderMode(state) {
         if (!this.placingBox || !this.panel.hidden || state.active) this.mode.checked = state.active;
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
         this.panel.hidden = !state.active;
         this.statisticsPanel.hidden = !state.active;
         if (!state.active) {
@@ -541,6 +564,7 @@ export class BivariateRasterControlsView {
     setStatisticsLoading(message) {
         this.#clearZoom();
         this.statisticsIsCurrent = false;
+        this.#presentDistributions();
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
         this.statisticsStatus.textContent = message;
@@ -558,6 +582,7 @@ export class BivariateRasterControlsView {
     renderStatisticsError(error, canRetry) {
         this.#clearZoom();
         this.statisticsIsCurrent = false;
+        this.#presentDistributions();
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
         this.statisticsStatus.textContent = error.message;
@@ -1102,19 +1127,13 @@ export class BivariateRasterControlsView {
         this.histogram.replaceChildren(...children, this.thresholdMarkers);
         const tooltip = createChartTooltip(this.documentContext, this.histogram);
         this.#renderThresholdMarkers(focusedThresholdId);
+        this.#presentDistributions();
         this.histogram.setAttribute("aria-label", summary);
         this.histogram.removeAttribute("aria-busy");
         this.histogram.removeAttribute("hidden");
-        this.histogramSummary.textContent =
-            this.inView ? `Most common bin · ${this.#compactCellDescription(
-                highest.xBin,
-                highest.yBin,
-                highest.count
-            )}` : "No paired pixels in these ranges. Expand a range or reset both axes.";
-        this.statisticsStatus.textContent =
-            (histogram === this.zoom.sample.histogram ? "" : this.inView.toLocaleString() + " of ") +
-            `${statistics.pairedSampleCount.toLocaleString()} paired pixels · ` +
-            `${statistics.approximate ? "approximate" : "exact"}`;
+        this.histogramSummary.textContent = this.inView ? "" :
+            "No paired pixels in these ranges. Expand a range or reset both axes.";
+        this.statisticsStatus.textContent = "";
         this.retryButton.hidden = true;
     }
 
@@ -1217,6 +1236,7 @@ export class BivariateRasterControlsView {
         this.#clearZoom();
         this.statistics = null;
         this.statisticsIsCurrent = false;
+        this.#presentDistributions();
         this.rangePreviews = { x: null, y: null };
         this.thresholdMarkers = null;
         this.labels = null;
@@ -1229,6 +1249,33 @@ export class BivariateRasterControlsView {
         this.histogramSummary.textContent = "";
         this.statisticsStatus.textContent = "";
         this.retryButton.hidden = true;
+    }
+
+    /** Draw the two marginals using the same window, denominator and styles as the paired plot.
+     * @return {void}
+     */
+    #presentDistributions() {
+        if (!this.compare) return;
+        this.compare.hidden = !this.statisticsIsCurrent || !this.inView;
+        if (this.compare.hidden) this.compare.setAttribute("aria-pressed", "false");
+        this.distributions.hidden = this.compare.getAttribute("aria-pressed") !== "true";
+        for (const axis of ["x", "y"]) {
+            const chart = this.documentContext.querySelector("#distribution-" + axis);
+            clearRasterHistogramChart(chart);
+            if (this.distributions.hidden) continue;
+            const sample = this.statistics;
+            this.documentContext.querySelector("#distribution-" + axis + "-title").textContent =
+                axis.toUpperCase() + " · " + this.labels[axis + "Label"];
+            renderRasterHistogramChart(chart, {
+                histogram: {
+                    counts: sample.histogram[axis + "MarginalCounts"],
+                    edges: sample.histogram[axis + "Edges"],
+                },
+                validSampleCount: sample.pairedSampleCount, estimated: sample.approximate,
+                sampleMinimum: sample[axis + "Minimum"], sampleMaximum: sample[axis + "Maximum"],
+            }, this.labels[axis + "Style"], this.documentContext, this.labels[axis + "Unit"], [],
+            {x: this.axes[axis], y: this.axes[axis + "Frequency"]});
+        }
     }
 
     /**
@@ -1348,7 +1395,7 @@ export class BivariateRasterControlsView {
 
     /** Apply the comparison choice to the open result, or leave it staged until placement. @return {void} */
     #handleModeChange() {
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
         if (this.placingBox && this.panel.hidden) return;
         this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }

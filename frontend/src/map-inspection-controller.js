@@ -26,9 +26,10 @@ export class MapInspectionController {
     #clickResultActivityListeners = new Set();
 
     /**
-     * Open the task directory and bind its navigation, panel visibility and retained results.
+     * Bind the tool directory, panel visibility and retained results.
      *
      * @param {Object} dependencies Presentation dependencies.
+     * @param {boolean} [dependencies.startCollapsed=false] Leave the full map available until the first inspection.
      * @param {Document} [dependencies.documentContext=document] Owning document.
      * @param {function({open: boolean, expanded: boolean, wide: boolean, tall: boolean, toolbarHeight: number}):void}
      * [dependencies.onLayoutChange] Receives initial layout and subsequent changes.
@@ -37,7 +38,7 @@ export class MapInspectionController {
      * Toolbar height is measured in CSS pixels.
      * Result updates report a change only when they change these states or dimensions.
      */
-    constructor({ documentContext = document, onLayoutChange = () => {} } = {}) {
+    constructor({ documentContext = document, startCollapsed = false, onLayoutChange = () => {} } = {}) {
         this.document = documentContext;
         this.onLayoutChange = onLayoutChange;
         this.reportedLayout = null;
@@ -172,7 +173,23 @@ export class MapInspectionController {
         this.activeTool = "home";
         this.root.showPopover();
         this.activationOrder = [];
-        this.minimized = false;
+        this.minimized = startCollapsed;
+        this.expandView = documentContext.querySelector("#expand-inspection");
+        this.toggleDetail = () => this.setDetail(this.root.dataset.detail !== "true");
+        this.expandView?.addEventListener("click", this.toggleDetail);
+        this.findTool = documentContext.querySelector("#find-tool");
+        this.filterCommands = () => {
+            const query = this.findTool.value.trim().toLowerCase();
+            const actions = this.toolActions.querySelectorAll(".workspace-tool-action, #sampler-pan");
+            let matches = 0;
+            for (const action of actions) {
+                const match = action.textContent.toLowerCase().includes(query);
+                action.classList.toggle("outside-search", !match);
+                if (match && !action.hidden) matches++;
+            }
+            documentContext.querySelector("#no-matching-tools").hidden = matches !== 0;
+        };
+        this.findTool?.addEventListener("input", this.filterCommands);
         this.activityListeners = new Set();
         this.reportedActiveTool = null;
         /** @type {ReturnType<typeof setTimeout>|null} Expiry of the explicit destination cue. */
@@ -272,6 +289,8 @@ export class MapInspectionController {
      */
     #showPanelList(show, focus = false) {
         this.panelList.hidden = !show;
+        if (show) this.panelList.showPopover?.();
+        else this.panelList.hidePopover?.();
         this.panelButton.setAttribute("aria-expanded", String(show));
         if (!focus) return;
         if (!show) { this.panelButton.focus(); return; }
@@ -286,6 +305,10 @@ export class MapInspectionController {
      * @return {void}
      */
     showToolActions(command) {
+        if (this.findTool) {
+            this.findTool.value = "";
+            this.filterCommands();
+        }
         this.#visitPage("home");
         const target = command && this.toolActions.querySelector(command);
         (target || this.homeHeading).focus();
@@ -928,6 +951,18 @@ export class MapInspectionController {
         if (focusFromPage && !this.#returningTo) this.#focusPageTitle();
     }
 
+    /** Enlarge the current tool without replacing the underlying map or adding a visit.
+     * @param {boolean} expanded Whether to cover the geographic view.
+     * @return {void}
+     */
+    setDetail(expanded) {
+        if (!this.expandView) return;
+        this.root.dataset.detail = String(expanded);
+        this.expandView.setAttribute("aria-pressed", String(expanded));
+        this.expandView.title = expanded ? "Return to map" : "Expand inspection";
+        this.expandView.setAttribute("aria-label", this.expandView.title);
+    }
+
     /**
      * Resolve one controller-owned presentation descriptor.
      *
@@ -1058,11 +1093,13 @@ export class MapInspectionController {
      * @return {void}
      */
     #renderDock() {
+        if (this.minimized || this.activeTool !== this.reportedActiveTool) this.setDetail(false);
         const home = this.activeTool === "home" || this.activeTool === "pan";
         this.refreshBackButton();
         this.panels.hidden = this.minimized || home;
         this.toolActions.hidden = this.minimized || !home;
-        this.mapToolsButton.hidden = home || this.#heatMapOpen;
+        this.mapToolsButton.hidden = this.#heatMapOpen;
+        this.mapToolsButton.setAttribute("aria-expanded", String(home && !this.minimized));
         this.heatMapExitHint.hidden = !this.#heatMapOpen;
         this.homeHeading.hidden = !home;
         this.parentButton.hidden = !this.fromFeatures || this.feature.hidden;
@@ -1114,7 +1151,7 @@ export class MapInspectionController {
         this.#renderResultNavigation();
         this.retainedTasks.hidden = this.#heatMapOpen || count === 0;
         this.panelCount.textContent = String(count);
-        this.panelButton.setAttribute("aria-label", `Panels ${count}`);
+        this.panelButton.setAttribute("aria-label", `Open views (${count})`);
         if (!count || this.minimized || active !== this.reportedActiveTool) this.#showPanelList(false);
         if (active !== this.reportedActiveTool) {
             this.#setClickResultActivity(false);
@@ -1154,6 +1191,8 @@ export class MapInspectionController {
 
     /** Release presentation listeners without changing retained analysis state. @return {void} */
     destroy() {
+        this.expandView?.removeEventListener("click", this.toggleDetail);
+        this.findTool?.removeEventListener("input", this.filterCommands);
         this.#clearToolAttention();
         this.backButton.removeEventListener("click", this.onBack);
         this.#history = [];

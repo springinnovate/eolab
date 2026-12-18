@@ -65,7 +65,104 @@
       class="is-expanded-catalog-workspace"
       hidden
     >
+      <nav id="workbench-commands" aria-label="Workbench">
+        <svg class="workbench-mark" aria-hidden="true" viewBox="0 0 24 24"><path d="m1 7 11-5 11 5-11 5ZM1 12l3-1.5 8 3.6 8-3.6 3 1.5-11 5ZM1 17l3-1.5 8 3.6 8-3.6 3 1.5-11 5Z"/></svg>
+          <div class="panel-identity">
+            <h1 id="app-title">EOLab</h1>
+            <p class="subtitle" id="app-subtitle" hidden></p>
+            <a id="app-title-hat" href="https://isitchristmas.com/"
+              target="_blank" rel="noopener noreferrer">
+              <img src="./src/santa-hat.svg" alt="Is it Christmas? (opens in a new tab)">
+            </a>
+          </div>
+        <button type="button" data-task-mode="pan" aria-label="Pan map" title="Pan map"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12V7a1.6 1.6 0 0 1 3.2 0v5-8a1.6 1.6 0 0 1 3.2 0v7-7a1.6 1.6 0 0 1 3.2 0v7-5a1.6 1.6 0 0 1 3.2 0v7-3a1.6 1.6 0 1 1 3.2 0v5a7 7 0 0 1-7 7H10a6 6 0 0 1-5-3l-3-5a1.6 1.6 0 0 1 3-2Z"/></svg><span>Pan</span></button>
+        <button type="button" data-task-mode="pixel" aria-label="Inspect point (1)" title="Inspect point (1)"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M5 12a7 7 0 1 1 14 0 7 7 0 1 1-14 0M12 11v2"/></svg><span>Inspect point</span></button>
+        <button type="button" data-task-mode="box" aria-label="Raster histogram (2)" title="Raster histogram (2)"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 20h20M4 20v-6h4v6m0 0V6h4v14m0 0V3h4v17m0 0v-9h4v9"/></svg><span>Histogram</span></button>
+        <button type="button" data-command="open-raster-series" hidden aria-label="Raster statistics" title="Raster statistics"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M19 7V4H5l8 8-8 8h14v-3"/></svg><span>Statistics</span></button>
+          <button id="map-tool-chooser" type="button" aria-label="Tools" title="Tools" aria-controls="workspace-tool-actions" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
+            <span>Tools</span><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+          </button>
+        <div class="command-spacer"></div>
+        <button type="button" data-command="open-model-runs" hidden aria-label="View runs" title="View runs"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l4 2"/></svg><span>View runs</span></button>
+          <div id="retained-map-tasks" hidden>
+            <button id="open-panels" type="button" aria-expanded="false" aria-controls="open-panels-list">
+              Open views <span id="open-panels-count"></span>
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="open-panels-list" popover="manual" hidden>
+              <h3>Open views</h3>
+              <div id="map-inspection-tabs" class="task-history" role="group" aria-label="Open views">
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg>
+                  <button id="map-click-histogram" class="open-view-button" type="button" aria-controls="map-histogram-panel"
+                   >Raster histogram</button>
+                  <button id="close-map-histogram" class="open-view-close" type="button" aria-label="Close Raster histogram">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M7 14l4-5 4 4 5-8"/></svg>
+                  <button id="open-raster-series-dock" class="open-view-button" type="button"
+                    aria-controls="raster-series">Raster statistics</button>
+                  <button id="close-raster-series" class="open-view-close" type="button" aria-label="Close raster statistics">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg>
+                  <button id="map-inspection-tab-feature" class="open-view-button" type="button"
+                    aria-controls="vector-feature-inspector" aria-describedby="map-click-feature-status">Features</button>
+                  <button id="close-vector-inspector" class="open-view-close" type="button" aria-label="Close feature inspector">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3v14a2 2 0 0 0 2 2h14M3 6h14a2 2 0 0 1 2 2v13"/></svg>
+                  <button id="map-inspection-tab-models" class="open-view-button" type="button" aria-controls="models-panel" hidden>Data tools</button>
+                  <button id="models-close" class="open-view-close" type="button" aria-label="Close tool setup">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>
+                  <button id="map-inspection-tab-planning" class="open-view-button" type="button" aria-controls="planning-panel" hidden>Planning</button>
+                  <button id="close-planning" class="open-view-close" type="button" aria-label="Close Planning">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6l9-3 7 8-3 9-12-3z"/></svg>
+                  <button id="map-inspection-tab-annotations" class="open-view-button" type="button" aria-controls="annotations-panel" hidden>Polygons</button>
+                  <button id="close-annotations" class="open-view-close" type="button" aria-label="Close polygon editor">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v16h18M6 11l5 3 4-6 6 2M6 16l4-7 5 4 6-7"/></svg>
+                  <button id="map-inspection-tab-time-series" class="open-view-button"
+                    type="button"  aria-controls="vector-time-series"
+                    hidden>Compare features</button>
+                  <button id="close-vector-time-series" class="open-view-close" type="button" aria-label="Close feature comparison">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M9 16V8m5 8v-4m5 4V5"/></svg>
+                  <button id="map-inspection-tab-feature-profile" class="open-view-button"
+                    type="button"  aria-controls="vector-feature-profile"
+                    hidden>Feature plot</button>
+                  <button id="close-vector-feature-profile" class="open-view-close" type="button" aria-label="Close feature plot">×</button>
+                </span>
+                <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10m-7 6h4"/></svg>
+                  <button id="map-inspection-tab-filter" class="open-view-button"
+                    type="button"  aria-controls="vector-filter-panel"
+                    hidden>Filter</button>
+                  <button id="close-map-vector-filter" class="open-view-close" type="button" aria-label="Close filter editor">×</button>
+                </span>
+              </div>
+            </div>
+          </div>
+      </nav>
+      <footer id="workbench-status">
+        <button type="button" id="edit-sampling-width" aria-label="Adjust sampling box width" hidden>Sampling box <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 21l5-1 13-13-4-4L4 16zM14 6l4 4"/></svg></button>
+        <span id="map-interaction-status" role="status" aria-live="polite"></span>
+        <output id="map-position" aria-live="off">0.000, 0.000</output>
+      </footer>
       <div class="map-frame">
+        <div class="map-zoom" role="group" aria-label="Map zoom">
+        <button type="button" id="workbench-zoom-in" aria-label="Zoom in" title="Zoom in"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span></span></button>
+        <button type="button" id="workbench-zoom-out" aria-label="Zoom out" title="Zoom out"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span></span></button>
+        <button type="button" id="workbench-extent" aria-label="Return to starting extent" title="Return to starting extent"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg><span></span></button>
+        </div>
+        <button type="button" data-command="toggle-map-legend" class="workbench-legend" hidden><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h4v4H3zM3 10h4v4H3zM3 16h4v4H3zM11 6h10M11 12h10M11 18h10"/></svg>Legend</button>
         <div
           id="map"
           data-map-shortcuts
@@ -231,14 +328,6 @@
           Map deleted. Only a site administrator can restore it. <a href="/">Open EOLab</a>
         </p>
         <header class="map-panel-header panel-header" id="app-header">
-          <div class="panel-identity">
-            <h1 id="app-title">EOLab</h1>
-            <p class="subtitle" id="app-subtitle" hidden></p>
-            <a id="app-title-hat" href="https://isitchristmas.com/"
-              target="_blank" rel="noopener noreferrer">
-              <img src="./src/santa-hat.svg" alt="Is it Christmas? (opens in a new tab)">
-            </a>
-          </div>
           <div class="panel-header-actions">
             <button
               class="map-panel-close"
@@ -490,11 +579,14 @@
             aria-hidden="false"
           >
             <div id="map-layers-toolbar" class="map-layer-toolbar" role="group" aria-label="Map layer controls">
-              <div class="map-layer-visibility-actions">
+              <input type="search" id="find-map-layer" aria-label="Find a layer" placeholder="Find a layer">
+            <button type="button" id="visible-layers-only" aria-pressed="false" aria-label="Only visible layers" title="Only visible layers"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Zm7 0a3 3 0 1 1 6 0 3 3 0 0 1-6 0"/></svg></button>
+            <div class="map-layer-visibility-actions">
+                <span id="visible-layer-count"></span>
                 <button id="map-layers-show-all" class="layer-show-all" type="button" aria-label="Show all map layers" disabled>Show all</button>
                 <button id="map-layers-hide-all" class="layer-hide-all" type="button" aria-label="Hide all map layers" disabled>Hide all</button>
               </div>
-              <button id="map-layers-sort" type="button" popovertarget="map-layer-actions-menu" disabled>
+              <button id="map-layers-sort" title="Sort layers" aria-label="Sort layers" type="button" popovertarget="map-layer-actions-menu" disabled>
                 <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3v17l-3-3m3 3 3-3M11 6h10M11 11h7M11 16h4"/></svg>Sort layers
                 <svg class="map-panel-icon layer-menu-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
               </button>
@@ -520,7 +612,8 @@
                     ></p>
                     </section>
                     <div id="preparing-pins" class="map-layer-action-status" role="status"></div>
-                    <p class="map-layers-empty-state">
+                    <p id="no-matching-layers" role="status" hidden>No matching layers</p>
+                <p class="map-layers-empty-state">
                       Your map has no layers. Choose Add data to get started.
                     </p>
                     <div
@@ -763,7 +856,7 @@
           <button type="button" value="layer-type" popovertarget="map-layer-actions-menu" popovertargetaction="hide">Sort by layer type</button>
         </fieldset>
       </div>
-      <div class="map-position" id="map-position" data-map-panel>0.000, 0.000</div>
+
       <div id="raster-cursor-marker" class="raster-cursor-marker"
         aria-hidden="true" hidden></div>
       <aside
@@ -795,7 +888,6 @@
         type="button"
         hidden
       >Show pixel picker (P)</button>
-      <p id="map-interaction-status" class="visually-hidden" role="status" aria-live="polite"></p>
       <div id="map-tools-toolbar" class="map-filter-summary-group" data-map-panel
         data-pixel-picker-obstacle role="region" aria-labelledby="map-filter-summary-heading">
         <strong id="map-filter-summary-heading" class="map-filter-summary-heading">Filtered layers</strong>
@@ -808,76 +900,8 @@
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
             Choose a tool
           </h2>
-          <button id="map-tool-chooser" type="button" aria-controls="workspace-tool-actions" hidden>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>
-            Choose a tool
-          </button>
-          <span id="heat-map-exit-hint" class="map-inspection-context" hidden>Exit heat map to switch tools.</span>
-          <div id="retained-map-tasks" hidden>
-            <button id="open-panels" type="button" aria-expanded="false" aria-controls="open-panels-list">
-              Panels <span id="open-panels-count"></span>
-              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
-            </button>
-            <div id="open-panels-list" hidden>
-              <h3>Open panels</h3>
-              <div id="map-inspection-tabs" class="task-history" role="group" aria-label="Open panels">
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg>
-                  <button id="map-click-histogram" class="open-view-button" type="button" aria-controls="map-histogram-panel"
-                   >Raster histogram</button>
-                  <button id="close-map-histogram" class="open-view-close" type="button" aria-label="Close Raster histogram">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M7 14l4-5 4 4 5-8"/></svg>
-                  <button id="open-raster-series-dock" class="open-view-button" type="button"
-                    aria-controls="raster-series">Raster statistics</button>
-                  <button id="close-raster-series" class="open-view-close" type="button" aria-label="Close raster statistics">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 9 9-5 9 5-9 5zm0 5 9 5 9-5"/></svg>
-                  <button id="map-inspection-tab-feature" class="open-view-button" type="button"
-                    aria-controls="vector-feature-inspector" aria-describedby="map-click-feature-status">Features</button>
-                  <button id="close-vector-inspector" class="open-view-close" type="button" aria-label="Close feature inspector">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3v14a2 2 0 0 0 2 2h14M3 6h14a2 2 0 0 1 2 2v13"/></svg>
-                  <button id="map-inspection-tab-models" class="open-view-button" type="button" aria-controls="models-panel" hidden>Data tools</button>
-                  <button id="models-close" class="open-view-close" type="button" aria-label="Close tool setup">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/></svg>
-                  <button id="map-inspection-tab-planning" class="open-view-button" type="button" aria-controls="planning-panel" hidden>Planning</button>
-                  <button id="close-planning" class="open-view-close" type="button" aria-label="Close Planning">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6l9-3 7 8-3 9-12-3z"/></svg>
-                  <button id="map-inspection-tab-annotations" class="open-view-button" type="button" aria-controls="annotations-panel" hidden>Polygons</button>
-                  <button id="close-annotations" class="open-view-close" type="button" aria-label="Close polygon editor">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4v16h18M6 11l5 3 4-6 6 2M6 16l4-7 5 4 6-7"/></svg>
-                  <button id="map-inspection-tab-time-series" class="open-view-button"
-                    type="button"  aria-controls="vector-time-series"
-                    hidden>Compare features</button>
-                  <button id="close-vector-time-series" class="open-view-close" type="button" aria-label="Close feature comparison">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M9 16V8m5 8v-4m5 4V5"/></svg>
-                  <button id="map-inspection-tab-feature-profile" class="open-view-button"
-                    type="button"  aria-controls="vector-feature-profile"
-                    hidden>Feature plot</button>
-                  <button id="close-vector-feature-profile" class="open-view-close" type="button" aria-label="Close feature plot">×</button>
-                </span>
-                <span class="open-view-row">
-                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M7 12h10m-7 6h4"/></svg>
-                  <button id="map-inspection-tab-filter" class="open-view-button"
-                    type="button"  aria-controls="vector-filter-panel"
-                    hidden>Filter</button>
-                  <button id="close-map-vector-filter" class="open-view-close" type="button" aria-label="Close filter editor">×</button>
-                </span>
-              </div>
-            </div>
-          </div>
+          <span id="inspected-layer-key"></span>
+            <span id="heat-map-exit-hint" class="map-inspection-context" hidden>Exit heat map to switch tools.</span>
           <span class="immediate-action-help">
             <button id="map-task-back" type="button" aria-labelledby="map-task-back-to" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
@@ -885,6 +909,7 @@
             </button>
             <span id="map-task-back-to" class="immediate-action-tooltip" role="tooltip"></span>
           </span>
+          <button type="button" id="expand-inspection" aria-label="Expand inspection" title="Expand inspection" aria-pressed="false"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M10 21H3v-7M21 3l-7 7M3 21l7-7"/></svg></button>
           <button id="toggle-map-inspection-dock" type="button" class="task-hide" aria-label="Hide panel" aria-controls="map-inspection" aria-expanded="true">
             <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
             <span>Hide panel</span>
@@ -895,6 +920,8 @@
           <p id="map-click-feature-status" class="map-inspection-raster-feedback" role="status" hidden></p>
         </div>
         <nav id="workspace-tool-actions" class="task-page" aria-labelledby="task-directory-heading" data-map-shortcuts>
+          <input type="search" id="find-tool" aria-label="Find a tool" placeholder="Find a tool">
+          <p id="no-matching-tools" role="status" hidden>No matching tools</p>
           <button id="open-ask-eolab" class="task-row workspace-tool-action" type="button" aria-controls="ask-eolab-page" aria-haspopup="dialog" aria-expanded="false" hidden>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
             <span><strong>AskEO</strong><small>Find data and tools for your question.</small></span>
@@ -1740,11 +1767,11 @@
             </div>
             <div id="histogram-placement-controls">
               <div id="histogram-area-picker">
-                <strong id="histogram-area-label">Sample area</strong>
+                <strong id="histogram-area-label" class="visually-hidden">Sample area</strong>
                 <div id="histogram-area-controls">
                   <div class="raster-series-switch" role="group" aria-labelledby="histogram-area-label">
                     <button type="button" class="secondary-button" id="histogram-area-box" aria-pressed="true">Sampling box</button>
-                    <button type="button" class="secondary-button" id="histogram-area-polygons" aria-pressed="false" disabled>Selected polygons</button>
+                    <button type="button" class="secondary-button" id="histogram-area-polygons" aria-label="Selected polygons" aria-pressed="false" disabled>Selection</button>
                     <button type="button" class="secondary-button" id="histogram-area-layer" aria-expanded="false" aria-controls="histogram-layer-options" aria-pressed="false" disabled>
                       <span>Polygon layer</span><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg>
                     </button>
@@ -1752,7 +1779,7 @@
                   <div id="histogram-layer-options" role="group" aria-label="Choose a polygon layer" hidden></div>
                   <button type="button" id="histogram-layer-summary" aria-controls="histogram-layer-options" aria-expanded="false" hidden></button>
                 </div>
-                <p id="histogram-selection-help" class="task-description" hidden>Pick or lasso polygons on the map to use a selection.</p>
+                <p id="histogram-selection-help" class="visually-hidden" hidden>Pick or lasso polygons on the map to use a selection.</p>
                 <label id="histogram-polygon-layer-choice" hidden>Layer with selected polygons <select id="histogram-polygon-layer"></select></label>
                 <div id="histogram-selected-summary" hidden>
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17c-5-3-3-11 5-12 7-1 12 4 9 9-2 4-8 5-12 3-3-2-5 0-4 2 1 3 6 2 6-1"/></svg>
@@ -1782,6 +1809,7 @@
                   role="status" aria-live="polite" aria-atomic="true"></p>
               </div>
             </div>
+              <div id="placement-style"></div>
           </section>
           <section id="map-histogram-panel" role="region" data-map-shortcuts
             aria-labelledby="map-click-histogram" hidden>
@@ -1790,7 +1818,11 @@
               <div id="histogram-header-statistics"></div>
               <section class="raster-bivariate-controls" id="raster-bivariate-controls"
                 data-eomap-region="raster-interpretation" aria-label="Histogram mode" hidden>
-                <label><input type="checkbox" id="raster-comparison-mode" aria-describedby="raster-bivariate-status"> Compare in 2D</label>
+                <div class="histogram-dimensions" role="group" aria-label="Histogram dimensions">
+                  <input hidden type="checkbox" id="raster-comparison-mode" aria-label="Compare in 2D" aria-describedby="raster-bivariate-status">
+                  <button type="button" id="histogram-1d" aria-label="1D histogram" aria-pressed="true">1D</button>
+                  <button type="button" id="histogram-2d" aria-label="Compare in 2D" aria-pressed="false" aria-describedby="raster-bivariate-status">2D</button>
+                </div>
                 <p class="raster-bivariate-status" id="raster-bivariate-status" role="status"></p>
               </section>
             </div>
@@ -1808,6 +1840,16 @@
                 </div>
               </div>
             </div>
+            <div id="histogram-display" hidden>
+              <button type="button" id="all-histograms" aria-pressed="false">Overview</button>
+              <button type="button" id="compare-histograms" aria-pressed="false">Compare side by side</button>
+            </div>
+            <div id="distribution-pair" hidden>
+                  <label>Left <select id="distribution-left"></select></label>
+                  <label>Right <select id="distribution-right"></select></label>
+                </div>
+                <p id="histogram-capacity" role="status" hidden></p>
+                <p id="histogram-inclusion" role="status" hidden></p>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
               <p class="raster-histogram-empty" id="raster-histogram-empty">
@@ -1824,7 +1866,12 @@
                 <button class="secondary-button" id="retry-raster-paired-statistics"
                   type="button" hidden>Retry</button>
               </div>
-              <div class="paired-histogram-frame">
+              <button id="compare-paired" type="button" class="summary-text-button" aria-pressed="false" hidden>Compare side by side</button>
+                  <div id="paired-distributions" hidden>
+                    <div><h3 id="distribution-x-title"></h3><svg id="distribution-x" class="raster-histogram-chart"></svg></div>
+                    <div><h3 id="distribution-y-title"></h3><svg id="distribution-y" class="raster-histogram-chart"></svg></div>
+                  </div>
+                  <div class="paired-histogram-frame">
                 <div id="raster-bivariate-sliders"></div>
                 <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
                   viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
@@ -1931,6 +1978,7 @@
                   role="status" aria-live="polite" aria-atomic="true"></p>
               </div>
             </section>
+            <div id="inspected-style"></div>
           </section>
 <section id="vector-filter-panel" hidden role="region"
   aria-labelledby="map-inspection-tab-filter vector-filter-title">
@@ -2046,6 +2094,9 @@
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">
           <strong id="layer-style-heading">Layer style</strong>
+          <button type="button" id="pin-layer-style" class="sheet-action" aria-pressed="false" title="Keep editing this layer" aria-label="Keep editing this layer" hidden>
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12m-2 0v7l3 4v1H5v-1l3-4V3m4 12v7"/></svg>
+          </button>
           <button type="button" id="close-layer-style" class="sheet-action" aria-label="Close style editor" title="Close style editor">
             <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
           </button>
@@ -2327,7 +2378,7 @@
                           </div>
                           <p class="raster-stop-help" id="raster-stop-help">Click the gradient to add a stop. Drag a marker or use the arrow keys to move it.</p>
                           <ul id="raster-override-legend" class="map-layer-legend-list" hidden></ul>
-                          <details class="raster-style-exact-controls" id="raster-stop-editor" open>
+                          <details class="raster-style-exact-controls" id="raster-stop-editor">
                             <summary>Color stops <span id="raster-stop-count"></span></summary>
                             <div id="raster-stop-choices" role="group" aria-label="Choose a color stop"></div>
                             <div class="raster-stop-fields" role="group" aria-label="Selected color stop">

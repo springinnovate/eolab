@@ -45,7 +45,7 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/", ap
     let release;
     const pending = new Promise(resolve => { release = resolve; });
     const dependencies = {
-        document: {querySelector: element},
+        document: {querySelector: element, querySelectorAll: () => []},
         isSharedViewer: sharedViewer,
         namedMapSlug: editableMapSlug ?? namedMapSlugFromPath(location.pathname),
         editableMapSlug,

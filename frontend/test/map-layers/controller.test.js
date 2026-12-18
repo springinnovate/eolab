@@ -1754,7 +1754,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
         "vectorFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess",
+        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess", "showInspectionKey", "inspectedRasterKey",
         `${source.slice(source.indexOf("const analysisAccess ="), source.indexOf("const temporalDatasets ="))}
         let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
@@ -1772,7 +1772,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         { setLayers: layers => timelineLayers.push(layers) },
         () => calls.push(["spatial-filters"]), { refresh: () => calls.push(["map-tools"]) },
         { syncLayerDownloads: () => calls.push(["downloads"]) }, edit,
-        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess,
+        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess, () => {}, null,
     );
     const map = createMap();
     controller = new MapLayerController({ leafletMap: map, view, onLayersChange: observer,

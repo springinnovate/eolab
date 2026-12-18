@@ -260,8 +260,8 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   window.counts[31][31] = window.xMarginalCounts[31] = window.yMarginalCounts[31] = 3;
   requests[0].resolve(window);
   await Promise.resolve();
-  assert.match(view.statisticsStatus.textContent, /3 of 9 paired pixels/);
-  assert.match(view.histogramSummary.textContent, /3 pixels \(33\.33%\)/);
+  assert.equal(view.statisticsStatus.textContent, "");
+  assert.match(view.histogram.getAttribute("aria-label"), /3 pixels \(33\.33%\)/);
   assert.equal(view.axes.y.maximum, 24);
   view.highlightPair(32, 24);
   assert.match(view.histogramSummary.textContent, /^Selected bin/);
@@ -292,7 +292,7 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   reset.dispatchEvent(new Event("click"));
   assert.equal(view.axes.y.maximum, 32);
   assert.equal(view.cells.size, 1);
-  assert.match(view.histogramSummary.textContent, /9 pixels \(100\.00%\)/);
+  assert.match(view.histogram.getAttribute("aria-label"), /9 pixels \(100\.00%\)/);
   assert.ok(reset.disabled);
   y.inputs[0].value = "1";
   y.inputs[0].dispatchEvent(new Event("input"));
@@ -341,7 +341,7 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
     view.histogram.children.some((child) => child.tagName === "TITLE"),
     false,
   );
-  assert.match(view.histogramSummary.textContent, /^Most common bin · X 6–7 · Y 4–5/);
+  assert.equal(view.histogramSummary.textContent, "");
   const tooltip = view.histogram.children.find(
     (child) => child.classList.contains("chart-tooltip"),
   );
@@ -512,7 +512,7 @@ test("paired bins keep their map colors and grow with pixel count", () => {
   rare.pairedSampleCount = rare.histogram.yMarginalCounts[4] = 5041;
   rare.histogram.counts[4][0] = rare.histogram.xMarginalCounts[0] = 2;
   view.renderStatistics(rare, PRESENTATION);
-  assert.match(view.histogramSummary.textContent, /99\.96%/);
+  assert.match(view.histogram.getAttribute("aria-label"), /99\.96%/);
   const cell = view.cells.get("0:4");
   cell.dispatchEvent(new Event("focus"));
   assert.match(view.histogramSummary.textContent, /2 pixels \(0\.04%\)/);
@@ -611,7 +611,8 @@ test("the placement header stages a paired comparison only while two usable rast
   view.renderMode({active: false});
   view.setBoxPlacement(true);
   view.setAvailability([elevation], [], "Add a second raster.");
-  assert.equal(view.root.hidden, true);
+  assert.equal(view.root.hidden, false);
+  assert.equal(view.mode.disabled, true);
   view.setAvailability(choices, ["z", "a"], "Compare two rasters.");
   assert.equal(view.root.hidden, false);
   assert.equal(view.axisPicker.hidden, true);
@@ -636,7 +637,8 @@ test("the placement header stages a paired comparison only while two usable rast
   assert.equal(view.mode.disabled, true);
   assert.equal(view.status.classList.contains("visually-hidden"), false);
   view.setAvailability([elevation], [], "Add a second raster.");
-  assert.equal(view.root.hidden, true);
+  assert.equal(view.root.hidden, false);
+  assert.equal(view.mode.disabled, true);
   view.unbind();
   view.xRaster.dispatchEvent(new Event("change"));
   assert.equal(selections.length, 1);

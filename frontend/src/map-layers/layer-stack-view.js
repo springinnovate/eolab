@@ -154,7 +154,6 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {HTMLButtonElement} name Layer name button.
  * @property {HTMLButtonElement} more More actions button.
  * @property {boolean} expanded Whether the commands are visible.
- * @property {"name"|"more"} opener Button to refocus on Escape, even after the row is rebuilt.
  */
 
 /** Own the map layer-list elements and their direct event listeners. */
@@ -168,15 +167,27 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
+     * @param {(layer: MapLayerStackSnapshot)=>void} [options.onInspect] Present a layer without toggling visibility or changing its order.
      * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
-    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere } = {}) {
+    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere, onInspect } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
         this.onLassoHere = onLassoHere;
+        this.onInspect = onInspect;
+        this.inspectedKey = null;
+        this.search = documentContext.querySelector("#find-map-layer");
+        this.visibleOnly = documentContext.querySelector("#visible-layers-only");
+        this.filterRows = () => this.#filterRows();
+        this.toggleVisibleOnly = () => {
+            this.visibleOnly.setAttribute("aria-pressed", String(this.visibleOnly.getAttribute("aria-pressed") !== "true"));
+            this.#filterRows();
+        };
+        this.search?.addEventListener("input", this.filterRows);
+        this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
@@ -412,6 +423,8 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.search?.removeEventListener("input", this.filterRows);
+        this.visibleOnly?.removeEventListener("click", this.toggleVisibleOnly);
         this.styleBrush?.destroy();
         this.styleBrush = null;
         this.#hideActionTooltip();
@@ -471,6 +484,7 @@ export class MapLayerStackView {
         for (const key of this.legends.keys()) {
             if (!retainedKeys.has(key)) this.legends.delete(key);
         }
+        if (!retainedKeys.has(this.inspectedKey)) this.inspectedKey = activeKey;
         for (const key of this.details.keys()) {
             if (!retainedKeys.has(key)) this.details.delete(key);
         }
@@ -528,6 +542,7 @@ export class MapLayerStackView {
             row.prepend(heading);
         });
         this.list.replaceChildren(...display.map(card => card.row));
+        this.#filterRows();
         // Moving the form into a rebuilt row closes its native popover.
         this.renameEditor?.form.showPopover();
         if (this.lasso.key !== null) this.setLassoTarget(this.lasso.key, this.lasso.keys, this.lasso.count);
@@ -600,11 +615,13 @@ export class MapLayerStackView {
     /**
      * Describe every retained layer, including hidden layers, in the heading.
      *
-     * @param {Array<{datasetKind:"raster"|"vector"|"annotation"}>} layers Current layer
+     * @param {Array<{datasetKind:"raster"|"vector"|"annotation", visible:boolean}>} layers Current layer
      * presentation snapshots supplied by their owning adapters.
      * @return {void}
      */
     #renderCounts(layers) {
+        const visible = this.documentContext.querySelector("#visible-layer-count");
+        if (visible) visible.textContent = layers.filter(layer => layer.visible).length + " visible";
         this.counts.textContent = String(layers.length);
         this.counts.title = `${layers.length} map layer${layers.length === 1 ? "" : "s"}`;
 
@@ -723,6 +740,7 @@ export class MapLayerStackView {
         row.dataset.layerKey = layer.key;
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
+        row.classList.toggle("is-inspected", this.inspectedKey === layer.key);
         row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
@@ -787,7 +805,7 @@ export class MapLayerStackView {
             title.append(roleBadge);
         }
         const layerActions = details.panel;
-        const stylePreview = this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
+        const stylePreview = this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
             () => this.handlers?.onZoom(layer.key), focusTargets);
         const informationLabel = "Layer details";
@@ -866,7 +884,10 @@ export class MapLayerStackView {
             const addView = this.#button(
                 layer.addingView ? "Duplicating…" : actionLabel,
                 `${actionLabel}: ${accessibleName}`, layer.key, "add-view",
-                () => this.handlers?.onAddView(layer.key), focusTargets,
+                () => {
+                    this.#toggleDetails(layer.key, false);
+                    this.handlers?.onAddView(layer.key);
+                }, focusTargets,
             );
             addView.disabled = layer.addingView === true;
             layerActions.append(addView);
@@ -1011,10 +1032,44 @@ export class MapLayerStackView {
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
     }
 
-    /** Give the layer name and More button one actions panel and restore its state after a refresh.
+    /** Filter the displayed rows without modifying map visibility or sample membership.
+     * @return {void}
+     */
+    #filterRows() {
+        const term = this.search?.value?.trim().toLowerCase();
+        const visibleOnly = this.visibleOnly?.getAttribute("aria-pressed") === "true";
+        let matches = 0;
+        for (const layer of this.layers) {
+            const row = this.layerRows.get(layer.key).row;
+            row.hidden = Boolean((visibleOnly && !layer.visible) ||
+                (term && ![layer.label, layer.group?.label, layer.typeLabel].join(" ").toLowerCase().includes(term)));
+            if (!row.hidden) matches++;
+        }
+        const empty = this.documentContext.querySelector("#no-matching-layers");
+        if (empty) empty.hidden = !this.layers.length || matches > 0;
+    }
+
+    /** Visit a row by identity and preserve the focused copy through synchronous redraws.
+     * @param {MapLayerStackSnapshot} layer Layer to present.
+     * @return {void}
+     */
+    #inspect(layer) {
+        this.inspectedKey = layer.key;
+        for (const [key, entry] of this.details) {
+            if (entry.expanded) this.#toggleDetails(key, false);
+            entry.name.setAttribute("aria-current", String(key === layer.key));
+            this.layerRows.get(key)?.row.classList.toggle("is-inspected", key === layer.key);
+        }
+        this.onInspect?.(layer);
+        const name = this.details.get(layer.key)?.name;
+        name?.focus({preventScroll: true});
+        name?.scrollIntoView?.({block: "nearest"});
+    }
+
+    /** Keep inspection separate from the copy's More actions disclosure.
      * @param {MapLayerStackSnapshot} layer Retained layer that owns the menu.
      * @param {Map<string,Element>} focusTargets Controls keyed for focus restoration.
-     * @return {LayerActions} Panel and both buttons that toggle it.
+     * @return {LayerActions} Panel, layer name and More actions button.
      */
     #buildDetails(layer, focusTargets) {
         const previous = this.details.get(layer.key);
@@ -1024,21 +1079,23 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         const label = `More actions for ${layer.label}`;
         panel.setAttribute("aria-label", label);
-        /** Toggle this layer's actions and remember where Escape should return focus.
-         * @param {"name"|"more"} opener Button the user activated.
-         * @return {void}
-         */
-        const toggleActions = opener => {
-            state.opener = opener;
-            this.#toggleDetails(layer.key, !state.expanded);
-        };
-        const name = this.#button(layer.label, `${layer.label} · More actions`, layer.key, "name",
-            () => toggleActions("name"), focusTargets);
+        const name = this.#button(layer.label, `Inspect ${layer.label}`, layer.key, "name",
+            () => this.#inspect(layer), focusTargets);
         name.className = "raster-layer-name";
-        const more = this.#button("•••", label, layer.key, "details", () => toggleActions("more"), focusTargets);
-        for (const button of [name, more]) button.setAttribute("aria-controls", panel.id);
+        name.setAttribute("aria-current", String(this.inspectedKey === layer.key));
+        name.addEventListener("keydown", event => {
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rows = this.layers.filter(item => !this.layerRows.get(item.key).row.hidden);
+            const next = rows[rows.findIndex(item => item.key === layer.key) + (event.key === "ArrowUp" ? -1 : 1)];
+            if (next) this.#inspect(next);
+        });
+        const more = this.#button("•••", label, layer.key, "details",
+            () => this.#toggleDetails(layer.key, !state.expanded), focusTargets);
+        more.setAttribute("aria-controls", panel.id);
         const state = {
-            name, more, panel, opener: previous?.opener ?? "more",
+            name, more, panel,
             expanded: previous?.expanded ?? (this.restoringCard?.key === layer.key && this.restoringCard.detailsExpanded),
         };
         this.details.set(layer.key, state);
@@ -1048,7 +1105,7 @@ export class MapLayerStackView {
                 event.preventDefault();
                 event.stopPropagation();
                 this.#toggleDetails(layer.key, false);
-                state[state.opener].focus({ preventScroll: true });
+                state.more.focus({ preventScroll: true });
             }
         });
         return state;
@@ -1064,7 +1121,7 @@ export class MapLayerStackView {
         const state = this.details.get(key);
         if (!state) return;
         state.expanded = expanded;
-        for (const button of [state.name, state.more]) button.setAttribute("aria-expanded", String(expanded));
+        state.more.setAttribute("aria-expanded", String(expanded));
         state.panel.hidden = !expanded;
         if (expanded) {
             for (const [otherKey, other] of this.details) {
@@ -1079,7 +1136,7 @@ export class MapLayerStackView {
      */
     layerPalette(key) {
         const layer = this.layers.find(item => item.key === key);
-        return layer ? this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
+        return layer ? this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
     }
 
     /** Show the lasso target or a switch action on eligible vector rows without rebuilding the list.
@@ -1405,7 +1462,7 @@ export class MapLayerStackView {
         handle.type = "button";
         handle.className = "map-layer-drag-handle";
         handle.textContent = "⠿";
-        handle.title = "Drag to reorder or click to choose a position. Keyboard: Space, arrow keys, Space.";
+        handle.title = "Drag to reorder or press Space, use the arrow keys and press Space to drop.";
         handle.dataset.layerKey = layer.key;
         handle.dataset.layerAction = "reorder";
         const keyboardPickedUp = this.keyboardDrag?.key === layer.key;
@@ -1439,9 +1496,6 @@ export class MapLayerStackView {
         handle.addEventListener("lostpointercapture", (event) =>
             this.#finishPointerDrag(event, true, handle)
         );
-        handle.addEventListener("click", event => {
-            if (event.detail === 0 && !this.keyboardDrag) this.#choosePosition(layer.key, index);
-        });
         handle.addEventListener("keydown", (event) =>
             this.#handleReorderKey(event, layer, index, layerCount, row, handle)
         );
@@ -1525,41 +1579,7 @@ export class MapLayerStackView {
         this.#clearDragClasses();
         if (!cancelled && drag.targetIndex !== drag.sourceIndex) {
             this.handlers?.onReorder(drag.key, drag.targetIndex);
-        } else if (!cancelled) {
-            this.#choosePosition(drag.key, drag.sourceIndex);
         }
-    }
-
-    /** Let a user choose an absolute drawing position from the same grip used for dragging.
-     * @param {string} key Retained view key.
-     * @param {number} index Current top-first position.
-     * @return {void}
-     */
-    #choosePosition(key, index) {
-        if (this.layers.length < 2) return;
-        const { panel } = this.details.get(key);
-        this.#toggleDetails(key, true);
-        let select = panel.querySelector(".layer-position select");
-        if (!select) {
-            const label = this.documentContext.createElement("label");
-            label.className = "layer-position";
-            label.append("Layer position ");
-            select = this.documentContext.createElement("select");
-            for (const [position, layer] of this.layers.entries()) {
-                const option = this.documentContext.createElement("option");
-                option.value = String(position);
-                option.textContent = `${position + 1} · ${layer.label}`;
-                select.append(option);
-            }
-            select.value = String(index);
-            select.addEventListener("change", () => {
-                this.handlers.onReorder(key, Number(select.value));
-                this.revealLayer(key);
-            });
-            label.append(select);
-            panel.prepend(label);
-        }
-        select.focus();
     }
 
     /**
@@ -1680,13 +1700,13 @@ export class MapLayerStackView {
     }
 
     /**
-     * Draw the current color key inside the Style button, including fixed styles.
+     * Draw the copy’s current color key for its row or the inspection header.
      * Class keys include every class color; full symbols and labels are in Legend.
      * @param {LayerLegend|null} legend Adapter-owned appearance.
      * @param {number} opacity Effective whole-layer opacity.
      * @return {HTMLSpanElement|null} Visible key, or null when the adapter has no legend.
      */
-    #buildLegendKey(legend, opacity) {
+    buildLegendKey(legend, opacity) {
         if (!legend) return null;
         const key = this.documentContext.createElement("span");
         key.className = "map-layer-color-key";
@@ -1777,7 +1797,7 @@ export class MapLayerStackView {
         if (!state) return;
         const opacity = layer.effectiveOpacity ?? layer.opacity;
         if (state.preview) {
-            const preview = this.#buildLegendKey(layer.legend, opacity);
+            const preview = this.buildLegendKey(layer.legend, opacity);
             state.preview.replaceChildren(...preview.children);
         }
         const contents = buildLegendContents(this.documentContext, layer.legend, opacity);
