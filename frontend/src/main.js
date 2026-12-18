@@ -1055,8 +1055,8 @@ async function initializeCatalog(
                 inspectRetainedMapLayer(layer);
                 return;
             }
-            mapInspection.inspectAreaHistogram(latestHistogramPresentation !== null);
-            inspectRaster(layer);
+            if (histogramHeaders.has(activeSamplingTool)) inspectRaster(layer);
+            else mapInspection.inspectAreaHistogram(latestHistogramPresentation !== null);
         },
         allowRemoval: !isSharedViewer, onLassoHere: key => mapInteractionTools.chooseLassoTarget(key),
     });
@@ -1064,7 +1064,7 @@ async function initializeCatalog(
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => mapInspection.showToolActions("#toggle-map-legend"),
+        onRestoreRequested: () => document.querySelector(".workbench-legend").focus(),
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
@@ -1352,6 +1352,11 @@ async function initializeCatalog(
         const compare = document.querySelector("#" + id);
         compare.addEventListener("click", () => mapInspection.setDetail(compare.getAttribute("aria-pressed") === "true"));
     }
+    document.querySelector("#expand-inspection").addEventListener("click", event => {
+        if (event.currentTarget.getAttribute("aria-pressed") === "false") {
+            document.querySelector('#map-histogram-panel :is(#compare-paired,#compare-histograms)[aria-pressed="true"]')?.click();
+        }
+    });
     const widthButton = document.querySelector("#edit-sampling-width");
     widthButton.addEventListener("click", () => {
         const field = document.querySelector("#raster-sample-window-number");
@@ -2261,7 +2266,15 @@ async function initializeCatalog(
             };
         },
     });
-    mapLayerController.onStyle = key => layerStyleEditor.toggle(key);
+    mapLayerController.onStyle = key => {
+        const layer = mapLayerController.snapshots().find(item => item.key === key);
+        if (!histogramHeaders.has(activeSamplingTool) || layer?.datasetKind !== "raster") {
+            layerStyleEditor.toggle(key);
+            return;
+        }
+        const slot = activeSamplingTool === "histogram-placement" ? "#placement-style" : "#inspected-style";
+        layerStyleEditor.open(key, {host: document.querySelector(slot), focus: true});
+    };
 
     /** Keep the inspected map key independent of any pinned style target.
      * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} [layer] Inspected copy, if still retained.
@@ -2296,6 +2309,12 @@ async function initializeCatalog(
         const current = rasters.find(layer => layer.key === mapLayerStackView.inspectedKey)
             ?? rasters.find(layer => layer.visible) ?? rasters[0];
         if (current) inspectRaster(current);
+    });
+    const dimensions = document.querySelector("#raster-comparison-mode");
+    dimensions.addEventListener("change", () => {
+        if (dimensions.checked || !histogramHeaders.has(activeSamplingTool)) return;
+        const current = mapLayerController.snapshots().find(layer => layer.key === mapLayerStackView.inspectedKey);
+        if (current?.datasetKind === "raster") inspectRaster(current);
     });
     rasterVisualization.syncVisibleLayers();
     const catalogVisualization = new CatalogVisualizationCoordinator(

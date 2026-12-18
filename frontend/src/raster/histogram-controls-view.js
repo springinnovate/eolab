@@ -305,7 +305,7 @@ export class RasterHistogramControlsView {
         if (this.capacity) {
             this.capacity.hidden = omitted === 0;
             this.capacity.textContent = omitted ?
-                `${omitted} more visible rasters exceed the automatic histogram limit. Move a layer up to include it.` : "";
+                `${omitted} visible ${omitted === 1 ? "raster is" : "rasters are"} beyond the automatic histogram limit. Move a layer up to include it.` : "";
         }
         this.#displayCards();
         this.#updateEmptyMessage();

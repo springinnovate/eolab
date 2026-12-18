@@ -3501,7 +3501,7 @@ div.chart-tooltip {
 #cookie-info button { min-height: 34px; font-size: var(--font-size-support); }
 #cookie-info .saved-map-view-dialog-actions { padding-top: 12px; border-top: 1px solid var(--border-2); }
 #workspace-outcome:popover-open {
-  inset: auto 0 54px;
+  inset: auto 0 114px;
   margin-inline: auto;
   max-width: calc(100vw - 40px);
   display: flex;
@@ -6774,7 +6774,7 @@ article.raster-histogram-summary {
 .map-layer-filter-status { grid-column: 2 / -1; justify-self: start; font-size: var(--font-size-support); }
 .map-filter-summary-group {
   position: fixed;
-  top: var(--workspace-edge);
+  top: var(--work-top);
   right: var(--workspace-edge);
   z-index: 1101;
   width: min(var(--inspection-width), var(--map-tools-available-width));
@@ -7662,11 +7662,12 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-zoom button + button { border-top-color: var(--border-2); }
 .workbench-legend { right: 12px; bottom: 25px; font-size: var(--font-size-support); }
 #app.is-control-panel-collapsed .map-zoom { top: 54px; }
-#app .map-panel-opener { top: calc(var(--work-top) + 6px); }
+#app #restore-raster-cursor-values { right: calc(var(--right-edge, 0px) + 105px); bottom: 49px; }
+#app #map .leaflet-bottom.leaflet-right .leaflet-control-attribution { margin-right: 2px; }
 #app .map-panel-opener:is(#open-map-tools) { right: 8px; }
 #app #map .leaflet-control-container { inset: 0; }
 #app #map .leaflet-top.leaflet-left { margin-left: 42px; }
-#app #map .leaflet-bottom.leaflet-right { margin-bottom: 48px; }
+#app #map .leaflet-bottom.leaflet-right { margin-bottom: 59px; }
 #app .map-frame { top: var(--command-height); bottom: var(--status-height); }
 @media (min-width: 960px) {
   #app, #app[data-inspection-expanded] {
@@ -7688,7 +7689,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     border-width: 0 1px 0 0; border-radius: 0; box-shadow: none;
   }
   #app #map-inspection {
-    inset: var(--work-top) 0 auto auto; height: var(--work-height); max-height: var(--work-height);
+    inset: calc(var(--work-top) + var(--map-tools-height, 0px)) 0 auto auto;
+    height: calc(var(--work-height) - var(--map-tools-height, 0px)); max-height: var(--work-height);
     border-width: 0 0 0 1px; border-radius: 0; box-shadow: none;
   }
   #app #map-inspection[data-detail="true"] { width: calc(100vw - var(--left-edge)); }
@@ -7751,6 +7753,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #app { --workspace-edge: 6px; }
   #app #control-panel { top: var(--command-height); max-height: var(--work-height); }
   #app #map-inspection { bottom: var(--status-height); max-height: var(--work-height); }
+  #app #map-inspection:not([data-detail="true"]) {
+    top: auto; max-height: calc(var(--work-height) - var(--map-tools-height, 0px));
+  }
   #app #map-inspection[data-detail="true"] { inset: var(--work-top) 0 auto; width: 100%; height: var(--work-height); }
   #workbench-commands { padding-inline: 4px; gap: 1px; }
   #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
@@ -7776,8 +7781,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #eomap-map-layers-body { margin-inline: -10px; padding-inline: 10px; }
 @media (pointer: fine) {
   #raster-layer-list .raster-layer-row > :is(.map-layer-drag-handle,.layer-eye) { min-height: 0; height: var(--layer-action-height); }
-  #raster-layer-list .map-layer-title > .secondary-button { position: absolute; right: 55px; background: var(--surface-2); }
-  #raster-layer-list .map-layer-title:not(:hover,:focus-within) > .secondary-button { opacity: 0; }
+  #raster-layer-list .map-layer-title > .secondary-button { position: absolute; right: 51px; background: var(--surface-2); }
+  #raster-layer-list .map-layer-title:not(:hover) > .secondary-button:not(:focus-visible) { opacity: 0; }
   #raster-layer-list .raster-layer-row.is-hidden:not(.is-inspected) { background: var(--surface-2); }
   #raster-layer-list .raster-layer-row:not(.is-inspected):hover { background: var(--surface-hover); }
   #raster-layer-list .map-layer-title { grid-template-columns: minmax(0,1fr) auto auto; }

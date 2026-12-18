@@ -72,7 +72,7 @@ export class MapLayerStyleEditor {
         this.onFilter = () => { if (this.key !== null) onFilterRequested(this.key); };
         this.filterButton?.addEventListener("click", this.onFilter);
         this.onClose = () => this.close();
-        this.onHidePanel = () => this.close({focusOpener: false});
+        this.onHidePanel = () => { if (!this.docked) this.close({focusOpener: false}); };
         this.hidePanel.addEventListener("click", this.onHidePanel);
         /** Leave Escape to a focused option so the native picker closes before the editor.
          * @param {KeyboardEvent} event Key pressed in the document.
@@ -119,10 +119,11 @@ export class MapLayerStyleEditor {
 
     /** Show the retained layer's appearance beside the map panel.
      * @param {string} key Retained layer identity.
-     * @param {{host?:HTMLElement|null}} [options] Dock in the inspection slot without moving focus.
+     * @param {{host?:HTMLElement|null,focus?:boolean}} [options] Move focus for an explicit style command.
+     * Routine inspection docks the editor while retaining layer-list focus.
      * @return {void}
      */
-    open(key, {host = null} = {}) {
+    open(key, {host = null, focus = !host} = {}) {
         if (!this.canEditStyle()) return;
         this.opener = this.document.activeElement;
         if (this.key !== key) {
@@ -144,7 +145,10 @@ export class MapLayerStyleEditor {
         this.refresh();
         if (this.key === null) return;
         this.onTargetChange(key);
-        if (!host) this.closeButton.focus({preventScroll: true});
+        if (focus) {
+            if (host) this.root.scrollIntoView({block: "nearest"});
+            this.closeButton.focus({preventScroll: true});
+        }
     }
 
     /** Refresh the displayed style from its owner after appearance, membership or permissions change.
