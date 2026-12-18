@@ -167,18 +167,19 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
-     * @param {(layer: MapLayerStackSnapshot)=>void} [options.onInspect] Present a layer without toggling visibility or changing its order.
+     * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
-    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere, onInspect } = {}) {
+    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere, onCurrentLayerChange } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
         this.onLassoHere = onLassoHere;
-        this.onInspect = onInspect;
-        this.inspectedKey = null;
+        this.onCurrentLayerChange = onCurrentLayerChange;
+        /** @type {string|null} Current map copy, independent of the active renderer and inspector subjects. */
+        this.currentLayerKey = null;
         this.search = documentContext.querySelector("#find-map-layer");
         this.visibleOnly = documentContext.querySelector("#visible-layers-only");
         this.filterRows = () => this.#filterRows();
@@ -484,7 +485,7 @@ export class MapLayerStackView {
         for (const key of this.legends.keys()) {
             if (!retainedKeys.has(key)) this.legends.delete(key);
         }
-        if (!retainedKeys.has(this.inspectedKey)) this.inspectedKey = activeKey;
+        if (!retainedKeys.has(this.currentLayerKey)) this.currentLayerKey = activeKey;
         for (const key of this.details.keys()) {
             if (!retainedKeys.has(key)) this.details.delete(key);
         }
@@ -740,7 +741,7 @@ export class MapLayerStackView {
         row.dataset.layerKey = layer.key;
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
-        row.classList.toggle("is-inspected", this.inspectedKey === layer.key);
+        row.classList.toggle("is-current", this.currentLayerKey === layer.key);
         row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
@@ -765,7 +766,7 @@ export class MapLayerStackView {
         visibility.title = `${layer.visible ? "Hide" : "Show"} ${layer.label} on the map`;
         visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
-        const details = this.#buildDetails(layer, focusTargets);
+        const details = this.#buildDetails(layer, focusTargets, accessibleName);
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
         title.append(details.name);
@@ -1049,29 +1050,30 @@ export class MapLayerStackView {
         if (empty) empty.hidden = !this.layers.length || matches > 0;
     }
 
-    /** Visit a row by identity and preserve the focused copy through synchronous redraws.
-     * @param {MapLayerStackSnapshot} layer Layer to present.
+    /** Make a copy current and retain keyboard focus on its name through synchronous redraws.
+     * @param {MapLayerStackSnapshot} layer Map copy chosen by name or keyboard.
      * @return {void}
      */
-    #inspect(layer) {
-        this.inspectedKey = layer.key;
+    #makeCurrent(layer) {
+        this.currentLayerKey = layer.key;
         for (const [key, entry] of this.details) {
             if (entry.expanded) this.#toggleDetails(key, false);
             entry.name.setAttribute("aria-current", String(key === layer.key));
-            this.layerRows.get(key)?.row.classList.toggle("is-inspected", key === layer.key);
+            this.layerRows.get(key)?.row.classList.toggle("is-current", key === layer.key);
         }
-        this.onInspect?.(layer);
+        this.onCurrentLayerChange?.(layer);
         const name = this.details.get(layer.key)?.name;
         name?.focus({preventScroll: true});
         name?.scrollIntoView?.({block: "nearest"});
     }
 
-    /** Keep inspection separate from the copy's More actions disclosure.
+    /** Keep the current layer separate from the copy's More actions disclosure.
      * @param {MapLayerStackSnapshot} layer Retained layer that owns the menu.
      * @param {Map<string,Element>} focusTargets Controls keyed for focus restoration.
+     * @param {string} accessibleName Copy name with a position when duplicate labels need disambiguation.
      * @return {LayerActions} Panel, layer name and More actions button.
      */
-    #buildDetails(layer, focusTargets) {
+    #buildDetails(layer, focusTargets, accessibleName) {
         const previous = this.details.get(layer.key);
         const panel = this.documentContext.createElement("div");
         panel.className = "map-layer-details";
@@ -1079,17 +1081,17 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         const label = `More actions for ${layer.label}`;
         panel.setAttribute("aria-label", label);
-        const name = this.#button(layer.label, `Inspect ${layer.label}`, layer.key, "name",
-            () => this.#inspect(layer), focusTargets);
+        const name = this.#button(layer.label, `Make ${accessibleName} current`, layer.key, "name",
+            () => this.#makeCurrent(layer), focusTargets);
         name.className = "raster-layer-name";
-        name.setAttribute("aria-current", String(this.inspectedKey === layer.key));
+        name.setAttribute("aria-current", String(this.currentLayerKey === layer.key));
         name.addEventListener("keydown", event => {
             if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
             event.preventDefault();
             event.stopPropagation();
             const rows = this.layers.filter(item => !this.layerRows.get(item.key).row.hidden);
             const next = rows[rows.findIndex(item => item.key === layer.key) + (event.key === "ArrowUp" ? -1 : 1)];
-            if (next) this.#inspect(next);
+            if (next) this.#makeCurrent(next);
         });
         const more = this.#button("•••", label, layer.key, "details",
             () => this.#toggleDetails(layer.key, !state.expanded), focusTargets);

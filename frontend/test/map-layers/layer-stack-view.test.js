@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import { AnnotationLayerControls } from "../../src/annotations/layer-controls.js";
 import { AnnotationModel } from "../../src/annotations/model.js";
@@ -725,7 +726,7 @@ test("full names stay on the card while More actions preserves disclosure and ut
   const name = elementsByClass(row, "raster-layer-name")[0];
   assert.equal(subtreeText(name), layers[0].label);
   assert.equal(name.tagName, "BUTTON");
-  assert.equal(name.getAttribute("aria-label"), `Inspect ${layers[0].label}`);
+  assert.equal(name.getAttribute("aria-label"), `Make ${layers[0].label} current`);
   actionControl(row, "zoom").focus();
   view.render([layers[1], layers[0], layers[2]], layers[0].key);
   row = list.children[1];
@@ -938,7 +939,7 @@ test("renaming a time cube edits the base and previews the changing observation"
   const list = doc.querySelector("#raster-layer-list");
   const name = actionControl(list.children[0], "name");
   assert.equal(name.textContent, layer.label);
-  assert.equal(name.title, `Inspect ${layer.label}`);
+  assert.equal(name.title, `Make ${layer.label} current`);
   assert.equal(name.getAttribute("aria-label"), name.title);
   actionControl(list.children[0], "details").dispatchEvent(new Event("click"));
   assert.equal(list.querySelector(".map-layer-details").hidden, false);
@@ -1126,9 +1127,56 @@ test("an uploaded vector keeps map controls without an unavailable Catalog Info 
   for (const action of ["style", "filter", "zoom", "visibility", "copy-style", "remove"]) actionControl(row, action);
 });
 
-test("names inspect adjacent layers without changing visibility and More keeps every layer action", () => {
-  const doc = new FakeLayerStackDocument(), inspected = [];
-  const view = new MapLayerStackView(doc, {onInspect: layer => inspected.push(layer.key)});
+test("layer names only update a visible 1D histogram and never open a panel", () => {
+  const doc = new FakeLayerStackDocument(), events = [];
+  const dimensions = doc.createElement("input");
+  doc.elements.set("#raster-comparison-mode", dimensions);
+  const visitorAvailability = {histogramBox: true};
+  const dependencies = {
+    document: doc, MapLayerStackView, visitorAvailability, isSharedViewer: false, heatMap: null,
+    histogramHeaders: new Set(["histogram-placement", "histogram"]), dimensions,
+    latestHistogramPresentation: null,
+    mapInspection: {inspectAreaHistogram: () => events.push("open histogram")},
+    inspectRetainedMapLayer: () => events.push("open details"),
+    inspectRaster: layer => events.push(layer.key),
+    showInspectionKey: () => events.push("replace paired subject"),
+  };
+  const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
+  const binding = main.slice(main.indexOf("const mapLayerStackView ="), main.indexOf("let rasterClips ="));
+  const {view, show} = new Function(...Object.keys(dependencies), `
+    let activeSamplingTool = null;
+    ${binding}
+    return {view: mapLayerStackView, show: tool => { activeSamplingTool = tool; }};
+  `)(...Object.values(dependencies));
+  const raster = {...LAYERS[0], datasetKind: "raster"};
+  const vector = {...LAYERS[1], datasetKind: "vector"};
+  view.render([raster, vector], null);
+  const [first, second] = view.list.children.map(row => actionControl(row, "name"));
+  for (const tool of [null, "raster-series", "point"]) {
+    show(tool);
+    first.dispatchEvent(new Event("click"));
+    assert.equal(first.getAttribute("aria-current"), "true");
+    first.dispatchEvent(interactionEvent("keydown", {key: "ArrowDown"}));
+    assert.equal(second.getAttribute("aria-current"), "true");
+    assert.deepEqual(events, []);
+  }
+  show("histogram");
+  second.dispatchEvent(interactionEvent("keydown", {key: "ArrowUp"}));
+  second.dispatchEvent(new Event("click"));
+  assert.deepEqual(events, [raster.key]);
+  dimensions.checked = true;
+  first.dispatchEvent(new Event("click"));
+  second.dispatchEvent(new Event("click"));
+  dimensions.checked = false;
+  visitorAvailability.histogramBox = false;
+  first.dispatchEvent(new Event("click"));
+  assert.equal(first.getAttribute("aria-current"), "true");
+  assert.deepEqual(events, [raster.key]);
+});
+
+test("names make adjacent layers current without changing visibility and More keeps every layer action", () => {
+  const doc = new FakeLayerStackDocument(), currentKeys = [];
+  const view = new MapLayerStackView(doc, {onCurrentLayerChange: layer => currentKeys.push(layer.key)});
   const raster = {...LAYERS[0], datasetKind: "raster", capabilities: {calculations: true}, legend: {kind: "fixed", label: "Raster"}};
   const vector = {...LAYERS[1], datasetKind: "vector", capabilities: undefined, canFilter: true, canEditFieldDisplay: true, visible: false};
   const opened = [], removals = [], downloads = [];
@@ -1143,7 +1191,7 @@ test("names inspect adjacent layers without changing visibility and More keeps e
       ["reorder", "visibility", "zoom", "name", "style", "details"]);
     const openedBeforeClick = opened.length;
     name.dispatchEvent(new Event("click"));
-    assert.equal(inspected.at(-1), row.dataset.layerKey);
+    assert.equal(currentKeys.at(-1), row.dataset.layerKey);
     assert.equal(menu.hidden, true);
     assert.equal(opened.length, openedBeforeClick);
     more.dispatchEvent(new Event("click"));
@@ -1197,7 +1245,7 @@ test("names inspect adjacent layers without changing visibility and More keeps e
   assert.ok(!download.getAttribute("aria-haspopup"));
   actionControl(rasterRow, "name").dispatchEvent(interactionEvent("keydown", {key: "ArrowDown"}));
   assert.equal(doc.activeElement, actionControl(vectorRow, "name"));
-  assert.equal(inspected.at(-1), vector.key);
+  assert.equal(currentKeys.at(-1), vector.key);
   assert.equal(actionControl(vectorRow, "visibility").checked, false);
   actionControl(vectorRow, "details").dispatchEvent(new Event("click"));
   assert.equal(elementsByClass(rasterRow, "map-layer-details")[0].hidden, true);

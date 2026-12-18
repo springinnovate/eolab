@@ -31,7 +31,7 @@ Apply DESIGN.md desktop scale and roles. Use 24 px compact rows for fine pointer
 
 If March’s editor is open while inspecting April, label both targets. Changing March’s palette affects March alone and keeps its percentile matching setting. Opening an existing histogram preserves the current map gesture.
 
-On a layer name, Up and Down work like clicking a row. Keep the 2D comparison open, with the same X and Y, ranges, sample and extent. Reorder separately by dragging or using the focused reorder handle across groups. Space picks up or drops, arrows move and Esc cancels. Keep sorting.
+Follow the [layer activation rules](../../UI_ARCHITECTURE.md#transitions) for clicks and arrow keys. Open **Histogram** from the toolbar, **Style** from the layer swatch and **Layer details** from **More actions**. Reorder separately by dragging or using the focused reorder handle across groups. Space picks up or drops, arrows move and Esc cancels. Keep sorting.
 
 ## 4. Keep the rest usable
 
@@ -45,8 +45,9 @@ Run the unchanged suite first. Document each intentional change, the old guarant
 - Keep `eomap-layout-controller.test.js` coverage for simultaneous Catalog and layers. Add actual browser measurements.
 - Retain `raster/raster-viewer.test.js` checks for ordering, late responses and style independence. Preserve scientific, access, keyboard, cancellation and recovery assertions.
 
-Two approved changes need replacement evidence against the pinned baseline.
+Check intentional interaction changes against the pinned baseline.
 
+- In the layer stack, switch between a raster and a vector with the inspector closed. Verify that the map keeps its size and no tool or panel opens. Repeat with a 1D histogram open. Check the current row and the histogram subject separately. Verify the explicit commands above and return to an unfinished calculation.
 - `frontend/test/map-layers/layer-stack-view.test.js:2106` expects a numbered position picker. Replace that route with drag and keyboard checks across groups. Move only the chosen duplicate, preserve focus and verify cancellation. Check that ordinary arrow navigation keeps the paired comparison open.
 - `frontend/test/raster/raster-viewer.test.js:714` expects a palette change to turn off matching. Verify that the setting and percentile choices survive palette changes, the next sample uses the new colors and manual bounds still select a fixed range. Keep the checks for independent layer copies.
 

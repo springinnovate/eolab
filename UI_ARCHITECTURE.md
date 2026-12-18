@@ -70,7 +70,7 @@ an input or activate a tool.
 | Interaction | Required change | Must remain unchanged |
 | --- | --- | --- |
 | Focus or expand a row | Focus or disclosure only | Current object, inspection and membership |
-| Activate a layer row | Make the copy current and update any inspector following it | Other collections, named tasks, visibility, feature selection and tool target |
+| Activate a layer name | Make that copy current. Update only an open inspector that follows compatible layers. | Open and hidden panels, active tool, gesture, visibility, feature selection and analysis inputs |
 | Open actions on another row | Bind the menu to that row | Current object, inspection, edits, geometry and gesture |
 | Toggle visibility or reorder | Update that copy's display or position and any declared live inputs | Map membership, explicit inclusion, selection and source rights |
 | Change analysis inclusion | Update that operation's inputs | Visibility, order and other operations |
@@ -80,13 +80,23 @@ an input or activate a tool.
 | View a result or switch between plot and table | Present the named result | Map mode, sample, inputs and execution count |
 | Go Back | Return to the previous valid visit. Restore a gesture only if the Back action names it in advance. | Edits, submitted work and Undo history |
 
-**Separate navigation from reordering.** With focus on a layer name,
-Up and Down activate the adjacent layer just as clicking its row does.
-Keep an open 2D comparison, its axes, ranges, sample and map extent
-intact. Only an explicit reorder interaction moves a layer. On the
-reorder handle, Space picks up the layer, Up and Down move it across
-rows and group boundaries, Space drops it and Esc cancels. Preserve the
-layer's identity, source and calculation bindings when its order changes.
+**Make a layer current.** Clicking a layer name never opens a tool or
+panel. With focus on a name, Up and Down make the adjacent copy current
+under the same rule. This applies to every raster, vector and drawing,
+including uploaded layers and calculation results.
+
+An open 1D histogram follows the current raster within the existing
+sample. Choosing a vector leaves the histogram on its named raster.
+Keep an open overview or comparison in place. Preserve both axes,
+ranges, sample, map extent, pinned style target and calculation inputs.
+Leave hidden panels hidden. Use explicit commands to open a histogram,
+edit a style or view layer details.
+
+**Separate navigation from reordering.** Only an explicit reorder
+interaction moves a layer. On the reorder handle, Space picks up the
+layer, Up and Down move it across rows and group boundaries, Space drops
+it and Esc cancels. Preserve the layer's identity, source and calculation
+bindings when its order changes.
 
 A hidden layer is still on the map. A missing outline cannot erase a
 selection. A filter determines matches. A selection identifies members.

@@ -105,12 +105,15 @@ export class MapLayerStyleEditor {
         else this.open(key);
     }
 
-    /** Follow an inspected raster unless the user has kept another style target.
+    /** Follow the histogram's raster while respecting a dismissed, separate or pinned editor.
      * @param {string|null} key Inspected copy, or null if no style is available.
      * @param {HTMLElement} host Visible inspection slot.
+     * @param {Object} [options] How to present the editor when opening the histogram.
+     * @param {boolean} [options.openIfClosed=false] Allow opening the editor on entry. Row changes only update it.
      * @return {void}
      */
-    inspect(key, host) {
+    inspect(key, host, {openIfClosed = false} = {}) {
+        if (this.root.hidden && !openIfClosed) return;
         if (!this.root.hidden && !this.docked) return;
         if (this.pin?.getAttribute("aria-pressed") === "true") key = this.key;
         if (key === null) this.close({focusOpener: false});

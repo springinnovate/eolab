@@ -377,10 +377,15 @@ test("the Statistics menu follows each raster, groups equal values, and copies t
     assert.equal(view.left.value, second.key);
     assert.equal(view.right.value, first.key);
     view.inspectHistogram(first.key, first.label);
+    assert.equal(view.choices.hidden, false, "Changing the current layer keeps the comparison open");
+    assert.deepEqual([view.left.value, view.right.value], [second.key, first.key]);
+    view.compare.click();
     assert.equal(view.choices.hidden, true);
     assert.equal(other.root.hidden, true);
     assert.equal(menu.inputs.get("mean").checked, false, "The first layer keeps its own annotations");
     view.overview.click();
+    view.inspectHistogram(second.key, second.label);
+    assert.equal(card.root.hidden, false, "The overview keeps all the sampled layers visible");
     assert.equal(other.root.hidden, false);
     assert.equal(other.statisticsMenu.inputs.get("mean").checked, true);
     assert.equal(other.chart.querySelectorAll(".histogram-statistic-label").length, 3);

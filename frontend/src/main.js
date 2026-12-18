@@ -1045,18 +1045,9 @@ async function initializeCatalog(
     let latestHistogramPresentation = null;
     let inspectedRasterKey = null;
     const mapLayerStackView = new MapLayerStackView(document, {
-        onInspect: layer => {
-            if (heatMap?.active) return;
-            if (document.querySelector("#raster-comparison-mode").checked && histogramHeaders.has(activeSamplingTool)) {
-                showInspectionKey(layer);
-                return;
-            }
-            if (layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) {
-                inspectRetainedMapLayer(layer);
-                return;
-            }
-            if (histogramHeaders.has(activeSamplingTool)) inspectRaster(layer);
-            else mapInspection.inspectAreaHistogram(latestHistogramPresentation !== null);
+        onCurrentLayerChange: layer => {
+            if (heatMap?.active || layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) return;
+            if (histogramHeaders.has(activeSamplingTool) && !dimensions.checked) inspectRaster(layer);
         },
         allowRemoval: !isSharedViewer, onLassoHere: key => mapInteractionTools.chooseLassoTarget(key),
     });
@@ -2292,28 +2283,30 @@ async function initializeCatalog(
         target.append(name);
     }
 
-    /** Show one retained copy without activating a new input or requesting a sample.
+    /** Update an open histogram for one raster copy without changing the sample or opening a tool.
      * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer Inspected raster.
+     * @param {Object} [options] Presentation on entry to the histogram.
+     * @param {boolean} [options.openStyle=false] Show the style controls when opening the histogram.
      * @return {void}
      */
-    function inspectRaster(layer) {
+    function inspectRaster(layer, {openStyle = false} = {}) {
         showInspectionKey(layer);
         rasterControls.inspectHistogram(layer.key, layer.label);
         const slot = activeSamplingTool === "histogram-placement" ? "#placement-style" : "#inspected-style";
         layerStyleEditor.inspect(layer.styleEditingEnabled !== false && canEditStyle() ? layer.key : null,
-            document.querySelector(slot));
+            document.querySelector(slot), {openIfClosed: openStyle});
     }
     mapInspection.subscribeActiveTool(tool => {
         if (!histogramHeaders.has(tool)) return;
         const rasters = mapLayerController.snapshots().filter(layer => layer.datasetKind === "raster");
-        const current = rasters.find(layer => layer.key === mapLayerStackView.inspectedKey)
+        const current = rasters.find(layer => layer.key === mapLayerStackView.currentLayerKey)
             ?? rasters.find(layer => layer.visible) ?? rasters[0];
-        if (current) inspectRaster(current);
+        if (current) inspectRaster(current, {openStyle: true});
     });
     const dimensions = document.querySelector("#raster-comparison-mode");
     dimensions.addEventListener("change", () => {
         if (dimensions.checked || !histogramHeaders.has(activeSamplingTool)) return;
-        const current = mapLayerController.snapshots().find(layer => layer.key === mapLayerStackView.inspectedKey);
+        const current = mapLayerController.snapshots().find(layer => layer.key === mapLayerStackView.currentLayerKey);
         if (current?.datasetKind === "raster") inspectRaster(current);
     });
     rasterVisualization.syncVisibleLayers();

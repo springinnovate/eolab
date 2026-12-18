@@ -152,9 +152,11 @@ displacing the inspector.
 
 Open a map with several dozen layers across multiple datasets, a mixture
 of visible and hidden copies, several open activities and an unfinished
-calculation. Scroll into the stack. Alternate between nearby rasters over
-the same area, toggle visibility, check histograms and statistics, adjust
-one copy's style, pan and zoom, then repeat.
+calculation. Scroll into the stack. Click raster and vector names and use
+Up and Down. Check that the current row is clear and the map stays in
+place with no tool or panel opening. Then open a histogram explicitly.
+Alternate between nearby rasters over the same area, toggle visibility,
+check statistics, adjust one copy's style, pan and zoom, then repeat.
 
 Check that each change is possible with the map and stack in view. The
 user should not have to recover a lost row, reposition the map or reopen

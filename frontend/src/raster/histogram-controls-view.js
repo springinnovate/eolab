@@ -155,7 +155,7 @@ export class RasterHistogramControlsView {
         this.allOutsideBox = false;
     }
 
-    /** Focus the distribution for one map copy, retaining every other card and its zoom.
+    /** Set the single-layer subject without leaving the overview or changing a comparison.
      * @param {string} key Retained raster identity.
      * @param {string} label Copy name for a missing result.
      * @return {void}
@@ -163,8 +163,6 @@ export class RasterHistogramControlsView {
     inspectHistogram(key, label) {
         this.inspectedKey = key;
         this.inspectedLabel = label;
-        this.comparing = false;
-        this.showAll = false;
         this.#displayCards();
     }
 
