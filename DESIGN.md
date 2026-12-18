@@ -1,12 +1,13 @@
 # EOLab interface design
 
-Design EOLab as one scientific GIS workspace. People need to find data,
-compare layers, define an analysis and interpret its results without
-losing track of the subject. Before acting they should know **what will
-change, which objects it affects, when it takes effect and how to recover**.
+People need to find data, compare layers, define an analysis and interpret
+its results without losing track of the subject. Before acting they should
+know **what will change, which objects it affects, when it takes effect
+and how to recover**.
 
-[Workspace](#workspace) · [Visual rules](#visual-rules) ·
-[Implementation boundaries](#implementation-boundaries) ·
+[Application model](#application-model) ·
+[Workspace priorities and information density](#workspace-priorities-and-information-density) ·
+[Visual rules](#visual-rules) · [Implementation boundaries](#implementation-boundaries) ·
 [Foundational roles](#foundational-roles) · [Compositions](#compositions)
 
 These are design targets for new and redesigned workflows, including
@@ -17,30 +18,130 @@ Choose the arrangement that makes the effects in
 meanings consistent. Adapt layout and density to the task, available space
 and input method.
 
-## Workspace
+## Application model
 
-Organize work around the object, question and decision. Combine steps
-that need the same evidence. Separate actions with different targets,
-lifetimes or consequences. A workflow can move between surfaces, share
-one with another task or lose a redundant navigation step entirely.
+EOLab is a professional scientific GIS application organized around one
+persistent, unified workbench. The map is the default primary working
+view. Prefer conventions familiar to users of QGIS, ArcGIS Pro and
+desktop IDEs where they fit EOLab's requirements.
+
+Use these distinctions when deciding where something belongs.
+
+- **Workbench and workspace.** The workbench provides the stable application
+  structure. The workspace is the context open in it, including the map,
+  revision and author or visitor access. Changing views keeps that context.
+- **Objects and documents.** Organize objects by their relationships.
+  A Catalog source can have several copies in Map layers. A run owns its
+  results. A document is the content someone opens or edits as a unit,
+  such as a map or tool setup. Its identity and lifetime are independent
+  of how it is displayed. Opening it implies no promise of storage.
+- **Working view.** Present a named subject in the main working area.
+  Views can share the area or use it in full. Identify open views by
+  their subjects so people can return directly to a particular one.
+- **Panel.** Keep a collection or set of controls within reach alongside
+  the work. Provide persistent access to the Catalog where permitted,
+  even when its panel is hidden.
+- **Inspector.** Show properties and actions for a clearly named object.
+  Make clear whether it follows the current item in a collection or
+  stays with a particular object.
+- **Tool.** Support an operation with its own inputs or map interactions.
+  Show its target and what will happen on the next gesture or submission.
+- **Command.** Invoke one action on a known target. Opening a tool setup
+  and choosing **Run tool** are separate commands.
+
+Discovering data, analyzing measurements, configuring calculations and
+reviewing results can be parts of one investigation. An activity alone
+does not justify an application mode or top-level destination. For
+example, someone can open a dataset from the Catalog panel in a full
+view, then browse other sources in the panel without changing the open
+dataset, map layers or calculation inputs.
+
+## Workspace priorities and information density
+
+Design for sustained, iterative investigation with dozens of layers,
+multiple datasets and several analyses in progress. Allocate space by
+how often people interact with something, how long they use it and what
+they must see together. Every persistent element must justify the space
+it takes from the rest of the workbench.
+
+- **Keep visible together.** During spatial investigation the map and
+  layer stack form the primary working surface. Keep both usable at once.
+  Show layer identity, visibility, the current copy and the active map
+  gesture. Keep the evidence being checked in view for as long as the
+  person needs to relate it to the map.
+- **Keep within immediate reach.** Make visibility, styling, legends,
+  histograms and statistics easy to reach for the intended layer.
+  A frequent command can stay available without displaying all its
+  settings. Keep unfinished work and available results directly
+  reachable by name.
+- **Retain while hidden.** State can outlive its screen space. A Catalog
+  search, unfinished setup or earlier result need not occupy space while
+  someone inspects layers. Follow the
+  [interaction rules](UI_ARCHITECTURE.md#state-and-authority) for what
+  remains valid and where people return.
+- **Give detailed work room deliberately.** A compact histogram can
+  support repeated style adjustments. Comparing distributions, reading
+  a wide table, editing a complex setup or examining source metadata
+  may warrant the main working area. Let people choose that transition
+  and return directly to the same investigation.
+
+Keep the map, layer rows and repeated controls spatially stable. Changing
+the inspected layer, loading a result or showing a longer name should
+not shift, obscure or replace the working surface. Keep the subject,
+scope and units legible as the evidence changes.
+
+Evaluate the whole layout at representative window sizes. Account for
+the combined width and height of navigation, headings, toolbars, panels,
+legends and status information. Measure the unobstructed map and count
+fully visible layer rows separately from headings. Check both before
+and during inspection. Preserve readable labels, focus and usable targets.
+
+### Desktop workbench regions
+
+Use these default locations during spatial investigation. Show each
+region for as long as its contents are needed. A detailed view can
+occupy the center when the user opens it.
+
+| Region | Responsibility |
+| --- | --- |
+| Left | Map layers, object management and temporary Catalog access |
+| Center | Geographic investigation |
+| Right | Inspection, configuration, analysis and interpretation |
+| Top | Commands and frequently used tools |
+| Bottom | Compact status and contextual information |
+
+Keep **Add data** with **Map layers**. Let the Catalog open temporarily
+to the right of the layer stack without shortening the stack or
+displacing the inspector.
+
+### Acceptance scenario — repeated layer inspection
+
+Open a map with several dozen layers across multiple datasets, a mixture
+of visible and hidden copies, several open activities and an unfinished
+calculation. Scroll into the stack. Alternate between nearby rasters over
+the same area, toggle visibility, check histograms and statistics, adjust
+one copy's style, pan and zoom, then repeat.
+
+Check that each change is possible with the map and stack in view. The
+user should not have to recover a lost row, reposition the map or reopen
+the same inspection controls between layers. Check that the evidence
+identifies the right layer and area. Open a detailed comparison, return
+to the latest map extent and place in the stack, then resume the setup
+with its inputs intact.
 
 ### Hierarchy and placement
 
-- **Give the evidence room.** For repeated map inspection, consider an
-  object browser on the left, the map in the center and a stable inspector
-  on the right. For comparing runs, a wide plot or table can take the
-  main area. Keep source, scope, units and a direct return to the map in
-  reach. Adapt the arrangement as available space changes.
+Organize work around the object, question and decision. Combine steps
+that need the same evidence. Separate actions with different targets,
+lifetimes or consequences.
+
 - **Put commands where their scope is clear.** Workspace actions stay in
   stable locations. Put object actions with the object, gesture controls
   near the map and commit actions with the inputs being committed. Keep
   frequent actions visible and keyboard accessible. Group occasional
   commands by purpose. Keep destructive commands distinct from dismissal.
-- **Keep related work reachable.** Offer direct access to the active tool,
-  unfinished work and results. A person comparing samples should be able
-  to change the inspected layer without reopening a tool directory.
-  On narrow screens prioritize the working surface, its target and a
-  named return path.
+- **Adapt to narrow screens.** Prioritize the working surface, its
+  target and a named return path. Keep the active tool within reach.
 - **Spend space on distinctions.** Lead with the subject and primary
   value or choice. Show the date, source, filter or count that tells two
   similar objects apart. Put secondary settings and explanations behind
@@ -59,7 +160,7 @@ one with another task or lose a redundant navigation step entirely.
 
 | Need | Use |
 | --- | --- |
-| Inspect or edit repeatedly alongside the work | A persistent region with a stable subject and a way to return |
+| Inspect or edit repeatedly alongside the work | Stable controls for the duration of the inspection, with a named subject and a way to return |
 | Compare many values, dates or runs | Give the plot or table room for aligned comparison, with the relevant controls nearby |
 | Reveal optional settings under the same heading | An expandable section. Keep independent sections open together. |
 | Navigate to deeper details | A named destination with a trailing right chevron and a return action |
