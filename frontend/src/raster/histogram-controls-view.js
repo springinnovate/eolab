@@ -136,6 +136,8 @@ export class RasterHistogramControlsView {
         this.styleEditingEnabled = true;
         this.axisStates = new Map();
         this.categoryExpansions = new Map();
+        /** @type {Set<string>} Raster copies whose percentile controls were open before the last refresh. */
+        this.openPercentiles = new Set();
         this.detailAxisControls = null;
         this.detailStatisticsMenu = null;
         this.detailPercentileControls = null;
@@ -236,6 +238,7 @@ export class RasterHistogramControlsView {
         this.clearHistogram();
         this.axisStates.clear();
         this.categoryExpansions.clear();
+        this.openPercentiles.clear();
         this.handlers = null;
     }
 
@@ -248,8 +251,8 @@ export class RasterHistogramControlsView {
      * @param {string|null} activeKey Active retained raster key, or null when
      * analysis is detached from the layer stack.
      * @param {boolean} [allOutsideBox=false] Show a single empty result when
-     * @param {number} [omitted=0] Eligible copies beyond the automatic sampling limit.
      * every participating original raster missed the sampling box.
+     * @param {number} [omitted=0] Eligible copies beyond the automatic sampling limit.
      * @return {void}
      * @throws {TypeError} If a summary violates the view boundary contract.
      */
@@ -671,6 +674,7 @@ export class RasterHistogramControlsView {
                 summary.percentileSettings, summary.canRescale, summary.percentileMessage, summary.filter);
             const disclosure = this.documentContext.createElement("details");
             disclosure.className = "histogram-percentiles";
+            disclosure.open = this.openPercentiles.has(summary.key);
             const title = this.documentContext.createElement("summary");
             title.textContent = "Percentiles";
             disclosure.append(title, card.percentileControls.root);
@@ -819,13 +823,17 @@ export class RasterHistogramControlsView {
 
     /**
      * Release a removed or changed card's timers, observer and action listeners.
-     * Committed axis settings and category expansion remain available if it returns.
+     * Keep axis settings and open percentile and category controls for the next sample.
      * @param {HistogramSummaryCard} card Card being replaced or removed.
      * @return {void}
      */
     #disposeSummaryCard(card) {
         card.axisControls?.dispose();
         card.statisticsMenu?.dispose();
+        if (card.disclosure) {
+            if (card.disclosure.open) this.openPercentiles.add(card.key);
+            else this.openPercentiles.delete(card.key);
+        }
         card.percentileControls?.dispose();
         if (card.chart) clearRasterHistogramChart(card.chart);
         for (const { button, handleClick } of card.listeners) {

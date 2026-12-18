@@ -875,11 +875,13 @@ test("each histogram inspects percentiles immediately and keeps controls through
     assert.equal(card.percentileControls.markers[0].color, "#000000");
     assert.equal(view.summaryCards.get("second"), other);
 
+    card.disclosure.open = true;
     const oldControls = card.percentileControls;
     view.renderLayerHistograms([{ ...applied, state: "loading", statistics: null, counts: null,
         canRescale: false, percentileMessage: "Updating this histogram…" }, second], "first");
     const pending = view.summaryCards.get("first");
     assert.equal(pending.chart, null);
+    assert.equal(pending.disclosure.open, true, "The open percentile controls stay visible during resampling");
     assert.equal(pending.percentileControls.inputs.lower.disabled, true);
     assert.equal(pending.percentileControls.rescaleInput.checked, true);
     assert.equal(pending.percentileControls.rescaleInput.disabled, false);
@@ -889,6 +891,12 @@ test("each histogram inspects percentiles immediately and keeps controls through
     pending.percentileControls.rescaleInput.checked = false;
     pending.percentileControls.rescaleInput.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), { key: "first", settings: { ...settings, lower: 20, rescale: false } });
+    view.renderLayerHistograms([first, second], "second");
+    assert.equal(view.summaryCards.get("first").disclosure.open, true);
+    assert.equal(view.summaryCards.get("second").disclosure.open, false);
+    view.summaryCards.get("first").disclosure.open = false;
+    view.renderLayerHistograms([{ ...first, label: "Renamed" }, second], "first");
+    assert.equal(view.summaryCards.get("first").disclosure.open, false);
     view.unbind();
 });
 
