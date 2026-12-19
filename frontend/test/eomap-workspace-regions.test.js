@@ -367,10 +367,10 @@ test("composition forwards inspection layout and CSS does not infer it from chan
     assert.match(STYLESHEET, /#app\[data-inspection-wide="true"\]/);
 });
 
-test("composition forwards compatible map areas and closes inspection when no raster accepts a click", () => {
+test("composition forwards compatible areas and preserves hidden-layer recovery when a click has no raster", () => {
     assert.match(
         COMPOSITION_SOURCE,
-        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*inspectPoint: rasterValues,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);[\s\S]*?if \(!rasterClickSelected\) \{\s*if \(histogramBox\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
+        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*inspectPoint: rasterValues,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);[\s\S]*?if \(!rasterClickSelected\) \{\s*if \(histogramBox && !inspectedRaster\?\.hidden\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
     );
     assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event, \{\s*keepSelection: mapInspection\.minimized \|\| mapInspection\.activeTool !== "point",\s*onPointSample: sample => pointInspection\.setFeatureSample\(sample\),?\s*\}\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool === "annotations"\}\);\s*\}/);
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);

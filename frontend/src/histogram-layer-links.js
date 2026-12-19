@@ -17,20 +17,22 @@ function highlightHistogramCopies(targets, source) {
 }
 
 /**
- * Show matching glyphs while the Raster histogram results are in front.
+ * Link the hidden-layer notice or plotted distributions to their map copies.
  * Observe only copy identity, axis, current state and list membership. Neither
  * chart drawing nor pointer movement should rebuild the list or change a sample.
  *
  * @param {Document} doc Workbench document.
+ * @param {boolean} [placing=false] Only the notice is in view while placing a sample.
  * @return {()=>void} Remove the transient presentation when leaving the results.
  */
-export function showHistogramLayerLinks(doc) {
+export function showHistogramLayerLinks(doc, placing = false) {
     const stack = doc.querySelector("#raster-layer-list");
     const cards = doc.querySelector("#raster-histogram-list");
     const detail = doc.querySelector("#raster-histogram");
     const axes = doc.querySelector("#raster-bivariate-axes");
     const paired = doc.querySelector("#raster-bivariate-statistics");
     const inspected = doc.querySelector("#inspected-layer-key");
+    const notice = doc.querySelector("#histogram-hidden-layer");
     const template = doc.querySelector("#histogram-marker").content.firstElementChild;
     /** @type {Map<Element, string[]>} */
     const targets = new Map();
@@ -78,12 +80,18 @@ export function showHistogramLayerLinks(doc) {
         return null;
     }
 
-    /** Follow only the keys published by the displayed distributions or accepted pair. @return {void} */
+    /** Match a hidden copy without marking it as plotted, or follow the displayed distributions. @return {void} */
     function refresh() {
         clear();
         /** @type {Map<string, string|undefined>} Copy key to axis, absent for ordinary 1D results. */
         const roles = new Map();
-        if (!paired.hidden) {
+        const hiddenKey = notice.dataset.layerKey;
+        if (hiddenKey) {
+            targets.set(notice, [hiddenKey]);
+            targets.set(inspected, [hiddenKey]);
+        } else if (placing) {
+            return;
+        } else if (!paired.hidden) {
             for (const picker of axes.querySelectorAll("[data-paired-axis]")) {
                 const axis = picker.dataset.pairedAxis;
                 const key = picker.querySelector("select").dataset.histogramKey;
@@ -130,6 +138,11 @@ export function showHistogramLayerLinks(doc) {
         }
         for (const row of stack.children) {
             const key = row.dataset.layerKey;
+            if (hiddenKey && key === hiddenKey) {
+                targets.set(row, [key]);
+                row.querySelector(".raster-layer-name")?.setAttribute("aria-description", "Hidden on the map");
+                continue;
+            }
             if (!roles.has(key)) continue;
             const axis = roles.get(key);
             targets.set(row, [key]);
@@ -171,6 +184,7 @@ export function showHistogramLayerLinks(doc) {
     const labels = new MutationObserver(refresh);
     labels.observe(stack, {subtree: true, attributeFilter: ["aria-current", "data-layer-key"]});
     labels.observe(inspected, {attributeFilter: ["data-layer-key"]});
+    labels.observe(notice, {attributeFilter: ["data-layer-key"]});
     labels.observe(paired, {attributeFilter: ["hidden"]});
     for (const region of [cards, detail, axes]) {
         labels.observe(region, {subtree: true, attributeFilter: ["data-histogram-key", "data-histogram-axis"]});

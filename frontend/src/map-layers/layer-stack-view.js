@@ -39,7 +39,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
  * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
  * @property {string} datasetKind Owner-reported layer type.
- * @property {{calculations:boolean}} [capabilities] Whether the raster supports statistics and clip downloads.
+ * @property {{calculations:boolean,statistics?:boolean}} [capabilities] Whether the raster supports calculations and statistics.
  * @property {boolean} visible Independent map visibility.
  * @property {number} opacity Whole-layer opacity.
  * @property {number} [effectiveOpacity] Display opacity when the owner locks opacity.

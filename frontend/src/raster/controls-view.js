@@ -101,13 +101,12 @@ export class RasterControlsView {
         this.#histogramView.enableActiveRasterActions();
     }
 
-    /** Set the single-layer subject without leaving the overview or changing a comparison.
-     * @param {string} key Retained raster identity.
-     * @param {string} label Copy name for a missing result.
+    /** Follow the inspected copy's name and visibility without changing the histogram sample.
+     * @param {{key:string,label:string,hidden:boolean}|null} layer Inspected copy and whether showing it can restore its histogram.
      * @return {void}
      */
-    inspectHistogram(key, label) {
-        this.#histogramView.inspectHistogram(key, label);
+    inspectHistogram(layer) {
+        this.#histogramView.inspectHistogram(layer);
     }
 
     /**
