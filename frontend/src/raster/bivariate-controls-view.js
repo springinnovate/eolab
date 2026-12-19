@@ -18,7 +18,7 @@ import {
 import { formatHistogramBinRange, formatHistogramMagnitude } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
 import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
-import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
+import { HistogramPercentileBar } from "./percentile-slider-input.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const LEGEND_GRID_SIZE = 12;
@@ -320,26 +320,18 @@ export class BivariateRasterControlsView {
         this.rangePreviews = { x: null, y: null };
         this.thresholdMarkers = null;
         this.statisticsIsCurrent = false;
-        this.rangeControls = Object.fromEntries(["x", "y"].map((axis) => [axis, {
-            label: requireRasterControl(documentContext, `#bivariate-${axis}-range-label`),
-            inputs: Object.fromEntries(["lower", "middle", "upper"].map((name) => [
-                name, requireRasterControl(documentContext, `#bivariate-${axis}-${name}`),
-            ])),
-            values: Object.fromEntries(["lower", "middle", "upper"].map((name) => [
-                name, requireRasterControl(documentContext, `#bivariate-${axis}-${name}-value`),
-            ])),
-            status: requireRasterControl(documentContext, `#bivariate-${axis}-range-status`),
-            rescale: requireRasterControl(documentContext, `#match-bivariate-${axis}-percentiles`),
-            /**
-             * Clamp this axis's edited slider before reporting its accepted values.
-             * @param {Event} event Native slider input or matching-checkbox change.
-             * @return {void}
-             */
-            onInput: (event) => {
-                clampHistogramPercentileInput(this.rangeControls[axis].inputs, event.currentTarget);
-                this.handlers?.onBivariatePercentileInput(axis);
-            },
-        }]));
+        this.rangeControls = Object.fromEntries(["x", "y"].map(axis => {
+            const bar = new HistogramPercentileBar(documentContext, axis);
+            requireRasterControl(documentContext, `#bivariate-${axis}-percentiles`).replaceChildren(bar.root);
+            return [axis, {
+                bar,
+                label: requireRasterControl(documentContext, `#bivariate-${axis}-range-label`),
+                status: requireRasterControl(documentContext, `#bivariate-${axis}-range-status`),
+                rescale: requireRasterControl(documentContext, `#match-bivariate-${axis}-percentiles`),
+                /** Report edits only for this axis. @return {void} */
+                onInput: () => this.handlers?.onBivariatePercentileInput(axis),
+            }];
+        }));
         this.cells = new Map();
         this.activeCell = null;
         this.statistics = null;
@@ -387,9 +379,7 @@ export class BivariateRasterControlsView {
         this.swapButton.addEventListener("click", this.boundSwap);
         this.retryButton.addEventListener("click", this.boundRetry);
         for (const controls of Object.values(this.rangeControls)) {
-            for (const input of Object.values(controls.inputs)) {
-                input.addEventListener("input", controls.onInput);
-            }
+            controls.bar.bind(controls.onInput);
             controls.rescale.addEventListener("change", controls.onInput);
         }
     }
@@ -407,9 +397,7 @@ export class BivariateRasterControlsView {
         this.swapButton.removeEventListener("click", this.boundSwap);
         this.retryButton.removeEventListener("click", this.boundRetry);
         for (const controls of Object.values(this.rangeControls)) {
-            for (const input of Object.values(controls.inputs)) {
-                input.removeEventListener("input", controls.onInput);
-            }
+            controls.bar.unbind();
             controls.rescale.removeEventListener("change", controls.onInput);
         }
         this.handlers = null;
@@ -422,8 +410,7 @@ export class BivariateRasterControlsView {
      */
     readPercentiles(axis) {
         const controls = this.rangeControls[axis];
-        return { ...Object.fromEntries(Object.entries(controls.inputs)
-            .map(([name, input]) => [name, Number(input.value)])), rescale: controls.rescale.checked };
+        return { ...controls.bar.read(), rescale: controls.rescale.checked };
     }
 
     /**
@@ -437,14 +424,7 @@ export class BivariateRasterControlsView {
     renderPercentiles(axis, state) {
         const controls = this.rangeControls[axis];
         const percentiles = state.settings;
-        for (const name of ["lower", "middle", "upper"]) {
-            if (controls.inputs[name].value !== String(percentiles[name])) controls.inputs[name].value = String(percentiles[name]);
-            controls.inputs[name].disabled = !state.available;
-            controls.inputs[name].setAttribute("aria-invalid", String(state.invalid));
-            const text = `${percentiles[name]}% ≈ ${state.values?.[name] ?? "—"}`;
-            controls.values[name].textContent = text;
-            controls.inputs[name].setAttribute("aria-valuetext", text);
-        }
+        controls.bar.render(percentiles, state.values, state.available, state.invalid);
         controls.status.textContent = state.message;
         controls.rescale.checked = percentiles.rescale;
         controls.rescale.disabled = !percentiles.rescale && !state.applicable;

@@ -718,6 +718,32 @@
       view.unbind();
     }
 
+    /** Check the ranks, handle positions and readings in one mounted histogram.
+     * @param {HTMLElement} group Fieldset for a single distribution or paired axis.
+     * @returns {void}
+     * @throws {Error} If the shared scale or its values are clipped or inaccessible.
+     */
+    function checkPercentileBar(group) {
+      const bar = group.querySelector(".percentile-bar");
+      bar.scrollIntoView({block: "nearest"});
+      const track = bar.querySelector(".percentile-track").getBoundingClientRect();
+      const sliders = [...bar.querySelectorAll('input[type="range"]')];
+      const numbers = [...bar.querySelectorAll('input[type="number"]')];
+      check(sliders.length === 3 && numbers.length === 3 && bar.scrollWidth <= bar.clientWidth,
+        `Three handles and ranks must fit in ${bar.parentElement.id || "1D"} (${bar.scrollWidth}px of ${bar.clientWidth}px)`);
+      for (const [index, slider] of sliders.entries()) {
+        const grip = slider.getBoundingClientRect();
+        const number = numbers[index];
+        const reading = number.closest(".percentile-stop").querySelector("output");
+        check(grip.height >= 24 && isReachable(slider) && grip.top < track.bottom && grip.bottom > track.top &&
+          isReachable(number) && number.value === slider.value && reading.getBoundingClientRect().width > 0 &&
+          slider.getAttribute("aria-valuetext") === number.value + "% " + reading.textContent,
+          "Each percentile needs a distinct handle and a matching editable reading");
+        if (index > 0) check(grip.left >= sliders[index - 1].getBoundingClientRect().right - 0.5,
+          "Adjacent percentile grips must remain individually reachable");
+      }
+    }
+
     /** Check that histogram controls leave room for the chart in the open task panel.
      * @param {MapInspectionController} dock Mounted task panel.
      * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
@@ -744,6 +770,11 @@
         const scale = card.querySelector(".histogram-bar-height-scale").getBoundingClientRect();
         const histogram = document.querySelector("#map-histogram-panel");
         const viewport = histogram.getBoundingClientRect();
+        const toggle = card.querySelector(".histogram-zoom-toggle");
+        check(card.querySelector(".histogram-overview").hidden && toggle.getAttribute("aria-expanded") === "false" &&
+          isReachable(toggle) && !card.querySelector(".percentile-bar").closest("details"),
+          "Percentiles must be exposed by default and range zoom one click away");
+        toggle.click();
         const strip = card.querySelector(".histogram-overview").getBoundingClientRect();
         check(histogram.scrollWidth <= histogram.clientWidth && plot.left >= viewport.left && plot.right <= viewport.right,
           "The chart and controls must fit without horizontal scrolling");
@@ -762,6 +793,7 @@
           "Box width and its map shortcut must fit on one row");
         if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another sampling box");
         checkHistogramRangeEditor(card);
+        toggle.click();
 
         const percentiles = card.querySelector(".raster-histogram-percentiles");
         percentiles.scrollIntoView({block: "nearest"});
@@ -769,28 +801,34 @@
         check(filters.length === 4 && filters.every(isReachable) &&
           isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
           "Scrolling must reveal the value filters, cutoff and map color checkbox");
-        const sliders = percentiles.querySelectorAll('input[type="range"]');
-        check(sliders.length === 3, "Expected three single-raster percentiles");
-        for (const slider of sliders) {
-          const track = slider.getBoundingClientRect();
-          const estimate = slider.closest("label").querySelector("output").getBoundingClientRect();
-          check(isReachable(slider) && track.height >= 24 && estimate.width > 0 && estimate.left >= track.right &&
-            estimate.top < track.bottom && estimate.bottom > track.top && estimate.right <= viewport.right,
-            "Each percentile slider must be reachable with its estimate alongside it");
-        }
-
+        checkPercentileBar(percentiles);
+        view.setStyleEditingEnabled(false);
+        check(!isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
+          "Read-only histograms must hide matching and keep ranks available");
+        checkPercentileBar(percentiles);
+        view.setStyleEditingEnabled(true);
+        const pair = new BivariateRasterControlsView(document);
         const paired = document.querySelector("#raster-bivariate-statistics");
         const pairControls = document.querySelector("#raster-bivariate-panel");
         paired.hidden = pairControls.hidden = false;
         try {
           const axes = pairControls.querySelectorAll("fieldset");
           check(axes.length === 2, "Expected percentile controls for both axes");
-          for (const fieldset of axes) {
-            const row = [...fieldset.querySelectorAll('input[type="range"]')].map(input => input.getBoundingClientRect());
-            check(row.length === 3 && row.every(rect => rect.height >= 24 && Math.abs(rect.top - row[0].top) <= 1),
-              "Lower, middle and upper percentile sliders must share a row on each paired axis");
+          for (const [axis, lower] of [["x", 0], ["y", 98]]) {
+            pair.renderPercentiles(axis, {
+              settings: {lower, middle: lower + 1, upper: lower + 2, rescale: false},
+              values: {lower: "0.57 mm", middle: "1.13 mm", upper: "3.06 mm"},
+              available: true, applicable: true, invalid: false, message: "",
+            });
+            checkPercentileBar(axes[axis === "x" ? 0 : 1]);
           }
+          pair.setStyleEditingEnabled(false);
+          check([...pairControls.querySelectorAll(".raster-bivariate-rescale")].every(label => !label.getClientRects().length),
+            "A read-only comparison must hide both map color actions");
+          for (const group of axes) checkPercentileBar(group);
+          pair.setStyleEditingEnabled(true);
         } finally {
+          pair.unbind();
           paired.hidden = pairControls.hidden = true;
         }
       } finally {
@@ -1678,7 +1716,10 @@
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
-      if (histogramOnly) return checkHistogramLinks(inspection);
+      if (histogramOnly) {
+        await checkHistogramControlVisibility(inspection);
+        return checkHistogramLinks(inspection);
+      }
       if (new URLSearchParams(location.search).has("tools")) {
         const home = document.querySelector("#workspace-tool-actions");
         const point = directoryButton("task-inspect-point");

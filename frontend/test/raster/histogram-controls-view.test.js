@@ -478,7 +478,11 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
     assert.equal(requests.length, 0);
     t.mock.timers.tick(1);
     assert.deepEqual(requests[0].range, [2, 5]);
-    const toggle = nav.root.children.find(child => child.textContent === "Hide zoom controls");
+    const toggle = nav.root.children.find(child => child.textContent === "Show zoom controls");
+    assert.equal(nav.track.hidden, true);
+    toggle.dispatchEvent(new Event("click"));
+    assert.equal(nav.track.hidden, false);
+    assert.equal(toggle.textContent, "Hide zoom controls");
     toggle.dispatchEvent(new Event("click"));
     assert.equal(nav.track.hidden, true);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
@@ -920,16 +924,16 @@ test("each histogram inspects percentiles immediately and keeps controls through
     const chartIndex = card.root.children.indexOf(card.chart);
     assert.equal(card.root.children[chartIndex - 1].className, "histogram-chart-toolbar");
     assert.equal(card.root.children[chartIndex + 1], card.axisControls.navigator.root);
-    assert.equal(card.root.children[chartIndex + 2].tagName.toLowerCase(), "details");
-    assert.equal(card.root.children[chartIndex + 2].children[1], card.percentileControls.root);
+    assert.equal(card.root.children[chartIndex + 2].tagName.toLowerCase(), "fieldset");
+    assert.equal(card.root.children[chartIndex + 2], card.percentileControls.root);
     assert.equal(card.root.children[0].textContent, first.label);
-    const input = card.percentileControls.inputs.lower;
+    const input = card.percentileControls.bar.inputs.lower;
     input.focus();
     input.value = "20";
     input.dispatchEvent(new Event("input"));
     assert.match(card.chart.getAttribute("aria-label"), /lower 20%/);
     assert.deepEqual(received, [{ key: "first", settings: { ...settings, lower: 20 } }]);
-    assert.equal(other.percentileControls.inputs.lower.value, "5");
+    assert.equal(other.percentileControls.bar.inputs.lower.value, "5");
     assert.equal(card.style, DEFAULT_RASTER_STYLE, "Inspection leaves committed colors alone");
 
     card.percentileControls.rescaleInput.checked = true;
@@ -938,34 +942,34 @@ test("each histogram inspects percentiles immediately and keeps controls through
         style: { ...DEFAULT_RASTER_STYLE, minimumColor: "#000000" } };
     view.renderLayerHistograms([applied, second], "first");
     assert.equal(view.summaryCards.get("first"), card);
-    assert.equal(card.percentileControls.inputs.lower, input);
+    assert.equal(card.percentileControls.bar.inputs.lower, input);
     assert.equal(doc.activeElement, input);
     assert.equal(input.value, "20");
     assert.equal(card.percentileControls.markers[0].color, "#000000");
     assert.equal(view.summaryCards.get("second"), other);
 
-    card.disclosure.open = true;
     const oldControls = card.percentileControls;
     view.renderLayerHistograms([{ ...applied, state: "loading", statistics: null, counts: null,
         canRescale: false, percentileMessage: "Updating this histogram…" }, second], "first");
     const pending = view.summaryCards.get("first");
     assert.equal(pending.chart, null);
-    assert.equal(pending.disclosure.open, true, "The open percentile controls stay visible during resampling");
-    assert.equal(pending.percentileControls.inputs.lower.disabled, true);
+    assert.ok(pending.root.children.includes(pending.percentileControls.root), "Percentiles stay visible during resampling");
+    assert.equal(pending.percentileControls.bar.inputs.lower.disabled, true);
     assert.equal(pending.percentileControls.rescaleInput.checked, true);
     assert.equal(pending.percentileControls.rescaleInput.disabled, false);
     const before = received.length;
-    oldControls.inputs.lower.dispatchEvent(new Event("input"));
+    oldControls.bar.inputs.lower.dispatchEvent(new Event("input"));
     assert.equal(received.length, before, "Replaced controls detach their listeners");
     pending.percentileControls.rescaleInput.checked = false;
     pending.percentileControls.rescaleInput.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), { key: "first", settings: { ...settings, lower: 20, rescale: false } });
     view.renderLayerHistograms([first, second], "second");
-    assert.equal(view.summaryCards.get("first").disclosure.open, true);
-    assert.equal(view.summaryCards.get("second").disclosure.open, false);
-    view.summaryCards.get("first").disclosure.open = false;
+    for (const entry of view.summaryCards.values()) {
+        assert.ok(entry.root.children.includes(entry.percentileControls.root));
+    }
     view.renderLayerHistograms([{ ...first, label: "Renamed" }, second], "first");
-    assert.equal(view.summaryCards.get("first").disclosure.open, false);
+    const renamed = view.summaryCards.get("first");
+    assert.ok(renamed.root.children.includes(renamed.percentileControls.root));
     view.unbind();
 });
 
@@ -992,7 +996,7 @@ test("cutoff drafts keep focus and direction through missing results, filtered c
         canRescale: false, percentileMessage: "No sampled pixels match."}], layer.key);
     assert.equal(doc.activeElement, controls.cutoff);
     assert.equal(card.chart, null);
-    assert.equal(controls.inputs.middle.disabled, true);
+    assert.equal(controls.bar.inputs.middle.disabled, true);
     assert.equal(controls.status.textContent, "No sampled pixels match.");
     controls.direction.value = "above";
     controls.direction.dispatchEvent(new Event("change"));
@@ -1000,7 +1004,7 @@ test("cutoff drafts keep focus and direction through missing results, filtered c
     view.renderLayerHistograms([{...layer, filter: {...filter, mode: "above", included: 862}}], layer.key);
     assert.equal(view.summaryCards.get(layer.key).percentileControls, controls);
     assert.match(controls.count.textContent, /862 of .* pixels \(0[.,]862%\)/);
-    assert.equal(controls.inputs.middle.disabled, false);
+    assert.equal(controls.bar.inputs.middle.disabled, false);
     assert.ok(card.chart);
     all.click();
     assert.deepEqual(received.at(-1), {key: "a", mode: "all", cutoff: ""});
@@ -1016,10 +1020,10 @@ test("detached histogram percentile inspection works without a rendering target 
     view.renderHistogram(RASTER_STATISTICS, DEFAULT_RASTER_STYLE, "Temperature (K)", context);
     const controls = view.detailPercentileControls, axes = view.detailAxisControls;
     assert.equal(controls.rescaleInput.disabled, true);
-    assert.equal(controls.inputs.lower.disabled, false);
-    controls.inputs.lower.focus();
-    controls.inputs.lower.value = "15";
-    controls.inputs.lower.dispatchEvent(new Event("input"));
+    assert.equal(controls.bar.inputs.lower.disabled, false);
+    controls.bar.inputs.lower.focus();
+    controls.bar.inputs.lower.value = "15";
+    controls.bar.inputs.lower.dispatchEvent(new Event("input"));
     assert.equal(received[0].key, "catalog-temperature");
     assert.equal(received[0].settings.rescale, false);
     assert.match(doc.querySelector("#raster-histogram-chart").getAttribute("aria-label"), /lower 15%/);
@@ -1027,10 +1031,10 @@ test("detached histogram percentile inspection works without a rendering target 
         "Temperature (K)", { ...context, settings: received[0].settings });
     assert.equal(view.detailPercentileControls, controls);
     assert.equal(view.detailAxisControls, axes);
-    assert.equal(doc.activeElement, controls.inputs.lower);
+    assert.equal(doc.activeElement, controls.bar.inputs.lower);
     assert.equal(controls.markers[2].color, "#000000");
     view.clearHistogram();
-    controls.inputs.lower.dispatchEvent(new Event("input"));
+    controls.bar.inputs.lower.dispatchEvent(new Event("input"));
     assert.equal(received.length, 1);
     assert.equal(view.detailPercentileControls, null);
     view.unbind();

@@ -130,9 +130,7 @@ class FakeBivariateDocument {
       ...["x", "y"].flatMap((axis) => [
         `#bivariate-${axis}-range-label`,
         `#bivariate-${axis}-range-status`, `#match-bivariate-${axis}-percentiles`,
-        ...["lower", "middle", "upper"].flatMap((name) => [
-          `#bivariate-${axis}-${name}`, `#bivariate-${axis}-${name}-value`,
-        ]),
+        `#bivariate-${axis}-percentiles`,
       ]),
     ];
     this.elements = new Map(selectors.map((selector) => [
@@ -140,11 +138,6 @@ class FakeBivariateDocument {
       new FakeElement(selector.slice(1), this),
     ]));
     this.elements.get("#raster-bivariate-histogram").namespaceURI = "http://www.w3.org/2000/svg";
-    for (const axis of ["x", "y"]) {
-      for (const [name, value] of Object.entries({ lower: 5, middle: 50, upper: 95 })) {
-        this.elements.get(`#bivariate-${axis}-${name}`).value = String(value);
-      }
-    }
   }
 
   /** Resolve one fixed ID selector. */
@@ -672,11 +665,11 @@ test("bivariate controls forward native mode, palette, swap, and retry actions",
   view.sheetPalette.dispatchEvent(new Event("change"));
   view.swapButton.dispatchEvent(new Event("click"));
   view.retryButton.dispatchEvent(new Event("click"));
-  view.rangeControls.x.inputs.lower.dispatchEvent(new Event("input"));
+  view.rangeControls.x.bar.inputs.lower.dispatchEvent(new Event("input"));
   view.rangeControls.y.rescale.dispatchEvent(new Event("change"));
   view.unbind();
   view.sheetPalette.dispatchEvent(new Event("change"));
-  view.rangeControls.x.inputs.lower.dispatchEvent(new Event("input"));
+  view.rangeControls.x.bar.inputs.lower.dispatchEvent(new Event("input"));
   view.rangeControls.y.rescale.dispatchEvent(new Event("change"));
 
   assert.deepEqual(actions, [
@@ -698,26 +691,26 @@ test("paired range controls show estimates, validity, and disabled unavailable a
     values: { lower: "2", middle: "4", upper: "9" },
     message: "Estimated from the map sample", applicable: true, invalid: false,
   });
-  assert.equal(view.rangeControls.x.values.middle.textContent, "50% ≈ 4");
+  assert.equal(view.rangeControls.x.bar.inputs.middle.getAttribute("aria-valuetext"), "50% ≈ 4");
   assert.equal(view.rangeControls.x.rescale.disabled, false);
   view.renderPercentiles("x", {
     settings: {lower: 5, middle: 50, upper: 95, rescale: false}, available: false,
     values: null, message: "Waiting", applicable: false, invalid: false,
   });
   assert.equal(view.rangeControls.x.rescale.disabled, true);
-  assert.equal(view.rangeControls.x.values.middle.textContent, "50% ≈ —");
+  assert.equal(view.rangeControls.x.bar.inputs.middle.getAttribute("aria-valuetext"), "50% ≈ —");
   view.renderPercentiles("y", {
     settings: {lower: 50, middle: 50, upper: 95, rescale: true}, available: true,
     values: null, message: "Choose increasing percentiles", applicable: false, invalid: true,
   });
-  assert.equal(view.rangeControls.y.inputs.lower.getAttribute("aria-invalid"), "true");
-  assert.equal(view.rangeControls.y.inputs.lower.disabled, false, "invalid drafts remain editable");
+  assert.equal(view.rangeControls.y.bar.inputs.lower.getAttribute("aria-invalid"), "true");
+  assert.equal(view.rangeControls.y.bar.inputs.lower.disabled, false, "invalid drafts remain editable");
   assert.equal(view.rangeControls.y.rescale.disabled, false, "matching remains operable to turn off");
   view.renderPercentiles("y", {
     settings: {lower: 5, middle: 50, upper: 95, rescale: true}, available: false,
     values: null, range: null, message: "Waiting", applicable: false, invalid: false,
   });
-  assert.equal(view.rangeControls.y.inputs.lower.disabled, true);
+  assert.equal(view.rangeControls.y.bar.inputs.lower.disabled, true);
   assert.equal(view.rangeControls.y.rescale.disabled, false);
   assert.equal(view.rangeControls.y.rescale.checked, true);
 });
@@ -877,6 +870,7 @@ test("2D percentiles stay visible beneath the histogram and markers cannot inter
   assert.match(section, /<section[^>]*id="raster-bivariate-style-ranges"[^>]*aria-label="Percentiles and colors"/);
   assert.doesNotMatch(section, /<details[^>]*id="raster-bivariate-style-ranges"|calculate-bivariate-|raster-bivariate-axis-controls/);
   assert.ok(section.indexOf('id="raster-bivariate-style-ranges"') > section.indexOf("</svg>"));
+  assert.ok(section.indexOf('data-paired-axis="Y"') < section.indexOf('id="raster-bivariate-palette"'));
   for (const id of ['raster-bivariate-palette', 'raster-bivariate-legend']) {
     assert.ok(section.includes(`id="${id}"`));
     assert.equal(markup.split(`id="${id}"`).length, 2);
@@ -887,10 +881,8 @@ test("2D percentiles stay visible beneath the histogram and markers cannot inter
   assert.doesNotMatch(section, /id="layer-style-opacity"/);
   assert.doesNotMatch(section, /Download [XY] clip|id="download-bivariate-/i);
   for (const axis of ["x", "y"]) {
-    for (const name of ["lower", "middle", "upper"]) {
-      assert.ok(section.includes(`id="bivariate-${axis}-${name}"`));
-      assert.equal(markup.split(`id="bivariate-${axis}-${name}"`).length, 2);
-    }
+    const bar = section.indexOf(`id="bivariate-${axis}-percentiles"`);
+    assert.ok(bar > 0 && bar < section.indexOf('id="raster-bivariate-palette"'));
   }
   const stylesheet = readFileSync(new URL("../../src/style.css", import.meta.url), "utf8");
   assert.match(stylesheet, /\.raster-bivariate-thresholds\s*\{[^}]*pointer-events:\s*none/s);
@@ -958,13 +950,20 @@ for (const axis of ["x", "y"]) {
     } });
     const otherAxis = axis === "x" ? "y" : "x";
     const untouched = view.readPercentiles(otherAxis);
+    view.renderPercentiles(axis, state);
+    const exact = view.rangeControls[axis].bar.ranks.middle;
+    assert.match(exact.getAttribute("aria-label"), new RegExp("Middle.*" + axis.toUpperCase()));
+    exact.value = "35";
+    exact.dispatchEvent(new Event("change"));
+    assert.deepEqual(received.at(-1), { axis, settings: { ...initial, middle: 35 } });
+    assert.deepEqual(view.readPercentiles(otherAxis), untouched);
     for (const [name, requests, expected] of [
       ["lower", [60, 100, 49, 30], [49, 49, 49, 30]],
       ["middle", [0, 5, 6, 20, 100, 95, 94, 70], [6, 6, 6, 20, 94, 94, 94, 70]],
       ["upper", [40, 0, 51, 80], [51, 51, 51, 80]],
     ]) {
       view.renderPercentiles(axis, state);
-      const input = view.rangeControls[axis].inputs[name];
+      const input = view.rangeControls[axis].bar.inputs[name];
       input.focus();
       for (let index = 0; index < requests.length; index++) {
         input.value = String(requests[index]);
@@ -974,12 +973,12 @@ for (const axis of ["x", "y"]) {
         assert.equal(doc.activeElement, input);
         assert.equal(input.value, String(expected[index]));
         assert.equal(input.getAttribute("aria-invalid"), "false");
-        assert.ok(view.rangeControls[axis].values[name].textContent.startsWith(`${expected[index]}%`));
+        assert.ok(input.getAttribute("aria-valuetext").startsWith(`${expected[index]}%`));
       }
     }
     view.renderPercentiles(axis, { ...state, applicable: false, values: { lower: "4", middle: "4", upper: "4" },
       message: "All three percentiles have the same value." });
-    assert.equal(view.rangeControls[axis].inputs.lower.getAttribute("aria-invalid"), "false");
+    assert.equal(view.rangeControls[axis].bar.inputs.lower.getAttribute("aria-invalid"), "false");
     assert.match(view.rangeControls[axis].status.textContent, /same value/);
     assert.equal(view.rangeControls[axis].rescale.disabled, false);
     view.unbind();
