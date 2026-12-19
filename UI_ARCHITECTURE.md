@@ -33,6 +33,7 @@ classes, shared store, command registry or coordinator.
 | Viewport and time | Map and Timeline · geographic view and observation or interval | Pan, zoom, time choice or explicit restore. Preserve geographic context through layout changes. |
 | Layout and visits | Workspace navigation · task, subject, place in the task, scroll and return location | Hide retains the visit. Close dismisses the surface. Skip closed or unavailable destinations on Back. |
 | Current object | Each collection · its own current Catalog item, layer key or run ID | Activation or explicit restore. Keep the key through refresh, rename and reorder. Clear it on removal. |
+| Selected layers | Map layers · temporary set of map copy keys and a range anchor | Scope for removal only. Prune excluded and removed keys. Clear on workspace replacement. Never save or publish membership. |
 | Inspection | Inspecting feature · object, feature, sample or run | An inspector that follows a collection tracks its current object. A named detail or result stays bound until changed, closed or invalidated. |
 | Feature selection | Vector or drawing owner · layer, source context and exact members | Replace, Add, Remove, Clear or selection Undo. Check compatibility when the source or filter changes. |
 | Command target | Invoker then operation owner · action, subject and return control | Capture on invocation or opening. Release on dismissal, transfer to the operation on execution, invalidate on loss of target. |
@@ -70,7 +71,8 @@ an input or activate a tool.
 | Interaction | Required change | Must remain unchanged |
 | --- | --- | --- |
 | Focus or expand a row | Focus or disclosure only | Current object, inspection and membership |
-| Activate a layer name | Make that copy current. Update only an open inspector that follows compatible layers. | Open and hidden panels, active tool, gesture, visibility, feature selection and analysis inputs |
+| Activate a layer name without modifiers | Make that copy current and select it alone. Update only an open inspector that follows compatible layers. | Open and hidden panels, active tool, gesture, visibility, feature selection and analysis inputs |
+| Modify layer selection | Change membership and focus the endpoint. | Current copy, histogram and comparison subjects, style target, map, feature selection and calculation inputs |
 | Open actions on another row | Bind the menu to that row | Current object, inspection, edits, geometry and gesture |
 | Toggle visibility or reorder | Update that copy's display or position and any declared live inputs | Map membership, explicit inclusion, selection and source rights |
 | Change analysis inclusion | Update that operation's inputs | Visibility, order and other operations |
@@ -109,6 +111,42 @@ named sampler and waits for the next gesture. The active mode, target
 and exit must be clear wherever the map accepts input. An exclusive mode
 must state which gestures it suspends. If a gesture becomes invalid, stop
 it, explain why and return to **Pan map** without choosing another target.
+
+### Selecting and removing map layers
+
+- Plain name activation and Up or Down set the current copy, selection
+  and anchor together. Tabbing only moves focus. Ctrl (Cmd on Mac) plus
+  click or Space toggles the focused copy and anchors the next range there.
+  Toggling off the last member leaves an empty selection. Esc clears
+  membership and the anchor without changing the current copy.
+- Shift+click and Shift+Up or Down replace membership with the inclusive
+  range from a fixed anchor. Add Ctrl or Cmd to extend an existing set.
+  With no anchor use the listed current copy, then the focused endpoint.
+  Recompute ranges in displayed order, skipping headings and Undo cards.
+  Search and **Only visible layers** drop excluded members and anchors.
+  Clearing a filter never silently reselects them. An unchecked layer
+  still counts if listed. Scrolling alone changes nothing.
+- **Remove** in the footer targets exactly the listed selection. Plain
+  Delete requires focus on a selected name. Ignore repeat, composition,
+  handled keys, text editing, dialogs and active reorder gestures. Geometry
+  shortcuts belong to the geometry surface. **More actions → Remove from
+  map** always targets its own copy. Shared viewers get no removal commands.
+- Capture the keys and check the whole set before detaching any copy.
+  Reject stale keys and unfinished edits. A drawing requiring a separate
+  save or download decision must be handled individually. Explain the
+  blocker and keep the entire set intact. Preserve each owner's checks.
+- Keep a surviving current copy. If removed, mark the next listed survivor,
+  then the previous, or clear current. This fallback never opens or retargets
+  an inspector. Leave surviving members selected. Focus the in-place Undo
+  for the command, then a neighboring name or the layer heading on expiry.
+  A row Undo returns focus to a restored name. Respect subsequent focus moves.
+- One command gets one four-second Undo. Retain each copy's identity,
+  stack position, visibility, appearance and filters. An Undo started in
+  time can finish later. Restore through each source owner, never overwrite
+  a re-added copy, report failures and retry only outstanding copies within
+  the deadline. Source loss cancels that copy. Workspace replacement
+  invalidates all pending restores. Release private copies only when no
+  retained layer or recoverable removal still needs them.
 
 ## Commands
 

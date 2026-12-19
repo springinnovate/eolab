@@ -1142,6 +1142,8 @@ async function initializeCatalog(
     const heatReferences = new HeatMapReferences(document, buildLegendSwatch, keys => leafletLayers.setDisplayOverlays(keys));
     const mapLayerController = new MapLayerController({
         canEditStyle,
+        removalBlocker: key => polygonGeometryEditor?.key === key
+            ? "Save or cancel the geometry edit before removing this layer." : null,
         leafletMap,
         view: mapLayerStackView,
         leafletLayers,

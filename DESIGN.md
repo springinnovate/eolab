@@ -178,6 +178,15 @@ the map and stack throughout the investigation.
 | Compare rasters | Reach **Compare in 2D** from the histogram. Read paired bins, marginal distributions and the color key. Identify and swap axes, inspect a map point and expand the comparison. |
 | Analyze measurements | Edit formulas and multiple statistics, examine a time series, adjust plot options, rank results, read the underlying table and download CSV. |
 
+In **Map layers**, keep the current marker, selected row treatment and
+keyboard focus ring distinguishable when all three coincide. A selection
+can span rows while a histogram stays on a different, current raster.
+Use the existing footer for a counted **Remove** command. Keep **Show all**
+and **Hide all** scoped to the whole stack. Retain individual removal in
+**More actions** and omit a permanent × on desktop rows. Use one compact
+Undo for the set. Check the same dense stack before and after selection,
+removal and recovery for stable row height, scroll position and map size.
+
 ### Hierarchy and placement
 
 Organize work around the object, question and decision. Combine steps

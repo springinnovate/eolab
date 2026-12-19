@@ -245,12 +245,20 @@ export class AnnotationLayerControls {
         }
     }
 
+    /** Check whether detaching this drawing needs a separate download decision.
+     * @return {boolean} True when saved polygons have no other durable copy.
+     */
+    needsRemovalDecision() {
+        return !this.collaborating && this.layer.polygons.length > 0 &&
+            (!this.layer.drawingSource || Boolean(this.layer.drawingSource.pending));
+    }
+
     /** Offer a GeoJSON download before discarding saved polygons that only exist on this device.
      * @param {()=>void} remove Use the map’s ordinary removal and Undo flow.
      * @return {void}
      */
     requestRemoval(remove) {
-        if (this.collaborating || !this.layer.polygons.length || (this.layer.drawingSource && !this.layer.drawingSource.pending)) {
+        if (!this.needsRemovalDecision()) {
             remove();
             return;
         }
