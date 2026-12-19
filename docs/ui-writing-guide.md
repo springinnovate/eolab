@@ -101,7 +101,8 @@ The file size limit is 1 GB.
 | **Source datasets** | The original Catalog datasets used in the calculation, including those used by earlier runs. Use **Add to map** for an available action and **On map** for membership. |
 | **Calculation settings** | The inputs and choices recorded for this result, such as a date range, statistic, area or heat map cutoffs. Include units. Identify private uploads here. |
 | **Layer** | One entry in **Map layers**, with its own name, visibility, style and filter. Two layers can use the same dataset. |
-| **Current layer** | The highlighted copy in **Map layers**. Use **Make [layer name] current** for its name button. Reserve **Layer details** for the command that opens its information. |
+| **Current layer** | The copy with the current marker in **Map layers**. Use **Make [layer name] current** for its name button. Reserve **Layer details** for the command that opens its information. |
+| **Selected layers** | Map copies chosen for removal. Name the count and scope, for example **Remove 3** with the accessible name **Remove 3 selected layers from map**. Distinguish selected layers from selected features and the current layer. |
 | **Raster** | A grid of pixels. Name the value and unit a pixel represents. |
 | **Vector layer** | A set of features. A **feature** is one point, line or polygon. A **field** holds an attribute such as population. |
 

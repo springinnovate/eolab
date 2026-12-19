@@ -252,6 +252,9 @@ class FakeLayerStackDocument extends EventTarget {
       ["#toggle-catalog-workspace", new FakeLayerStackElement("button", this)],
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-hide-all", new FakeLayerStackElement("button", this)],
+      ["#map-layers-remove", new FakeLayerStackElement("button", this)],
+      ["#find-map-layer", new FakeLayerStackElement("input", this)],
+      ["#visible-layers-only", new FakeLayerStackElement("button", this)],
       ["#map-menu-show-all", new FakeLayerStackElement("button", this)],
       ["#map-menu-hide-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-sort", new FakeLayerStackElement("button", this)],
@@ -414,6 +417,87 @@ function gradientLegend(style) {
   };
 }
 
+test("range, toggle and Delete target listed copies without following focus into another histogram", () => {
+  const doc = new FakeLayerStackDocument(), subjects = [], batches = [], singles = [];
+  const view = new MapLayerStackView(doc, {onCurrentLayerChange: layer => subjects.push(layer.key)});
+  view.bind({onRemove: key => singles.push(key), onRemoveLayers: keys => batches.push(keys)});
+  const layers = ["a", "b", "c", "d", "e"].map(key => ({...LAYERS[0], key, label: key, visible: key !== "c"}));
+  view.render(layers, null);
+  const [a,b,c,d,e] = view.list.children.map(row => actionControl(row, "name"));
+  const footer = doc.querySelector("#map-layers-remove");
+  a.dispatchEvent(new Event("click"));
+  b.dispatchEvent(interactionEvent("click", {ctrlKey: true}));
+  d.dispatchEvent(interactionEvent("click", {shiftKey: true}));
+  assert.deepEqual(subjects, ["a"]);
+  assert.equal(doc.activeElement, d);
+  assert.equal(a.getAttribute("aria-current"), "true");
+  assert.deepEqual([a,b,c,d,e].map(name => name.getAttribute("aria-pressed")), ["false","true","true","true","false"]);
+  assert.equal(footer.textContent, "Remove 3");
+  e.dispatchEvent(interactionEvent("click", {metaKey: true, shiftKey: true}));
+  actionControl(view.list.children[2], "menu-remove").dispatchEvent(new Event("click"));
+  assert.deepEqual(singles, ["c"]);
+  doc.querySelector("#visible-layers-only").dispatchEvent(new Event("click"));
+  footer.dispatchEvent(new Event("click"));
+  assert.deepEqual(batches, [["b","d","e"]]);
+  doc.querySelector("#visible-layers-only").dispatchEvent(new Event("click"));
+  for (const fields of [{repeat:true}, {isComposing:true}, {ctrlKey:true}, {shiftKey:true}]) {
+    e.dispatchEvent(interactionEvent("keydown", {key:"Delete", ...fields}));
+  }
+  e.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
+  assert.deepEqual(batches, [["b","d","e"], ["b","d","e"]]);
+  e.dispatchEvent(interactionEvent("keydown", {key:"Escape"}));
+  e.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
+  assert.equal(footer.disabled, true);
+  assert.equal(batches.length, 2);
+  assert.deepEqual(subjects, ["a"]);
+});
+
+test("Shift arrows skip filtered rows, preserve anchor across redraw and respect explicit deselection", () => {
+  const doc = new FakeLayerStackDocument(), subjects = [], removed = [];
+  const view = new MapLayerStackView(doc, {onCurrentLayerChange: layer => subjects.push(layer.key)});
+  view.bind({onRemove: key => removed.push(key)});
+  const layers = ["rain A","snow","rain B"].map(key => ({...LAYERS[0], key, label: key}));
+  view.render(layers, null);
+  actionControl(view.list.children[0], "name").dispatchEvent(new Event("click"));
+  const search = doc.querySelector("#find-map-layer");
+  search.value = "rain";
+  search.dispatchEvent(new Event("input"));
+  view.render(layers, null);
+  const [a,b,c] = view.list.children.map(row => actionControl(row, "name"));
+  a.dispatchEvent(interactionEvent("keydown", {key:"ArrowDown", shiftKey:true}));
+  assert.equal(doc.activeElement, c);
+  assert.deepEqual(subjects, ["rain A"]);
+  assert.equal(b.getAttribute("aria-pressed"), "false");
+  c.dispatchEvent(interactionEvent("keydown", {key:" ", ctrlKey:true}));
+  c.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
+  assert.deepEqual(removed, []);
+  a.focus();
+  a.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
+  assert.deepEqual(removed, ["rain A"]);
+  a.dispatchEvent(interactionEvent("keydown", {key:"ArrowDown"}));
+  assert.deepEqual(subjects, ["rain A","rain B"]);
+  view.render(layers.slice(0,2), "snow");
+  assert.equal(actionControl(view.list.children[0], "name").getAttribute("aria-current"), "true");
+});
+
+test("a protected drawing blocks the entire selection and retains the individual owner decision", () => {
+  const doc = new FakeLayerStackDocument(), calls = [];
+  const view = new MapLayerStackView(doc);
+  view.bind({onRemoveLayers: keys => calls.push(keys), onRemove: key => calls.push(key)});
+  const drawing = {...LAYERS[1], label:"Wetlands", datasetKind:"annotation",
+    requestRemoval: () => calls.push("download"), canRemoveTogether: () => false};
+  view.render([LAYERS[0],drawing], null);
+  const [rasterRow,drawingRow] = view.list.children;
+  actionControl(rasterRow, "name").dispatchEvent(new Event("click"));
+  actionControl(drawingRow, "name").dispatchEvent(interactionEvent("click", {ctrlKey:true}));
+  doc.querySelector("#map-layers-remove").dispatchEvent(new Event("click"));
+  assert.deepEqual(calls, []);
+  assert.match(doc.querySelector("#raster-layer-stack-status").textContent, /Wetlands individually/);
+  assert.equal(doc.querySelector("#map-layers-remove").textContent, "Remove 2");
+  actionControl(drawingRow, "menu-remove").dispatchEvent(new Event("click"));
+  assert.deepEqual(calls, ["download"]);
+});
+
 test("both removal buttons wait for the layer owner’s decision", () => {
   const view = new MapLayerStackView(new FakeLayerStackDocument());
   const requests = [], removals = [];
@@ -435,6 +519,11 @@ test("shared viewer omits removal but retains included-layer interaction tools",
   view.bind({ onStyle: key => calls.push(key), onAllVisibility: visible => calls.push(visible) });
   view.render(LAYERS.map(layer => ({...layer, canAddView: true})), LAYERS[0].key);
   const list = documentContext.querySelector("#raster-layer-list");
+  assert.equal(documentContext.querySelector("#map-layers-remove").hidden, true);
+  const name = actionControl(list.children[0], "name");
+  name.dispatchEvent(new Event("click"));
+  name.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
+  assert.equal(name.getAttribute("aria-pressed"), null);
   for (const action of ["remove", "menu-remove"]) {
     assert.equal(list.querySelector(`[data-layer-action="${action}"]`), null);
   }
@@ -2035,6 +2124,30 @@ test("Undo removal replaces the final layer and reports busy and retry states", 
   assert.equal(undos, 1);
 });
 
+test("the footer offers one timed Undo and restores a scrolled stack after a batch", () => {
+  const doc = new FakeLayerStackDocument();
+  const view = new MapLayerStackView(doc);
+  view.render(LAYERS, null);
+  const list = doc.querySelector("#raster-layer-list");
+  const scroll = doc.layerScrollContainer;
+  Object.assign(scroll, {scrollTop: 48, scrollHeight: 144, clientHeight: 96});
+  doc.querySelector("#map-layers-remove").focus();
+  const batch = {snapshot: LAYERS[1], batch:true, label:"3 layers", cardIndex:0, error:null};
+  view.showRemovals([batch], null, batch);
+  assert.equal(list.style.minHeight, "144px");
+  view.render([], null);
+  assert.equal(list.children.length, 1);
+  assert.equal(doc.activeElement.dataset.layerAction, "undo-removal");
+  assert.equal(subtreeText(doc.activeElement), "Undo (4 s)");
+  scroll.scrollTop = 0;
+  view.showRemovals([batch], batch, batch);
+  view.render(LAYERS, null);
+  view.showRemovals([], batch);
+  view.render(LAYERS, null, {key: LAYERS[1].key, action:"remove"});
+  assert.equal(scroll.scrollTop, 48);
+  assert.ok(doc.activeElement === actionControl(list.children[1], "name"));
+});
+
 test("Undo stays in each removed card at its original height across rerenders and subsequent removals", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
@@ -2073,7 +2186,8 @@ test("Undo stays in each removed card at its original height across rerenders an
   assert.deepEqual(dismissals, [middle]);
   view.showRemovals([first], null);
   assert.equal(list.children.length, 2);
-  assert.equal(doc.activeElement, actionControl(list.children[1], "reorder"));
+  assert.ok(doc.activeElement === actionControl(list.children[1], "name"),
+    "dismissal returns to the surviving neighbor for name navigation");
   assert.equal(doc.querySelector("#raster-layer-stack").hidden, false);
 });
 
