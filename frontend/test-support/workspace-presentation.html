@@ -664,11 +664,23 @@
       const plot = document.querySelector(".paired-histogram-frame");
       plot.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
       check(linked(rows[0]) && linked(rows[1]) && !marker(rows[2]), "The paired plot must identify both axes");
+      pair.xRaster.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[0]) && !linked(rows[1]), "A single picker must identify only its own axis");
       pair.setAvailability(choices, [layers[1].key, layers[0].key], "");
       await settleLayout();
-      pair.xRaster.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
       check(linked(rows[1]) && marker(rows[1]).textContent === "X" && !linked(rows[0]) &&
-        marker(rows[0]).textContent === "Y", "A swapped axis must highlight the newly assigned copy");
+        marker(rows[0]).textContent === "Y", "Redrawing must keep the latest pointer target and follow its new copy");
+      if (innerWidth >= 960) {
+        const firstName = rows[0].querySelector(".raster-layer-name");
+        firstName.focus();
+        firstName.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+        firstName.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
+        await settleLayout();
+        check(rows[1].contains(document.activeElement) && linked(rows[1]) && !linked(rows[0]) &&
+          linked(pair.xRaster.parentElement), "A stationary pointer must not override arrow-key focus after redraw");
+        firstName.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+        check(linked(rows[0]) && !linked(rows[1]), "Returning to the pointer must identify the other axis");
+      }
       clear();
       check(!document.querySelector(".histogram-marker, .is-histogram-match") &&
         !rows[1].querySelector(".raster-layer-name").hasAttribute("aria-description"),

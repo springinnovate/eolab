@@ -64,7 +64,6 @@ export function showHistogramLayerLinks(doc) {
             } else if (element.parentElement === cards) element.removeAttribute("aria-description");
         }
         targets.clear();
-        hovered = focused = null;
     }
 
     /** Find the nearest linked surface, excluding group headings inside the first row.
@@ -140,21 +139,25 @@ export function showHistogramLayerLinks(doc) {
             else if (axis) description = axis === "X" ? "Raster histogram · X (left)" : "Raster histogram · Y (right)";
             row.querySelector(".raster-layer-name")?.setAttribute("aria-description", description);
         }
-        for (const element of targets.keys()) {
-            if (element.matches(":hover") && !element.querySelector(".map-layer-group-heading:hover")) hovered = element;
-        }
+        // Redrawing a label is not a new pointer gesture. A stationary cursor
+        // can still match :hover on the row the keyboard just left.
+        if (!targets.has(hovered)) hovered = null;
         focused = doc.activeElement?.matches(":focus-visible") ? targetFor(doc.activeElement) : null;
         highlightHistogramCopies(targets, hovered ?? focused);
     }
 
-    /** Update links when crossing surfaces, ignoring moves within one chart.
+    /** Follow the latest input, including the first pointer move after keyboard navigation.
      * @param {PointerEvent|FocusEvent} event Pointer boundary or focus change.
      * @return {void}
      */
     function follow(event) {
         if (event.type === "focusin" || event.type === "focusout") {
-            focused = event.type === "focusin" && event.target.matches(":focus-visible") ? targetFor(event.target) : null;
-            if (focused) hovered = null;
+            const keyboard = event.type === "focusin" && event.target.matches(":focus-visible");
+            focused = keyboard ? targetFor(event.target) : null;
+            if (keyboard) {
+                hovered = null;
+                doc.addEventListener("pointermove", follow, {once: true});
+            }
         } else {
             const next = targetFor(event.type === "pointerout" ? event.relatedTarget : event.target);
             if (hovered === next) return;
@@ -178,6 +181,7 @@ export function showHistogramLayerLinks(doc) {
     return () => {
         lists.disconnect();
         labels.disconnect();
+        doc.removeEventListener("pointermove", follow);
         for (const type of events) doc.removeEventListener(type, follow);
         clear();
     };
