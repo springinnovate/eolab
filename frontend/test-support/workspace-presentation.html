@@ -639,6 +639,10 @@
       await settleLayout();
       check(marker(rows[1]).textContent === "X" && marker(cards[0]).textContent === "Y",
         "Comparison markers disagree with the left and right controls");
+      const pencil = rows[1].querySelector('[data-layer-action="rename"]').getBoundingClientRect();
+      const glyph = marker(rows[1]).getBoundingClientRect();
+      check(pencil.right <= glyph.left || pencil.bottom <= glyph.top || glyph.bottom <= pencil.top,
+        "Rename must leave the histogram icon and axis letter visible on hover");
       rows[0].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
       check(linked(cards[0]) && !linked(cards[1]), "A row must highlight just its own distribution");
       rows[0].dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));

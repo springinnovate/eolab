@@ -7857,7 +7857,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-layer-title:has(.histogram-marker) .map-layer-role-badge { display: none; }
 @media (pointer: fine) {
   #raster-layer-list .map-layer-title:has(.histogram-marker) { position: relative; }
-  #raster-layer-list .map-layer-title:has(.histogram-marker) > .secondary-button { grid-column: 1; right: 0; }
+  #raster-layer-list .map-layer-title:has(.histogram-marker) > .secondary-button { grid-column: 1 / 2; right: 0; }
 }
 :is(.raster-histogram-summary-name, #paired-distributions h3) > .histogram-marker { margin-inline-end: 4px; }
 #raster-histogram-list .is-histogram-current .raster-histogram-summary-name {
