@@ -1892,59 +1892,38 @@
               <div class="paired-zoom-actions" id="raster-bivariate-limits"></div>
               <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
                 <div id="raster-bivariate-panel" hidden>
+                  <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="X">
+                    <legend>Horizontal (X) · <span id="bivariate-x-range-label"></span></legend>
+                    <div class="percentile-heading">
+                      <strong>Percentiles</strong>
+                      <label class="raster-bivariate-rescale">
+                        <input id="match-bivariate-x-percentiles" type="checkbox" disabled
+                          aria-label="Match map colors to X percentiles" />
+                        <span>Match map colors</span>
+                      </label>
+                    </div>
+                    <div id="bivariate-x-percentiles"></div>
+                    <p id="bivariate-x-range-status" role="status"></p>
+                  </fieldset>
+                  <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="Y">
+                    <legend>Vertical (Y) · <span id="bivariate-y-range-label"></span></legend>
+                    <div class="percentile-heading">
+                      <strong>Percentiles</strong>
+                      <label class="raster-bivariate-rescale">
+                        <input id="match-bivariate-y-percentiles" type="checkbox" disabled
+                          aria-label="Match map colors to Y percentiles" />
+                        <span>Match map colors</span>
+                      </label>
+                    </div>
+                    <div id="bivariate-y-percentiles"></div>
+                    <p id="bivariate-y-range-status" role="status"></p>
+                  </fieldset>
                   <div class="raster-bivariate-palette-controls">
                     <label for="raster-bivariate-palette">
                       <span>Color combination</span>
                       <select id="raster-bivariate-palette"></select>
                     </label>
                   </div>
-
-                  <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="X">
-                    <legend>Horizontal (X) · <span id="bivariate-x-range-label"></span></legend>
-                    <label for="bivariate-x-lower">
-                      <span>Lower (L)</span>
-                      <input id="bivariate-x-lower" type="range" min="0" max="100" step="1" value="5"
-                        aria-describedby="bivariate-x-lower-value bivariate-x-range-status" />
-                      <output id="bivariate-x-lower-value" for="bivariate-x-lower"></output>
-                    </label>
-                    <label for="bivariate-x-middle">
-                      <span>Middle (M)</span>
-                      <input id="bivariate-x-middle" type="range" min="0" max="100" step="1" value="50"
-                        aria-describedby="bivariate-x-middle-value bivariate-x-range-status" />
-                      <output id="bivariate-x-middle-value" for="bivariate-x-middle"></output>
-                    </label>
-                    <label for="bivariate-x-upper">
-                      <span>Upper (U)</span>
-                      <input id="bivariate-x-upper" type="range" min="0" max="100" step="1" value="95"
-                        aria-describedby="bivariate-x-upper-value bivariate-x-range-status" />
-                      <output id="bivariate-x-upper-value" for="bivariate-x-upper"></output>
-                    </label>
-                    <p id="bivariate-x-range-status" role="status"></p>
-                    <label class="raster-bivariate-rescale"><input id="match-bivariate-x-percentiles" type="checkbox" disabled /><span>Match map colors to percentiles</span></label>
-                  </fieldset>
-                  <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="Y">
-                    <legend>Vertical (Y) · <span id="bivariate-y-range-label"></span></legend>
-                    <label for="bivariate-y-lower">
-                      <span>Lower (L)</span>
-                      <input id="bivariate-y-lower" type="range" min="0" max="100" step="1" value="5"
-                        aria-describedby="bivariate-y-lower-value bivariate-y-range-status" />
-                      <output id="bivariate-y-lower-value" for="bivariate-y-lower"></output>
-                    </label>
-                    <label for="bivariate-y-middle">
-                      <span>Middle (M)</span>
-                      <input id="bivariate-y-middle" type="range" min="0" max="100" step="1" value="50"
-                        aria-describedby="bivariate-y-middle-value bivariate-y-range-status" />
-                      <output id="bivariate-y-middle-value" for="bivariate-y-middle"></output>
-                    </label>
-                    <label for="bivariate-y-upper">
-                      <span>Upper (U)</span>
-                      <input id="bivariate-y-upper" type="range" min="0" max="100" step="1" value="95"
-                        aria-describedby="bivariate-y-upper-value bivariate-y-range-status" />
-                      <output id="bivariate-y-upper-value" for="bivariate-y-upper"></output>
-                    </label>
-                    <p id="bivariate-y-range-status" role="status"></p>
-                    <label class="raster-bivariate-rescale"><input id="match-bivariate-y-percentiles" type="checkbox" disabled /><span>Match map colors to percentiles</span></label>
-                  </fieldset>
                   <details class="raster-bivariate-color-key">
                     <summary>Color key</summary>
                     <figure class="raster-bivariate-legend-figure">

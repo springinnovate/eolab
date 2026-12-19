@@ -2,7 +2,7 @@
 import { estimateRasterHistogramPercentile } from "./statistics.js";
 import { getRasterStyleColor } from "./style.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
-import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
+import { HistogramPercentileBar } from "./percentile-slider-input.js";
 import { formatRasterLabelWithUnit, formatRasterUnit } from "./value-format.js";
 
 /** @typedef {{lower:number,middle:number,upper:number,rescale:boolean}} HistogramPercentileSettings */
@@ -11,9 +11,9 @@ import { formatRasterLabelWithUnit, formatRasterUnit } from "./value-format.js";
 
 /** Percentile names and the committed colors used by their chart markers. */
 const PERCENTILE_STOPS = Object.freeze([
-    ["lower", "Lower (L)", "minimumColor"],
-    ["middle", "Middle (M)", "midpointColor"],
-    ["upper", "Upper (U)", "maximumColor"],
+    ["lower", "minimumColor"],
+    ["middle", "midpointColor"],
+    ["upper", "maximumColor"],
 ]);
 
 /** Own one histogram's percentile sliders, estimates and rescale choice. */
@@ -29,12 +29,14 @@ export class RasterPercentileControlsView {
         this.valueUnit = valueUnit;
         this.root = documentContext.createElement("fieldset");
         this.root.className = "raster-percentile-controls raster-histogram-percentiles";
-        const legend = documentContext.createElement("legend");
-        legend.textContent = "Percentiles";
+        this.root.setAttribute("aria-label", "Percentiles");
+        const heading = documentContext.createElement("div");
+        heading.className = "percentile-heading";
+        const title = documentContext.createElement("strong");
+        title.textContent = "Percentiles";
         this.count = documentContext.createElement("span");
         this.count.className = "histogram-included-count";
         this.count.setAttribute("role", "status");
-        this.root.append(legend, this.count);
         this.filterRow = documentContext.createElement("div");
         this.filterRow.className = "histogram-value-filter";
         this.filterRow.setAttribute("role", "group");
@@ -77,43 +79,27 @@ export class RasterPercentileControlsView {
             threshold.append(unit);
         }
         this.filterRow.append(threshold);
-        this.root.append(this.filterRow);
-        this.inputs = {};
-        this.values = {};
         this.onInput = onInput;
+        this.bar = new HistogramPercentileBar(documentContext);
         this.handleInput = this.#handleInput.bind(this);
+        this.bar.bind(this.handleInput);
         const rescaleLabel = documentContext.createElement("label");
         rescaleLabel.className = "raster-histogram-rescale";
         this.rescaleInput = documentContext.createElement("input");
         this.rescaleInput.type = "checkbox";
         this.rescaleInput.addEventListener("change", this.handleInput);
         const rescaleText = documentContext.createElement("span");
-        rescaleText.textContent = "Match map colors to percentiles";
+        rescaleText.textContent = "Match map colors";
+        this.rescaleInput.setAttribute("aria-label", "Match map colors to percentiles");
         rescaleLabel.append(this.rescaleInput, rescaleText);
         this.rescaleLabel = rescaleLabel;
-        for (const [name, labelText] of PERCENTILE_STOPS) {
-            const label = documentContext.createElement("label");
-            const nameElement = documentContext.createElement("span");
-            nameElement.textContent = labelText;
-            const input = documentContext.createElement("input");
-            input.type = "range";
-            input.min = "0";
-            input.max = "100";
-            input.step = "1";
-            input.setAttribute("aria-label", `${labelText} percentile`);
-            input.addEventListener("input", this.handleInput);
-            const output = documentContext.createElement("output");
-            label.append(nameElement, input, output);
-            this.root.append(label);
-            this.inputs[name] = input;
-            this.values[name] = output;
-        }
+        heading.append(title, rescaleLabel);
         this.status = documentContext.createElement("p");
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
         this.help = documentContext.createElement("p");
         this.help.textContent = "Excluded values remain visible on the map.";
-        this.root.append(rescaleLabel, this.help, this.status);
+        this.root.append(heading, this.bar.root, this.filterRow, this.count, this.help, this.status);
     }
 
     /** Show color matching independently of the sliders used to read percentile estimates.
@@ -158,10 +144,6 @@ export class RasterPercentileControlsView {
         const cutoff = filter?.cutoff ?? "";
         if (this.cutoff.value !== cutoff) this.cutoff.value = cutoff;
         this.cutoff.setAttribute("aria-invalid", String(cutoffActive && !cutoff));
-        for (const [name] of PERCENTILE_STOPS) {
-            const value = String(settings[name]);
-            if (this.inputs[name].value !== value) this.inputs[name].value = value;
-        }
         this.rescaleInput.checked = settings.rescale && !this.rescaleLabel.hidden;
         this.#renderValues();
     }
@@ -191,7 +173,7 @@ export class RasterPercentileControlsView {
         const {minimum, midpoint, maximum} = this.style;
         const sampleGradient = this.style.interiorStops !== undefined ||
             (this.settings.rescale && (minimum === midpoint || midpoint === maximum));
-        return PERCENTILE_STOPS.map(([name, , colorName]) => ({
+        return PERCENTILE_STOPS.map(([name, colorName]) => ({
             label: `${name} ${this.settings[name]}%`,
             value: this.estimates[name],
             color: sampleGradient ? getRasterStyleColor(this.style, this.estimates[name]) : this.style[colorName],
@@ -203,7 +185,7 @@ export class RasterPercentileControlsView {
         for (const button of this.filterButtons) button.removeEventListener("click", this.handleFilter);
         this.direction.removeEventListener("change", this.handleFilter);
         this.cutoff.removeEventListener("input", this.handleFilter);
-        for (const input of Object.values(this.inputs)) input.removeEventListener("input", this.handleInput);
+        this.bar.unbind();
         this.rescaleInput.removeEventListener("change", this.handleInput);
     }
 
@@ -220,16 +202,12 @@ export class RasterPercentileControlsView {
     }
 
     /**
-     * Keep the active slider ordered, update estimates and report accepted values.
-     * @param {Event} event Native slider input or color-matching checkbox change.
+     * Report the accepted ranks and matching choice after updating the plot markers.
      * @return {void}
      */
-    #handleInput(event) {
-        clampHistogramPercentileInput(this.inputs, event.currentTarget);
+    #handleInput() {
         this.settings = {
-            lower: Number(this.inputs.lower.value),
-            middle: Number(this.inputs.middle.value),
-            upper: Number(this.inputs.upper.value),
+            ...this.bar.read(),
             rescale: !this.rescaleLabel.hidden && this.rescaleInput.checked,
         };
         this.#renderValues();
@@ -241,17 +219,14 @@ export class RasterPercentileControlsView {
         const { lower, middle, upper } = this.settings;
         this.ordered = lower < middle && middle < upper;
         this.estimates = {};
+        const readings = {};
         for (const [name] of PERCENTILE_STOPS) {
             const value = this.statistics === null ? null
                 : estimateRasterHistogramPercentile(this.statistics, this.settings[name]);
             this.estimates[name] = value;
-            const text = `${this.settings[name]}% ≈ ${value === null ? "—" : formatHistogramMagnitude(value, 4, this.valueUnit)}`;
-            this.values[name].textContent = text;
-            this.inputs[name].disabled = this.statistics === null;
-            this.inputs[name].setAttribute("aria-valuetext", text);
-            if (this.ordered) this.inputs[name].removeAttribute("aria-invalid");
-            else this.inputs[name].setAttribute("aria-invalid", "true");
+            if (value !== null) readings[name] = formatHistogramMagnitude(value, 4, this.valueUnit);
         }
+        this.bar.render(this.settings, readings, this.statistics !== null, !this.ordered);
         // A selected checkbox remains operable while its result is unavailable.
         this.rescaleInput.disabled = this.rescaleLabel.hidden || (!this.settings.rescale && (!this.canRescale || !this.ordered));
         this.status.textContent = !this.ordered

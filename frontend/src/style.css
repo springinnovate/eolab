@@ -4308,24 +4308,15 @@ div.chart-tooltip {
   overflow-wrap: anywhere;
 }
 
-.raster-histogram-percentiles {
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 3px 6px;
-  margin: 6px 0 2px;
+.raster-histogram-percentiles, .raster-bivariate-range {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 4px 0 2px;
   border: 0;
   border-top: 1px solid var(--border-1);
-  padding: 6px 0 0;
+  padding: 5px 0 0;
 }
 .raster-percentile-controls > p:empty { display: none; }
-.raster-histogram-percentiles > legend {
-  float: left;
-  grid-area: 1 / 1;
-  align-self: center;
-  padding: 0;
-  color: var(--text-2);
-  font-size: var(--font-size-support);
-  font-weight: 600;
-}
 .histogram-included-count {
   align-self: center;
   color: var(--text-3);
@@ -4376,34 +4367,191 @@ div.chart-tooltip {
   color: var(--surface-2);
 }
 .histogram-cutoff option { background: var(--surface-2); color: var(--text-1); }
-.raster-histogram-percentiles label:not(.raster-histogram-rescale) {
-  grid-column: 1 / -1;
-  grid-template-columns: 5.3em minmax(2rem, 1fr) minmax(0, 9.5em);
-  gap: 5px;
-  font-size: var(--font-size-support);
-  font-weight: 400;
+.percentile-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-height: 21px;
+  color: var(--text-1);
+  font-size: var(--font-size-ui);
 }
-.raster-histogram-percentiles output {
+.percentile-heading strong { font-weight: 600; }
+.percentile-heading label:not([hidden]) {
+  display: inline-flex;
+  gap: 5px;
+  font-weight: 400;
+  font-size: var(--font-size-support);
+  cursor: pointer;
+}
+.percentile-heading input { margin: 0; accent-color: var(--brand); }
+.percentile-bar {
+  position: relative;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 0 2px;
+  min-width: 0;
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+  --track-height: 32px;
+  --grip-size: 18px;
+  --start: 24px;
+  --end: 34px;
+}
+.percentile-track {
+  grid-column: 1 / -1;
+  position: relative;
+  height: var(--track-height);
+  margin-inline: var(--start) var(--end);
+  color: var(--text-3);
+  user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  background:
+    linear-gradient(currentColor, currentColor) center / 1px 11px no-repeat,
+    repeating-linear-gradient(to right, color-mix(in srgb, currentColor 55%, transparent) 0 1px, transparent 1px 10%) center / 100% 8px no-repeat,
+    linear-gradient(to right, transparent calc(var(--lower) * 100%), var(--brand) 0 calc(var(--upper) * 100%), transparent 0) center / 100% 4px no-repeat,
+    linear-gradient(var(--border-1), var(--border-1)) center / 100% 4px no-repeat;
+}
+.percentile-track::before, .percentile-track::after {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   font-size: 0.78rem;
+  line-height: 1;
+}
+.percentile-track::before { content: "0"; left: calc(-1 * var(--start)); }
+.percentile-track::after { content: "100"; right: calc(-1 * var(--end)); }
+
+/* Keep close grips independently reachable. Each leader points to the true rank. */
+.percentile-stop {
+  --length: calc(100cqw - var(--start) - var(--end));
+  --gap: min(24px, var(--length) / 3);
+  --center: clamp(var(--gap), var(--middle) * var(--length), var(--length) - var(--gap));
+  --offset: calc(var(--position) - var(--rank));
+  --lift: clamp(0px, max(var(--offset), -1 * var(--offset)), 7px);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1px 3px;
+  border-radius: var(--radius);
+}
+.percentile-lower {
+  --rank: calc(var(--lower) * var(--length));
+  --position: min(var(--rank), var(--center) - var(--gap));
+  justify-content: start;
+}
+.percentile-middle {
+  --rank: calc(var(--middle) * var(--length));
+  --position: var(--center);
+}
+.percentile-upper {
+  --rank: calc(var(--upper) * var(--length));
+  --position: max(var(--rank), var(--center) + var(--gap));
+  justify-content: end;
+}
+.percentile-stop::before {
+  content: "";
+  position: absolute;
+  left: var(--start);
+  top: calc(var(--track-height) / 2 - 1px);
+  width: hypot(var(--offset), var(--lift));
+  height: 2px;
+  background: var(--brand);
+  transform-origin: left center;
+  transform: translateX(var(--rank)) rotate(atan2(calc(-1 * var(--lift)), var(--offset)));
+  pointer-events: none;
+}
+.percentile-handle {
+  position: absolute;
+  z-index: 1;
+  left: calc(var(--start) + var(--position));
+  top: calc(var(--track-height) / 2 - var(--lift));
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  touch-action: none;
+}
+.percentile-handle span {
+  display: grid;
+  place-items: center;
+  width: var(--grip-size);
+  height: var(--grip-size);
+  color: var(--surface-2);
+  background: var(--brand);
+  font: 600 0.78rem/1 var(--font-sans);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--surface-2);
+}
+.percentile-handle input[type="range"] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.percentile-bar .percentile-edit {
+  display: inline-flex;
+  gap: 0;
+  min-height: 22px;
+  padding: 0 1px;
+  border-bottom: 1px solid color-mix(in srgb, var(--brand) 35%, transparent);
+  color: var(--brand-hover);
+  font: 600 var(--font-size-support)/1.25 var(--font-sans);
+  cursor: text;
+}
+.percentile-edit input[type="number"] {
+  appearance: textfield;
+  width: 2ch;
+  min-width: 0;
+  min-height: 21px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
   text-align: right;
 }
+.percentile-upper .percentile-edit input { width: 3ch; }
+.percentile-edit input::-webkit-inner-spin-button,
+.percentile-edit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.percentile-bar output {
+  color: var(--text-1);
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.percentile-stop:is(:hover, :focus-within) { background: var(--surface-selected); }
+.percentile-stop:is(:hover, :focus-within) .percentile-handle span {
+  background: var(--brand-press);
+  box-shadow: 0 0 0 3px var(--surface-selected);
+}
+.percentile-handle:has(:focus-visible) span, .percentile-edit:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+.percentile-stop:has([aria-invalid="true"]) .percentile-handle span { background: var(--status-danger); }
+.percentile-bar:has(:disabled) :is(.percentile-track, .percentile-handle, .percentile-edit) {
+  opacity: var(--disabled-opacity);
+  pointer-events: none;
+}
+@container (max-width: 298px) {
+  .percentile-stop { flex-direction: column; }
+}
 @media (pointer: coarse) {
-  .histogram-value-filter :is(.secondary-button, select, input) { min-height: 44px; }
+  .percentile-bar { --track-height: 46px; --grip-size: 24px; }
+  .percentile-stop { flex-direction: column; }
+  .percentile-edit input[type="number"] { min-width: 34px; font-size: 16px; min-height: 44px; }
+  .percentile-heading label, .histogram-value-filter :is(.secondary-button, select, input) { min-height: 44px; }
   .histogram-cutoff :is(select, input) { font-size: 16px; }
-}
-.raster-percentile-controls :is(.raster-histogram-rescale, .raster-bivariate-rescale) {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 6px;
-  font-weight: 400;
-}
-.raster-histogram-percentiles .raster-histogram-rescale {
-  font-size: var(--font-size-support);
-}
-.raster-histogram-rescale input { margin: 0; accent-color: var(--brand); }
-.raster-histogram-rescale + p { padding-left: 19px; }
-.raster-histogram-percentiles .raster-histogram-rescale[hidden] {
-  display: none;
 }
 .raster-histogram-percentiles .raster-percentile-status {
   grid-column: 1 / -1;
@@ -5026,16 +5174,6 @@ article.raster-histogram-summary {
 
 .raster-bivariate-style-ranges[data-style-editing="false"] :is(.raster-bivariate-palette-controls, .raster-bivariate-rescale) {
   display: none;
-}
-
-.raster-bivariate-range {
-  min-width: 0;
-  margin: 2px 0 0;
-  padding: 2px 0 0;
-  border: 0;
-  border-top: 1px solid var(--border-2);
-  border-radius: 5px;
-  background: var(--surface-3);
 }
 
 .raster-bivariate-range legend {
@@ -7715,8 +7853,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .histogram-dimensions { display: flex; }
 .histogram-dimensions button { height: 24px; border-color: var(--border-1); font-size: var(--font-size-support); }
 .histogram-dimensions button:disabled { opacity: var(--disabled-opacity); cursor: default; }
-.histogram-percentiles { margin: 4px 0; }
-.histogram-percentiles summary { color: var(--brand-hover); cursor: pointer; font-size: var(--font-size-support); }
 #raster-layer-list .raster-layer-row.is-current { box-shadow: inset 3px 0 var(--brand); }
 #raster-layer-list .raster-layer-row.is-current .raster-layer-name { font-weight: 600; color: var(--brand-press); }
 #raster-layer-list .raster-layer-row.is-selected { background: var(--surface-selected); }

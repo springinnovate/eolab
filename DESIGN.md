@@ -174,7 +174,7 @@ the map and stack throughout the investigation.
 | Organize layers | Rename, restore the original name, duplicate, remove, Undo, zoom to a layer and sort. Move a layer across groups by dragging or using the keyboard. Omit the numbered position picker. |
 | Inspect a location | Read the **Pixel picker** while hovering. Use **Inspect point** to see pixel values and intersecting features, inspect attributes, step through overlaps and zoom to a feature. |
 | Choose a histogram area | Resize a **Sampling box** by slider, exact width or Alt+scroll. Choose **Selected polygons** or a **Polygon layer** and see the active filter and count. |
-| Inspect distributions | Scan the multi-layer overview, retry a failed layer and inspect a distribution. Show bin width, Linear, Log and Auto scales, range zoom and reset, percentiles and filters. Toggle and copy minimum, mean, median and maximum on the plot. |
+| Inspect distributions | Scan the multi-layer overview, retry a failed layer and inspect a distribution. Show bin width, Linear, Log and Auto scales, range zoom and reset, percentiles and filters. Keep lower, middle and upper ranks visible together on a 0–100 bar for each continuous distribution or paired axis. Allow dragging, arrow keys and exact entry. Show the corresponding estimates in raster units. Toggle and copy minimum, mean, median and maximum on the plot. |
 | Compare rasters | Reach **Compare in 2D** from the histogram. Read paired bins, marginal distributions and the color key. Identify and swap axes, inspect a map point and expand the comparison. |
 | Analyze measurements | Edit formulas and multiple statistics, examine a time series, adjust plot options, rank results, read the underlying table and download CSV. |
 
