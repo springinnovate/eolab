@@ -17,6 +17,8 @@
     import "../src/ask-panel.css";
     import { addMapRenderStatus } from "../src/map-layers/map-render-status.js";
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
+    import { BivariateRasterControlsView } from "../src/raster/bivariate-controls-view.js";
+    import { showHistogramLayerLinks } from "../src/histogram-layer-links.js";
     import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { ObservationAxis } from "../src/raster/observation-axis.js";
@@ -598,6 +600,77 @@
       fields[0].dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
       check(!editor.matches(":popover-open") && document.activeElement === trigger && isReachable(trigger),
         "Escape must return focus to Set range");
+    }
+
+    /** Check exact copy matches in both directions without changing the working surface.
+     * @param {MapInspectionController} dock Workspace inspector.
+     * @returns {Promise<void>} Resolves after checking selection, redraw and cleanup.
+     * @throws {Error} If a label is missing, ambiguous or changes the layout.
+     */
+    async function checkHistogramLinks(dock) {
+      dock.showHistogram();
+      const stack = new MapLayerStackView(document);
+      const layers = Array.from({length: 48}, (_, index) => ({
+        key: "copy-" + index, label: index < 2 ? "Projected annual rainfall, 1991–2020 (mm)" : "Observation " + index,
+        item: {collection: "climate", id: "rain"}, datasetKind: "raster", visible: true, opacity: 1, legend: null,
+      }));
+      stack.render(layers, layers[2].key);
+      const rows = document.querySelector("#raster-layer-list").children;
+      const cards = document.querySelector("#raster-histogram-list").children;
+      const view = new RasterHistogramControlsView(document);
+      view.inspectHistogram(layers[1].key, layers[1].label);
+      view.renderLayerHistograms(layers.slice(0, 3).map(({key, label}) => ({
+        key, label, automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
+        statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE, valueUnit: "mm",
+      })), layers[2].key);
+      await settleLayout();
+      const height = rows[1].offsetHeight, width = document.querySelector("#map").offsetWidth;
+      const clear = showHistogramLayerLinks(document);
+      const marker = element => element.querySelector(".histogram-marker");
+      const linked = element => element.classList.contains("is-histogram-match");
+      check(marker(rows[1]) && marker(cards[1]) && !marker(rows[0]) && !marker(rows[2]),
+        "A single chart must identify its exact copy, even with a duplicate name");
+      check(rows[1].offsetHeight === height && document.querySelector("#map").offsetWidth === width,
+        "Linking a long name changed the row height or the map width");
+      cards[1].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[1]) && !linked(rows[0]) && rows[2].classList.contains("is-current"),
+        "Reading a plot must highlight its copy and preserve the current row");
+      view.compare.click();
+      await settleLayout();
+      check(marker(rows[1]).textContent === "X" && marker(cards[0]).textContent === "Y",
+        "Comparison markers disagree with the left and right controls");
+      rows[0].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(cards[0]) && !linked(cards[1]), "A row must highlight just its own distribution");
+      rows[0].dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));
+      check(!linked(cards[0]), "Leaving the row must clear the temporary highlight");
+      stack.render(layers, layers[2].key);
+      await settleLayout();
+      check(marker(rows[1]).textContent === "X", "Redrawing the stack lost the comparison");
+      view.overview.click();
+      await settleLayout();
+      check(marker(rows[2]) && !marker(rows[3]) && marker(rows[0]).textContent === "",
+        "Overview must clear axis roles and mark only the displayed copies");
+      const pair = new BivariateRasterControlsView(document);
+      const choices = layers.slice(0, 3).map(({key, label}) => ({key, label, unit: "mm", categorical: false}));
+      pair.setAvailability(choices, [layers[0].key, layers[1].key], "");
+      view.setModeCompatible(false);
+      pair.renderMode({active: true, paletteName: "orangeBlue", xItem: {}, yItem: {},
+        xLabel: layers[0].label, yLabel: layers[1].label, xStyle: DEFAULT_RASTER_STYLE, yStyle: DEFAULT_RASTER_STYLE});
+      await settleLayout();
+      const plot = document.querySelector(".paired-histogram-frame");
+      plot.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[0]) && linked(rows[1]) && !marker(rows[2]), "The paired plot must identify both axes");
+      pair.setAvailability(choices, [layers[1].key, layers[0].key], "");
+      await settleLayout();
+      pair.xRaster.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[1]) && marker(rows[1]).textContent === "X" && !linked(rows[0]) &&
+        marker(rows[0]).textContent === "Y", "A swapped axis must highlight the newly assigned copy");
+      clear();
+      check(!document.querySelector(".histogram-marker, .is-histogram-match") &&
+        !rows[1].querySelector(".raster-layer-name").hasAttribute("aria-description"),
+        "A background histogram left cues on the map");
+      pair.unbind();
+      view.unbind();
     }
 
     /** Check that histogram controls leave room for the chart in the open task panel.
@@ -1536,6 +1609,7 @@
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       const catalogOnly = new URLSearchParams(location.search).has("catalog");
+      const histogramOnly = new URLSearchParams(location.search).has("histograms");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       let mapLayersAvailable = false;
       const pins = new RasterPins({
@@ -1548,9 +1622,9 @@
       check(["pin-observation", "pin-summary", "pin-heat", "timeline-save-help", "heat-save-help"]
         .every(id => document.getElementById(id).hidden), "Hide saves until the map allows access to Map layers");
       mapLayersAvailable = true;
-      if (!heatMapOnly && !catalogOnly) await checkTimelineLoading(pins);
+      if (!heatMapOnly && !catalogOnly && !histogramOnly) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
-      if (!heatMapOnly && !catalogOnly) await checkEditorPins();
+      if (!heatMapOnly && !catalogOnly && !histogramOnly) await checkEditorPins();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1559,6 +1633,7 @@
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
+      if (histogramOnly) return checkHistogramLinks(inspection);
       if (new URLSearchParams(location.search).has("tools")) {
         const home = document.querySelector("#workspace-tool-actions");
         const point = directoryButton("task-inspect-point");
@@ -1969,6 +2044,7 @@
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
+      if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       if (catalogOnly) viewports.splice(1, 0, [1024, 602], [900, 700]);
       for (const [width, height] of viewports) {
@@ -1996,6 +2072,7 @@
         });
         frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
         if (new URLSearchParams(location.search).has("tools")) frame.src += "&tools";
+        if (new URLSearchParams(location.search).has("histograms")) frame.src += "&histograms";
         if (new URLSearchParams(location.search).has("built")) frame.src += "&built";
         document.body.append(frame);
         const outcome = await result;

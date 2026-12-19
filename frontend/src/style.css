@@ -6113,12 +6113,14 @@ article.raster-histogram-summary {
 #raster-bivariate-axes .raster-bivariate-palette-controls {
   display: grid;
   width: 100%;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   margin-bottom: 6px;
 }
+#raster-bivariate-axes [data-paired-axis] { display: flex; align-items: center; gap: 6px; }
+#raster-bivariate-axes label { flex: none; gap: 1px; margin: 0; }
 #raster-bivariate-axes :is(label, select) { color: var(--text-1); font-size: var(--font-size-ui); }
-#raster-bivariate-axes select { width: 100%; min-height: 29px; }
+#raster-bivariate-axes select { flex: 1; width: 0; min-height: 29px; }
 #raster-bivariate-axes .paired-zoom-actions { justify-content: start; gap: 4px; }
 #raster-bivariate-statistics > .raster-histogram-heading:has(#retry-raster-paired-statistics[hidden]) { display: none; }
 @container map-inspection (max-width: 324px) {
@@ -7822,10 +7824,61 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #map-inspection :is(#distribution-pair, #paired-distributions, #raster-histogram-list.is-comparing):not([hidden]) {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 5px 0 10px;
 }
-#distribution-pair label { display: flex; align-items: center; gap: 8px; }
+#distribution-pair label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 #distribution-pair select { min-width: 0; width: 100%; height: 28px; }
 #paired-distributions h3 { margin-block: 6px; font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 #paired-distributions svg { width: 100%; }
+
+/* A distribution can represent a different copy from the current or selected layers. */
+#app {
+  --histogram-link-tint: color-mix(in srgb, #efa321 12%, var(--surface-2));
+  --histogram-icon-tint: color-mix(in srgb, #efa321 24%, var(--surface-2));
+}
+.histogram-marker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  gap: 2px;
+  height: 19px;
+  min-width: 20px;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: #946727;
+}
+#app .histogram-marker svg {
+  display: block; width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round;
+}
+.histogram-marker b { font: 700 11px/1 var(--font-sans); }
+.histogram-marker b:empty { display: none; }
+.map-layer-title > .histogram-marker { grid-column: 3; grid-row: 1; }
+.map-layer-title:has(.histogram-marker) .map-layer-role-badge { display: none; }
+@media (pointer: fine) {
+  #raster-layer-list .map-layer-title:has(.histogram-marker) { position: relative; }
+  #raster-layer-list .map-layer-title:has(.histogram-marker) > .secondary-button { grid-column: 1; right: 0; }
+}
+:is(.raster-histogram-summary-name, #paired-distributions h3) > .histogram-marker { margin-inline-end: 4px; }
+#raster-histogram-list .is-histogram-current .raster-histogram-summary-name {
+  color: var(--brand-press);
+  background-color: var(--surface-selected);
+  box-shadow: -3px 0 var(--surface-selected), -6px 0 var(--brand);
+}
+.is-histogram-match .histogram-marker { color: #815310; background-color: var(--histogram-icon-tint); }
+#app .is-histogram-match .histogram-marker svg { stroke-width: 2.15; }
+.is-histogram-match:not(.is-selected) > .map-layer-title,
+.is-histogram-match:not(.is-histogram-current) .raster-histogram-summary-name,
+#paired-distributions .is-histogram-match h3,
+#map-inspection .is-histogram-match > :is(select, legend),
+#inspected-layer-key.is-histogram-match > span:last-child,
+#raster-histogram.is-histogram-match .raster-histogram-detail-layer { background-color: var(--histogram-link-tint); }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.histogram-marker, .map-layer-title:has(.histogram-marker), .raster-histogram-summary-name,
+      [data-paired-axis] > select, [data-paired-axis] > legend, #paired-distributions h3, #distribution-pair select) {
+    transition: background-color 100ms ease-out, color 100ms ease-out;
+  }
+}
 #app #compare-paired { justify-self: end; }
 #raster-bivariate-statistics:has(#compare-paired[aria-pressed="true"]) :is(.paired-histogram-frame,.paired-zoom-actions) { display: none; }
 #map-inspection[data-detail="true"] :is(#map-histogram-panel,#histogram-placement-page) { width: min(100%, 1120px); margin-inline: auto; }

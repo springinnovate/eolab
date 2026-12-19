@@ -339,6 +339,33 @@ test("bar scale changes redraw only the local chart and persist through a new sa
     view.unbind();
 });
 
+test("histogram links identify displayed copies even when names match and the current layer changes", () => {
+    const view = new RasterHistogramControlsView(new FakeRasterControlDocument());
+    const copies = ["first", "second", "third"].map(key => ({
+        key, label: "Rain", automatic: true, state: "loading", counts: null, style: DEFAULT_RASTER_STYLE,
+    }));
+    const subjects = () => [...view.histogramList.children].flatMap(({dataset}) =>
+        dataset.histogramKey ? [[dataset.histogramKey, dataset.histogramAxis]] : []);
+    view.inspectHistogram("second", "Rain");
+    view.renderLayerHistograms(copies, "first");
+    assert.deepEqual(subjects(), [["second", undefined]]);
+    view.compare.click();
+    view.inspectHistogram("third", "Rain");
+    assert.deepEqual(subjects(), [["first", "Y"], ["second", "X"]]);
+    view.left.value = "third";
+    view.choices.dispatchEvent(new Event("change"));
+    assert.deepEqual(subjects(), [["first", "Y"], ["third", "X"]]);
+    view.overview.click();
+    assert.deepEqual(subjects(), copies.map(({key}) => [key, undefined]));
+    view.setModeCompatible(false);
+    assert.deepEqual(subjects(), []);
+    view.setModeCompatible(true);
+    view.overview.click();
+    view.renderLayerHistograms(copies.slice(0, 2), "first");
+    assert.deepEqual(subjects(), [], "An absent inspected copy has no substitute");
+    view.unbind();
+});
+
 test("the Statistics menu follows each raster, groups equal values, and copies the selected sample value", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);

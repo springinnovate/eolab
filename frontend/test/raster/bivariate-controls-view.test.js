@@ -622,6 +622,8 @@ test("the placement header stages a paired comparison only while two usable rast
   assert.equal(view.compareNextBox, true);
   assert.equal(view.axisPicker.hidden, false);
   assert.deepEqual([view.xRaster.value, view.yRaster.value], ["z", "a"]);
+  const axisLinks = () => [view.xRaster.dataset.histogramKey, view.yRaster.dataset.histogramKey];
+  assert.deepEqual(axisLinks(), ["z", "a"]);
   assert.deepEqual(view.xRaster.children.map(option => [option.textContent, option.disabled]), [
     ["Elevation (m)", false], ["Cover (categorical)", true], ["Rain (mm) · Y axis", true], ["Slope", false]]);
   assert.equal(view.yRaster.children[0].disabled, true);
@@ -629,10 +631,14 @@ test("the placement header stages a paired comparison only while two usable rast
   view.yRaster.dispatchEvent(new Event("change"));
   assert.deepEqual(selections, [["y", "b"]]);
   assert.deepEqual(changes, [], "Choosing 2D before placement must not sample the whole overlap");
+  assert.deepEqual(axisLinks(), ["z", "a"], "A pending choice does not relabel a displayed result");
+  view.setAvailability(choices, ["b", "z"], "Compare two rasters.");
+  assert.deepEqual(axisLinks(), ["b", "z"]);
   view.setBoxPlacement(false);
   assert.equal(view.mode.checked, false);
   assert.equal(view.axisPicker.hidden, true);
   view.setAvailability([elevation, cover], [], "Categorical layers cannot be compared.");
+  assert.deepEqual(axisLinks(), [undefined, undefined]);
   assert.equal(view.root.hidden, false);
   assert.equal(view.mode.disabled, true);
   assert.equal(view.status.classList.contains("visually-hidden"), false);

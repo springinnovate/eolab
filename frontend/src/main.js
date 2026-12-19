@@ -103,6 +103,7 @@ import { TemporalScrubber } from "./raster/temporal-scrubber.js";
 import { calculateTimelineRange } from "./processing/timeline-range.js";
 import { RasterControlsView } from "./raster/controls-view.js";
 import { HistogramAreaPicker } from "./histogram-area-picker.js";
+import { showHistogramLayerLinks } from "./histogram-layer-links.js";
 import { loadTemporalTimes } from "./raster/temporal-api.js";
 import { loadRasterStatistics, loadSamplingBoxPreview } from "./raster/analysis-api.js";
 import { requestRasterStatistics } from "./raster/statistics-request.js";
@@ -2270,14 +2271,18 @@ async function initializeCatalog(
         layerStyleEditor.open(key, {host: document.querySelector(slot), focus: true});
     };
 
-    /** Keep the inspected map key independent of any pinned style target.
+    /** Label the histogram header with the inspected copy, independent of any pinned style target.
      * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} [layer] Inspected copy, if still retained.
      * @return {void}
      */
     function showInspectionKey(layer) {
         const target = document.querySelector("#inspected-layer-key");
         target.replaceChildren();
-        if (!layer) return;
+        if (!layer) {
+            delete target.dataset.layerKey;
+            return;
+        }
+        if (target.dataset.layerKey !== layer.key) target.dataset.layerKey = layer.key;
         inspectedRasterKey = layer.key;
         const swatch = mapLayerStackView.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const name = document.createElement("span");
@@ -2299,13 +2304,18 @@ async function initializeCatalog(
         layerStyleEditor.inspect(layer.styleEditingEnabled !== false && canEditStyle() ? layer.key : null,
             document.querySelector(slot), {openIfClosed: openStyle});
     }
-    mapInspection.subscribeActiveTool(tool => {
+    /** @type {(() => void)|null} Removes links when results leave the foreground. */
+    let clearHistogramLinks = null;
+    const unsubscribeInspection = mapInspection.subscribeActiveTool(tool => {
+        clearHistogramLinks?.();
+        clearHistogramLinks = tool === "histogram" ? showHistogramLayerLinks(document) : null;
         if (!histogramHeaders.has(tool)) return;
         const rasters = mapLayerController.snapshots().filter(layer => layer.datasetKind === "raster");
         const current = rasters.find(layer => layer.key === mapLayerStackView.currentLayerKey)
             ?? rasters.find(layer => layer.visible) ?? rasters[0];
         if (current) inspectRaster(current, {openStyle: true});
     });
+    leafletMap.once("unload", () => { unsubscribeInspection(); clearHistogramLinks?.(); });
     const dimensions = document.querySelector("#raster-comparison-mode");
     dimensions.addEventListener("change", () => {
         if (dimensions.checked || !histogramHeaders.has(activeSamplingTool)) return;

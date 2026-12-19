@@ -166,7 +166,7 @@ export class RasterHistogramControlsView {
         this.#displayCards();
     }
 
-    /** Change the displayed cards without changing eligibility, membership or selected inputs.
+    /** Identify the displayed copies and their comparison positions without changing the sample or inputs.
      * @return {void}
      */
     #displayCards() {
@@ -206,8 +206,15 @@ export class RasterHistogramControlsView {
             card.root.hidden = this.comparing ? key !== this.left.value && key !== this.right.value :
                 Boolean(this.inspectedKey && !this.showAll && this.inspectedKey !== key);
             card.root.style.order = this.comparing && key === this.right.value ? "1" : "";
+            const shown = this.modeIsCompatible && !card.root.hidden;
+            const data = card.root.dataset;
+            if (!shown) delete data.histogramKey;
+            else if (data.histogramKey !== key) data.histogramKey = key;
+            if (shown && this.comparing) {
+                const axis = key === this.left.value ? "X" : "Y";
+                if (data.histogramAxis !== axis) data.histogramAxis = axis;
+            } else delete data.histogramAxis;
             if (wasHidden && !card.root.hidden) card.redraw?.();
-
         }
     }
 
@@ -840,8 +847,11 @@ export class RasterHistogramControlsView {
         card.root.remove();
     }
 
-    /** Synchronize active-summary disclosure state. @return {void} */
+    /** Keep the active detail's copy key and its summary disclosure in sync. @return {void} */
     #synchronizeSummaryExpansion() {
+        if (!this.histogram.hidden && this.activeHistogramKey !== null) {
+            this.histogram.dataset.histogramKey = this.activeHistogramKey;
+        } else delete this.histogram.dataset.histogramKey;
         for (const { button, key } of this.summaryCards.values()) {
             button?.setAttribute(
                 "aria-expanded",
