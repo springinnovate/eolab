@@ -103,6 +103,7 @@ import { TemporalScrubber } from "./raster/temporal-scrubber.js";
 import { calculateTimelineRange } from "./processing/timeline-range.js";
 import { RasterControlsView } from "./raster/controls-view.js";
 import { HistogramAreaPicker } from "./histogram-area-picker.js";
+import { showHistogramLayerLinks } from "./histogram-layer-links.js";
 import { loadTemporalTimes } from "./raster/temporal-api.js";
 import { loadRasterStatistics, loadSamplingBoxPreview } from "./raster/analysis-api.js";
 import { requestRasterStatistics } from "./raster/statistics-request.js";
@@ -1044,7 +1045,8 @@ async function initializeCatalog(
     let selectingMapClick = false;
     let rasterClickSelected = false;
     let latestHistogramPresentation = null;
-    let inspectedRasterKey = null;
+    /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
+    let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
         onCurrentLayerChange: layer => {
             if (heatMap?.active || layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) return;
@@ -1150,7 +1152,11 @@ async function initializeCatalog(
         leafletLayers,
         onLayersChange: (layers, change) => {
             mapLegend.update(layers);
-            showInspectionKey(layers.find(layer => layer.key === inspectedRasterKey));
+            if (inspectedRaster) {
+                const retained = layers.find(layer => layer.key === inspectedRaster.key);
+                showInspectionKey(retained ?? layers.find(layer =>
+                    layer.key === mapLayerStackView.currentLayerKey && layer.datasetKind === "raster"));
+            }
             savedMapViewController?.updateVisitorChanges(layers);
             if (heatMap?.active) heatReferences.setLayers(layers);
             const inputs = analysisLayers(layers);
@@ -1192,7 +1198,7 @@ async function initializeCatalog(
             )) {
                 rasterClickSelected = false;
                 mapInspection.setClickResult("histogram", null);
-                mapInspection.closeHistogram(false);
+                if (!inspectedRaster?.hidden) mapInspection.closeHistogram(false);
             }
             savedMapViewController?.scheduleRemember();
         },
@@ -1323,7 +1329,8 @@ async function initializeCatalog(
         chooseArea: area => {
             if (!visitorAvailability.histogramBox) return;
             const box = area === "box";
-            const hasSampledSquare = box && rasterVisualization.useHistogramBox() && latestHistogramPresentation !== null;
+            const hasSampledSquare = box && rasterVisualization.useHistogramBox() &&
+                (latestHistogramPresentation !== null || inspectedRaster?.hidden === true);
             mapInspection.inspectAreaHistogram(hasSampledSquare);
             mapInteractionTools.restoreMode(box ? "box" : "pan");
             updateSamplingControls();
@@ -2270,15 +2277,23 @@ async function initializeCatalog(
         layerStyleEditor.open(key, {host: document.querySelector(slot), focus: true});
     };
 
-    /** Keep the inspected map key independent of any pinned style target.
+    /** Keep the histogram and header on the same retained copy through visibility changes and renames.
      * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} [layer] Inspected copy, if still retained.
      * @return {void}
      */
     function showInspectionKey(layer) {
+        inspectedRaster = layer ? {
+            key: layer.key, label: layer.label,
+            hidden: layer.visible === false && layer.capabilities?.statistics === true,
+        } : null;
+        rasterControls.inspectHistogram(inspectedRaster);
         const target = document.querySelector("#inspected-layer-key");
         target.replaceChildren();
-        if (!layer) return;
-        inspectedRasterKey = layer.key;
+        if (!layer) {
+            delete target.dataset.layerKey;
+            return;
+        }
+        if (target.dataset.layerKey !== layer.key) target.dataset.layerKey = layer.key;
         const swatch = mapLayerStackView.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const name = document.createElement("span");
         name.textContent = name.title = layer.label;
@@ -2294,18 +2309,31 @@ async function initializeCatalog(
      */
     function inspectRaster(layer, {openStyle = false} = {}) {
         showInspectionKey(layer);
-        rasterControls.inspectHistogram(layer.key, layer.label);
         const slot = activeSamplingTool === "histogram-placement" ? "#placement-style" : "#inspected-style";
         layerStyleEditor.inspect(layer.styleEditingEnabled !== false && canEditStyle() ? layer.key : null,
             document.querySelector(slot), {openIfClosed: openStyle});
     }
-    mapInspection.subscribeActiveTool(tool => {
+    const hiddenHistogramLayer = document.querySelector("#histogram-hidden-layer");
+    document.querySelector("#show-histogram-layer").addEventListener("click", () => {
+        if (!visitorAvailability.histogramBox || !histogramHeaders.has(activeSamplingTool) || !inspectedRaster?.hidden) return;
+        mapLayerController.setVisible(inspectedRaster.key, true);
+        histogramHeaders.get(activeSamplingTool)?.querySelector("h2").focus({preventScroll: true});
+    });
+    /** @type {(() => void)|null} Removes links when the histogram leaves the foreground. */
+    let clearHistogramLinks = null;
+    const unsubscribeInspection = mapInspection.subscribeActiveTool(tool => {
+        clearHistogramLinks?.();
+        clearHistogramLinks = null;
         if (!histogramHeaders.has(tool)) return;
+        const placing = tool === "histogram-placement";
+        document.querySelector(placing ? "#placement-style" : "#map-histogram-overview").before(hiddenHistogramLayer);
         const rasters = mapLayerController.snapshots().filter(layer => layer.datasetKind === "raster");
         const current = rasters.find(layer => layer.key === mapLayerStackView.currentLayerKey)
             ?? rasters.find(layer => layer.visible) ?? rasters[0];
         if (current) inspectRaster(current, {openStyle: true});
+        clearHistogramLinks = showHistogramLayerLinks(document, placing);
     });
+    leafletMap.once("unload", () => { unsubscribeInspection(); clearHistogramLinks?.(); });
     const dimensions = document.querySelector("#raster-comparison-mode");
     dimensions.addEventListener("change", () => {
         if (dimensions.checked || !histogramHeaders.has(activeSamplingTool)) return;
@@ -2902,7 +2930,7 @@ async function initializeCatalog(
                     if (!placingStatisticsBox) mapInspection.showHistogram();
                 }
                 if (!rasterClickSelected) {
-                    if (histogramBox) mapInspection.closeHistogram(false);
+                    if (histogramBox && !inspectedRaster?.hidden) mapInspection.closeHistogram(false);
                     if (histogramBox) {
                         const box = validPosition && mapInspection.activeTool === "raster-series" && rasterSeries.usesMapSamplingBox
                             ? rasterVisualization.selectSamplingBox(event.latlng) : null;

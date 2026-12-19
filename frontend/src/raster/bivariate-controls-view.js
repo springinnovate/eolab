@@ -501,6 +501,9 @@ export class BivariateRasterControlsView {
                 return option;
             }));
             menu.value = keys[index] ?? "";
+            // A native menu can change before the viewer accepts the new pair.
+            if (canEnter) menu.dataset.histogramKey = keys[index];
+            else delete menu.dataset.histogramKey;
         }
     }
 

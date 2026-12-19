@@ -117,6 +117,8 @@ export class RasterHistogramControlsView {
         this.display = documentContext.querySelector("#histogram-display");
         this.overview = documentContext.querySelector("#all-histograms");
         this.inclusion = documentContext.querySelector("#histogram-inclusion");
+        this.hiddenLayer = requireRasterControl(documentContext, "#histogram-hidden-layer");
+        this.hiddenTitle = requireRasterControl(documentContext, "#histogram-hidden-title");
         this.compare = documentContext.querySelector("#compare-histograms");
         this.choices = documentContext.querySelector("#distribution-pair");
         this.capacity = documentContext.querySelector("#histogram-capacity");
@@ -151,22 +153,26 @@ export class RasterHistogramControlsView {
         this.boundRetryStatistics = this.#handleRetryStatistics.bind(this);
         this.isAvailable = false;
         this.modeIsCompatible = true;
+        this.inspectedHidden = false;
         this.samplingAreaMode = "none";
         this.allOutsideBox = false;
     }
 
-    /** Set the single-layer subject without leaving the overview or changing a comparison.
-     * @param {string} key Retained raster identity.
-     * @param {string} label Copy name for a missing result.
+    /** Follow the named copy even if its histogram is absent or another copy has the same name.
+     * @param {{key:string,label:string,hidden:boolean}|null} layer Inspected copy and whether showing it can restore its histogram.
      * @return {void}
      */
-    inspectHistogram(key, label) {
-        this.inspectedKey = key;
-        this.inspectedLabel = label;
+    inspectHistogram(layer) {
+        const hidden = layer?.hidden ?? false;
+        if (this.inspectedKey === layer?.key && this.inspectedLabel === layer?.label &&
+            this.inspectedHidden === hidden) return;
+        this.inspectedKey = layer?.key;
+        this.inspectedLabel = layer?.label;
+        this.inspectedHidden = hidden;
         this.#displayCards();
     }
 
-    /** Change the displayed cards without changing eligibility, membership or selected inputs.
+    /** Identify the displayed copies and their comparison positions without changing the sample or inputs.
      * @return {void}
      */
     #displayCards() {
@@ -195,19 +201,38 @@ export class RasterHistogramControlsView {
             }
         }
         const missing = this.inspectedKey && !this.summaryCards.has(this.inspectedKey);
+        const single = this.modeIsCompatible && !this.comparing && (!this.showAll || !keys.length);
+        const hidden = single && this.inspectedHidden;
+        this.hiddenLayer.hidden = !hidden;
+        if (hidden) {
+            const title = this.inspectedLabel + " is hidden";
+            if (this.hiddenTitle.textContent !== title) this.hiddenTitle.textContent = title;
+            if (this.hiddenLayer.dataset.layerKey !== this.inspectedKey) {
+                this.hiddenLayer.dataset.layerKey = this.inspectedKey;
+            }
+        } else delete this.hiddenLayer.dataset.layerKey;
+        this.headerStatistics.hidden = !this.modeIsCompatible || hidden;
         this.display.hidden = !this.modeIsCompatible || this.summaryCards.size === 0;
         this.overview.hidden = this.summaryCards.size < 2 && !missing;
         this.overview.setAttribute("aria-pressed", String(Boolean(this.showAll)));
-        this.inclusion.hidden = this.comparing || !this.modeIsCompatible || !missing || this.showAll || !this.summaryCards.size;
+        this.inclusion.hidden = !single || hidden || !missing || !this.summaryCards.size;
         if (!this.inclusion.hidden) this.inclusion.textContent =
-            `${this.inspectedLabel} isn’t in this sample. Check visibility and overlap or open Overview.`;
+            `${this.inspectedLabel} isn’t in this sample. Check the sample area or open Overview.`;
+        this.#updateEmptyMessage();
         for (const [key, card] of this.summaryCards) {
             const wasHidden = card.root.hidden;
             card.root.hidden = this.comparing ? key !== this.left.value && key !== this.right.value :
-                Boolean(this.inspectedKey && !this.showAll && this.inspectedKey !== key);
+                hidden || Boolean(this.inspectedKey && !this.showAll && this.inspectedKey !== key);
             card.root.style.order = this.comparing && key === this.right.value ? "1" : "";
+            const shown = this.modeIsCompatible && !card.root.hidden;
+            const data = card.root.dataset;
+            if (!shown) delete data.histogramKey;
+            else if (data.histogramKey !== key) data.histogramKey = key;
+            if (shown && this.comparing) {
+                const axis = key === this.left.value ? "X" : "Y";
+                if (data.histogramAxis !== axis) data.histogramAxis = axis;
+            } else delete data.histogramAxis;
             if (wasHidden && !card.root.hidden) card.redraw?.();
-
         }
     }
 
@@ -309,7 +334,6 @@ export class RasterHistogramControlsView {
                 `${omitted} visible ${omitted === 1 ? "raster is" : "rasters are"} beyond the automatic histogram limit. Move a layer up to include it.` : "";
         }
         this.#displayCards();
-        this.#updateEmptyMessage();
         this.setActiveRasterAvailable(this.isAvailable);
         if (focusedCard) {
             // Reordering can blur a retained input. Removal instead needs a
@@ -370,9 +394,7 @@ export class RasterHistogramControlsView {
     setModeCompatible(isCompatible) {
         this.modeIsCompatible = isCompatible;
         this.#displayCards();
-        this.headerStatistics.hidden = !isCompatible;
         this.histogramList.hidden = !isCompatible;
-        this.#updateEmptyMessage();
         const isVisible = isCompatible && this.isAvailable && !this.automatic;
         this.histogram.hidden = !isVisible;
         this.histogram.setAttribute("aria-hidden", String(!isVisible));
@@ -425,7 +447,7 @@ export class RasterHistogramControlsView {
 
     /** Explain why the histogram list is empty. @return {void} */
     #updateEmptyMessage() {
-        this.histogramEmpty.hidden = !this.modeIsCompatible || this.summaryCards.size > 0;
+        this.histogramEmpty.hidden = !this.modeIsCompatible || !this.hiddenLayer.hidden || this.summaryCards.size > 0;
         if (this.histogramEmpty.hidden) return;
         if (this.allOutsideBox) {
             this.histogramEmpty.textContent = "No raster layers overlap this sampling box.";
@@ -840,8 +862,11 @@ export class RasterHistogramControlsView {
         card.root.remove();
     }
 
-    /** Synchronize active-summary disclosure state. @return {void} */
+    /** Keep the active detail's copy key and its summary disclosure in sync. @return {void} */
     #synchronizeSummaryExpansion() {
+        if (!this.histogram.hidden && this.activeHistogramKey !== null) {
+            this.histogram.dataset.histogramKey = this.activeHistogramKey;
+        } else delete this.histogram.dataset.histogramKey;
         for (const { button, key } of this.summaryCards.values()) {
             button?.setAttribute(
                 "aria-expanded",

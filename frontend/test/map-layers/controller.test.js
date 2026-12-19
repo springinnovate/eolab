@@ -1862,7 +1862,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
         "vectorFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess", "showInspectionKey", "inspectedRasterKey",
+        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess", "showInspectionKey", "inspectedRaster",
         `${source.slice(source.indexOf("const analysisAccess ="), source.indexOf("const temporalDatasets ="))}
         let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
