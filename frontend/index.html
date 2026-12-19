@@ -1818,10 +1818,10 @@
               <div id="histogram-header-statistics"></div>
               <section class="raster-bivariate-controls" id="raster-bivariate-controls"
                 data-eomap-region="raster-interpretation" aria-label="Histogram mode" hidden>
-                <div class="histogram-dimensions" role="group" aria-label="Histogram dimensions">
+                <div class="histogram-dimensions" role="tablist" aria-label="Histogram views">
                   <input hidden type="checkbox" id="raster-comparison-mode" aria-label="Compare in 2D" aria-describedby="raster-bivariate-status">
-                  <button type="button" id="histogram-1d" aria-label="1D histogram" aria-pressed="true">1D</button>
-                  <button type="button" id="histogram-2d" aria-label="Compare in 2D" aria-pressed="false" aria-describedby="raster-bivariate-status">2D</button>
+                  <button type="button" id="histogram-1d" role="tab" aria-label="1D histogram" aria-selected="true" aria-controls="histogram-1d-results">1D</button>
+                  <button type="button" id="histogram-2d" role="tab" aria-label="2D histogram" aria-selected="false" aria-controls="raster-bivariate-statistics" tabindex="-1" aria-describedby="raster-bivariate-status">2D</button>
                 </div>
                 <p class="raster-bivariate-status" id="raster-bivariate-status" role="status"></p>
               </section>
@@ -1830,61 +1830,86 @@
               <div id="raster-bivariate-axes" role="group" aria-label="Rasters to compare" hidden>
                 <div class="raster-bivariate-palette-controls">
                   <div data-paired-axis="X">
-                    <label for="raster-bivariate-x">X<span class="visually-hidden"> axis (horizontal)</span></label>
+                    <label for="raster-bivariate-x">X axis<span class="visually-hidden"> (horizontal)</span></label>
                     <select id="raster-bivariate-x"></select>
                   </div>
                   <div data-paired-axis="Y">
-                    <label for="raster-bivariate-y">Y<span class="visually-hidden"> axis (vertical)</span></label>
+                    <label for="raster-bivariate-y">Y axis<span class="visually-hidden"> (vertical)</span></label>
                     <select id="raster-bivariate-y"></select>
                   </div>
                 </div>
                 <div class="paired-zoom-actions">
                   <button class="secondary-button" id="swap-raster-bivariate-axes" type="button">Swap X/Y</button>
                   <div class="paired-zoom-actions" id="raster-bivariate-zoom"></div>
+                  <button id="compare-paired" type="button" class="summary-text-button" hidden>Compare side by side</button>
                 </div>
               </div>
             </div>
-            <div id="histogram-display" hidden>
-              <button type="button" id="all-histograms" aria-pressed="false">Overview</button>
-              <button type="button" id="compare-histograms" aria-pressed="false">Compare side by side</button>
-            </div>
-            <div id="distribution-pair" hidden>
-                  <label>X · Left <select id="distribution-left"></select></label>
-                  <label>Y · Right <select id="distribution-right"></select></label>
-                </div>
-                <p id="histogram-capacity" role="status" hidden></p>
-                <p id="histogram-inclusion" role="status" hidden></p>
-            <section id="histogram-hidden-layer" aria-labelledby="histogram-hidden-title" hidden>
-              <span class="histogram-hidden-eye" aria-hidden="true"></span>
-              <div role="status" aria-atomic="true">
-                <h3 id="histogram-hidden-title"></h3>
-                <p>Show this layer on the map to calculate its histogram.</p>
+            <div id="histogram-1d-results" role="tabpanel" aria-labelledby="histogram-1d">
+              <div id="histogram-display" hidden>
+                <button type="button" id="all-histograms">Show overview</button>
+                <button type="button" id="compare-histograms">Compare side by side</button>
               </div>
-              <button id="show-histogram-layer" type="button" aria-describedby="histogram-hidden-title">Show layer</button>
-            </section>
-            <section id="map-histogram-overview" class="raster-histogram-overview"
-              aria-label="Visible raster histograms">
-              <p class="raster-histogram-empty" id="raster-histogram-empty">
-                Show a raster layer to see its histogram.
-              </p>
-              <div class="raster-histogram-list" id="raster-histogram-list"
-                role="group" aria-label="Raster histograms"></div>
-            </section>
+              <div id="distribution-pair" hidden>
+                <label>X · Left <select id="distribution-left"></select></label>
+                <label>Y · Right <select id="distribution-right"></select></label>
+              </div>
+              <p id="histogram-capacity" role="status" hidden></p>
+              <p id="histogram-inclusion" role="status" hidden></p>
+              <section id="histogram-hidden-layer" aria-labelledby="histogram-hidden-title" hidden>
+                <span class="histogram-hidden-eye" aria-hidden="true"></span>
+                <div role="status" aria-atomic="true">
+                  <h3 id="histogram-hidden-title"></h3>
+                  <p>Show this layer on the map to calculate its histogram.</p>
+                </div>
+                <button id="show-histogram-layer" type="button" aria-describedby="histogram-hidden-title">Show layer</button>
+              </section>
+              <section id="map-histogram-overview" class="raster-histogram-overview"
+                aria-label="Visible raster histograms">
+                <p class="raster-histogram-empty" id="raster-histogram-empty">
+                  Show a raster layer to see its histogram.
+                </p>
+                <div class="raster-histogram-list" id="raster-histogram-list"
+                  role="group" aria-label="Raster histograms"></div>
+              </section>
+              <section class="raster-histogram" id="raster-histogram"
+                data-eomap-region="raster-interpretation"
+                aria-labelledby="raster-histogram-heading" aria-hidden="true" aria-busy="false" hidden>
+                <div class="raster-histogram-heading">
+                  <div>
+                    <h3 id="raster-histogram-heading" class="visually-hidden">Histogram</h3>
+                    <p class="raster-histogram-detail-layer" id="raster-histogram-detail-layer"></p>
+                  </div>
+                  <div class="raster-histogram-actions">
+                    <div id="raster-histogram-statistics-menu"></div>
+                    <button class="secondary-button" id="retry-raster-statistics"
+                      type="button" hidden>Retry</button>
+                  </div>
+                </div>
+                <div class="raster-histogram-body">
+                  <div id="raster-histogram-filter"></div>
+                  <div id="raster-histogram-bar-height"></div>
+                  <svg class="raster-histogram-chart" id="raster-histogram-chart"
+                    role="img" hidden></svg>
+                  <p class="raster-histogram-status" id="raster-histogram-status"
+                    role="status" aria-live="polite" aria-atomic="true"></p>
+                </div>
+              </section>
+            </div>
             <section class="raster-bivariate-statistics" id="raster-bivariate-statistics"
               data-eomap-region="raster-interpretation"
-              aria-labelledby="raster-bivariate-statistics-heading" hidden>
+              role="tabpanel" aria-labelledby="histogram-2d raster-bivariate-statistics-heading" hidden>
               <div class="raster-histogram-heading">
                 <h3 class="visually-hidden" id="raster-bivariate-statistics-heading">Paired raster histogram</h3>
                 <button class="secondary-button" id="retry-raster-paired-statistics"
                   type="button" hidden>Retry</button>
               </div>
-              <button id="compare-paired" type="button" class="summary-text-button" aria-pressed="false" hidden>Compare side by side</button>
                   <div id="paired-distributions" hidden>
                     <div data-paired-axis="X"><h3><span id="distribution-x-title"></span></h3><svg id="distribution-x" class="raster-histogram-chart"></svg></div>
                     <div data-paired-axis="Y"><h3><span id="distribution-y-title"></span></h3><svg id="distribution-y" class="raster-histogram-chart"></svg></div>
                   </div>
                   <div class="paired-histogram-frame">
-                <div id="raster-bivariate-sliders"></div>
+                <div id="raster-bivariate-sliders" hidden></div>
                 <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
                   viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
                   role="group" tabindex="-1" hidden></svg>
@@ -1894,28 +1919,22 @@
                 <div id="raster-bivariate-panel" hidden>
                   <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="X">
                     <legend>Horizontal (X) · <span id="bivariate-x-range-label"></span></legend>
-                    <div class="percentile-heading">
-                      <strong>Percentiles</strong>
-                      <label class="raster-bivariate-rescale">
-                        <input id="match-bivariate-x-percentiles" type="checkbox" disabled
-                          aria-label="Match map colors to X percentiles" />
-                        <span>Match map colors</span>
-                      </label>
-                    </div>
                     <div id="bivariate-x-percentiles"></div>
+                    <label class="raster-bivariate-rescale" title="Turn off to keep the last scale.">
+                      <input id="match-bivariate-x-percentiles" type="checkbox" disabled
+                        aria-describedby="bivariate-x-range-status" aria-description="Turn off to keep the last scale." />
+                      <span>Rescale map colors to X percentiles</span>
+                    </label>
                     <p id="bivariate-x-range-status" role="status"></p>
                   </fieldset>
                   <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="Y">
                     <legend>Vertical (Y) · <span id="bivariate-y-range-label"></span></legend>
-                    <div class="percentile-heading">
-                      <strong>Percentiles</strong>
-                      <label class="raster-bivariate-rescale">
-                        <input id="match-bivariate-y-percentiles" type="checkbox" disabled
-                          aria-label="Match map colors to Y percentiles" />
-                        <span>Match map colors</span>
-                      </label>
-                    </div>
                     <div id="bivariate-y-percentiles"></div>
+                    <label class="raster-bivariate-rescale" title="Turn off to keep the last scale.">
+                      <input id="match-bivariate-y-percentiles" type="checkbox" disabled
+                        aria-describedby="bivariate-y-range-status" aria-description="Turn off to keep the last scale." />
+                      <span>Rescale map colors to Y percentiles</span>
+                    </label>
                     <p id="bivariate-y-range-status" role="status"></p>
                   </fieldset>
                   <div class="raster-bivariate-palette-controls">
@@ -1946,28 +1965,6 @@
               </dl>
               <output class="raster-bivariate-histogram-summary"
                 id="raster-bivariate-histogram-summary" aria-live="polite"></output>
-            </section>
-            <section class="raster-histogram" id="raster-histogram"
-              data-eomap-region="raster-interpretation"
-              aria-labelledby="raster-histogram-heading" aria-hidden="true" aria-busy="false" hidden>
-              <div class="raster-histogram-heading">
-                <div>
-                  <h3 id="raster-histogram-heading" class="visually-hidden">Histogram</h3>
-                  <p class="raster-histogram-detail-layer" id="raster-histogram-detail-layer"></p>
-                </div>
-                <div class="raster-histogram-actions">
-                  <div id="raster-histogram-statistics-menu"></div>
-                  <button class="secondary-button" id="retry-raster-statistics"
-                    type="button" hidden>Retry</button>
-                </div>
-              </div>
-              <div class="raster-histogram-body">
-                <div id="raster-histogram-bar-height"></div>
-                <svg class="raster-histogram-chart" id="raster-histogram-chart"
-                  role="img" hidden></svg>
-                <p class="raster-histogram-status" id="raster-histogram-status"
-                  role="status" aria-live="polite" aria-atomic="true"></p>
-              </div>
             </section>
             <div id="inspected-style"></div>
           </section>

@@ -103,6 +103,8 @@ class FakeBivariateDocument {
     const selectors = [
       "#raster-bivariate-controls",
       "#raster-comparison-mode",
+      "#histogram-1d",
+      "#histogram-2d",
       "#raster-bivariate-axes",
       "#raster-bivariate-x",
       "#raster-bivariate-y",
@@ -767,7 +769,7 @@ test("bivariate projection guides remain transient and pointer-transparent", () 
  * Return the rendered threshold targets for one paired axis.
  * @param {BivariateRasterControlsView} view Rendered controls view.
  * @param {"x"|"y"} axis Marginal axis.
- * @return {FakeElement[]} Marker targets in L/M/U order.
+ * @return {FakeElement[]} Marker targets in L/M/H order.
  */
 function thresholdTargets(view, axis) {
   const group = view.thresholdMarkers.children.find(
@@ -793,13 +795,13 @@ test("marginal markers use numeric thresholds and inverted vertical coordinates"
   assert.equal(view.rangeControls.y.label.textContent, PRESENTATION.yLabel);
   for (const group of view.thresholdMarkers.children) {
     assert.deepEqual(group.children.map(marker => marker.children[3].textContent),
-      ["L", "M", "U"]);
+      ["L", "M", "H"]);
     assert.ok(group.children.every(marker => marker.getAttribute("tabindex") === "0"));
   }
   const [topTick, rightTick] = ["x", "y"].map(axis => thresholdTargets(view, axis)[1].children[1]);
   assert.deepEqual([topTick.getAttribute("y1"), topTick.getAttribute("y2")], ["16", "20"]);
   assert.deepEqual([rightTick.getAttribute("x1"), rightTick.getAttribute("x2")], ["638", "634"]);
-  assert.match(thresholdTargets(view, "x")[1].getAttribute("aria-label"), /Middle threshold for .+ \(X\) at 8/);
+  assert.match(thresholdTargets(view, "x")[1].getAttribute("aria-label"), /Mid threshold for .+ \(X\) at 8/);
 });
 
 test("crowded marginal labels lead back to the clipped X and inverted Y threshold positions", () => {
@@ -882,6 +884,9 @@ test("2D percentiles stay visible beneath the histogram and markers cannot inter
   assert.doesNotMatch(section, /Download [XY] clip|id="download-bivariate-/i);
   for (const axis of ["x", "y"]) {
     const bar = section.indexOf(`id="bivariate-${axis}-percentiles"`);
+    const match = section.indexOf(`id="match-bivariate-${axis}-percentiles"`);
+    assert.ok(match > bar);
+    assert.ok(section.includes(`Rescale map colors to ${axis.toUpperCase()} percentiles`));
     assert.ok(bar > 0 && bar < section.indexOf('id="raster-bivariate-palette"'));
   }
   const stylesheet = readFileSync(new URL("../../src/style.css", import.meta.url), "utf8");
@@ -901,6 +906,11 @@ test('the left palette describes the current pair without stealing focus from an
   view.setStyleEditingEnabled(false);
   assert.equal(view.styleRanges.hidden, false, "Percentiles and the chart color key remain accessible");
   assert.equal(documentContext.activeElement, view.mode);
+  assert.equal(view.paired.getAttribute("aria-selected"), "true");
+  assert.equal(view.single.tabIndex, -1);
+  view.paired.dispatchEvent(Object.assign(new Event("keydown"), {key: "ArrowLeft"}));
+  assert.equal(documentContext.activeElement, view.single);
+  assert.equal(view.paired.getAttribute("aria-selected"), "true", "Focus alone must not change the sample");
 });
 
 test("automatic paired axes align cells, marginal hover bands and markers without new analysis", () => {
@@ -952,7 +962,7 @@ for (const axis of ["x", "y"]) {
     const untouched = view.readPercentiles(otherAxis);
     view.renderPercentiles(axis, state);
     const exact = view.rangeControls[axis].bar.ranks.middle;
-    assert.match(exact.getAttribute("aria-label"), new RegExp("Middle.*" + axis.toUpperCase()));
+    assert.match(exact.getAttribute("aria-label"), new RegExp("Mid percentile for " + axis.toUpperCase() + " rank"));
     exact.value = "35";
     exact.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), { axis, settings: { ...initial, middle: 35 } });

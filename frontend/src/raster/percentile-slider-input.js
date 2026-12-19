@@ -7,15 +7,18 @@ import { DEFAULT_RASTER_PERCENTILES } from "./statistics.js";
 
 /** Handles stay in reading order even when two estimates coincide. */
 const STOPS = /** @type {const} */ (["lower", "middle", "upper"]);
+/** Shared names for fixed drag targets and their L/M/H plot annotations. */
+export const PERCENTILE_LABELS = Object.freeze({lower: "Low", middle: "Mid", upper: "High"});
 
 /** Present three ordered percentile ranks without owning the sample or its colors. */
 export class HistogramPercentileBar {
     /**
-     * Create one scale with native sliders and editable percentages below it.
+     * Create one scale with native sliders and fixed drag labels and editable percentages below it.
      * @param {Document} doc Document containing the histogram.
      * @param {"x"|"y"} [axis] Identify the paired axis in control names and status descriptions.
+     * @param {string} [layer] Distinguish 1D charts shown together.
      */
-    constructor(doc, axis) {
+    constructor(doc, axis, layer = "") {
         this.root = doc.createElement("div");
         this.root.className = "percentile-bar";
         this.track = doc.createElement("div");
@@ -29,14 +32,14 @@ export class HistogramPercentileBar {
         /** @type {Record<Stop, HTMLOutputElement>} */
         this.values = {};
         for (const name of STOPS) {
-            const letter = name[0].toUpperCase();
-            const title = letter + name.slice(1) + " percentile" + (axis ? " for " + axis.toUpperCase() : "");
+            const target = axis ? axis.toUpperCase() : layer;
+            const title = PERCENTILE_LABELS[name] + " percentile" + (target ? " for " + target : "");
             const stop = doc.createElement("div");
             stop.className = `percentile-stop percentile-${name}`;
             const handle = doc.createElement("span");
             handle.className = "percentile-handle";
             const grip = doc.createElement("span");
-            grip.textContent = letter;
+            grip.textContent = PERCENTILE_LABELS[name];
             grip.setAttribute("aria-hidden", "true");
             const slider = doc.createElement("input");
             slider.type = "range";
@@ -60,7 +63,10 @@ export class HistogramPercentileBar {
                 slider.setAttribute("aria-describedby", `bivariate-${axis}-range-status`);
                 rank.setAttribute("aria-describedby", `bivariate-${axis}-range-status`);
             }
-            stop.append(handle, edit, value);
+            const mark = doc.createElement("span");
+            mark.className = "percentile-mark";
+            mark.setAttribute("aria-hidden", "true");
+            stop.append(handle, edit, value, mark);
             this.root.append(stop);
             this.inputs[name] = slider;
             this.ranks[name] = rank;
@@ -97,6 +103,21 @@ export class HistogramPercentileBar {
             input.disabled = rank.disabled = !available;
             rank.min = String(index === 0 ? 0 : settings[STOPS[index - 1]] + 1);
             rank.max = String(index === 2 ? 100 : settings[STOPS[index + 1]] - 1);
+            // At consecutive ranks there may be no legal move until a neighbor moves first.
+            const hint = name === "lower" ? "Move Mid right to make room for Low."
+                : name === "upper" ? "Move Mid left to make room for High."
+                : rank.min === "1" ? "Move High right to make room for Mid."
+                : rank.max === "99" ? "Move Low left to make room for Mid."
+                : "Move Low left or High right to make room for Mid.";
+            for (const field of [input, rank]) {
+                if (available && rank.min === rank.max) {
+                    field.title = hint;
+                    field.setAttribute("aria-description", hint);
+                } else {
+                    field.title = "";
+                    field.removeAttribute("aria-description");
+                }
+            }
             input.setAttribute("aria-valuetext", `${percent}% ${reading}`);
             input.setAttribute("aria-invalid", String(invalid));
             if (this.values[name].textContent !== reading) this.values[name].textContent = reading;
@@ -123,6 +144,7 @@ export class HistogramPercentileBar {
             }, options);
             slider.addEventListener("pointerdown", event => this.#startDrag(event, name), options);
             rank.addEventListener("focus", () => rank.select(), options);
+            rank.addEventListener("pointerup", () => rank.select(), options);
             /** Apply a complete number or restore the last rank if the field is empty. @return {void} */
             const commit = () => {
                 if (rank.value !== "") this.#setRank(name, Number(rank.value));
@@ -188,7 +210,7 @@ export class HistogramPercentileBar {
         this.onInput();
     }
 
-    /** Capture the chosen handle without jumping when close ranks have separated grips.
+    /** Drag relative to the fixed label or move the nearest mark to a track press.
      * @param {PointerEvent} event Primary press on a handle or the scale.
      * @param {Stop} [handle] Pressed handle, or use the closest rank for a track click.
      * @return {void}

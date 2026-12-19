@@ -323,11 +323,11 @@ test("bar scale changes redraw only the local chart and persist through a new sa
     view.renderHistogram(RASTER_STATISTICS, DEFAULT_RASTER_STYLE);
     const original = structuredClone(RASTER_STATISTICS);
     const header = doc.querySelector("#raster-histogram-bar-height");
-    const log = header.querySelectorAll("button")[1];
+    const log = view.detailAxisControls.scaleInputs[1];
     view.setStatisticsBusy(true);
     assert.equal(log.disabled, true);
     view.setStatisticsBusy(false);
-    log.dispatchEvent(new Event("click"));
+    log.dispatchEvent(new Event("change"));
     assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: log/);
     view.renderHistogram({ ...RASTER_STATISTICS }, DEFAULT_RASTER_STYLE);
     assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: log/);
@@ -478,11 +478,12 @@ test("zoom inputs debounce, repaint counted bins, and reject stale windows", asy
     assert.equal(requests.length, 0);
     t.mock.timers.tick(1);
     assert.deepEqual(requests[0].range, [2, 5]);
-    const toggle = nav.root.children.find(child => child.textContent === "Show zoom controls");
+    const toggle = nav.root.children.find(child => child.textContent === "Zoom");
     assert.equal(nav.track.hidden, true);
     toggle.dispatchEvent(new Event("click"));
     assert.equal(nav.track.hidden, false);
-    assert.equal(toggle.textContent, "Hide zoom controls");
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(toggle.getAttribute("aria-controls"), nav.track.id);
     toggle.dispatchEvent(new Event("click"));
     assert.equal(nav.track.hidden, true);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
@@ -609,7 +610,7 @@ test("replacing a card's source discards its pending recount even with identical
     assert.equal(requests[1].signal.aborted, true);
 });
 
-test("bar-height buttons reveal rare bins above each chart with zoom immediately below", () => {
+test("bar-height choices reveal rare bins above each chart with zoom immediately below", () => {
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
     const statistics = { ...RASTER_STATISTICS, validSampleCount: 10000,
         sampleMinimum: 0, sampleMaximum: 2.5, histogram: {edges: [0, 1, 2, 3, 4], counts: [9990, 9, 1, 0]} };
@@ -625,26 +626,31 @@ test("bar-height buttons reveal rare bins above each chart with zoom immediately
     const chartIndex = first.children.indexOf(toolbar) + 1;
     assert.equal(first.children[chartIndex], first.querySelector("svg"));
     assert.equal(first.children[chartIndex + 1], view.summaryCards.get("first").axisControls.navigator.root);
-    const [label, linear, log, auto] = group.children;
-    assert.equal(label.textContent, "Sampled pixels (%)");
+    const [label, choices] = group.children;
+    assert.equal(label.textContent, "Pixels (%)");
+    assert.equal(choices.getAttribute("role"), "radiogroup");
+    const [linear, log, auto] = choices.children.map(option => option.children[0]);
+    assert.equal(auto.type, "radio");
+    assert.equal(linear.name, auto.name);
+    assert.notEqual(linear.name, view.summaryCards.get("second").axisControls.scaleInputs[0].name);
     const chart = first.querySelector("svg");
     const otherChart = second.querySelector("svg");
     const bars = () => chart.children.filter(child => child.classList.contains("raster-histogram-bar"));
     assert.match(chart.getAttribute("aria-label"), /Y scale: log/);
-    assert.equal(auto.textContent, "Auto (log)");
-    assert.equal(auto.getAttribute("aria-pressed"), "true");
-    assert.equal(log.getAttribute("aria-pressed"), "false");
+    assert.equal(auto.parentElement.children[1].textContent, "Auto (log)");
+    assert.equal(auto.checked, true);
+    assert.equal(log.checked, false);
     const automaticHeights = bars().map(bar => bar.getAttribute("height"));
     assert.ok(Number(automaticHeights[2]) > 10);
     assert.equal(Number(automaticHeights[3]), 0);
-    linear.dispatchEvent(new Event("click"));
-    assert.equal(auto.getAttribute("aria-pressed"), "false");
+    linear.dispatchEvent(new Event("change"));
+    assert.equal(auto.checked, false);
     const originalBars = bars();
     assert.ok(Number(originalBars[2].getAttribute("height")) < 1);
-    assert.equal(linear.getAttribute("aria-pressed"), "true");
+    assert.equal(linear.checked, true);
     log.focus();
-    log.dispatchEvent(new Event("click"));
-    assert.equal(log.getAttribute("aria-pressed"), "true");
+    log.dispatchEvent(new Event("change"));
+    assert.equal(log.checked, true);
     assert.equal(doc.activeElement, log);
     assert.ok(Number(bars()[2].getAttribute("height")) > 10);
     assert.equal(Number(bars()[3].getAttribute("height")), 0);
@@ -652,10 +658,10 @@ test("bar-height buttons reveal rare bins above each chart with zoom immediately
         assert.deepEqual(bars().map(bar => bar.getAttribute(attr)), originalBars.map(bar => bar.getAttribute(attr)));
     }
     assert.match(otherChart.getAttribute("aria-label"), /Y scale: linear/);
-    linear.dispatchEvent(new Event("click"));
-    assert.equal(linear.getAttribute("aria-pressed"), "true");
+    linear.dispatchEvent(new Event("change"));
+    assert.equal(linear.checked, true);
     assert.deepEqual(bars().map(bar => bar.getAttribute("height")), originalBars.map(bar => bar.getAttribute("height")));
-    auto.dispatchEvent(new Event("click"));
+    auto.dispatchEvent(new Event("change"));
     assert.deepEqual(bars().map(bar => bar.getAttribute("height")), automaticHeights);
     view.unbind();
 });
@@ -671,7 +677,7 @@ test("Auto counts only nonempty bars shorter than two pixels on the rounded line
         const edges = Array.from({length: counts.length + 1}, (_, i) => i - 0.5);
         view.renderHistogram({...RASTER_STATISTICS, validSampleCount: counts.reduce((a, b) => a + b),
             histogram: {counts, edges, integerBinWidth: 1}}, DEFAULT_RASTER_STYLE);
-        assert.equal(view.detailAxisControls.scaleButtons.find(button => button.value === "auto").textContent,
+        assert.equal(view.detailAxisControls.scaleInputs.find(button => button.value === "auto").parentElement.children[1].textContent,
             `Auto (${scale})`);
         assert.ok(view.histogramChart.getAttribute("aria-label").includes(`Y scale: ${scale}`));
     }
@@ -688,23 +694,23 @@ test("Auto follows zoomed bins and resets while a manual scale stays selected", 
         : {integerBinWidth: 1, edges: [1.5, 2.5, 3.5], counts: [10, 10]}});
     view.renderHistogram(sample, DEFAULT_RASTER_STYLE);
     const controls = view.detailAxisControls;
-    const [linear, log, auto] = controls.scaleButtons;
-    assert.equal(auto.textContent, "Auto (log)");
+    const [linear, log, auto] = controls.scaleInputs;
+    assert.equal(auto.parentElement.children[1].textContent, "Auto (log)");
     for (const range of [[2, 3], [1, 1]]) {
         controls.setValueWindow(range);
         t.mock.timers.tick(200);
         await Promise.resolve();
-        assert.equal(auto.textContent, "Auto (linear)");
+        assert.equal(auto.parentElement.children[1].textContent, "Auto (linear)");
         assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: linear/);
         controls.setValueWindow(null);
-        assert.equal(auto.textContent, "Auto (log)");
+        assert.equal(auto.parentElement.children[1].textContent, "Auto (log)");
     }
-    log.dispatchEvent(new Event("click"));
+    log.dispatchEvent(new Event("change"));
     controls.setValueWindow([2, 3]);
     t.mock.timers.tick(200);
     await Promise.resolve();
     assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: log/);
-    linear.dispatchEvent(new Event("click"));
+    linear.dispatchEvent(new Event("change"));
     controls.setValueWindow(null);
     assert.match(view.histogramChart.getAttribute("aria-label"), /Y scale: linear/);
     view.unbind();
@@ -861,7 +867,7 @@ test("style changes repaint the chart without interrupting a zoom edit", async (
     assert.ok(bars.length > 0 && bars.every(bar => bar.style.fill === "#000000"));
     assert.ok(view.summaryCards.get("second") === untouched);
     assert.ok(untouched.chart.children.every((child, index) => child === otherChartContents[index]));
-    editor.scaleButtons[1].dispatchEvent(new Event("click"));
+    editor.scaleInputs[1].dispatchEvent(new Event("change"));
     assert.match(chart.getAttribute("aria-label"), /Y scale: log/);
     assert.deepEqual(chart.children.filter(child => child.classList.contains("raster-histogram-bar"))
         .map(bar => bar.style.fill), bars.map(() => "#000000"), "Later axis edits use the latest colors");
@@ -931,7 +937,7 @@ test("each histogram inspects percentiles immediately and keeps controls through
     input.focus();
     input.value = "20";
     input.dispatchEvent(new Event("input"));
-    assert.match(card.chart.getAttribute("aria-label"), /lower 20%/);
+    assert.match(card.chart.getAttribute("aria-label"), /Low 20%/);
     assert.deepEqual(received, [{ key: "first", settings: { ...settings, lower: 20 } }]);
     assert.equal(other.percentileControls.bar.inputs.lower.value, "5");
     assert.equal(card.style, DEFAULT_RASTER_STYLE, "Inspection leaves committed colors alone");
@@ -982,14 +988,23 @@ test("cutoff drafts keep focus and direction through missing results, filtered c
         percentileSettings: {lower: 5, middle: 50, upper: 95, rescale: false}, canRescale: true, percentileMessage: ""};
     view.renderLayerHistograms([layer], layer.key);
     const card = view.summaryCards.get(layer.key), controls = card.percentileControls;
-    const [all, nonzero] = controls.filterButtons;
-    assert.equal(all.getAttribute("aria-pressed"), "true");
-    assert.equal(controls.cutoff.getAttribute("aria-label"), "Histogram cutoff (mm)");
-    nonzero.click();
+    const [all, nonzero, minimum, maximum] = controls.filterInputs;
+    assert.ok(card.root.children.indexOf(controls.filterRow) < card.root.children.indexOf(card.toolbar));
+    assert.equal(all.checked, true);
+    assert.equal(controls.threshold.hidden, true);
+    assert.deepEqual(controls.filterInputs.map(input => input.parentElement.children[1].textContent),
+        ["All", "Nonzero", "At least", "At most"]);
+    nonzero.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), {key: "a", mode: "nonzero", cutoff: ""});
+    minimum.dispatchEvent(new Event("change"));
+    assert.deepEqual(received.at(-1), {key: "a", mode: "below", cutoff: ""});
+    view.renderLayerHistograms([{...layer, filter: {...received.at(-1), total: 100000, included: null},
+        statistics: null, counts: null, canRescale: false, percentileMessage: "Enter a cutoff."}], layer.key);
+    assert.equal(controls.threshold.hidden, false);
+    assert.equal(controls.cutoff.getAttribute("aria-label"), "Minimum included (mm) for Rainfall");
     controls.cutoff.focus();
     controls.cutoff.value = "1.25";
-    controls.cutoff.dispatchEvent(new Event("input"));
+    controls.cutoff.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), {key: "a", mode: "below", cutoff: "1.25"});
     const filter = {...received.at(-1), total: 100000, included: 0};
     view.renderLayerHistograms([{...layer, filter, statistics: null, counts: null,
@@ -998,15 +1013,15 @@ test("cutoff drafts keep focus and direction through missing results, filtered c
     assert.equal(card.chart, null);
     assert.equal(controls.bar.inputs.middle.disabled, true);
     assert.equal(controls.status.textContent, "No sampled pixels match.");
-    controls.direction.value = "above";
-    controls.direction.dispatchEvent(new Event("change"));
+    maximum.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), {key: "a", mode: "above", cutoff: "1.25"});
     view.renderLayerHistograms([{...layer, filter: {...filter, mode: "above", included: 862}}], layer.key);
     assert.equal(view.summaryCards.get(layer.key).percentileControls, controls);
+    assert.equal(controls.cutoff.getAttribute("aria-label"), "Maximum included (mm) for Rainfall");
     assert.match(controls.count.textContent, /862 of .* pixels \(0[.,]862%\)/);
     assert.equal(controls.bar.inputs.middle.disabled, false);
     assert.ok(card.chart);
-    all.click();
+    all.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), {key: "a", mode: "all", cutoff: ""});
     view.unbind();
 });
@@ -1026,7 +1041,7 @@ test("detached histogram percentile inspection works without a rendering target 
     controls.bar.inputs.lower.dispatchEvent(new Event("input"));
     assert.equal(received[0].key, "catalog-temperature");
     assert.equal(received[0].settings.rescale, false);
-    assert.match(doc.querySelector("#raster-histogram-chart").getAttribute("aria-label"), /lower 15%/);
+    assert.match(doc.querySelector("#raster-histogram-chart").getAttribute("aria-label"), /Low 15%/);
     view.renderHistogram(RASTER_STATISTICS, { ...DEFAULT_RASTER_STYLE, maximumColor: "#000000" },
         "Temperature (K)", { ...context, settings: received[0].settings });
     assert.equal(view.detailPercentileControls, controls);

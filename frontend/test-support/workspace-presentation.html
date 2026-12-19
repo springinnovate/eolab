@@ -735,7 +735,11 @@
         const grip = slider.getBoundingClientRect();
         const number = numbers[index];
         const reading = number.closest(".percentile-stop").querySelector("output");
-        check(grip.height >= 24 && isReachable(slider) && grip.top < track.bottom && grip.bottom > track.top &&
+        const mark = number.closest(".percentile-stop").querySelector(".percentile-mark").getBoundingClientRect();
+        const expected = track.left + track.width * Number(slider.value) / 100;
+        check(Math.abs(mark.left + mark.width / 2 - expected) < 1 && mark.top < track.bottom && mark.bottom > track.top,
+          "Each mark must show its true percentile even when neighboring ranks are close");
+        check(grip.height >= 24 && isReachable(slider) && grip.top >= track.bottom &&
           isReachable(number) && number.value === slider.value && reading.getBoundingClientRect().width > 0 &&
           slider.getAttribute("aria-valuetext") === number.value + "% " + reading.textContent,
           "Each percentile needs a distinct handle and a matching editable reading");
@@ -781,9 +785,9 @@
         check(count.height > 0 && scale.height > 0 && Math.min(count.top, scale.top) >= viewport.top &&
           Math.max(count.bottom, scale.bottom) <= plot.top && plot.height > 0 && plot.bottom <= strip.top,
           "The sample count and scale must fit above the full chart");
-        const scaleButtons = [...card.querySelectorAll(".histogram-bar-height-scale button")];
-        check(scaleButtons.length === 3 && scaleButtons.every(button =>
-          isReachable(button) && button.getBoundingClientRect().top === scaleButtons[0].getBoundingClientRect().top),
+        const scaleInputs = [...card.querySelectorAll('.histogram-bar-height-scale input[type="radio"]')];
+        check(scaleInputs.length === 3 && scaleInputs.every(input =>
+          isReachable(input) && input.getBoundingClientRect().top === scaleInputs[0].getBoundingClientRect().top),
           "Linear, Log and Auto must stay together on one reachable row");
         const grips = [...card.querySelectorAll(".histogram-grip")];
         check(strip.width >= 120 && strip.bottom <= viewport.bottom && grips.length === 3 && grips.every(isReachable),
@@ -795,12 +799,14 @@
         checkHistogramRangeEditor(card);
         toggle.click();
 
+        const filters = [...card.querySelectorAll('.histogram-value-filter input[type="radio"]')];
+        check(filters.length === 4 && filters.every(isReachable) && filters[0].checked &&
+          !card.querySelector(".histogram-cutoff").getClientRects().length,
+          "All four choices must be reachable above the chart without an unused cutoff");
         const percentiles = card.querySelector(".raster-histogram-percentiles");
         percentiles.scrollIntoView({block: "nearest"});
-        const filters = [...percentiles.querySelectorAll(".histogram-value-filter :is(button, select, input)")];
-        check(filters.length === 4 && filters.every(isReachable) &&
-          isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
-          "Scrolling must reveal the value filters, cutoff and map color checkbox");
+        check(isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
+          "Scrolling must reveal the map color checkbox");
         checkPercentileBar(percentiles);
         view.setStyleEditingEnabled(false);
         check(!isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
@@ -814,7 +820,7 @@
         try {
           const axes = pairControls.querySelectorAll("fieldset");
           check(axes.length === 2, "Expected percentile controls for both axes");
-          for (const [axis, lower] of [["x", 0], ["y", 98]]) {
+          for (const [axis, lower] of [["x", 49], ["x", 0], ["y", 98]]) {
             pair.renderPercentiles(axis, {
               settings: {lower, middle: lower + 1, upper: lower + 2, rescale: false},
               values: {lower: "0.57 mm", middle: "1.13 mm", upper: "3.06 mm"},

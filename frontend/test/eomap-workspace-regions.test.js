@@ -487,8 +487,12 @@ test("histogram comparison is labeled at the top and paired results precede thei
     assert.match(requireElementRange("map-click-histogram").source,
         />Raster histogram</);
     const mode = requireElementRange("raster-bivariate-controls");
-    assert.match(mode.source, /id="histogram-1d" aria-label="1D histogram" aria-pressed="true"/);
-    assert.match(mode.source, /id="histogram-2d" aria-label="Compare in 2D" aria-pressed="false"/);
+    assert.match(mode.source, /role="tablist"/);
+    assert.match(mode.source, /id="histogram-1d" role="tab" aria-label="1D histogram" aria-selected="true" aria-controls="histogram-1d-results"/);
+    assert.match(mode.source, /id="histogram-2d" role="tab" aria-label="2D histogram" aria-selected="false" aria-controls="raster-bivariate-statistics"/);
+    for (const panel of ["histogram-1d-results", "raster-bivariate-statistics"]) {
+        assert.match(requireElementRange(panel).source, /role="tabpanel"/);
+    }
     assert.match(mode.source, /aria-describedby="raster-bivariate-status"/);
     for (const id of ["raster-histogram-list", "raster-histogram", "raster-bivariate-statistics"]) {
         assert.ok(mode.end < requireElementRange(id).start, `${id} follows the comparison choice`);

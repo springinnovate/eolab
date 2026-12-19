@@ -2,7 +2,8 @@
 import { estimateRasterHistogramPercentile } from "./statistics.js";
 import { getRasterStyleColor } from "./style.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
-import { HistogramPercentileBar } from "./percentile-slider-input.js";
+import { createHistogramChoices } from "./histogram-choices.js";
+import { HistogramPercentileBar, PERCENTILE_LABELS } from "./percentile-slider-input.js";
 import { formatRasterLabelWithUnit, formatRasterUnit } from "./value-format.js";
 
 /** @typedef {{lower:number,middle:number,upper:number,rescale:boolean}} HistogramPercentileSettings */
@@ -24,63 +25,47 @@ export class RasterPercentileControlsView {
      * @param {(settings:HistogramPercentileSettings)=>void} onInput Report each slider or checkbox edit.
      * @param {string} [valueUnit=""] Display unit of percentile estimates for this band.
      * @param {(choice:HistogramFilterChoice)=>void} [onFilter] Report changes to the values included in the sample.
+     * @param {string} [layer] Layer name for controls repeated in the overview.
      */
-    constructor(documentContext, onInput, valueUnit = "", onFilter) {
+    constructor(documentContext, onInput, valueUnit = "", onFilter, layer = "") {
+        this.target = layer ? " for " + layer : "";
         this.valueUnit = valueUnit;
         this.root = documentContext.createElement("fieldset");
         this.root.className = "raster-percentile-controls raster-histogram-percentiles";
         this.root.setAttribute("aria-label", "Percentiles");
-        const heading = documentContext.createElement("div");
-        heading.className = "percentile-heading";
-        const title = documentContext.createElement("strong");
-        title.textContent = "Percentiles";
         this.count = documentContext.createElement("span");
         this.count.className = "histogram-included-count";
         this.count.setAttribute("role", "status");
         this.filterRow = documentContext.createElement("div");
         this.filterRow.className = "histogram-value-filter";
-        this.filterRow.setAttribute("role", "group");
-        this.filterRow.setAttribute("aria-label", "Values to include in the histogram and percentiles");
-        this.filterButtons = [];
+        const label = documentContext.createElement("span");
+        label.textContent = "Values";
+        const choices = createHistogramChoices(documentContext, "Values included in the histogram" + this.target, [
+            ["all", "All"], ["nonzero", "Nonzero"], ["below", "At least"], ["above", "At most"],
+        ]);
+        this.filterInputs = choices.inputs;
         this.onFilter = onFilter;
         this.handleFilter = this.#handleFilter.bind(this);
-        for (const [mode, caption] of [["all", "All values"], ["nonzero", "Ignore zeros"]]) {
-            const button = documentContext.createElement("button");
-            button.type = "button";
-            button.className = "secondary-button";
-            button.textContent = caption;
-            button.value = mode;
-            button.addEventListener("click", this.handleFilter);
-            this.filterButtons.push(button);
-            this.filterRow.append(button);
-        }
-        const threshold = documentContext.createElement("span");
-        threshold.className = "histogram-cutoff";
-        this.direction = documentContext.createElement("select");
-        this.direction.setAttribute("aria-label", "Which values to ignore");
-        for (const [value, caption] of [["", "Use a cutoff"], ["below", "Ignore below"], ["above", "Ignore above"]]) {
-            const option = documentContext.createElement("option");
-            option.value = value;
-            option.textContent = caption;
-            option.disabled = !value;
-            this.direction.append(option);
-        }
-        this.direction.addEventListener("change", this.handleFilter);
+        for (const input of this.filterInputs) input.addEventListener("change", this.handleFilter);
+        this.threshold = documentContext.createElement("label");
+        this.threshold.className = "histogram-cutoff";
+        this.boundName = documentContext.createElement("span");
         this.cutoff = documentContext.createElement("input");
         this.cutoff.type = "number";
         this.cutoff.step = "any";
-        this.cutoff.placeholder = "Cutoff";
-        this.cutoff.setAttribute("aria-label", formatRasterLabelWithUnit("Histogram cutoff", valueUnit));
-        this.cutoff.addEventListener("input", this.handleFilter);
-        threshold.append(this.direction, this.cutoff);
+        this.cutoff.inputMode = "decimal";
+        this.cutoff.addEventListener("change", this.handleFilter);
+        this.editCutoff = this.#editCutoff.bind(this);
+        this.cutoff.addEventListener("keydown", this.editCutoff);
+        this.threshold.append(this.boundName, this.cutoff);
         if (formatRasterUnit(valueUnit)) {
             const unit = documentContext.createElement("span");
             unit.textContent = formatRasterUnit(valueUnit);
-            threshold.append(unit);
+            this.threshold.append(unit);
         }
-        this.filterRow.append(threshold);
+        this.filterRow.append(label, choices.root, this.threshold);
         this.onInput = onInput;
-        this.bar = new HistogramPercentileBar(documentContext);
+        this.bar = new HistogramPercentileBar(documentContext, undefined, layer);
         this.handleInput = this.#handleInput.bind(this);
         this.bar.bind(this.handleInput);
         const rescaleLabel = documentContext.createElement("label");
@@ -89,17 +74,19 @@ export class RasterPercentileControlsView {
         this.rescaleInput.type = "checkbox";
         this.rescaleInput.addEventListener("change", this.handleInput);
         const rescaleText = documentContext.createElement("span");
-        rescaleText.textContent = "Match map colors";
-        this.rescaleInput.setAttribute("aria-label", "Match map colors to percentiles");
+        rescaleText.textContent = "Rescale map colors to these percentiles";
+        this.rescaleInput.setAttribute("aria-label", rescaleText.textContent + this.target);
+        const help = "The low, middle and high colors follow the sampled values. Turn off to keep the last scale.";
+        rescaleLabel.title = help;
+        this.rescaleInput.setAttribute("aria-description", help);
         rescaleLabel.append(this.rescaleInput, rescaleText);
         this.rescaleLabel = rescaleLabel;
-        heading.append(title, rescaleLabel);
         this.status = documentContext.createElement("p");
         this.status.className = "raster-percentile-status";
         this.status.setAttribute("role", "status");
         this.help = documentContext.createElement("p");
         this.help.textContent = "Excluded values remain visible on the map.";
-        this.root.append(heading, this.bar.root, this.filterRow, this.count, this.help, this.status);
+        this.root.append(this.bar.root, rescaleLabel, this.help, this.status);
     }
 
     /** Show color matching independently of the sliders used to read percentile estimates.
@@ -135,15 +122,24 @@ export class RasterPercentileControlsView {
         const total = filter ? filter.total : statistics?.validSampleCount;
         const included = filter ? filter.included : total;
         this.filterRow.hidden = !total;
-        this.count.textContent = !total ? "" : included == null ? `— of ${total.toLocaleString()} pixels`
+        const count = !total ? "" : mode === "all" ? `${total.toLocaleString()} sampled pixels`
+            : included == null ? `— of ${total.toLocaleString()} pixels`
             : `${included.toLocaleString()} of ${total.toLocaleString()} pixels (${(included / total).toLocaleString(
                 undefined, {style: "percent", maximumSignificantDigits: 4})})`;
-        for (const button of this.filterButtons) button.setAttribute("aria-pressed", String(mode === button.value));
-        const cutoffActive = mode === "below" || mode === "above";
-        this.direction.value = cutoffActive ? mode : "";
+        if (this.count.textContent !== count) this.count.textContent = count;
+        if (!statistics && this.count.parentElement !== this.filterRow) this.filterRow.append(this.count);
+        this.mode = mode;
+        for (const input of this.filterInputs) input.checked = mode === input.value;
+        this.threshold.hidden = mode !== "below" && mode !== "above";
+        this.boundName.textContent = mode === "below" ? "Minimum" : "Maximum";
+        this.cutoff.setAttribute("aria-label",
+            formatRasterLabelWithUnit(this.boundName.textContent + " included", this.valueUnit) + this.target);
         const cutoff = filter?.cutoff ?? "";
-        if (this.cutoff.value !== cutoff) this.cutoff.value = cutoff;
-        this.cutoff.setAttribute("aria-invalid", String(cutoffActive && !cutoff));
+        if (this.acceptedCutoff !== cutoff || this.cutoff.ownerDocument.activeElement !== this.cutoff) {
+            if (this.cutoff.value !== cutoff) this.cutoff.value = cutoff;
+        }
+        this.acceptedCutoff = cutoff;
+        this.cutoff.setAttribute("aria-invalid", String(!this.threshold.hidden && !cutoff && this.cutoffCommitted === true));
         this.rescaleInput.checked = settings.rescale && !this.rescaleLabel.hidden;
         this.#renderValues();
     }
@@ -174,7 +170,7 @@ export class RasterPercentileControlsView {
         const sampleGradient = this.style.interiorStops !== undefined ||
             (this.settings.rescale && (minimum === midpoint || midpoint === maximum));
         return PERCENTILE_STOPS.map(([name, colorName]) => ({
-            label: `${name} ${this.settings[name]}%`,
+            label: `${PERCENTILE_LABELS[name]} ${this.settings[name]}%`,
             value: this.estimates[name],
             color: sampleGradient ? getRasterStyleColor(this.style, this.estimates[name]) : this.style[colorName],
         }));
@@ -182,21 +178,35 @@ export class RasterPercentileControlsView {
 
     /** Remove owned listeners when the histogram is replaced. @return {void} */
     dispose() {
-        for (const button of this.filterButtons) button.removeEventListener("click", this.handleFilter);
-        this.direction.removeEventListener("change", this.handleFilter);
-        this.cutoff.removeEventListener("input", this.handleFilter);
+        for (const input of this.filterInputs) input.removeEventListener("change", this.handleFilter);
+        this.cutoff.removeEventListener("change", this.handleFilter);
+        this.cutoff.removeEventListener("keydown", this.editCutoff);
         this.bar.unbind();
         this.rescaleInput.removeEventListener("change", this.handleInput);
     }
 
     /**
-     * Start a cutoff when typing a value and keep the draft when switching sides.
+     * Commit on focus change or cancel a draft before the workbench handles Escape.
+     * @param {KeyboardEvent} event Key pressed inside the numeric cutoff.
+     * @return {void}
+     */
+    #editCutoff(event) {
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") this.cutoff.value = this.acceptedCutoff;
+        this.filterInputs.find(input => input.checked).focus({preventScroll: true});
+    }
+
+    /**
+     * Apply one inclusion rule, keeping the cutoff when switching between bounds.
      * @param {Event} event Native preset, direction or cutoff edit.
      * @return {void}
      */
     #handleFilter(event) {
         const target = event.currentTarget;
-        const mode = target === this.cutoff ? this.direction.value || "below" : target.value;
+        this.cutoffCommitted = target === this.cutoff;
+        const mode = this.cutoffCommitted ? this.mode : target.value;
         const cutoff = mode === "all" || mode === "nonzero" ? "" : this.cutoff.value;
         this.onFilter?.({mode, cutoff});
     }
@@ -230,10 +240,10 @@ export class RasterPercentileControlsView {
         // A selected checkbox remains operable while its result is unavailable.
         this.rescaleInput.disabled = this.rescaleLabel.hidden || (!this.settings.rescale && (!this.canRescale || !this.ordered));
         this.status.textContent = !this.ordered
-            ? "Choose lower, middle, and upper percentiles in increasing order."
+            ? "Choose Low, Mid and High percentiles in increasing order."
             : this.statistics === null ? this.message
             : this.rescaleLabel.hidden ? "" : this.message;
         this.status.hidden = this.status.textContent === "";
-        this.help.hidden = this.rescaleLabel.hidden || !this.settings.rescale || !this.status.hidden;
+        this.help.hidden = this.mode === "all" || this.rescaleLabel.hidden || !this.settings.rescale || !this.status.hidden;
     }
 }

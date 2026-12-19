@@ -18,7 +18,7 @@ import {
 import { formatHistogramBinRange, formatHistogramMagnitude } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
 import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
-import { HistogramPercentileBar } from "./percentile-slider-input.js";
+import { HistogramPercentileBar, PERCENTILE_LABELS } from "./percentile-slider-input.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const LEGEND_GRID_SIZE = 12;
@@ -223,12 +223,22 @@ export class BivariateRasterControlsView {
         );
         this.single = documentContext.querySelector("#histogram-1d");
         this.paired = documentContext.querySelector("#histogram-2d");
+        this.singleResults = documentContext.querySelector("#histogram-1d-results");
+        const tabs = [this.single, this.paired];
+        for (const [index, tab] of tabs.entries()) {
+            tab?.addEventListener("keydown", event => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = tabs[event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index];
+                if (next && !next.disabled) next.focus({preventScroll: true});
+            });
+        }
         this.single?.addEventListener("click", () => { if (this.mode.checked) this.mode.click(); });
         this.paired?.addEventListener("click", () => { if (!this.mode.checked) this.mode.click(); });
         this.compare = documentContext.querySelector("#compare-paired");
         this.distributions = documentContext.querySelector("#paired-distributions");
         this.compare?.addEventListener("click", () => {
-            this.compare.setAttribute("aria-pressed", String(this.distributions.hidden));
+            this.showMarginals = this.distributions.hidden;
             this.#presentDistributions();
         });
         this.axisPicker = requireRasterControl(documentContext, "#raster-bivariate-axes");
@@ -432,14 +442,20 @@ export class BivariateRasterControlsView {
         this.#renderThresholdMarkers();
     }
 
-    /** Synchronize the dimension buttons with the selected mode and available pairs.
+    /** Select the requested histogram tab without switching modes on keyboard focus.
      * @return {void}
      */
     #showAxes() {
-        this.axisPicker.hidden = !this.mode.checked;
-        this.single?.setAttribute("aria-pressed", String(!this.mode.checked));
+        const paired = this.mode.checked;
+        this.axisPicker.hidden = !paired;
+        if (this.singleResults) this.singleResults.hidden = paired;
+        if (this.single) {
+            this.single.setAttribute("aria-selected", String(!paired));
+            this.single.tabIndex = paired ? -1 : 0;
+        }
         if (this.paired) {
-            this.paired.setAttribute("aria-pressed", String(this.mode.checked));
+            this.paired.setAttribute("aria-selected", String(paired));
+            this.paired.tabIndex = paired ? 0 : -1;
             this.paired.disabled = this.mode.disabled;
         }
     }
@@ -1121,7 +1137,7 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Draw committed or draft L/M/U stops on the two marginal histograms.
+     * Draw committed or draft L/M/H stops on the two marginal histograms.
      * Replaces only the marker group so slider previews preserve the plot's
      * hover, keyboard focus, and sampled-cell state. Drafts are shown only
      * while the disclosure is open and the paired sample is current.
@@ -1148,8 +1164,9 @@ export class BivariateRasterControlsView {
                 "data-threshold-axis": axis,
                 "data-threshold-mode": preview === null ? "committed" : "preview",
             });
-            const markers = [["minimum", "L", "Lower"], ["midpoint", "M", "Middle"], ["maximum", "U", "Upper"]]
-                .flatMap(([name, label, description]) => {
+            const markers = [["minimum", "lower"], ["midpoint", "middle"], ["maximum", "upper"]]
+                .flatMap(([name, stop]) => {
+                    const description = PERCENTILE_LABELS[stop];
                     const value = range[name];
                     const rawFraction = displayAxis.position(value);
                     if (!Number.isFinite(rawFraction)) return [];
@@ -1158,7 +1175,7 @@ export class BivariateRasterControlsView {
                         ? HISTOGRAM_PLOT_X + fraction * HISTOGRAM_PLOT_SIZE
                         : HISTOGRAM_PLOT_Y + (1 - fraction) * HISTOGRAM_PLOT_SIZE;
                     return [{
-                        id: name, label, position, value, color: style[`${name}Color`],
+                        id: name, label: description[0], position, value, color: style[`${name}Color`],
                         description: `${description} threshold for ${this.labels[`${axis}Label`]} (${axis.toUpperCase()}) at ${formatRasterValue(value, this.labels[`${axis}Unit`])}`,
                     }];
                 });
@@ -1240,8 +1257,10 @@ export class BivariateRasterControlsView {
     #presentDistributions() {
         if (!this.compare) return;
         this.compare.hidden = !this.statisticsIsCurrent || !this.inView;
-        if (this.compare.hidden) this.compare.setAttribute("aria-pressed", "false");
-        this.distributions.hidden = this.compare.getAttribute("aria-pressed") !== "true";
+        if (this.compare.hidden) this.showMarginals = false;
+        this.distributions.hidden = !this.showMarginals;
+        this.compare.dataset.comparing = String(Boolean(this.showMarginals));
+        this.compare.textContent = this.showMarginals ? "Back to 2D histogram" : "Compare side by side";
         for (const axis of ["x", "y"]) {
             const chart = this.documentContext.querySelector("#distribution-" + axis);
             clearRasterHistogramChart(chart);

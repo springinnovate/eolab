@@ -1348,14 +1348,14 @@ async function initializeCatalog(
         },
     });
     leafletMap.on("unload", () => histogramAreaPicker.destroy());
-    /** Show the sampling controls and map outline for the foreground task. @return {void} */
+    // The active comparison owns expansion until the user returns to its histogram.
     for (const id of ["compare-histograms", "compare-paired"]) {
         const compare = document.querySelector("#" + id);
-        compare.addEventListener("click", () => mapInspection.setDetail(compare.getAttribute("aria-pressed") === "true"));
+        compare.addEventListener("click", () => mapInspection.setDetail(compare.dataset.comparing === "true"));
     }
     document.querySelector("#expand-inspection").addEventListener("click", event => {
         if (event.currentTarget.getAttribute("aria-pressed") === "false") {
-            document.querySelector('#map-histogram-panel :is(#compare-paired,#compare-histograms)[aria-pressed="true"]')?.click();
+            document.querySelector('#map-histogram-panel :is(#compare-paired,#compare-histograms)[data-comparing="true"]')?.click();
         }
     });
     const widthButton = document.querySelector("#edit-sampling-width");
@@ -2336,6 +2336,8 @@ async function initializeCatalog(
     leafletMap.once("unload", () => { unsubscribeInspection(); clearHistogramLinks?.(); });
     const dimensions = document.querySelector("#raster-comparison-mode");
     dimensions.addEventListener("change", () => {
+        // Reveal the new axes or filters when switching tabs from a scrolled chart.
+        if (activeSamplingTool === "histogram") document.querySelector("#map-histogram-panel").scrollTop = 0;
         if (dimensions.checked || !histogramHeaders.has(activeSamplingTool)) return;
         const current = mapLayerController.snapshots().find(layer => layer.key === mapLayerStackView.currentLayerKey);
         if (current?.datasetKind === "raster") inspectRaster(current);

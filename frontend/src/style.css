@@ -4317,75 +4317,92 @@ div.chart-tooltip {
   padding: 5px 0 0;
 }
 .raster-percentile-controls > p:empty { display: none; }
-.histogram-included-count {
-  align-self: center;
-  color: var(--text-3);
-  text-align: right;
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.histogram-value-filter:not([hidden]), .histogram-cutoff {
-  display: flex;
+.histogram-value-filter:not([hidden]), .histogram-bar-height-scale, .histogram-cutoff:not([hidden]) {
+  display: grid;
+  grid-template-columns: var(--histogram-label, 68px) minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
+  row-gap: 4px;
   min-width: 0;
-  font-size: var(--font-size-support);
-}
-.histogram-value-filter {
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  margin-block: 2px;
-}
-.histogram-cutoff {
-  flex: 1 1 auto;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.histogram-value-filter :is(.secondary-button, select, input) {
   margin: 0;
-  min-height: 28px;
-  padding: 3px 6px;
-  font-size: inherit;
+  color: var(--text-2);
+  font: 400 var(--font-size-ui)/18px var(--font-sans);
 }
-.histogram-cutoff :is(select, input) {
+.histogram-value-filter:not([hidden]) { margin-block: 3px; }
+.histogram-value-filter > .histogram-included-count { grid-column: 1 / -1; }
+.histogram-choices {
+  display: flex;
   min-width: 0;
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
+}
+.histogram-bar-height-scale .histogram-choices {
+  display: grid;
+  grid-template-columns: 1fr 0.87fr 1.48fr;
+}
+.histogram-choices label {
+  position: relative;
+  display: grid;
+  flex: 1 0 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
   color: var(--text-1);
+  font: inherit;
+  text-align: center;
 }
-.histogram-cutoff input {
-  width: 5.5rem;
-  flex: 1 1 auto;
-  text-align: right;
-}
-.histogram-cutoff input[aria-invalid="true"] { border-color: var(--status-danger); }
-.histogram-value-filter .secondary-button[aria-pressed="true"],
-.histogram-cutoff select:has(option:checked:not(:disabled)) {
-  background: var(--brand-hover);
-  color: var(--surface-2);
-}
-.histogram-cutoff option { background: var(--surface-2); color: var(--text-1); }
-.percentile-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-height: 21px;
-  color: var(--text-1);
-  font-size: var(--font-size-ui);
-}
-.percentile-heading strong { font-weight: 600; }
-.percentile-heading label:not([hidden]) {
-  display: inline-flex;
-  gap: 5px;
-  font-weight: 400;
-  font-size: var(--font-size-support);
+.histogram-choices label + label { border-left: 1px solid var(--border-2); }
+.histogram-choices input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
   cursor: pointer;
 }
-.percentile-heading input { margin: 0; accent-color: var(--brand); }
+.histogram-choices span {
+  display: grid;
+  place-items: center;
+  padding: 2px 4px;
+  min-height: 24px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.histogram-choices label:hover input:where(:enabled:not(:checked)) + span { background: var(--surface-hover); }
+.histogram-choices input:checked + span {
+  color: var(--brand-hover);
+  background: var(--surface-selected);
+  box-shadow: inset 0 -2px var(--brand);
+  font-weight: 600;
+}
+.histogram-choices input:disabled + span { opacity: var(--disabled-opacity); }
+.histogram-choices label:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; z-index: 1; }
+.histogram-cutoff:not([hidden]) {
+  grid-column: 1 / -1;
+  grid-template-columns: var(--histogram-label, 68px) minmax(0, 1fr) auto;
+}
+.histogram-cutoff input {
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 6px;
+  text-align: right;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.histogram-cutoff input + span { padding-inline: 7px 1px; }
+.histogram-cutoff input[aria-invalid="true"] { border-color: var(--status-danger); }
+.raster-percentile-controls :is(.raster-histogram-rescale, .raster-bivariate-rescale):not([hidden]) {
+  display: inline-flex;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--text-1);
+  font: 400 var(--font-size-ui)/18px var(--font-sans);
+  cursor: pointer;
+}
+.raster-percentile-controls input[type="checkbox"] { margin: 0; flex: none; accent-color: var(--brand); }
 .percentile-bar {
   position: relative;
   container-type: inline-size;
@@ -4396,10 +4413,9 @@ div.chart-tooltip {
   min-width: 0;
   font-size: var(--font-size-support);
   font-variant-numeric: tabular-nums;
-  --track-height: 32px;
-  --grip-size: 18px;
-  --start: 24px;
-  --end: 34px;
+  --track-height: 22px;
+  --start: 15px;
+  --end: 28px;
 }
 .percentile-track {
   grid-column: 1 / -1;
@@ -4426,71 +4442,76 @@ div.chart-tooltip {
 .percentile-track::before { content: "0"; left: calc(-1 * var(--start)); }
 .percentile-track::after { content: "100"; right: calc(-1 * var(--end)); }
 
-/* Keep close grips independently reachable. Each leader points to the true rank. */
+/* Only the marks move. Every rank has a stable drag target and an exact field. */
 .percentile-stop {
-  --length: calc(100cqw - var(--start) - var(--end));
-  --gap: min(24px, var(--length) / 3);
-  --center: clamp(var(--gap), var(--middle) * var(--length), var(--length) - var(--gap));
-  --offset: calc(var(--position) - var(--rank));
-  --lift: clamp(0px, max(var(--offset), -1 * var(--offset)), 7px);
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto;
   justify-content: center;
   align-items: center;
-  flex-wrap: wrap;
   gap: 1px 3px;
+  min-width: 0;
   border-radius: var(--radius);
 }
-.percentile-lower {
-  --rank: calc(var(--lower) * var(--length));
-  --position: min(var(--rank), var(--center) - var(--gap));
-  justify-content: start;
-}
-.percentile-middle {
-  --rank: calc(var(--middle) * var(--length));
-  --position: var(--center);
-}
-.percentile-upper {
-  --rank: calc(var(--upper) * var(--length));
-  --position: max(var(--rank), var(--center) + var(--gap));
-  justify-content: end;
-}
-.percentile-stop::before {
-  content: "";
+.percentile-lower { --rank: var(--lower); }
+.percentile-middle { --rank: var(--middle); }
+.percentile-upper { --rank: var(--upper); }
+.percentile-mark {
   position: absolute;
-  left: var(--start);
-  top: calc(var(--track-height) / 2 - 1px);
-  width: hypot(var(--offset), var(--lift));
-  height: 2px;
-  background: var(--brand);
-  transform-origin: left center;
-  transform: translateX(var(--rank)) rotate(atan2(calc(-1 * var(--lift)), var(--offset)));
+  left: calc(var(--start) + var(--rank) * (100% - var(--start) - var(--end)));
+  transition-property: none;
+  top: calc(var(--track-height) / 2);
+  transform: translate(-50%, -50%);
+  width: 1.5px;
+  height: 12px;
+  background: var(--brand-press);
   pointer-events: none;
 }
-.percentile-handle {
-  position: absolute;
+.percentile-middle .percentile-mark { height: 18px; }
+.percentile-stop:is(:hover, :focus-within) .percentile-mark {
   z-index: 1;
-  left: calc(var(--start) + var(--position));
-  top: calc(var(--track-height) / 2 - var(--lift));
-  transform: translate(-50%, -50%);
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 3px;
+  height: 18px;
+}
+.percentile-stop:is(:hover, :focus-within) .percentile-mark::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -2px;
+  width: 7px;
+  height: 7px;
+  background: inherit;
+  border-radius: 50%;
+}
+.percentile-bar:has(:disabled) .percentile-mark { display: none; }
+.percentile-handle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+  min-height: 24px;
   touch-action: none;
+  user-select: none;
 }
 .percentile-handle span {
-  display: grid;
-  place-items: center;
-  width: var(--grip-size);
-  height: var(--grip-size);
-  color: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-1);
+  font: 500 var(--font-size-ui)/1.3 var(--font-sans);
+}
+.percentile-handle span::before {
+  content: "";
+  width: 14px;
+  height: 14px;
   background: var(--brand);
-  font: 600 0.78rem/1 var(--font-sans);
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px var(--surface-2);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' fill='none'%3E%3Cpath d='M1.5 8h13M5 4.5 1.5 8 5 11.5m6-7L14.5 8 11 11.5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .percentile-handle input[type="range"] {
   position: absolute;
+  height: 100%;
+  padding: 0;
   inset: 0;
   opacity: 0;
   cursor: ew-resize;
@@ -4499,18 +4520,18 @@ div.chart-tooltip {
 .percentile-bar .percentile-edit {
   display: inline-flex;
   gap: 0;
-  min-height: 22px;
+  min-height: 24px;
   padding: 0 1px;
   border-bottom: 1px solid color-mix(in srgb, var(--brand) 35%, transparent);
   color: var(--brand-hover);
-  font: 600 var(--font-size-support)/1.25 var(--font-sans);
+  font: 600 var(--font-size-ui)/1.25 var(--font-sans);
   cursor: text;
 }
 .percentile-edit input[type="number"] {
   appearance: textfield;
   width: 2ch;
   min-width: 0;
-  min-height: 21px;
+  min-height: 24px;
   border: 0;
   background: transparent;
   padding: 0;
@@ -4523,35 +4544,49 @@ div.chart-tooltip {
 .percentile-edit input::-webkit-inner-spin-button,
 .percentile-edit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .percentile-bar output {
-  color: var(--text-1);
-  font: inherit;
+  grid-column: 1 / -1;
+  min-width: 0;
+  text-align: center;
+  color: var(--text-2);
+  font: 400 var(--font-size-support)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
   white-space: normal;
   overflow-wrap: anywhere;
   text-overflow: clip;
 }
 .percentile-stop:is(:hover, :focus-within) { background: var(--surface-selected); }
-.percentile-stop:is(:hover, :focus-within) .percentile-handle span {
-  background: var(--brand-press);
-  box-shadow: 0 0 0 3px var(--surface-selected);
-}
-.percentile-handle:has(:focus-visible) span, .percentile-edit:has(:focus-visible) {
+.percentile-handle:has(:focus-visible), .percentile-edit:has(:focus-visible) {
   outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-.percentile-stop:has([aria-invalid="true"]) .percentile-handle span { background: var(--status-danger); }
+.percentile-stop:has([aria-invalid="true"]) .percentile-handle span { color: var(--status-danger); }
 .percentile-bar:has(:disabled) :is(.percentile-track, .percentile-handle, .percentile-edit) {
   opacity: var(--disabled-opacity);
   pointer-events: none;
 }
-@container (max-width: 298px) {
-  .percentile-stop { flex-direction: column; }
+@container histogram-panel (max-width: 306px) {
+  .histogram-choices span { font-size: var(--font-size-support); padding-inline: 2px; }
+  .percentile-handle span { font-size: var(--font-size-support); }
+}
+@container histogram-panel (max-width: 284px) {
+  .histogram-value-filter, .histogram-bar-height-scale { --histogram-label: 56px; }
+}
+@container (max-width: 256px) {
+  .percentile-stop { grid-template-columns: minmax(0, 1fr); }
+  .percentile-edit { justify-self: center; }
+  .histogram-value-filter:not([hidden]), .histogram-bar-height-scale { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .percentile-bar { --track-height: 46px; --grip-size: 24px; }
-  .percentile-stop { flex-direction: column; }
-  .percentile-edit input[type="number"] { min-width: 34px; font-size: 16px; min-height: 44px; }
-  .percentile-heading label, .histogram-value-filter :is(.secondary-button, select, input) { min-height: 44px; }
-  .histogram-cutoff :is(select, input) { font-size: 16px; }
+  .percentile-bar { --track-height: 44px; }
+  .percentile-handle, .histogram-choices span { min-height: 44px; }
+  .histogram-choices label { min-width: 44px; }
+  .histogram-bar-height-scale .histogram-choices { grid-template-columns: 1fr 1fr 1.5fr; }
+  .percentile-edit input[type="number"], .histogram-cutoff input { font-size: 16px; min-height: 44px; }
+  .raster-percentile-controls label:not([hidden]) { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .histogram-choices input:checked + span { outline: 2px solid Highlight; outline-offset: -3px; }
+  .percentile-mark, .percentile-handle span::before { forced-color-adjust: none; background: ButtonText; }
 }
 .raster-histogram-percentiles .raster-percentile-status {
   grid-column: 1 / -1;
@@ -5125,7 +5160,7 @@ article.raster-histogram-summary {
   gap: 4px 10px;
 }
 .raster-bivariate-statistics > .raster-histogram-heading { flex-wrap: wrap; }
-#raster-bivariate-zoom { margin-inline-start: auto; }
+#raster-bivariate-limits { justify-content: space-between; gap: 2px; }
 .paired-zoom-actions .secondary-button { margin: 0; padding: 3px 7px; font-size: 0.8rem; }
 .paired-zoom-actions [role="status"]:not(:empty) {
   flex-basis: 100%;
@@ -5177,7 +5212,7 @@ article.raster-histogram-summary {
 }
 
 .raster-bivariate-range legend {
-  font-size: 0.75rem;
+  font-size: var(--font-size-ui);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -6159,7 +6194,7 @@ article.raster-histogram-summary {
   stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
 :is(#histogram-placement-controls, #histogram-result-controls) {
-  --area-label-width: 4.7rem;
+  --area-label-width: 68px;
   font-variant-numeric: tabular-nums;
 }
 #histogram-placement-controls { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -6173,7 +6208,7 @@ article.raster-histogram-summary {
 #histogram-area-picker > label,
 :is(#histogram-placement-controls, #histogram-result-controls) #raster-map-box-controls:not([hidden]) {
   display: grid; grid-template-columns: var(--area-label-width) minmax(0, 1fr);
-  align-items: center; column-gap: 0; font-size: var(--font-size-support);
+  align-items: center; column-gap: 0; font-size: var(--font-size-ui);
 }
 #histogram-area-picker select {
   width: 100%; min-width: 0; min-height: 26px; padding: 2px 3px;
@@ -6208,9 +6243,8 @@ article.raster-histogram-summary {
 
 :is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
 :is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
-:is(#map-histogram-panel, #heat-map-page) .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
 :is(#map-histogram-panel, #heat-map-page) { container: histogram-panel / inline-size; }
-:is(#map-histogram-panel, #heat-map-page) :is(.histogram-chart-toolbar, .raster-percentile-controls) {
+:is(#map-histogram-panel, #heat-map-page) :is(.histogram-chart-toolbar, .histogram-value-filter, .raster-percentile-controls) {
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 26rem;
@@ -6244,8 +6278,8 @@ article.raster-histogram-summary {
 }
 .raster-bivariate-controls input { margin: 0; accent-color: var(--brand); }
 #raster-bivariate-axes {
-  margin: 9px 0 6px;
-  padding-top: 10px;
+  margin: 5px 0 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--border-2);
 }
 #raster-bivariate-axes .raster-bivariate-palette-controls {
@@ -6255,15 +6289,14 @@ article.raster-histogram-summary {
   gap: 6px;
   margin-bottom: 6px;
 }
-#raster-bivariate-axes [data-paired-axis] { display: flex; align-items: center; gap: 6px; }
+#raster-bivariate-axes [data-paired-axis] { display: grid; grid-template-columns: var(--area-label-width) minmax(0, 1fr); align-items: center; }
 #raster-bivariate-axes label { flex: none; gap: 1px; margin: 0; }
 #raster-bivariate-axes :is(label, select) { color: var(--text-1); font-size: var(--font-size-ui); }
-#raster-bivariate-axes select { flex: 1; width: 0; min-height: 29px; }
-#raster-bivariate-axes .paired-zoom-actions { justify-content: start; gap: 4px; }
+#raster-bivariate-axes select { min-width: 0; width: 100%; min-height: 26px; }
+#raster-bivariate-axes .paired-zoom-actions { justify-content: space-between; gap: 3px; }
 #raster-bivariate-statistics > .raster-histogram-heading:has(#retry-raster-paired-statistics[hidden]) { display: none; }
 @container map-inspection (max-width: 324px) {
   #raster-bivariate-axes .paired-zoom-actions { gap: 2px; }
-  #raster-bivariate-axes .paired-zoom-actions button { padding-inline: 2px; }
 }
 @media (pointer: coarse) {
   #raster-bivariate-axes select { min-height: 44px; font-size: 16px; }
@@ -6989,13 +7022,10 @@ article.raster-histogram-summary {
 
 .histogram-chart-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px 6px;
+  flex-direction: column;
+  gap: 4px;
+  margin: 1px 0 2px;
 }
-.histogram-chart-toolbar .histogram-sample-count { flex: 1 1 7rem; line-height: 1.2; }
-.histogram-bar-height-scale,
 .raster-series-switch {
   display: flex;
   flex-wrap: wrap;
@@ -7006,25 +7036,22 @@ article.raster-histogram-summary {
   font-size: var(--font-size-ui);
 }
 
-:is(.histogram-bar-height-scale, .raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button {
+:is(.raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button {
   margin: 0;
   min-height: 24px;
   padding: 2px 7px;
   font-size: inherit;
 }
 
-@container histogram-panel (max-width: 20rem) {
-  .histogram-chart-toolbar .histogram-bar-height-scale > .secondary-button { padding-inline: 5px; }
-}
-
-:is(.histogram-bar-height-scale, .raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button[aria-pressed="true"] {
+:is(.raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button[aria-pressed="true"] {
   background: var(--brand-hover);
   color: var(--surface-2);
 }
 
-.histogram-sample-count, .histogram-bin-width, .histogram-overview-ticks {
-  color: var(--text-3);
-  font-size: 0.68rem;
+.histogram-sample-count, .histogram-included-count, .histogram-bin-width, .histogram-overview-ticks,
+.histogram-range-hint, .raster-percentile-controls > p {
+  color: var(--text-2);
+  font: 400 var(--font-size-support)/16px var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 .histogram-navigator {
@@ -7034,7 +7061,7 @@ article.raster-histogram-summary {
   align-items: center;
   min-width: 0;
 }
-.histogram-zoom-toggle { grid-area: 2 / 3; }
+.histogram-navigator > .histogram-zoom-toggle { grid-area: 2 / 3; }
 .histogram-navigator > .histogram-overview-ticks { display: contents; }
 .histogram-navigator > .histogram-overview-ticks > * { grid-row: 2; }
 .histogram-navigator > .histogram-overview-ticks span:first-child { padding-inline-start: 9px; }
@@ -7193,8 +7220,9 @@ article.raster-histogram-summary {
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.histogram-limit-field input:not(:focus):not([aria-invalid="true"]) { color: transparent; }
+#map-inspection .histogram-limit-field input:not(:focus):not([aria-invalid="true"]) { color: transparent; }
 .histogram-limit-field input:is(:focus, [aria-invalid="true"]) + span { visibility: hidden; }
+.histogram-range-hint { margin: 6px 0; }
 .histogram-range-actions { display: flex; justify-content: space-between; gap: 6px; margin-top: 7px; }
 .histogram-range-actions .secondary-button { margin: 0; min-height: 24px; padding: 2px 7px; }
 .histogram-range-popover > strong { display: block; margin-bottom: 5px; }
@@ -7218,16 +7246,48 @@ article.raster-histogram-summary > .raster-histogram-summary-name { grid-column:
 article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; grid-row: 1; }
 #histogram-header-statistics:empty, #raster-histogram-statistics-menu:empty { display: none; }
 #histogram-header-statistics { margin-inline-start: auto; }
-.histogram-text-action {
-  min-height: 24px; margin: 0; padding: 2px 4px; border: 0; border-radius: 2px;
-  background: transparent; color: var(--brand-hover); font: 500 0.8rem/1.25 var(--font-sans);
-  text-decoration: underline; text-underline-offset: 2px; white-space: nowrap;
+.histogram-text-action, #raster-bivariate-axes .paired-zoom-actions :where(button:not([hidden])), #raster-bivariate-limits button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--brand-hover);
+  font: 400 var(--font-size-ui)/18px var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
 }
-.histogram-text-action:is(:hover,:focus-visible) { background: var(--surface-selected); }
+#raster-bivariate-limits button { font-size: var(--font-size-support); padding-inline: 2px; }
+:is(.histogram-text-action, #raster-bivariate-axes button, #raster-bivariate-limits button):is(:hover, :focus-visible):enabled,
+.histogram-statistics-menu > button[aria-expanded="true"] { background: var(--surface-selected); }
+.histogram-statistics-menu > button::after, .histogram-zoom-toggle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  margin: 0 3px 0 1px;
+}
+.histogram-statistics-menu > button::after, .histogram-zoom-toggle[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+  margin: 0 1px 3px 3px;
+}
+@container map-inspection (max-width: 324px) {
+  #raster-bivariate-axes .paired-zoom-actions button { font-size: var(--font-size-support); padding-inline: 2px; }
+}
+@media (pointer: coarse) {
+  #raster-bivariate-axes .paired-zoom-actions button, #raster-bivariate-limits button { min-height: 44px; }
+}
 .histogram-popover {
-  width: min(15rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 9px 11px;
+  width: min(18rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 9px 11px;
   border: 1px solid var(--border-1); border-radius: var(--radius); box-shadow: var(--elevation-panel);
-  background: var(--surface-2); color: var(--text-1); font: 0.86rem/1.35 var(--font-sans);
+  background: var(--surface-2); color: var(--text-1); font: 400 var(--font-size-ui)/18px var(--font-sans);
 }
 @supports (position-area: bottom) {
   .histogram-popover { inset: auto; margin: 4px 0; position-area: bottom span-left; justify-self: end; position-try-fallbacks: flip-block, flip-inline; }
@@ -7712,7 +7772,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #workbench-commands button:hover:enabled, #expand-inspection:hover, .map-zoom button:hover, .workbench-legend:hover,
 #visible-layers-only:hover, #histogram-display button:hover { background: var(--surface-4); color: var(--brand-hover); }
 #app :is(#workbench-commands > button, #open-panels, #visible-layers-only, .workbench-legend,
-  #pin-layer-style, #expand-inspection, .histogram-dimensions button, #histogram-display button):is([aria-pressed="true"],[aria-expanded="true"]) {
+  #pin-layer-style, #expand-inspection):is([aria-pressed="true"],[aria-expanded="true"]) {
   color: var(--brand-hover); border-color: color-mix(in srgb, var(--brand) 50%, var(--border-3)); background: var(--surface-selected);
 }
 #workbench-commands [hidden], #workbench-status [hidden], .workbench-legend[hidden], #map-layers-toolbar[hidden],
@@ -7849,9 +7909,14 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #map-inspection .layer-style-header { position: static; margin: 0 0 4px; padding: 1px 0; border-top: 1px solid var(--border-1); background: transparent; }
 #map-inspection #layer-style-heading, #map-inspection #layer-style-title { font-size: var(--font-size-ui); font-weight: 600; }
 #map-inspection #layer-style-heading { margin-right: auto; }
-#histogram-display { display: flex; justify-content: space-between; align-items: center; }
+#histogram-display { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin: 4px 0; }
 .histogram-dimensions { display: flex; }
-.histogram-dimensions button { height: 24px; border-color: var(--border-1); font-size: var(--font-size-support); }
+.histogram-dimensions button {
+  height: 26px; min-width: 39px; padding: 1px 5px; border-radius: 0;
+  border: 0; border-bottom: 2px solid transparent; color: var(--text-2); font-weight: 400;
+}
+.histogram-dimensions button[aria-selected="true"] { font-weight: 600; color: var(--brand-hover); border-color: var(--brand); }
+.histogram-dimensions button:enabled:hover { background: var(--surface-hover); }
 .histogram-dimensions button:disabled { opacity: var(--disabled-opacity); cursor: default; }
 #raster-layer-list .raster-layer-row.is-current { box-shadow: inset 3px 0 var(--brand); }
 #raster-layer-list .raster-layer-row.is-current .raster-layer-name { font-weight: 600; color: var(--brand-press); }
@@ -7950,8 +8015,16 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #histogram-display:not(:has(button:not([hidden]))) { display: none; }
 #app .histogram-task-header { margin-bottom: 6px; gap: 5px; }
 #app #map-inspection :is(#histogram-result-title, #histogram-placement-title) { font: 600 var(--font-size-ui)/1.3 var(--font-sans); }
-#app #histogram-display { height: 26px; }
-#app #histogram-display button { padding-inline: 3px; }
+#app #histogram-display button { padding-inline: 3px; height: 26px; font-size: var(--font-size-ui); font-weight: 400; }
+#app #map-inspection #map-histogram-panel { padding-top: 0; }
+#histogram-result-header {
+  position: sticky; top: 0; z-index: 7; padding-block: 5px; background: var(--histogram-surface);
+  border-bottom: 1px solid var(--border-2);
+}
+#map-histogram-panel :is(button, input, select, summary) { scroll-margin-block: 45px 12px; }
+@media (pointer: coarse) {
+  #app #histogram-display button, .histogram-dimensions button { min-height: 44px; min-width: 44px; }
+}
 #app #histogram-capacity, #app #histogram-inclusion { margin: 4px 0; font-size: var(--font-size-support); }
 #histogram-placement-page:has(#histogram-hidden-layer:not([hidden])) #histogram-placement-hint { display: none; }
 #histogram-hidden-layer:not([hidden]) {
@@ -7989,6 +8062,17 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 }
 #map-inspection #raster-histogram-list .raster-histogram-summary-name { font: 600 var(--font-size-ui)/1.45 var(--font-sans); }
 #map-inspection #raster-histogram-list .raster-histogram-summary-status { font: 400 var(--font-size-support)/1.4 var(--font-sans); }
+/* Keep the range row in reach on short, narrow screens without growing the sheet. */
+@media (max-width: 480px) and (max-height: 760px) {
+  #app #histogram-result-header { padding-block: 0; margin-bottom: 2px; }
+  #map-inspection #raster-histogram-list .raster-histogram-summary-name { line-height: 1.2; }
+  #map-histogram-panel .raster-histogram-summary { row-gap: 0; }
+  .histogram-value-filter:not([hidden]), .histogram-chart-toolbar { margin: 0; row-gap: 1px; }
+  .raster-histogram-summary .raster-histogram-chart {
+    max-width: max(224px, 33dvh);
+    justify-self: center;
+  }
+}
 #app #raster-histogram-list [hidden] { display: none; }
 #app #raster-histogram-list > article { min-width: 0; }
 #app #map-inspection :is(#distribution-pair, #paired-distributions, #raster-histogram-list.is-comparing):not([hidden]) {
@@ -8054,8 +8138,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     transition: background-color 100ms ease-out, color 100ms ease-out;
   }
 }
-#app #compare-paired { justify-self: end; }
-#raster-bivariate-statistics:has(#compare-paired[aria-pressed="true"]) :is(.paired-histogram-frame,.paired-zoom-actions) { display: none; }
+#map-histogram-panel:has(#compare-paired[data-comparing="true"]) :is(.paired-histogram-frame, #raster-bivariate-limits, #raster-bivariate-zoom) { display: none; }
 #map-inspection[data-detail="true"] :is(#map-histogram-panel,#histogram-placement-page) { width: min(100%, 1120px); margin-inline: auto; }
 #app #map-inspection #layer-style-editor { font-size: var(--font-size-support); }
 #app #map-inspection #layer-style-editor > .layer-style-header { padding: 1px 0; background: transparent; margin-bottom: 0; }
