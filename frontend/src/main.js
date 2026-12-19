@@ -260,7 +260,7 @@ async function loadAppGlobalConfiguration() {
 }
 
 /**
- * Create the map and supply the floating panels that cover its canvas.
+ * Create the map, register the panels over its canvas and mount the map buttons.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
  * @return {ReturnType<typeof createSingleWorldMap>} The initialized application map.
@@ -269,10 +269,11 @@ function initializeMap(appGlobalConfiguration) {
     const panels = [document.getElementById("control-panel"), document.getElementById("map-inspection")];
     const leafletMap = createSingleWorldMap(L, appGlobalConfiguration, control => { basemapControl = control; }, panels);
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#show-unavailable-map-layers"));
-    // Leaflet prepends bottom controls. Keep Coordinates first, followed by Timeline and AskEO.
+    // Leaflet prepends bottom controls. Mount in reverse order so Legend leads the row.
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#ask-restore"));
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#open-map-timeline"));
     addMapCoordinateGuide(L, leafletMap);
+    addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"));
 
     const mapPositionElement = document.querySelector("#map-position");
     document.querySelector("#workbench-zoom-in").addEventListener("click", () => leafletMap.zoomIn());

@@ -125,6 +125,10 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     const header = requireElementRange("workbench-commands");
     const panel = requireElementRange("app-header");
     assert.match(panel.source, /id="collapse-panel"/);
+    assert.ok(panel.end < requireElementRange("eomap-tools-workbench").start,
+        "Hide panel must remain reachable when the data controls are locked");
+    assert.ok(/#app-header\s*\{[^}]*grid-row:\s*2\b[^}]*justify-self:\s*end/.test(STYLESHEET),
+        "Hide panel belongs at the end of the Map layers heading row");
     const status = requireElementRange("eomap-operational-status-region");
     const body = requireElementRange("eomap-operational-status-body");
     for (const id of ["app-title", "app-subtitle"]) {
@@ -539,7 +543,22 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
     );
 });
 
-test("Choose a tool opens one native directory ahead of the Back and Hide panel actions", () => {
+test("Legend leads the map buttons and live credits sit between the actions and basemap", () => {
+    const coordinates = COMPOSITION_SOURCE.indexOf("addMapCoordinateGuide(L, leafletMap)");
+    const legend = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"))');
+    assert.ok(coordinates >= 0 && legend > coordinates,
+        "Leaflet prepends each bottom button, so mount Legend after Coordinates");
+    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*2\b/.test(STYLESHEET),
+        "Leave the middle column for Leaflet's attribution links");
+    assert.ok(/\.eolab-basemap-control\s*\{[^}]*grid-column:\s*3\b/.test(STYLESHEET),
+        "The basemap selector belongs at the far right");
+    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*grid-row:\s*2\b/.test(STYLESHEET),
+        "When space runs out, give the credits their own full-width line");
+    assert.ok(!/#map-inspection\s*\{[^}]*margin-bottom:\s*var\(--map-row-space\)/.test(STYLESHEET),
+        "Minimized AskEO must not shift the inspection sheet over the credits");
+});
+
+test("Choose a tool opens one native directory with Hide panel first and Back after the heading", () => {
     const actions = requireElementRange("workspace-tool-actions");
     const dock = requireElementRange("map-inspection");
     assert.ok(actions.start > dock.start && actions.end < dock.end);
@@ -560,7 +579,9 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.match(chooser.source, /aria-label="Tools"/);
     assert.match(heading.source, /Choose a tool\s*<\/h2>/);
     assert.ok(heading.end < actions.start, "The directory heading belongs in the header");
-    assert.ok(chooser.end < back.start && back.end < requireElementRange("toggle-map-inspection-dock").start);
+    const hide = requireElementRange("toggle-map-inspection-dock");
+    assert.ok(chooser.end < dock.start && dock.start < hide.start && hide.end < heading.start);
+    assert.ok(heading.end < back.start && back.end < actions.start);
     for (const [id, mode, label, key] of [
         ["task-inspect-point", "pixel", "Inspect point", "1"],
         ["task-inspect-histogram", "box", "Raster histogram", "2"],
