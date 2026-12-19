@@ -710,8 +710,13 @@ test("histogram rescaling is opt-in, coalesced during input, and isolated to one
         h.controlsView.setPaletteName("viridis");
         h.controlsView.handlers.onPaletteChange();
         const summaries = h.controlsView.layerHistograms;
-        assert.deepEqual(summaries.find(layer => layer.key === other.entry.key).percentileSettings, settings,
-            "changing a palette unchecks matching and retains the edited view's slider positions");
+        assert.deepEqual(summaries.find(layer => layer.key === other.entry.key).percentileSettings,
+            {...settings, rescale: true}, "a new palette retains the edited copy's ongoing match");
+        clock.flush();
+        assert.equal(other.state.paletteName, "viridis");
+        h.controlsView.handlers.onStyleChange();
+        assert.equal(h.controlsView.layerHistograms.find(layer => layer.key === other.entry.key).percentileSettings.rescale,
+            false, "entering manual bounds fixes this copy's range");
         assert.equal(summaries.find(layer => layer.key === first.entry.key).percentileSettings.rescale, true);
     } finally { h.destroy(); }
 });
@@ -3823,6 +3828,17 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
         onTargetChange() {}, getDrawingAppearance: () => null,
     });
     const beforeNavigation = histogramOpens;
+    const originalReads = pairedReads;
+    pairedView.compare.click();
+    assert.equal(pairedView.distributions.hidden, false);
+    for (const axis of ["x", "y"]) {
+        const plotted = documentContext.querySelector("#distribution-" + axis).children
+            .filter(node => node.getAttribute("data-bin-index") !== null);
+        assert.equal(plotted.length, pairedView.statistics.histogram[axis + "MarginalCounts"].length);
+    }
+    pairedView.compare.click();
+    assert.equal(pairedView.distributions.hidden, true);
+    assert.equal(pairedReads, originalReads);
     editor.open(styleKey);
     assert.equal(editor.key, styleKey);
     assert.equal(editor.pairedHost.hidden, false);

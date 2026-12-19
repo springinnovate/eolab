@@ -101,16 +101,26 @@ export class RasterControlsView {
         this.#histogramView.enableActiveRasterActions();
     }
 
+    /** Set the single-layer subject without leaving the overview or changing a comparison.
+     * @param {string} key Retained raster identity.
+     * @param {string} label Copy name for a missing result.
+     * @return {void}
+     */
+    inspectHistogram(key, label) {
+        this.#histogramView.inspectHistogram(key, label);
+    }
+
     /**
      * Show applicable raster histograms or the reason the sampling box is empty.
      *
      * @param {Object[]} summaries Presentation-ready histogram summaries.
      * @param {string|null} activeKey Active retained raster key, or null.
      * @param {boolean} [allOutsideBox=false] Every participating source missed the box.
+     * @param {number} [omitted=0] Eligible copies beyond the automatic sampling limit.
      * @return {void}
      */
-    renderLayerHistograms(summaries, activeKey, allOutsideBox = false) {
-        this.#histogramView.renderLayerHistograms(summaries, activeKey, allOutsideBox);
+    renderLayerHistograms(summaries, activeKey, allOutsideBox = false, omitted = 0) {
+        this.#histogramView.renderLayerHistograms(summaries, activeKey, allOutsideBox, omitted);
     }
 
     /**

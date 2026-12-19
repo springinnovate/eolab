@@ -122,10 +122,16 @@ test("the sidebar keeps catalog and rendering diagnostics behind one footer acti
 });
 
 test("compact header owns branding and actions while alerts stay outside hidden details", () => {
-    const header = requireElementRange("app-header");
+    const header = requireElementRange("workbench-commands");
+    const panel = requireElementRange("app-header");
+    assert.match(panel.source, /id="collapse-panel"/);
+    assert.ok(panel.end < requireElementRange("eomap-tools-workbench").start,
+        "Hide panel must remain reachable when the data controls are locked");
+    assert.ok(/#app-header\s*\{[^}]*grid-row:\s*2\b[^}]*justify-self:\s*end/.test(STYLESHEET),
+        "Hide panel belongs at the end of the Map layers heading row");
     const status = requireElementRange("eomap-operational-status-region");
     const body = requireElementRange("eomap-operational-status-body");
-    for (const id of ["app-title", "app-subtitle", "collapse-panel"]) {
+    for (const id of ["app-title", "app-subtitle"]) {
         assert.match(header.source, new RegExp(`id="${id}"`));
     }
     assert.match(header.source, /class="panel-identity"/);
@@ -136,7 +142,7 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(hat.source, /<img src="\.\/src\/santa-hat\.svg" alt="Is it Christmas\? \(opens in a new tab\)"/);
     assert.match(STYLESHEET, /#app-title-hat\s*\{[^}]*position:\s*absolute/);
     assert.doesNotMatch(STYLESHEET, /#app-title-hat\s*\{[^}]*pointer-events:\s*none/);
-    assert.match(header.source, /class="panel-header-actions"/);
+    assert.match(panel.source, /class="panel-header-actions"/);
     assert.doesNotMatch(MARKUP, /Earth observation workspace|operational-status-heading/);
     assert.ok(header.end < status.start);
     for (const id of ["catalog-state-announcement", "rendering-state-announcement"]) {
@@ -232,7 +238,7 @@ test("the left style sheet works alongside the independently retained inspection
     assert.match(editor.source, /aria-labelledby="layer-style-title"/);
     assert.match(requireElementRange("close-layer-style").source, /aria-label="Close style editor"/);
     assert.match(inspection.source, /aria-label="Choose a tool"/);
-    assert.match(retained.source, /aria-label="Open panels"/);
+    assert.match(retained.source, /aria-label="Open views"/);
     assert.match(retained.source, /id="open-raster-series-dock"[\s\S]*?aria-controls="raster-series"/);
     assert.doesNotMatch(inspection.source, /popovertarget="workspace-tool-actions"/);
     assert.match(
@@ -395,6 +401,11 @@ test("histogram placement owns the single box editor and the map remains unobstr
     assert.match(requireElementRange("map-inspection-context").source, /\shidden\b/);
     assert.match(requireElementRange("raster-download-new").source, />Change area<\/button>/);
     const toolbar = requireElementRange("map-tools-toolbar");
+    const picker = requireElementRange("histogram-area-picker").source;
+    assert.match(picker, /<label[^>]*>\s*Area\s*<select id="histogram-area"/, "Area is a labeled dropdown");
+    assert.match(picker, /<label[^>]*>\s*Layer\s*<select id="histogram-polygon-layer"/);
+    assert.deepEqual([...requireElementRange("histogram-area").source.matchAll(/<option\b[^>]*>([^<]*)<\/option>/g)]
+        .map(match => match[1]), ["Sampling box", "Selected polygons", "Polygon layer"]);
     const box = requireElementRange("raster-map-box-controls");
     const placement = requireElementRange("histogram-placement-page");
     assert.ok(box.start > placement.start && box.end < placement.end, "the width slider starts on the placement page");
@@ -463,7 +474,7 @@ test("the panel switcher groups opened analysis views and pairs each view with i
         assert.match(close.source, /aria-label="Close [^"]+"/);
     }
     assert.doesNotMatch(requireElementRange("raster-series").source, /About Raster statistics|map-histogram-toolbar/);
-    assert.match(navigation.source, /Open panels/);
+    assert.match(navigation.source, /Open views/);
     for (const removed of ["map-click-navigation", "map-click-summary", "map-click-feature", "open-raster-series-histogram", "map-histogram-heading"]) {
         assert.equal(countMarkupId(removed), 0);
     }
@@ -476,7 +487,8 @@ test("histogram comparison is labeled at the top and paired results precede thei
     assert.match(requireElementRange("map-click-histogram").source,
         />Raster histogram</);
     const mode = requireElementRange("raster-bivariate-controls");
-    assert.match(mode.source, /<label><input type="checkbox"[^>]*> Compare in 2D<\/label>/);
+    assert.match(mode.source, /id="histogram-1d" aria-label="1D histogram" aria-pressed="true"/);
+    assert.match(mode.source, /id="histogram-2d" aria-label="Compare in 2D" aria-pressed="false"/);
     assert.match(mode.source, /aria-describedby="raster-bivariate-status"/);
     for (const id of ["raster-histogram-list", "raster-histogram", "raster-bivariate-statistics"]) {
         assert.ok(mode.end < requireElementRange(id).start, `${id} follows the comparison choice`);
@@ -531,7 +543,22 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
     );
 });
 
-test("Choose a tool opens one native directory ahead of the Back and Hide panel actions", () => {
+test("Legend leads the map buttons and live credits sit between the actions and basemap", () => {
+    const coordinates = COMPOSITION_SOURCE.indexOf("addMapCoordinateGuide(L, leafletMap)");
+    const legend = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"))');
+    assert.ok(coordinates >= 0 && legend > coordinates,
+        "Leaflet prepends each bottom button, so mount Legend after Coordinates");
+    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*2\b/.test(STYLESHEET),
+        "Leave the middle column for Leaflet's attribution links");
+    assert.ok(/\.eolab-basemap-control\s*\{[^}]*grid-column:\s*3\b/.test(STYLESHEET),
+        "The basemap selector belongs at the far right");
+    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*grid-row:\s*2\b/.test(STYLESHEET),
+        "When space runs out, give the credits their own full-width line");
+    assert.ok(!/#map-inspection\s*\{[^}]*margin-bottom:\s*var\(--map-row-space\)/.test(STYLESHEET),
+        "Minimized AskEO must not shift the inspection sheet over the credits");
+});
+
+test("Choose a tool opens one native directory with Hide panel first and Back after the heading", () => {
     const actions = requireElementRange("workspace-tool-actions");
     const dock = requireElementRange("map-inspection");
     assert.ok(actions.start > dock.start && actions.end < dock.end);
@@ -549,10 +576,12 @@ test("Choose a tool opens one native directory ahead of the Back and Hide panel 
     assert.match(chooser.source, /aria-controls="workspace-tool-actions"/);
     const back = requireElementRange("map-task-back");
     const heading = requireElementRange("task-directory-heading");
-    assert.match(chooser.source, /Choose a tool\s*<\/button>/);
+    assert.match(chooser.source, /aria-label="Tools"/);
     assert.match(heading.source, /Choose a tool\s*<\/h2>/);
     assert.ok(heading.end < actions.start, "The directory heading belongs in the header");
-    assert.ok(chooser.end < back.start && back.end < requireElementRange("toggle-map-inspection-dock").start);
+    const hide = requireElementRange("toggle-map-inspection-dock");
+    assert.ok(chooser.end < dock.start && dock.start < hide.start && hide.end < heading.start);
+    assert.ok(heading.end < back.start && back.end < actions.start);
     for (const [id, mode, label, key] of [
         ["task-inspect-point", "pixel", "Inspect point", "1"],
         ["task-inspect-histogram", "box", "Raster histogram", "2"],
@@ -594,7 +623,8 @@ test("the task panel owns its navigation and the map toolbar owns filter indicat
     assert.ok(toolbar.end < dock.start);
     for (const id of ["map-tool-chooser", "toggle-map-inspection-dock", "map-filter-indicators"]) {
         const control = requireElementRange(id);
-        const owner = id === "map-filter-indicators" ? toolbar : dock;
+        const owner = id === "map-tool-chooser" ? requireElementRange("workbench-commands") :
+            id === "map-filter-indicators" ? toolbar : dock;
         assert.ok(control.start > owner.start && control.end < owner.end);
         assert.equal(countMarkupId(id), 1);
     }

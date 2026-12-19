@@ -33,6 +33,7 @@ classes, shared store, command registry or coordinator.
 | Viewport and time | Map and Timeline · geographic view and observation or interval | Pan, zoom, time choice or explicit restore. Preserve geographic context through layout changes. |
 | Layout and visits | Workspace navigation · task, subject, place in the task, scroll and return location | Hide retains the visit. Close dismisses the surface. Skip closed or unavailable destinations on Back. |
 | Current object | Each collection · its own current Catalog item, layer key or run ID | Activation or explicit restore. Keep the key through refresh, rename and reorder. Clear it on removal. |
+| Selected layers | Map layers · temporary set of map copy keys and a range anchor | Scope for removal only. Prune excluded and removed keys. Clear on workspace replacement. Never save or publish membership. |
 | Inspection | Inspecting feature · object, feature, sample or run | An inspector that follows a collection tracks its current object. A named detail or result stays bound until changed, closed or invalidated. |
 | Feature selection | Vector or drawing owner · layer, source context and exact members | Replace, Add, Remove, Clear or selection Undo. Check compatibility when the source or filter changes. |
 | Command target | Invoker then operation owner · action, subject and return control | Capture on invocation or opening. Release on dismissal, transfer to the operation on execution, invalidate on loss of target. |
@@ -70,7 +71,8 @@ an input or activate a tool.
 | Interaction | Required change | Must remain unchanged |
 | --- | --- | --- |
 | Focus or expand a row | Focus or disclosure only | Current object, inspection and membership |
-| Activate a layer row | Make the copy current and update any inspector following it | Other collections, named tasks, visibility, feature selection and tool target |
+| Activate a layer name without modifiers | Make that copy current and select it alone. Update only an open inspector that follows compatible layers. | Open and hidden panels, active tool, gesture, visibility, feature selection and analysis inputs |
+| Modify layer selection | Change membership and focus the endpoint. | Current copy, histogram and comparison subjects, style target, map, feature selection and calculation inputs |
 | Open actions on another row | Bind the menu to that row | Current object, inspection, edits, geometry and gesture |
 | Toggle visibility or reorder | Update that copy's display or position and any declared live inputs | Map membership, explicit inclusion, selection and source rights |
 | Change analysis inclusion | Update that operation's inputs | Visibility, order and other operations |
@@ -79,6 +81,24 @@ an input or activate a tool.
 | Switch, rearrange, hide or close a view | Change layout or foreground visit | Place in retained work, valid drafts, active gesture, calculations and results |
 | View a result or switch between plot and table | Present the named result | Map mode, sample, inputs and execution count |
 | Go Back | Return to the previous valid visit. Restore a gesture only if the Back action names it in advance. | Edits, submitted work and Undo history |
+
+**Make a layer current.** Clicking a layer name never opens a tool or
+panel. With focus on a name, Up and Down make the adjacent copy current
+under the same rule. This applies to every raster, vector and drawing,
+including uploaded layers and calculation results.
+
+An open 1D histogram follows the current raster within the existing
+sample. Choosing a vector leaves the histogram on its named raster.
+Keep an open overview or comparison in place. Preserve both axes,
+ranges, sample, map extent, pinned style target and calculation inputs.
+Leave hidden panels hidden. Use explicit commands to open a histogram,
+edit a style or view layer details.
+
+**Separate navigation from reordering.** Only an explicit reorder
+interaction moves a layer. On the reorder handle, Space picks up the
+layer, Up and Down move it across rows and group boundaries, Space drops
+it and Esc cancels. Preserve the layer's identity, source and calculation
+bindings when its order changes.
 
 A hidden layer is still on the map. A missing outline cannot erase a
 selection. A filter determines matches. A selection identifies members.
@@ -91,6 +111,42 @@ named sampler and waits for the next gesture. The active mode, target
 and exit must be clear wherever the map accepts input. An exclusive mode
 must state which gestures it suspends. If a gesture becomes invalid, stop
 it, explain why and return to **Pan map** without choosing another target.
+
+### Selecting and removing map layers
+
+- Plain name activation and Up or Down set the current copy, selection
+  and anchor together. Tabbing only moves focus. Ctrl (Cmd on Mac) plus
+  click or Space toggles the focused copy and anchors the next range there.
+  Toggling off the last member leaves an empty selection. Esc clears
+  membership and the anchor without changing the current copy.
+- Shift+click and Shift+Up or Down replace membership with the inclusive
+  range from a fixed anchor. Add Ctrl or Cmd to extend an existing set.
+  With no anchor use the listed current copy, then the focused endpoint.
+  Recompute ranges in displayed order, skipping headings and Undo cards.
+  Search and **Only visible layers** drop excluded members and anchors.
+  Clearing a filter never silently reselects them. An unchecked layer
+  still counts if listed. Scrolling alone changes nothing.
+- **Remove** in the footer targets exactly the listed selection. Plain
+  Delete requires focus on a selected name. Ignore repeat, composition,
+  handled keys, text editing, dialogs and active reorder gestures. Geometry
+  shortcuts belong to the geometry surface. **More actions → Remove from
+  map** always targets its own copy. Shared viewers get no removal commands.
+- Capture the keys and check the whole set before detaching any copy.
+  Reject stale keys and unfinished edits. A drawing requiring a separate
+  save or download decision must be handled individually. Explain the
+  blocker and keep the entire set intact. Preserve each owner's checks.
+- Keep a surviving current copy. If removed, mark the next listed survivor,
+  then the previous, or clear current. This fallback never opens or retargets
+  an inspector. Leave surviving members selected. Focus the in-place Undo
+  for the command, then a neighboring name or the layer heading on expiry.
+  A row Undo returns focus to a restored name. Respect subsequent focus moves.
+- One command gets one four-second Undo. Retain each copy's identity,
+  stack position, visibility, appearance and filters. An Undo started in
+  time can finish later. Restore through each source owner, never overwrite
+  a re-added copy, report failures and retry only outstanding copies within
+  the deadline. Source loss cancels that copy. Workspace replacement
+  invalidates all pending restores. Release private copies only when no
+  retained layer or recoverable removal still needs them.
 
 ## Commands
 
@@ -157,6 +213,11 @@ Protect unsaved work before any command that would replace or destroy
 it. Offer to keep editing, discard or save where supported. A cancelled
 switch or failed save keeps the original.
 
+Keep one unsubmitted **Data tools** setup per open workspace. Browsing
+data, inspecting layers and viewing earlier results leave it intact.
+Protect edits before replacing it. This limit applies only to tool
+setup. Other editors, open views and submitted runs remain independent.
+
 Reopening the same tool and version resumes the retained draft from any
 route, even after leaving setup, unless a different binding was
 requested. Compare source, layer key where relevant, scope, predicate
@@ -195,6 +256,33 @@ exclusions and aggregation consistent across plots, tables and downloads.
 Distinguish same-date measurements and zero from NoData. Three polygons
 can yield one combined distribution per raster or three separately
 identified statistics. Switching views cannot change the calculation.
+
+### Raster investigation
+
+**Keep sampling rules local to each tool.** In **Raster statistics**,
+the visible raster set includes every eligible visible copy. Offer
+**Point**, **Sampling box** and **Vector layer**. Keep the chosen area
+and its inputs when changing presentations. For example, with 17 eligible
+visible rasters, all 17 belong in statistics even when the automatic
+histogram overview covers only the first 16 in map order. **Inspect point**
+and **Pixel picker** apply their own limits. Moving the pointer leaves
+the clicked point intact.
+
+**Keep display choices separate.** Showing a legend leaves layer
+visibility and analysis membership unchanged. Zooming a histogram
+changes the bins in view while preserving the sample and its denominator.
+
+**Preserve percentile matching when changing palettes.** If matching
+is on, the next valid sample updates the range using the chosen
+percentiles and the new palette. If it is off, changing palettes leaves
+the range fixed. Turning matching off holds the last applied range
+through later samples. Entering numeric bounds sets a manual range.
+
+**Compare in 2D** retains a separate range for each paired layer. Use
+the first valid paired percentiles to initialize each range. Keep it
+with its layer when swapping axes. Disabling matching for one axis
+keeps its last applied range and leaves the other axis alone. Leaving
+the comparison restores the ordinary layer styles.
 
 ## Asynchronous work and recovery
 

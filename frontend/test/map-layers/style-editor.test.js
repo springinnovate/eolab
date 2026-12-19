@@ -69,6 +69,23 @@ function fixture(canEditStyle = () => true) {
         setLayers(value) { layers = value; } };
 }
 
+test('following the current raster leaves a dismissed style editor closed', () => {
+    const h = fixture();
+    const host = h.doc.createElement('div');
+    h.editor.inspect('a', host, {openIfClosed: true});
+    assert.equal(h.root.hidden, false);
+    h.editor.close();
+    h.editor.inspect('a', host);
+    assert.equal(h.root.hidden, true);
+    h.editor.open('a', {host, focus: false});
+    assert.equal(h.root.hidden, false);
+    const separate = fixture();
+    separate.editor.open('b');
+    separate.editor.close();
+    separate.editor.inspect('a', separate.doc.createElement('div'));
+    assert.equal(separate.root.hidden, true, 'Changing rows must not reopen a dismissed standalone editor');
+});
+
 test('one editor keeps its layer identity through reorder and persists opacity on close', () => {
     const h = fixture();
     h.editor.open('a');

@@ -368,6 +368,25 @@ test("the Statistics menu follows each raster, groups equal values, and copies t
     view.renderLayerHistograms([first,second], first.key);
     assert.equal(menu.root.parentElement, card.root);
     const other = view.summaryCards.get("second");
+    view.inspectHistogram(second.key, second.label);
+    assert.equal(card.root.hidden, true);
+    assert.equal(other.root.hidden, false);
+    view.compare.click();
+    assert.equal(card.root.hidden, false);
+    assert.equal(other.root.hidden, false);
+    assert.equal(view.left.value, second.key);
+    assert.equal(view.right.value, first.key);
+    view.inspectHistogram(first.key, first.label);
+    assert.equal(view.choices.hidden, false, "Changing the current layer keeps the comparison open");
+    assert.deepEqual([view.left.value, view.right.value], [second.key, first.key]);
+    view.compare.click();
+    assert.equal(view.choices.hidden, true);
+    assert.equal(other.root.hidden, true);
+    assert.equal(menu.inputs.get("mean").checked, false, "The first layer keeps its own annotations");
+    view.overview.click();
+    view.inspectHistogram(second.key, second.label);
+    assert.equal(card.root.hidden, false, "The overview keeps all the sampled layers visible");
+    assert.equal(other.root.hidden, false);
     assert.equal(other.statisticsMenu.inputs.get("mean").checked, true);
     assert.equal(other.chart.querySelectorAll(".histogram-statistic-label").length, 3);
     assert.ok(other.chart.querySelectorAll(".histogram-statistic-label").some(target => target.getAttribute("data-statistic-label") === "mean+median"));
@@ -837,7 +856,8 @@ test("each histogram inspects percentiles immediately and keeps controls through
     const chartIndex = card.root.children.indexOf(card.chart);
     assert.equal(card.root.children[chartIndex - 1].className, "histogram-chart-toolbar");
     assert.equal(card.root.children[chartIndex + 1], card.axisControls.navigator.root);
-    assert.equal(card.root.children[chartIndex + 2], card.percentileControls.root);
+    assert.equal(card.root.children[chartIndex + 2].tagName.toLowerCase(), "details");
+    assert.equal(card.root.children[chartIndex + 2].children[1], card.percentileControls.root);
     assert.equal(card.root.children[0].textContent, first.label);
     const input = card.percentileControls.inputs.lower;
     input.focus();
@@ -860,11 +880,13 @@ test("each histogram inspects percentiles immediately and keeps controls through
     assert.equal(card.percentileControls.markers[0].color, "#000000");
     assert.equal(view.summaryCards.get("second"), other);
 
+    card.disclosure.open = true;
     const oldControls = card.percentileControls;
     view.renderLayerHistograms([{ ...applied, state: "loading", statistics: null, counts: null,
         canRescale: false, percentileMessage: "Updating this histogram…" }, second], "first");
     const pending = view.summaryCards.get("first");
     assert.equal(pending.chart, null);
+    assert.equal(pending.disclosure.open, true, "The open percentile controls stay visible during resampling");
     assert.equal(pending.percentileControls.inputs.lower.disabled, true);
     assert.equal(pending.percentileControls.rescaleInput.checked, true);
     assert.equal(pending.percentileControls.rescaleInput.disabled, false);
@@ -874,6 +896,12 @@ test("each histogram inspects percentiles immediately and keeps controls through
     pending.percentileControls.rescaleInput.checked = false;
     pending.percentileControls.rescaleInput.dispatchEvent(new Event("change"));
     assert.deepEqual(received.at(-1), { key: "first", settings: { ...settings, lower: 20, rescale: false } });
+    view.renderLayerHistograms([first, second], "second");
+    assert.equal(view.summaryCards.get("first").disclosure.open, true);
+    assert.equal(view.summaryCards.get("second").disclosure.open, false);
+    view.summaryCards.get("first").disclosure.open = false;
+    view.renderLayerHistograms([{ ...first, label: "Renamed" }, second], "first");
+    assert.equal(view.summaryCards.get("first").disclosure.open, false);
     view.unbind();
 });
 

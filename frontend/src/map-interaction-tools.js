@@ -223,6 +223,7 @@ export class MapInteractionTools {
         this.resumeButton.disabled = this.editing;
         for (const button of this.directoryButtons) {
             button.hidden = !this.isModeAvailable(button.dataset.taskMode);
+            button.setAttribute("aria-pressed", String(!this.editing && button.dataset.taskMode === mode));
             button.disabled = this.#panOnly || this.editing || button.hidden;
         }
         this.container.classList.toggle('is-lasso-active', mode === 'lasso' && !this.editing);
@@ -237,7 +238,7 @@ export class MapInteractionTools {
         this.status.textContent = this.editing ? 'Finish editing on the map to draw a lasso.' : this.selectionMessage || (this.layerSelect.value
             ? 'Touching a feature selects it. Release or cross your line to finish. Esc cancels.' : 'Add a vector layer to the map to use Lasso.');
         this.modeStatus.hidden = mode === 'lasso';
-        this.modeStatus.textContent = mode === 'box' ? 'Click the map to center the sampling box.' : 'Drag to move the map.';
+        this.modeStatus.textContent = mode === 'box' ? 'Click to sample · Alt + scroll to resize' : 'Drag to move the map.';
         if (mode === 'pixel') {
             this.modeStatus.textContent = [
                 rasterValues && 'Point at the map to pick pixel values.',

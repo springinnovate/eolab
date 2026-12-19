@@ -51,6 +51,11 @@ export class MapLayerStyleEditor {
         this.getVectorStyleTarget = getVectorStyleTarget;
         this.document = documentContext;
         this.root = documentContext.querySelector("#layer-style-editor");
+        this.sheetParent = this.root.parentElement;
+        this.pin = documentContext.querySelector("#pin-layer-style");
+        this.pin?.addEventListener("click", () => {
+            this.pin.setAttribute("aria-pressed", String(this.pin.getAttribute("aria-pressed") !== "true"));
+        });
         this.heading = documentContext.querySelector("#layer-style-heading");
         this.title = documentContext.querySelector("#layer-style-title");
         this.opacity = documentContext.querySelector("#layer-style-opacity");
@@ -67,7 +72,7 @@ export class MapLayerStyleEditor {
         this.onFilter = () => { if (this.key !== null) onFilterRequested(this.key); };
         this.filterButton?.addEventListener("click", this.onFilter);
         this.onClose = () => this.close();
-        this.onHidePanel = () => this.close({focusOpener: false});
+        this.onHidePanel = () => { if (!this.docked) this.close({focusOpener: false}); };
         this.hidePanel.addEventListener("click", this.onHidePanel);
         /** Leave Escape to a focused option so the native picker closes before the editor.
          * @param {KeyboardEvent} event Key pressed in the document.
@@ -96,15 +101,32 @@ export class MapLayerStyleEditor {
      * @return {void}
      */
     toggle(key) {
-        if (!this.root.hidden && this.key === key) this.close();
+        if (!this.docked && !this.root.hidden && this.key === key) this.close();
         else this.open(key);
+    }
+
+    /** Follow the histogram's raster while respecting a dismissed, separate or pinned editor.
+     * @param {string|null} key Inspected copy, or null if no style is available.
+     * @param {HTMLElement} host Visible inspection slot.
+     * @param {Object} [options] How to present the editor when opening the histogram.
+     * @param {boolean} [options.openIfClosed=false] Allow opening the editor on entry. Row changes only update it.
+     * @return {void}
+     */
+    inspect(key, host, {openIfClosed = false} = {}) {
+        if (this.root.hidden && !openIfClosed) return;
+        if (!this.root.hidden && !this.docked) return;
+        if (this.pin?.getAttribute("aria-pressed") === "true") key = this.key;
+        if (key === null) this.close({focusOpener: false});
+        else this.open(key, {host});
     }
 
     /** Show the retained layer's appearance beside the map panel.
      * @param {string} key Retained layer identity.
+     * @param {{host?:HTMLElement|null,focus?:boolean}} [options] Move focus for an explicit style command.
+     * Routine inspection docks the editor while retaining layer-list focus.
      * @return {void}
      */
-    open(key) {
+    open(key, {host = null, focus = !host} = {}) {
         if (!this.canEditStyle()) return;
         this.opener = this.document.activeElement;
         if (this.key !== key) {
@@ -112,12 +134,24 @@ export class MapLayerStyleEditor {
             this.isRaster = this.rasterViewer.openStyle(key);
             this.key = key;
         }
+        if (host && !this.docked) this.root.removeAttribute("popover");
+        if (!host && this.docked) {
+            this.sheetParent.append(this.root);
+            this.root.setAttribute("popover", "manual");
+            this.pin.setAttribute("aria-pressed", "false");
+        }
+        this.docked = Boolean(host);
+        if (host && this.root.parentElement !== host) host.append(this.root);
+        if (this.pin) this.pin.hidden = !host;
         this.root.hidden = false;
-        this.root.showPopover();
+        if (!host) this.root.showPopover();
         this.refresh();
         if (this.key === null) return;
         this.onTargetChange(key);
-        this.closeButton.focus({preventScroll: true});
+        if (focus) {
+            if (host) this.root.scrollIntoView({block: "nearest"});
+            this.closeButton.focus({preventScroll: true});
+        }
     }
 
     /** Refresh the displayed style from its owner after appearance, membership or permissions change.
@@ -221,7 +255,8 @@ export class MapLayerStyleEditor {
     close({ focusOpener = true } = {}) {
         if (this.root.hidden) return;
         const key = this.key;
-        this.root.hidePopover();
+        if (!this.docked) this.root.hidePopover();
+        this.pin?.setAttribute("aria-pressed", "false");
         this.root.hidden = true;
         this.onTargetChange(null);
         if (!focusOpener) return;

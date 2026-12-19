@@ -129,8 +129,8 @@ function drawRasterHistogramChart(
         `${provenance} band 1 histogram with ${counts.length} bins from ` +
         `${statistics.validSampleCount.toLocaleString()} valid values. ` +
         `Values range from ${formatRasterValue(statistics.sampleMinimum, valueUnit)} to ${formatRasterValue(statistics.sampleMaximum, valueUnit)}. ` +
-        `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
-        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` +
+        (statistics.percentiles ? `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
+        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` : "") +
         `Horizontal axis: ${formatRasterLabelWithUnit("Raster value", valueUnit)}${scales.offset === 0 ? "" : `, tick offset ${scales.offset}`}. ` +
         `Vertical axis: percentage of valid sampled pixels, from ${scales.yAxis.minimum} to ${scales.maximumPercent}%. ` +
         `X scale: ${scales.xAxis.scale}; Y scale: ${scales.yAxis.scale}. ` +

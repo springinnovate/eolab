@@ -70,6 +70,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {boolean} [collaborativeDrawing] Whether a layer link invites people to contribute polygons.
  * @property {HTMLElement} [detailsControl] Retained owner action replacing Catalog Info.
  * @property {(remove:()=>void)=>void} [requestRemoval] Let the owner offer a download before removing the layer.
+ * @property {()=>boolean} [canRemoveTogether] Whether this owner can skip the individual removal decision.
  * @property {HTMLElement} [primaryControl] Retained owner main action.
  * @property {HTMLElement} [controls] Retained owner controls below the action strip.
  */
@@ -139,14 +140,17 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(order:"name-ascending"|"name-descending"|"visible-first"|"layer-type")=>void} onSort Sort the drawing stack once.
  * @property {(key:string,name:string|null)=>void} onRename Set a layer's display name or pass null to restore its source name.
  * @property {(key: string) => void} onRemove Remove one retained layer.
+ * @property {(keys:string[],focusKey:string)=>void} onRemoveLayers Remove the exact set with one Undo at the initiating row.
  * @property {(removal:LayerRemoval, options?:{focusRestoredLayer?:boolean})=>void} onUndoRemove Restore a removed view, optionally keeping focus with the calling control.
  * @property {(removal:LayerRemoval)=>void} onDismissRemoval Close this card and forget its Undo.
  *
  * @typedef {Object} LayerRemoval
  * @property {{key:string,label:string}} snapshot Identity and name of the removed card.
+ * @property {string} [label] Counted description for one recoverable batch.
+ * @property {boolean} [batch] Whether several rows share the same recovery card.
  * @property {number} cardIndex Position in the list including other removal cards.
  * @property {string|null} error Source owner's explanation when restoration can be retried.
- * @typedef {{key:string,row:HTMLLIElement,undo:HTMLButtonElement,undoLabel:HTMLSpanElement,dismiss:HTMLButtonElement,error:HTMLElement,
+ * @typedef {{key:string,row:HTMLLIElement,scrollTop:number,name:HTMLSpanElement,undo:HTMLButtonElement,undoLabel:HTMLSpanElement,dismiss:HTMLButtonElement,error:HTMLElement,
  * groupId:string|undefined,detailsExpanded:boolean,legendExpanded:boolean}} RemovalCard
  *
  * @typedef {Object} LayerActions
@@ -154,7 +158,6 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {HTMLButtonElement} name Layer name button.
  * @property {HTMLButtonElement} more More actions button.
  * @property {boolean} expanded Whether the commands are visible.
- * @property {"name"|"more"} opener Button to refocus on Escape, even after the row is rebuilt.
  */
 
 /** Own the map layer-list elements and their direct event listeners. */
@@ -168,15 +171,42 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
+     * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
-    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere } = {}) {
+    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere, onCurrentLayerChange } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
         this.onLassoHere = onLassoHere;
+        this.onCurrentLayerChange = onCurrentLayerChange;
+        /** @type {string|null} Current map copy, independent of the active renderer and inspector subjects. */
+        this.currentLayerKey = null;
+        /** @type {Set<string>} Listed copies chosen for removal, independent of inspection. */
+        this.selectedKeys = new Set();
+        /** @type {string|null} Last unmodified activation or explicitly toggled name. */
+        this.selectionAnchor = null;
+        this.removeSelected = documentContext.querySelector("#map-layers-remove");
+        /** Remove the listed selection from the existing footer. @return {void} */
+        this.onRemoveSelected = () => this.#removeSelection();
+        if (this.removeSelected) {
+            this.removeSelected.hidden = !allowRemoval;
+            if (allowRemoval) this.removeSelected.addEventListener("click", this.onRemoveSelected);
+        }
+        this.search = documentContext.querySelector("#find-map-layer");
+        this.visibleOnly = documentContext.querySelector("#visible-layers-only");
+        this.filterRows = () => {
+            this.list.style.minHeight = "";
+            this.#filterRows();
+        };
+        this.toggleVisibleOnly = () => {
+            this.visibleOnly.setAttribute("aria-pressed", String(this.visibleOnly.getAttribute("aria-pressed") !== "true"));
+            this.filterRows();
+        };
+        this.search?.addEventListener("input", this.filterRows);
+        this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
@@ -287,6 +317,14 @@ export class MapLayerStackView {
         documentContext.defaultView?.addEventListener("resize", this.onTooltipResize);
     }
 
+    /** Check whether the original Undo still owns focus after async restoration.
+     * @param {LayerRemoval} removal Pending removal command.
+     * @return {boolean} Whether its card can hand focus to the restored name.
+     */
+    hasRemovalFocus(removal) {
+        return this.removalCards.get(removal)?.row.contains(this.documentContext.activeElement) ?? false;
+    }
+
     /**
      * Keep each removed layer's card in place and update its Undo, dismissal and retry controls.
      * @param {LayerRemoval[]} removals Outstanding removals in top-first card order.
@@ -302,18 +340,25 @@ export class MapLayerStackView {
         }
         this.dataRemoval.hidden = !latest;
         if (latest) {
+            const label = latest.label ?? latest.snapshot.label;
             this.dataRemoval.querySelector("span").textContent = latest.error ?? (latest === restoring
-                ? `Restoring ${latest.snapshot.label}…` : `Removed ${latest.snapshot.label} · Undo within 4 seconds`);
-            this.dataUndo.setAttribute("aria-label", `Undo removal of ${latest.snapshot.label}`);
+                ? `Restoring ${label}…` : `Removed ${label} · Undo within 4 seconds`);
+            this.dataUndo.setAttribute("aria-label", `Undo removal of ${label}`);
             this.dataUndo.setAttribute("aria-disabled", String(restoring !== null));
         }
         const cards = new Map();
         for (const removal of removals) {
             const card = this.removalCards.get(removal) ?? this.#createRemovalCard(removal);
             cards.set(removal, card);
+            if (removal.label && card.name.textContent !== removal.label) {
+                card.name.textContent = card.name.title = removal.label;
+                card.row.setAttribute("aria-label", `${removal.label} removed from map`);
+                card.undo.setAttribute("aria-label", `Undo removal of ${removal.label}`);
+                card.dismiss.setAttribute("aria-label", `Dismiss Undo for ${removal.label}`);
+            }
             if (restoring && this.documentContext.activeElement === card.undo) card.dismiss.focus({ preventScroll: true });
             card.undo.disabled = restoring !== null;
-            card.undoLabel.textContent = removal === restoring ? "Restoring…" : "Undo";
+            card.undoLabel.textContent = removal === restoring ? "Restoring…" : removal.batch ? "Undo (4 s)" : "Undo";
             card.error.textContent = removal.error === null ? "" : `Could not restore: ${removal.error}`;
             card.error.hidden = removal.error === null;
         }
@@ -321,8 +366,8 @@ export class MapLayerStackView {
             if (cards.has(removal)) continue;
             const rows = [...this.list.children];
             const index = rows.indexOf(card.row);
-            const next = rows[index + 1];
-            const neighbor = next ?? rows[index - 1];
+            const next = rows.slice(index + 1).find(row => !row.hidden);
+            const neighbor = next ?? rows.slice(0, index).reverse().find(row => !row.hidden);
             const transferFocus = card.row.contains(this.documentContext.activeElement);
             const {scrollTop, scrollHeight, clientHeight} = this.scrollContainer;
             // At the bottom, let the next row move up without the browser clamping scrollTop.
@@ -335,7 +380,9 @@ export class MapLayerStackView {
             card.row.remove();
             if (next && scrollTop > 0) this.scrollContainer.scrollTop = scrollTop;
             if (transferFocus) {
-                const target = neighbor?.querySelector('[data-layer-action="reorder"], [data-layer-action="dismiss-removal"]') ??
+                if (restoring === removal && removal.batch) this.scrollContainer.scrollTop = card.scrollTop;
+                const target = neighbor?.querySelector('[data-layer-action="name"]') ??
+                    neighbor?.querySelector('[data-layer-action="reorder"], [data-layer-action="dismiss-removal"]') ??
                     this.documentContext.querySelector("#map-layers-heading") ?? this.status;
                 target.focus({ preventScroll: true });
             }
@@ -353,14 +400,21 @@ export class MapLayerStackView {
      * @return {RemovalCard} Stable DOM controls and the original disclosure state.
      */
     #createRemovalCard(removal) {
-        const { key, label } = removal.snapshot;
+        const { key } = removal.snapshot;
+        const label = removal.label ?? removal.snapshot.label;
         const row = [...this.list.children].find(child => child.dataset.layerKey === key) ??
             this.documentContext.createElement("li");
         const bounds = row.getBoundingClientRect();
+        // Keep the viewport from clamping upwards when several bottom rows become one card.
+        const {scrollTop, clientHeight} = this.scrollContainer;
+        if (scrollTop > 0 && removal.batch) {
+            this.list.style.minHeight = `${Math.ceil(scrollTop + clientHeight)}px`;
+        }
         const removeButton = row.querySelector('[data-layer-action="remove"]');
         const removeButtonTop = removeButton ? removeButton.getBoundingClientRect().top - bounds.top : 0;
         const focusDismiss = removeButton?.matches(":focus:not(:focus-visible)");
-        const hadFocus = row.contains(this.documentContext.activeElement);
+        const hadFocus = row.contains(this.documentContext.activeElement) ||
+            (this.removeSelected && this.documentContext.activeElement === this.removeSelected);
         if (bounds.height > 0) row.style.height = `${bounds.height}px`;
         row.style.paddingBlockStart = `${removeButtonTop}px`;
         row.className = "raster-layer-row map-layer-removal";
@@ -388,7 +442,7 @@ export class MapLayerStackView {
             () => this.handlers?.onDismissRemoval(removal));
         row.replaceChildren(message, undo, dismiss);
         if (hadFocus) (focusDismiss ? dismiss : undo).focus({ preventScroll: true });
-        return { key, row, undo, undoLabel, dismiss, error, groupId: this.layers.find(layer => layer.key === key)?.group?.id,
+        return { key, row, scrollTop, name, undo, undoLabel, dismiss, error, groupId: this.layers.find(layer => layer.key === key)?.group?.id,
             detailsExpanded: this.details.get(key)?.expanded ?? false, legendExpanded: this.legends.get(key)?.expanded ?? false };
     }
 
@@ -412,6 +466,9 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.search?.removeEventListener("input", this.filterRows);
+        this.removeSelected?.removeEventListener("click", this.onRemoveSelected);
+        this.visibleOnly?.removeEventListener("click", this.toggleVisibleOnly);
         this.styleBrush?.destroy();
         this.styleBrush = null;
         this.#hideActionTooltip();
@@ -464,9 +521,17 @@ export class MapLayerStackView {
             row.dataset.layerKey && row.getBoundingClientRect().bottom > viewportTop
         ) : null;
         const anchorTop = anchor?.getBoundingClientRect().top;
+        const retainedKeys = new Set(layers.map(layer => layer.key));
+        if (this.currentLayerKey !== null && !retainedKeys.has(this.currentLayerKey)) {
+            const previous = this.layers.findIndex(layer => layer.key === this.currentLayerKey);
+            const listed = new Set(layers.filter(layer => this.#matchesList(layer)).map(layer => layer.key));
+            const nearest = [...this.layers.slice(previous + 1), ...this.layers.slice(0, previous).reverse()];
+            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? null;
+        } else if (this.currentLayerKey === null && !this.layers.length) {
+            this.currentLayerKey = activeKey;
+        }
         this.layers = layers;
         this.activeKey = activeKey;
-        const retainedKeys = new Set(layers.map(layer => layer.key));
         if (this.renameEditor && !retainedKeys.has(this.renameEditor.key)) this.renameEditor = null;
         for (const key of this.legends.keys()) {
             if (!retainedKeys.has(key)) this.legends.delete(key);
@@ -528,6 +593,7 @@ export class MapLayerStackView {
             row.prepend(heading);
         });
         this.list.replaceChildren(...display.map(card => card.row));
+        this.#filterRows();
         // Moving the form into a rebuilt row closes its native popover.
         this.renameEditor?.form.showPopover();
         if (this.lasso.key !== null) this.setLassoTarget(this.lasso.key, this.lasso.keys, this.lasso.count);
@@ -541,10 +607,12 @@ export class MapLayerStackView {
                 this.scrollContainer.scrollTop = scrollTop;
             }
         }
-        if (retainRemovalFocus && !requestedFocus) focusedControl.focus({ preventScroll: true });
-        else if (retainLocalFocus) focusedControl.focus({ preventScroll: true });
+        if (retainRemovalFocus && !requestedFocus) {
+            focusedControl.focus({ preventScroll: true });
+            if (!preserveViewport && !this.restoringCard) focusedControl.scrollIntoView?.({block: "nearest"});
+        } else if (retainLocalFocus) focusedControl.focus({ preventScroll: true });
         else if (retainedFocus !== null) {
-            const action = this.styleBrush ? "style-target" : retainedFocus.action;
+            const action = this.styleBrush ? "style-target" : requestedFocus?.action === "remove" ? "name" : retainedFocus.action;
             let focusTarget = focusTargets.get(`${retainedFocus.key}\u0000${action}`);
             if (!focusTarget || focusTarget.disabled) {
                 focusTarget = focusTargets.get(
@@ -562,6 +630,7 @@ export class MapLayerStackView {
             const details = this.details.get(retainedFocus.key);
             if (details?.panel.contains(focusTarget)) this.#toggleDetails(retainedFocus.key, true);
             focusTarget?.focus({ preventScroll: preserveViewport || retainedFocus.action === "remove" });
+            if (requestedFocus?.action === "remove") focusTarget?.scrollIntoView?.({block: "nearest"});
         }
         this.styleBrush?.refresh();
     }
@@ -600,11 +669,13 @@ export class MapLayerStackView {
     /**
      * Describe every retained layer, including hidden layers, in the heading.
      *
-     * @param {Array<{datasetKind:"raster"|"vector"|"annotation"}>} layers Current layer
+     * @param {Array<{datasetKind:"raster"|"vector"|"annotation", visible:boolean}>} layers Current layer
      * presentation snapshots supplied by their owning adapters.
      * @return {void}
      */
     #renderCounts(layers) {
+        const visible = this.documentContext.querySelector("#visible-layer-count");
+        if (visible) visible.textContent = layers.filter(layer => layer.visible).length + " visible";
         this.counts.textContent = String(layers.length);
         this.counts.title = `${layers.length} map layer${layers.length === 1 ? "" : "s"}`;
 
@@ -723,6 +794,7 @@ export class MapLayerStackView {
         row.dataset.layerKey = layer.key;
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
+        row.classList.toggle("is-current", this.currentLayerKey === layer.key);
         row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
@@ -747,7 +819,7 @@ export class MapLayerStackView {
         visibility.title = `${layer.visible ? "Hide" : "Show"} ${layer.label} on the map`;
         visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
-        const details = this.#buildDetails(layer, focusTargets);
+        const details = this.#buildDetails(layer, focusTargets, accessibleName);
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
         title.append(details.name);
@@ -787,7 +859,7 @@ export class MapLayerStackView {
             title.append(roleBadge);
         }
         const layerActions = details.panel;
-        const stylePreview = this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
+        const stylePreview = this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
             () => this.handlers?.onZoom(layer.key), focusTargets);
         const informationLabel = "Layer details";
@@ -866,7 +938,10 @@ export class MapLayerStackView {
             const addView = this.#button(
                 layer.addingView ? "Duplicating…" : actionLabel,
                 `${actionLabel}: ${accessibleName}`, layer.key, "add-view",
-                () => this.handlers?.onAddView(layer.key), focusTargets,
+                () => {
+                    this.#toggleDetails(layer.key, false);
+                    this.handlers?.onAddView(layer.key);
+                }, focusTargets,
             );
             addView.disabled = layer.addingView === true;
             layerActions.append(addView);
@@ -918,8 +993,7 @@ export class MapLayerStackView {
         if (layer.controls) details.panel.append(layer.controls);
         if (this.allowRemoval) {
             /** Remove this map view and offer Undo in its row. @return {void} */
-            const remove = () => { this.handlers?.onRemove(layer.key); };
-            const removeFromMap = () => layer.requestRemoval ? layer.requestRemoval(remove) : remove();
+            const removeFromMap = () => this.#removeOne(layer);
             row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
                 "remove", removeFromMap, focusTargets));
             const menuRemove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
@@ -1011,12 +1085,156 @@ export class MapLayerStackView {
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
     }
 
-    /** Give the layer name and More button one actions panel and restore its state after a refresh.
+    /** Filter the displayed rows without modifying map visibility or sample membership.
+     * @return {void}
+     */
+    #filterRows() {
+        const listed = new Set();
+        for (const layer of this.layers) {
+            const row = this.layerRows.get(layer.key).row;
+            row.hidden = !this.#matchesList(layer);
+            if (!row.hidden) listed.add(layer.key);
+        }
+        for (const key of this.selectedKeys) {
+            if (!listed.has(key)) this.selectedKeys.delete(key);
+        }
+        if (!listed.has(this.selectionAnchor)) this.selectionAnchor = null;
+        this.#showSelection();
+        const empty = this.documentContext.querySelector("#no-matching-layers");
+        if (empty) empty.hidden = !this.layers.length || listed.size > 0;
+    }
+
+    /** Check inclusion in the list independently of map drawing and scroll position.
+     * @param {MapLayerStackSnapshot} layer Retained copy.
+     * @return {boolean} Whether list commands can reach this row.
+     */
+    #matchesList(layer) {
+        const term = this.search?.value?.trim().toLowerCase();
+        const visibleOnly = this.visibleOnly?.getAttribute("aria-pressed") === "true";
+        return (!visibleOnly || layer.visible) && (!term ||
+            [layer.label, layer.group?.label, layer.typeLabel].join(" ").toLowerCase().includes(term));
+    }
+
+    /** Update membership cues without rebuilding the list or notifying scientific tools.
+     * @return {void}
+     */
+    #showSelection() {
+        if (!this.allowRemoval) return;
+        for (const [key, entry] of this.details) {
+            const selected = this.selectedKeys.has(key);
+            entry.name.setAttribute("aria-pressed", String(selected));
+            this.layerRows.get(key).row.classList.toggle("is-selected", selected);
+        }
+        const count = this.selectedKeys.size;
+        if (this.removeSelected) {
+            this.removeSelected.disabled = count === 0;
+            this.removeSelected.textContent = count ? `Remove ${count}` : "Remove";
+            this.removeSelected.setAttribute("aria-label", count
+                ? `Remove ${count} selected layer${count === 1 ? "" : "s"} from map` : "Remove selected layers from map");
+        }
+    }
+
+    /** Forget temporary membership when leaving the workspace or pressing Escape.
+     * @return {void}
+     */
+    clearLayerSelection() {
+        this.selectedKeys.clear();
+        this.selectionAnchor = null;
+        this.#showSelection();
+    }
+
+    /** Request the owner's individual confirmation for the original copy.
+     * @param {MapLayerStackSnapshot} layer Chosen map copy.
+     * @return {void}
+     */
+    #removeOne(layer) {
+        /** Forward the original key only while the copy remains present. @return {void} */
+        const remove = () => {
+            if (this.layerRows.has(layer.key)) this.handlers?.onRemove(layer.key);
+        };
+        if (layer.requestRemoval) layer.requestRemoval(remove);
+        else remove();
+    }
+
+    /** Send only the listed selection to removal and preserve individual owner decisions.
+     * @param {string} [focusKey] Selected name that received Delete.
+     * @return {void}
+     */
+    #removeSelection(focusKey) {
+        if (!this.allowRemoval || this.keyboardDrag || this.pointerDrag || this.renameEditor) return;
+        const selected = this.layers.filter(layer => this.selectedKeys.has(layer.key) && this.#matchesList(layer));
+        if (!selected.length || selected.length !== this.selectedKeys.size) return;
+        if (selected.length === 1) return this.#removeOne(selected[0]);
+        const protectedLayer = selected.find(layer => layer.requestRemoval && !layer.canRemoveTogether?.());
+        if (protectedLayer) {
+            this.setStatus(`Remove ${protectedLayer.label} individually to review its download options. No layers removed.`, {reveal: true});
+            return;
+        }
+        const top = this.scrollContainer.getBoundingClientRect().top;
+        const anchor = focusKey ?? selected.find(layer =>
+            this.layerRows.get(layer.key).row.getBoundingClientRect().top >= top)?.key ?? selected.at(-1).key;
+        this.handlers?.onRemoveLayers(selected.map(layer => layer.key), anchor);
+    }
+
+    /** Toggle one copy or select a range without activating its endpoint.
+     * @param {MapLayerStackSnapshot} layer Clicked or keyboard endpoint.
+     * @param {MouseEvent|KeyboardEvent} event Gesture carrying range and additive modifiers.
+     * @return {void}
+     */
+    #selectLayer(layer, event) {
+        if (!this.allowRemoval) return;
+        const key = layer.key;
+        if (event.shiftKey) {
+            const keys = this.layers.filter(item => !this.layerRows.get(item.key).row.hidden).map(item => item.key);
+            this.selectionAnchor ??= keys.includes(this.currentLayerKey) ? this.currentLayerKey : key;
+            const start = keys.indexOf(this.selectionAnchor), end = keys.indexOf(key);
+            if (!event.ctrlKey && !event.metaKey) this.selectedKeys.clear();
+            for (const member of keys.slice(Math.min(start, end), Math.max(start, end) + 1)) this.selectedKeys.add(member);
+        } else {
+            this.selectionAnchor = key;
+            if (!this.selectedKeys.delete(key)) this.selectedKeys.add(key);
+        }
+        this.#showSelection();
+        this.#focusName(key);
+    }
+
+    /** Keep the name in view without scrolling the map or moving the current marker.
+     * @param {string} key Endpoint copy.
+     * @return {void}
+     */
+    #focusName(key) {
+        const name = this.details.get(key)?.name;
+        name?.focus({preventScroll: true});
+        name?.scrollIntoView?.({block: "nearest"});
+    }
+
+    /** Make a copy current and retain keyboard focus on its name through synchronous redraws.
+     * @param {MapLayerStackSnapshot} layer Map copy chosen by name or keyboard.
+     * @return {void}
+     */
+    #makeCurrent(layer) {
+        this.currentLayerKey = layer.key;
+        if (this.allowRemoval) {
+            this.selectedKeys = new Set([layer.key]);
+            this.selectionAnchor = layer.key;
+            this.#showSelection();
+        }
+        for (const [key, entry] of this.details) {
+            if (entry.expanded) this.#toggleDetails(key, false);
+            entry.name.setAttribute("aria-current", String(key === layer.key));
+            this.layerRows.get(key)?.row.classList.toggle("is-current", key === layer.key);
+        }
+        this.onCurrentLayerChange?.(layer);
+        this.#focusName(layer.key);
+    }
+
+    /** Keep the current layer separate from the copy's More actions disclosure.
      * @param {MapLayerStackSnapshot} layer Retained layer that owns the menu.
      * @param {Map<string,Element>} focusTargets Controls keyed for focus restoration.
-     * @return {LayerActions} Panel and both buttons that toggle it.
+     * @param {string} accessibleName Copy name with a position when duplicate labels need disambiguation.
+     * @return {LayerActions} Panel, layer name and More actions button.
      */
-    #buildDetails(layer, focusTargets) {
+    #buildDetails(layer, focusTargets, accessibleName) {
         const previous = this.details.get(layer.key);
         const panel = this.documentContext.createElement("div");
         panel.className = "map-layer-details";
@@ -1024,21 +1242,43 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         const label = `More actions for ${layer.label}`;
         panel.setAttribute("aria-label", label);
-        /** Toggle this layer's actions and remember where Escape should return focus.
-         * @param {"name"|"more"} opener Button the user activated.
-         * @return {void}
-         */
-        const toggleActions = opener => {
-            state.opener = opener;
-            this.#toggleDetails(layer.key, !state.expanded);
-        };
-        const name = this.#button(layer.label, `${layer.label} · More actions`, layer.key, "name",
-            () => toggleActions("name"), focusTargets);
+        const name = this.#button(layer.label, `Make ${accessibleName} current`, layer.key, "name",
+            event => {
+                if (event.shiftKey || event.ctrlKey || event.metaKey) this.#selectLayer(layer, event);
+                else this.#makeCurrent(layer);
+            }, focusTargets);
         name.className = "raster-layer-name";
-        const more = this.#button("•••", label, layer.key, "details", () => toggleActions("more"), focusTargets);
-        for (const button of [name, more]) button.setAttribute("aria-controls", panel.id);
+        name.setAttribute("aria-current", String(this.currentLayerKey === layer.key));
+        if (this.allowRemoval) name.setAttribute("aria-keyshortcuts", "Delete Control+Space Meta+Space Shift+ArrowUp Shift+ArrowDown");
+        name.addEventListener("keydown", event => {
+            if (event.defaultPrevented || event.isComposing || event.altKey || this.keyboardDrag || this.pointerDrag ||
+                this.renameEditor || this.documentContext.querySelector("dialog[open]:modal")) return;
+            const toggle = event.ctrlKey || event.metaKey;
+            if (event.key === "Delete" || event.key === "Escape" || (event.key === " " && toggle)) {
+                if (!this.allowRemoval || (event.key !== " " && (toggle || event.shiftKey))) return;
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.repeat) return;
+                if (event.key === "Escape") this.clearLayerSelection();
+                else if (event.key === " ") this.#selectLayer(layer, event);
+                else if (this.selectedKeys.has(layer.key)) this.#removeSelection(layer.key);
+                return;
+            }
+            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+            if (toggle && !event.shiftKey) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const rows = this.layers.filter(item => !this.layerRows.get(item.key).row.hidden);
+            const next = rows[rows.findIndex(item => item.key === layer.key) + (event.key === "ArrowUp" ? -1 : 1)];
+            if (!next) return;
+            if (event.shiftKey) this.#selectLayer(next, event);
+            else this.#makeCurrent(next);
+        });
+        const more = this.#button("•••", label, layer.key, "details",
+            () => this.#toggleDetails(layer.key, !state.expanded), focusTargets);
+        more.setAttribute("aria-controls", panel.id);
         const state = {
-            name, more, panel, opener: previous?.opener ?? "more",
+            name, more, panel,
             expanded: previous?.expanded ?? (this.restoringCard?.key === layer.key && this.restoringCard.detailsExpanded),
         };
         this.details.set(layer.key, state);
@@ -1048,7 +1288,7 @@ export class MapLayerStackView {
                 event.preventDefault();
                 event.stopPropagation();
                 this.#toggleDetails(layer.key, false);
-                state[state.opener].focus({ preventScroll: true });
+                state.more.focus({ preventScroll: true });
             }
         });
         return state;
@@ -1064,7 +1304,7 @@ export class MapLayerStackView {
         const state = this.details.get(key);
         if (!state) return;
         state.expanded = expanded;
-        for (const button of [state.name, state.more]) button.setAttribute("aria-expanded", String(expanded));
+        state.more.setAttribute("aria-expanded", String(expanded));
         state.panel.hidden = !expanded;
         if (expanded) {
             for (const [otherKey, other] of this.details) {
@@ -1079,7 +1319,7 @@ export class MapLayerStackView {
      */
     layerPalette(key) {
         const layer = this.layers.find(item => item.key === key);
-        return layer ? this.#buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
+        return layer ? this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
     }
 
     /** Show the lasso target or a switch action on eligible vector rows without rebuilding the list.
@@ -1405,7 +1645,7 @@ export class MapLayerStackView {
         handle.type = "button";
         handle.className = "map-layer-drag-handle";
         handle.textContent = "⠿";
-        handle.title = "Drag to reorder or click to choose a position. Keyboard: Space, arrow keys, Space.";
+        handle.title = "Drag to reorder or press Space, use the arrow keys and press Space to drop.";
         handle.dataset.layerKey = layer.key;
         handle.dataset.layerAction = "reorder";
         const keyboardPickedUp = this.keyboardDrag?.key === layer.key;
@@ -1439,9 +1679,6 @@ export class MapLayerStackView {
         handle.addEventListener("lostpointercapture", (event) =>
             this.#finishPointerDrag(event, true, handle)
         );
-        handle.addEventListener("click", event => {
-            if (event.detail === 0 && !this.keyboardDrag) this.#choosePosition(layer.key, index);
-        });
         handle.addEventListener("keydown", (event) =>
             this.#handleReorderKey(event, layer, index, layerCount, row, handle)
         );
@@ -1525,41 +1762,7 @@ export class MapLayerStackView {
         this.#clearDragClasses();
         if (!cancelled && drag.targetIndex !== drag.sourceIndex) {
             this.handlers?.onReorder(drag.key, drag.targetIndex);
-        } else if (!cancelled) {
-            this.#choosePosition(drag.key, drag.sourceIndex);
         }
-    }
-
-    /** Let a user choose an absolute drawing position from the same grip used for dragging.
-     * @param {string} key Retained view key.
-     * @param {number} index Current top-first position.
-     * @return {void}
-     */
-    #choosePosition(key, index) {
-        if (this.layers.length < 2) return;
-        const { panel } = this.details.get(key);
-        this.#toggleDetails(key, true);
-        let select = panel.querySelector(".layer-position select");
-        if (!select) {
-            const label = this.documentContext.createElement("label");
-            label.className = "layer-position";
-            label.append("Layer position ");
-            select = this.documentContext.createElement("select");
-            for (const [position, layer] of this.layers.entries()) {
-                const option = this.documentContext.createElement("option");
-                option.value = String(position);
-                option.textContent = `${position + 1} · ${layer.label}`;
-                select.append(option);
-            }
-            select.value = String(index);
-            select.addEventListener("change", () => {
-                this.handlers.onReorder(key, Number(select.value));
-                this.revealLayer(key);
-            });
-            label.append(select);
-            panel.prepend(label);
-        }
-        select.focus();
     }
 
     /**
@@ -1680,13 +1883,13 @@ export class MapLayerStackView {
     }
 
     /**
-     * Draw the current color key inside the Style button, including fixed styles.
+     * Draw the copy’s current color key for its row or the inspection header.
      * Class keys include every class color; full symbols and labels are in Legend.
      * @param {LayerLegend|null} legend Adapter-owned appearance.
      * @param {number} opacity Effective whole-layer opacity.
      * @return {HTMLSpanElement|null} Visible key, or null when the adapter has no legend.
      */
-    #buildLegendKey(legend, opacity) {
+    buildLegendKey(legend, opacity) {
         if (!legend) return null;
         const key = this.documentContext.createElement("span");
         key.className = "map-layer-color-key";
@@ -1777,7 +1980,7 @@ export class MapLayerStackView {
         if (!state) return;
         const opacity = layer.effectiveOpacity ?? layer.opacity;
         if (state.preview) {
-            const preview = this.#buildLegendKey(layer.legend, opacity);
+            const preview = this.buildLegendKey(layer.legend, opacity);
             state.preview.replaceChildren(...preview.children);
         }
         const contents = buildLegendContents(this.documentContext, layer.legend, opacity);

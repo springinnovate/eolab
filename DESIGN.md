@@ -6,6 +6,7 @@ know **what will change, which objects it affects, when it takes effect
 and how to recover**.
 
 [Application model](#application-model) ·
+[Information architecture](#information-architecture) ·
 [Workspace priorities and information density](#workspace-priorities-and-information-density) ·
 [Visual rules](#visual-rules) · [Implementation boundaries](#implementation-boundaries) ·
 [Foundational roles](#foundational-roles) · [Compositions](#compositions)
@@ -55,6 +56,39 @@ does not justify an application mode or top-level destination. For
 example, someone can open a dataset from the Catalog panel in a full
 view, then browse other sources in the panel without changing the open
 dataset, map layers or calculation inputs.
+
+## Information architecture
+
+Organize the workbench around the objects people use. A dataset can
+have several observations. A source or observation can have several
+independently styled map layers. A tool setup names inputs and scope.
+A submitted run owns its settings and outputs. A raster or vector
+output can become a layer or a compatible input to another operation.
+
+| Starting point | What belongs here |
+| --- | --- |
+| **Add data** beside **Map layers** | Browse the Catalog, uploads, drawings and shared layers. Open dataset details independently of adding a layer. |
+| **Map layers** and the map | Organize copies, control visibility and inspect a layer. Keep actions for a feature, selection or sample with that subject. Provide a route from a copy to its source or producing run. |
+| Top commands and **Tools** | Put frequent actions at the top. Offer a searchable list of available tools without requiring a selection. Include the **Data tools** library for calculations and models. A contextual shortcut opens the same operation with a named target. |
+| **Open views** | Return directly to a named subject, including the unfinished setup. Keep the list available on demand. |
+| **View runs** | Find submitted work, recover from a failure and revisit settings or outputs even after a result view closes. |
+| Map and object commands | Keep publishing with the map, sharing a layer with that layer and saving an edit with its editor. Show the audience, included data and any limits on reopening it. |
+
+Present raster and vector choices by the input the operation needs.
+Show where the data came from, including the Catalog, an upload or a
+run, when it helps distinguish choices or explains access or expiry.
+Keep eligibility with the operation and source owners. Opening a layer
+does not extend its lifetime or grant permission to share it.
+
+Keep comparisons with the scientific operation that gives them meaning.
+For example, **Compare in 2D** pairs raster cells, **Compare features**
+compares selected records and **Raster statistics** can compare
+observations over time. Expanding a plot or table keeps its subject,
+sample and units. A comparison needs no separate application mode.
+
+Use the same organization for the full application and the permitted
+subset in a published map. Keep system status and authenticated site
+administration under their existing access rules.
 
 ## Workspace priorities and information density
 
@@ -118,9 +152,11 @@ displacing the inspector.
 
 Open a map with several dozen layers across multiple datasets, a mixture
 of visible and hidden copies, several open activities and an unfinished
-calculation. Scroll into the stack. Alternate between nearby rasters over
-the same area, toggle visibility, check histograms and statistics, adjust
-one copy's style, pan and zoom, then repeat.
+calculation. Scroll into the stack. Click raster and vector names and use
+Up and Down. Check that the current row is clear and the map stays in
+place with no tool or panel opening. Then open a histogram explicitly.
+Alternate between nearby rasters over the same area, toggle visibility,
+check statistics, adjust one copy's style, pan and zoom, then repeat.
 
 Check that each change is possible with the map and stack in view. The
 user should not have to recover a lost row, reposition the map or reopen
@@ -128,6 +164,28 @@ the same inspection controls between layers. Check that the evidence
 identifies the right layer and area. Open a detailed comparison, return
 to the latest map extent and place in the stack, then resume the setup
 with its inputs intact.
+
+Check these controls in the affected parts of the workflow. Keep
+occasional controls available on demand so they do not take space from
+the map and stack throughout the investigation.
+
+| Task | What a person must be able to reach |
+| --- | --- |
+| Organize layers | Rename, restore the original name, duplicate, remove, Undo, zoom to a layer and sort. Move a layer across groups by dragging or using the keyboard. Omit the numbered position picker. |
+| Inspect a location | Read the **Pixel picker** while hovering. Use **Inspect point** to see pixel values and intersecting features, inspect attributes, step through overlaps and zoom to a feature. |
+| Choose a histogram area | Resize a **Sampling box** by slider, exact width or Alt+scroll. Choose **Selected polygons** or a **Polygon layer** and see the active filter and count. |
+| Inspect distributions | Scan the multi-layer overview, retry a failed layer and inspect a distribution. Show bin width, Linear, Log and Auto scales, range zoom and reset, percentiles and filters. Toggle and copy minimum, mean, median and maximum on the plot. |
+| Compare rasters | Reach **Compare in 2D** from the histogram. Read paired bins, marginal distributions and the color key. Identify and swap axes, inspect a map point and expand the comparison. |
+| Analyze measurements | Edit formulas and multiple statistics, examine a time series, adjust plot options, rank results, read the underlying table and download CSV. |
+
+In **Map layers**, keep the current marker, selected row treatment and
+keyboard focus ring distinguishable when all three coincide. A selection
+can span rows while a histogram stays on a different, current raster.
+Use the existing footer for a counted **Remove** command. Keep **Show all**
+and **Hide all** scoped to the whole stack. Retain individual removal in
+**More actions** and omit a permanent × on desktop rows. Use one compact
+Undo for the set. Check the same dense stack before and after selection,
+removal and recovery for stable row height, scroll position and map size.
 
 ### Hierarchy and placement
 
@@ -315,7 +373,7 @@ can be satisfied by native markup, a local view or a shared implementation.
 | Role | Control conventions |
 | --- | --- |
 | `ObjectTree` | Browse identifiable objects. Keep current row, focus, expansion and membership separate. For a tree, Up/Down move, Right expands or enters and Left collapses or returns to the parent. Preserve native navigation in flat lists. |
-| `ReorderHandle` | Move one item in a meaningful order. Provide Move up and Move down, support cancellation and announce the new position. Avoid ambiguous moves in a filtered projection. |
+| `ReorderHandle` | Provide a visible grip with keyboard reordering. Show the destination, support cancellation and announce the new position. In Map layers use drag and keyboard only for manual moves. In other lists provide Move up and Move down. Avoid ambiguous moves in a filtered projection. |
 | `DataTable` | Compare records in aligned columns. Name headers and units, right-align numbers and expose sort state where sortable. Preserve row identity. Make full values and actions keyboard accessible. |
 | `PropertyList` | Read named facts about one object. Keep long values available and selectable. Distinguish unavailable values from measured zero. |
 | `RichText` | Present structured text with headings, lists, links, tables and code. Wrap long content. Preserve reading position as answers arrive. |
@@ -366,7 +424,7 @@ replace a source, a calculation or a lifecycle contract.
 
 | Pattern | Presentation |
 | --- | --- |
-| `Legend` | Explain symbols, units and class boundaries. Keep zero, NoData, Unmapped values, Other and No value distinct where applicable. Make editing a separate action. |
+| `Legend` | Identify the layer and explain its symbols, range, units and class boundaries. Keep zero, NoData, Unmapped values, Other and No value distinct where applicable. Provide a compact key during inspection and an on-demand legend for chosen layers. Keep both readable without opening a style editor. |
 | `PlotFrame` | Label axes, series and units. Make values available by keyboard as well as pointer. Preserve sample identity, gaps and precision. Separate incompatible units. |
 | `Histogram` | Identify sample area, bin edges, counts, exclusions and units. Distinguish zoom, inspecting a bin, changing cutoffs and resampling. |
 | `ResultView` | Show the named sample or run, scope, status and presentation. Indicate a previous result during refresh. |

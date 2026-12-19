@@ -1604,7 +1604,9 @@ export function initializeRasterViewer(
             ? activeLayerKey
             : null;
         const allOutsideBox = records.length > 0 && summaries.length === 0;
-        controlsView.renderLayerHistograms(summaries, activeRetainedKey, allOutsideBox);
+        const omitted = followsVisibleLayers && !bivariateMode.active ?
+            Math.max(0, visibleStatisticsRecords().length - MAXIMUM_VISIBLE_RASTER_HISTOGRAMS) : 0;
+        controlsView.renderLayerHistograms(summaries, activeRetainedKey, allOutsideBox, omitted);
         publishHistogramPresentation();
     }
 
@@ -5479,7 +5481,7 @@ export function initializeRasterViewer(
         onAppearanceModeChange: createManualStyleHandler(handleAppearanceModeChange),
         onCategoricalStyleInput: createManualStyleHandler(handleCategoricalStyleInput),
         onCategoricalStyleChange: createManualStyleHandler(commitRasterStyle),
-        onPaletteChange: createManualStyleHandler(handlePaletteChange),
+        onPaletteChange: handlePaletteChange,
         onResetStyle: createManualStyleHandler(handleResetStyle),
         onHistogramPercentiles: handleHistogramPercentiles,
         onHistogramFilter: handleHistogramFilter,
