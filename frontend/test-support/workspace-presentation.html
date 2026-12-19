@@ -618,7 +618,7 @@
       const rows = document.querySelector("#raster-layer-list").children;
       const cards = document.querySelector("#raster-histogram-list").children;
       const view = new RasterHistogramControlsView(document);
-      view.inspectHistogram(layers[1].key, layers[1].label);
+      view.inspectHistogram({...layers[1], hidden: false});
       view.renderLayerHistograms(layers.slice(0, 3).map(({key, label}) => ({
         key, label, automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
         statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE, valueUnit: "mm",
@@ -632,6 +632,35 @@
         "A single chart must identify its exact copy, even with a duplicate name");
       check(rows[1].offsetHeight === height && document.querySelector("#map").offsetWidth === width,
         "Linking a long name changed the row height or the map width");
+      const hiddenCopy = {...layers[1], visible: false};
+      stack.render(layers.map(row => row.key === hiddenCopy.key ? hiddenCopy : row), layers[2].key);
+      view.inspectHistogram({...hiddenCopy, hidden: true});
+      await settleLayout();
+      const notice = document.querySelector("#histogram-hidden-layer");
+      const showLayer = document.querySelector("#show-histogram-layer");
+      check(notice && !notice.hidden && notice.innerText.includes(hiddenCopy.label + " is hidden") &&
+        showLayer.innerText.trim() === "Show layer" && notice.scrollWidth <= notice.clientWidth,
+        "A hidden raster must name the copy and offer Show layer without overflow");
+      check(!marker(rows[1]) && rows[1].offsetHeight === height && document.querySelector("#map").offsetWidth === width,
+        "A hidden copy must not claim a plotted distribution or resize the workbench");
+      const originalSize = document.documentElement.style.fontSize;
+      document.documentElement.style.fontSize = 2 * parseFloat(getComputedStyle(document.documentElement).fontSize) + "px";
+      check(notice.scrollWidth <= notice.clientWidth && showLayer.offsetWidth <= notice.clientWidth,
+        "The hidden layer name and action must fit at double text size");
+      document.documentElement.style.fontSize = originalSize;
+      notice.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[1]) && !linked(rows[0]) && rows[2].classList.contains("is-current"),
+        "Hovering the message must identify the hidden copy without changing the current layer");
+      notice.dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));
+      rows[1].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(notice), "The hidden layer must highlight its message");
+      rows[1].dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));
+      showLayer.focus();
+      check(linked(rows[1]) && !linked(rows[0]), "Show layer must identify its target on keyboard focus");
+      stack.render(layers, layers[2].key);
+      view.inspectHistogram({...layers[1], hidden: false});
+      await settleLayout();
+      check(notice.hidden && marker(rows[1]) && !linked(notice), "Showing the copy restores the normal link");
       cards[1].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
       check(linked(rows[1]) && !linked(rows[0]) && rows[2].classList.contains("is-current"),
         "Reading a plot must highlight its copy and preserve the current row");

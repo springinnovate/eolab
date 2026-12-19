@@ -1357,6 +1357,8 @@ test("a box click opens the loading histogram over another task and Back returns
         mapPointerActions: {histogramBox: true}, visitorAvailability: {rasterValues: false},
         isCanonicalWgs84Position, rasterSeries: {usesMapSamplingBox: true},
         latestHistogramPresentation: {state: "loading"},
+        inspectedRaster: {key: "rain", label: "Rain", hidden: false},
+        updateRasterSeriesArea() {},
         rasterVisualization: {exploreAt: () => {
             h.controller.showHistogram(null, {activate: false});
             return true;
@@ -1383,6 +1385,16 @@ test("a box click opens the loading histogram over another task and Back returns
     h.controller.showRasterSeries();
     exploreMap({latlng: {lat: 24, lng: 80}});
     assert.equal(h.controller.activeTool, "raster-series", "placing the statistics box must keep its calculation active");
+    h.controller.showHistogram();
+    dependencies.rasterVisualization.exploreAt = () => false;
+    dependencies.rasterVisualization.selectSamplingBox = () => null;
+    dependencies.inspectedRaster.hidden = true;
+    exploreMap({latlng: {lat: 24, lng: 80}});
+    assert.equal(h.controller.activeTool, "histogram", "Keep Show layer reachable when no raster can be sampled");
+    dependencies.inspectedRaster.hidden = false;
+    exploreMap({latlng: {lat: 24, lng: 80}});
+    assert.equal(h.histogram.hidden, true, "Without a recoverable hidden copy, close the empty result");
+    assert.equal(h.controller.activeTool, "raster-series");
     h.controller.destroy();
 });
 

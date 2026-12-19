@@ -1854,6 +1854,14 @@
                 </div>
                 <p id="histogram-capacity" role="status" hidden></p>
                 <p id="histogram-inclusion" role="status" hidden></p>
+            <section id="histogram-hidden-layer" aria-labelledby="histogram-hidden-title" hidden>
+              <span class="histogram-hidden-eye" aria-hidden="true"></span>
+              <div role="status" aria-atomic="true">
+                <h3 id="histogram-hidden-title"></h3>
+                <p>Show this layer on the map to calculate its histogram.</p>
+              </div>
+              <button id="show-histogram-layer" type="button" aria-describedby="histogram-hidden-title">Show layer</button>
+            </section>
             <section id="map-histogram-overview" class="raster-histogram-overview"
               aria-label="Visible raster histograms">
               <p class="raster-histogram-empty" id="raster-histogram-empty">

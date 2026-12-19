@@ -94,6 +94,12 @@ ranges, sample, map extent, pinned style target and calculation inputs.
 Leave hidden panels hidden. Use explicit commands to open a histogram,
 edit a style or view layer details.
 
+When the raster in a single 1D histogram is hidden, keep the inspector
+and sample in place, even if it was the last visible raster. **Show layer**
+restores that copy through the same visibility action as its row. Offer
+this only for a retained, histogram-eligible copy with visibility off.
+Missing bins or a sample outside a visible layer do not imply it is hidden.
+
 **Separate navigation from reordering.** Only an explicit reorder
 interaction moves a layer. On the reorder handle, Space picks up the
 layer, Up and Down move it across rows and group boundaries, Space drops
