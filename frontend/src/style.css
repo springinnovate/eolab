@@ -3132,23 +3132,8 @@ div.chart-tooltip {
 /* The map extends under the workspace. Its Leaflet controls stay in the exposed area. */
 #map .leaflet-control-container {
   position: absolute;
-  inset: 0 0 0 var(--map-controls-left, 0px);
   z-index: 1000;
   pointer-events: none;
-}
-@media (min-width: 1200px) {
-  #app:not(.is-control-panel-collapsed):is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace) .map-frame {
-    --map-controls-left: calc(var(--active-workspace-width) + var(--workspace-gap));
-  }
-  .map-frame {
-    --map-controls-max-width: calc(100vw - 2 * var(--workspace-edge) - var(--map-controls-left, 0px) - var(--inspection-space) - 20px);
-  }
-  #map .leaflet-control-container { right: var(--inspection-space); }
-  #map > #raster-first-sample-hint,
-  #temporal-scrubber {
-    left: calc((100% + var(--map-controls-left, 0px) - var(--inspection-space)) / 2);
-    max-width: var(--map-controls-max-width);
-  }
 }
 
 /* One activity state drives the visual surfaces, including native top-layer popovers. */
@@ -3768,7 +3753,7 @@ div.chart-tooltip {
 /* Move the entire Add data group by growing the heading to the layer column's inner edge. */
 @media (min-width: 626px) {
   .is-expanded-map-layers-workspace.is-expanded-catalog-workspace #map-layers-heading {
-    width: calc(var(--layer-column-width) - 2px);
+    width: var(--layer-track-width);
   }
 }
 /* Finish the layout before focus returns to Add data, even during the global 0.01ms transitions. */
@@ -3806,12 +3791,12 @@ div.chart-tooltip {
 #data-source-options button[aria-current="true"]::after {
   content: ""; width: 6px; height: 11px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
-@media (max-width: 903px), (min-width: 960px) and (max-width: 1019px) {
+@media (max-width: 1019px) {
   #map-layers-heading { gap: 4px; padding-left: 7px; }
   #map-layers-heading, .workspace-disclosure, .data-source-toggle { font-size: 13px; }
   .add-data-label { padding-inline-start: 9px; gap: 3px; }
 }
-@media (max-width: 365px), (min-width: 626px) and (max-width: 705px), (min-width: 960px) and (max-width: 999px) {
+@media (max-width: 365px), (min-width: 626px) and (max-width: 705px), (min-width: 900px) and (max-width: 999px) {
   .workspace-destinations { --heading-width: calc(var(--layer-column-width) * .35); }
   #map-layers-heading .map-panel-icon { display: none; }
 }
@@ -4157,7 +4142,8 @@ div.chart-tooltip {
 /* The layer column stays fixed while the Add data bar and its panel slide into place. */
 @media (min-width: 626px) {
   .is-expanded-map-layers-workspace .control-panel {
-    grid-template-columns: calc(var(--layer-column-width) - 2px) minmax(0, 1fr);
+    --layer-track-width: calc(var(--layer-column-width) - 1px);
+    grid-template-columns: var(--layer-track-width) minmax(0, 1fr);
   }
   .is-expanded-map-layers-workspace .catalog-panel {
     grid-area: 3 / 2 / -1 / 3;
@@ -4169,10 +4155,8 @@ div.chart-tooltip {
     background: color-mix(in srgb, var(--surface-3) 67%, var(--surface-2));
     contain: size;
   }
-  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace #control-panel { height: 520px; }
   .is-expanded-map-layers-workspace .catalog-result-add:not([aria-busy="true"])::before { content: "←"; }
   @media (prefers-reduced-motion: no-preference) {
-    .control-panel { interpolate-size: allow-keywords; }
     .is-expanded-map-layers-workspace .catalog-panel { transition: display var(--catalog-slide) allow-discrete; }
   }
 }
@@ -4184,7 +4168,7 @@ div.chart-tooltip {
   /* Restoring focus as the bar returns must not scroll the layer list under the header. */
   .is-expanded-map-layers-workspace #control-panel:has(.operational-status-region.is-collapsed) { overflow: clip; }
   @media (pointer: coarse) {
-    .is-expanded-map-layers-workspace #control-panel { --bar-height: 46px; }
+    .is-expanded-map-layers-workspace #control-panel { --bar-height: 46px; --layer-preview-height: 150px; }
   }
   #map-layers-heading, .is-expanded-map-layers-workspace .add-data-actions {
     grid-area: 2 / 1;
@@ -4199,7 +4183,9 @@ div.chart-tooltip {
     margin-inline-start: var(--heading-width);
   }
   #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace #control-panel {
-    grid-template-rows: auto auto minmax(0, auto) auto auto var(--bar-height) minmax(175px, 1fr);
+    /* Leave room for a complete row between Find a layer and the selection footer.
+       On short screens the containing panel can scroll to the rest of the Catalog. */
+    grid-template-rows: auto auto minmax(var(--layer-preview-height, 100px), auto) auto auto var(--bar-height) minmax(150px, 1fr);
     overflow-y: auto;
   }
   .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .add-data-actions {
@@ -5302,7 +5288,7 @@ article.raster-histogram-summary {
 #app :is(.control-panel, .map-filter-summary-group) { transition: var(--panel-fade, opacity 0s); }
 @media (min-width: 626px) and (prefers-reduced-motion: no-preference) {
   #app .control-panel {
-    transition: width var(--catalog-slide), height var(--catalog-slide), var(--panel-fade, opacity 0s);
+    transition: width var(--catalog-slide), var(--panel-fade, opacity 0s);
   }
 }
 .map-tools-header {
@@ -6807,25 +6793,6 @@ article.raster-histogram-summary {
   }
 }
 
-/* Keep tools to the right when three columns fit, otherwise dock below the catalog. */
-@media (min-width: 960px) and (max-width: 1199px) {
-  #app[data-inspection-expanded="false"]:not(.is-control-panel-collapsed) {
-    --tools-clearance: var(--map-tools-height, 0px);
-    .map-frame {
-      --map-controls-left: calc(var(--active-workspace-width) + var(--workspace-edge) + 4px);
-      --map-controls-max-width: calc(100vw - var(--map-controls-left) - 20px);
-      --map-controls-top-clearance: calc(var(--workspace-edge) + var(--panel-toggle-size) + 6px);
-    }
-  }
-  #app[data-inspection-expanded="true"] {
-    --layer-column-width: min(370px, calc(50vw - 180px));
-    --catalog-width: min(354px, calc(50vw - 180px));
-  }
-  #app[data-inspection-expanded="true"].is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed) {
-    --inspection-width: min(406px, calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
-  }
-}
-
 @media (max-width: 700px) {
   #app {
     /* Split the space left after the command strip, status and map buttons. */
@@ -6850,7 +6817,7 @@ article.raster-histogram-summary {
     height: var(--inspection-sheet-height);
   }
 }
-@media (max-width: 959px) {
+@media (max-width: 899px) {
   #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed):has(#workspace-lock-notice[hidden]) {
     --inspection-sheet-height: min(25dvh, 190px);
     @media (min-width: 701px) {
@@ -7433,9 +7400,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-place-search-results button:hover { background: var(--surface-hover); }
 .map-place-search-results small { color: var(--text-2); }
 .map-place-search-pin { fill: var(--brand); stroke: var(--surface-2); }
-@media (max-width: 1199px) {
-  .map-place-search { left: calc(var(--map-controls-left, 0px) + 10px); }
-}
 @media (pointer: coarse) {
   .map-place-search input, .map-place-search form button, .map-place-search-results button { min-height: 44px; }
   .map-place-search input { font-size: 16px; }
@@ -7443,16 +7407,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 
 /* When the open workspace fills the map, keep floating controls off the results.
    Their visibility preferences take effect again as soon as there is space. */
-#app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed) {
-  @media (max-width: 959px) {
+@media (max-width: 899px) {
+  #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed)
     :is(#map-place-search, #toggle-place-search) { display: none; }
-  }
-  @media (max-width: 1449px) {
-    &[data-inspection-expanded="true"] {
-      :is(#map-place-search, #toggle-place-search) { display: none; }
-      #map .leaflet-control-container { left: 0; }
-    }
-  }
 }
 
 /* Coordinate guide is a map-owned overlay; its marks never capture input. */
@@ -7799,7 +7756,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   border: 1px solid var(--border-1);
   box-shadow: var(--elevation-control); border-radius: var(--radius); background: var(--surface-2);
 }
-.map-zoom { position: absolute; z-index: 1001; display: grid; top: 12px; left: 12px; }
+.map-zoom { position: absolute; z-index: 1001; display: grid; top: 12px; left: calc(var(--map-controls-left, 0px) + 12px); }
 .map-zoom button { width: 29px; height: 29px; border-radius: 0; }
 .map-zoom span { display: none; }
 .map-zoom button + button { border-top-color: var(--border-2); }
@@ -7812,11 +7769,11 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     bottom: calc(max(anchor(--map-bottom-left top), anchor(--map-bottom-right top)) + 6px);
   }
 }
-#app #map .leaflet-top.leaflet-left { margin-left: 42px; }
+#app #map .leaflet-top.leaflet-left { --zoom-clearance: 42px; margin-left: var(--zoom-clearance); }
 /* Keep Leaflet's live credits and controls in one row over the map. The top
    corners remain absolutely positioned, outside this grid. */
 #app #map .leaflet-control-container {
-  inset: 0 0 var(--map-row-bottom);
+  inset: 0 0 var(--map-row-bottom) var(--map-controls-left, 0px);
   container: map-controls / inline-size;
   display: grid;
   grid-template-columns: fit-content(48%) minmax(0, 1fr) auto;
@@ -7846,12 +7803,14 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #map .leaflet-control-attribution:empty { display: none; }
 }
 #app .map-frame { top: var(--command-height); bottom: var(--status-height); }
-@media (min-width: 960px) {
+@media (min-width: 900px) {
   #app, #app[data-inspection-expanded] {
     --workspace-edge: 0px;
     --workspace-gap: 0px;
     --layer-column-width: clamp(244px, 19.8vw, 320px);
     --inspection-width: clamp(320px, 25vw, 398px);
+    /* Keep 320px of map where possible, including beside a wide tool. */
+    --catalog-width: clamp(270px, 100vw - var(--layer-column-width) - var(--right-edge) - 320px, 354px);
     --left-edge: var(--layer-column-width);
     --right-edge: 0px;
   }
@@ -7860,7 +7819,32 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   }
   #app[data-inspection-expanded="true"] { --right-edge: var(--inspection-width); }
   #app.is-control-panel-collapsed { --left-edge: 0px; }
-  #app .map-frame { left: var(--left-edge); right: var(--right-edge); --map-controls-max-width: calc(100% - 20px); }
+  /* Keep the canvas and the bounds used by viewport calculations unchanged.
+     Only controls and prompts move past the temporary Catalog. */
+  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace:not(.is-control-panel-collapsed) {
+    --map-controls-left: var(--catalog-width);
+    .leaflet-top.leaflet-left { --map-controls-max-width: calc(100cqi - var(--zoom-clearance)); }
+    @supports not (bottom: anchor(top)) {
+      .map-place-search { --map-controls-height: calc(var(--map-row-height) + 42px); }
+    }
+  }
+  #app .map-frame {
+    left: var(--left-edge);
+    right: var(--right-edge);
+    --map-controls-max-width: calc(100vw - var(--left-edge) - var(--right-edge) - var(--map-controls-left, 0px) - 20px);
+  }
+  #app #temporal-scrubber, #app #map > #raster-first-sample-hint {
+    left: calc((100% + var(--map-controls-left, 0px)) / 2);
+    max-width: var(--map-controls-max-width);
+    transform: translateX(-50%);
+  }
+  /* The search popover is fixed to the viewport, outside the map frame. */
+  .map-place-search {
+    left: calc(var(--left-edge) + var(--map-controls-left, 0px) + 10px);
+    @supports (bottom: anchor(top)) {
+      bottom: max(var(--place-search-clearance), anchor(--map-bottom-left top) + 8px);
+    }
+  }
   #app #control-panel {
     top: var(--command-height); bottom: var(--status-height); height: auto; max-height: var(--work-height);
     border-width: 0 1px 0 0; border-radius: 0; box-shadow: none;
@@ -7870,9 +7854,28 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     height: calc(var(--work-height) - var(--map-tools-height, 0px)); max-height: var(--work-height);
     border-width: 0 0 0 1px; border-radius: 0; box-shadow: none;
   }
-  #app #map-inspection[data-detail="true"] { width: calc(100vw - var(--left-edge)); }
+  #app #map-inspection[data-detail="true"] { width: calc(100vw - var(--left-edge) - var(--map-controls-left, 0px)); }
   #app #layer-style-editor[popover] {
     inset: var(--work-top) 0 auto auto; max-height: var(--work-height); border-radius: 0;
+  }
+}
+/* When the map would be narrower than its controls, use the existing tools
+   sheet below the map. Both lists still get the full workbench height. */
+@media (min-width: 900px) and (max-width: 1199px) {
+  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed):has(#workspace-lock-notice[hidden]) {
+    /* Trade the inspector's width for the Catalog so the canvas only translates. */
+    --catalog-width: var(--inspection-width);
+    --left-edge: var(--active-workspace-width);
+    --right-edge: 0px;
+    --map-controls-left: 0px;
+    --inspection-sheet-height: min(25dvh, 220px);
+    --map-row-bottom: calc(var(--inspection-sheet-height) + 24px);
+    #map-inspection:not([data-detail="true"]) {
+      inset: auto 0 var(--status-height) var(--left-edge);
+      width: auto;
+      height: var(--inspection-sheet-height);
+    }
+    .map-frame { --timeline-bottom: calc(var(--inspection-sheet-height) + 64px); }
   }
 }
 /* The heading shares the layer column's second grid row with Add data.
@@ -7951,12 +7954,14 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   .raster-layer-row:not(:has(.map-layer-details:not([hidden]))) .map-layer-metadata,
   #raster-layer-list [data-layer-action="remove"] { display: none; }
 }
-@media (max-width: 959px) {
+@media (max-width: 899px) {
   #app {
     --workspace-edge: 6px;
     /* Allow two lines of attribution below the buttons on narrow maps. */
     --map-controls-height: calc(var(--map-row-height) + 42px);
   }
+  /* Size-contained Catalog contents cannot give an empty sidebar its height. */
+  #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace #control-panel { height: auto; }
   /* These panels overlay the map. Keep the row in the exposed space. */
   #app #map .leaflet-control-container { right: var(--inspection-space); }
   #app #control-panel {
@@ -7972,11 +7977,13 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     top: auto; max-height: calc(var(--work-height) - var(--map-tools-height, 0px));
   }
   #app #map-inspection[data-detail="true"] { inset: var(--work-top) 0 auto; width: 100%; height: var(--work-height); }
+}
+@media (max-width: 959px) {
   #workbench-commands { padding-inline: 4px; gap: 1px; }
   #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
   #workbench-commands > button { min-width: 32px; padding-inline: 6px; }
 }
-@media (min-width: 701px) and (max-width: 959px) {
+@media (min-width: 701px) and (max-width: 899px) {
   #app[data-inspection-expanded="true"]:not(.is-control-panel-collapsed, .is-expanded-catalog-workspace) {
     --inspection-width: min(406px, calc(100vw - var(--layer-column-width) - 3 * var(--workspace-edge)));
   }
