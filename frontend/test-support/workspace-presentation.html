@@ -1816,8 +1816,9 @@
       const legend = new OnMapLegend(L, map, {
         toggleButton: document.querySelector("#toggle-map-legend"), onInclusion() {}, onChange() {},
       });
-      legend.update([{...layers[6], legend: {kind: "gradient", gradient: "linear-gradient(90deg, #eff3ff, #08519c)",
-        description: "Rainfall (mm)", labels: [0, 150, 300]}}]);
+      const rainfallLegend = {kind: "gradient", gradient: "linear-gradient(90deg, #eff3ff, #08519c)",
+        description: "Rainfall (mm)", labels: [0, 150, 300]};
+      legend.update([{...layers[6], legend: rainfallLegend}]);
       const place = document.querySelector("#map-place-search");
       addMapPlaceSearch(L, map, {
         panel: place, toggleButton: document.querySelector("#toggle-place-search"), apiKey: "",
@@ -1868,6 +1869,19 @@
       checkStack(search);
       search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
       check(results.scrollTop === reading, "Catalog lost its reading position");
+      if (count === 100 || innerWidth === 900) {
+        legend.update(layers.map(layer => ({...layer, legend: rainfallLegend})));
+        await settleLayout();
+        check(isReachable(place.querySelector("input")), "A long legend blocked Find a place");
+        place.querySelector(".map-panel-collapse").click();
+        await settleLayout();
+        check(legend.root.getBoundingClientRect().bottom <= toggle.getBoundingClientRect().top &&
+          isReachable(toggle) && isReachable(document.querySelector(".eolab-basemap-control select")),
+          `A long legend covered map controls (${report})`);
+        legend.body.scrollTop = legend.body.scrollHeight;
+        check(legend.body.scrollTop > 0 && isReachable(legend.contents.lastElementChild),
+          `Cannot scroll to the last legend entry (${report})`);
+      }
       checkRange?.();
       return report;
     }
