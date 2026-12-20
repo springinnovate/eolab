@@ -119,21 +119,24 @@ test("integer bars touch, label whole values and inspect their actual pixel coun
   assert.ok(Math.abs(3 * Number(groups[2].getAttribute("width")) - 2 * Number(groups[0].getAttribute("width"))) < 1e-8);
 });
 
-test("every bin fits inside labeled axes across container widths", () => {
-  for (const width of [280, 320, 391, 600, 1000]) {
+test("every bin fits inside labeled axes across container widths and compact plot heights", () => {
+  for (const [width, height = 116] of [[228, 84], [280], [320], [391], [600], [1000]]) {
     const {chart, documentContext} = createChart();
     chart.clientWidth = width;
+    if (height === 84) documentContext.defaultView.getComputedStyle = () => ({
+      getPropertyValue: name => name === "--histogram-plot-height" ? "84" : "",
+    });
     renderRasterHistogramChart(chart, RASTER_STATISTICS, DEFAULT_RASTER_STYLE, documentContext);
-    assert.equal(chart.attributes.get("viewBox"), `0 0 ${width} 163`);
+    assert.equal(chart.attributes.get("viewBox"), `0 0 ${width} ${height + 47}`);
     assert.equal(chart.attributes.get("preserveAspectRatio"), "none");
     assert.equal(chart.attributes.get("role"), "group");
     const bars = chart.children.filter(child => child.classList.contains("raster-histogram-bar"));
     assert.equal(bars.length, 64);
-    assert.equal(Number(bars[0].attributes.get("height")), 125 / 8000 * 100 / 2 * 116);
+    assert.equal(Number(bars[0].attributes.get("height")), 125 / 8000 * 100 / 2 * height);
     for (const bar of bars) {
       const x = Number(bar.attributes.get("x")), y = Number(bar.attributes.get("y"));
       assert.ok(x >= 36 && x + Number(bar.attributes.get("width")) <= width - 6);
-      assert.ok(y >= 28 && Math.abs(y + Number(bar.attributes.get("height")) - 144) < 1e-8);
+      assert.ok(y >= 28 && Math.abs(y + Number(bar.attributes.get("height")) - (28 + height)) < 1e-8);
     }
     const axes = chart.querySelector(".chart-axes");
     const labels = axes.querySelectorAll("text").map(child => child.textContent);

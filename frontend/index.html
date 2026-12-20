@@ -1769,17 +1769,19 @@
             </div>
             <div id="histogram-placement-controls">
               <div id="histogram-area-picker">
-                <label>Area
-                  <select id="histogram-area" aria-label="Sample area">
-                    <option value="box">Sampling box</option>
-                    <option id="histogram-area-polygons" value="polygons" disabled>Selected polygons</option>
-                    <option id="histogram-area-layer" value="layer" disabled>Polygon layer</option>
-                  </select>
-                </label>
+                <div id="histogram-area" class="histogram-choices" role="radiogroup" aria-label="Sample area">
+                  <label><input id="histogram-area-box" type="radio" name="histogram-area" value="box" checked>
+                    <span>Sampling box</span></label>
+                  <label><input id="histogram-area-polygons" type="radio" name="histogram-area" value="polygons" disabled>
+                    <span>Selected polygons</span></label>
+                  <label><input id="histogram-area-layer" type="radio" name="histogram-area" value="layer" disabled>
+                    <span>Polygon layer</span></label>
+                </div>
                 <label id="histogram-polygon-layer-choice" hidden>Layer
                   <select id="histogram-polygon-layer" aria-label="Polygon layer" aria-describedby="histogram-layer-summary"></select>
                 </label>
                 <span id="histogram-selection-help" class="visually-hidden">Pick or lasso polygons on the map to use Selected polygons.</span>
+                <span id="histogram-layer-help" class="visually-hidden">Add a polygon layer to sample it.</span>
                 <small id="histogram-layer-summary" hidden></small>
                 <small id="histogram-current-sample" role="status" hidden></small>
                 <p id="histogram-area-scope" class="task-description" role="status"></p>

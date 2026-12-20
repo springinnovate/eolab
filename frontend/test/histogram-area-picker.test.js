@@ -6,8 +6,8 @@ import {FeatureSelectionAnalysis} from "../src/vector/selection-analysis.js";
 import {resolveVisitorControls} from "../src/visitor-controls.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
-/** Commit a choice as a keyboard or pointer user would in the native dropdown.
- * @param {EventTarget & {value:string}} select Area or polygon layer field.
+/** Commit a choice in the polygon source dropdown.
+ * @param {EventTarget & {value:string}} select Polygon layer field.
  * @param {string} value Option to choose.
  * @return {void}
  */
@@ -40,10 +40,11 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(areas.at(-1), "box");
     assert.equal(get("histogram-area-polygons").disabled, true);
     assert.equal(get("histogram-area-layer").disabled, false);
-    const mode = get("histogram-area"), list = get("histogram-polygon-layer");
-    assert.equal(mode.value, "box");
+    const box = get("histogram-area-box"), polygons = get("histogram-area-polygons");
+    const layerOption = get("histogram-area-layer"), list = get("histogram-polygon-layer");
+    assert.equal(box.checked, true);
     get("raster-sample-window-number").value = "68";
-    chooseOption(mode, "layer");
+    layerOption.dispatchEvent(new Event("change"));
     assert.equal(get("histogram-polygon-layer-choice").hidden, false);
     assert.equal(list.value, "", "the current sample does not imply a layer choice");
     assert.deepEqual(list.children.map(option => option.value), ["", "Parcels", "Basins"], "only polygon layers appear");
@@ -52,7 +53,15 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(get("histogram-current-sample").textContent, "Using the 68 km sampling box");
     assert.equal(samples.length, 0, "browsing layers keeps the sampling box");
     assert.deepEqual(areas, ["box"]);
-    chooseOption(mode, "box");
+    assert.equal(layerOption.checked, true);
+    assert.equal(box.checked, false);
+    get("histogram-area-picker").dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
+    assert.equal(document.activeElement, box);
+    assert.equal(box.checked, true);
+    assert.equal(layerOption.checked, false);
+    assert.deepEqual(areas, ["box"], "cancelling a pending choice retains the sample");
+    layerOption.dispatchEvent(new Event("change"));
+    box.dispatchEvent(new Event("change"));
     assert.equal(get("histogram-polygon-layer-choice").hidden, true);
     const observations = [1, 5].map(id => ({sourceId: "Parcels", layerLabel: "Parcels", featureId: String(id), properties: {}}));
     const selection = {...layers[0].selection, filter: {featureIds: ["1", "5"]}};
@@ -60,33 +69,33 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     picker.open();
     await nextTurn();
     assert.equal(areas.at(-1), "polygons");
-    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (2)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (2)");
     assert.deepEqual(samples.at(-1), {selection, label: "Parcels · 2 polygons combined"});
     assert.equal(get("histogram-layer-summary").textContent, "2 of 8 matching polygons selected");
-    assert.equal(mode.value, "polygons");
+    assert.equal(polygons.checked, true);
     assert.equal(list.value, "Parcels");
-    chooseOption(mode, "layer");
+    layerOption.dispatchEvent(new Event("change"));
     assert.equal(samples.length, 1);
     assert.equal(list.value, "", "a selection is distinct from the entire layer");
     chooseOption(list, "Parcels");
     await nextTurn();
     assert.equal(get("histogram-current-sample").hidden, true);
-    assert.equal(mode.value, "layer");
+    assert.equal(layerOption.checked, true);
     assert.equal(get("histogram-layer-summary").textContent, 'Filtered · 8 of 42 polygons match · region equals "Andes"');
-    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (2)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (2)");
     assert.deepEqual(samples.at(-1), {selection: layers[0].selection, label: "Parcels · 8 matching polygons combined"});
     features.setSample({state: "empty", method: "lasso", observations: []});
     assert.equal(get("histogram-area-polygons").disabled, true);
-    assert.equal(mode.value, "layer", "clearing a lasso retains an explicit layer");
+    assert.equal(layerOption.checked, true, "clearing a lasso retains an explicit layer");
     features.setSample({state: "ready", method: "lasso", sourceId: "Parcels", observations, selection});
     assert.equal(samples.length, 2, "changing selected features does not reload the layer histogram");
     assert.equal(list.value, "Parcels");
     chooseOption(list, "Basins");
     await nextTurn();
     assert.deepEqual(samples.at(-1), {selection: layers[1].selection, label: "Basins · Whole layer · 36 polygons combined"});
-    chooseOption(mode, "box");
-    assert.equal(mode.value, "box");
-    chooseOption(mode, "polygons");
+    box.dispatchEvent(new Event("change"));
+    assert.equal(box.checked, true);
+    polygons.dispatchEvent(new Event("change"));
     await nextTurn();
     assert.deepEqual(samples.at(-1).selection, selection);
     features.setSample({state: "ready", method: "lasso", sourceId: "Streams", selection: layers[2].selection,
@@ -105,7 +114,7 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(areas.at(-1), "polygons");
     assert.equal(get("histogram-polygon-layer-choice").hidden, false);
     assert.equal(reads.length, 0, "a mixed point pick first asks which polygon layer to use");
-    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (3 across 2 layers)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (3 across 2 layers)");
     get("histogram-polygon-layer").value = "Basins";
     get("histogram-polygon-layer").dispatchEvent(new Event("change"));
     await nextTurn();
@@ -135,7 +144,7 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
     const layerOption = document.getElementById("histogram-area-layer");
     assert.equal(polygons.disabled, true, "committing a drawing does not select features");
     assert.equal(layerOption.disabled, false, "committing a nonempty drawing makes it available");
-    chooseOption(document.getElementById("histogram-area"), "layer");
+    layerOption.dispatchEvent(new Event("change"));
     assert.equal(samples.length, 0, "even one drawing requires a choice");
     const source = document.getElementById("histogram-polygon-layer");
     assert.equal(source.value, "");
@@ -147,7 +156,7 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
         observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
     await picker.openPolygons("survey");
     assert.deepEqual(samples.at(-1).featureIds, ["east"]);
-    assert.equal(polygons.textContent, "Selected polygons (1)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (1)");
     picker.setActive(true);
     features.setSample({method: "click", state: "empty", observations: []});
     assert.equal(picker.usesPolygons, false, "an empty pick leaves committed drawings available for an explicit choice");
@@ -173,7 +182,7 @@ test("zero matches, changed predicates and late layer reads cannot sample the wh
     picker.setActive(true);
     picker.setChoices([], [empty]);
     picker.open();
-    chooseOption(document.querySelector("#histogram-area"), "layer");
+    layerOption.dispatchEvent(new Event("change"));
     assert.equal(list.children[1].disabled, true);
     assert.match(list.children[1].textContent, /0 of 253 polygons match/);
     picker.setChoices([], [layer]);
@@ -187,7 +196,7 @@ test("zero matches, changed predicates and late layer reads cannot sample the wh
     assert.deepEqual(samples, []);
     assert.equal(picker.usesPolygons, false);
     picker.setChoices([], [layer]);
-    chooseOption(document.querySelector("#histogram-area"), "layer");
+    layerOption.dispatchEvent(new Event("change"));
     chooseOption(list, "countries");
     reads[1].resolve({selection, matched: 1, total: 253});
     await nextTurn();

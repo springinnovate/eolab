@@ -402,9 +402,11 @@ test("histogram placement owns the single box editor and the map remains unobstr
     assert.match(requireElementRange("raster-download-new").source, />Change area<\/button>/);
     const toolbar = requireElementRange("map-tools-toolbar");
     const picker = requireElementRange("histogram-area-picker").source;
-    assert.match(picker, /<label[^>]*>\s*Area\s*<select id="histogram-area"/, "Area is a labeled dropdown");
+    const area = requireElementRange("histogram-area").source;
+    assert.match(area, /role="radiogroup" aria-label="Sample area"/);
+    assert.doesNotMatch(area, /<select/);
     assert.match(picker, /<label[^>]*>\s*Layer\s*<select id="histogram-polygon-layer"/);
-    assert.deepEqual([...requireElementRange("histogram-area").source.matchAll(/<option\b[^>]*>([^<]*)<\/option>/g)]
+    assert.deepEqual([...area.matchAll(/<input\b[^>]*type="radio" name="histogram-area"[^>]*>\s*<span>([^<]*)<\/span>/g)]
         .map(match => match[1]), ["Sampling box", "Selected polygons", "Polygon layer"]);
     const box = requireElementRange("raster-map-box-controls");
     const placement = requireElementRange("histogram-placement-page");

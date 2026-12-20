@@ -6204,8 +6204,19 @@ article.raster-histogram-summary {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-bottom: 5px;
   font-size: var(--font-size-support);
 }
-#histogram-area-picker:has(#histogram-polygon-layer-choice:not([hidden])) { --area-label-width: 3.15rem; }
-#histogram-area-picker > label,
+#histogram-area {
+  display: grid;
+  grid-template-columns: 1.03fr 1.33fr 1fr;
+  font: 400 var(--font-size-ui)/1.28 var(--font-sans);
+}
+#histogram-area span {
+  padding-inline: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+#histogram-area input:disabled { cursor: default; }
+#histogram-polygon-layer-choice:not([hidden]),
 :is(#histogram-placement-controls, #histogram-result-controls) #raster-map-box-controls:not([hidden]) {
   display: grid; grid-template-columns: var(--area-label-width) minmax(0, 1fr);
   align-items: center; column-gap: 0; font-size: var(--font-size-ui);
@@ -6218,6 +6229,10 @@ article.raster-histogram-summary {
 #histogram-area-picker select:hover { border-color: var(--text-3); }
 #histogram-area-picker small {
   font: inherit; color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere;
+}
+#histogram-layer-summary { padding-inline-start: var(--area-label-width); }
+@container map-inspection (max-width: 345px) {
+  #histogram-layer-summary { padding-inline-start: 0; }
 }
 #histogram-area-scope:empty, #histogram-area-picker.is-choosing-layer ~ :is(#raster-sampling-editor, #histogram-placement-hint),
 #app:has(#histogram-area-picker.is-choosing-layer) #edit-sampling-width { display: none; }
@@ -8069,6 +8084,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #map-histogram-panel .raster-histogram-summary { row-gap: 0; }
   .histogram-value-filter:not([hidden]), .histogram-chart-toolbar { margin: 0; row-gap: 1px; }
   .raster-histogram-summary .raster-histogram-chart {
+    --histogram-plot-height: 84;
+    margin-block: 2px;
     max-width: max(224px, 33dvh);
     justify-self: center;
   }
@@ -8085,8 +8102,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 
 /* A distribution can represent a different copy from the current or selected layers. */
 #app {
-  --histogram-link-tint: color-mix(in srgb, #efa321 12%, var(--surface-2));
-  --histogram-icon-tint: color-mix(in srgb, #efa321 24%, var(--surface-2));
+  --histogram-link-ink: #28676c;
+  --histogram-link-tint: #e8f4f3;
+  --histogram-icon-tint: color-mix(in srgb, var(--histogram-link-ink) 11%, var(--histogram-link-tint));
 }
 .histogram-marker {
   display: inline-flex;
@@ -8099,7 +8117,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   min-width: 20px;
   padding: 0 3px;
   border-radius: 3px;
-  color: #946727;
+  color: var(--histogram-link-ink);
 }
 #app .histogram-marker svg {
   display: block; width: 15px; height: 15px; flex: none;
@@ -8107,7 +8125,23 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 }
 .histogram-marker b { font: 700 11px/1 var(--font-sans); }
 .histogram-marker b:empty { display: none; }
-.map-layer-title > .histogram-marker { grid-column: 3; grid-row: 1; }
+.map-layer-title > .histogram-marker {
+  grid-column: 3;
+  grid-row: 1;
+  min-width: var(--layer-action-height);
+  height: var(--layer-action-height);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.map-layer-title > .histogram-marker:focus-visible { outline-offset: -2px; }
+.map-layer-title > .histogram-marker:hover {
+  background-color: color-mix(in srgb, var(--histogram-link-ink) 22%, var(--histogram-link-tint));
+}
+.map-layer-title > .histogram-marker:active {
+  background-color: var(--histogram-link-ink);
+  color: var(--surface-2);
+}
 .map-layer-title:has(.histogram-marker) .map-layer-role-badge { display: none; }
 @media (pointer: fine) {
   #raster-layer-list .map-layer-title:has(.histogram-marker) { position: relative; }
@@ -8119,9 +8153,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   background-color: var(--surface-selected);
   box-shadow: -3px 0 var(--surface-selected), -6px 0 var(--brand);
 }
-.is-histogram-match .histogram-marker { color: #815310; background-color: var(--histogram-icon-tint); }
+.is-histogram-match .histogram-marker { background-color: var(--histogram-icon-tint); }
 .is-histogram-match .histogram-hidden-eye,
-.is-histogram-match.is-hidden > .layer-eye { background-color: #815310; }
+.is-histogram-match.is-hidden > .layer-eye { background-color: var(--histogram-link-ink); }
 .is-histogram-match.is-hidden > .layer-eye { mask-size: 20px; }
 #app .is-histogram-match .histogram-marker svg { stroke-width: 2.15; }
 .is-histogram-match:is(.is-hidden, :not(.is-selected)) > .map-layer-title,
@@ -8131,7 +8165,23 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #map-inspection .is-histogram-match > :is(select, legend),
 #inspected-layer-key.is-histogram-match > span:last-child,
 #raster-histogram.is-histogram-match .raster-histogram-detail-layer { background-color: var(--histogram-link-tint); }
+#map-histogram-panel [data-linked-pulse] {
+  --histogram-halo: color-mix(in srgb, var(--histogram-link-ink) 17%, transparent);
+  outline: 2px solid var(--histogram-link-ink);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 4px var(--histogram-halo);
+}
+[data-linked-pulse="x"] .raster-bivariate-axis-title[data-axis="x"],
+[data-linked-pulse="y"] .raster-bivariate-axis-title[data-axis="y"] {
+  fill: var(--histogram-link-ink);
+  font-weight: 700;
+}
+@keyframes histogram-plot-pulse {
+  0%, 100% { outline-color: transparent; box-shadow: 0 0 0 0 transparent; }
+  9%, 40% { outline-color: var(--histogram-link-ink); box-shadow: 0 0 0 4px var(--histogram-halo); }
+}
 @media (prefers-reduced-motion: no-preference) {
+  #map-histogram-panel [data-linked-pulse] { animation: histogram-plot-pulse 1s ease-out both; }
   :is(.histogram-marker, .map-layer-title:has(.histogram-marker), .raster-histogram-summary-name,
       .histogram-hidden-eye, #histogram-hidden-title, .is-hidden > .map-layer-title, .is-hidden > .layer-eye,
       [data-paired-axis] > select, [data-paired-axis] > legend, #paired-distributions h3, #distribution-pair select) {
