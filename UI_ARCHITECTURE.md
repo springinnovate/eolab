@@ -94,6 +94,11 @@ ranges, sample, map extent, pinned style target and calculation inputs.
 Leave hidden panels hidden. Use explicit commands to open a histogram,
 edit a style or view layer details.
 
+Activating the histogram icon beside a layer name locates the existing
+plot for that copy. Reveal it within the inspector if needed. Keep focus
+on the button and preserve the current layer, selection, sample, axes,
+map and layer list position. Leave the other plots and tools in place.
+
 When the raster in a single 1D histogram is hidden, keep the inspector
 and sample in place, even if it was the last visible raster. **Show layer**
 restores that copy through the same visibility action as its row. Offer

@@ -19,6 +19,7 @@
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
     import { BivariateRasterControlsView } from "../src/raster/bivariate-controls-view.js";
     import { showHistogramLayerLinks } from "../src/histogram-layer-links.js";
+    import { HistogramAreaPicker } from "../src/histogram-area-picker.js";
     import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { ObservationAxis } from "../src/raster/observation-axis.js";
@@ -632,6 +633,18 @@
         "A single chart must identify its exact copy, even with a duplicate name");
       check(rows[1].offsetHeight === height && document.querySelector("#map").offsetWidth === width,
         "Linking a long name changed the row height or the map width");
+      const icon = marker(rows[1]);
+      check(icon.matches("button") && icon.getAttribute("aria-label").includes(layers[1].label) &&
+        !marker(cards[1]).matches("button"), "Only the layer glyph must act as a named button");
+      const scroll = document.querySelector("#map-histogram-panel");
+      /** @returns {Element|null} The one plotted surface the layer button currently highlights. */
+      const pulse = () => scroll.querySelector("[data-linked-pulse]");
+      icon.focus();
+      icon.click();
+      check(pulse() === cards[1].querySelector(".raster-histogram-chart") &&
+        getComputedStyle(pulse()).outlineStyle === "solid" &&
+        document.activeElement === icon && rows[2].classList.contains("is-current"),
+        "Highlighting a graph must preserve focus and the separate current layer");
       const hiddenCopy = {...layers[1], visible: false};
       stack.render(layers.map(row => row.key === hiddenCopy.key ? hiddenCopy : row), layers[2].key);
       view.inspectHistogram({...hiddenCopy, hidden: true});
@@ -668,6 +681,10 @@
       await settleLayout();
       check(marker(rows[1]).textContent === "X" && marker(cards[0]).textContent === "Y",
         "Comparison markers disagree with the left and right controls");
+      marker(rows[1]).click();
+      marker(rows[0]).click();
+      check(pulse() === cards[0].querySelector(".raster-histogram-chart") &&
+        scroll.querySelectorAll("[data-linked-pulse]").length === 1, "Only the last requested side should pulse");
       const pencil = rows[1].querySelector('[data-layer-action="rename"]').getBoundingClientRect();
       const glyph = marker(rows[1]).getBoundingClientRect();
       check(pencil.right <= glyph.left || pencil.bottom <= glyph.top || glyph.bottom <= pencil.top,
@@ -683,12 +700,23 @@
       await settleLayout();
       check(marker(rows[2]) && !marker(rows[3]) && marker(rows[0]).textContent === "",
         "Overview must clear axis roles and mark only the displayed copies");
+      const layerList = document.querySelector("#eomap-map-layers-body");
+      const stackTop = layerList.scrollTop;
+      marker(rows[2]).click();
+      const bounds = pulse().getBoundingClientRect();
+      check(pulse() === cards[2].querySelector(".raster-histogram-chart") &&
+        bounds.top < scroll.getBoundingClientRect().bottom && bounds.bottom > document.querySelector("#histogram-result-header").getBoundingClientRect().bottom &&
+        layerList.scrollTop === stackTop, "Reveal the requested graph inside the inspector alone");
       const pair = new BivariateRasterControlsView(document);
       const choices = layers.slice(0, 3).map(({key, label}) => ({key, label, unit: "mm", categorical: false}));
       pair.setAvailability(choices, [layers[0].key, layers[1].key], "");
       view.setModeCompatible(false);
-      pair.renderMode({active: true, paletteName: "orangeBlue", xItem: {}, yItem: {},
-        xLabel: layers[0].label, yLabel: layers[1].label, xStyle: DEFAULT_RASTER_STYLE, yStyle: DEFAULT_RASTER_STYLE});
+      const presentation = {active: true, paletteName: "orangeBlue", xItem: {}, yItem: {},
+        xLabel: layers[0].label, yLabel: layers[1].label, xStyle: DEFAULT_RASTER_STYLE, yStyle: DEFAULT_RASTER_STYLE};
+      pair.renderMode(presentation);
+      pair.renderStatistics({pairedSampleCount: 4, xMinimum: 0, xMaximum: 2, yMinimum: 0, yMaximum: 2,
+        histogram: {xEdges: [0, 1, 2], yEdges: [0, 1, 2], counts: [[1, 2], [1, 0]],
+          xMarginalCounts: [2, 2], yMarginalCounts: [3, 1]}}, presentation);
       await settleLayout();
       const plot = document.querySelector(".paired-histogram-frame");
       plot.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
@@ -699,6 +727,15 @@
       await settleLayout();
       check(linked(rows[1]) && marker(rows[1]).textContent === "X" && !linked(rows[0]) &&
         marker(rows[0]).textContent === "Y", "Redrawing must keep the latest pointer target and follow its new copy");
+      marker(rows[0]).click();
+      check(pulse()?.id === "raster-bivariate-histogram" && pulse().dataset.linkedPulse === "y",
+        "A swapped axis must highlight its current position in the joint plot");
+      pair.compare.click();
+      await settleLayout();
+      marker(rows[1]).click();
+      check(pulse()?.id === "distribution-x", "The X icon must identify just the X marginal");
+      pair.compare.click();
+      await settleLayout();
       if (innerWidth >= 960) {
         const firstName = rows[0].querySelector(".raster-layer-name");
         firstName.focus();
@@ -710,8 +747,9 @@
         firstName.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
         check(linked(rows[0]) && !linked(rows[1]), "Returning to the pointer must identify the other axis");
       }
+      marker(rows[0]).click();
       clear();
-      check(!document.querySelector(".histogram-marker, .is-histogram-match") &&
+      check(!pulse() && !document.querySelector(".histogram-marker, .is-histogram-match") &&
         !rows[1].querySelector(".raster-layer-name").hasAttribute("aria-description"),
         "A background histogram left cues on the map");
       pair.unbind();
@@ -758,6 +796,9 @@
       const view = new RasterHistogramControlsView(document);
       const widthEditor = document.querySelector("#raster-sampling-editor");
       const placement = widthEditor.parentElement;
+      const picker = new HistogramAreaPicker(document, {chooseArea() {}});
+      picker.reflectSamplingMethod("box");
+      document.querySelector("#histogram-result-controls").prepend(picker.element);
       document.querySelector("#histogram-result-controls").append(widthEditor);
       try {
         view.renderLayerHistograms([{
@@ -768,6 +809,11 @@
         }], "flood");
         await settleLayout();
         const panel = document.querySelector("#map-inspection").getBoundingClientRect();
+        const radios = [...picker.element.querySelectorAll('input[type="radio"]')];
+        check(radios.length === 3 && radios[0].checked && radios[1].disabled && radios[2].disabled &&
+          radios.every(input => input.offsetWidth && input.getBoundingClientRect().top === radios[0].getBoundingClientRect().top &&
+            input.nextElementSibling.scrollWidth <= input.offsetWidth + 1),
+          "All three sample choices must fit together with unavailable sources disabled");
         const card = document.querySelector("#raster-histogram-list article");
         const plot = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect();
         const count = card.querySelector(".histogram-sample-count").getBoundingClientRect();
@@ -838,6 +884,8 @@
           paired.hidden = pairControls.hidden = true;
         }
       } finally {
+        picker.destroy();
+        placement.prepend(picker.element);
         placement.append(widthEditor);
         view.unbind();
       }
