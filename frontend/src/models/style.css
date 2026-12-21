@@ -36,7 +36,12 @@
 .models-vector-row-add { justify-self: start; }
 /* Keep setup density local to the calculator, including in the expanded panel. */
 #models-panel:has(#models-setup:not([hidden]) .models-calculator) { padding: 10px 12px; }
-#models-page:has(.models-calculator) #models-setup-heading { font-size: 1.15rem; line-height: 1.4; font-weight: 600; letter-spacing: normal; }
+#models-page:has(.models-calculator) #models-setup-heading:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 1.15rem; line-height: 1.4; font-weight: 600; letter-spacing: normal;
+}
+/* Center the diagram across the Data tools link and title without adding a row. */
+#models-setup-heading > .models-diagram { margin-block-start: -34px; pointer-events: none; }
 .models-calculator {
   container: calculator / inline-size;
   --control-height: 28px;

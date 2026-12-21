@@ -323,6 +323,9 @@ export class ModelsView {
     buildSetup(draft) {
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
         const calculator = draft.model.id === "raster-calculator";
+        const heading = this.elements["setup-heading"];
+        heading.textContent = draft.model.title;
+        if (calculator) heading.append(toolDiagram(this.document, draft.model));
         const form = this.element("form", "", calculator ? "models-form models-calculator" : "models-form");
         const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
         const introduction = buildToolIntroduction(this, draft.model);
@@ -537,7 +540,10 @@ export class ModelsView {
     renderSetup(state) {
         const draft = state.draft;
         if (!draft) {
-            if (this.setup) this.elements.setup.replaceChildren();
+            if (this.setup) {
+                this.elements.setup.replaceChildren();
+                this.elements["setup-heading"].replaceChildren();
+            }
             this.setup = null;
             return;
         }
@@ -976,7 +982,6 @@ export class ModelsView {
         this.elements.page.setAttribute("aria-label", {library: "Data tools", setup: setupTitle,
             runs: "View runs", run: "Run details"}[state.page]);
         this.elements["setup-heading"].hidden = state.page !== "setup";
-        this.elements["setup-heading"].textContent = setupTitle;
         const pageError = state.page === "runs" ? state.historyError : state.libraryError;
         const error = state.error || (state.page === "setup" ? "" : pageError || state.observationError) || "";
         this.elements.error.textContent = error; this.elements.error.hidden = !error;

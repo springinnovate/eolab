@@ -412,6 +412,12 @@ test("Raster calculator assigns search results in choice order and resumes with 
     h.context.viewportBounds = {west: -10, south: -5, east: 10, north: 5};
     await h.controller.open();
     h.controller.chooseModel(calculator);
+    const heading = view.elements["setup-heading"];
+    const diagram = heading.querySelector(".models-diagram");
+    assert.ok(diagram, "the calculator heading shows its tool diagram");
+    assert.equal(diagram.getAttribute("aria-hidden"), "true");
+    assert.match(diagram.querySelector("use").getAttribute("href"), /#raster-calculator$/);
+    assert.equal(heading.textContent, calculator.title);
     const editor = view.setup.inputs.calculation;
     editor.find.click();
     assert.equal(doc.activeElement, editor.search);
@@ -437,6 +443,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
     h.context.viewportBounds = {west: 1, south: 2, east: 3, north: 4};
     h.controller.setActive(true);
     visit.restore();
+    assert.deepEqual(heading.querySelectorAll(".models-diagram"), [diagram]);
     assert.equal(view.setup.inputs.calculation, editor);
     assert.equal(editor.formula.selectionStart, 7);
     assert.match(editor.rows.get("b").metadata.textContent, /Hidden on map/);
