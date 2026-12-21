@@ -558,7 +558,7 @@ test("Legend leads the map buttons and live credits sit between the actions and 
         "Leave the middle column for Leaflet's attribution links");
     assert.ok(/\.eolab-basemap-control\s*\{[^}]*grid-column:\s*3\b/.test(STYLESHEET),
         "The basemap selector belongs at the far right");
-    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*grid-row:\s*2\b/.test(STYLESHEET),
+    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*grid-row:\s*3\b/.test(STYLESHEET),
         "When space runs out, give the credits their own full-width line");
     assert.ok(!/#map-inspection\s*\{[^}]*margin-bottom:\s*var\(--map-row-space\)/.test(STYLESHEET),
         "Minimized AskEO must not shift the inspection sheet over the credits");
