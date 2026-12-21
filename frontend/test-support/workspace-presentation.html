@@ -1828,12 +1828,18 @@
       const extent = map.getBounds().toBBoxString();
       const list = document.querySelector("#catalog-results");
       document.querySelector("#catalog-summary").textContent = `${count} results`;
+      let styledKey = null;
       for (const {key, item, label} of layers) {
         const filename = label.replace("Rainfall", "Evapotranspiration");
         const result = createCatalogResultView({id: key, item: {...item, collection: "evapotranspiration"},
           presentation: {filename, fullTitle: filename, datasetType: "Raster", context: "Monthly total (mm)"},
-          onMapAction() {}, onDetails() {}});
-        result.update({supported: true, retained: false, pendingAction: null}, false);
+          onAdd() {}, onDetails() {}, onStyle: (_, copyKey) => { styledKey = copyKey; }});
+        const copies = key === layers[0].key ? [
+          {key: "first", label: filename, visible: true, position: 1},
+          {key: "second", label: filename, visible: false, position: 2},
+        ] : [];
+        result.update({supported: true, retained: copies.length > 0, copies, pendingAction: null,
+          canZoom: true, canStyle: true, canRemove: true}, true);
         list.append(result.element);
       }
       add.click();
@@ -1858,6 +1864,33 @@
         ".map-zoom button, .coordinate-guide-toggle, .eolab-basemap-control select, #toggle-map-inspection-dock")]) {
         check(isReachable(control), `Add data obstructs ${control.id || control.className}`);
       }
+      const addToMap = list.querySelector(".catalog-result-add:not([hidden])");
+      const details = addToMap.closest(".catalog-result").querySelector(".catalog-result-details");
+      const title = details.querySelector(".catalog-result-name");
+      const addBounds = addToMap.getBoundingClientRect(), detailsBounds = details.getBoundingClientRect();
+      check(isReachable(addToMap) && addToMap.innerText === "Add to map" &&
+        parseFloat(getComputedStyle(addToMap).fontSize) > 0 && addToMap.scrollWidth <= addToMap.clientWidth &&
+        (detailsBounds.right < addBounds.left || detailsBounds.bottom <= addBounds.top),
+        "Show the full Add to map label on a separate button beside or below dataset details");
+      check(getComputedStyle(title, "::after").content !== "none" &&
+        getComputedStyle(details, "::after").content === "none",
+        "Keep the details chevron on the dataset name, away from the map command");
+      const firstResult = list.querySelector(".catalog-result-details");
+      firstResult.focus();
+      firstResult.dispatchEvent(new KeyboardEvent("keydown", {key: "F10", shiftKey: true, bubbles: true, cancelable: true}));
+      await settleLayout();
+      const choices = list.querySelectorAll(".catalog-copy-choice");
+      check(choices.length === 2 && document.activeElement === choices[0] && isReachable(choices[0]),
+        "Open the copy chooser from the result name");
+      choices[0].dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
+      check(document.activeElement === choices[1] && choices[1].textContent.includes("Hidden"), "Focus the hidden copy");
+      choices[1].click();
+      const styleCopy = list.querySelector(".catalog-result-style");
+      check(isReachable(styleCopy) && styleCopy.getAttribute("aria-label").includes("Hidden"), "Name the copy before editing");
+      styleCopy.click();
+      check(styledKey === "second", "Style must receive the hidden copy's key");
+      search.focus();
+      checkStack(search);
       results.scrollTop = 120;
       const reading = results.scrollTop;
       check(reading > 0 && contents.scrollTop === position, "Catalog must scroll independently");
@@ -2034,8 +2067,17 @@
       const resultsBounds = document.querySelector("#catalog-results-body").getBoundingClientRect();
       check(Math.abs(fieldBounds.left - resultsBounds.left) <= 1 && Math.abs(fieldBounds.right - resultsBounds.right) <= 1,
         "Search catalog must span the full width above the results");
-      check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
-        "Search suggestions cover the Add data bar");
+      const filters = document.querySelector("#catalog-filters");
+      check(search.getAttribute("aria-expanded") === "false" && isReachable(filters),
+        "Catalog opens with its results available and a visible filter control");
+      filters.click();
+      const suggestions = document.querySelector("#catalog-search-suggestions").getBoundingClientRect();
+      check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker) &&
+        suggestions.x >= 0 && suggestions.right <= innerWidth && suggestions.bottom <= innerHeight,
+        "Keep suggestions inside the viewport and the Add data bar reachable");
+      search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      check(document.activeElement === search && search.getAttribute("aria-expanded") === "false",
+        "Esc must close only the suggestions and keep focus in search");
       search.value = "flood";
       search.dispatchEvent(new Event("input", {bubbles: true}));
       /** Verify that all Add data controls travel with their source panel and leave the layer heading neutral.

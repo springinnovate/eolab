@@ -303,7 +303,7 @@ for (const lateReply of ["success", "failure"]) {
     const events = main.slice(main.indexOf("    const scheduleCatalogSearch"), main.indexOf("    retryPageButton.addEventListener"));
     const elements = Object.fromEntries(
       ["catalogSearchInput", "catalogSearchError", "retryPageButton", "catalogResultsElement", "catalogMessageElement",
-       "catalogSummaryElement", "streamStatusElement"]
+       "catalogSummaryElement", "streamStatusElement", "retrySearchButton", "catalogLoaded", "loadPageButton"]
         .map(name => [name, new FakeRasterControlElement()]),
     );
     const oldSearch = Promise.withResolvers();

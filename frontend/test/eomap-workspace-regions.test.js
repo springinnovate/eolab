@@ -319,7 +319,7 @@ test("Map contents has one heading and collapse control with no nested list widg
 test("Catalog, provenance and Ask reveal the exact map layer through composition", () => {
     assert.match(COMPOSITION_SOURCE, /onReveal: revealCatalogLayer,/);
     assert.match(COMPOSITION_SOURCE, /action === "reveal"\) return sourceActions\.reveal\(ref\)/);
-    assert.match(COMPOSITION_SOURCE, /reveal: item => \{\s*const target = catalogMapActions\.state\(item\)\.removalTarget;[\s\S]*?revealCatalogLayer\(target\.key\)/);
+    assert.match(COMPOSITION_SOURCE, /reveal: item => \{\s*const \[target\] = catalogMapActions\.state\(item\)\.copies;[\s\S]*?revealCatalogLayer\(target\.key\)/);
     assert.match(
         COMPOSITION_SOURCE,
         /function revealCatalogLayer\(key\) \{\s*onRenderingWorkspaceRequested\(\);\s*mapLayerStackView\.revealLayer\(key\)/

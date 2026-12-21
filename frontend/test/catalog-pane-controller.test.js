@@ -401,7 +401,7 @@ test("Catalog selection delegates progressive presentation without feature coupl
     /Leaflet|leaflet|raster|renderer|statistics|fetch\(/,
   );
   assert.doesNotMatch(appendPage, /leafletMap\.|L\.geoJSON/);
-  assert.match(appendPage, /onZoom: item => catalogMapActions\.zoom\(item\)/);
+  assert.match(appendPage, /onZoom: \(item, key\) => catalogMapActions\.zoom\(item, key\)/);
 });
 
 test("appending a catalog page initializes the new actions without rewriting previous rows", () => {
@@ -423,12 +423,12 @@ test("appending a catalog page initializes the new actions without rewriting pre
     mapLayerStackView: {revealLayer: key => revealed.push(key)},
     selectCatalogItem() {}, getCatalogItemKey: item => item.id,
     catalogResultsElement: {childElementCount: 1, append() {}},
-    streamAnnouncementElement: announcement, updateCatalogMapAction() {},
+    catalogLoaded: announcement, resultStream: {hasNextPage: true}, updateCatalogMapAction() {},
   };
   const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
   const append = new Function(...Object.keys(dependencies),
     source.slice(source.indexOf("    function refreshCatalogMapAction("), source.indexOf("\n    let annotations =")) +
-    source.slice(source.indexOf("    function revealCatalogLayer("), source.indexOf("    /** Prepare one page ahead")) +
+    source.slice(source.indexOf("    function revealCatalogLayer("), source.indexOf("    /** Prefetch one provider page")) +
     "\nreturn appendCatalogPage;",
   )(...Object.values(dependencies));
 
@@ -436,7 +436,7 @@ test("appending a catalog page initializes the new actions without rewriting pre
   assert.deepEqual(rendered, ["Remove from map"]);
   assert.equal(resultViews.get(first.id), firstView);
   assert.equal(resultViews.get(next.id).item, next);
-  assert.equal(announcement.textContent, "");
+  assert.equal(announcement.textContent, "2 loaded");
   resultViews.get(next.id).onReveal("rain:second-view");
   assert.deepEqual(revealed, ["open", "rain:second-view"]);
 });
@@ -465,12 +465,15 @@ for (const catalogAvailable of [true, false]) {
       document: fixture.document, isSharedViewer: true, catalogState: state,
       appGlobalConfiguration: {scanDisplayPathPrefix: ""}, catalogPaneControls: pane,
       catalogMapActionStatus: {textContent: ""},
-      catalogLayerZoom: zoom, catalogLayerStyle: style, catalogLayerToggle: toggle,
+      catalogLayerZoom: zoom, catalogLayerStyle: style,
+      catalogLayerToggle: Object.assign(toggle, {dataset: {action: "add"}}),
+      catalogCopy: Object.assign(new EventTarget(), {dataset: {layerKey: "canopy"}}),
       catalogMapActions: {
         applyAssessment() {},
         zoom: item => actions.push(["zoom", item]),
         style: item => actions.push(["style", item]),
-        toggle: item => { actions.push(["remove", item]); retained.delete(item); },
+        add: item => actions.push(["add", item]),
+        remove: () => assert.fail("Visitors cannot remove a retained layer"),
       },
       getCatalogItemKey: item => JSON.stringify([item.collection, item.id]),
       getCatalogVisualization: () => null,
@@ -518,7 +521,7 @@ for (const catalogAvailable of [true, false]) {
       select(canopy);
       for (const button of [zoom, style, toggle]) button.dispatchEvent(new Event("click"));
       assert.equal(actionItem, canopy);
-      assert.deepEqual(actions.slice(1), [["zoom", canopy], ["style", canopy], ["remove", canopy]]);
+      assert.deepEqual(actions.slice(1), [["zoom", canopy], ["style", canopy], ["add", canopy]]);
     }
     assert.ok(retained.has(parcels));
   });

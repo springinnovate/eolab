@@ -29,16 +29,20 @@ test("sources use collection and item, preserve focus while adding and reveal a 
     const events = [];
     const visitorAvailability = {catalog: true, mapContents: true};
     const catalogMapActions = new CatalogMapActions({
-        removalTarget: item => retained.get(item) ?? null, getBounds: () => null,
+        getBounds: () => null, allowRemoval: false,
         prepare: async item => item, onPrepared() {}, onChange: () => view.refresh(),
         show: async item => {
             events.push(item.collection);
             await publication.promise;
             retained.set(item, {key: "added-raster", visible: true});
+            publishLayers();
             return {};
         },
         remove: () => assert.fail("No provenance command removes a layer"),
     });
+    /** Publish the latest layer snapshots as composition does. @return {void} */
+    const publishLayers = () => catalogMapActions.setLayers(Array.from(retained, ([item, layer]) => ({item, ...layer})));
+    publishLayers();
     const commands = sourceCommands({visitorAvailability, catalogMapActions,
         catalogPaneControls: {isShowingMapLayer: () => true, showResults: () => events.push("back")},
         revealCatalogLayer: key => events.push(key), dataSources: {open: name => events.push(name)},
@@ -62,6 +66,7 @@ test("sources use collection and item, preserve focus while adding and reveal a 
     assert.deepEqual(events.slice(2), [raster.collection, "back", "hidden-vector"]);
     assert.equal(retained.get(vector).visible, false);
     retained.delete(raster);
+    publishLayers();
     view.refresh();
     assert.equal(add.textContent, "Add to map");
     visitorAvailability.mapContents = false;

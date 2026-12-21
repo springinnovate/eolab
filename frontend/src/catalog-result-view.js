@@ -1,12 +1,13 @@
-/** Compact Catalog result rows with independent map and details actions. */
+/** Catalog discovery, access and copy-specific map commands. */
 import {createCatalogResultKeyEntry} from "./catalog-result-key.js";
+import {catalogCopyLabel, catalogMembership, catalogResultFacts} from "./catalog-result-presentation.js";
 
 /**
- * Create a text action for a Catalog result or its layer-actions disclosure.
+ * Create a native command for a dataset or one of its map copies.
  * @param {Document} doc Owning document.
- * @param {string} className Presentation class for this action.
+ * @param {string} className Presentation class.
  * @param {string} label Visible action name.
- * @return {HTMLButtonElement} Native button ready for its row-specific command.
+ * @return {HTMLButtonElement} Button ready for its command.
  */
 function resultButton(doc, className, label) {
     const button = doc.createElement("button");
@@ -17,139 +18,233 @@ function resultButton(doc, className, label) {
 }
 
 /**
- * Build a search result with direct access to its details and the matching map layer.
- *
- * @param {Object} options Row identity, presentation, and interaction boundaries.
+ * Build a result with a direct path to metadata and independent map commands.
+ * @param {Object} options Result identity, presentation and interaction boundaries.
  * @param {Object} options.item Catalog Item represented by the row.
- * @param {ReturnType<typeof import("./catalog-result-presentation.js").buildCatalogResultPresentation>} options.presentation Display name, type and source context.
- * @param {string} options.id Unique DOM ID prefix for this result instance.
- * @param {(item:Object,button:HTMLButtonElement)=>void} options.onDetails Open only this Item's inspector.
- * @param {(item:Object)=>void} options.onMapAction Add/remove this Item without navigation.
- * @param {(block:string,item:Object)=>Promise<string|null>} options.onUnlock Redeem a key and return guidance if access is unconfirmed.
- * @param {(key:string)=>void} options.onReveal Show the topmost matching retained layer in drawing order.
- * @param {(item:Object)=>void} options.onStyle Open the existing editor for this Item.
- * @param {(item:Object)=>void} options.onZoom Fit the map to this Item's bounding box.
+ * @param {ReturnType<typeof import("./catalog-result-presentation.js").buildCatalogResultPresentation>} options.presentation Display identity.
+ * @param {string} options.id Unique DOM ID prefix.
+ * @param {(item:Object,button:HTMLButtonElement)=>void} options.onDetails Open this Item's inspector.
+ * @param {(item:Object)=>void} options.onAdd Add without changing inspection.
+ * @param {(item:Object,key:string)=>void} options.onRemove Remove the named copy with Undo.
+ * @param {(block:string,item:Object)=>Promise<string|null>} options.onUnlock Redeem a key or report unconfirmed access.
+ * @param {(key:string)=>void} options.onReveal Locate a retained layer without changing visibility.
+ * @param {(item:Object,key:string)=>void} options.onStyle Open the selected copy's editor.
+ * @param {(item:Object,key:string)=>void} options.onZoom Fit the dataset extent for the selected copy.
  * @param {Document} [options.documentContext=document] Owning document.
- * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean)=>void,update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Row, inspector trigger and actions for the server-authorized Item.
+ * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean)=>void,
+ * update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Mounted row and update controls.
  */
 export function createCatalogResultView({
-    item, presentation, id, onDetails, onMapAction, onUnlock, onStyle, onZoom, onReveal,
-    documentContext = document,
+    item, presentation, id, onDetails, onAdd, onRemove, onUnlock, onStyle, onZoom, onReveal,
+    documentContext: doc = document,
 }) {
-    const element = documentContext.createElement("div");
+    const {filename, fullTitle, context, datasetType} = presentation;
+    const element = doc.createElement("div");
     element.className = "catalog-result";
     element.setAttribute("role", "group");
-    element.setAttribute("aria-label", presentation.fullTitle);
+    element.setAttribute("aria-label", fullTitle);
 
-    const title = documentContext.createElement("strong");
-    title.className = "catalog-result-name";
-    title.textContent = presentation.filename;
-    title.title = presentation.fullTitle;
-    element.append(title);
-    const access = item.properties?.["eolab:license-access"];
-    const keyEntry = access?.view === "key_required" && access.allowed?.view !== true
-        ? createCatalogResultKeyEntry(documentContext, id, [presentation.filename, presentation.context].filter(Boolean).join(" · "),
-            block => onUnlock(block, item))
-        : null;
-    let accessLabel;
-    if (keyEntry) {
-        element.append(keyEntry.label, keyEntry.instructions);
-    } else if (access?.view === "disabled" || access?.view === "key_required") {
-        accessLabel = documentContext.createElement("small");
-        accessLabel.className = "catalog-result-context";
-        accessLabel.textContent = access.allowed?.view ? "Unlocked" : "Access restricted";
-        element.append(accessLabel);
-    }
-    if (presentation.context !== null) {
-        const context = documentContext.createElement("span");
-        context.className = "catalog-result-context";
-        context.textContent = presentation.context;
-        element.append(context);
-    }
-    const actions = documentContext.createElement("div");
-    actions.className = "catalog-result-actions";
-    if (presentation.datasetType !== null) {
-        const type = documentContext.createElement("small");
-        type.className = "catalog-result-type";
-        type.textContent = presentation.datasetType;
-        actions.append(type);
-    }
-    if (keyEntry) actions.append(keyEntry.entry);
-    const onMap = documentContext.createElement("span");
-    onMap.className = "catalog-on-map catalog-result-on-map";
-    onMap.hidden = true;
-    onMap.title = "This layer may be hidden on the map.";
-    const checkmark = documentContext.createElement("span");
-    checkmark.setAttribute("aria-hidden", "true");
-    checkmark.textContent = "✓";
-    const onMapLabel = documentContext.createElement("span");
-    onMapLabel.textContent = "On map";
-    onMap.append(checkmark, onMapLabel);
-
-    const addButton = resultButton(documentContext, "catalog-result-add", "Add to map");
-    addButton.setAttribute("aria-describedby", `${id}-status`);
-    addButton.addEventListener("click", () => {
-        if (addButton.getAttribute("aria-disabled") !== "true") onMapAction(item);
-    });
-
-    const reveal = resultButton(documentContext, "catalog-result-reveal", "On map");
-    reveal.setAttribute("aria-controls", "eomap-map-layers-region");
-    reveal.addEventListener("click", () => onReveal(reveal.dataset.layerKey));
-
-    const layerActions = resultButton(documentContext, "catalog-result-layer-actions", "Layer actions");
-    layerActions.setAttribute("aria-label", `Layer actions for ${presentation.fullTitle}`);
-    const menu = documentContext.createElement("div");
-    menu.id = `${id}-layer-actions`;
-    menu.className = "catalog-result-layer-menu";
-    menu.popover = "auto";
-    menu.setAttribute("role", "group");
-    menu.setAttribute("aria-label", `Layer actions for ${presentation.fullTitle}`);
-    layerActions.popoverTargetElement = menu;
-    layerActions.setAttribute("aria-controls", menu.id);
-
-    const zoomButton = resultButton(documentContext, "catalog-result-zoom", "Zoom to layer");
-    zoomButton.setAttribute("aria-label", `Zoom to layer: ${presentation.fullTitle}`);
-    zoomButton.setAttribute("aria-controls", "map");
-    zoomButton.addEventListener("click", () => { menu.hidePopover(); onZoom(item); });
-
-    const styleButton = resultButton(documentContext, "catalog-result-style", "Style");
-    styleButton.setAttribute("aria-label", `Style: ${presentation.fullTitle}`);
-    styleButton.setAttribute("aria-controls", "layer-style-editor");
-    styleButton.addEventListener("click", () => { menu.hidePopover(); onStyle(item); });
-
-    const removeButton = resultButton(documentContext, "catalog-result-remove", "Remove from map");
-    removeButton.setAttribute("aria-describedby", `${id}-status`);
-    removeButton.addEventListener("click", () => { menu.hidePopover(); onMapAction(item); });
-    menu.append(zoomButton, styleButton, removeButton);
-
-    const detailsButton = resultButton(documentContext, "catalog-result-details", "Details");
+    const detailsButton = resultButton(doc, "catalog-result-details", "");
+    detailsButton.dataset.type = datasetType ?? "";
     detailsButton.setAttribute("aria-label", presentation.accessibleLabel);
     detailsButton.setAttribute("aria-controls", "catalog-item-inspector");
     detailsButton.setAttribute("aria-pressed", "false");
+    detailsButton.title = `Dataset details for ${fullTitle}`;
     detailsButton.addEventListener("click", () => onDetails(item, detailsButton));
-    actions.append(onMap, reveal, addButton, layerActions, menu, detailsButton);
-    actions.addEventListener("keydown", event => {
-        if (event.key !== "Escape" || !menu.matches(":popover-open")) return;
-        event.preventDefault();
-        event.stopPropagation();
-        menu.hidePopover();
-        layerActions.focus({preventScroll: true});
+    const title = doc.createElement("strong");
+    title.className = "catalog-result-name";
+    title.textContent = filename;
+    const facts = doc.createElement("span");
+    facts.className = "catalog-result-context";
+    facts.id = `${id}-facts`;
+    const [spatial, period] = catalogResultFacts(item);
+    facts.textContent = [datasetType, context ?? spatial].filter(Boolean).join(" · ");
+    if (period) {
+        const date = doc.createElement("span");
+        date.className = "catalog-result-period";
+        date.classList.toggle("is-range", period.includes(" – "));
+        date.textContent = ` ${period}`;
+        facts.append(date);
+    }
+    detailsButton.setAttribute("aria-describedby", facts.id);
+    detailsButton.append(title, facts);
+    element.append(detailsButton);
+
+    const access = item.properties?.["eolab:license-access"];
+    const keyEntry = access?.view === "key_required" && access.allowed?.view !== true
+        ? createCatalogResultKeyEntry(doc, id, [filename, context].filter(Boolean).join(" · "),
+            block => onUnlock(block, item))
+        : null;
+    let accessLabel, keyPanel;
+    if (keyEntry) {
+        keyPanel = doc.createElement("details");
+        keyPanel.className = "catalog-key-panel";
+        const summary = doc.createElement("summary");
+        summary.textContent = "Enter access key";
+        summary.setAttribute("aria-label", `Enter access key for ${fullTitle}`);
+        keyPanel.append(summary, keyEntry.label, keyEntry.instructions, keyEntry.entry);
+        element.append(keyPanel);
+    } else if (access?.view === "disabled" || access?.view === "key_required") {
+        accessLabel = doc.createElement("small");
+        accessLabel.className = "catalog-result-access";
+        accessLabel.textContent = access.allowed?.view ? "Unlocked" : "Access restricted";
+        element.append(accessLabel);
+    }
+    const actions = doc.createElement("div");
+    actions.className = "catalog-result-actions";
+    const onMap = doc.createElement("span");
+    onMap.className = "catalog-result-on-map";
+    const reveal = resultButton(doc, "catalog-result-reveal", "");
+    reveal.setAttribute("aria-controls", "eomap-map-layers-region");
+    reveal.addEventListener("click", () => {
+        if (!reveal.hidden) onReveal(reveal.dataset.layerKey);
     });
 
-    const status = documentContext.createElement("p");
+    const addButton = resultButton(doc, "catalog-result-add", "Add to map");
+    addButton.setAttribute("aria-describedby", `${id}-status`);
+    addButton.addEventListener("click", () => {
+        if (!addButton.hidden && addButton.getAttribute("aria-disabled") !== "true") onAdd(item);
+    });
+
+    const layerActions = resultButton(doc, "catalog-result-layer-actions", "•••");
+    layerActions.title = `More actions for ${fullTitle}`;
+    layerActions.setAttribute("aria-label", layerActions.title);
+    layerActions.setAttribute("aria-expanded", "false");
+    layerActions.setAttribute("aria-haspopup", "menu");
+    const menu = doc.createElement("div");
+    menu.id = `${id}-layer-actions`;
+    menu.className = "catalog-result-layer-menu";
+    menu.popover = "auto";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", `Layer actions for ${fullTitle}`);
+    layerActions.popoverTargetElement = menu;
+    layerActions.setAttribute("aria-controls", menu.id);
+    const heading = doc.createElement("strong");
+    const choices = doc.createElement("div");
+    choices.setAttribute("role", "none");
+    const locate = resultButton(doc, "catalog-result-locate", "Show in Map layers");
+    const zoom = resultButton(doc, "catalog-result-zoom", "Zoom to layer");
+    const style = resultButton(doc, "catalog-result-style", "Style");
+    const remove = resultButton(doc, "catalog-result-remove", "Remove from map");
+    zoom.setAttribute("aria-controls", "map");
+    style.setAttribute("aria-controls", "layer-style-editor");
+    const operations = new Map([
+        [locate, key => onReveal(key)],
+        [zoom, key => onZoom(item, key)],
+        [style, key => onStyle(item, key)],
+        [remove, key => onRemove(item, key)],
+    ]);
+    const commands = [...operations.keys()];
+    menu.append(heading, choices, ...commands);
+    actions.append(addButton, layerActions, menu);
+    const status = doc.createElement("p");
     status.id = `${id}-status`;
     status.className = "catalog-result-status visually-hidden";
     status.setAttribute("role", "status");
     status.setAttribute("aria-live", "polite");
     status.setAttribute("aria-atomic", "true");
-    element.append(actions, status);
+    element.append(onMap, reveal, actions, status);
+
+    /** @type {import("./catalog-map-actions.js").CatalogCopy[]} */
+    let copies = [];
+    let targetKey = null;
+    let invoker = layerActions;
+    const available = new Set();
+
+    /** List eligible items in the active menu level. @return {HTMLButtonElement[]} Keyboard stops. */
+    function menuItems() {
+        return choices.hidden ? commands.filter(button => !button.hidden && !button.disabled) : Array.from(choices.children);
+    }
+
+    /**
+     * Keep commands bound to the chosen key until dismissal, including through a reorder.
+     * @param {import("./catalog-map-actions.js").CatalogCopy|undefined} copy Chosen copy, or show the chooser.
+     * @return {void}
+     */
+    function showTarget(copy) {
+        targetKey = copy?.key ?? null;
+        heading.textContent = copy ? catalogCopyLabel(copy) : "Choose a layer in Map layers";
+        choices.hidden = Boolean(copy);
+        commands.forEach(button => {
+            button.hidden = !copy || !available.has(button);
+            if (copy) button.setAttribute("aria-label", `${button.textContent} for ${catalogCopyLabel(copy)}`);
+        });
+    }
+
+    menu.addEventListener("beforetoggle", event => {
+        const opening = event.newState === "open";
+        layerActions.setAttribute("aria-expanded", String(opening));
+        if (!opening) return;
+        if (copies.length > 1) {
+            choices.replaceChildren(...copies.map(copy => {
+                const choice = resultButton(doc, "catalog-copy-choice", catalogCopyLabel(copy));
+                choice.setAttribute("role", "menuitem");
+                choice.tabIndex = -1;
+                choice.addEventListener("click", () => {
+                    showTarget(copy);
+                    menuItems()[0]?.focus();
+                });
+                return choice;
+            }));
+        }
+        showTarget(copies.length === 1 ? copies[0] : undefined);
+        queueMicrotask(() => {
+            if (menu.matches(":popover-open")) menuItems()[0]?.focus();
+        });
+    });
+    operations.forEach((run, button) => {
+        button.setAttribute("role", "menuitem");
+        button.tabIndex = -1;
+        button.addEventListener("click", () => {
+            const key = targetKey;
+            if (button.hidden || button.disabled || !copies.some(copy => copy.key === key)) return;
+            menu.hidePopover();
+            run(key);
+        });
+    });
+
+    /**
+     * Open the same command menu from the row, keyboard or visible trigger.
+     * @param {Event} event Invocation within this row.
+     * @return {void}
+     */
+    function openMenu(event) {
+        if (layerActions.hidden || layerActions.disabled || menu.contains(event.target) || keyEntry?.entry.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        invoker = element.contains(doc.activeElement) ? doc.activeElement : layerActions;
+        menu.showPopover({source: layerActions});
+    }
+    layerActions.addEventListener("click", () => { invoker = layerActions; });
+    element.addEventListener("contextmenu", openMenu);
+    element.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey) return;
+        if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") return openMenu(event);
+        if (!menu.matches(":popover-open")) {
+            if (event.target === layerActions && event.key === "ArrowDown") openMenu(event);
+            return;
+        }
+        if (event.key === "Tab" || event.key === "Escape") {
+            if (event.key === "Escape") event.preventDefault();
+            event.stopPropagation();
+            menu.hidePopover();
+            invoker.focus({preventScroll: true});
+        } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const items = menuItems();
+            const next = items.indexOf(doc.activeElement) + (event.key === "ArrowDown" ? 1 : -1);
+            const index = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (next + items.length) % items.length;
+            items[index]?.focus();
+        }
+    });
 
     return {
         item, element, detailsButton,
         /**
          * Report the refreshed Item's view permission after a key was accepted.
          * @param {boolean} moveFocus Restore keyboard focus to the next available action.
-         * @returns {void}
+         * @return {void}
          */
         showKeyResult(moveFocus) {
             if (keyEntry) keyEntry.message.textContent = "Access saved in this browser. This key doesn’t grant access to this layer.";
@@ -157,54 +252,64 @@ export function createCatalogResultView({
                 accessLabel.textContent = "Access saved in this browser.";
                 status.textContent = accessLabel.textContent;
             }
+            if (keyPanel) keyPanel.open = true;
             if (moveFocus) (keyEntry?.field ?? (!addButton.hidden && !addButton.disabled ? addButton : detailsButton)).focus();
         },
         /**
-         * Update the available actions and keep focus in the row when its active control disappears.
-         *
-         * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current per-Item map action and removal target.
+         * Refresh membership without changing inspection, captured targets or unrelated focus.
+         * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current per-Item actions.
          * @param {boolean} canReveal The visitor may open Map layers.
          * @return {void}
          */
-        update({ supported, retained, removalTarget, canZoom, canStyle, pendingAction, feedback }, canReveal) {
-            const focused = documentContext.activeElement;
-            const focusInLayerActions = focused === reveal || focused === layerActions || menu.contains(focused);
+        update(state, canReveal) {
+            const {supported, retained, canRemove, canZoom, canStyle, pendingAction, feedback} = state;
+            const focused = doc.activeElement;
+            const wasInMenu = menu.contains(focused);
+            const open = menu.matches(":popover-open");
+            const changed = open && (copies.length !== state.copies.length || copies.some((copy, i) => {
+                const current = state.copies[i];
+                return copy.key !== current.key || copy.label !== current.label ||
+                    copy.visible !== current.visible || copy.position !== current.position;
+            }));
+            copies = state.copies;
+            const membership = catalogMembership(copies);
             onMap.hidden = !retained || canReveal;
             reveal.hidden = !retained || !canReveal;
             if (retained) {
-                reveal.dataset.layerKey = removalTarget.key;
-                reveal.title = `Show ${removalTarget.label} in Map layers`;
-                reveal.textContent = removalTarget.visible ? "On map" : "Hidden";
-                reveal.classList.toggle("is-hidden", !removalTarget.visible);
-                reveal.setAttribute("aria-label", `${reveal.textContent} — ${reveal.title}`);
-            } else if (menu.matches(":popover-open")) {
-                menu.hidePopover();
+                const [first] = copies;
+                reveal.dataset.layerKey = first.key;
+                reveal.title = `Show ${catalogCopyLabel(first)} in Map layers`;
+                onMap.textContent = reveal.textContent = membership.replace(" · ", "\n");
+                reveal.setAttribute("aria-label", `${membership} — ${reveal.title}`);
             }
+            available.clear();
+            if (canReveal) available.add(locate);
+            if (retained) available.add(zoom);
+            if (canStyle) available.add(style);
+            if (supported && canRemove) available.add(remove);
             layerActions.hidden = !retained;
-            addButton.hidden = retained || !supported || keyEntry !== null;
+            layerActions.disabled = pendingAction !== null;
+            if (open && (!retained || changed || pendingAction)) {
+                menu.hidePopover();
+                if (retained && wasInMenu) layerActions.focus({preventScroll: true});
+            }
+            if (!menu.matches(":popover-open")) showTarget(copies.length === 1 ? copies[0] : undefined);
+            else if (targetKey) showTarget(copies.find(copy => copy.key === targetKey));
+            addButton.hidden = retained || !supported || keyEntry !== null || Boolean(access && !access.allowed?.view);
             addButton.disabled = Boolean(access && !access.allowed?.view);
-            // Keep keyboard focus on a pending Add until its On map shortcut becomes available.
             addButton.setAttribute("aria-disabled", String(addButton.disabled || pendingAction !== null));
             addButton.setAttribute("aria-busy", String(pendingAction !== null));
             const addLabel = pendingAction?.buttonText ?? "Add to map";
             addButton.textContent = addLabel.startsWith("Adding") ? "Adding…" : addLabel;
-            addButton.setAttribute("aria-label", `${addLabel}: ${presentation.fullTitle}`);
-            removeButton.hidden = !supported;
-            removeButton.disabled = pendingAction !== null;
-            const removalLabel = removalTarget?.count > 1
-                ? `Remove top layer “${removalTarget.label}”` : "Remove from map";
-            removeButton.textContent = removalLabel;
-            removeButton.setAttribute("aria-label", `${removalLabel}: ${presentation.fullTitle}`);
-            styleButton.hidden = !canStyle;
-            styleButton.disabled = !canStyle || pendingAction !== null;
-            zoomButton.hidden = !retained;
-            zoomButton.disabled = pendingAction !== null || !canZoom;
-            zoomButton.title = canZoom ? "Zoom to the dataset’s extent."
-                : "This dataset has no recorded extent.";
+            addButton.title = `${addLabel}: ${fullTitle}`;
+            addButton.setAttribute("aria-label", addButton.title);
+            zoom.disabled = pendingAction !== null || !canZoom;
+            zoom.title = canZoom ? "Zoom to the dataset’s extent." : "This dataset has no recorded extent.";
+            style.disabled = remove.disabled = pendingAction !== null;
             if (retained && focused === addButton) {
                 (canReveal ? reveal : layerActions).focus({preventScroll: true});
-            } else if (!retained && focusInLayerActions) {
-                (addButton.hidden || addButton.disabled ? detailsButton : addButton).focus({preventScroll: true});
+            } else if (!retained && (focused === reveal || focused === layerActions || wasInMenu)) {
+                (addButton.hidden ? detailsButton : addButton).focus({preventScroll: true});
             } else if (retained && focused === reveal && !canReveal) {
                 layerActions.focus({preventScroll: true});
             }
