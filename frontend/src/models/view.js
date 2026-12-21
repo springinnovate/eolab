@@ -322,10 +322,14 @@ export class ModelsView {
      */
     buildSetup(draft) {
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
-        const form = this.element("form", "", "models-form");
+        const calculator = draft.model.id === "raster-calculator";
+        const heading = this.elements["setup-heading"];
+        heading.textContent = draft.model.title;
+        if (calculator) heading.append(toolDiagram(this.document, draft.model));
+        const form = this.element("form", "", calculator ? "models-form models-calculator" : "models-form");
         const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
         const introduction = buildToolIntroduction(this, draft.model);
-        fields.append(introduction.root);
+        if (!calculator) fields.append(introduction.root);
         const temporal = draft.temporal ? new TemporalModelInputsView({element: this.element.bind(this), field: this.field.bind(this),
             button: this.button.bind(this), options: this.options.bind(this), document: this.document}, this.handlers,
             Object.values(draft.model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type)).label) : null;
@@ -382,6 +386,11 @@ export class ModelsView {
         const names = buildOutputNames({element: this.element.bind(this), button: this.button.bind(this)},
             draft.model, label => this.handlers.onEdit({label}));
         fields.append(names.root, run); form.append(fields);
+        if (calculator) {
+            const guide = this.element("details", "", "models-details");
+            guide.append(this.element("summary", "Calculator guide"), introduction.root);
+            form.append(guide);
+        }
         form.addEventListener("submit", event => { event.preventDefault(); this.handlers.onSubmit(); });
         const details = this.recipeDetails();
         this.elements.setup.replaceChildren(form, details.root);
@@ -531,7 +540,10 @@ export class ModelsView {
     renderSetup(state) {
         const draft = state.draft;
         if (!draft) {
-            if (this.setup) this.elements.setup.replaceChildren();
+            if (this.setup) {
+                this.elements.setup.replaceChildren();
+                this.elements["setup-heading"].replaceChildren();
+            }
             this.setup = null;
             return;
         }
@@ -970,7 +982,6 @@ export class ModelsView {
         this.elements.page.setAttribute("aria-label", {library: "Data tools", setup: setupTitle,
             runs: "View runs", run: "Run details"}[state.page]);
         this.elements["setup-heading"].hidden = state.page !== "setup";
-        this.elements["setup-heading"].textContent = setupTitle;
         const pageError = state.page === "runs" ? state.historyError : state.libraryError;
         const error = state.error || (state.page === "setup" ? "" : pageError || state.observationError) || "";
         this.elements.error.textContent = error; this.elements.error.hidden = !error;
