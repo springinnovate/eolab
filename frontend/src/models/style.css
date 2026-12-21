@@ -141,6 +141,10 @@
   .models-formula-output, .models-calculator .models-spatial-input > .models-field,
   .models-formula-functions > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 }
+@media (max-height: 50rem) {
+  .models-calculator > fieldset { gap: 4px; }
+  .models-formula-row { margin-bottom: 4px; }
+}
 @media (pointer: coarse) {
   .models-calculator { --control-height: 44px; --raster-columns: 44px minmax(0, 1fr) 7.5rem 44px; }
   .models-formula-row > button { min-width: 44px; }
