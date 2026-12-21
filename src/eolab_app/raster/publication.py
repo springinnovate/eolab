@@ -381,7 +381,9 @@ class RasterPublicationService:
 
         if self._source_access is None:
             raise SourceFileError("Temporary raster publication is unavailable.", 503)
-        source = await self._source_access.resolve(reference, owner, upload_owner)
+        source = await self._source_access.resolve(
+            reference, owner, upload_owner, for_external_reader=True
+        )
         if isinstance(reference, PinnedRasterReference):
             bounds = source.bounds
         else:
