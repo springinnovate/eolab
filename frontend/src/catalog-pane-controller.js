@@ -90,12 +90,6 @@ export function initializeCatalogPaneControls(doc, dock) {
 
     doc.querySelector("#close-catalog-item-details").addEventListener("click", () => close(true));
     doc.querySelector("#close-open-details").addEventListener("click", () => close());
-    pane.addEventListener("keydown", event => {
-        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat || !current) return;
-        event.preventDefault();
-        event.stopPropagation();
-        back();
-    });
 
     return {
         /** Show one copy or dataset. A related source keeps its originating copy mounted in memory.

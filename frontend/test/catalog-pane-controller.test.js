@@ -180,8 +180,8 @@ test("Add data focuses each mounted search and offers only the map's available s
   assert.deepEqual(sources, ["catalog", "uploads"]);
 });
 
-test("Escape restores the Catalog row and cancels pending work without resetting search", () => {
-  const {document, inspectorPane, inspectorHeading, inspectorBody, layout, pane} = createCatalogPaneFixture();
+test("Back restores the Catalog row and cancels pending work without resetting search", () => {
+  const {document, dock, inspectorPane, inspectorHeading, inspectorBody, layout, pane} = createCatalogPaneFixture();
   const row = new FakeElement({}, document);
   layout.scrollTop = 1280;
   const visit = {title: "Fire", context: "Raster", destination: "Catalog", content: {}, opener: () => row, catalogActions: true};
@@ -190,9 +190,7 @@ test("Escape restores the Catalog row and cancels pending work without resetting
   assert.equal(inspectorPane.dataset.catalogActions, "true");
   assert.equal(document.activeElement, inspectorHeading);
   assert.equal(inspectorBody.scrollTop, 0);
-  const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
-  inspectorPane.dispatchEvent(escape);
-  assert.equal(escape.defaultPrevented, true);
+  dock.back();
   assert.equal(signal.aborted, true);
   assert.equal(document.activeElement, row);
   assert.equal(layout.scrollTop, 1280);

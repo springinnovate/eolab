@@ -62,6 +62,18 @@ export class MapInspectionController {
         this.detailsReturn = documentContext.querySelector("#details-return-label");
         this.onBack = () => this.activeTool === "details" ? this.detailsBack() : this.#goBack();
         this.backButton.addEventListener("click", this.onBack);
+        /** Handle Escape from both details and its dock header before the map handles it.
+         * @param {KeyboardEvent} event Keystroke from inside the dock.
+         * @return {void}
+         */
+        this.onDetailsEscape = event => {
+            if (this.activeTool !== "details" || event.key !== "Escape" || event.defaultPrevented ||
+                event.isComposing || event.repeat) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.detailsBack();
+        };
+        this.root.addEventListener("keydown", this.onDetailsEscape);
         this.parentButton = documentContext.querySelector("#task-parent");
         this.taskPages = new Map([
             ["heat-map", "#heat-map-page"],
@@ -1245,6 +1257,7 @@ export class MapInspectionController {
         this.findTool?.removeEventListener("input", this.filterCommands);
         this.#clearToolAttention();
         this.backButton.removeEventListener("click", this.onBack);
+        this.root.removeEventListener("keydown", this.onDetailsEscape);
         this.#history = [];
         this.#mapModes = null;
         this.mapToolsButton.removeEventListener("click", this.onHome);

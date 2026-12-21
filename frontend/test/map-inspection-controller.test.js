@@ -537,7 +537,12 @@ test("named details return to the histogram without replaying a map mode or disc
     h.minimizeButton.click();
     h.controller.showDetails("Rain", "Catalog", () => h.controller.hideDetails());
     assert.equal(h.controller.minimized, false);
-    h.controller.hideDetails();
+    const expand = h.doc.querySelector("#expand-inspection");
+    expand.focus();
+    expand.click();
+    const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
+    h.doc.querySelector("#map-inspection").dispatchEvent(escape);
+    assert.equal(escape.defaultPrevented, true, "Escape from the header must reach details before the map");
     assert.equal(h.controller.minimized, true);
 });
 
