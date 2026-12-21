@@ -57,7 +57,10 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {boolean} [canFilter] Owner supports filtering.
  * @property {boolean} [canCalculateFields] Owner supports view-owned numeric fields.
  * @property {boolean} [canEditGeometry] Owner supports editing vertices in this duplicate.
- * @property {boolean} [canInfo] Omit the details action when false.
+ * @property {boolean} [canInfo] Source owner supplies a secondary information action.
+ * @property {string} [valueUnit] Raster value display unit.
+ * @property {{variableLabel:string,time:string,range?:{id:string,label:string}|null}|null} [timeline] Selected observation or calculated range.
+ * @property {Object} [source] Opaque raster source for the current observation or result.
  * @property {boolean} [canAddView] Offer an independent view of the same source.
  * @property {boolean} [addingView] The requested additional view is being prepared.
  * @property {boolean} [downloading] The whole vector layer is being downloaded.
@@ -81,7 +84,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @param {MapLayerStackSnapshot} layer Retained layer presentation.
  * @return {{label:string,icon:string}|null} Source text and decorative icon, if known.
  */
-function describeLayerSource(layer) {
+export function describeLayerSource(layer) {
     if (layer.sourceOrigin === "privatePin") return null;
     if (layer.sourceOrigin === "sharedPin") return {label: "From published map", icon: "map"};
     if (layer.sourceOrigin === "upload") return {label: "From user upload", icon: "file"};
@@ -864,7 +867,10 @@ export class MapLayerStackView {
             () => this.handlers?.onZoom(layer.key), focusTargets);
         const informationLabel = "Layer details";
         layerActions.append(this.#button(informationLabel, `${informationLabel} for ${accessibleName}`,
-            layer.key, "info", () => this.handlers?.onInfo(layer), focusTargets));
+            layer.key, "info", () => {
+                this.#toggleDetails(layer.key, false);
+                this.handlers?.onInfo(layer);
+            }, focusTargets));
         if (this.handlers?.onShareLayer && (layer.item || layer.sourceOrigin === "catalog" || layer.datasetKind === "annotation")) {
             const share = this.#button("Share layer link", `Share layer link for ${layer.label}`,
                 layer.key, "share", () => this.handlers.onShareLayer(layer), focusTargets);

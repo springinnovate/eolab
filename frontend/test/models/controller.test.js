@@ -557,6 +557,11 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const handler = getModelInputHandler(calculator.inputs.calculation);
     const description = handler.describe(saved, calculator.inputs.calculation, {describeRaster: source => source.itemId});
     assert.match(description, /a = population \(Raster pyramid\)/);
+    const lines = handler.describe(saved, calculator.inputs.calculation,
+        {describeRaster: source => source.itemId, multiline: true}).split("\n");
+    assert.equal(lines[0], saved.expression);
+    assert.equal(lines[2], "a = population (Raster pyramid)");
+    assert.match(lines[3], /^c = /);
     const restored = handler.createDraft(calculator.inputs.calculation, h.context);
     handler.restore(restored, saved);
     editor.render(restored);

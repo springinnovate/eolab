@@ -26,6 +26,7 @@ function fixture(configureDocument = () => {}) {
     const vectorTimeSeries = doc.querySelector("#vector-time-series");
     const vectorFeatureProfile = doc.querySelector("#vector-feature-profile");
     doc.querySelector("#map-inspection-context").hidden = true;
+    doc.querySelector("#catalog-item-inspector").hidden = true;
     doc.querySelector("#models-panel").hidden = true;
     doc.querySelector("#planning-panel").hidden = true;
     doc.querySelector("#settings-panel").hidden = true;
@@ -515,6 +516,29 @@ test("distributions remain reachable before a click and after empty or failed ar
         assert.equal(h.featureTab.disabled, false);
     }
     h.controller.destroy();
+});
+
+test("named details return to the histogram without replaying a map mode or discarding other visits", t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    let mode = "box";
+    h.controller.bindMapModeHistory({current: () => mode, available: () => true, restore: () => assert.fail("gesture replaced")});
+    h.controller.showHistogram();
+    const details = h.doc.querySelector("#map-inspection-tab-details");
+    h.controller.showDetails("Canopy", "Map layers", () => h.controller.hideDetails());
+    assert.equal(h.controller.activeTool, "details");
+    assert.equal(details.textContent, "Canopy");
+    assert.equal(h.doc.querySelector("#map-task-back-to").textContent, "Back to Map layers");
+    mode = "pan";
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.ok(details.hidden);
+    assert.equal(h.doc.querySelector("#open-panels-count").textContent, "1");
+    h.minimizeButton.click();
+    h.controller.showDetails("Rain", "Catalog", () => h.controller.hideDetails());
+    assert.equal(h.controller.minimized, false);
+    h.controller.hideDetails();
+    assert.equal(h.controller.minimized, true);
 });
 
 test("Open views lists only opened work and restores the original layer editor", t => {

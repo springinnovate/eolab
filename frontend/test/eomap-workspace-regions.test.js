@@ -197,7 +197,8 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
     assert.match(catalogRegion.source, /id="catalog-search"/);
     assert.match(catalogRegion.source, /id="catalog-search-label">Search catalog</);
     assert.match(catalogRegion.source, /id="catalog-search"[^>]*aria-labelledby="catalog-search-label"/);
-    assert.match(catalogRegion.source, /id="catalog-item-inspector"/);
+    assert.doesNotMatch(catalogRegion.source, /id="catalog-item-inspector"/);
+    assert.match(requireElementRange("map-inspection-panels").source, /id="catalog-item-inspector"/);
     assert.match(catalogInspector.source, /id="toggle-catalog-layer"/);
     assert.match(catalogInspector.source, />\s*Add to map\s*</);
     assert.match(catalogActions.source, /id="catalog-map-action-status"/);
@@ -316,6 +317,28 @@ test("Map contents has one heading and collapse control with no nested list widg
 });
 
 
+test("resizing the map to read details does not ask to remember the workspace", () => {
+  const events = new EventTarget();
+  const map = {
+    on: (type, handler) => events.addEventListener(type, handler),
+    once: (type, handler) => events.addEventListener(type, handler, {once: true}),
+  };
+  const start = COMPOSITION_SOURCE.indexOf('    leafletMap.on("move', COMPOSITION_SOURCE.indexOf("savedMapViewController.flushWorkspace(!event.persisted)"));
+  const end = COMPOSITION_SOURCE.indexOf('    rasterSeries.setArea(', start);
+  let writes = 0;
+  new Function("leafletMap", "savedMapViewController", COMPOSITION_SOURCE.slice(start, end))(
+    map, {scheduleRemember: () => writes++},
+  );
+  events.dispatchEvent(new Event("moveend"));
+  assert.equal(writes, 0, "Leaflet invalidates the canvas size without starting a pan");
+  events.dispatchEvent(new Event("movestart"));
+  events.dispatchEvent(new Event("moveend"));
+  events.dispatchEvent(new Event("moveend"));
+  assert.equal(writes, 1);
+  events.dispatchEvent(new Event("basemapchange"));
+  assert.equal(writes, 2);
+});
+
 test("Catalog, provenance and Ask reveal the exact map layer through composition", () => {
     assert.match(COMPOSITION_SOURCE, /onReveal: revealCatalogLayer,/);
     assert.match(COMPOSITION_SOURCE, /action === "reveal"\) return sourceActions\.reveal\(ref\)/);
@@ -376,10 +399,10 @@ test("composition forwards compatible areas and preserves hidden-layer recovery 
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 
-test("retained layer information uses the layer workspace and leaves Catalog search and analysis alone", () => {
+test("retained layer information uses the named inspector and leaves Catalog search and analysis alone", () => {
     const start = COMPOSITION_SOURCE.indexOf("    function inspectRetainedMapLayer(");
     const information = COMPOSITION_SOURCE.slice(start, COMPOSITION_SOURCE.indexOf("    catalogLayerZoom.addEventListener", start));
-    assert.match(information, /catalogPaneControls\.showInspector\(\{\s*fromMapLayers: true/);
+    assert.match(information, /catalogPaneControls\.showInspector\(\{\s*layerKey: key, title: layer\.label/);
     assert.doesNotMatch(information, /selectCatalogItem|onCatalogWorkspaceRequested|rasterVisualization/);
 });
 
@@ -443,6 +466,7 @@ test("the panel switcher groups opened analysis views and pairs each view with i
     const navigation = requireElementRange("retained-map-tasks");
     const histogram = requireElementRange("map-histogram-panel");
     for (const [id, panel, caption] of [
+        ["map-inspection-tab-details", "catalog-item-inspector", "Details"],
         ["map-click-histogram", "map-histogram-panel", "Raster histogram"],
         ["open-raster-series-dock", "raster-series", "Raster statistics"],
         ["map-inspection-tab-feature", "vector-feature-inspector", "Features"],
@@ -458,6 +482,7 @@ test("the panel switcher groups opened analysis views and pairs each view with i
     assert.ok(navigation.end < histogram.start);
     const tabs = requireElementRange("map-inspection-tabs");
     for (const [tabId, closeId] of [
+        ["map-inspection-tab-details", "close-open-details"],
         ["map-click-histogram", "close-map-histogram"],
         ["open-raster-series-dock", "close-raster-series"],
         ["map-inspection-tab-feature", "close-vector-inspector"],

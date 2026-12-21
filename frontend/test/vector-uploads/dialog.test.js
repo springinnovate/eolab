@@ -160,6 +160,27 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.trigger.textContent, "Upload a file…");
 });
 
+test("Manage upload reveals the exact file and leaves newer keyboard focus alone", async () => {
+    const files = [{id: "one", name: "Survey"}, {id: "two", name: "Survey"}];
+    const {dialog, document} = createDialog({list: async () => files});
+    dialog.search.value = "unrelated";
+    dialog.search.focus();
+    await dialog.loadUploads("two");
+    assert.equal(document.activeElement, dialog.rows[1].more);
+    assert.equal(dialog.rows[1].row.hidden, false);
+    const pending = dialog.loadUploads("one");
+    dialog.search.focus();
+    dialog.trigger.focus();
+    await pending;
+    assert.equal(document.activeElement, dialog.trigger);
+    dialog.search.focus();
+    const searching = dialog.loadUploads("one");
+    dialog.search.value = "new query";
+    await searching;
+    assert.equal(dialog.search.value, "new query");
+    assert.equal(document.activeElement, dialog.search);
+});
+
 test("a map offers only its enabled file types for new uploads and stored files", async () => {
     const polygons = {id: "a", name: "Wetlands", kind: "vector"};
     const mask = {id: "b", name: "Wetland mask", kind: "raster"};

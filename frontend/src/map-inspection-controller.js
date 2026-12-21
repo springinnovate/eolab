@@ -59,7 +59,8 @@ export class MapInspectionController {
         this.homeHeading = documentContext.querySelector("#task-directory-heading");
         this.backButton = documentContext.querySelector("#map-task-back");
         this.backDestination = documentContext.querySelector("#map-task-back-to");
-        this.onBack = () => this.#goBack();
+        this.detailsReturn = documentContext.querySelector("#details-return-label");
+        this.onBack = () => this.activeTool === "details" ? this.detailsBack() : this.#goBack();
         this.backButton.addEventListener("click", this.onBack);
         this.parentButton = documentContext.querySelector("#task-parent");
         this.taskPages = new Map([
@@ -118,6 +119,8 @@ export class MapInspectionController {
         this.openFeaturesButton.addEventListener("click", this.onOpenFeatures);
         this.closeSettingsButton = documentContext.querySelector("#close-settings");
         this.tools = [
+            { name: "details", label: "Details", panel: documentContext.querySelector("#catalog-item-inspector"),
+                tab: documentContext.querySelector("#map-inspection-tab-details") },
             { name: "planning", label: "Planning", panel: documentContext.querySelector("#planning-panel"),
                 tab: documentContext.querySelector("#map-inspection-tab-planning") },
             { name: "models", label: "Data tools", panel: documentContext.querySelector("#models-panel"),
@@ -383,7 +386,7 @@ export class MapInspectionController {
     #rememberCurrent() {
         if (this.#returningTo || !this.activeTool || this.activeTool === "home" || this.#heatMapOpen) return;
         const page = this.tools.find(tool => tool.name === this.activeTool)?.page ?? null;
-        const mode = this.#mapModes?.current() ?? null;
+        const mode = this.activeTool === "details" ? null : this.#mapModes?.current() ?? null;
         const visit = { name: this.activeTool, page, mode, fromFeatures: this.fromFeatures };
         this.#history = this.#history.filter(entry => this.#canRestoreVisit(entry));
         if (!this.#canRestoreVisit(visit)) return;
@@ -437,6 +440,12 @@ export class MapInspectionController {
      * @return {void}
      */
     refreshBackButton() {
+        this.detailsReturn.hidden = this.activeTool !== "details";
+        if (this.activeTool === "details") {
+            this.backButton.hidden = false;
+            this.backDestination.textContent = "Back " + this.detailsReturn.textContent;
+            return;
+        }
         const previous = this.#previousVisit();
         this.backButton.hidden = !previous;
         if (previous) {
@@ -449,9 +458,10 @@ export class MapInspectionController {
 
     /** Restore a retained page and its pointer mode, leaving draft inputs and map edits with their owners.
      * @param {boolean} [closingTool=false] Consume the preceding visit as the replacement for a closed tool, preserving outside focus.
+     * @param {boolean} [keepGesture=false] Leave the current gesture alone when dismissing read-only details.
      * @return {boolean} Whether a destination was restored.
      */
-    #goBack(closingTool = false) {
+    #goBack(closingTool = false, keepGesture = false) {
         const visit = this.#previousVisit(closingTool);
         if (!visit) {
             this.refreshBackButton();
@@ -460,7 +470,7 @@ export class MapInspectionController {
         this.#history.length = this.#history.indexOf(visit);
         this.#returningTo = visit;
         try {
-            if (visit.mode && visit.mode !== this.#mapModes.current() && this.#mapModes.available(visit.mode)) {
+            if (!keepGesture && visit.mode && visit.mode !== this.#mapModes.current() && this.#mapModes.available(visit.mode)) {
                 this.#mapModes.restore(visit.mode);
             }
             const name = visit.name === "histogram-placement" && !this.histogram.hidden ? "histogram" : visit.name;
@@ -932,6 +942,7 @@ export class MapInspectionController {
             this.#renderDock();
             return;
         }
+        if (name === "details" && this.activeTool !== name) this.restoreCollapsed = this.minimized;
         this.#leaveFor(name);
         const focusFromPage = this.activeTool !== name && this.root.contains(this.document.activeElement);
         if (this.#returningTo) this.fromFeatures = this.#returningTo.fromFeatures;
@@ -949,6 +960,45 @@ export class MapInspectionController {
         if (!this.#returningTo) this.minimized = false;
         this.#renderDock();
         if (focusFromPage && !this.#returningTo) this.#focusPageTitle();
+    }
+
+    /** Open the named details in the existing dock and delegate Back to their owner.
+     * @param {string} subject Inspected object for Open views.
+     * @param {string} destination Name of the previous object or surface.
+     * @param {()=>void} back Restore that destination without changing the map gesture.
+     * @return {void}
+     */
+    showDetails(subject, destination, back) {
+        this.detailsBack = back;
+        this.renameDetails(subject, destination);
+        this.#showTool("details");
+    }
+
+    /** Keep Open views and Back in sync with renames without switching tools.
+     * @param {string} subject Name of the inspected object.
+     * @param {string} destination Name of the previous object or surface.
+     * @return {void}
+     */
+    renameDetails(subject, destination) {
+        this.detailsReturn.textContent = "to " + destination;
+        const tool = this.#tool("details");
+        tool.label = tool.tab.textContent = subject;
+        if (this.activeTool === "details") this.root.setAttribute("aria-label", subject);
+        this.refreshBackButton();
+    }
+
+    /** Dismiss the named details, preserving the active gesture and other retained work.
+     * @return {void}
+     */
+    hideDetails() {
+        const active = this.activeTool === "details";
+        this.detailsBack = null;
+        this.detailsReturn.textContent = "";
+        const tool = this.#tool("details");
+        tool.label = tool.tab.textContent = "Details";
+        this.#closeToolState("details");
+        if (active && this.restoreCollapsed) this.minimized = true;
+        if (!active || !this.#goBack(true, true)) this.#renderDock();
     }
 
     /** Enlarge the current tool without replacing the underlying map or adding a visit.

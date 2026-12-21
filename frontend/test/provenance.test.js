@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {calculationSourceRoles} from "../src/models/view.js";
 import {CatalogMapActions} from "../src/catalog-map-actions.js";
 import {buildCatalogResultPresentation} from "../src/catalog-result-presentation.js";
 import {createSourceDatasets, datasetViewRestriction, loadSourceDatasets} from "../src/provenance.js";
@@ -44,15 +45,23 @@ test("sources use collection and item, preserve focus while adding and reveal a 
     const publishLayers = () => catalogMapActions.setLayers(Array.from(retained, ([item, layer]) => ({item, ...layer})));
     publishLayers();
     const commands = sourceCommands({visitorAvailability, catalogMapActions,
-        catalogPaneControls: {isShowingMapLayer: () => true, showResults: () => events.push("back")},
-        revealCatalogLayer: key => events.push(key), dataSources: {open: name => events.push(name)},
-        selectCatalogItem: item => events.push(item)});
-    const view = createSourceDatasets(doc, datasets, commands);
+        dataSources: {open: () => assert.fail("Viewing a source must preserve the current search")},
+        revealCatalogLayer: key => events.push(key),
+        selectCatalogItem: (item, row, button, destination) => events.push([item, row, button, destination])});
+    const source = {collectionId: raster.collection, itemId: raster.id};
+    const roles = calculationSourceRoles({
+        model: {definition: {inputs: {formula: {type: "raster_formula"}, mask: {type: "optional_raster", label: "Mask"}}}},
+        inputs: {formula: {layers: [{alias: "a", source}, {alias: "b", source: {kind: "uploadedRaster", uploadId: "private"}},
+            {alias: "c", source: {...source, variable: "rain", time: "2025-05-04"}}]}, mask: source},
+    });
+    assert.equal(roles.size, 1);
+    const view = createSourceDatasets(doc, datasets, commands, roles);
     const [title, add, , reveal] = view.element.querySelectorAll("button");
+    assert.equal(title.textContent, "Raster a, Raster c, Mask · Rain");
     assert.match(add.getAttribute("aria-label"), /Rain · eolab-mounted-geotiffs/);
     assert.equal(reveal.textContent, "On map");
     title.click();
-    assert.deepEqual(events, ["catalog", raster]);
+    assert.deepEqual(events, [[raster, null, title, "run details"]]);
     add.focus();
     add.click();
     add.click();
@@ -63,7 +72,7 @@ test("sources use collection and item, preserve focus while adding and reveal a 
     assert.equal(doc.activeElement, add);
     assert.equal(add.textContent, "On map");
     reveal.click();
-    assert.deepEqual(events.slice(2), [raster.collection, "back", "hidden-vector"]);
+    assert.deepEqual(events.slice(1), [raster.collection, "hidden-vector"]);
     assert.equal(retained.get(vector).visible, false);
     retained.delete(raster);
     publishLayers();
@@ -73,7 +82,7 @@ test("sources use collection and item, preserve focus while adding and reveal a 
     view.refresh();
     assert.equal(reveal.getAttribute("aria-disabled"), "true");
     reveal.click();
-    assert.equal(events.length, 5);
+    assert.equal(events.length, 3);
     visitorAvailability.catalog = false;
     view.refresh();
     assert.ok(title.disabled && add.hidden && reveal.hidden);

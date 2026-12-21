@@ -28,6 +28,8 @@ class FakeElement extends EventTarget {
     this.attributes = new Map(Object.entries(attributes));
     this.classList = new FakeClassList();
     this.hidden = false;
+    this.dataset = {};
+    this.isConnected = true;
     this.ownerDocument = ownerDocument;
     this.textContent = "";
   }
@@ -47,6 +49,12 @@ class FakeElement extends EventTarget {
    */
   prepend(element) { element.parentElement = this; }
 
+  /** Replace the displayed details in the fake inspector.
+   * @param {...HTMLElement} children Mounted content.
+   * @return {void}
+   */
+  replaceChildren(...children) { this.children = children; }
+
   focus() {
     this.ownerDocument.activeElement = this;
   }
@@ -55,39 +63,38 @@ class FakeElement extends EventTarget {
 function createCatalogPaneFixture() {
   const document = { activeElement: null, querySelector: null };
   const layout = new FakeElement({}, document);
-  const resultsPane = new FakeElement({}, document);
-  const resultsBody = new FakeElement({}, document);
-  const resultsHeading = new FakeElement({}, document);
-  const inspectorPane = new FakeElement(
-    { "aria-hidden": "true" },
-    document,
-  );
+  const inspectorPane = new FakeElement({}, document);
   inspectorPane.hidden = true;
   const inspectorBody = new FakeElement({}, document);
   const inspectorHeading = new FakeElement({}, document);
+  inspectorPane.contains = target => target === inspectorHeading;
   const closeItemDetails = new FakeElement({}, document);
+  const content = new FakeElement({}, document);
   const elements = new Map([
     ["#catalog-layout", layout],
-    ["#catalog-results-pane", resultsPane],
-    ["#catalog-results-body", resultsBody],
-    ["#catalog-results-heading", resultsHeading],
+    ["#catalog-search", new FakeElement({}, document)],
+    ["#map-layers-heading", new FakeElement({}, document)],
     ["#catalog-item-inspector", inspectorPane],
+    ["#catalog-item-context", new FakeElement({}, document)],
+    ["#catalog-inspector-content", content],
     ["#catalog-inspector-body", inspectorBody],
     ["#catalog-inspector-heading", inspectorHeading],
     ["#close-catalog-item-details", closeItemDetails],
+    ["#close-open-details", new FakeElement({}, document)],
   ]);
-  document.querySelector = (selector) => elements.get(selector) ?? null;
-  return {
-    closeItemDetails,
-    document,
-    inspectorBody,
-    inspectorHeading,
-    inspectorPane,
-    layout,
-    resultsBody,
-    resultsHeading,
-    resultsPane,
+  document.querySelector = selector => elements.get(selector) ?? null;
+  const dock = {
+    show: (title, destination, back) => {
+      inspectorPane.hidden = false;
+      dock.back = back;
+      dock.rename(title, destination);
+    },
+    hide: () => { inspectorPane.hidden = true; },
+    rename: (title, destination) => { dock.title = title; dock.destination = destination; },
   };
+  const pane = initializeCatalogPaneControls(document, dock);
+  return {closeItemDetails, content, document, dock, inspectorBody, inspectorHeading, inspectorPane, layout, pane,
+    resultsBody: new FakeElement({}, document)};
 }
 
 test("Add data focuses each mounted search and offers only the map's available sources", () => {
@@ -173,169 +180,84 @@ test("Add data focuses each mounted search and offers only the map's available s
   assert.deepEqual(sources, ["catalog", "uploads"]);
 });
 
-test("retained information stays in Map layers and Back finds the row after a rebuild", () => {
-  const fixture = createCatalogPaneFixture();
-  const mapLayersPane = new FakeElement({}, fixture.document);
-  const controls = initializeCatalogPaneControls(fixture.document, () => {}, {mapLayersPane});
-  const replacement = new FakeElement({}, fixture.document);
-  fixture.resultsBody.scrollTop = 170;
-  controls.showInspector({moveFocus: true, fromMapLayers: true, getLayerOpener: () => replacement});
-  assert.equal(fixture.inspectorPane.parentElement, mapLayersPane);
-  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to Map layers");
-  assert.equal(fixture.layout.classList.contains("is-catalog-inspector-visible"), false);
-  fixture.closeItemDetails.dispatchEvent(new Event("click"));
-  assert.equal(fixture.document.activeElement, replacement);
-  assert.equal(fixture.inspectorPane.parentElement, fixture.layout);
-  assert.equal(fixture.resultsBody.scrollTop, 170);
-  controls.showInspector({moveFocus: true});
-  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to catalog results");
+test("Escape restores the Catalog row and cancels pending work without resetting search", () => {
+  const {document, inspectorPane, inspectorHeading, inspectorBody, layout, pane} = createCatalogPaneFixture();
+  const row = new FakeElement({}, document);
+  layout.scrollTop = 1280;
+  const visit = {title: "Fire", context: "Raster", destination: "Catalog", content: {}, opener: () => row, catalogActions: true};
+  const signal = pane.showInspector(visit);
+  assert.equal(inspectorPane.hidden, false);
+  assert.equal(inspectorPane.dataset.catalogActions, "true");
+  assert.equal(document.activeElement, inspectorHeading);
+  assert.equal(inspectorBody.scrollTop, 0);
+  const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
+  inspectorPane.dispatchEvent(escape);
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(signal.aborted, true);
+  assert.equal(document.activeElement, row);
+  assert.equal(layout.scrollTop, 1280);
+  assert.equal(layout.hidden, false);
+  assert.equal(inspectorPane.hidden, true);
+  pane.showInspector(visit);
+  row.isConnected = false;
+  document.querySelector("#close-catalog-item-details").dispatchEvent(new Event("click"));
+  assert.equal(document.activeElement, document.querySelector("#catalog-search"));
 });
 
-test("included-layer details open and close a dialog without revealing catalog results", () => {
-  const fixture = createCatalogPaneFixture();
-  const dialog = new EventTarget();
-  dialog.open = false;
-  dialog.append = element => { dialog.content = element; };
-  dialog.showModal = () => { dialog.open = true; };
-  dialog.close = () => { dialog.open = false; };
-  const controls = initializeCatalogPaneControls(fixture.document, () => {}, { detailsDialog: dialog });
-  const opener = new FakeElement({}, fixture.document);
-  opener.isConnected = true;
-  controls.showInspector({ moveFocus: true, fromMapLayers: true, returnFocusTarget: opener });
-  assert.equal(dialog.open, true);
-  assert.equal(dialog.content, fixture.inspectorPane);
-  assert.equal(fixture.document.activeElement, fixture.inspectorHeading);
-  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to Map layers");
-  assert.equal(fixture.closeItemDetails.title, "Back to Map layers");
-  fixture.closeItemDetails.dispatchEvent(new Event("click"));
-  assert.equal(dialog.open, false);
-  assert.equal(fixture.document.activeElement, opener);
-  controls.showInspector({ returnFocusTarget: opener });
-  assert.equal(fixture.closeItemDetails.getAttribute("aria-label"), "Back to catalog results");
-  controls.showInspector({ returnFocusTarget: opener, backLabel: "Back to AskEO" });
-  assert.equal(fixture.closeItemDetails.title, "Back to AskEO");
-  dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-  assert.equal(dialog.open, false);
-  assert.equal(fixture.inspectorPane.hidden, true);
+test("Back follows a renamed copy, restoring provenance, focus and scroll. Removal drops both levels", () => {
+  const {document, inspectorBody, content, inspectorPane, pane, dock} = createCatalogPaneFixture();
+  let row = new FakeElement({}, document);
+  const source = new FakeElement({}, document);
+  const updates = [];
+  const copy = {title: "Change", context: "Result", destination: "Map layers", content: {}, opener: () => row,
+    layerKey: "copy", update: (layer, position) => updates.push([layer.visible, position])};
+  const dataset = {title: "Canopy", context: "Dataset", content: {}, opener: () => source};
+  const signal = pane.showInspector(copy);
+  inspectorBody.scrollTop = 302;
+  pane.showInspector(dataset, true);
+  assert.equal(inspectorBody.scrollTop, 0);
+  assert.equal(dock.destination, "Change");
+  pane.refreshLayer([{key: "original"}, {key: "copy", label: "West", visible: false}]);
+  assert.equal(dock.destination, "West");
+  assert.equal(dock.title, "Canopy");
+  assert.deepEqual(updates, [[false, 2]]);
+  dock.back();
+  assert.equal(dock.title, "West");
+  assert.equal(dock.destination, "Map layers");
+  assert.equal(inspectorBody.scrollTop, 302);
+  assert.equal(document.activeElement, source);
+  assert.equal(content.children[0], copy.content);
+  assert.equal(signal.aborted, false);
+  row = new FakeElement({}, document);
+  dock.back();
+  assert.equal(document.activeElement, row);
+  assert.equal(signal.aborted, true);
+
+  const next = pane.showInspector(copy);
+  pane.showInspector(dataset, true);
+  pane.refreshLayer([{key: "original"}]);
+  assert.equal(next.aborted, true);
+  assert.equal(inspectorPane.hidden, true);
+  assert.deepEqual(content.children, []);
+
+  const range = pane.showInspector({...copy, matches: layer => layer.source.jobId === "first"});
+  pane.refreshLayer([{key: "copy", source: {jobId: "later"}}]);
+  assert.equal(range.aborted, true, "the same temporal row can now display a different result");
+  assert.equal(inspectorPane.hidden, true);
 });
 
-test("Catalog keeps results visible and reveals selection progressively", () => {
-  const fixture = createCatalogPaneFixture();
-  let layoutChanges = 0;
-  const controls = initializeCatalogPaneControls(
-    fixture.document,
-    () => layoutChanges += 1,
-  );
-
-  assert.equal(fixture.resultsBody.hidden, false);
-  assert.equal(fixture.inspectorPane.hidden, true);
-  assert.equal(fixture.inspectorBody.hidden, true);
-  assert.equal(controls.isInspectorVisible(), false);
-  assert.equal(layoutChanges, 0);
-
-  controls.showInspector({ moveFocus: true });
-
-  assert.equal(fixture.inspectorPane.hidden, false);
-  assert.equal(fixture.inspectorPane.getAttribute("aria-hidden"), "false");
-  assert.equal(fixture.inspectorBody.hidden, false);
-  assert.equal(
-    fixture.layout.classList.contains("is-catalog-inspector-visible"),
-    true,
-  );
-  assert.equal(fixture.document.activeElement, fixture.inspectorHeading);
-  assert.equal(controls.isInspectorVisible(), true);
-  assert.equal(layoutChanges, 1);
-
-  controls.showInspector();
-  assert.equal(layoutChanges, 1);
-
-  controls.showResults();
-  assert.equal(fixture.resultsBody.hidden, false);
-  assert.equal(layoutChanges, 2);
-});
-
-test("Catalog validates its feature-neutral layout-change boundary", () => {
-  const fixture = createCatalogPaneFixture();
-  assert.throws(
-    () => initializeCatalogPaneControls(fixture.document, null),
-    /layout-change notifier must be callable/,
-  );
-});
-
-test("Closing details focuses Catalog results when no originating row exists", () => {
-  const fixture = createCatalogPaneFixture();
-  const controls = initializeCatalogPaneControls(fixture.document);
-  controls.showInspector();
-
-  fixture.closeItemDetails.dispatchEvent(new Event("click"));
-
-  assert.equal(fixture.inspectorPane.hidden, true);
-  assert.equal(fixture.inspectorPane.getAttribute("aria-hidden"), "true");
-  assert.equal(
-    fixture.layout.classList.contains("is-catalog-inspector-visible"),
-    false,
-  );
-  assert.equal(fixture.document.activeElement, fixture.resultsHeading);
-});
-
-test("More details reveals metadata immediately with scroll reset", () => {
-  const fixture = createCatalogPaneFixture();
-  const controls = initializeCatalogPaneControls(fixture.document);
-  controls.showInspector();
-  fixture.inspectorBody.scrollTop = 250;
-
-  controls.showInspector({ moveFocus: true });
-
-  assert.equal(fixture.inspectorBody.scrollTop, 0);
-  assert.equal(controls.isInspectorVisible(), true);
-  assert.equal(fixture.document.activeElement, fixture.inspectorHeading);
-});
-
-test("Closing details restores its origin, with a stale-row fallback", () => {
-  const fixture = createCatalogPaneFixture();
-  const controls = initializeCatalogPaneControls(fixture.document);
-  const detailsButton = new FakeElement({}, fixture.document);
-  detailsButton.isConnected = true;
-  controls.showInspector({ moveFocus: true, returnFocusTarget: detailsButton });
-  fixture.closeItemDetails.dispatchEvent(new Event("click"));
-  assert.equal(fixture.document.activeElement, detailsButton);
-
-  controls.showInspector({ returnFocusTarget: detailsButton });
-  detailsButton.isConnected = false;
-  fixture.closeItemDetails.dispatchEvent(new Event("click"));
-  assert.equal(fixture.document.activeElement, fixture.resultsHeading);
-});
-
-test("Escape closes only the progressive inspector and restores results focus", () => {
-  const fixture = createCatalogPaneFixture();
-  const controls = initializeCatalogPaneControls(fixture.document);
-  controls.showInspector();
-  const escapeEvent = new Event("keydown", {
-    bubbles: true,
-    cancelable: true,
-  });
-  Object.defineProperty(escapeEvent, "key", { value: "Escape" });
-
-  fixture.inspectorPane.dispatchEvent(escapeEvent);
-
-  assert.equal(escapeEvent.defaultPrevented, true);
-  assert.equal(fixture.inspectorPane.hidden, true);
-  assert.equal(fixture.resultsBody.hidden, false);
-  assert.equal(fixture.document.activeElement, fixture.resultsHeading);
-});
-
-test("Escape returns focus to the result that opened details", () => {
-  const fixture = createCatalogPaneFixture();
-  const controls = initializeCatalogPaneControls(fixture.document);
-  const opener = new FakeElement({}, fixture.document);
-  opener.isConnected = true;
-  const previous = controls.showInspector({fromMapLayers: true});
-  const current = controls.showInspector({ moveFocus: true, returnFocusTarget: opener });
-  assert.equal(previous.aborted, true);
+test("choosing a new subject replaces the previous visit and its related return path", () => {
+  const {pane, dock, document} = createCatalogPaneFixture();
+  const opener = () => null;
+  const signal = pane.showInspector({layerKey: "other", title: "Old", opener});
+  pane.showInspector({title: "Source", opener}, true);
+  const current = pane.showInspector({title: "New", destination: "Catalog", opener});
+  assert.equal(signal.aborted, true);
+  assert.equal(dock.destination, "Catalog");
+  pane.refreshLayer([]);
   assert.equal(current.aborted, false);
-  fixture.inspectorPane.dispatchEvent(Object.assign(new Event("keydown"), { key: "Escape" }));
+  document.querySelector("#close-open-details").dispatchEvent(new Event("click"));
   assert.equal(current.aborted, true);
-  assert.equal(fixture.document.activeElement, opener);
 });
 
 test("Catalog inspector shows requested metadata without a second disclosure", () => {
@@ -347,11 +269,9 @@ test("Catalog inspector shows requested metadata without a second disclosure", (
   assert.doesNotMatch(markup, /Selected record|toggle-catalog-inspector/);
   assert.doesNotMatch(markup, /id="catalog-item-details"/);
   assert.ok(markup.indexOf('id="catalog-map-actions"') < markup.indexOf('id="catalog-inspector-content"'));
-  assert.match(
-    markup,
-    /<button\s+class="secondary-button catalog-inspector-close"\s+id="close-catalog-item-details"[\s\S]*aria-label="Back to catalog results"[\s\S]*Back<\/button>/,
-  );
-  assert.match(markup, /id="catalog-item-inspector"[\s\S]*aria-hidden="true"[\s\S]*hidden/);
+  assert.match(markup, /id="close-catalog-item-details"[^>]+aria-label="Close details"/);
+  assert.match(markup, /id="map-inspection-panels"[^>]*>\s*<section[^>]+id="catalog-item-inspector"[^>]+hidden/);
+  assert.doesNotMatch(markup, /id="layer-information-dialog"/);
   assert.match(
     markup,
     /class="visually-hidden" id="catalog-results-heading" tabindex="-1"/,
@@ -379,7 +299,7 @@ test("Catalog selection delegates progressive presentation without feature coupl
     mainSource.indexOf("function selectCatalogItem"),
   );
   const selectItem = mainSource.slice(
-    mainSource.indexOf("function selectCatalogItem"),
+    mainSource.indexOf("function inspectDataset"),
     mainSource.indexOf("function appendCatalogPage"),
   );
   const appendPage = mainSource.slice(
@@ -387,15 +307,10 @@ test("Catalog selection delegates progressive presentation without feature coupl
     mainSource.indexOf("async function prefetchNextCatalogPage"),
   );
 
-  assert.match(clearSelection, /catalogPaneControls\.showResults\(\)/);
-  assert.match(
-    selectItem,
-    /catalogPaneControls\.showInspector\(\{\s*moveFocus: true, returnFocusTarget: returnFocusTarget \?\? itemButton,/,
-  );
-  assert.match(
-    mainSource,
-    /initializeCatalogPaneControls\(\s*document,\s*\(\) => layoutController\?\.notifyLayoutChange\(\)/s,
-  );
+  assert.match(clearSelection, /catalogPaneControls\.close\(\)/);
+  assert.match(selectItem, /catalogPaneControls\.showInspector\(/);
+  assert.match(selectItem, /inspectDataset\(item, \(\) => returnFocusTarget \?\? catalogState\.selectedButton/);
+  assert.match(mainSource, /mapInspection\.showDetails\(/);
   assert.doesNotMatch(
     controllerSource,
     /Leaflet|leaflet|raster|renderer|statistics|fetch\(/,
@@ -444,18 +359,12 @@ test("appending a catalog page initializes the new actions without rewriting pre
 for (const catalogAvailable of [true, false]) {
   test(`retained-layer details and actions share the displayed item (Catalog=${catalogAvailable})`, () => {
     const fixture = createCatalogPaneFixture();
-    const dialog = new EventTarget();
-    dialog.open = false;
-    dialog.append = () => {};
-    dialog.showModal = () => { dialog.open = true; };
-    dialog.close = () => { dialog.open = false; };
-    const pane = initializeCatalogPaneControls(fixture.document, () => {}, {detailsDialog: dialog});
+    const {pane} = fixture;
     const opener = new FakeElement({}, fixture.document);
     opener.isConnected = true;
     const canopy = {collection: "rasters", id: "canopy"};
-    const parcels = {collection: "vectors", id: "parcels"};
+    const parcels = {collection: "vectors", id: "parcels", properties: {}};
     const layer = {item: parcels, key: "duplicate:parcels", label: "Survey area", styleEditingEnabled: true, canFilter: true};
-    const retained = new Set([canopy, parcels]);
     const actions = [];
     const state = {collectionsDocument: catalogAvailable ? {collections: []} : null,
       resultViews: new Map(), selectedItem: null, selectedButton: null};
@@ -477,8 +386,15 @@ for (const catalogAvailable of [true, false]) {
       },
       getCatalogItemKey: item => JSON.stringify([item.collection, item.id]),
       getCatalogVisualization: () => null,
-      renderCatalogItemInspector: (item, _collections, _prefix, selectedLayer, actions) => {
-        displayedItem = item; displayedLayer = selectedLayer; commands = actions;
+      createDatasetDetails: (_document, item) => { displayedItem = item; return {}; },
+      sourceActions: {describe: item => ({filename: item.id})},
+      describeLayerSource: () => ({label: "Catalog"}),
+      createLayerActionIcon: () => null,
+      mapLayerController: {getRecord: () => layer, snapshots: () => [layer],
+        zoomToLayer: key => actions.push(["zoom view", key])},
+      createLayerOverview: (_document, selectedLayer, actions) => {
+        displayedLayer = selectedLayer; commands = actions;
+        return {element: {}, update() {}};
       },
       CSS: {escape: value => value}, mapLayerStackView: {list: {querySelector: selector => {
         assert.ok(selector.includes(layer.key)); return opener;
@@ -490,8 +406,8 @@ for (const catalogAvailable of [true, false]) {
       onCatalogWorkspaceRequested: () => assert.fail("Layer details must not open Catalog"),
     };
     const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
-    const selectionStart = source.indexOf("    function selectCatalogItem(");
-    const selectionEnd = source.indexOf("\n    /**", selectionStart);
+    const selectionStart = source.indexOf("    function inspectDataset(");
+    const selectionEnd = source.indexOf("\n    /**", source.indexOf("    function selectCatalogItem("));
     const retainedStart = source.indexOf("    function inspectRetainedMapLayer(");
     const retainedEnd = source.indexOf("    if (!isSharedViewer || visitorAvailability.catalog) await loadCatalog", retainedStart);
     const {select, inspect} = new Function(...Object.keys(dependencies),
@@ -502,27 +418,27 @@ for (const catalogAvailable of [true, false]) {
       select(canopy);
       assert.equal(displayedItem, canopy);
       assert.deepEqual(actions, [], "Opening Catalog details must leave the map unchanged");
-      pane.showResults();
+      pane.close();
     }
     opener.focus();
     inspect(layer);
-    assert.equal(displayedItem, parcels);
     assert.equal(displayedLayer, layer);
-    assert.equal(dialog.open, true);
-    assert.deepEqual(commands.map(command => command.label), ["Edit style", "Filter features"]);
-    commands[0].run();
-    assert.equal(dialog.open, false, "the published information dialog yields to the editor");
-    assert.deepEqual(actions, [["style view", layer.key]]);
-    assert.equal(fixture.document.activeElement, opener);
-    inspect(layer);
+    assert.equal(fixture.inspectorPane.dataset.catalogActions, "false");
+    assert.deepEqual(commands.map(command => command.label), ["Zoom to layer", "Edit style", "Filter features", "Dataset details"]);
+    for (const command of commands) command.run();
+    assert.equal(displayedItem, parcels);
+    assert.equal(fixture.inspectorPane.dataset.catalogActions, "false");
+    assert.deepEqual(actions, [["zoom view", layer.key], ["style view", layer.key], ["filter view", layer.key]]);
+    fixture.dock.back();
+    assert.equal(fixture.dock.title, layer.label);
     fixture.closeItemDetails.dispatchEvent(new Event("click"));
     assert.equal(fixture.document.activeElement, opener);
     if (catalogAvailable) {
       select(canopy);
       for (const button of [zoom, style, toggle]) button.dispatchEvent(new Event("click"));
       assert.equal(actionItem, canopy);
-      assert.deepEqual(actions.slice(1), [["zoom", canopy], ["style", canopy], ["add", canopy]]);
+      assert.deepEqual(actions.slice(3), [["zoom", canopy], ["style", canopy], ["add", canopy]]);
     }
-    assert.ok(retained.has(parcels));
+    assert.equal(dependencies.mapLayerController.getRecord(layer.key).item, parcels);
   });
 }

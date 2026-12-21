@@ -1753,7 +1753,11 @@ test("direct row actions forward stable identity", () => {
   const [first, second, third] = doc.querySelector("#raster-layer-list").children;
   actionControl(first, "style").dispatchEvent(new Event("click"));
   actionControl(first, "zoom").dispatchEvent(new Event("click"));
+  const more = actionControl(first, "details");
+  more.dispatchEvent(new Event("click"));
+  assert.equal(more.getAttribute("aria-expanded"), "true");
   actionControl(first, "info").dispatchEvent(new Event("click"));
+  assert.equal(more.getAttribute("aria-expanded"), "false");
   actionControl(first, "copy-style").dispatchEvent(new Event("click"));
   const visibility = actionControl(first, "visibility");
   visibility.checked = false;
