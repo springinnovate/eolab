@@ -2786,10 +2786,9 @@ div.chart-tooltip {
 }
 
 .catalog-result {
-  --catalog-action-size: 30px;
   min-width: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto var(--catalog-action-size);
+  grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   border-bottom: 1px solid var(--border-2);
   color: var(--text-1);
@@ -2809,12 +2808,8 @@ div.chart-tooltip {
 }
 .catalog-result button:focus-visible, #catalog-filters:focus-visible { outline-offset: -2px; }
 .catalog-result button:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
-.catalog-result button:hover:not(:disabled, [aria-disabled="true"], .catalog-result-details) {
+.catalog-result button:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"], .is-selected) {
   background: var(--surface-selected);
-}
-
-.catalog-result:hover {
-  background: var(--surface-hover);
 }
 
 .catalog-result:has(.catalog-result-details.is-selected) {
@@ -2832,11 +2827,12 @@ div.chart-tooltip {
 .catalog-result-details {
   grid-column: 1;
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 10px;
+  grid-template-columns: 16px minmax(0, 1fr);
   gap: 1px 6px;
   min-height: 44px;
   align-content: center;
-  padding: 5px 4px 5px 6px;
+  margin-inline-end: 4px;
+  padding: 5px 2px 5px 6px;
   color: var(--text-1);
   text-align: left;
   overflow-wrap: anywhere;
@@ -2857,45 +2853,71 @@ div.chart-tooltip {
 .catalog-result-details[data-type="Raster time series"]::before {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' stroke='%2300619b' stroke-width='1.4' fill='none'%3E%3Ccircle cx='8' cy='8' r='6.5'/%3E%3Cpath d='M8 3.5V8l3 2'/%3E%3C/svg%3E");
 }
-.catalog-result-details::after, .catalog-copy-choice::after {
-  content: "";
-  grid-area: 1 / 3 / 3;
-  align-self: center;
-  width: 6px;
-  height: 6px;
-  border-top: 1.5px solid var(--text-3);
-  border-right: 1.5px solid var(--text-3);
-  transform: rotate(45deg);
-}
 .catalog-result-name { line-height: 1.38; }
-.catalog-result-details:hover .catalog-result-name { color: var(--brand-hover); text-decoration: underline; }
+/* Keep the chevron with the last word, including on wrapped titles. */
+.catalog-result-name::after {
+  content: "\00a0›" / "";
+  color: var(--text-3);
+  font-size: 1.6em;
+  font-weight: 400;
+  line-height: 0;
+  vertical-align: -0.04em;
+}
+.catalog-result-details:is(:hover, :focus-visible) .catalog-result-name::after {
+  color: var(--brand-hover);
+  font-weight: 600;
+}
 .catalog-result-context, .catalog-result-access {
   grid-column: 2;
   color: var(--text-2);
   font-size: var(--font-size-support);
   line-height: 1.34;
 }
+.catalog-result-details .catalog-result-context {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 1em;
+  overflow: clip;
+}
 .catalog-result-context:empty { display: none; }
-.catalog-result-period { display: inline-block; max-width: 100%; }
-.catalog-result-period::before { content: "·"; margin-inline: 4px 1px; }
-.catalog-result-period.is-range { display: block; }
-.catalog-result-period.is-range::before { content: none; }
+.catalog-result-period { position: relative; max-width: 100%; }
+/* Put the separator in the gap so it disappears when the date wraps. */
+.catalog-result-period::before {
+  content: "·";
+  position: absolute;
+  inset-inline-end: 100%;
+  width: 1em;
+  text-align: center;
+}
+.catalog-result-period.is-range { flex-basis: 100%; }
 .catalog-result-actions {
   grid-area: 1 / 3;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
 }
-.catalog-result-actions > button {
-  width: var(--catalog-action-size);
-  height: var(--catalog-action-size);
+.catalog-result-layer-actions {
+  min-width: 30px;
+  min-height: 30px;
+  white-space: nowrap;
   font-weight: 600;
   line-height: 1;
 }
-.catalog-result-add:not([aria-busy="true"]) { font-size: 0; }
-.catalog-result-add:not([aria-busy="true"])::before { content: "+"; font: 400 21px/1 var(--font-sans); }
-.catalog-result:has(.catalog-result-add[aria-busy="true"]) { --catalog-action-size: 5em; }
-.catalog-result-add[aria-busy="true"] { font-size: var(--font-size-support); }
+.catalog-result-add {
+  width: 6.35em;
+  min-height: 28px;
+  margin-inline-end: 4px;
+  padding: 3px 4px;
+  border: 1px solid var(--border-1);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: var(--font-size-support);
+  font-weight: 600;
+}
+.catalog-result-add:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+  border-color: var(--brand-hover);
+  color: var(--brand-hover);
+}
 .catalog-result-on-map, .catalog-result-reveal {
   grid-area: 1 / 2;
   text-align: center;
@@ -2907,6 +2929,12 @@ div.chart-tooltip {
 }
 .catalog-result-on-map { color: var(--text-2); }
 .catalog-result-reveal:hover { text-decoration: underline; }
+/* Give the name its full line when enlarged text leaves little room beside Add to map. */
+@container catalog-workspace (width < 19rem) {
+  .catalog-result-details { grid-column: 1 / -1; }
+  .catalog-result-actions, .catalog-result-on-map, .catalog-result-reveal { grid-row: 2; }
+  .catalog-result-actions > button, .catalog-result-on-map, .catalog-result-reveal { margin-block-end: 4px; }
+}
 .catalog-result-access, .catalog-key-panel {
   grid-column: 1 / -1;
   margin-inline-start: 28px;
@@ -2979,7 +3007,14 @@ div.chart-tooltip {
   color: var(--text-1);
 }
 .catalog-result-layer-menu button:disabled { opacity: var(--disabled-opacity); }
-.catalog-copy-choice::after { flex: 0 0 6px; }
+.catalog-copy-choice::after {
+  content: "";
+  flex: 0 0 6px;
+  height: 6px;
+  border-top: 1.5px solid var(--text-3);
+  border-right: 1.5px solid var(--text-3);
+  transform: rotate(45deg);
+}
 .catalog-result-layer-menu .catalog-result-remove:not([hidden]) {
   margin-top: 2px;
   border-top: 1px solid var(--border-2);
@@ -2987,7 +3022,6 @@ div.chart-tooltip {
   color: var(--status-danger);
 }
 @media (pointer: coarse) {
-  .catalog-result { --catalog-action-size: 44px; }
   .catalog-key-panel summary, .catalog-result button, .catalog-result-layer-menu button:not([hidden]), .catalog-stream-status button,
   #catalog-filters, #catalog-layer-copy { min-width: 44px; min-height: 44px; }
   .catalog-search input { min-height: 44px; font-size: 16px; }
@@ -2998,8 +3032,7 @@ div.chart-tooltip {
   .catalog-search input { padding-inline-end: 46px; }
   .catalog-result-bar { min-height: 21px; }
   .catalog-result-details { padding-block: 3px; }
-  .catalog-result-period { display: block; }
-  .catalog-result-period::before { content: none; }
+  .catalog-result-period { flex-basis: 100%; }
   #catalog-filters {
     position: absolute;
     inset: 0 0 auto auto;

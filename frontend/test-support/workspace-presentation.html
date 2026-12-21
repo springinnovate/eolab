@@ -1864,6 +1864,17 @@
         ".map-zoom button, .coordinate-guide-toggle, .eolab-basemap-control select, #toggle-map-inspection-dock")]) {
         check(isReachable(control), `Add data obstructs ${control.id || control.className}`);
       }
+      const addToMap = list.querySelector(".catalog-result-add:not([hidden])");
+      const details = addToMap.closest(".catalog-result").querySelector(".catalog-result-details");
+      const title = details.querySelector(".catalog-result-name");
+      const addBounds = addToMap.getBoundingClientRect(), detailsBounds = details.getBoundingClientRect();
+      check(isReachable(addToMap) && addToMap.innerText === "Add to map" &&
+        parseFloat(getComputedStyle(addToMap).fontSize) > 0 && addToMap.scrollWidth <= addToMap.clientWidth &&
+        (detailsBounds.right < addBounds.left || detailsBounds.bottom <= addBounds.top),
+        "Show the full Add to map label on a separate button beside or below dataset details");
+      check(getComputedStyle(title, "::after").content !== "none" &&
+        getComputedStyle(details, "::after").content === "none",
+        "Keep the details chevron on the dataset name, away from the map command");
       const firstResult = list.querySelector(".catalog-result-details");
       firstResult.focus();
       firstResult.dispatchEvent(new KeyboardEvent("keydown", {key: "F10", shiftKey: true, bubbles: true, cancelable: true}));
