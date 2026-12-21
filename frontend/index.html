@@ -402,8 +402,14 @@
               <span role="status"></span><button type="button" class="sheet-action">Undo</button>
             </div>
             <section class="data-source-pane" id="source-uploads" aria-label="Your uploads" hidden>
+              <div class="upload-toolbar">
+                <h3>Your uploads</h3>
+                <button id="refresh-uploads" type="button" aria-label="Refresh uploads" title="Refresh uploads">
+                  <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6"/></svg>
+                </button>
+                <button id="upload-polygons" type="button" aria-haspopup="dialog">Upload a file…</button>
+              </div>
               <input class="source-search" type="search" id="find-upload" aria-label="Find an upload" placeholder="Find an upload…">
-              <button class="secondary-button" id="upload-polygons" type="button">Upload a file</button>
             </section>
             <section class="data-source-pane" id="source-drawings" aria-label="Drawing layers" hidden>
               <input class="source-search" type="search" id="find-drawing" aria-label="Find a drawing layer" placeholder="Find a drawing layer…">

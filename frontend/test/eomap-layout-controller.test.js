@@ -307,7 +307,7 @@ for (const kind of ["uploaded raster", "generated vector"]) {
             },
         };
         const addStart = source.indexOf("addToMap: async upload =>");
-        const addAction = source.slice(addStart, source.indexOf("isOnMap:", addStart));
+        const addAction = source.slice(addStart, source.indexOf("\n        },", addStart) + "\n        }".length);
         const {restoreUpload, restoreRaster, addVector, addUpload} = new Function(...Object.keys(dependencies),
             "getUploadedLayerKeys", `${functions}\n` +
             `return {restoreUpload: restoreSavedUpload, restoreRaster: restoreUploadedRaster, addVector: addGeneratedVector,

@@ -1,5 +1,8 @@
 /** Store, reopen and delete this browser's polygon and raster uploads. */
 
+/** An owned-file lookup or deletion failed because the file is no longer available to this browser. */
+export class UploadUnavailableError extends Error {}
+
 /** Filename extensions accepted by the polygon and raster upload endpoints. */
 export const UPLOAD_EXTENSIONS = Object.freeze({
     vector: [".gpkg", ".geojson", ".json"],
@@ -195,7 +198,7 @@ async function requestUploads(suffix, options, fetchImplementation, root = "/api
     }
     if (!response.ok) {
         if (response.status === 404 && options.method !== "POST") {
-            throw new Error("This private upload is unavailable. It may have been deleted or belong to another browser. Open the map in the browser that uploaded the file, or upload it again.");
+            throw new UploadUnavailableError("This private upload is unavailable. It may have expired, been deleted or belong to another browser. Open the map in the browser that uploaded the file, or upload it again.");
         }
         const detail = (await response.json().catch(() => null))?.detail;
         const message = typeof detail === "string" ? detail : Array.isArray(detail)

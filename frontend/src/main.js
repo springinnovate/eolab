@@ -944,6 +944,8 @@ async function initializeCatalog(
     }
 
     let uploadsDialog = null;
+    /** @type {Set<string>} Private additions reported by the published map owner for this visitor. */
+    let visitorAdditionKeys = new Set();
     let annotations = null;
     let annotationSessions = null;
     /** @type {Promise<void>} Device polygons ready before saved layers are restored. */
@@ -1614,10 +1616,24 @@ async function initializeCatalog(
      * @return {string[]} View keys in map drawing order.
      */
     function getUploadedLayerKeys(uploadId) {
-        const vectors = mapLayerController.retainedRecords.filter(record => record.adapter === vectorMapLayerAdapter &&
-            record.adapter.describeSource(record).source.uploadId === uploadId).map(record => record.entry.key);
-        return [...vectors, ...mapLayerController.snapshots().filter(layer => layer.source?.kind === "uploadedRaster" &&
-            layer.source.uploadId === uploadId).map(layer => layer.key)];
+        return (getUploadedMapCopies().get(uploadId) ?? []).map(copy => copy.key);
+    }
+    /** Group current map copies by private file, including renamed and hidden layers in drawing order.
+     * @param {(key:string)=>boolean} [canRemove] Whether the browser may detach this copy from Your uploads.
+     * @return {Map<string, import("./uploads/file-row.js").UploadMapCopy[]>} Names and exact command targets for Your uploads.
+     */
+    function getUploadedMapCopies(canRemove = () => true) {
+        const copies = new Map();
+        for (const record of mapLayerController.retainedRecords) {
+            const {entry, adapter} = record;
+            if (entry.item !== null) continue;
+            const vector = adapter === vectorMapLayerAdapter;
+            const source = vector ? adapter.describeSource(record).source : adapter.snapshot(record).source;
+            if (vector ? !source.uploadId : source?.kind !== "uploadedRaster") continue;
+            if (!copies.has(source.uploadId)) copies.set(source.uploadId, []);
+            copies.get(source.uploadId).push({key: entry.key, label: entry.label, visible: entry.visible, canRemove: canRemove(entry.key)});
+        }
+        return copies;
     }
     /** Publish an admitted upload and add it with the ordinary vector controls.
      * An upload already on the map keeps its current appearance.
@@ -1793,6 +1809,13 @@ async function initializeCatalog(
         if (name === "drawings") annotations.showDrawingLayers();
         if (name === "shared") void annotationSessions.showYourLayers();
     });
+    /** Check the visitor's own additions separately from any published copy of the same file.
+     * @param {string} key Exact map layer identity.
+     * @return {boolean} Whether Your uploads may remove this copy from the map.
+     */
+    function canRemoveUploadedCopy(key) {
+        return !isSharedViewer || visitorAdditionKeys.has(key);
+    }
     uploadsDialog = new UploadsDialog({
         document, appTitle: appGlobalConfiguration.appTitle, availability: visitorAvailability,
         /** Display a browser-owned file through its ordinary raster or vector layer loader.
@@ -1806,9 +1829,9 @@ async function initializeCatalog(
                 await addUploadedRaster(await getRasterUpload(upload.id));
             } else await addUploadedVector(await getUpload(upload.id));
         },
-        isOnMap: id => getUploadedLayerKeys(id).length > 0,
-        revealOnMap: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(getUploadedLayerKeys(id)[0]); },
-        removeFromMap: id => mapLayerController.removeWithUndo(getUploadedLayerKeys(id)[0]),
+        mapCopies: () => getUploadedMapCopies(canRemoveUploadedCopy),
+        revealOnMap: key => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(key); },
+        removeFromMap: key => canRemoveUploadedCopy(key) && mapLayerController.removeWithUndo(key),
         onDeleted: removeDeletedUpload,
     });
     dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, drawings: !isSharedViewer, shared: !isSharedViewer});
@@ -2397,7 +2420,13 @@ async function initializeCatalog(
         applyMapHeading,
         onVisitorChanges: (changes, restored) => {
             savedMapView.showVisitorChanges(changes, restored);
-            mapLayerStackView.setVisitorChanges(changes.added.map(row => row.key), changes.restyled.map(row => row.key));
+            const additions = changes.added.map(row => row.key);
+            mapLayerStackView.setVisitorChanges(additions, changes.restyled.map(row => row.key));
+            const available = additions.filter(key => key !== null);
+            if (available.length !== visitorAdditionKeys.size || available.some(key => !visitorAdditionKeys.has(key))) {
+                visitorAdditionKeys = new Set(available);
+                uploadsDialog.syncMapActions();
+            }
         },
         applyVisitorControls: settings => {
             visitorAvailability = resolveVisitorControls(settings);
