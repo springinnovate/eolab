@@ -252,6 +252,8 @@ test("Raster, vector and temporal type suggestions have unique accessible option
 
   fixture.input.value = "rainfall type:vector";
   fixture.input.setSelectionRange(20, 20);
+  fixture.input.dispatchEvent(new Event("input"));
+  assert.equal(fixture.panel.popoverOpen, false, "a complete type needs no further suggestion");
   fixture.document.querySelector("#catalog-filters").dispatchEvent(new Event("click"));
   assert.deepEqual(fixture.list.children.map(option => option.children[0].textContent), ["category:", "date:"]);
   fixture.list.children[1].dispatchEvent(new Event("click"));

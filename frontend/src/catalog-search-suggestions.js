@@ -165,7 +165,9 @@ export class CatalogSearchSuggestions {
             this.waitingForValue = false;
             if (event.isComposing) return;
             const token = getCatalogSearchTokenRange(this.input.value, this.input.selectionStart).text.toLowerCase();
-            if (token && this.filters.some(filter => filter.token.startsWith(token))) this.open();
+            const incomplete = token && this.filters.some(filter =>
+                filter.token.startsWith(token) && (filter.token !== token || !filter.searchImmediately));
+            if (incomplete) this.open();
             else this.close();
         });
         this.input.addEventListener("keydown", (event) => {
