@@ -124,8 +124,8 @@ def test_initialization_creates_only_missing_eolab_resources() -> None:
         "regexUrlCheck": {
             "name": "eolab-scan-source",
             "description": (
-                "Allow GeoServer to publish files from EOLab's "
-                "read-only scan mount, published results and pinned rasters"
+                "Allow GeoServer to publish files from EOLab's read-only scan "
+                "mount, published results, pinned rasters and uploaded masks"
             ),
             "enabled": True,
             "regex": MOUNTED_SOURCE_URL_PATTERN,
@@ -346,11 +346,15 @@ def test_main_rejects_invalid_geowebcache_quota(
 def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> None:
     """Allow mounted sources and published outputs without admitting scratch paths."""
     attempt = "a" * 32
+    owner_hash = "b" * 64
+    upload_id = "b54feddf-6b3c-47ef-9846-d9b45e79ed38"
+    upload = f"file:///vector-uploads/{owner_hash}/{upload_id}"
     for url in (
         "file:///scan-source/catalog.tif",
         f"file:///processing-data/results/{attempt}/coverage.tif",
         f"file:///processing-data/results/{attempt}/result.TIFF",
         f"file:///vector-uploads/.raster-pins/{attempt}/data.tif",
+        f"{upload}/source.tif",
     ):
         assert re.fullmatch(MOUNTED_SOURCE_URL_PATTERN, url)
     for url in (
@@ -362,6 +366,13 @@ def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> N
         f"file:///vector-uploads/.raster-pins/{attempt}/../data.tif",
         f"file:///vector-uploads/{attempt}/data.tif",
         "file:///vector-uploads/.raster-pins/not-a-pin/data.tif",
+        f"{upload}/metadata.json",
+        f"{upload}/source.gpkg",
+        f"{upload}/other.tif",
+        f"{upload}/../source.tif",
+        f"file:///vector-uploads/{owner_hash}/.pending-{attempt}/source.tif",
+        f"file:///vector-uploads/{owner_hash}/{attempt}/source.tif",
+        f"file:///vector-uploads/{attempt}/{upload_id}/source.tif",
         "file:///etc/passwd",
         "https://remote/raster.tif",
     ):
