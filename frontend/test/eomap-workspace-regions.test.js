@@ -780,7 +780,7 @@ test("Add data owns uploads, new drawings and shared layer memberships", () => {
     assert.match(shared.source, /id="join-shared-annotation-layer"/);
     assert.doesNotMatch(layers.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="create-annotation-layer"/);
-    assert.match(uploads.source, /id="upload-polygons"[^>]*>Upload a file<\/button>/);
+    assert.match(uploads.source, /id="upload-polygons"[^>]*aria-haspopup="dialog"[^>]*>Upload a file…<\/button>/);
     const drawings = requireElementRange("source-drawings");
     assert.match(drawings.source, /id="draw-private-polygon"[^>]*>New drawing layer<\/button>/);
     assert.doesNotMatch(layers.source, /id="draw-private-polygon"/);

@@ -895,34 +895,194 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 
 
-.upload-polygons-dialog {
-  width: min(28rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
+#source-uploads:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  font: var(--font-size-ui)/1.38 var(--font-sans);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.upload-toolbar, .upload-polygons-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.upload-toolbar h3 { margin: 0 auto 0 0; font: 600 1rem/1.43 var(--font-sans); }
+#source-uploads #find-upload { flex: none; min-height: 28px; padding: 4px 8px; margin: 8px 0 0; }
+#source-uploads > p { margin: 6px 0 0; font-size: var(--font-size-support); color: var(--text-2); }
+#source-uploads > p:empty, .upload-polygons-dialog p:empty, .upload-polygons-confirmation p:empty { display: none; }
+.upload-storage {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+}
+.upload-storage summary { padding-block: 6px; cursor: pointer; }
+.upload-storage p { margin: 0 0 8px; }
+#source-uploads button, .upload-polygons-dialog button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font: 500 var(--font-size-ui)/1.38 var(--font-sans);
+  color: var(--brand-hover);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+#source-uploads button:disabled, .upload-polygons-dialog button:disabled { cursor: not-allowed; }
+#source-uploads button:hover:enabled, .upload-polygons-dialog button:hover:enabled,
+#source-uploads .upload-more[aria-expanded="true"] { background: var(--surface-selected); }
+#source-uploads :focus-visible { outline-offset: -2px; }
+#source-uploads #refresh-uploads, #source-uploads .upload-more {
+  display: grid;
+  place-items: center;
+  width: max(28px, 2em);
+  white-space: nowrap;
+  padding: 0;
+  color: var(--text-2);
+}
+#source-uploads #upload-polygons, .upload-polygons-dialog button[type="submit"] {
+  background: var(--brand-hover);
+  color: var(--surface-2);
+  font-weight: 600;
+}
+#source-uploads #upload-polygons:hover:enabled, .upload-polygons-dialog button[type="submit"]:hover:enabled {
+  background: var(--brand-press);
+}
+#source-uploads #upload-polygons:focus-visible { outline-offset: 2px; }
+.upload-polygons-list {
+  min-height: 4rem;
+  margin: 0;
+  padding: 0;
   overflow-y: auto;
-  padding: 1rem;
-  border: 1px solid var(--border-2);
+  scrollbar-width: thin;
+  list-style: none;
+  border-top: 1px solid var(--border-1);
+}
+.upload-polygons-list:not(:has(li:not([hidden]))) { display: none; }
+.upload-polygons-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 4px;
+  padding: 3px 0 6px;
+  border-bottom: 1px solid var(--border-2);
+}
+.upload-polygons-list li:hover, .upload-polygons-list li:focus-within { background: var(--surface-hover); }
+.upload-polygons-list strong { padding-inline-start: 3px; }
+.upload-membership {
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-weight: 600;
+  padding-inline: 4px;
+}
+.upload-file-description, .upload-commands > span {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+  padding-inline-start: 3px;
+}
+.upload-commands:not([hidden]) {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0 4px;
+  background: var(--surface-2);
+}
+.upload-commands > span { flex-basis: 100%; padding: 6px 4px 0; border-top: 1px solid var(--border-2); }
+#source-uploads .upload-commands button { padding-inline: 4px; }
+#source-uploads .upload-delete, #source-uploads .upload-polygons-actions button:last-child,
+#source-uploads .is-error, .upload-polygons-dialog .is-error {
+  color: color-mix(in srgb, var(--status-danger) 85%, black);
+}
+#source-uploads .upload-polygons-actions button:last-child { border-color: currentColor; }
+.upload-polygons-dialog, .upload-polygons-confirmation {
+  width: min(32rem, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text-1);
+  box-shadow: var(--elevation-panel);
+  font: var(--font-size-ui)/1.38 var(--font-sans);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
-
-.upload-polygons-dialog::backdrop { background: rgb(0 0 0 / 35%); }
-.upload-polygons-dialog h2 { font-size: 1.1rem; margin-top: 0; }
-.upload-polygons-dialog label { display: grid; gap: 0.25rem; margin-top: 0.75rem; }
-.upload-polygons-dialog input { width: 100%; min-width: 0; padding: 0.4rem; }
-.upload-polygons-dialog p { font-size: 0.85rem; overflow-wrap: anywhere; }
-.upload-polygons-dialog .is-error { color: var(--status-danger); }
-.upload-polygons-dialog progress { width: 100%; accent-color: var(--brand); }
-.upload-polygons-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.upload-polygons-actions button { padding: 0.4rem 0.6rem; }
-.upload-polygons-dialog h3 { font-size: 1rem; margin: 1rem 0 0.5rem; }
-.upload-polygons-list { list-style: none; padding: 0; margin: 0; }
-.upload-polygons-list li { display: grid; gap: 0.5rem; padding: 0.75rem 0; border-bottom: 1px solid var(--border-2); }
-.upload-polygons-list strong { overflow-wrap: anywhere; }
-.upload-polygons-list .upload-file-description { margin: 0; color: var(--text-2); }
-.upload-storage-usage { font-weight: 600; }
-.upload-polygons-confirmation { padding: 0.75rem; border: 1px solid var(--status-danger); margin-top: 0.75rem; }
-.upload-polygons-confirmation button { margin-right: 0.5rem; }
+.upload-polygons-dialog::backdrop, .upload-polygons-confirmation::backdrop { background: rgb(0 0 0 / 28%); }
+.upload-polygons-dialog h2, .upload-polygons-confirmation h2 {
+  margin: 0 0 12px;
+  font: 600 1.14rem/1.38 var(--font-sans);
+}
+.upload-polygons-dialog label { display: grid; gap: 4px; font-weight: 600; }
+.upload-polygons-dialog input {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  font-weight: 400;
+}
+.upload-polygons-dialog input[aria-invalid="true"] { border-color: var(--status-danger); }
+.upload-polygons-dialog input[type="file"] { padding: 0; border: 0; }
+.upload-polygons-dialog input::file-selector-button {
+  min-height: 30px;
+  margin-right: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  color: var(--brand-hover);
+  font: inherit;
+  cursor: pointer;
+}
+.upload-polygons-dialog p, .upload-polygons-confirmation p { margin: 8px 0 0; }
+.upload-fields p { font-size: var(--font-size-support); color: var(--text-2); }
+.upload-polygons-dialog .upload-limit-notice { margin: 0 0 12px; font-weight: 600; }
+#upload-polygons-file-help {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 8px 0;
+  font-size: var(--font-size-support);
+}
+#upload-polygons-file-help dt { font-weight: 600; }
+#upload-polygons-file-help dd { margin: 0; color: var(--text-2); }
+#upload-limits { margin-bottom: 12px; font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 400px) {
+  #upload-polygons-file-help { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  #upload-polygons-file-help dd + dt { margin-top: 4px; }
+}
+.upload-polygons-dialog progress { margin-top: 8px; width: 100%; accent-color: var(--brand); }
+.upload-polygons-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-2);
+}
+@container catalog-workspace (max-width: 18rem) {
+  .upload-polygons-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .upload-polygons-list strong { grid-column: 1 / -1; }
+  .upload-file-description { grid-row: 2; }
+  .upload-polygons-list button { justify-self: start; }
+}
+@media (max-width: 625px), (max-height: 520px) {
+  #source-uploads .upload-polygons-list { flex: none; overflow: visible; }
+}
+@media (pointer: coarse) {
+  #source-uploads button, .upload-polygons-dialog button,
+  #source-uploads #find-upload, .upload-polygons-dialog input, .upload-polygons-dialog input::file-selector-button,
+  .upload-storage summary {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 
 .map-layer-toolbar, .map-layer-visibility-actions, .layer-menu-heading {
   display: flex; align-items: center;

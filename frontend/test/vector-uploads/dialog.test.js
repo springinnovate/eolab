@@ -21,6 +21,8 @@ class Element extends EventTarget {
     replaceChildren(...children) { this.children = children; }
     /** @param {string} name Attribute name. @param {string} value Attribute value. @return {void} */
     setAttribute(name, value) { this.attributes.set(name, value); }
+    /** Read accessibility state. @param {string} name Attribute. @return {string|null} Current value. */
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
     /** Open the dialog. @return {void} */
     showModal() { this.open = true; }
     /** Close the dialog and emit its browser event. @return {void} */
@@ -38,13 +40,15 @@ function createDialog(options = {}) {
     const document = { createElement: tag => new Element(document, tag) };
     document.body = document.createElement("body");
     const library = document.createElement("section"), search = document.createElement("input"), trigger = document.createElement("button");
-    library.append(search, trigger);
+    const refresh = document.createElement("button");
+    trigger.textContent = "Upload a file…";
+    library.append(search, trigger, refresh);
     document.body.append(library);
-    const elements = new Map([["#upload-polygons", trigger], ["#find-upload", search], ["#source-uploads", library]]);
+    const elements = new Map([["#upload-polygons", trigger], ["#find-upload", search], ["#refresh-uploads", refresh], ["#source-uploads", library]]);
     document.querySelector = selector => elements.get(selector) ?? null;
     const list = options.list ?? (async () => []);
     const dialog = new UploadsDialog({ document, appTitle: "EOLab", addToMap: async () => {},
-        isOnMap: () => false, revealOnMap() {}, removeFromMap() {}, onDeleted() {}, ...options,
+        mapCopies: () => new Map(), revealOnMap() {}, removeFromMap() {}, onDeleted() {}, ...options,
         list: async () => storageSummary(await list()) });
     return { dialog, document };
 }
@@ -124,7 +128,8 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.name.value, "Café wetlands");
     assert.match(dialog.file.accept, /\.geojson/);
     assert.match(dialog.file.accept, /\.json/);
-    assert.match(dialog.fileHelp.textContent, /GeoJSON/);
+    assert.match(dialog.fileHelp.children.map(child => child.textContent).join(" "), /GeoJSON/);
+    assert.match(dialog.fileHelp.children.map(child => child.textContent).join(" "), extension === "gpkg" ? /coordinate reference system/ : /converts to GeoPackage/);
     assert.ok(document.activeElement === dialog.file);
     dialog.name.value = " Floodplain & wetlands ";
     const usage = Promise.withResolvers();
@@ -149,9 +154,10 @@ for (const extension of ["gpkg", "geojson", "JSON"]) test(`upload form sends ${e
     assert.equal(dialog.dialog.open, false);
     assert.equal(document.activeElement, dialog.trigger);
     assert.equal(dialog.progress.hidden, true);
+    assert.equal(dialog.libraryStatus.textContent, "", "the list must stop announcing a pending map addition after success");
     usage.resolve(storageSummary([admitted]));
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
 });
 
 test("a map offers only its enabled file types for new uploads and stored files", async () => {
@@ -164,12 +170,15 @@ test("a map offers only its enabled file types for new uploads and stored files"
             return Response.json(allowed);
         }, async upload => mapped.push(upload), {
             availability: {polygonUploads: allowed === polygons, rasterUploads: allowed === mask, mapContents: false},
-            list: async () => [polygons, mask], isOnMap: () => true,
+            list: async () => [polygons, mask],
+            mapCopies: () => new Map([[allowed.id, [{key: "layer", label: "Existing", visible: false, canRemove: false}]]]),
         }, filename);
         assert.deepEqual(dialog.rows.map(row => row.upload.id), [allowed.id]);
-        assert.equal(dialog.rows[0].reveal.hidden, true);
+        assert.ok(!dialog.rows[0].buttons.some(button => button.textContent === "Show in Map layers"));
+        assert.deepEqual(dialog.rows[0].buttons.map(button => button.textContent), ["Delete uploaded file…"],
+            "a restricted viewer cannot remove published layers through a private file");
         assert.equal(dialog.file.accept, allowed === polygons ? ".gpkg,.geojson,.json" : ".tif,.tiff");
-        assert.doesNotMatch(dialog.fileHelp.textContent, allowed === polygons ? /GeoTIFF/ : /GeoJSON/);
+        assert.doesNotMatch(dialog.fileHelp.children.map(child => child.textContent).join(" "), allowed === polygons ? /GeoTIFF/ : /GeoJSON/);
         assert.match(dialog.usage.textContent, /2 of 5 files used/);
         await dialog.uploadAndAdd();
         assert.deepEqual(requests, []);
@@ -188,6 +197,38 @@ test("a map offers only its enabled file types for new uploads and stored files"
         assert.equal(dialog.dialog.open, false);
         assert.equal(dialog.rows.length, 0);
     }
+});
+
+test("empty, oversized and unnamed files stay in the form for correction before admission", async () => {
+    const {dialog, document} = createDialog({upload: () => assert.fail("invalid file submitted")});
+    dialog.list = async () => storageSummary([], {max_file_bytes: 3});
+    await dialog.open();
+    for (const [bytes, message] of [["", /empty/], ["1234", /3 B/], ["123", /Enter a name/]]) {
+        dialog.file.files = [new File([bytes], "mask.tiff")];
+        dialog.file.dispatchEvent(new Event("change"));
+        dialog.name.value = "   ";
+        await dialog.uploadAndAdd();
+        const field = bytes.length === 3 ? dialog.name : dialog.file;
+        assert.match(dialog.status.textContent, message);
+        assert.equal(field.getAttribute("aria-invalid"), "true");
+        assert.equal(document.activeElement, field);
+        assert.equal(dialog.dialog.open, true);
+        assert.equal(dialog.progress.hidden, true);
+    }
+});
+
+test("losing upload access during admission cannot map the returned file", async () => {
+    const request = Promise.withResolvers(), mapped = [];
+    const {dialog} = await setup(() => request.promise, async upload => mapped.push(upload));
+    const pending = dialog.uploadAndAdd();
+    dialog.setAvailability({polygonUploads: false, rasterUploads: true, mapContents: true});
+    request.resolve(Response.json({id: "private", kind: "vector", name: "Unlisted polygon"}));
+    await pending;
+    assert.equal(dialog.dialog.open, false);
+    assert.equal(dialog.uploaded, null);
+    assert.equal(dialog.trigger.disabled, false);
+    assert.deepEqual(mapped, []);
+    assert.doesNotMatch(dialog.libraryStatus.textContent, /Unlisted/);
 });
 
 test("full storage explains hidden files, retained inputs and pending uploads without offering impossible deletion", async () => {
@@ -250,7 +291,7 @@ test("a rendering failure retries the admitted upload without sending its bytes 
     assert.equal(dialog.cancel.disabled, false);
     assert.equal(dialog.cancel.textContent, "Close");
     assert.equal(dialog.submit.textContent, "Retry adding to map");
-    assert.match(dialog.status.textContent, /File uploaded. Couldn’t add it to the map.*Rendering is unavailable/);
+    assert.match(dialog.status.textContent, /Wetlands.*in Your uploads.*Couldn’t add it to the map.*Rendering is unavailable.*without uploading again/);
     await dialog.uploadAndAdd();
     assert.equal(uploads, 1);
     assert.equal(mapped[0], mapped[1]);
@@ -259,6 +300,49 @@ test("a rendering failure retries the admitted upload without sending its bytes 
     assert.equal(dialog.uploaded, null);
     assert.equal(dialog.name.disabled, false);
     assert.equal(dialog.name.value, "");
+});
+
+test("the stored mask can retry a failed map request after closing, even at the shared limit", async () => {
+    const mask = {id: "mask", kind: "raster", name: "Reference sites"};
+    const attempts = [];
+    let admissions = 0;
+    const {dialog} = await setup(async () => {
+        admissions++;
+        return Response.json(mask);
+    }, async file => {
+        attempts.push(file.id);
+        if (attempts.length === 1) throw Object.assign(new Error("Proxy error"), {status: 502});
+    }, {}, "mask.tif");
+    dialog.list = async () => storageSummary([mask], {max_files: 1});
+    await dialog.uploadAndAdd();
+    assert.equal(dialog.file.disabled, true);
+    assert.equal(dialog.submit.disabled, false, "the allowance only blocks new files");
+    assert.equal(dialog.quotaHelp.hidden, true);
+    assert.match(dialog.status.textContent, /Reference sites.*Your uploads.*502.*without uploading again/);
+    dialog.cancel.dispatchEvent(new Event("click"));
+    const row = dialog.rows[0];
+    assert.equal(row.add.textContent, "Retry adding to map");
+    await dialog.addExistingUpload(row.upload);
+    assert.equal(admissions, 1);
+    assert.deepEqual(attempts, ["mask", "mask"]);
+    assert.equal(dialog.libraryStatus.textContent, "");
+    assert.equal(row.add.textContent, "Add to map", "a successful retry clears the failed state");
+});
+
+test("an expired file cannot be retried as a rendering error", async () => {
+    const file = {id: "expired", name: "Old polygon"};
+    const {dialog} = createDialog({
+        list: async () => [file],
+        addToMap: upload => getUpload(upload.id, async () => new Response(null, {status: 404})),
+    });
+    await dialog.loadUploads();
+    dialog.list = async () => storageSummary([], {used_files: 1, retained_files: 1});
+    await dialog.addExistingUpload(file);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(dialog.rows.length, 0);
+    assert.match(dialog.libraryStatus.textContent, /expired.*upload it again/);
+    assert.doesNotMatch(dialog.libraryStatus.textContent, /without uploading/);
+    assert.match(dialog.retention.textContent, /calculations/);
 });
 
 test("upload transport explains network and non-JSON server failures", async () => {
@@ -274,7 +358,10 @@ test("stored uploads are searchable inline and only Show in Map layers reveals t
     const mapped = new Set(["mask-a"]), reveals = [];
     let lists = 0;
     const {dialog, document} = createDialog({
-        addToMap: async upload => mapped.add(upload.id), isOnMap: id => mapped.has(id), revealOnMap: id => reveals.push(id),
+        addToMap: async upload => mapped.add(upload.id),
+        mapCopies: () => new Map(uploads.filter(file => mapped.has(file.id)).map(file =>
+            [file.id, [{key: file.id, label: file.name, visible: true, canRemove: true}]])),
+        revealOnMap: key => reveals.push(key),
         upload: () => assert.fail("An existing file must not be uploaded again"),
         list: () => listUploads(async (url, options) => {
             lists++;
@@ -293,20 +380,25 @@ test("stored uploads are searchable inline and only Show in Map layers reveals t
     assert.deepEqual(dialog.rows.map(entry => entry.row.hidden), [false, false, true]);
     const [east, west] = dialog.rows;
     assert.equal(east.included.hidden, false);
-    assert.equal(east.reveal.hidden, false);
-    assert.equal(west.reveal.hidden, true);
-    assert.equal(west.add.attributes.get("aria-label"), "Add to map: Wetlands west");
+    assert.equal(east.buttons[0].textContent, "Show in Map layers");
+    assert.deepEqual(west.buttons, [west.deleteFile]);
+    assert.equal(west.add.attributes.get("aria-label"), "Add to map for Wetlands west");
     west.add.focus();
     west.add.dispatchEvent(new Event("click"));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(dialog.dialog.open, false);
-    assert.ok(document.activeElement === west.add);
+    assert.ok(document.activeElement === west.more, "focus stays on the same file when Add to map disappears");
     assert.deepEqual(reveals, []);
     assert.equal(west.included.hidden, false);
-    assert.equal(west.reveal.hidden, false);
-    assert.equal(west.add.textContent, "Remove from map");
-    west.reveal.dispatchEvent(new Event("click"));
-    east.reveal.dispatchEvent(new Event("click"));
+    assert.equal(west.add.hidden, true);
+    for (const row of [west, east]) {
+        row.more.dispatchEvent(new Event("click"));
+        assert.equal(row.commands.hidden, false);
+        assert.equal(document.activeElement, row.buttons[0]);
+        assert.equal(row.buttons[0].textContent, "Show in Map layers");
+        assert.equal(row.buttons[1].textContent, "Remove from map");
+        row.buttons[0].dispatchEvent(new Event("click"));
+    }
     assert.deepEqual(reveals, ["poly-b", "mask-a"]);
     assert.equal(dialog.search.value, "  tLANds  ");
     dialog.search.value = "Thaw";
@@ -314,6 +406,62 @@ test("stored uploads are searchable inline and only Show in Map layers reveals t
     assert.equal(dialog.empty.hidden, false);
     assert.equal(dialog.empty.textContent, "No matching uploads.");
     assert.equal(lists, 1);
+});
+
+test("a visitor can take their own file off a restricted map without revealing layer details or removing published copies", async () => {
+    const file = {id: "private", name: "Wetlands"};
+    const published = {key: "base", label: "Published label", visible: true, canRemove: false};
+    const addition = {key: "local", label: "Private label", visible: false, canRemove: true};
+    const copies = [published, addition];
+    const removed = [];
+    const {dialog} = createDialog({
+        availability: {polygonUploads: true, rasterUploads: false, mapContents: false},
+        list: async () => [file], mapCopies: () => new Map([[file.id, copies.slice()]]),
+        removeFromMap: key => { removed.push(key); copies.pop(); return true; },
+    });
+    await dialog.loadUploads();
+    const [row] = dialog.rows;
+    row.more.dispatchEvent(new Event("click"));
+    assert.equal(row.included.textContent, "✓ On map");
+    assert.deepEqual(row.buttons.map(button => button.textContent), ["Remove from map", "Delete uploaded file…"]);
+    assert.doesNotMatch(row.commands.children.map(child => child.textContent).join(" "), /label|Hidden|Visible/);
+    assert.equal(row.buttons[0].getAttribute("aria-label"), "Remove from map for Wetlands");
+    row.buttons[0].dispatchEvent(new Event("click"));
+    assert.deepEqual(removed, ["local"]);
+    assert.deepEqual(row.buttons, [row.deleteFile]);
+    assert.equal(row.add.hidden, true);
+    assert.equal(dialog.summary.used_files, 1);
+});
+
+test("More actions targets individual renamed and hidden copies and keeps the stored file", async () => {
+    const upload = {id: "areas", name: "Wetlands"};
+    const copies = [{key: "one", label: "Original", visible: true, canRemove: true}, {key: "two", label: "Outline", visible: false, canRemove: true}];
+    const revealed = [], removed = [];
+    const {dialog, document} = createDialog({list: async () => [upload],
+        mapCopies: () => new Map([[upload.id, copies.slice()]]), revealOnMap: key => revealed.push(key),
+        removeFromMap: key => {removed.push(key); copies.splice(copies.findIndex(copy => copy.key === key), 1); return true;}});
+    await dialog.loadUploads();
+    const [row] = dialog.rows;
+    assert.equal(row.included.textContent, "2 on map · 1 visible");
+    row.more.dispatchEvent(new Event("click"));
+    assert.equal(row.more.getAttribute("aria-expanded"), "true");
+    assert.match(row.buttons[2].getAttribute("aria-label"), /Show in Map layers.*Outline/);
+    assert.match(row.buttons[3].getAttribute("aria-label"), /Remove from map.*Outline/);
+    row.buttons[2].dispatchEvent(new Event("click"));
+    assert.deepEqual(revealed, ["two"]);
+    assert.equal(copies[1].visible, false);
+    const removeOutline = row.buttons[3];
+    copies.reverse();
+    dialog.syncMapActions();
+    assert.ok(dialog.rows[0] === row, "a new map order preserves the file row");
+    row.buttons[1].dispatchEvent(new Event("click"));
+    assert.deepEqual(removed, ["two"]);
+    assert.equal(row.included.textContent, "✓ On map");
+    assert.ok(document.activeElement === row.more);
+    assert.equal(row.more.getAttribute("aria-expanded"), "false");
+    removeOutline.dispatchEvent(new Event("click"));
+    assert.deepEqual(removed, ["two"], "a stale command cannot take another action");
+    assert.equal(dialog.summary.used_files, 1);
 });
 
 test("listing failures can be retried without changing map layers or the file form", async () => {
@@ -332,6 +480,18 @@ test("listing failures can be retried without changing map layers or the file fo
     assert.equal(dialog.retry.hidden, true);
     assert.equal(dialog.file.files[0], file);
     assert.equal(dialog.status.textContent, "");
+});
+
+test("Refresh returns keyboard focus only if disabling the button left the page without focus", async () => {
+    const {dialog, document} = createDialog();
+    for (const destination of [document.body, dialog.search]) {
+        dialog.refresh.focus();
+        const loading = dialog.loadUploads();
+        assert.equal(dialog.refresh.disabled, true);
+        destination.focus();
+        await loading;
+        assert.ok(document.activeElement === (destination === document.body ? dialog.refresh : destination));
+    }
 });
 
 test("initial and retry list requests remain dismissible by Close and Escape", async t => {
@@ -469,18 +629,20 @@ test("repeated upload names identify the saved copy in each action and deletion 
     const uploads = ["14:22:00", "14:22:00", "13:00:00"].map((time, i) => ({
         name: "Wetlands", id: String(i), created_at: "2026-11-15T" + time + "Z",
     }));
-    const {dialog} = createDialog({list: async () => uploads, isOnMap: () => true});
+    const {dialog} = createDialog({list: async () => uploads,
+        mapCopies: () => new Map(uploads.map(file => [file.id, [{key: file.id, label: file.name, visible: true, canRemove: true}]]))});
     await dialog.loadUploads();
     const labels = dialog.rows.map(({row}) => row.children[0].textContent);
     assert.equal(new Set(labels).size, 3);
-    for (const [index, {add, reveal, remove, upload}] of dialog.rows.entries()) {
+    for (const [index, {add, more, buttons, deleteFile, upload}] of dialog.rows.entries()) {
         const label = labels[index];
         assert.ok(label.includes(new Date(upload.created_at).toLocaleString()));
-        for (const button of [add, reveal, remove]) assert.ok(button.attributes.get("aria-label").includes(label));
-        remove.dispatchEvent(new Event("click"));
-        assert.ok(dialog.confirmationText.textContent.includes(label));
+        for (const button of [add, more, ...buttons]) assert.ok(button.attributes.get("aria-label").includes(label));
+        more.dispatchEvent(new Event("click"));
+        deleteFile.dispatchEvent(new Event("click"));
+        assert.ok(dialog.deleteHeading.textContent.includes(label));
         dialog.keep.dispatchEvent(new Event("click"));
-        assert.equal(dialog.document.activeElement, remove);
+        assert.equal(dialog.document.activeElement, deleteFile);
     }
 });
 
@@ -490,7 +652,8 @@ test("deleting a file requires confirmation and preserves the map until server s
     let attempts = 0;
     let finish;
     const { dialog, document } = await setup(() => assert.fail("No upload"), () => assert.fail("No map addition"), {
-        list: async () => deleted.length ? [] : [upload], isOnMap: () => true, onDeleted: id => deleted.push(id),
+        list: async () => deleted.length ? [] : [upload], onDeleted: id => deleted.push(id),
+        mapCopies: () => new Map([[upload.id, [{key: "copy", label: upload.name, visible: true, canRemove: true}]]]),
         deleteFile: upload => deleteUpload(upload.id, async (url, options) => {
             attempts++;
             assert.equal(url, "/api/vector-uploads/stored-upload");
@@ -504,20 +667,32 @@ test("deleting a file requires confirmation and preserves the map until server s
     });
     dialog.cancel.dispatchEvent(new Event("click"));
     assert.equal(dialog.dialog.open, false, "stored-file actions belong to the source page");
-    dialog.rows[0].remove.dispatchEvent(new Event("click"));
+    dialog.rows[0].more.dispatchEvent(new Event("click"));
+    dialog.rows[0].deleteFile.dispatchEvent(new Event("click"));
     assert.equal(attempts, 0);
+    assert.equal(dialog.confirmation.open, true);
     assert.equal(dialog.confirmation.hidden, false);
-    assert.match(dialog.confirmationText.textContent, /cannot be reopened from saved maps.*already submitted can finish.*cannot be undone/);
+    assert.match(dialog.confirmationText.textContent, /removes all its layers.*Saved maps can’t reopen.*already submitted can finish.*can’t undo/);
     assert.equal(document.activeElement, dialog.keep);
+    const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
+    let reachedLayout = true;
+    escape.stopPropagation = () => { reachedLayout = false; };
+    dialog.confirmation.dispatchEvent(escape);
+    assert.equal(reachedLayout, false, "Escape must not also hide Add data");
+    assert.equal(escape.defaultPrevented, false, "the browser can still cancel the modal");
+    dialog.confirmation.dispatchEvent(new Event("cancel", {cancelable: true}));
+    assert.equal(document.activeElement, dialog.rows[0].deleteFile);
+    assert.equal(attempts, 0);
+    dialog.rows[0].deleteFile.dispatchEvent(new Event("click"));
     dialog.keep.dispatchEvent(new Event("click"));
     assert.equal(dialog.confirmation.hidden, true);
-    assert.equal(document.activeElement, dialog.rows[0].remove);
-    dialog.rows[0].remove.dispatchEvent(new Event("click"));
+    assert.equal(document.activeElement, dialog.rows[0].deleteFile);
+    dialog.rows[0].deleteFile.dispatchEvent(new Event("click"));
     await dialog.deleteSelectedUpload();
     assert.deepEqual(deleted, []);
     assert.equal(dialog.rows.length, 1);
     assert.equal(dialog.confirmation.hidden, false);
-    assert.equal(dialog.status.textContent, "Try deleting this file again.");
+    assert.equal(dialog.deleteStatus.textContent, "Try deleting this file again.");
     const deleting = dialog.deleteSelectedUpload();
     assert.equal(dialog.confirmDelete.disabled, true);
     assert.equal(dialog.keep.disabled, true);
@@ -530,7 +705,7 @@ test("deleting a file requires confirmation and preserves the map until server s
     assert.equal(dialog.empty.hidden, false);
     assert.equal(dialog.confirmation.hidden, true);
     assert.ok(document.activeElement === dialog.trigger || document.activeElement === dialog.search, "deleting the last listed file leaves focus in the visible source");
-    assert.equal(dialog.libraryStatus.textContent, "Wetlands was removed from Your uploads.");
+    assert.equal(dialog.libraryStatus.textContent, "Deleted “Wetlands” from Your uploads.");
 });
 
 test("deleting the last search match keeps hidden files off the keyboard path even if the usage refresh fails", async () => {
@@ -546,7 +721,7 @@ test("deleting the last search match keeps hidden files off the keyboard path ev
     await dialog.loadUploads();
     dialog.search.value = "wet";
     dialog.search.dispatchEvent(new Event("input"));
-    dialog.rows[1].remove.dispatchEvent(new Event("click"));
+    dialog.rows[1].deleteFile.dispatchEvent(new Event("click"));
     await dialog.deleteSelectedUpload();
     assert.deepEqual(dialog.rows.map(({upload}) => upload.id), ["dry"], "a confirmed deletion remains authoritative");
     assert.equal(dialog.rows[0].row.hidden, true);
@@ -577,25 +752,25 @@ test("shared usage names the configured service and blocks new files at 100 slot
     const {dialog} = createDialog({appTitle: "Regional EOLab"});
     dialog.list = async () => storageSummary(uploads, {max_files: 100});
     await dialog.open();
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.equal(dialog.rows.length, 99);
     assert.equal(dialog.file.disabled, false);
     assert.equal(dialog.quotaHelp.hidden, true);
 
     dialog.list = async () => storageSummary(uploads, {max_files: 100, used_files: 100, retained_files: 1});
     await dialog.loadUploads();
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.match(dialog.usage.textContent, /100 of 100 files used/);
     assert.match(dialog.retention.textContent, /1 deleted or expired file is still used by calculations/);
     assert.equal(dialog.file.disabled, true);
     assert.equal(dialog.submit.disabled, true);
     assert.equal(dialog.quotaHelp.hidden, false);
     assert.match(dialog.quotaHelp.textContent, /reached the upload limit/);
-    assert.equal(dialog.rows[0].remove.disabled, false);
+    assert.equal(dialog.rows[0].deleteFile.disabled, false);
     assert.equal(dialog.cancel.disabled, false);
-    const notice = dialog.dialog.children.find(child => child.textContent.startsWith("Only this browser"));
-    assert.equal(notice.textContent, "Only this browser can access your uploads. Regional EOLab processes and stores files on its servers for up to 7 days, or until you delete them. Files in use are kept until the calculation finishes.");
-    assert.match(dialog.fileHelp.textContent, /100 MiB per file/);
+    assert.ok(dialog.dialog.contains(dialog.privacy));
+    assert.match(dialog.privacy.textContent, /Only this browser.*Regional EOLab.*servers for 7 days.*delete.*Calculations.*finish/);
+    assert.match(dialog.limits.textContent, /100 MiB per file/);
 });
 
 test("a lower configured allowance keeps existing uploads available to delete", async () => {
@@ -603,23 +778,33 @@ test("a lower configured allowance keeps existing uploads available to delete", 
     const {dialog} = createDialog();
     dialog.list = async () => storageSummary(uploads, {max_files: 1, max_bytes: 200 * 1024 * 1024});
     await dialog.open();
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.match(dialog.usage.textContent, /of 200 MiB/);
     assert.equal(dialog.file.disabled, true);
     assert.equal(dialog.submit.disabled, true);
     assert.equal(dialog.quotaHelp.hidden, false);
-    assert.deepEqual(dialog.rows.map(row => row.remove.disabled), [false, false]);
+    assert.deepEqual(dialog.rows.map(row => row.deleteFile.disabled), [false, false]);
+
+    dialog.list = async () => storageSummary(uploads, {max_bytes: 2048});
+    await dialog.loadUploads();
+    assert.equal(dialog.file.disabled, true, "the byte allowance can be full with free file slots");
+    assert.equal(dialog.submit.disabled, true);
+    assert.equal(dialog.quotaHelp.hidden, false);
+    assert.deepEqual(dialog.rows.map(row => row.deleteFile.disabled), [false, false]);
 });
 
 test("removing a map layer preserves its file slot and focuses its new Add action", async () => {
     let onMap = true;
     const upload = {id: "wetlands", name: "Wetlands"};
-    const {dialog, document} = createDialog({list: async () => [upload], isOnMap: () => onMap,
-        removeFromMap: id => {assert.equal(id, upload.id); onMap = false;}, deleteFile: () => assert.fail("Map removal must not delete a file")});
-    await dialog.open();
-    dialog.rows[0].add.dispatchEvent(new Event("click"));
+    const {dialog, document} = createDialog({list: async () => [upload],
+        mapCopies: () => new Map(onMap ? [[upload.id, [{key: "copy", label: "Wetlands", visible: true, canRemove: true}]]] : []),
+        removeFromMap: key => {assert.equal(key, "copy"); onMap = false; return true;},
+        deleteFile: () => assert.fail("Map removal must not delete a file")});
+    await dialog.loadUploads();
+    dialog.rows[0].more.dispatchEvent(new Event("click"));
+    dialog.rows[0].buttons[1].dispatchEvent(new Event("click"));
     assert.equal(dialog.rows[0].add.textContent, "Add to map");
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.equal(document.activeElement, dialog.rows[0].add);
     assert.equal(dialog.libraryStatus.textContent, "");
 });
@@ -631,14 +816,14 @@ test("a deleted active input keeps its slot until the server reports native work
     dialog.list = async () => storageSummary(deleted ? [] : [upload], {used_files: stopped ? 0 : 1, retained_files: deleted && !stopped ? 1 : 0});
     dialog.onDeleted = () => { deleted = true; };
     await dialog.open();
-    dialog.rows[0].remove.dispatchEvent(new Event("click"));
+    dialog.rows[0].deleteFile.dispatchEvent(new Event("click"));
     await dialog.deleteSelectedUpload();
     assert.equal(dialog.rows.length, 0);
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.equal(dialog.retention.hidden, false);
     stopped = true;
     await dialog.loadUploads();
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.equal(dialog.retention.hidden, true);
 });
 
@@ -651,7 +836,7 @@ test("opening the upload form or revisiting the source cannot release an in-prog
     assert.equal(dialog.rows[0].add.disabled, true);
     assert.equal(dialog.trigger.disabled, true, "the separate form cannot start a conflicting operation");
     await dialog.loadUploads();
-    assert.equal(dialog.rows[0].remove.disabled, true);
+    assert.equal(dialog.rows[0].deleteFile.disabled, true);
     assert.equal(dialog.rows[0].add.disabled, true);
     pending.resolve();
     await adding;
@@ -669,7 +854,7 @@ test("an older toolbar request cannot overwrite a newly opened upload manager", 
     await dialog.open();
     finishOld(storageSummary([], {used_files: 5, retained_files: 5}));
     assert.equal(await old, false);
-    assert.equal(dialog.trigger.textContent, "Upload a file");
+    assert.equal(dialog.trigger.textContent, "Upload a file…");
     assert.equal(dialog.file.disabled, false);
 });
 
