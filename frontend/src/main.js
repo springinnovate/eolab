@@ -819,6 +819,10 @@ async function initializeCatalog(
         "#catalog-stream-status"
     );
     const retryPageButton = document.querySelector("#retry-catalog-page");
+    const retrySearchButton = document.querySelector("#retry-catalog-search");
+    const loadPageButton = document.querySelector("#load-catalog-page");
+    const catalogLoaded = document.querySelector("#catalog-loaded");
+    const catalogCopy = document.querySelector("#catalog-layer-copy");
     const loadSentinelElement = document.querySelector(
         "#catalog-load-sentinel"
     );
@@ -847,6 +851,7 @@ async function initializeCatalog(
     const catalogState = {
         collectionsDocument: null,
         resultViews: new Map(),
+        focusResults: false,
         searchSequence: 0,
         searchText: "",
         selectedButton: null,
@@ -865,10 +870,7 @@ async function initializeCatalog(
     let askWindow = null;
     const catalogMapActions = new CatalogMapActions({
         canEditStyle,
-        removalTarget: item => {
-            const target = catalogVisualization.removalTarget(item);
-            return target && {...target, visible: mapLayerController.getRecord(target.key).entry.visible};
-        },
+        allowRemoval: !isSharedViewer,
         prepare: item => catalogVisualization.prepare(item),
         show: async (item, addition) => {
             const publication = await catalogVisualization.show(item, addition);
@@ -878,9 +880,9 @@ async function initializeCatalog(
             }
             return publication;
         },
-        remove: item => catalogVisualization.remove(item, true),
+        remove: key => mapLayerController.removeWithUndo(key),
         getBounds: getCatalogItemMapBounds,
-        openStyle: (_key, item) => layerStyleEditor.open(catalogVisualization.removalTarget(item).key),
+        openStyle: key => layerStyleEditor.open(key),
         zoomToBounds: bounds => leafletMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 9 }),
         onPrepared: (item, visualization) => {
             if (!catalogItemsMatch(catalogState.selectedItem, item) || catalogPaneControls.isShowingMapLayer()) return;
@@ -904,6 +906,7 @@ async function initializeCatalog(
     const catalogMapActionElements = {
         container: catalogMapActionsElement,
         toggle: catalogLayerToggle,
+        copy: catalogCopy,
         style: catalogLayerStyle,
         zoom: catalogLayerZoom,
         onMap: catalogOnMap,
@@ -927,10 +930,11 @@ async function initializeCatalog(
 
     /**
      * Refresh Catalog rows, the inspector and Ask recommendations from current map membership.
-     *
+     * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} [layers] New drawing order and visibility, when changed.
      * @return {void}
      */
-    function refreshCatalogMapAction() {
+    function refreshCatalogMapAction(layers) {
+        if (layers) catalogMapActions.setLayers(layers);
         for (const view of catalogState.resultViews.values()) {
             view.update(catalogMapActions.state(view.item), visitorAvailability.mapContents);
         }
@@ -1174,7 +1178,7 @@ async function initializeCatalog(
             const calculationLayers = inputs.filter(layer => layer.capabilities?.calculations);
             heatMap?.setLayers(calculationLayers.filter(layer => layer.source), pins.savingHeatMapKey);
             rasterClips?.syncLayerDownloads(calculationLayers);
-            refreshCatalogMapAction();
+            refreshCatalogMapAction(layers);
             uploadsDialog?.syncMapActions();
             annotationSessions?.syncLibrary();
             if (featureAnalysis) refreshSelectionSources();
@@ -1867,7 +1871,7 @@ async function initializeCatalog(
         if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
         const restriction = datasetViewRestriction(item);
         if (restriction) throw new Error(restriction);
-        await catalogMapActions.toggle(item, {allowRemoval: false, addition});
+        await catalogMapActions.add(item, addition);
         const {feedback} = catalogMapActions.state(item);
         if (feedback?.isError) throw new Error(feedback.message);
     }
@@ -1884,7 +1888,7 @@ async function initializeCatalog(
             return visitorAvailability.mapContents ? "reveal" : "on-map";
         },
         reveal: item => {
-            const target = catalogMapActions.state(item).removalTarget;
+            const [target] = catalogMapActions.state(item).copies;
             if (!target || !visitorAvailability.mapContents) return;
             if (catalogPaneControls.isShowingMapLayer()) catalogPaneControls.showResults();
             revealCatalogLayer(target.key);
@@ -3214,7 +3218,8 @@ async function initializeCatalog(
                 item, presentation,
                 id: `catalog-result-${catalogState.searchSequence}-${catalogState.resultViews.size}`,
                 onDetails: selectCatalogItem,
-                onMapAction: item => catalogMapActions.toggle(item),
+                onAdd: item => catalogMapActions.add(item),
+                onRemove: (item, key) => catalogMapActions.remove(item, key),
                 onUnlock: async (block, requestedItem) => {
                     const {access, warning} = await redeemCatalogKey(block);
                     void keySettings.refresh();
@@ -3224,8 +3229,8 @@ async function initializeCatalog(
                     await refreshCatalogAccess(requestedItem);
                     return null;
                 },
-                onStyle: item => catalogMapActions.style(item),
-                onZoom: item => catalogMapActions.zoom(item),
+                onStyle: (item, key) => catalogMapActions.style(item, key),
+                onZoom: (item, key) => catalogMapActions.zoom(item, key),
                 onReveal: revealCatalogLayer,
             });
             const itemButton = view.detailsButton;
@@ -3244,57 +3249,47 @@ async function initializeCatalog(
         }
         updateCatalogMapAction(catalogState.selectedItem);
 
+        const loaded = catalogState.resultViews.size;
+        catalogLoaded.textContent = resultStream.hasNextPage ? `${loaded.toLocaleString()} loaded` : "";
         if (catalogResultsElement.childElementCount === 0) {
             const emptyCatalogMessage = document.createElement("p");
             emptyCatalogMessage.className = "catalog-empty";
             emptyCatalogMessage.textContent = catalogState.searchText.trim()
                 ? `No results for “${catalogState.searchText.trim()}”.`
                 : "The Catalog is empty.";
-            catalogSummaryElement.textContent = "";
             catalogMessageElement.textContent = "";
             catalogResultsElement.append(emptyCatalogMessage);
         }
     }
 
-    /** Prepare one page ahead, then watch for the user to reach it. */
+    /** Prefetch one provider page. Keep manual paging available for keyboard navigation.
+     * @return {Promise<void>} Completion after buffering a page or showing retry.
+     */
     async function prefetchNextCatalogPage() {
         const searchSequence = catalogState.searchSequence;
-        retryPageButton.hidden = true;
-        streamStatusElement.textContent = "";
         try {
             const bufferedPage = await resultStream.prefetchNextPage();
-            if (
-                searchSequence !== catalogState.searchSequence ||
-                bufferedPage === null
-            ) {
-                return;
-            }
-            streamStatusElement.textContent = "";
-            if (!resultStream.isLoading) {
+            if (searchSequence === catalogState.searchSequence && bufferedPage && !resultStream.isLoading) {
                 pageObserver.observe(loadSentinelElement);
             }
         } catch {
-            if (searchSequence !== catalogState.searchSequence) {
-                return;
-            }
-            pageObserver.unobserve(loadSentinelElement);
-            streamStatusElement.textContent = "Couldn’t load more results. Choose Retry to try again.";
+            if (searchSequence !== catalogState.searchSequence || resultStream.isLoading) return;
+            loadPageButton.hidden = true;
+            streamStatusElement.textContent = "Couldn’t load more results.";
             retryPageButton.hidden = false;
         }
     }
 
-    /** Prepare another page or display the end of the active stream. */
+    /** Offer the next page only while the provider supplies a next link. @return {void} */
     function observeNextCatalogPage() {
         pageObserver.unobserve(loadSentinelElement);
         retryPageButton.hidden = true;
-        if (!resultStream.hasNextPage) {
-            streamStatusElement.textContent = "";
-            return;
-        }
-        void prefetchNextCatalogPage();
+        loadPageButton.hidden = !resultStream.hasNextPage;
+        streamStatusElement.textContent = "";
+        if (resultStream.hasNextPage) void prefetchNextCatalogPage();
     }
 
-    /** Mark the Catalog as updating and stop accepting old search, page and random-selection replies.
+    /** Mark the Catalog as updating and stop accepting old search and page replies.
      * Keep displayed rows until the replacement request starts.
      * @return {number} Search revision allowed to update the displayed results.
      */
@@ -3303,8 +3298,11 @@ async function initializeCatalog(
         catalogSearchError.textContent = "";
         pageObserver.unobserve(loadSentinelElement);
         pageObserver.takeRecords();
-        retryPageButton.hidden = true;
-        catalogSummaryElement.textContent = "Loading results…";
+        catalogState.focusResults = false;
+        retryPageButton.hidden = retrySearchButton.hidden = loadPageButton.hidden = true;
+        catalogLoaded.textContent = "";
+        catalogSummaryElement.textContent = catalogState.resultViews.size
+            ? "Updating previous results…" : "Loading results…";
         streamStatusElement.textContent = "";
         catalogResultsElement.setAttribute("aria-busy", "true");
         return ++catalogState.searchSequence;
@@ -3355,6 +3353,9 @@ async function initializeCatalog(
                 appendCatalogPage(page, false);
             }
             observeNextCatalogPage();
+            if (catalogState.focusResults && document.activeElement === catalogSearchInput) {
+                catalogResultsElement.querySelector(".catalog-result-details")?.focus();
+            }
         } catch (catalogError) {
             if (searchSequence !== catalogState.searchSequence) {
                 return;
@@ -3377,8 +3378,9 @@ async function initializeCatalog(
                 "is-warning"
             );
             catalogMessageElement.textContent = "";
-            catalogSummaryElement.textContent = "Couldn’t search the Catalog. Edit your search to try again.";
-            streamStatusElement.textContent = "";
+            catalogSummaryElement.textContent = "";
+            streamStatusElement.textContent = "Couldn’t search the Catalog.";
+            retrySearchButton.hidden = false;
         } finally {
             if (searchSequence === catalogState.searchSequence) {
                 catalogResultsElement.setAttribute("aria-busy", "false");
@@ -3386,15 +3388,18 @@ async function initializeCatalog(
         }
     }
 
-    /** Append the provider's next page while retaining existing results. */
-    async function loadNextCatalogPage() {
+    /** Append the provider's next page while retaining existing results.
+     * @param {HTMLButtonElement|null} [trigger=null] Explicit page request, or automatic scrolling.
+     * @return {Promise<void>} Completion after appending results or showing a retry.
+     */
+    async function loadNextCatalogPage(trigger = null) {
         if (resultStream.isLoading || !resultStream.hasNextPage) {
             return;
         }
 
         const searchSequence = catalogState.searchSequence;
+        const previousEnd = catalogResultsElement.lastElementChild;
         pageObserver.unobserve(loadSentinelElement);
-        retryPageButton.hidden = true;
         streamStatusElement.textContent = "Loading more results…";
         catalogResultsElement.setAttribute("aria-busy", "true");
         try {
@@ -3406,13 +3411,18 @@ async function initializeCatalog(
                 return;
             }
             appendCatalogPage(itemCollection, false);
+            if (trigger && document.activeElement === trigger) {
+                previousEnd?.nextElementSibling?.querySelector(".catalog-result-details")?.focus();
+            }
             observeNextCatalogPage();
         } catch {
             if (searchSequence !== catalogState.searchSequence) {
                 return;
             }
-            streamStatusElement.textContent = "Couldn’t load more results. Choose Retry to try again.";
+            streamStatusElement.textContent = "Couldn’t load more results.";
             retryPageButton.hidden = false;
+            if (document.activeElement === loadPageButton) retryPageButton.focus();
+            loadPageButton.hidden = true;
         } finally {
             if (searchSequence === catalogState.searchSequence) {
                 catalogResultsElement.setAttribute("aria-busy", "false");
@@ -3423,7 +3433,7 @@ async function initializeCatalog(
     const pageObserver = new IntersectionObserver(
         (entries) => {
             if (entries.some((entry) => entry.isIntersecting)) {
-                void loadNextCatalogPage();
+                void loadNextCatalogPage(document.activeElement === loadPageButton ? loadPageButton : null);
             }
         },
         {
@@ -3576,7 +3586,33 @@ async function initializeCatalog(
     catalogSearchInput.addEventListener("input", () => {
         scheduleCatalogSearch(beginCatalogSearch());
     });
-    retryPageButton.addEventListener("click", prefetchNextCatalogPage);
+    retryPageButton.addEventListener("click", () => loadNextCatalogPage(retryPageButton));
+    loadPageButton.addEventListener("click", () => loadNextCatalogPage(loadPageButton));
+    retrySearchButton.addEventListener("click", () => {
+        catalogSearchInput.focus({preventScroll: true});
+        void loadCatalog();
+    });
+    catalogSearchInput.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || event.repeat || event.key !== "Enter" ||
+            event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        if (catalogResultsElement.getAttribute("aria-busy") === "true") catalogState.focusResults = true;
+        else catalogResultsElement.querySelector(".catalog-result-details")?.focus();
+    });
+    catalogResultsElement.addEventListener("keydown", event => {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
+            event.shiftKey || !event.target.matches(".catalog-result-details")) return;
+        const row = event.target.closest(".catalog-result");
+        const next = {ArrowUp: row.previousElementSibling, ArrowDown: row.nextElementSibling,
+            Home: catalogResultsElement.firstElementChild, End: catalogResultsElement.lastElementChild}[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (next) next.querySelector(".catalog-result-details").focus();
+        else if (event.key === "ArrowUp") catalogSearchInput.focus();
+        else if (!retryPageButton.hidden) retryPageButton.focus();
+        else if (!loadPageButton.hidden) loadPageButton.focus();
+    });
     /**
      * Fit the map to one retained layer through its authoritative Catalog Item.
      *
@@ -3695,14 +3731,17 @@ async function initializeCatalog(
         if (provenance) void showRasterProvenance(provenance, layer.source, metadata, signal);
     }
 
+    catalogCopy.addEventListener("change", () => updateCatalogMapAction(catalogState.selectedItem));
     catalogLayerZoom.addEventListener("click", () => {
-        catalogMapActions.zoom(catalogState.selectedItem);
+        catalogMapActions.zoom(catalogState.selectedItem, catalogCopy.dataset.layerKey);
     });
     catalogLayerStyle.addEventListener("click", () => {
-        catalogMapActions.style(catalogState.selectedItem);
+        catalogMapActions.style(catalogState.selectedItem, catalogCopy.dataset.layerKey);
     });
     catalogLayerToggle.addEventListener("click", () => {
-        void catalogMapActions.toggle(catalogState.selectedItem);
+        if (catalogLayerToggle.dataset.action === "remove") {
+            catalogMapActions.remove(catalogState.selectedItem, catalogCopy.dataset.layerKey);
+        } else void catalogMapActions.add(catalogState.selectedItem);
     });
     if (!isSharedViewer || visitorAvailability.catalog) await loadCatalog(true);
     return refreshCatalogDatasets;

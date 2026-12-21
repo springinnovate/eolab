@@ -457,7 +457,8 @@
                       Date filters exclude timestamps marked as file modification times.
                       Example: ESA type:raster date:2020-01-01..2020-12-31,
                       date:2020-01..2020-03.
-                      Arrow keys choose a filter, Enter adds it, Escape closes suggestions.
+                      Down arrow opens filters. Enter adds the highlighted filter or moves to results.
+                      Escape closes suggestions.
                     </small>
                     <span
                       class="catalog-search-error"
@@ -465,14 +466,23 @@
                       role="status"
                     ></span>
                   </label>
-                  <strong class="catalog-result-count" id="catalog-summary">
-                    Loading results…
-                  </strong>
+                  <div class="catalog-result-bar">
+                    <strong class="catalog-result-count" id="catalog-summary" role="status">Loading results…</strong>
+                    <span id="catalog-loaded"></span>
+                    <button id="catalog-filters" type="button" aria-expanded="false" aria-controls="catalog-search-suggestions">
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                        <path d="M1 4h3m4 0h7M1 12h7m4 0h3"/><circle cx="6" cy="4" r="2"/><circle cx="10" cy="12" r="2"/>
+                      </svg>
+                      Filters
+                    </button>
+                  </div>
                   <div class="catalog-results-scroll" id="catalog-results-scroll">
                     <div class="catalog-results" id="catalog-results"></div>
                     <div class="catalog-stream-status">
-                    <span id="catalog-stream-status"></span>
-                      <button class="secondary-button" id="retry-catalog-page" type="button" hidden>Retry</button>
+                      <span id="catalog-stream-status" role="status"></span>
+                      <button class="secondary-button" id="retry-catalog-search" type="button" hidden>Retry search</button>
+                      <button class="secondary-button" id="retry-catalog-page" type="button" hidden>Retry loading results</button>
+                      <button class="secondary-button" id="load-catalog-page" type="button" hidden>Load more results</button>
                     </div>
                     <div class="catalog-load-sentinel" id="catalog-load-sentinel" aria-hidden="true"></div>
                   </div>
@@ -492,6 +502,7 @@
                       role="listbox"
                       aria-labelledby="catalog-search-filters-heading"
                     ></div>
+                    <p class="catalog-filter-help">Match a category exactly, such as category:"Coastal protection". For observations, try date:2020 or date:2020-01..2020-03.</p>
                     <div class="catalog-search-shortcuts" aria-hidden="true">
                       <span><kbd>↑</kbd><kbd>↓</kbd> Choose</span>
                       <span><kbd>Enter</kbd> Apply</span>
@@ -520,10 +531,8 @@
                 </div>
                 <div class="catalog-pane-body catalog-inspector-body" id="catalog-inspector-body">
                   <div class="catalog-map-actions" id="catalog-map-actions" hidden>
-                    <span class="catalog-on-map" id="catalog-on-map" hidden
-                      title="This layer may be hidden on the map.">
-                      <span aria-hidden="true">&#10003;</span> On map
-                    </span>
+                    <span class="catalog-on-map" id="catalog-on-map" hidden>On map</span>
+                    <select id="catalog-layer-copy" aria-label="Map layer for dataset actions" hidden></select>
                     <button
                       class="secondary-button catalog-add-action"
                       id="toggle-catalog-layer"

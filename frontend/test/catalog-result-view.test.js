@@ -49,17 +49,18 @@ function fixture(presentation = {}, access = null) {
       datasetType: "Raster", accessibleLabel: "More details: future/wind.tif",
       ...presentation,
     },
-    onMapAction: (requested) => calls.push(["map", requested]),
+    onAdd: requested => calls.push(["map", requested]),
+    onRemove: (requested, key) => calls.push(["remove", requested, key]),
     onUnlock: async (block, requested) => { calls.push(["unlock", block, requested]); },
     onReveal: key => calls.push(["reveal", key]),
-    onStyle: (requested) => calls.push(["style", requested]),
-    onZoom: (requested) => calls.push(["zoom", requested]),
+    onStyle: (requested, key) => calls.push(["style", requested, key]),
+    onZoom: (requested, key) => calls.push(["zoom", requested, key]),
     onDetails: (requested, button) => calls.push(["details", requested, button]),
   });
   const actions = view.element.children.find((child) => child.className === "catalog-result-actions");
-  const onMap = actions.children.find(child => child.classList.contains("catalog-result-on-map"));
+  const onMap = view.element.children.find(child => child.classList.contains("catalog-result-on-map"));
   const addButton = actions.children.find(child => child.className === "catalog-result-add");
-  const reveal = actions.children.find(child => child.className === "catalog-result-reveal");
+  const reveal = view.element.children.find(child => child.className === "catalog-result-reveal");
   const layerActions = actions.children.find(child => child.className === "catalog-result-layer-actions");
   const menu = layerActions.popoverTargetElement;
   const removeButton = menu.children.find(child => child.className === "catalog-result-remove");
@@ -67,7 +68,8 @@ function fixture(presentation = {}, access = null) {
   const styleButton = menu.children.find(child => child.className === "catalog-result-style");
   const status = view.element.children.at(-1);
   const update = (state = {}, canReveal = true) => view.update({ supported: true, retained: false,
-    removalTarget: state.retained ? { key: "wind", label: "wind.tif", count: 1, visible: true } : null,
+    copies: state.retained ? [{key: "wind", label: "wind.tif", position: 1, visible: true}] : [],
+    canRemove: state.retained === true,
     canZoom: true, canStyle: state.retained === true, pendingAction: null, feedback: null, ...state }, canReveal);
   update();
   return { view, item, document, calls, actions, menu, layerActions, onMap, reveal, addButton, removeButton, zoomButton, styleButton, status, update };
@@ -90,9 +92,10 @@ test("result row has separate native map/details buttons without nested buttons"
 test("a key-guarded result accepts the complete key in the map action slot", async () => {
   const f = fixture({}, {view: "key_required", allowed: {view: false}});
   assert.equal(f.addButton.hidden, true);
-  const entry = f.actions.children.find(child => child.className === "catalog-result-key-entry");
+  const keyPanel = f.view.element.children.find(child => child.className === "catalog-key-panel");
+  const [summary, label, instructions, entry] = keyPanel.children;
+  assert.equal(summary.textContent, "Enter access key");
   const [field, unlock] = entry.children;
-  const [label, instructions] = f.view.element.children.slice(1, 3);
   const [message, help] = label.children;
   assert.equal(instructions.hidden, true);
   help.dispatchEvent(new Event("click"));
@@ -112,7 +115,7 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.match(message.textContent, /Access saved in this browser/);
   assert.equal(f.document.activeElement, field);
   const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
-  assert.equal(unavailable.actions.children.some(child => child.className === entry.className), false);
+  assert.equal(unavailable.view.element.children.some(child => child.className === keyPanel.className), false);
   const admin = fixture({}, {view: "disabled", allowed: {view: true}});
   assert.equal(admin.addButton.disabled, false);
   assert.ok(admin.view.element.children.some(child => child.textContent === "Unlocked"));
@@ -120,7 +123,7 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.equal(permitted.addButton.hidden, false);
   permitted.view.showKeyResult(true);
   assert.equal(permitted.document.activeElement, permitted.addButton);
-  assert.equal(permitted.actions.children.some(child => child.className === entry.className), false);
+  assert.equal(permitted.view.element.children.some(child => child.className === keyPanel.className), false);
 });
 
 test("result rows display curated titles and distinguish native vector layers", () => {
@@ -139,11 +142,9 @@ test("result rows display curated titles and distinguish native vector layers", 
       },
       assets: { support: { title: "supporting.tif" }, data: { title: "habitat.gpkg" } },
     }, "Vector");
-    const { view, actions } = fixture(presentation);
-    assert.equal(view.element.children[0].textContent, title);
-    assert.equal(view.element.children[1].textContent, `Layer: ${layerName}`);
-    assert.equal(actions.children.find(child => child.className === "catalog-result-type").textContent,
-      "Vector");
+    const { view } = fixture(presentation);
+    assert.equal(view.detailsButton.children[0].textContent, title);
+    assert.equal(view.detailsButton.children[1].textContent, `Vector · Layer: ${layerName}`);
     assert.equal(view.detailsButton.getAttribute("aria-label"),
       `Details for ${title}, Layer: ${layerName}, Vector`);
   }
@@ -160,8 +161,8 @@ test("Catalog rows display filenames containing a container suffix without inven
       id: filename, properties, assets: {data: {title}},
     }, type);
     const {view} = fixture(presentation);
-    assert.equal(view.element.children[0].textContent, filename);
-    assert.equal(view.element.children[1].textContent, folder);
+    assert.equal(view.detailsButton.children[0].textContent, filename);
+    assert.equal(view.detailsButton.children[1].textContent, `${type} · ${folder}`);
     assert.equal(view.detailsButton.getAttribute("aria-label"),
       `Details for ${filename}, ${folder}, ${type}, Source: ${title}`);
   }
@@ -198,7 +199,7 @@ test("membership changes keep focus on the next available row action", () => {
   assert.equal(f.addButton.hidden, true);
   assert.equal(f.layerActions.hidden, false);
   assert.equal(f.removeButton.textContent, "Remove from map");
-  assert.equal(f.removeButton.getAttribute("aria-label"), "Remove from map: future/wind.tif");
+  assert.equal(f.removeButton.getAttribute("aria-label"), "Remove from map for 1. wind.tif · Visible");
   assert.equal(f.removeButton.disabled, false);
   assert.equal(f.document.activeElement, f.reveal);
   assert.deepEqual(f.actions.children, originalChildren);
@@ -216,19 +217,19 @@ test("Show in Map layers follows the topmost retained view and its visitor permi
   const f = fixture();
   assert.equal(f.reveal.hidden, true);
   for (const key of ["temporal-copy-2", "temporal-copy-1"]) {
-    const retained = {retained: true, removalTarget: {key, label: "Rainfall", count: 2, visible: true}};
+    const retained = {retained: true, copies: [{key, label: "Rainfall", position: 1, visible: true}]};
     f.update(retained, false);
     assert.equal(f.onMap.hidden, false);
     assert.equal(f.reveal.hidden, true);
     f.update(retained, true);
     assert.equal(f.reveal.hidden, false);
-    assert.equal(f.reveal.textContent, "On map", "the map status itself is the compact shortcut");
+    assert.equal(f.onMap.textContent, "On map\nVisible", "retain membership and visibility without the shortcut");
     assert.equal(f.onMap.hidden, true, "show the separate status only when the visitor cannot open Map layers");
-    assert.equal(f.reveal.getAttribute("aria-label"), "On map — Show Rainfall in Map layers");
+    assert.match(f.reveal.getAttribute("aria-label"), /On map · Visible — Show 1. Rainfall/);
     assert.equal(f.reveal.getAttribute("aria-controls"), "eomap-map-layers-region");
-    f.update({...retained, removalTarget: {...retained.removalTarget, visible: false}}, true);
-    assert.equal(f.reveal.textContent, "Hidden");
-    assert.equal(f.reveal.getAttribute("aria-label"), "Hidden — Show Rainfall in Map layers");
+    f.update({...retained, copies: [{...retained.copies[0], visible: false}]}, true);
+    assert.equal(f.onMap.textContent, "On map\nHidden");
+    assert.match(f.reveal.getAttribute("aria-label"), /On map · Hidden — Show 1. Rainfall/);
     f.reveal.dispatchEvent(new Event("click"));
   }
   assert.deepEqual(f.calls, [["reveal", "temporal-copy-2"], ["reveal", "temporal-copy-1"]]);
@@ -244,18 +245,28 @@ test("Style follows Zoom to only for retained Items and does not invoke map or d
   assert.equal(f.styleButton.disabled, false);
   assert.equal(f.styleButton.type, "button");
   assert.equal(f.styleButton.textContent, "Style");
-  assert.equal(f.styleButton.getAttribute("aria-label"), "Style: future/wind.tif");
+  assert.equal(f.styleButton.getAttribute("aria-label"), "Style for 1. wind.tif · Visible");
   assert.equal(f.styleButton.getAttribute("aria-controls"), "layer-style-editor");
   assert.deepEqual(f.actions.children.filter(child => child.tagName === "button" && !child.hidden),
-    [f.reveal, f.layerActions, f.view.detailsButton]);
+    [f.layerActions]);
   assert.equal(f.menu.popover, "auto");
   assert.equal(f.layerActions.getAttribute("aria-controls"), f.menu.id);
-  assert.deepEqual(f.menu.children, [f.zoomButton, f.styleButton, f.removeButton]);
+  assert.deepEqual(f.menu.children.slice(-3), [f.zoomButton, f.styleButton, f.removeButton]);
   f.styleButton.focus();
   f.styleButton.dispatchEvent(new Event("click"));
-  assert.deepEqual(f.calls, [["style", f.item]]);
+  assert.deepEqual(f.calls, [["style", f.item, "wind"]]);
+  f.menu.open = true;
   f.update({ retained: true });
   assert.equal(f.document.activeElement, f.styleButton);
+  assert.equal(f.menu.open, true, "an unchanged layer snapshot preserves the menu");
+  f.update({ retained: true, copies: [
+    {key: "wind", label: "wind.tif", position: 1, visible: true},
+    {key: "second", label: "wind.tif", position: 2, visible: false},
+  ] });
+  assert.equal(f.menu.open, false, "an appended copy requires a fresh choice");
+  assert.equal(f.document.activeElement, f.layerActions);
+  f.styleButton.dispatchEvent(new Event("click"));
+  assert.equal(f.calls.length, 1, "a stale command cannot act on either layer");
   f.update({ retained: true, pendingAction: { buttonText: "Adding…", statusText: "Checking" } });
   assert.equal(f.styleButton.disabled, true);
   f.update();
@@ -270,11 +281,11 @@ test("Zoom to uses a separate native action and mirrors membership, bounds, and 
   assert.equal(f.zoomButton.disabled, false);
   assert.equal(f.zoomButton.type, "button");
   assert.equal(f.zoomButton.textContent, "Zoom to layer");
-  assert.equal(f.zoomButton.getAttribute("aria-label"), "Zoom to layer: future/wind.tif");
+  assert.equal(f.zoomButton.getAttribute("aria-label"), "Zoom to layer for 1. wind.tif · Visible");
   assert.equal(f.zoomButton.getAttribute("aria-controls"), "map");
   f.zoomButton.focus();
   f.zoomButton.dispatchEvent(new Event("click"));
-  assert.deepEqual(f.calls, [["zoom", f.item]]);
+  assert.deepEqual(f.calls, [["zoom", f.item, "wind"]]);
   assert.equal(f.document.activeElement, f.zoomButton);
   f.update({ retained: true, canZoom: false });
   assert.equal(f.zoomButton.disabled, true);
@@ -301,9 +312,8 @@ test("unsupported Items keep details, and source strings are rendered as text", 
   const f = fixture({ filename: "<img onerror=alert(1)>", context: null, datasetType: null });
   f.update({ supported: false });
   assert.equal(f.addButton.hidden, true);
-  assert.equal(f.view.element.children[0].textContent, "<img onerror=alert(1)>");
-  assert.equal(f.view.element.children[0].children.length, 0);
-  assert.equal(f.view.element.children.length, 3);
+  assert.equal(f.view.detailsButton.children[0].textContent, "<img onerror=alert(1)>");
+  assert.equal(f.view.detailsButton.children[0].children.length, 0);
   f.view.detailsButton.dispatchEvent(new Event("click"));
   assert.equal(f.calls[0][0], "details");
 });

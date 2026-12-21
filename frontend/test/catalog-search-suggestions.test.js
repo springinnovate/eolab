@@ -128,7 +128,9 @@ function createSuggestionFixture() {
   const panel = document.createElement("div");
   const list = document.createElement("div");
   panel.hidden = true;
-  catalog.append(input, result, panel);
+  const trigger = document.createElement("button");
+  document.elements.set("#catalog-filters", trigger);
+  catalog.append(input, trigger, result, panel);
   panel.append(close, list);
   document.elements.set("#close-catalog-search-filters", close);
   document.elements.set("#catalog-search", input);
@@ -179,6 +181,8 @@ test("Catalog suggestions follow the current token and omit used fields", () => 
 });
 
 test("Catalog suggestion replacement preserves the rest of the query", () => {
+  assert.deepEqual(applyCatalogSearchSuggestion("rainfall", 8, CATALOG_SEARCH_FILTERS[0]),
+    {value: "rainfall type:raster ", caretPosition: 21});
   assert.deepEqual(
     applyCatalogSearchSuggestion(
       "forest ty date:2024",
@@ -200,6 +204,9 @@ test("Catalog search suggestions open, navigate, and apply from the keyboard", (
   fixture.input.setSelectionRange(9, 9);
 
   fixture.input.dispatchEvent(new Event("focus"));
+  assert.equal(fixture.panel.hidden, true, "opening Catalog leaves the results unobscured");
+  fixture.input.dispatchEvent(new Event("input"));
+  inputEvents = 0;
   assert.equal(fixture.panel.hidden, false);
   assert.equal(fixture.panel.popoverOpen, true);
   assert.equal(fixture.input.getAttribute("aria-expanded"), "true");
@@ -214,8 +221,9 @@ test("Catalog search suggestions open, navigate, and apply from the keyboard", (
 
   assert.equal(fixture.input.value, "forest type:raster ");
   assert.equal(fixture.input.selectionStart, 19);
-  assert.equal(fixture.panel.popoverOpen, true);
-  assert.equal(fixture.input.getAttribute("aria-expanded"), "true");
+  assert.equal(fixture.panel.popoverOpen, false);
+  assert.equal(fixture.input.getAttribute("aria-expanded"), "false");
+  fixture.input.dispatchEvent(keyboardEvent("ArrowDown"));
   assert.deepEqual(fixture.list.children.map(option => option.children[0].textContent), ["category:", "date:"]);
   assert.equal(inputEvents, 1);
 });
@@ -227,7 +235,7 @@ test("Raster, vector and temporal type suggestions have unique accessible option
   fixture.input.value = "datatype";
   fixture.input.setSelectionRange(8, 8);
 
-  fixture.input.dispatchEvent(new Event("focus"));
+  fixture.document.querySelector("#catalog-filters").dispatchEvent(new Event("click"));
 
   assert.deepEqual(
     fixture.list.children.map((option) => option.id),
@@ -241,13 +249,20 @@ test("Raster, vector and temporal type suggestions have unique accessible option
   fixture.list.children[1].dispatchEvent(new Event("click"));
   assert.equal(fixture.input.value, "type:vector ");
   assert.equal(inputEvents, 1);
+
+  fixture.input.value = "rainfall type:vector";
+  fixture.input.setSelectionRange(20, 20);
+  fixture.document.querySelector("#catalog-filters").dispatchEvent(new Event("click"));
+  assert.deepEqual(fixture.list.children.map(option => option.children[0].textContent), ["category:", "date:"]);
+  fixture.list.children[1].dispatchEvent(new Event("click"));
+  assert.equal(fixture.input.value, "rainfall type:vector date:");
 });
 
 test("Incomplete date help leaves the caret ready without running a search", () => {
   const fixture = createSuggestionFixture();
   let inputEvents = 0;
   fixture.input.addEventListener("input", () => inputEvents += 1);
-  fixture.input.dispatchEvent(new Event("focus"));
+  fixture.document.querySelector("#catalog-filters").dispatchEvent(new Event("click"));
 
   fixture.list.children.find((option) => option.id === "catalog-search-suggestion-date")
     .dispatchEvent(new Event("click"));
@@ -257,12 +272,14 @@ test("Incomplete date help leaves the caret ready without running a search", () 
   assert.equal(fixture.panel.popoverOpen, true);
   assert.equal(fixture.document.activeElement, fixture.input);
   assert.equal(inputEvents, 0);
+  fixture.input.dispatchEvent(keyboardEvent("Enter"));
+  assert.equal(inputEvents, 1, "submitting a prefix lets the parser explain the missing value");
 });
 
 test("Escape dismisses Catalog suggestions without changing the query", () => {
   const fixture = createSuggestionFixture();
   fixture.input.value = "forest";
-  fixture.input.dispatchEvent(new Event("focus"));
+  fixture.document.querySelector("#catalog-filters").dispatchEvent(new Event("click"));
   const escape = keyboardEvent("Escape");
 
   fixture.input.dispatchEvent(escape);
@@ -271,7 +288,6 @@ test("Escape dismisses Catalog suggestions without changing the query", () => {
   assert.equal(fixture.input.value, "forest");
   assert.equal(fixture.panel.hidden, true);
 });
-
 test("Using every Catalog filter closes the helper instead of showing an empty popup", () => {
   const { component, input, panel } = createSuggestionFixture();
   component.open();
@@ -296,7 +312,7 @@ test("Arrow Up starts at the final Catalog suggestion", () => {
   assert.deepEqual(fixture.document.scrolledOption.options, { block: "nearest" });
 });
 
-test("Catalog suggestions stay right of the Catalog on resize and scroll", () => {
+test("Catalog suggestions stay beside the Catalog or within a narrow viewport on resize and scroll", () => {
   const { component, document, input, panel, catalog } = createSuggestionFixture();
   component.open();
   assert.equal(panel.style.left, "428px", "leave the Catalog results accessible to the left of the helper");
@@ -304,14 +320,18 @@ test("Catalog suggestions stay right of the Catalog on resize and scroll", () =>
 
   document.defaultView.innerWidth = 320;
   document.defaultView.dispatchEvent(new Event("resize"));
-  assert.equal(panel.style.left, "428px", "always open to the right, even on a narrow screen");
+  assert.ok(parseFloat(panel.style.left) + panel.bounds.width <= 320, "keep filters inside the viewport");
+  assert.ok(parseFloat(panel.style.top) >= input.bounds.bottom, "leave the input clear");
   catalog.bounds.right = 350;
   catalog.notifyResize();
-  assert.equal(panel.style.left, "358px");
+  assert.equal(panel.style.left, "12px");
 
   input.bounds = { left: 40, top: 24, bottom: 60, width: 300 };
   document.dispatchEvent(new Event("scroll"));
-  assert.equal(panel.style.top, "24px");
+  assert.equal(panel.style.top, "64px");
+  assert.equal(panel.style.left, "12px");
+  document.defaultView.innerWidth = 1366;
+  catalog.notifyResize();
   assert.equal(panel.style.left, "358px");
 
   input.bounds = { left: 40, top: -40, bottom: -4, width: 300 };
@@ -327,19 +347,19 @@ test("Catalog suggestions stay right of the Catalog on resize and scroll", () =>
   assert.equal(input.getAttribute("aria-expanded"), "false");
 });
 
-test("Catalog results keep the picker available and dismissal preserves keyboard focus", () => {
+test("Entering Catalog results dismisses filters without moving focus", () => {
   const {component, document, input, panel, catalog, result, close} = createSuggestionFixture();
   component.open();
   result.focus();
   const focusout = new Event("focusout");
   Object.defineProperty(focusout, "relatedTarget", {value: result});
   catalog.dispatchEvent(focusout);
-  assert.equal(panel.popoverOpen, true);
+  assert.equal(panel.popoverOpen, false);
   catalog.dispatchEvent(keyboardEvent("Escape"));
   assert.equal(panel.popoverOpen, false);
   assert.equal(document.activeElement, result);
 
-  input.dispatchEvent(new Event("click"));
+  document.querySelector("#catalog-filters").dispatchEvent(new Event("click"));
   assert.equal(panel.popoverOpen, true);
   close.dispatchEvent(new Event("click"));
   assert.equal(panel.popoverOpen, false);
