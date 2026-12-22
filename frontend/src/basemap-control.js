@@ -60,6 +60,10 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     let pending = null;
     let select, status;
     const control = leaflet.control({ position: "bottomright" });
+    /** @type {HTMLButtonElement} Retry action for missing tiles in the current background. */
+    let retry;
+    /** @type {Map<HTMLImageElement, string>} Tile requests still needed after Leaflet shows its error image. */
+    const failedTiles = new Map();
 
     /**
      * Create one single-world tile background from its configured provider.
@@ -82,19 +86,52 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     }
 
     /**
-     * Report failed tiles on the active MapTiler background without exposing its URL or key.
+     * Retain a failed image's request for retry while it is still on this map.
+     * @param {{tile:HTMLImageElement,coords:{x:number,y:number,z:number}}} event Leaflet tile failure.
      * @return {void}
      */
-    function reportMapTilerTileError() {
-        const name = select.value === "maptiler" ? "Satellite" : "Street map";
+    function reportTileError({ tile, coords }) {
+        failedTiles.set(tile, activeLayer.getTileUrl(coords));
+        if (!retry.hidden) return;
+        const id = control.snapshot();
+        const name = id === "maptiler" ? "satellite" : id === "maptiler-streets" ? "street map" : "basemap";
         status.hidden = false;
-        status.textContent = `Some ${name.toLowerCase()} tiles could not load. Choose another basemap, or select ${name} again to retry. Check the MapTiler key, allowed domains and quota if this continues.`;
+        status.textContent = `Some ${name} tiles could not load.`;
+        retry.hidden = false;
     }
 
-    /** Detach the active background and its tile error listener. @return {void} */
+    /** Dismiss the tile warning once no failed requests remain. @return {void} */
+    function clearTileFailures() {
+        failedTiles.clear();
+        if (retry.hidden) return;
+        if (retry.ownerDocument.activeElement === retry) select.focus();
+        retry.hidden = true;
+        status.textContent = "";
+        status.hidden = true;
+    }
+
+    /**
+     * Stop offering a retry for images that Leaflet removed during a pan or zoom.
+     * @param {{tile:HTMLImageElement}} event Removed tile.
+     * @return {void}
+     */
+    function forgetRemovedTile({ tile }) {
+        if (failedTiles.delete(tile) && !failedTiles.size) clearTileFailures();
+    }
+
+    /** Replace only failed placeholders, leaving loaded tiles and map layers in place. @return {void} */
+    function retryFailedTiles() {
+        for (const [tile, url] of failedTiles) tile.src = url;
+        clearTileFailures();
+    }
+
+    /** Detach the background and release its failed images and listeners. @return {void} */
     function removeActiveBasemap() {
         if (!activeLayer) return;
-        activeLayer.off("tileerror", reportMapTilerTileError);
+        activeLayer.off("tileerror", reportTileError);
+        activeLayer.off("tileunload", forgetRemovedTile);
+        activeLayer.off("tileabort", forgetRemovedTile);
+        clearTileFailures();
         map.removeLayer(activeLayer);
         activeLayer = null;
     }
@@ -152,8 +189,10 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         activeLayer = layers.get(id);
         status.textContent = "";
         status.hidden = true;
-        if (isMapTiler) {
-            activeLayer.on("tileerror", reportMapTilerTileError);
+        if (id !== "outlines") {
+            activeLayer.on("tileerror", reportTileError);
+            activeLayer.on("tileunload", forgetRemovedTile);
+            activeLayer.on("tileabort", forgetRemovedTile);
         }
         activeLayer.addTo(map);
     }
@@ -206,7 +245,14 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         status = doc.createElement("p");
         status.setAttribute("role", "status");
         status.hidden = true;
-        root.append(select, status);
+        retry = doc.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.setAttribute("aria-label", "Retry failed basemap tiles");
+        retry.className = "secondary-button";
+        retry.hidden = true;
+        retry.addEventListener("click", retryFailedTiles);
+        root.append(select, status, retry);
         leaflet.DomEvent.disableClickPropagation(root);
         leaflet.DomEvent.disableScrollPropagation(root);
         root.addEventListener("keydown", stopMapKeys);
@@ -220,6 +266,7 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         pending?.abort();
         pending = null;
         select.removeEventListener("change", applySelectedBasemap);
+        retry.removeEventListener("click", retryFailedTiles);
         control.getContainer().removeEventListener("keydown", stopMapKeys);
         removeActiveBasemap();
         layers.clear();
