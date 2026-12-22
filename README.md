@@ -221,6 +221,12 @@ GeoPackage on the map.
 
 For local use, see the [Compose override](docker-compose.local.yml) and [environment settings](.env.example). Before upgrading, back up the volumes and [check published maps](scripts/saved-map-upgrade/).
 
+**Protect the Catalog during NAS outages.** Set `EOLAB_SCAN_CHECK_FILE` to a stable file on the NAS and redeploy. For example, use `EOLAB_SCAN_CHECK_FILE=data/basemap.tif` for an existing file or `EOLAB_SCAN_CHECK_FILE=.eolab-check` for an empty marker you create on the share. Use a regular file relative to `EOLAB_SCAN_MOUNT_PATH` with forward slashes and no symbolic links. Leave the setting empty for the usual startup checks without outage protection.
+
+Keep the file on the NAS only. EOLab checks that it can read the file, reads at most one byte and never writes to the share. The contents can be anything. Another share with the same path could pass the check, so choose a path unique to this NAS.
+
+With protection enabled, the app can start and search the saved Catalog while scan folders are unavailable. Docker still needs the read-only mount. Opening data requires the source files. If the check file or a scan folder is unavailable, EOLab suspends scans and cleanup of mounted GeoServer layers. Restore access or update the setting and redeploy, then choose **Scan folders** in **Catalog & rendering**.
+
 To limit AskEO spending, set `EOLAB_ASK_CALLS_PER_QUESTION` in the [deployment environment](.env.example) and redeploy the app. Each request to OpenAI counts, including the final answer. A limit of 25 allows up to 24 tool calls. The access key’s minute and daily limits and the site’s daily limit still apply, so a question can stop sooner.
 
 For restricted data, keys in the root `admin_group` allow viewing, analysis, downloads and sharing throughout that tree, including uses marked `disabled`. Publishing a map can give visitors access to those data. After setting or changing folder permissions, choose **Scan folders** in **Catalog & rendering**. A missing or invalid root permission file keeps the tree locked.
