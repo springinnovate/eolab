@@ -3489,7 +3489,6 @@ async function initializeCatalog(
         const record = mapLayerController.getRecord(key);
         if (!record) return;
         const item = layer.item ?? layer.informationItem;
-        const origin = describeLayerSource(layer);
         const raster = layer.datasetKind === "raster";
         const upload = layer.sourceOrigin === "upload" && (raster ? visitorAvailability.rasterUploads : visitorAvailability.polygonUploads)
             ? (raster ? layer.source : record.adapter.describeSource(record).source).uploadId : null;
@@ -3533,15 +3532,26 @@ async function initializeCatalog(
         const overview = createLayerOverview(document, layer, actions,
             item ? sourceActions.describe(item).filename : null,
             item?.properties["eolab:metadata"]?.description ?? item?.properties.description, extra);
-        const type = layer.typeLabel ?? (raster ? "Raster" : layer.datasetKind === "vector" ? "Vector" : null);
+        /** Describe the current copy because publication can change its origin without renaming it.
+         * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} current Latest layer snapshot.
+         * @return {string} Layer type and source for the inspector heading.
+         */
+        function layerDetailsContext(current) {
+            const type = current.typeLabel ?? (current.datasetKind === "raster" ? "Raster"
+                : current.datasetKind === "vector" ? "Vector" : null);
+            return ["Layer details", type, describeLayerSource(current)?.label].filter(Boolean).join(" · ");
+        }
         const signal = catalogPaneControls.showInspector({
-            layerKey: key, title: layer.label, content: overview.element, update: overview.update,
+            layerKey: key, title: layer.label, content: overview.element, context: layerDetailsContext(layer),
+            update: (current, position) => {
+                overview.update(current, position);
+                return layerDetailsContext(current);
+            },
             onVisibility: visible => {
                 mapLayerStackView.setInspectedLayer(visible ? key : null);
                 onLayerInspectionChange(visible);
             },
             matches: current => mapLayerController.getRecord(key) === record && current.source?.jobId === layer.source?.jobId,
-            context: ["Layer details", type, origin?.label].filter(Boolean).join(" · "),
             destination: "Map layers",
             opener: focus.opener,
             keepFocus: focus.keepFocus,
