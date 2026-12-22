@@ -23,9 +23,10 @@ function highlightHistogramCopies(targets, source) {
  *
  * @param {Document} doc Workbench document.
  * @param {boolean} [placing=false] Only the notice is in view while placing a sample.
+ * @param {()=>void} [revealPlot] Restore the inspector before measuring a linked plot.
  * @return {()=>void} Remove the transient presentation when leaving the results.
  */
-export function showHistogramLayerLinks(doc, placing = false) {
+export function showHistogramLayerLinks(doc, placing = false, revealPlot = () => {}) {
     const stack = doc.querySelector("#raster-layer-list");
     const cards = doc.querySelector("#raster-histogram-list");
     const detail = doc.querySelector("#raster-histogram");
@@ -111,7 +112,10 @@ export function showHistogramLayerLinks(doc, placing = false) {
         button.title = joint ? `Highlight ${axis} axis` : axis ? `Highlight ${axis} histogram` : "Highlight histogram";
         button.setAttribute("aria-label", button.title + " for " + row.getAttribute("aria-label"));
         button.append(...icon.childNodes);
-        button.addEventListener("click", () => highlightPlot(plotFor(key, axis), axis));
+        button.addEventListener("click", () => {
+            revealPlot();
+            highlightPlot(plotFor(key, axis), axis);
+        });
         row.querySelector(".map-layer-title").append(button);
         markers.add(button);
     }
