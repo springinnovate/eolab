@@ -394,6 +394,11 @@ test("composition forwards inspection layout and CSS does not infer it from chan
     assert.doesNotMatch(STYLESHEET, /#map-inspection:has\(/);
     assert.match(STYLESHEET, /#app\[data-inspection-expanded="true"\]/);
     assert.match(STYLESHEET, /#app\[data-inspection-wide="true"\]/);
+    const sheet = STYLESHEET.slice(STYLESHEET.indexOf(':has(> #map-inspection[data-active-tool="histogram"]:not([data-detail="true"]))'));
+    assert.match(sheet, /@media \(min-width: 900px\)\s*\{\s*--map-frame-bottom:\s*calc\(var\(--status-height\) \+ var\(--inspection-sheet-height\)\)/,
+        "Layer details with a bottom histogram must leave the sampled map above the chart");
+    assert.match(STYLESHEET, /#app \.map-frame\s*\{[^}]*bottom:\s*var\(--map-frame-bottom\)/,
+        "Leaflet must size the map to the exposed region so the sample remains in view");
 });
 
 test("composition forwards compatible areas and preserves hidden-layer recovery when a click has no raster", () => {

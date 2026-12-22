@@ -7521,7 +7521,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .eolab-maptiler-logo { vertical-align: middle; }
 
 .map-place-search {
-  --place-search-clearance: calc(var(--status-height) + var(--map-row-bottom)
+  --place-search-clearance: calc(var(--map-frame-bottom) + var(--map-row-bottom)
     + var(--map-controls-height) + var(--place-search-timeline-height, 0px));
   position: fixed;
   inset: auto auto calc(var(--workspace-edge) + var(--place-search-clearance))
@@ -7852,6 +7852,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app {
   --command-height: 43px;
   --status-height: 25px;
+  --map-frame-bottom: var(--status-height);
   /* Leave the longitude labels and pointer reading visible below the buttons. */
   --map-row-bottom: max(24px, var(--map-bottom-clearance, 0px));
   --map-row-height: 30px;
@@ -7932,7 +7933,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app.is-control-panel-collapsed .map-zoom { top: 54px; }
 #app #restore-raster-cursor-values {
   right: calc(var(--right-edge, var(--inspection-space)) + 10px);
-  bottom: calc(var(--status-height) + var(--map-row-bottom) + var(--map-controls-height));
+  bottom: calc(var(--map-frame-bottom) + var(--map-row-bottom) + var(--map-controls-height));
   @supports (bottom: anchor(top)) {
     bottom: calc(max(anchor(--map-bottom-left top), anchor(--map-bottom-right top)) + 6px);
   }
@@ -7978,7 +7979,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #map .leaflet-control-attribution { grid-column: 1 / -1; grid-row: 3; }
   #map .leaflet-control-attribution:empty { display: none; }
 }
-#app .map-frame { top: var(--command-height); bottom: var(--status-height); }
+#app .map-frame { top: var(--command-height); bottom: var(--map-frame-bottom); }
 @media (min-width: 900px) {
   #app, #app[data-inspection-expanded] {
     --workspace-edge: 0px;
@@ -8223,8 +8224,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
       width: auto; height: var(--inspection-sheet-height); border-radius: 0;
     }
     @media (min-width: 900px) {
-      --map-row-bottom: calc(var(--inspection-sheet-height) + 24px);
-      .map-frame { --timeline-bottom: calc(var(--inspection-sheet-height) + 64px); }
+      --map-frame-bottom: calc(var(--status-height) + var(--inspection-sheet-height));
     }
     @media (max-width: 899px) {
       --map-bottom-clearance: 0px;
