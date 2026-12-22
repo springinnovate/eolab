@@ -417,6 +417,27 @@ function gradientLegend(style) {
   };
 }
 
+test("inspection follows one hidden copy through reorder without changing the current layer or removal selection", () => {
+  const doc = new FakeLayerStackDocument();
+  const view = new MapLayerStackView(doc);
+  view.bind({onRemoveLayers: () => assert.fail("inspection removed layers")});
+  const copies = ["a", "b"].map(key => ({...LAYERS[0], key, visible: key === "a"}));
+  view.render(copies, null);
+  actionControl(view.list.children[0], "name").dispatchEvent(new Event("click"));
+  view.setInspectedLayer("b");
+  const inspected = () => view.list.children.filter(row => row.classList.contains("is-inspected"));
+  assert.deepEqual(inspected(), [view.list.children[1]]);
+  view.render([{...copies[1], label: "Renamed"}, copies[0]], null);
+  assert.deepEqual(inspected(), [view.list.children[0]]);
+  assert.equal(inspected()[0].getAttribute("aria-description"), "Showing layer details");
+  assert.equal(actionControl(view.list.children[1], "name").getAttribute("aria-current"), "true");
+  assert.equal(actionControl(view.list.children[0], "name").getAttribute("aria-pressed"), "false");
+  view.setInspectedLayer("a");
+  assert.deepEqual(inspected(), [view.list.children[1]]);
+  view.setInspectedLayer(null);
+  assert.deepEqual(inspected(), []);
+});
+
 test("range, toggle and Delete target listed copies without following focus into another histogram", () => {
   const doc = new FakeLayerStackDocument(), subjects = [], batches = [], singles = [];
   const view = new MapLayerStackView(doc, {onCurrentLayerChange: layer => subjects.push(layer.key)});

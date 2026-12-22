@@ -1174,26 +1174,46 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   overflow: hidden;
 }
 
-/* One reading surface for a Catalog record and its independently named map copies. */
+/* A visit shares the full reading height of its originating list. */
 .catalog-inspector {
   container: inspector / size;
+  position: fixed;
+  z-index: 1100;
+  inset: var(--work-top) auto var(--status-height) var(--details-start);
+  width: var(--details-width);
   display: flex;
-  flex: 1;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
+  border-right: 1px solid var(--border-1);
   overflow-wrap: anywhere;
   font: 400 var(--font-size-ui)/1.4 var(--font-sans);
   font-variant-numeric: tabular-nums;
   background: var(--surface-2);
 }
-.catalog-inspector:is([hidden], :not([data-map-inspection-active="true"])),
+.catalog-inspector[hidden],
 .catalog-inspector:not([data-catalog-actions="true"]) .catalog-map-actions { display: none; }
-#map-inspection[data-active-tool="details"] {
-  .immediate-action-help { flex: 1; min-width: 0; }
-  #map-task-back { max-width: 100%; color: var(--brand-hover); font-size: var(--font-size-support); gap: 4px; }
-  #details-return-label { overflow: hidden; text-overflow: ellipsis; }
+.catalog-details-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 37px;
+  padding-inline: 6px;
+  background: var(--surface-3);
+  border-bottom: 1px solid var(--border-1);
 }
+.catalog-inspector .catalog-details-header button {
+  border: 0;
+  background: transparent;
+  color: var(--brand-hover);
+  min-height: 28px;
+  padding: 4px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#catalog-details-back::before { content: "←"; margin-right: 6px; }
+#expand-catalog-details { flex: none; color: var(--text-2); }
+#expand-catalog-details svg { display: block; width: 16px; height: 16px; }
 .catalog-item-heading {
   display: grid;
   grid-template-columns: 1fr auto;
@@ -1282,7 +1302,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .inspect-source::after { margin-left: auto; }
 .catalog-inspector .provenance { border-top: 1px solid var(--border-2); }
 .catalog-inspector .provenance-settings dd { white-space: pre-line; }
-@container map-inspection (min-width: 660px) {
+@container inspector (min-width: 660px) {
   .catalog-map-actions, #catalog-inspector-content, .catalog-item-heading { padding-inline: 20px; }
   .dataset-details, .layer-overview {
     display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -1292,7 +1312,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   .dataset-details > div + div, .layer-source { padding-left: 24px; border-left: 1px solid var(--border-2); }
   .layer-source, .dataset-details > div + div > details:first-child { border-top: 0; }
 }
-@container map-inspection (max-width: 24rem) {
+@container inspector (max-width: 24rem) {
   .catalog-inspector .catalog-annotations { grid-template-columns: minmax(0, 1fr); }
   .catalog-inspector .catalog-annotations dt { border: none; padding-bottom: 0; }
 }
@@ -7875,7 +7895,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   white-space: nowrap; cursor: pointer;
 }
 #workbench-commands #retained-map-tasks { position: static; margin: 0; flex: none; }
-#workbench-commands button svg, #workbench-status svg, :is(.map-zoom,.workbench-legend,#expand-inspection,#visible-layers-only,#pin-layer-style) .map-panel-icon {
+#workbench-commands button svg, #workbench-status svg, :is(.map-zoom,.workbench-legend,#expand-inspection,#expand-catalog-details,#visible-layers-only,#pin-layer-style) .map-panel-icon {
   flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6;
 }
@@ -8014,7 +8034,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 /* When the map would be narrower than its controls, use the existing tools
    sheet below the map. Both lists still get the full workbench height. */
 @media (min-width: 900px) and (max-width: 1199px) {
-  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed):has(#workspace-lock-notice[hidden]) {
+  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed,.is-browsing-catalog):has(#workspace-lock-notice[hidden]):not(:has(> #catalog-item-inspector:not([hidden]))) {
     /* Trade the inspector's width for the Catalog so the canvas only translates. */
     --catalog-width: var(--inspection-width);
     --left-edge: var(--active-workspace-width);
@@ -8091,6 +8111,12 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #raster-layer-list .raster-layer-row.is-current { box-shadow: inset 3px 0 var(--brand); }
 #raster-layer-list .raster-layer-row.is-current .raster-layer-name { font-weight: 600; color: var(--brand-press); }
 #raster-layer-list .raster-layer-row.is-selected { background: var(--surface-selected); }
+/* Mark the reading edge. The left bar still identifies the current layer,
+   and only a check mark denotes membership in a removal selection. */
+#raster-layer-list .raster-layer-row.is-inspected {
+  background: linear-gradient(var(--brand), var(--brand)) right / 3px 100% no-repeat var(--surface-selected);
+}
+#raster-layer-list .is-inspected [data-layer-action="details"] { color: var(--brand-hover); }
 #raster-layer-list .raster-layer-name[aria-pressed="true"]::before { content: "✓"; margin-right: 3px; color: var(--brand-press); }
 #raster-layer-list .raster-layer-name:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #map-layers-remove:enabled { color: var(--status-danger); }
@@ -8129,6 +8155,70 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     top: auto; max-height: calc(var(--work-height) - var(--map-tools-height, 0px));
   }
   #app #map-inspection[data-detail="true"] { inset: var(--work-top) 0 auto; width: 100%; height: var(--work-height); }
+}
+/* Browsing temporarily puts tools away. An explicit tool request can bring
+   the dock back beside the search without replacing its results. */
+#app.is-browsing-catalog:not(.is-control-panel-collapsed):has(#workspace-lock-notice[hidden]),
+#app:has(> #catalog-item-inspector:not([hidden])):not(:has(> #map-inspection[data-active-tool="histogram"])),
+#app:has(> #catalog-item-inspector[data-expanded="true"]:not([hidden])) {
+  --right-edge: 0px;
+  --map-bottom-clearance: 0px;
+  --inspection-space: 0px;
+  #map-inspection { display: none; }
+}
+#app:has(> #catalog-item-inspector:not([hidden])) {
+  --details-start: var(--active-workspace-width);
+  --details-width: clamp(320px, 25vw, 398px);
+  --left-edge: calc(var(--details-start) + var(--details-width));
+  --map-controls-left: 0px;
+  &.is-control-panel-collapsed { --details-start: 0px; }
+  &.is-expanded-catalog-workspace:not(.is-control-panel-collapsed) {
+    --catalog-width: clamp(300px, 100vw - var(--layer-column-width) - var(--details-width) - 320px, 354px);
+    --right-edge: 0px;
+    #map-inspection { display: none; }
+  }
+  &:has(> #map-inspection[data-detail="true"]) {
+    --right-edge: 0px;
+    #map-inspection { display: none; }
+  }
+}
+#catalog-item-inspector[data-expanded="true"] { width: calc(100vw - var(--details-start)); }
+#app:has(> #catalog-item-inspector[data-expanded="true"]:not([hidden])) #open-map-tools { display: none; }
+
+/* Prefer the search and its subject over a third column when the map
+   would be narrower than its controls. Keep both lists mounted. */
+@media (min-width: 701px) and (max-width: 1199px) {
+  #app.is-expanded-catalog-workspace:not(.is-control-panel-collapsed):has(> #catalog-item-inspector:not([hidden])) {
+    --catalog-width: clamp(300px, 100vw - 640px, 354px);
+    --active-workspace-width: var(--catalog-width);
+    #control-panel {
+      left: 0; height: var(--work-height); max-height: var(--work-height);
+      grid-template-columns: minmax(0,1fr); border-radius: 0; overflow: clip;
+    }
+    #control-panel :is(#map-layers-heading,.map-layers-region,.panel-footer) { display: none; }
+    &.is-expanded-map-layers-workspace #app-header { display: none; }
+    #eomap-catalog-region { grid-area: 3 / 1 / -1 / 2; border-left: 0; width: auto; justify-self: stretch; }
+  }
+  #app[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace):has(> #catalog-item-inspector:not([hidden])):has(> #map-inspection[data-active-tool="histogram"]) {
+    --details-start: 0px;
+    #control-panel { visibility: hidden; }
+  }
+}
+@media (max-width: 899px) {
+  #app:has(> #catalog-item-inspector:not([hidden])) {
+    --details-start: min(var(--active-workspace-width), 44vw);
+    --details-width: calc(100vw - var(--details-start));
+    #control-panel { left: 0; border-radius: 0; }
+    #expand-catalog-details, #open-map-tools { display: none; }
+    &.is-expanded-catalog-workspace:not(.is-control-panel-collapsed) {
+      --catalog-width: 44vw;
+      #control-panel { min-width: 0; }
+    }
+    &[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace):has(> #map-inspection[data-active-tool="histogram"]) {
+      --details-width: calc(100vw - var(--inspection-width));
+      #map-inspection { right: 0; height: var(--work-height); border-radius: 0; }
+    }
+  }
 }
 @media (max-width: 959px) {
   #workbench-commands { padding-inline: 4px; gap: 1px; }
@@ -8173,8 +8263,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #raster-layer-list .raster-layer-row > :is(.map-layer-drag-handle,.layer-eye) { min-height: 0; height: var(--layer-action-height); }
   #raster-layer-list .map-layer-title > .secondary-button { position: absolute; right: 51px; background: var(--surface-2); }
   #raster-layer-list .map-layer-title:not(:hover) > .secondary-button:not(:focus-visible) { opacity: 0; }
-  #raster-layer-list .raster-layer-row.is-hidden:not(.is-current,.is-selected) { background: var(--surface-2); }
-  #raster-layer-list .raster-layer-row:not(.is-current,.is-selected):hover { background: var(--surface-hover); }
+  #raster-layer-list .raster-layer-row.is-hidden:not(.is-current,.is-selected,.is-inspected) { background: var(--surface-2); }
+  #raster-layer-list .raster-layer-row:not(.is-current,.is-selected,.is-inspected):hover { background: var(--surface-hover); }
   #raster-layer-list .map-layer-title { grid-template-columns: minmax(0,1fr) auto auto; }
   #raster-layer-list .raster-layer-name { width: 100%; height: var(--layer-action-height); }
   #raster-layer-list .raster-layer-row.is-hidden .raster-layer-name { color: var(--text-3); }

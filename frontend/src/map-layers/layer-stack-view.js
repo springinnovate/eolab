@@ -212,6 +212,8 @@ export class MapLayerStackView {
         this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
+        /** @type {string|null} Copy whose details or source are visible. */
+        this.inspectedLayerKey = null;
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
         this.visitorLabels = new Map();
         this.lasso = {key:null, keys:[], count:0};
@@ -798,6 +800,7 @@ export class MapLayerStackView {
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
         row.classList.toggle("is-current", this.currentLayerKey === layer.key);
+        if (layer.key === this.inspectedLayerKey) this.#markInspected(row);
         row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
@@ -1400,6 +1403,28 @@ export class MapLayerStackView {
             status.textContent = label;
         }
         kind.append(" · ", status);
+    }
+
+    /** Identify the copy being read independently of current and removal markers.
+     * @param {string|null} key Copy key, or null when details leave the workspace.
+     * @return {void}
+     */
+    setInspectedLayer(key) {
+        const previous = this.layerRows.get(this.inspectedLayerKey)?.row;
+        previous?.classList.remove("is-inspected");
+        previous?.removeAttribute("aria-description");
+        this.inspectedLayerKey = key;
+        const next = this.layerRows.get(key)?.row;
+        if (next) this.#markInspected(next);
+    }
+
+    /** Mark a newly inspected or rebuilt row for visual and screen reader users.
+     * @param {HTMLElement} row Row for the inspected map copy.
+     * @return {void}
+     */
+    #markInspected(row) {
+        row.classList.add("is-inspected");
+        row.setAttribute("aria-description", "Showing layer details");
     }
 
     /** Reflect which layer has an open appearance sheet, including rows rebuilt during edits.

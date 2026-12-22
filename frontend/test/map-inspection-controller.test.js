@@ -46,13 +46,15 @@ function fixture(configureDocument = () => {}) {
     const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     doc.mountOpenViews(markup, "map-inspection-tabs");
     configureDocument(doc);
+    const toolRequests = [];
     const layouts = [];
     const controller = new MapInspectionController({
+        onToolRequest: () => toolRequests.push("show"),
         documentContext: doc, onLayoutChange: layout => layouts.push(layout),
     });
     doc.querySelector("#open-raster-series-dock").addEventListener("click", () => controller.showRasterSeries());
     return {
-        layouts,
+        layouts, toolRequests,
         toolActions, mapToolsButton, toolbar,
         doc,
         histogram,
@@ -518,32 +520,26 @@ test("distributions remain reachable before a click and after empty or failed ar
     h.controller.destroy();
 });
 
-test("named details return to the histogram without replaying a map mode or discarding other visits", t => {
+test("Open views lists a named workspace inspection without replacing the histogram or reopening the dock", t => {
     const h = fixture();
     t.after(() => h.controller.destroy());
-    let mode = "box";
-    h.controller.bindMapModeHistory({current: () => mode, available: () => true, restore: () => assert.fail("gesture replaced")});
     h.controller.showHistogram();
     const details = h.doc.querySelector("#map-inspection-tab-details");
-    h.controller.showDetails("Canopy", "Map layers", () => h.controller.hideDetails());
-    assert.equal(h.controller.activeTool, "details");
-    assert.equal(details.textContent, "Canopy");
-    assert.equal(h.doc.querySelector("#map-task-back-to").textContent, "Back to Map layers");
-    mode = "pan";
-    h.doc.querySelector("#map-task-back").click();
+    h.controller.setDetailsTitle("Canopy");
     assert.equal(h.controller.activeTool, "histogram");
+    assert.equal(details.textContent, "Canopy");
+    assert.equal(h.doc.querySelector("#open-panels-count").textContent, "2");
+    const requests = h.toolRequests.length;
+    h.doc.querySelector("#expand-inspection").click();
+    assert.equal(h.toolRequests.length, requests + 1, "expansion makes room for the histogram");
+    h.minimizeButton.click();
+    h.controller.setDetailsTitle("Renamed");
+    assert.equal(details.textContent, "Renamed");
+    assert.equal(h.controller.minimized, true);
+    h.controller.setDetailsTitle(null);
     assert.ok(details.hidden);
     assert.equal(h.doc.querySelector("#open-panels-count").textContent, "1");
-    h.minimizeButton.click();
-    h.controller.showDetails("Rain", "Catalog", () => h.controller.hideDetails());
-    assert.equal(h.controller.minimized, false);
-    const expand = h.doc.querySelector("#expand-inspection");
-    expand.focus();
-    expand.click();
-    const escape = Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"});
-    h.doc.querySelector("#map-inspection").dispatchEvent(escape);
-    assert.equal(escape.defaultPrevented, true, "Escape from the header must reach details before the map");
-    assert.equal(h.controller.minimized, true);
+    assert.equal(h.controller.activeTool, "histogram");
 });
 
 test("Open views lists only opened work and restores the original layer editor", t => {

@@ -198,7 +198,9 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
     assert.match(catalogRegion.source, /id="catalog-search-label">Search catalog</);
     assert.match(catalogRegion.source, /id="catalog-search"[^>]*aria-labelledby="catalog-search-label"/);
     assert.doesNotMatch(catalogRegion.source, /id="catalog-item-inspector"/);
-    assert.match(requireElementRange("map-inspection-panels").source, /id="catalog-item-inspector"/);
+    assert.ok(catalogInspector.start > requireElementRange("control-panel").end);
+    assert.ok(catalogInspector.end < requireElementRange("map-inspection").start);
+    assert.match(catalogInspector.source, /id="expand-catalog-details"/);
     assert.match(catalogInspector.source, /id="toggle-catalog-layer"/);
     assert.match(catalogInspector.source, />\s*Add to map\s*</);
     assert.match(catalogActions.source, /id="catalog-map-action-status"/);
@@ -349,7 +351,7 @@ test("Catalog, provenance and Ask reveal the exact map layer through composition
     );
     assert.match(
         COMPOSITION_SOURCE,
-        /\(\) => layoutController\.showWorkspace\("map-layers"\)/
+        /catalogPaneControls\.suspend\(\);\s*layoutController\.showWorkspace\("map-layers"\)/
     );
     assert.match(
         COMPOSITION_SOURCE,

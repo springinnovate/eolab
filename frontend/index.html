@@ -781,6 +781,60 @@
         </div>
       </section>
 
+      <section class="catalog-inspector" data-map-panel data-pixel-picker-obstacle="left" id="catalog-item-inspector" aria-labelledby="catalog-inspector-heading" hidden>
+        <header class="catalog-details-header">
+          <button type="button" id="catalog-details-back"></button>
+          <button type="button" id="expand-catalog-details" aria-label="Expand details" title="Expand details" aria-pressed="false">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M10 21H3v-7M21 3l-7 7M3 21l7-7"/></svg>
+          </button>
+        </header>
+        <div id="catalog-inspector-body" tabindex="0" role="region" aria-labelledby="catalog-inspector-heading">
+          <div class="catalog-item-heading">
+            <p id="catalog-item-context"></p>
+            <button id="close-catalog-item-details" type="button" aria-label="Close details" title="Close details">×</button>
+            <h3 id="catalog-inspector-heading" tabindex="-1">Dataset details</h3>
+          </div>
+          <div class="catalog-map-actions" id="catalog-map-actions" hidden>
+            <span class="catalog-on-map" id="catalog-on-map" hidden>On map</span>
+            <select id="catalog-layer-copy" aria-label="Map layer for dataset actions" hidden></select>
+            <button
+              class="secondary-button catalog-add-action"
+              id="toggle-catalog-layer"
+              type="button"
+              aria-describedby="catalog-map-action-status"
+            >
+              Add to map
+            </button>
+            <button
+              class="secondary-button"
+              id="zoom-catalog-layer"
+              type="button"
+              aria-controls="map"
+              hidden
+            >
+              Zoom to layer
+            </button>
+            <button
+              class="secondary-button"
+              id="style-catalog-layer"
+              type="button"
+              aria-controls="layer-style-editor"
+              hidden
+            >
+              Style
+            </button>
+            <p
+              class="catalog-map-action-status"
+              id="catalog-map-action-status"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            ></p>
+          </div>
+          <div id="catalog-inspector-content"></div>
+        </div>
+      </section>
+
       <div class="map-panel-openers">
         <div class="map-panel-left-actions">
           <button class="map-panel-toggle map-panel-toggle--left map-panel-opener" id="open-panel"
@@ -865,7 +919,7 @@
           <span class="immediate-action-help">
             <button id="map-task-back" type="button" aria-labelledby="map-task-back-to" hidden>
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M19 12H5m7-7-7 7 7 7"/></svg>
-              Back<span id="details-return-label" hidden></span>
+              Back
             </button>
             <span id="map-task-back-to" class="immediate-action-tooltip" role="tooltip"></span>
           </span>
@@ -936,53 +990,6 @@
         </div>
       </nav>
         <div id="map-inspection-panels" class="map-inspection-panels">
-          <section class="catalog-inspector" id="catalog-item-inspector" aria-labelledby="catalog-inspector-heading" hidden>
-            <div id="catalog-inspector-body" tabindex="0" role="region" aria-labelledby="catalog-inspector-heading">
-              <div class="catalog-item-heading">
-                <p id="catalog-item-context"></p>
-                <button id="close-catalog-item-details" type="button" aria-label="Close details" title="Close details">×</button>
-                <h3 id="catalog-inspector-heading" tabindex="-1">Dataset details</h3>
-              </div>
-              <div class="catalog-map-actions" id="catalog-map-actions" hidden>
-                <span class="catalog-on-map" id="catalog-on-map" hidden>On map</span>
-                <select id="catalog-layer-copy" aria-label="Map layer for dataset actions" hidden></select>
-                <button
-                  class="secondary-button catalog-add-action"
-                  id="toggle-catalog-layer"
-                  type="button"
-                  aria-describedby="catalog-map-action-status"
-                >
-                  Add to map
-                </button>
-                <button
-                  class="secondary-button"
-                  id="zoom-catalog-layer"
-                  type="button"
-                  aria-controls="map"
-                  hidden
-                >
-                  Zoom to layer
-                </button>
-                <button
-                  class="secondary-button"
-                  id="style-catalog-layer"
-                  type="button"
-                  aria-controls="layer-style-editor"
-                  hidden
-                >
-                  Style
-                </button>
-                <p
-                  class="catalog-map-action-status"
-                  id="catalog-map-action-status"
-                  role="status"
-                  aria-live="polite"
-                  aria-atomic="true"
-                ></p>
-              </div>
-              <div id="catalog-inspector-content"></div>
-            </div>
-          </section>
           <section id="heat-map-page" class="task-page" aria-labelledby="heat-map-title" hidden>
             <header class="histogram-task-header">
               <h2 id="heat-map-title">Heat map</h2>

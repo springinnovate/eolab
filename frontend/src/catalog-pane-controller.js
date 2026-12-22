@@ -1,7 +1,8 @@
-/** Keep the two levels of object details in the right dock. Catalog browsing stays independent. */
+/** Keep dataset and layer visits beside their originating list, independent of the active map tool. */
 
 /** @typedef {Object} DetailsVisit
  * @property {string} title Subject to show in the heading and Open views.
+ * @property {(visible:boolean)=>void} [onVisibility] Mark the originating copy while it or its source is visible.
  * @property {string} context Object type and origin.
  * @property {HTMLElement} content Read-only properties and commands for this exact object.
  * @property {string} destination Named return destination.
@@ -12,16 +13,16 @@
  * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot,position:number)=>void} [update] Refresh copy properties.
  */
 
-/** Bind the inspector to the dock and preserve the originating layer while reading a source.
+/** Bind the workspace inspector and retain the originating copy while reading its source.
  * @param {Document} doc Workbench document.
- * @param {Object} dock Workspace navigation supplied by composition.
- * @param {(subject:string,destination:string,back:()=>void)=>void} dock.show Open a named detail.
- * @param {()=>void} dock.hide Remove details from Open views.
- * @param {(subject:string,destination:string)=>void} dock.rename Refresh labels without navigation.
+ * @param {(title:string|null)=>void} setTitle Publish the retained title to Open views, or null after dismissal.
  * @returns {{showInspector:(visit:DetailsVisit,related?:boolean)=>AbortSignal,
- * close:(moveFocus?:boolean)=>void, refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
+ * close:(moveFocus?:boolean)=>void, suspend:()=>void,
+ * refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
  */
-export function initializeCatalogPaneControls(doc, dock) {
+export function initializeCatalogPaneControls(doc, setTitle) {
+    const backButton = doc.querySelector("#catalog-details-back");
+    const expand = doc.querySelector("#expand-catalog-details");
     const pane = doc.querySelector("#catalog-item-inspector");
     const body = doc.querySelector("#catalog-inspector-body");
     const content = doc.querySelector("#catalog-inspector-content");
@@ -40,6 +41,35 @@ export function initializeCatalogPaneControls(doc, dock) {
         context.textContent = current.context;
         heading.textContent = heading.title = current.title;
         pane.dataset.catalogActions = String(Boolean(current.catalogActions));
+        backButton.textContent = backButton.title = "Back to " + current.destination;
+        setTitle(current.title);
+    }
+
+    /** Change the reading width without expanding a tool or adding a visit.
+     * @param {boolean} wide Whether to use the remaining workspace.
+     * @returns {void}
+     */
+    function setExpanded(wide) {
+        pane.dataset.expanded = String(wide);
+        expand.setAttribute("aria-pressed", String(wide));
+        expand.title = wide ? "Restore details width" : "Expand details";
+        expand.setAttribute("aria-label", expand.title);
+    }
+
+    /** Hide the visit for another task without discarding its content or pending reads. @returns {void} */
+    function suspend() {
+        if (pane.hidden) return;
+        pane.hidden = true;
+        (parent ?? current).onVisibility?.(false);
+    }
+
+    /** Return the retained visit to the workspace and focus its subject. @returns {void} */
+    function reveal() {
+        if (pane.hidden) {
+            pane.hidden = false;
+            (parent ?? current).onVisibility?.(true);
+        }
+        heading.focus({preventScroll: true});
     }
 
     /** Restore the logical opener, or the nearest available surface after a refresh.
@@ -63,10 +93,12 @@ export function initializeCatalogPaneControls(doc, dock) {
     function close(moveFocus = false) {
         if (!current) return;
         const origin = parent ?? current;
+        suspend();
         current = parent = null;
         request.abort();
         request = null;
-        dock.hide();
+        setTitle(null);
+        setExpanded(false);
         heading.textContent = heading.title = context.textContent = "";
         delete pane.dataset.catalogActions;
         content.replaceChildren();
@@ -83,11 +115,19 @@ export function initializeCatalogPaneControls(doc, dock) {
         parent = null;
         updateHeading();
         content.replaceChildren(current.content);
-        dock.show(current.title, current.destination, back);
         body.scrollTop = parentScroll;
         restoreFocus(source);
     }
 
+    backButton.addEventListener("click", back);
+    expand.addEventListener("click", () => setExpanded(pane.dataset.expanded !== "true"));
+    pane.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
+        event.preventDefault();
+        event.stopPropagation();
+        back();
+    });
+    doc.querySelector("#map-inspection-tab-details").addEventListener("click", reveal);
     doc.querySelector("#close-catalog-item-details").addEventListener("click", () => close(true));
     doc.querySelector("#close-open-details").addEventListener("click", () => close());
 
@@ -103,6 +143,7 @@ export function initializeCatalogPaneControls(doc, dock) {
                 parentScroll = body.scrollTop;
                 visit.destination = parent.title;
             } else {
+                suspend();
                 request?.abort();
                 request = new AbortController();
                 parent = null;
@@ -110,12 +151,12 @@ export function initializeCatalogPaneControls(doc, dock) {
             current = visit;
             updateHeading();
             content.replaceChildren(visit.content);
-            dock.show(visit.title, visit.destination, back);
+            reveal();
             body.scrollTop = 0;
-            heading.focus({preventScroll: true});
             return request.signal;
         },
         close,
+        suspend,
         /** Update only the inspected copy. Removal retires its return path and actions.
          * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} layers Current drawing order.
          * @return {void}
@@ -132,8 +173,7 @@ export function initializeCatalogPaneControls(doc, dock) {
             if (visit.title === layer.label) return;
             visit.title = layer.label;
             if (parent) current.destination = layer.label;
-            else updateHeading();
-            dock.rename(current.title, current.destination);
+            updateHeading();
         },
     };
 }

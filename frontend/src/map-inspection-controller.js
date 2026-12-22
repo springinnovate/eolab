@@ -31,6 +31,7 @@ export class MapInspectionController {
      * @param {Object} dependencies Presentation dependencies.
      * @param {boolean} [dependencies.startCollapsed=false] Leave the full map available until the first inspection.
      * @param {Document} [dependencies.documentContext=document] Owning document.
+     * @param {()=>void} [dependencies.onToolRequest] Make room for an explicitly opened or restored tool.
      * @param {function({open: boolean, expanded: boolean, wide: boolean, tall: boolean, toolbarHeight: number}):void}
      * [dependencies.onLayoutChange] Receives initial layout and subsequent changes.
      * Expanded includes the home directory and task pages. Wide selects
@@ -38,8 +39,9 @@ export class MapInspectionController {
      * Toolbar height is measured in CSS pixels.
      * Result updates report a change only when they change these states or dimensions.
      */
-    constructor({ documentContext = document, startCollapsed = false, onLayoutChange = () => {} } = {}) {
+    constructor({ documentContext = document, startCollapsed = false, onToolRequest = () => {}, onLayoutChange = () => {} } = {}) {
         this.document = documentContext;
+        this.onToolRequest = onToolRequest;
         this.onLayoutChange = onLayoutChange;
         this.reportedLayout = null;
         this.root = documentContext.querySelector("#map-inspection");
@@ -59,21 +61,10 @@ export class MapInspectionController {
         this.homeHeading = documentContext.querySelector("#task-directory-heading");
         this.backButton = documentContext.querySelector("#map-task-back");
         this.backDestination = documentContext.querySelector("#map-task-back-to");
-        this.detailsReturn = documentContext.querySelector("#details-return-label");
-        this.onBack = () => this.activeTool === "details" ? this.detailsBack() : this.#goBack();
+        this.detailsTab = documentContext.querySelector("#map-inspection-tab-details");
+        this.detailsTab.hidden = this.detailsTab.parentElement.hidden = true;
+        this.onBack = () => this.#goBack();
         this.backButton.addEventListener("click", this.onBack);
-        /** Handle Escape from both details and its dock header before the map handles it.
-         * @param {KeyboardEvent} event Keystroke from inside the dock.
-         * @return {void}
-         */
-        this.onDetailsEscape = event => {
-            if (this.activeTool !== "details" || event.key !== "Escape" || event.defaultPrevented ||
-                event.isComposing || event.repeat) return;
-            event.preventDefault();
-            event.stopPropagation();
-            this.detailsBack();
-        };
-        this.root.addEventListener("keydown", this.onDetailsEscape);
         this.parentButton = documentContext.querySelector("#task-parent");
         this.taskPages = new Map([
             ["heat-map", "#heat-map-page"],
@@ -131,8 +122,6 @@ export class MapInspectionController {
         this.openFeaturesButton.addEventListener("click", this.onOpenFeatures);
         this.closeSettingsButton = documentContext.querySelector("#close-settings");
         this.tools = [
-            { name: "details", label: "Details", panel: documentContext.querySelector("#catalog-item-inspector"),
-                tab: documentContext.querySelector("#map-inspection-tab-details") },
             { name: "planning", label: "Planning", panel: documentContext.querySelector("#planning-panel"),
                 tab: documentContext.querySelector("#map-inspection-tab-planning") },
             { name: "models", label: "Data tools", panel: documentContext.querySelector("#models-panel"),
@@ -225,6 +214,7 @@ export class MapInspectionController {
          */
         this.onTogglePanel = event => {
             this.minimized = event.currentTarget === this.collapseButton;
+            if (!this.minimized) this.onToolRequest();
             this.#renderDock();
             (this.minimized ? this.expandButton : this.collapseButton).focus();
         };
@@ -250,7 +240,7 @@ export class MapInspectionController {
                 else this.#showPanelList(true, true);
             } else if (event.target.classList.contains("open-view-button")) {
                 this.#showPanelList(false);
-                this.#focusPageTitle();
+                if (event.target !== this.detailsTab) this.#focusPageTitle();
             }
         };
         this.panelButton.addEventListener("click", this.onTogglePanels);
@@ -311,7 +301,7 @@ export class MapInspectionController {
         if (!show) { this.panelButton.focus(); return; }
         const open = this.panelTools.filter(tool => !tool.tab.hidden);
         const current = open.find(tool => tool.tab.getAttribute("aria-current") === "page");
-        (current ?? open[0]).tab.focus();
+        (current?.tab ?? open[0]?.tab ?? this.detailsTab).focus();
     }
 
     /**
@@ -398,7 +388,7 @@ export class MapInspectionController {
     #rememberCurrent() {
         if (this.#returningTo || !this.activeTool || this.activeTool === "home" || this.#heatMapOpen) return;
         const page = this.tools.find(tool => tool.name === this.activeTool)?.page ?? null;
-        const mode = this.activeTool === "details" ? null : this.#mapModes?.current() ?? null;
+        const mode = this.#mapModes?.current() ?? null;
         const visit = { name: this.activeTool, page, mode, fromFeatures: this.fromFeatures };
         this.#history = this.#history.filter(entry => this.#canRestoreVisit(entry));
         if (!this.#canRestoreVisit(visit)) return;
@@ -452,12 +442,6 @@ export class MapInspectionController {
      * @return {void}
      */
     refreshBackButton() {
-        this.detailsReturn.hidden = this.activeTool !== "details";
-        if (this.activeTool === "details") {
-            this.backButton.hidden = false;
-            this.backDestination.textContent = "Back " + this.detailsReturn.textContent;
-            return;
-        }
         const previous = this.#previousVisit();
         this.backButton.hidden = !previous;
         if (previous) {
@@ -470,10 +454,9 @@ export class MapInspectionController {
 
     /** Restore a retained page and its pointer mode, leaving draft inputs and map edits with their owners.
      * @param {boolean} [closingTool=false] Consume the preceding visit as the replacement for a closed tool, preserving outside focus.
-     * @param {boolean} [keepGesture=false] Leave the current gesture alone when dismissing read-only details.
      * @return {boolean} Whether a destination was restored.
      */
-    #goBack(closingTool = false, keepGesture = false) {
+    #goBack(closingTool = false) {
         const visit = this.#previousVisit(closingTool);
         if (!visit) {
             this.refreshBackButton();
@@ -482,7 +465,7 @@ export class MapInspectionController {
         this.#history.length = this.#history.indexOf(visit);
         this.#returningTo = visit;
         try {
-            if (!keepGesture && visit.mode && visit.mode !== this.#mapModes.current() && this.#mapModes.available(visit.mode)) {
+            if (visit.mode && visit.mode !== this.#mapModes.current() && this.#mapModes.available(visit.mode)) {
                 this.#mapModes.restore(visit.mode);
             }
             const name = visit.name === "histogram-placement" && !this.histogram.hidden ? "histogram" : visit.name;
@@ -524,6 +507,7 @@ export class MapInspectionController {
      */
     #visitPage(name) {
         if (this.#heatMapOpen && name !== "heat-map") return;
+        this.onToolRequest();
         const moveFocus = this.root.contains(this.document.activeElement);
         this.#leaveFor(name);
         this.fromFeatures = this.#returningTo?.fromFeatures ??
@@ -954,7 +938,7 @@ export class MapInspectionController {
             this.#renderDock();
             return;
         }
-        if (name === "details" && this.activeTool !== name) this.restoreCollapsed = this.minimized;
+        this.onToolRequest();
         this.#leaveFor(name);
         const focusFromPage = this.activeTool !== name && this.root.contains(this.document.activeElement);
         if (this.#returningTo) this.fromFeatures = this.#returningTo.fromFeatures;
@@ -974,43 +958,14 @@ export class MapInspectionController {
         if (focusFromPage && !this.#returningTo) this.#focusPageTitle();
     }
 
-    /** Open the named details in the existing dock and delegate Back to their owner.
-     * @param {string} subject Inspected object for Open views.
-     * @param {string} destination Name of the previous object or surface.
-     * @param {()=>void} back Restore that destination without changing the map gesture.
+    /** List the workspace inspector independently of the dock's active tool and Back history.
+     * @param {string|null} title Inspected subject, or null after the visit closes.
      * @return {void}
      */
-    showDetails(subject, destination, back) {
-        this.detailsBack = back;
-        this.renameDetails(subject, destination);
-        this.#showTool("details");
-    }
-
-    /** Keep Open views and Back in sync with renames without switching tools.
-     * @param {string} subject Name of the inspected object.
-     * @param {string} destination Name of the previous object or surface.
-     * @return {void}
-     */
-    renameDetails(subject, destination) {
-        this.detailsReturn.textContent = "to " + destination;
-        const tool = this.#tool("details");
-        tool.label = tool.tab.textContent = subject;
-        if (this.activeTool === "details") this.root.setAttribute("aria-label", subject);
-        this.refreshBackButton();
-    }
-
-    /** Dismiss the named details, preserving the active gesture and other retained work.
-     * @return {void}
-     */
-    hideDetails() {
-        const active = this.activeTool === "details";
-        this.detailsBack = null;
-        this.detailsReturn.textContent = "";
-        const tool = this.#tool("details");
-        tool.label = tool.tab.textContent = "Details";
-        this.#closeToolState("details");
-        if (active && this.restoreCollapsed) this.minimized = true;
-        if (!active || !this.#goBack(true, true)) this.#renderDock();
+    setDetailsTitle(title) {
+        this.detailsTab.hidden = this.detailsTab.parentElement.hidden = title === null;
+        this.detailsTab.textContent = title ?? "Details";
+        this.#renderDock();
     }
 
     /** Enlarge the current tool without replacing the underlying map or adding a visit.
@@ -1019,6 +974,7 @@ export class MapInspectionController {
      */
     setDetail(expanded) {
         if (!this.expandView) return;
+        if (expanded) this.onToolRequest();
         this.root.dataset.detail = String(expanded);
         this.expandView.setAttribute("aria-pressed", String(expanded));
         this.expandView.title = expanded ? "Return to map" : "Expand inspection";
@@ -1188,7 +1144,7 @@ export class MapInspectionController {
         this.toolbar.hidden = this.minimized || this.#heatMapOpen;
         this.expandButton.hidden = !this.minimized || this.#heatMapOpen;
         if (!this.minimized && expandWasFocused) this.collapseButton.focus();
-        let count = 0;
+        let count = this.detailsTab.hidden ? 0 : 1;
         for (const { name, panel, tab, context, detail, badge, page, switchTarget } of this.tools) {
             const active = !panel.hidden && this.activeTool === name;
             panel.setAttribute("data-map-inspection-active", String(active));
@@ -1257,7 +1213,6 @@ export class MapInspectionController {
         this.findTool?.removeEventListener("input", this.filterCommands);
         this.#clearToolAttention();
         this.backButton.removeEventListener("click", this.onBack);
-        this.root.removeEventListener("keydown", this.onDetailsEscape);
         this.#history = [];
         this.#mapModes = null;
         this.mapToolsButton.removeEventListener("click", this.onHome);

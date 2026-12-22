@@ -492,6 +492,7 @@ async function loadCatalogCollections(catalogUrl) {
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
  * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
+ * @param {(visible:boolean)=>void} [onLayerInspectionChange] Keep the layer list beside the inspected copy.
  * @return {Promise<() => Promise<void>>} Reload the search, layer access and available dates after a scan.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
@@ -506,7 +507,8 @@ async function initializeCatalog(
     onCatalogWorkspaceRequested = () => {},
     onLayoutChange = () => {},
     onWorkspaceOptionsChange = () => {},
-    onDataPanelLockChange = () => {}
+    onDataPanelLockChange = () => {},
+    onLayerInspectionChange = () => {}
 ) {
     if (
         typeof onRenderingWorkspaceRequested !== "function" ||
@@ -1527,6 +1529,7 @@ async function initializeCatalog(
         for (const key of getUploadedLayerKeys(uploadId)) mapLayerController.removeKey(key);
     }
     const dataSources = initializeDataSources(document, (name, uploadId) => {
+        catalogPaneControls.suspend();
         onCatalogWorkspaceRequested();
         if (name === "uploads") void uploadsDialog.loadUploads(uploadId);
         if (name === "drawings") annotations.showDrawingLayers();
@@ -3531,6 +3534,10 @@ async function initializeCatalog(
         const type = layer.typeLabel ?? (raster ? "Raster" : layer.datasetKind === "vector" ? "Vector" : null);
         const signal = catalogPaneControls.showInspector({
             layerKey: key, title: layer.label, content: overview.element, update: overview.update,
+            onVisibility: visible => {
+                mapLayerStackView.setInspectedLayer(visible ? key : null);
+                onLayerInspectionChange(visible);
+            },
             matches: current => mapLayerController.getRecord(key) === record && current.source?.jobId === layer.source?.jobId,
             context: ["Layer details", type, origin?.label].filter(Boolean).join(" · "),
             destination: "Map layers",
@@ -3739,11 +3746,17 @@ async function startApplication() {
     }, () => mapInspection.showSettings());
     bindPanelFadeSettings(document.querySelector("#app"), workspace?.fading ?? new SavedMapViewLocalStorage(null));
     const leafletMap = initializeMap(appGlobalConfiguration);
+    const catalogPaneControls = initializeCatalogPaneControls(document, title => mapInspection.setDetailsTitle(title));
     const layoutController = new EomapLayoutController({
         documentContext: document,
         schedule: window.setTimeout.bind(window),
         invalidateMapSize: () => leafletMap.invalidateSize(),
+        onCatalogChange: open => {
+            if (open) catalogPaneControls.suspend();
+            else catalogPaneControls.close();
+        },
         onPanelVisibility: visible => {
+            if (!visible) catalogPaneControls.suspend();
             const notice = document.querySelector("#visitor-map-changes");
             const parent = document.querySelector(visible ? ".panel-heading" : "#app");
             if (notice.parentElement !== parent) parent.append(notice);
@@ -3755,12 +3768,11 @@ async function startApplication() {
     });
     const mapInspection = new MapInspectionController({
         startCollapsed: true,
+        onToolRequest: () => {
+            catalogPaneControls.suspend();
+            layoutController.showTools();
+        },
         onLayoutChange: layout => layoutController.setInspectionLayout(layout),
-    });
-    const catalogPaneControls = initializeCatalogPaneControls(document, {
-        show: (subject, destination, back) => mapInspection.showDetails(subject, destination, back),
-        hide: () => mapInspection.hideDetails(),
-        rename: (subject, destination) => mapInspection.renameDetails(subject, destination),
     });
     // The directory commands remain authoritative for availability on shared maps.
     for (const shortcut of document.querySelectorAll("[data-command]")) {
@@ -3797,11 +3809,15 @@ async function startApplication() {
         () => {},
         catalogPaneControls,
         mapInspection,
-        () => layoutController.showWorkspace("map-layers"),
+        () => {
+            catalogPaneControls.suspend();
+            layoutController.showWorkspace("map-layers");
+        },
         () => layoutController.showWorkspace("catalog"),
         () => layoutController.notifyLayoutChange(),
         options => layoutController.setWorkspaceOptions(options),
-        locked => layoutController.setDataPanelLocked(locked)
+        locked => layoutController.setDataPanelLocked(locked),
+        visible => layoutController.setLayerInspection(visible)
     );
     if (!isSharedViewer) await initializeScanner(refreshCatalog);
 }
