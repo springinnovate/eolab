@@ -908,6 +908,7 @@ async function initializeCatalog(
             }
             annotations?.observeLayerOrder(layers);
             refreshSpatialFilters?.();
+            if (mapInspection.activeTool === "raster-series") mapInspection.syncVisibility();
             rasterSeries?.updateAvailableRasters(calculationLayers, temporalDatasets(inputs.filter(layer => layer.visible)));
             rasterVisualization?.syncVisibleLayers();
             layerStyleEditor?.refresh();
@@ -2019,12 +2020,13 @@ async function initializeCatalog(
         },
     });
     mapLayerController.onStyle = key => {
+        const visibleTool = mapInspection.syncVisibility();
         const layer = mapLayerController.snapshots().find(item => item.key === key);
-        if (!histogramHeaders.has(activeSamplingTool) || layer?.datasetKind !== "raster") {
+        if (!histogramHeaders.has(visibleTool) || layer?.datasetKind !== "raster") {
             layerStyleEditor.toggle(key);
             return;
         }
-        const slot = activeSamplingTool === "histogram-placement" ? "#placement-style" : "#inspected-style";
+        const slot = visibleTool === "histogram-placement" ? "#placement-style" : "#inspected-style";
         layerStyleEditor.open(key, {host: document.querySelector(slot), focus: true});
     };
 
@@ -2082,8 +2084,8 @@ async function initializeCatalog(
         const current = rasters.find(layer => layer.key === mapLayerStackView.currentLayerKey)
             ?? rasters.find(layer => layer.visible) ?? rasters[0];
         if (current) inspectRaster(current, {openStyle: true});
-        clearHistogramLinks = showHistogramLayerLinks(document, placing);
-    });
+        clearHistogramLinks = showHistogramLayerLinks(document, placing, () => mapInspection.revealSelectedTool());
+    }, {includeHidden: true});
     leafletMap.once("unload", () => { unsubscribeInspection(); clearHistogramLinks?.(); });
     const dimensions = document.querySelector("#raster-comparison-mode");
     dimensions.addEventListener("change", () => {
@@ -3213,6 +3215,7 @@ async function initializeCatalog(
         const calculations = layers.filter(layer => layer.capabilities?.calculations);
         heatMap.setLayers(calculations.filter(layer => layer.source));
         timeline.setLayers(layers);
+        if (mapInspection.activeTool === "raster-series") mapInspection.syncVisibility();
         rasterSeries.updateAvailableRasters(calculations, temporalDatasets(layers.filter(layer => layer.visible)));
         models.refreshMapLayers();
     }

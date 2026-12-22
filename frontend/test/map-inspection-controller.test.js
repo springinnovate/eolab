@@ -760,6 +760,65 @@ test("Back reopens the retained statistics panel and explicit Close returns to i
     h.controller.destroy();
 });
 
+test("a hidden dock pauses Raster statistics and restores only the retained, unminimized tool", () => {
+    let notifyResize;
+    let width = 360;
+    const h = fixture(doc => {
+        doc.querySelector("#map-inspection").getBoundingClientRect = () => ({width});
+        doc.defaultView.ResizeObserver = class {
+            /** @param {ResizeObserverCallback} callback Capture changes to the dock's layout. */
+            constructor(callback) { notifyResize = callback; }
+            /** @return {void} Layout changes are delivered explicitly. */
+            observe() {}
+            /** @return {void} No native observations to release. */
+            disconnect() {}
+        };
+    });
+    const activity = [];
+    h.controller.subscribeActiveTool(tool => activity.push(tool));
+    h.controller.showRasterSeries();
+    width = 0;
+    notifyResize();
+    assert.deepEqual(activity, ["home", "raster-series", null], "Add data must pause new calculations");
+    assert.equal(h.controller.activeTool, "raster-series");
+    assert.equal(h.doc.querySelector("#raster-series").hidden, false, "the sample stays open");
+    const late = [];
+    h.controller.subscribeActiveTool(tool => late.push(tool));
+    notifyResize();
+    width = 480;
+    notifyResize();
+    assert.deepEqual(late, [null, "raster-series"]);
+    h.minimizeButton.click();
+    width = 0;
+    notifyResize();
+    width = 360;
+    notifyResize();
+    assert.deepEqual(late, [null, "raster-series", null], "closing Catalog respects Hide panel");
+    h.controller.destroy();
+});
+
+test("a histogram link reveals the same plot without reactivating its selection or overriding Hide panel", () => {
+    const h = fixture();
+    let width = 360;
+    h.root.getBoundingClientRect = () => ({width});
+    h.controller.onToolRequest = () => { width = 360; };
+    const visible = [], linked = [];
+    h.controller.subscribeActiveTool(tool => visible.push(tool));
+    h.controller.subscribeActiveTool(tool => linked.push(tool), {includeHidden: true});
+    h.controller.showHistogram(2);
+    width = 0;
+    h.controller.syncVisibility();
+    h.controller.revealSelectedTool();
+    assert.deepEqual(visible, ["home", "histogram", null, "histogram"]);
+    assert.deepEqual(linked, ["home", "histogram"], "keep the existing button and its keyboard focus");
+    h.minimizeButton.click();
+    width = 0;
+    h.controller.revealSelectedTool();
+    assert.equal(width, 0);
+    assert.equal(linked.at(-1), null);
+    h.controller.destroy();
+});
+
 test("active-tool subscriptions report expanded presentation, support detachment, and clear on destroy", () => {
     const h = fixture(); const changes = [];
     const unsubscribe = h.controller.subscribeActiveTool(tool => changes.push(tool));

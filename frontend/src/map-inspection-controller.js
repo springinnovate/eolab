@@ -195,7 +195,9 @@ export class MapInspectionController {
         };
         this.findTool?.addEventListener("input", this.filterCommands);
         this.activityListeners = new Set();
-        this.reportedActiveTool = null;
+        this.selectionListeners = new Set();
+        this.reportedSelection = null;
+        this.reportedVisibleTool = null;
         /** @type {ReturnType<typeof setTimeout>|null} Expiry of the explicit destination cue. */
         this.toolAttentionTimer = null;
         this.onClose = () => this.closeHistogram();
@@ -279,6 +281,7 @@ export class MapInspectionController {
         const ResizeObserverClass = documentContext.defaultView?.ResizeObserver;
         this.dockObserver = ResizeObserverClass
             ? new ResizeObserverClass(() => {
+                this.syncVisibility();
                 this.#reportLayoutChange();
             })
             : null;
@@ -1092,14 +1095,42 @@ export class MapInspectionController {
             "home";
     }
 
-    /** Report expanded foreground presentation without knowing any tool's behavior.
-     * @param {function(string|null):void} listener Receives the active tool or null.
+    /** Report the foreground tool, or null while the dock is hidden or minimized.
+     * @param {(tool:string|null)=>void} listener Receives the current state and subsequent changes.
+     * @param {Object} [options] Choose which changes affect the subscriber.
+     * @param {boolean} [options.includeHidden=false] Keep links to the selected tool until it changes or is minimized.
      * @return {function():void} Unsubscribe callback.
      */
-    subscribeActiveTool(listener) {
-        this.activityListeners.add(listener);
-        listener(this.minimized ? null : this.activeTool);
-        return () => this.activityListeners.delete(listener);
+    subscribeActiveTool(listener, {includeHidden = false} = {}) {
+        this.syncVisibility();
+        const listeners = includeHidden ? this.selectionListeners : this.activityListeners;
+        listeners.add(listener);
+        listener(includeHidden ? this.reportedSelection : this.reportedVisibleTool);
+        return () => listeners.delete(listener);
+    }
+
+    /** Publish CSS visibility changes before a layer command can act on a hidden tool.
+     * The dock's resize observer handles layout changes between commands.
+     * @return {string|null} The currently visible tool, or null while hidden or minimized.
+     */
+    syncVisibility() {
+        const visible = this.reportedSelection && this.root.getBoundingClientRect().width > 0
+            ? this.reportedSelection : null;
+        if (visible === this.reportedVisibleTool) return visible;
+        this.reportedVisibleTool = visible;
+        this.#setClickResultActivity(false);
+        this.#clearToolAttention();
+        for (const listener of this.activityListeners) listener(visible);
+        return visible;
+    }
+
+    /** Make a linked plot visible without switching tools, changing the sample or moving focus.
+     * @return {void}
+     */
+    revealSelectedTool() {
+        if (!this.reportedSelection || this.syncVisibility()) return;
+        this.onToolRequest();
+        this.syncVisibility();
     }
 
     /**
@@ -1111,7 +1142,7 @@ export class MapInspectionController {
      * @return {void}
      */
     #renderDock() {
-        if (this.minimized || this.activeTool !== this.reportedActiveTool) this.setDetail(false);
+        if (this.minimized || this.activeTool !== this.reportedSelection) this.setDetail(false);
         const home = this.activeTool === "home" || this.activeTool === "pan";
         this.refreshBackButton();
         this.panels.hidden = this.minimized || home;
@@ -1165,18 +1196,16 @@ export class MapInspectionController {
                 (name === "feature" ? featureClickLabel : ""));
             detail.hidden = !detail.textContent;
         }
-        const active = this.minimized ? null : this.activeTool;
+        const selected = this.minimized ? null : this.activeTool;
         this.#renderResultNavigation();
         this.retainedTasks.hidden = this.#heatMapOpen || count === 0;
         this.panelCount.textContent = String(count);
         this.panelButton.setAttribute("aria-label", `Open views (${count})`);
-        if (!count || this.minimized || active !== this.reportedActiveTool) this.#showPanelList(false);
-        if (active !== this.reportedActiveTool) {
-            this.#setClickResultActivity(false);
-            this.#clearToolAttention();
-            this.reportedActiveTool = active;
-            for (const listener of this.activityListeners) listener(active);
-        }
+        const changed = selected !== this.reportedSelection;
+        if (!count || this.minimized || changed) this.#showPanelList(false);
+        this.reportedSelection = selected;
+        this.syncVisibility();
+        if (changed) for (const listener of this.selectionListeners) listener(selected);
         this.#reportLayoutChange();
     }
 
@@ -1252,6 +1281,7 @@ export class MapInspectionController {
         this.document.removeEventListener("pointerdown", this.onLeavePanels);
         this.document.removeEventListener("focusin", this.onLeavePanels);
         this.activityListeners.clear();
+        this.selectionListeners.clear();
         this.#clickResultActivityListeners.clear();
     }
 }
