@@ -1643,7 +1643,7 @@ async function initializeCatalog(
             revealCatalogLayer(target.key);
         },
         open: (item, button) => {
-            if (catalogAvailable()) selectCatalogItem(item, null, button, "run details");
+            if (catalogAvailable()) selectCatalogItem(item, null, mapInspection.capturePageOpener("models", button), "run details");
         },
         add: addSourceDataset,
     };
@@ -2907,13 +2907,13 @@ async function initializeCatalog(
      * @param {Object} item Catalog Item selected from results or discovery.
      * @param {HTMLElement|null} [requestedButton=null] Optional matching result
      * button when the Item is already present in the current page.
-     * @param {HTMLElement|null} [returnFocusTarget=null] Control to focus on close,
-     * defaulting to the matching Catalog result button.
+     * @param {()=>HTMLElement|null} [opener] Restore the source page and locate the control to focus.
+     * Defaults to the matching Catalog result after any search refresh.
      * @param {string} [destination] Name the surface that will regain focus on Back.
      * @param {boolean} [related=false] Keep the parent layer while following a provenance link.
      * @return {void}
      */
-    function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null, destination = "Catalog", related = false) {
+    function selectCatalogItem(item, requestedButton = null, opener = () => catalogState.selectedButton, destination = "Catalog", related = false) {
         catalogMapActions.applyAssessment(item);
         const itemButton = requestedButton ??
             catalogState.resultViews.get(getCatalogItemKey(item))?.detailsButton ?? null;
@@ -2933,7 +2933,7 @@ async function initializeCatalog(
             rasterVisualization.activateAnalysis(item);
         }
         updateCatalogMapAction(item);
-        inspectDataset(item, () => returnFocusTarget ?? catalogState.selectedButton, destination, related, true);
+        inspectDataset(item, opener, destination, related, true);
     }
 
     /** Open Map layers at a retained Catalog view without changing its visibility.
@@ -3304,7 +3304,7 @@ async function initializeCatalog(
                 const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
                 if (action === "add") return sourceActions.add(item);
                 if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-                selectCatalogItem(item, null, button, "AskEO");
+                selectCatalogItem(item, null, () => button, "AskEO");
                 return;
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
@@ -3449,7 +3449,7 @@ async function initializeCatalog(
             layerSources = createSourceDatasets(document, datasets, {
                 ...sourceActions,
                 open: (item, button) => {
-                    if (!signal.aborted && catalogAvailable()) selectCatalogItem(item, null, button, "Layer details", true);
+                    if (!signal.aborted && catalogAvailable()) selectCatalogItem(item, null, () => button, "Layer details", true);
                 },
             }, metadata ? undefined : calculationSourceRoles(record));
             signal.addEventListener("abort", () => { layerSources = null; }, {once: true});

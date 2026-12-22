@@ -382,6 +382,24 @@ export class MapInspectionController {
         }
     }
 
+    /** Remember the tool page behind a link and reveal it again when details return focus.
+     * @param {string} name Open tool with a page registered through setToolPage.
+     * @param {HTMLElement} button Link that opened the details.
+     * @returns {()=>HTMLElement|null} Restore the page and locate the link or its replacement heading.
+     * Closed tools and unavailable pages yield no focus target.
+     * @throws {RangeError} If the tool name is unknown.
+     */
+    capturePageOpener(name, button) {
+        const tool = this.#tool(name);
+        const page = tool.page;
+        return () => {
+            if (this.#heatMapOpen || tool.panel.hidden || !page.available()) return null;
+            this.#activateTool(name);
+            if (tool.page.key !== page.key) page.restore();
+            return button.isConnected ? button : this.#pageFocusTarget();
+        };
+    }
+
     /** Remember distinct foreground visits, skipping detours through the tool directory.
      * @return {void}
      */
@@ -520,11 +538,18 @@ export class MapInspectionController {
 
     /** Move keyboard focus into the current page after explicit panel navigation. @return {void} */
     #focusPageTitle() {
+        this.#pageFocusTarget().focus();
+    }
+
+    /** Find the visible page heading, falling back to the tool chooser when there is none.
+     * @returns {HTMLElement} Keyboard destination for the foreground tool.
+     */
+    #pageFocusTarget() {
         const panel = this.taskPages.get(this.activeTool) ?? this.tools.find(tool => tool.name === this.activeTool)?.panel;
         const headings = panel?.querySelectorAll('h2, h3[tabindex="-1"]') ?? [];
         const heading = Array.from(headings).find(node => !node.closest("[hidden]"));
         if (heading) heading.tabIndex = -1;
-        (heading ?? this.mapToolsButton).focus();
+        return heading ?? this.mapToolsButton;
     }
 
     /**
