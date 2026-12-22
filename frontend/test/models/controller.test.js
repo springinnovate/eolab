@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { ModelsView } from "../../src/models/view.js";
+import { ModelsView, calculationSourceRoles } from "../../src/models/view.js";
+import { createSourceDatasets, loadSourceDatasets } from "../../src/provenance.js";
 import { CatalogAnalysisAccess } from "../../src/catalog-access-client.js";
 import { SummaryControlDocument, SUMMARY_MARKUP } from "../../test-support/processing/summary-document.js";
 import { ModelsController } from "../../src/models/controller.js";
@@ -320,17 +321,41 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     const first = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d"};
     const second = {kind: "uploadedRaster", uploadId: "a2bdc2b7-dcc1-420a-b9b1-ed9db35e7881"};
     const dataset = {collectionId: "canopy", itemId: "canopy-2020"};
-    const definition = {...model, parameters: {}, inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
-        mask: {type: "optional_raster", label: "Output mask"}}};
+    const definition = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
+        inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
+            mask: {type: "optional_raster", label: "Output mask"}}};
     const saved = {model: {...definition, definition}, datasets: [["canopy", "canopy-2020"]], parameters: {}, inputs: {
         calculation: {expression: "b - a", grid: {kind: "match", alias: "a"}, layers: [
             {alias: "a", source: dataset, resampling: "nearest"}, {alias: "b", source: first, resampling: "mean"}]},
         mask: second}};
+    const uploads = [{kind: "raster", id: first.uploadId, name: "Wetlands", created_at: "2026-12-01T00:00:00Z"},
+        {kind: "raster", id: second.uploadId, name: "Forests", created_at: "2026-12-02T00:00:00Z"}];
+    const reads = [];
     const h = fixture({readModelInvocation: async () => structuredClone(saved)}, view, {
-        listUploads: async () => ({uploads: [{...first, kind: "raster", id: first.uploadId, name: "Wetlands"},
-            {...second, kind: "raster", id: second.uploadId, name: "Forests"}]}),
+        listUploads: async signal => { reads.push(signal); return {uploads}; },
     });
     t.after(() => h.controller.destroy());
+    const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
+    const start = main.indexOf("    async function showLayerProvenance(");
+    const bindings = {document: view.document, processingApi: h.api, processingJobs: h.jobs,
+        models: h.controller, modelsView: view, getCatalogItem: h.controller.getCatalogItem,
+        loadSourceDatasets, createSourceDatasets, calculationSourceRoles,
+        sourceActions: {describe: item => ({filename: item.id}), available: () => false, action: () => null}};
+    const showLayer = new Function(...Object.keys(bindings), "let layerSources;" +
+        main.slice(start, main.indexOf("\n    }", start) + 6) + "return showLayerProvenance;")(...Object.values(bindings));
+    /** Read the visible calculation settings without opening the run.
+     * @param {AbortSignal} [signal] Lifetime of the open layer details.
+     * @return {Promise<string>} Layer provenance.
+     */
+    const layerSummary = async (signal = new AbortController().signal) => {
+        const section = view.document.createElement("section");
+        await showLayer(section, job().jobId, null, signal);
+        return previewText(section);
+    };
+    const {signal} = new AbortController();
+    assert.match(await layerSummary(signal), /b = Wetlands.*Output mask.*Forests/s);
+    assert.equal(reads.length, 1, "Both masks come from one browser-owned inventory");
+    assert.equal(reads[0], signal);
     const summary = async () => {
         await h.controller.showRun(job().jobId);
         await new Promise(resolve => setImmediate(resolve));
@@ -342,7 +367,19 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     const [a, b] = saved.inputs.calculation.layers;
     [a.source, b.source] = [b.source, a.source];
     assert.match(await summary(), /a = Wetlands.*b = canopy \/ canopy-2020/);
+    uploads[1].name = uploads[0].name;
+    const duplicates = await layerSummary();
+    assert.ok(duplicates.includes(`a = Wetlands · uploaded ${new Date(uploads[0].created_at).toLocaleString()}`));
+    assert.ok(duplicates.includes(`Output mask · Wetlands · uploaded ${new Date(uploads[1].created_at).toLocaleString()}`));
+    uploads[1].created_at = uploads[0].created_at;
+    uploads.reverse();
+    for (const text of [await layerSummary(), await summary()]) {
+        assert.match(text, /a = Wetlands · uploaded .*?\(1\).*Output mask · Wetlands · uploaded .*?\(2\)/s);
+    }
+    uploads.shift();
+    assert.match(await layerSummary(), /a = Wetlands.*Output mask · Mask ending in b35e7881/s);
     h.controller.listUploads = async () => { throw new Error("Unavailable"); };
+    assert.match(await layerSummary(), /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/s);
     const missing = await summary();
     assert.match(missing, /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/);
     assert.ok(!missing.includes("Wetlands"));

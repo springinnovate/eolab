@@ -881,11 +881,15 @@ test("an older toolbar request cannot overwrite a newly opened upload manager", 
 
 test("shared summary transport retains browser ownership and does not cache usage", async () => {
     const summary = storageSummary([{id: "original", name: "Original"}]);
+    const {signal} = new AbortController();
+    let requestSignal;
     assert.deepEqual(await getUploadStorageSummary(async (url, options) => {
         assert.equal(url, "/api/uploads");
         assert.equal(options.credentials, "same-origin");
         assert.equal(options.cache, "no-store");
         assert.equal(options.method, "GET");
+        requestSignal = options.signal;
         return new Response(JSON.stringify(summary));
-    }), summary);
+    }, signal), summary);
+    assert.equal(requestSignal, signal);
 });

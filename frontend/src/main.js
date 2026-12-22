@@ -1812,7 +1812,7 @@ async function initializeCatalog(
         if (area.polygonArea) void processingApi.discardPolygonArea(area.polygonArea.id).catch(() => {});
     };
     models = new ModelsController({
-        listUploads: getUploadStorageSummary,
+        listUploads: signal => getUploadStorageSummary(undefined, signal),
         api: processingApi, jobs: processingJobs, storage: browserSessionStorage(),
         view: modelsView,
         allowedModelIds: visitorAvailability.allowedModelIds, recoveryScope: namedMapSlug ?? "",
@@ -3431,13 +3431,16 @@ async function initializeCatalog(
         try {
             const record = metadata ?? await processingApi.readModelInvocation(jobId, signal);
             if (signal.aborted) return;
-            const datasets = await loadSourceDatasets(record.datasets, getCatalogItem, signal);
+            const [datasets, maskNames] = await Promise.all([
+                loadSourceDatasets(record.datasets, getCatalogItem, signal),
+                metadata ? undefined : models.loadMaskNames(record.inputs, signal),
+            ]);
             if (signal.aborted) return;
             const title = document.createElement("h4");
             title.textContent = metadata ? "Calculation settings · Saved" : "Calculation settings · Submitted";
             const settings = metadata ? createCatalogMetadataList(document, describePinnedSettings(metadata))
                 : modelsView.createCalculationSettings(record, {sourceDatasets: datasets, runs: processingJobs.jobs, multiline: true,
-                    rasterNames: models.mapRasterNames()});
+                    rasterNames: models.mapRasterNames(), maskNames});
             if (!metadata) {
                 const tool = document.createElement("dt");
                 tool.textContent = "Tool";
