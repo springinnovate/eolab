@@ -59,11 +59,12 @@ export function uploadKindForFilename(filename) {
 /**
  * Return this browser's files and shared polygon/raster upload allowance.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] Same-origin HTTP transport.
+ * @param {AbortSignal} [signal] Cancel the read when the caller no longer needs these files.
  * @return {Promise<UploadStorageSummary>} Current files, usage and server limits.
  * @throws {Error} If the server cannot return the upload summary.
  */
-export async function getUploadStorageSummary(fetchImplementation = globalThis.fetch) {
-    return requestUploads("", {method: "GET"}, fetchImplementation, "/api/uploads");
+export async function getUploadStorageSummary(fetchImplementation = globalThis.fetch, signal) {
+    return requestUploads("", {method: "GET", signal}, fetchImplementation, "/api/uploads");
 }
 
 /**
