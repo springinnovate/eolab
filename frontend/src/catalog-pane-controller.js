@@ -9,6 +9,7 @@
  * @property {string} destination Named return destination.
  * @property {()=>HTMLElement|null} opener Find the originating control after a list refresh.
  * @property {boolean} [catalogActions] Show the selected Catalog Item's commands.
+ * @property {boolean} [fromCatalog] The visit originated in the Add data search results.
  * @property {string} [layerKey] Retained copy to follow across renames and reordering.
  * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot)=>boolean} [matches] Check whether the layer still refers to this result.
  * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot,position:number)=>void} [update] Refresh copy properties.
@@ -18,7 +19,7 @@
  * @param {Document} doc Workbench document.
  * @param {(title:string|null)=>void} setTitle Publish the retained title to Open views, or null after dismissal.
  * @returns {{showInspector:(visit:DetailsVisit,related?:boolean)=>AbortSignal,
- * close:(moveFocus?:boolean)=>void, suspend:()=>void,
+ * close:(moveFocus?:boolean)=>void, suspend:()=>void, closeCatalogResult:()=>void,
  * refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
  */
 export function initializeCatalogPaneControls(doc, setTitle) {
@@ -161,6 +162,12 @@ export function initializeCatalogPaneControls(doc, setTitle) {
         },
         close,
         suspend,
+        /** Dismiss the search result when Add data closes, retaining visits opened elsewhere.
+         * @returns {void}
+         */
+        closeCatalogResult() {
+            if (current?.fromCatalog) close();
+        },
         /** Update only the inspected copy. Removal retires its return path and actions.
          * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} layers Current drawing order.
          * @return {void}

@@ -2888,16 +2888,17 @@ async function initializeCatalog(
      * @param {string} destination Name of the return surface.
      * @param {boolean} related Keep the original layer details behind the source.
      * @param {boolean} catalogActions Offer the selected Item's authorized map actions.
+     * @param {boolean} [fromCatalog=false] Dismiss this visit when its search results close.
      * @returns {void}
      */
-    function inspectDataset(item, opener, destination, related, catalogActions) {
+    function inspectDataset(item, opener, destination, related, catalogActions, fromCatalog = false) {
         const presentation = sourceActions.describe(item);
         const content = createDatasetDetails(document, item, catalogState.collectionsDocument?.collections ?? [],
             appGlobalConfiguration.scanDisplayPathPrefix);
         catalogPaneControls.showInspector({
             title: presentation.filename,
             context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
-            content, destination, opener, catalogActions,
+            content, destination, opener, catalogActions, fromCatalog,
         }, related);
     }
 
@@ -2933,7 +2934,7 @@ async function initializeCatalog(
             rasterVisualization.activateAnalysis(item);
         }
         updateCatalogMapAction(item);
-        inspectDataset(item, () => returnFocusTarget ?? catalogState.selectedButton, destination, related, true);
+        inspectDataset(item, () => returnFocusTarget ?? catalogState.selectedButton, destination, related, true, requestedButton !== null);
     }
 
     /** Open Map layers at a retained Catalog view without changing its visibility.
@@ -3755,7 +3756,7 @@ async function startApplication() {
         invalidateMapSize: () => leafletMap.invalidateSize(),
         onCatalogChange: open => {
             if (open) catalogPaneControls.suspend();
-            else catalogPaneControls.close();
+            else catalogPaneControls.closeCatalogResult();
         },
         onPanelVisibility: visible => {
             if (!visible) catalogPaneControls.suspend();
