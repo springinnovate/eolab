@@ -190,9 +190,11 @@ from eolab_app.routes.vectors import (
 from eolab_app.routes.wms_proxy import create_wms_proxy_router
 from eolab_app.scan_source import verify_scan_source
 from eolab_app.local_data.store import MirrorStore
+from eolab_app.local_data.worker import MirrorWorker
 from eolab_app.routes.local_data import create_local_data_router
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
+    load_local_data_worker_settings,
     load_settings,
     load_processing_worker_settings,
     load_processing_limits,
@@ -1401,6 +1403,22 @@ def create_app(
     )
 
     return application
+
+
+def run_local_data_worker() -> None:
+    """Compose the optional copy worker without starting HTTP or GeoServer.
+
+    Raises:
+        ValueError: If storage settings are invalid.
+        psycopg.Error: If the worker cannot maintain its PostgreSQL session.
+    """
+    settings = load_local_data_worker_settings()
+    if settings is not None:
+        MirrorWorker(
+            MirrorStore(settings.mount, settings.root),
+            settings.directories,
+            settings.check_file,
+        ).run()
 
 
 async def run_processing_worker() -> None:

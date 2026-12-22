@@ -160,6 +160,49 @@ services:
         max-size: 10m
         max-file: "3"
 
+  # A single writer for the local mirror. Exits successfully when disabled.
+  local-data-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+      args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:?SOURCE_COMMIT must identify the source revision}
+    command: ["python", "-m", "eolab_app.local_data"]
+    restart: on-failure
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+    depends_on:
+      pgstac-migrate:
+        condition: service_completed_successfully
+    environment:
+      - "PGHOST=database"
+      - "PGPORT=5432"
+      - "PGDATABASE=eolab"
+      - "PGUSER=eolab"
+      - "PGPASSWORD=${EOLAB_DATABASE_PASSWORD:?EOLAB_DATABASE_PASSWORD must be set}"
+      - "SCAN_MOUNT_PATH=/scan-source"
+      - "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}"
+      - "SCAN_PATHS_WITHIN_MOUNT=${EOLAB_SCAN_PATHS_WITHIN_MOUNT:?EOLAB_SCAN_PATHS_WITHIN_MOUNT must be a JSON array}"
+      - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
+      - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
+      - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
+    volumes:
+      - type: bind
+        source: ${EOLAB_SCAN_MOUNT_PATH}
+        target: /scan-source
+        read_only: true
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:rw"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
   # Processing owns its schema migration and runs independently of HTTP/WMS.
   # Stop the old worker before deployment; startup interrupts all unfinished jobs.
   processing-worker:
@@ -256,49 +299,6 @@ services:
       timeout: 5s
       start_period: 10s
       retries: 3
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-
-  # A single writer for the local mirror. Exits successfully when disabled.
-  local-data-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.app
-      args:
-        SOURCE_COMMIT: ${SOURCE_COMMIT:?SOURCE_COMMIT must identify the source revision}
-    command: ["python", "-m", "eolab_app.local_data.worker"]
-    restart: on-failure
-    init: true
-    read_only: true
-    cap_drop: [ALL]
-    security_opt:
-      - no-new-privileges:true
-    healthcheck:
-      disable: true
-    depends_on:
-      pgstac-migrate:
-        condition: service_completed_successfully
-    environment:
-      - "PGHOST=database"
-      - "PGPORT=5432"
-      - "PGDATABASE=eolab"
-      - "PGUSER=eolab"
-      - "PGPASSWORD=${EOLAB_DATABASE_PASSWORD:?EOLAB_DATABASE_PASSWORD must be set}"
-      - "SCAN_MOUNT_PATH=/scan-source"
-      - "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}"
-      - "SCAN_PATHS_WITHIN_MOUNT=${EOLAB_SCAN_PATHS_WITHIN_MOUNT:?EOLAB_SCAN_PATHS_WITHIN_MOUNT must be a JSON array}"
-      - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
-      - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
-      - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
-    volumes:
-      - type: bind
-        source: ${EOLAB_SCAN_MOUNT_PATH}
-        target: /scan-source
-        read_only: true
-      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:rw"
     logging:
       driver: json-file
       options:

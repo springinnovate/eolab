@@ -17,11 +17,7 @@ from eolab_app.raster.local_data import LocalGeoTiff
 from eolab_app.raster.reader import open_raster_data
 from eolab_app.raster.source_contract import require_signed_raster_dependencies
 from eolab_app.raster.source_identity import RasterSourceIdentity
-from eolab_app.scan_source import (
-    local_data_from_environment,
-    scan_directories_from_environment,
-    verify_scan_source,
-)
+from eolab_app.scan_source import verify_scan_source
 
 
 def _standalone(source: Path) -> bool:
@@ -57,6 +53,21 @@ class MirrorWorker:
     store: MirrorStore
     directories: tuple[Path, ...]
     check_file: str
+
+    def run(self) -> None:
+        """Process transfers until shutdown or loss of the database session.
+
+        Raises:
+            psycopg.Error: If session ownership is lost. Compose restarts the
+                worker and the next session recovers outstanding transfers.
+        """
+        with psycopg.connect(self.store.conninfo, autocommit=True) as db:
+            while not self.start(db):
+                time.sleep(10)
+            logging.info("Local GeoTIFF worker started")
+            while True:
+                if not self.run_once(db):
+                    time.sleep(5)
 
     def start(self, db: psycopg.Connection) -> bool:
         """Recover interrupted work only after claiming exclusive copy ownership.
@@ -236,26 +247,3 @@ class MirrorWorker:
                     os.replace(stage, destination)
         finally:
             stage.unlink(missing_ok=True)
-
-
-def main() -> None:
-    """Exit on disabled installations or run one restartable background copier."""
-    root = local_data_from_environment()
-    if root is None:
-        return
-    worker = MirrorWorker(
-        MirrorStore(Path(os.environ["SCAN_MOUNT_PATH"]), root),
-        scan_directories_from_environment(),
-        os.environ["SCAN_CHECK_FILE"],
-    )
-    with psycopg.connect(autocommit=True) as db:
-        while not worker.start(db):
-            time.sleep(10)
-        logging.info("Local GeoTIFF worker started")
-        while True:
-            if not worker.run_once(db):
-                time.sleep(5)
-
-
-if __name__ == "__main__":
-    main()

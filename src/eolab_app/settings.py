@@ -1,5 +1,6 @@
 """Load and validate EOLab application settings from the environment."""
 
+import json
 import math
 import os
 import re
@@ -12,14 +13,100 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
 )
-from eolab_app.scan_source import (
-    local_data_from_environment,
-    scan_directories_from_environment,
-    validate_check_file,
-    validate_scan_directories,
-)
+from eolab_app.scan_source import validate_check_file, validate_scan_directories
 
 APPLICATION_VERSION_PATH = Path("/app/version")
+
+
+def scan_directories_from_environment() -> tuple[Path, ...]:
+    """Read the same relative directory list for discovery and copying.
+
+    Returns:
+        Configured scan directories in operator-supplied order.
+
+    Raises:
+        ValueError: If the setting is not a JSON list of nonempty strings.
+    """
+    paths = json.loads(os.environ["SCAN_PATHS_WITHIN_MOUNT"])
+    if not isinstance(paths, list) or not all(
+        isinstance(path, str) and path for path in paths
+    ):
+        raise ValueError("SCAN_PATHS_WITHIN_MOUNT must be a JSON array of paths")
+    return tuple(Path(path) for path in paths)
+
+
+def local_data_from_environment() -> Path | None:
+    """Require disjoint absolute roots on both sides of the Compose bind mounts.
+
+    Returns:
+        The optional container path without touching either filesystem.
+
+    Raises:
+        ValueError: If configured for unsafe copying or without outage protection.
+    """
+    destination = os.environ.get("LOCAL_DATA_PATH")
+    if not destination:
+        return None
+    validate_check_file(os.environ.get("SCAN_CHECK_FILE", ""))
+    source = os.environ["SCAN_MOUNT_PATH"]
+    for origin, target in (
+        (source, destination),
+        (
+            os.environ.get("SCAN_HOST_PATH", source),
+            os.environ.get("LOCAL_HOST_PATH", destination),
+        ),
+    ):
+        scan, local = Path(origin), Path(target)
+        if (
+            not scan.is_absolute()
+            or not local.is_absolute()
+            or ".." in scan.parts
+            or ".." in local.parts
+            or scan.is_relative_to(local)
+            or local.is_relative_to(scan)
+        ):
+            raise ValueError(
+                "SCAN_MOUNT_PATH and LOCAL_DATA_PATH must be separate absolute paths"
+            )
+    return Path(destination)
+
+
+@dataclass(frozen=True)
+class LocalDataWorkerSettings:
+    """Provide only the filesystem settings required by the copy worker.
+
+    Attributes:
+        mount: Read-only source root.
+        root: Dedicated writable destination.
+        directories: Configured directories relative to the source root.
+        check_file: Required relative file on the NAS.
+    """
+
+    mount: Path
+    root: Path
+    directories: tuple[Path, ...]
+    check_file: str
+
+
+def load_local_data_worker_settings() -> LocalDataWorkerSettings | None:
+    """Load storage settings without requiring application or rendering credentials.
+
+    Returns:
+        The validated worker settings, or None for a NAS-only deployment.
+
+    Raises:
+        ValueError: If the mounts, check file or relative folders are unsafe.
+        KeyError: If a required source setting is missing.
+    """
+    root = local_data_from_environment()
+    if root is None:
+        return None
+    mount = Path(os.environ["SCAN_MOUNT_PATH"])
+    directories = scan_directories_from_environment()
+    validate_scan_directories(mount, directories, check_filesystem=False)
+    return LocalDataWorkerSettings(
+        mount, root, directories, os.environ["SCAN_CHECK_FILE"]
+    )
 
 
 def load_processing_limits() -> RasterClipLimits:
