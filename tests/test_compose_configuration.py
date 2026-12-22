@@ -78,6 +78,7 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
     assert environment["SCAN_MOUNT_PATH"] == "/scan-source"
     assert "EOLAB_SCAN_MOUNT_PATH" not in environment
     for setting in (
+        "SCAN_SOURCE_ID",
         "SCAN_PATHS_WITHIN_MOUNT",
         "SCAN_DISPLAY_PATH_PREFIX",
         "SCAN_WRITER_COUNT",

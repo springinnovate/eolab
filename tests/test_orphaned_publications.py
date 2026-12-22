@@ -196,12 +196,13 @@ def test_upload_cleanup_retains_active_reads_and_retries_after_failure() -> None
     assert deletes == [cache, cache, "/geoserver/rest/workspaces/eolab/datastores/" + name]
 
 
-@pytest.mark.parametrize("offline", [False, True])
+@pytest.mark.parametrize("offline", [None, "catalog", "source", "raster", "vector"])
 def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
     configured_environment: None,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    offline: bool,
+    tmp_path: Path,
+    offline: str | None,
 ) -> None:
     """Check that two background passes share one catalog inventory or skip on failure.
 
@@ -209,12 +210,44 @@ def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
         configured_environment: Application configuration with isolated storage.
         version_file_path: Version supplied to the real application factory.
         monkeypatch: Accelerate the loop and simulate catalog responses.
-        offline: Whether the catalog inventory is unavailable.
+        tmp_path: Isolated share for mid-inventory outages.
+        offline: Which dependency is unavailable during the mounted cleanup.
     """
     inventory = AsyncMock(return_value=set())
-    if offline:
+    if offline == "catalog":
         inventory.side_effect = OSError("catalog offline")
-    monkeypatch.setattr(application.PgStacCatalogDatabase, "existing_item_keys", inventory)
+    lost_during_inventory = offline in {"raster", "vector"}
+    if offline == "source" or lost_during_inventory:
+        monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
+        monkeypatch.setenv("SCAN_SOURCE_ID", "primary")
+    if lost_during_inventory:
+        marker = tmp_path / ".eolab-storage-id"
+        marker.write_text("primary")
+        publisher = (
+            GeoServerRasterPublisher
+            if offline == "raster"
+            else GeoServerVectorPublisher
+        )
+
+        def disconnect(*_: object) -> tuple[str, ...]:
+            """Return an apparent orphan after disconnecting the share.
+
+            Args:
+                *_: Catalog IDs and source path supplied by the service.
+
+            Returns:
+                An unregistered layer whose file appears to be missing.
+            """
+            marker.unlink()
+            return ("unregistered",)
+
+        candidates = AsyncMock(side_effect=disconnect)
+        remove = AsyncMock()
+        monkeypatch.setattr(publisher, "missing_mounted_layers", candidates)
+        monkeypatch.setattr(publisher, "remove", remove)
+    monkeypatch.setattr(
+        application.PgStacCatalogDatabase, "existing_item_keys", inventory
+    )
     monkeypatch.setattr(application, "PUBLICATION_CLEANUP_SECONDS", 0.01)
     requests: list[str] = []
     done = asyncio.Event()
@@ -257,5 +290,13 @@ def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
             await asyncio.wait_for(done.wait(), 5)
 
     asyncio.run(exercise())
-    inventory.assert_awaited_once_with(("eolab-mounted-geotiffs", "eolab-mounted-vectors"))
-    assert requests == ["coveragestores.json", "datastores.json"] * (2 if offline else 3)
+    inventory.assert_awaited_once_with(
+        ("eolab-mounted-geotiffs", "eolab-mounted-vectors")
+    )
+    if lost_during_inventory:
+        candidates.assert_awaited_once()
+        remove.assert_not_awaited()
+    else:
+        assert requests == ["coveragestores.json", "datastores.json"] * (
+            2 if offline else 3
+        )

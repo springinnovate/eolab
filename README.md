@@ -221,6 +221,10 @@ GeoPackage on the map.
 
 For local use, see the [Compose override](docker-compose.local.yml) and [environment settings](.env.example). Before upgrading, back up the volumes and [check published maps](scripts/saved-map-upgrade/).
 
+**Protect the Catalog during NAS outages.** Create a regular file named `.eolab-storage-id` at the root of the mounted share. Give it one line containing a unique ID, such as a UUID. Set `EOLAB_SCAN_SOURCE_ID` to the same value and redeploy. Use 1–128 ASCII letters, digits, dots, hyphens or underscores. Keep the marker on the NAS only. Leave the setting empty for the usual startup checks without share identification.
+
+With this protection enabled, the app can start and search the saved Catalog while scan folders are unavailable. Docker still needs the read-only mount. Opening data requires the source files. If the marker or folders cannot be verified, EOLab suspends scans and cleanup of mounted GeoServer layers. Restore the share, check that the containers can see it, then choose **Scan folders** in **Catalog & rendering**.
+
 To limit AskEO spending, set `EOLAB_ASK_CALLS_PER_QUESTION` in the [deployment environment](.env.example) and redeploy the app. Each request to OpenAI counts, including the final answer. A limit of 25 allows up to 24 tool calls. The access key’s minute and daily limits and the site’s daily limit still apply, so a question can stop sooner.
 
 For restricted data, keys in the root `admin_group` allow viewing, analysis, downloads and sharing throughout that tree, including uses marked `disabled`. Publishing a map can give visitors access to those data. After setting or changing folder permissions, choose **Scan folders** in **Catalog & rendering**. A missing or invalid root permission file keeps the tree locked.

@@ -188,6 +188,7 @@ from eolab_app.routes.vectors import (
     create_vector_feature,
 )
 from eolab_app.routes.wms_proxy import create_wms_proxy_router
+from eolab_app.scan_source import verify_scan_source
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
     load_settings,
@@ -288,6 +289,17 @@ def create_app(
         ValueError: If an environment value violates the settings contract.
     """
     app_global_configuration = load_settings(version_file_path)
+    verify_source = (
+        partial(
+            asyncio.to_thread,
+            verify_scan_source,
+            app_global_configuration.scan_mount_path,
+            app_global_configuration.scan_paths_within_mount,
+            app_global_configuration.scan_source_id,
+        )
+        if app_global_configuration.scan_source_id
+        else None
+    )
     catalog_client = httpx2.AsyncClient(
         transport=catalog_transport,
         timeout=10,
@@ -767,6 +779,14 @@ def create_app(
                     "Mounted publication cleanup skipped. Catalog inventory unavailable."
                 )
                 continue
+            if verify_source is not None:
+                try:
+                    await verify_source()
+                except OSError as error:
+                    logging.getLogger(__name__).warning(
+                        "Mounted publication cleanup skipped. %s", error
+                    )
+                    continue
             for collection, cleanup_mounted in (
                 (MOUNTED_GEOTIFF_COLLECTION_ID, raster_publication.cleanup_mounted),
                 (MOUNTED_VECTOR_COLLECTION_ID, vector_publication.cleanup_mounted),
@@ -775,6 +795,7 @@ def create_app(
                     await cleanup_mounted(
                         {item for owner, item in keys if owner == collection},
                         app_global_configuration.scan_mount_path,
+                        verify_source=verify_source,
                     )
                 except Exception:
                     logging.getLogger(__name__).warning(
@@ -1217,6 +1238,7 @@ def create_app(
             vector_assessment_finalizer,
         )),
         items_updated=refresh_temporal_items,
+        verify_source=verify_source,
         catalog_changes=access_rules.writing,
         reconciler=MissingItemReconciler(
             app_global_configuration.scan_mount_path,

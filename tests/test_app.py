@@ -4,6 +4,8 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+from time import monotonic, sleep
+from typing import Any
 from unittest.mock import AsyncMock
 
 import httpx2
@@ -14,10 +16,12 @@ import rasterio
 from fastapi.testclient import TestClient
 from rasterio.transform import from_origin
 
+from eolab_app.catalog import reconciliation
 from eolab_app.main import create_app
 import eolab_app.main as application_module
 from eolab_app.settings import load_settings
 from raster_source_support import local_request_slots
+from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
 from tests.app_support import (
     GeoServerPublicationMock,
     TEST_GEOTIFF_ITEM_ID,
@@ -177,6 +181,162 @@ def test_public_scan_paths_use_the_user_facing_prefix(
         "bigboi -- Z:\\bigbucket\\archive\\2025",
     ]
     assert str(scan_mount) not in str(settings.as_public_dict())
+
+
+@pytest.mark.parametrize(
+    "outage",
+    [
+        "empty",
+        "wrong",
+        "missing-folder",
+        "linked-marker",
+        "escaped-folder",
+        "discovery",
+        "lost-during-check",
+        "lost-during-indexing",
+    ],
+)
+def test_protected_scan_preserves_catalog_until_source_recovers(
+    configured_environment: None,
+    local_request_slots: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    version_file_path: Path,
+    outage: str,
+) -> None:
+    """Keep the last Item across a failed scan and remove it after a healthy retry.
+
+    Args:
+        configured_environment: Baseline deployment settings.
+        local_request_slots: Local scheduler for the real scan pipeline.
+        monkeypatch: Configure a protected mount and in-memory Catalog.
+        tmp_path: Disposable share and application storage.
+        version_file_path: Version used by the application factory.
+        outage: Failure at startup, discovery, indexing or removal verification.
+    """
+    root = tmp_path / "share"
+    root.mkdir()
+    folder = root / "rasters"
+    marker = root / ".eolab-storage-id"
+    expected = "primary-storage"
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(root))
+    monkeypatch.setenv("SCAN_SOURCE_ID", expected)
+    monkeypatch.setenv("SCAN_PATHS_WITHIN_MOUNT", '["rasters"]')
+    if outage == "escaped-folder":
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        folder.symlink_to(outside, target_is_directory=True)
+    elif outage != "missing-folder":
+        folder.mkdir()
+    if outage == "linked-marker":
+        other = tmp_path / "elsewhere"
+        other.write_text(expected)
+        marker.symlink_to(other)
+    elif outage != "empty":
+        marker.write_text("other-storage" if outage == "wrong" else expected)
+    writer = RecordingCatalogWriter()
+    database = RecordingCatalogDatabase(writer)
+    key = ("eolab-mounted-geotiffs", "geotiff-old")
+    writer.write_session.items[key] = {
+        "type": "Feature",
+        "collection": key[0],
+        "id": key[1],
+        "properties": {"title": "Annual rainfall"},
+        "assets": {"data": {"href": (folder / "old.tif").as_uri()}},
+    }
+    monkeypatch.setattr(application_module, "PgStacCatalogDatabase", lambda: database)
+    monkeypatch.setattr(application_module, "StacApiWriter", lambda *a, **kw: writer)
+
+    def scan(client: TestClient) -> dict[str, Any]:
+        """Run one scan to completion.
+
+        Args:
+            client: Application kept alive for both scans.
+
+        Returns:
+            Terminal public scan status.
+        """
+        assert client.post("/api/scans").status_code == 202
+        deadline = monotonic() + 5
+        while True:
+            status = client.get("/api/scans/current").json()
+            if status["state"] in {"failed", "completed"}:
+                return status
+            assert monotonic() < deadline, status
+            sleep(0.01)
+
+    catalog = httpx2.MockTransport(
+        lambda _: httpx2.Response(
+            200,
+            json={
+                "type": "FeatureCollection",
+                "features": list(writer.write_session.items.values()),
+            },
+        )
+    )
+    with TestClient(create_app(version_file_path, catalog_transport=catalog)) as client:
+        assert client.get("/healthz").status_code == 200
+        assert expected not in client.get("/api/config").text
+        with monkeypatch.context() as failure:
+            if outage == "lost-during-indexing":
+
+                def disconnect_before_reading(root: Path) -> bool:
+                    """Simulate losing the mount as the metadata reader starts.
+
+                    Args:
+                        root: Mounted tree checked for folder access rules.
+
+                    Returns:
+                        Whether a restricted subtree was found.
+                    """
+                    (root / ".eolab-storage-id").unlink()
+                    return False
+
+                failure.setattr(
+                    "eolab_app.catalog.metadata.has_restricted_tree",
+                    disconnect_before_reading,
+                )
+            elif outage == "lost-during-check":
+                check = reconciliation.catalog_item_is_missing
+
+                def disconnect(*args: Any) -> bool:
+                    """Disconnect the NAS just after checking the last file.
+
+                    Args:
+                        *args: Arguments supplied by the real reconciler.
+
+                    Returns:
+                        The actual missing-file decision.
+                    """
+                    missing = check(*args)
+                    marker.unlink()
+                    return missing
+
+                failure.setattr(reconciliation, "catalog_item_is_missing", disconnect)
+            elif outage == "discovery":
+                failure.setattr(
+                    "eolab_app.catalog.discovery.FilesystemDatasetDiscovery.discover",
+                    lambda *_: ([], [{"path": "rasters", "error": "Access denied"}]),
+                )
+            status = scan(client)
+        assert key in writer.write_session.items, status
+        assert database.deleted_batches == []
+        assert status["state"] == "failed"
+        assert expected not in str(status)
+        assert str(root) not in str(status)
+        results = client.get(f"/stac/collections/{key[0]}/items")
+        assert results.status_code == 200
+        assert results.json()["features"][0]["properties"]["title"] == "Annual rainfall"
+        if outage == "linked-marker":
+            marker.unlink()
+        if outage == "escaped-folder":
+            folder.unlink()
+        marker.write_text(expected + "\n")
+        folder.mkdir(exist_ok=True)
+        recovered = scan(client)
+        assert recovered["state"] == "completed", recovered
+        assert recovered["reconciliation"]["removed"] == 1
+        assert key not in writer.write_session.items
 
 
 def test_load_settings_reads_scan_operational_limits(
@@ -1438,4 +1598,24 @@ def test_load_settings_rejects_out_of_range_number(
     monkeypatch.setenv(environment_variable_name, invalid_value)
 
     with pytest.raises(ValueError, match=environment_variable_name):
+        load_settings(version_file_path)
+
+
+@pytest.mark.parametrize("source_id", ["  ", "one\ntwo", "x" * 129])
+def test_invalid_scan_source_id_cannot_disable_protection(
+    configured_environment: None,
+    monkeypatch: pytest.MonkeyPatch,
+    version_file_path: Path,
+    source_id: str,
+) -> None:
+    """Reject malformed identifiers to prevent accidental loss of protection.
+
+    Args:
+        configured_environment: Valid baseline deployment.
+        monkeypatch: Supply the malformed setting.
+        version_file_path: Baked version fixture.
+        source_id: Invalid identifier supplied by an operator.
+    """
+    monkeypatch.setenv("SCAN_SOURCE_ID", source_id)
+    with pytest.raises(ValueError, match="SCAN_SOURCE_ID"):
         load_settings(version_file_path)
