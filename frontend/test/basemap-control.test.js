@@ -24,12 +24,25 @@ test("saved basemaps expose provider IDs and unavailable providers report a fall
     assert.equal(calls.basemap.options.referrerPolicy, "strict-origin");
     await choose(control, "none");
     assert.equal(calls.event, "basemapchange");
-    for (const id of ["carto", "maptiler-streets"]) {
-        assert.match(await control.restore(id), /unavailable|not configured/);
+    for (const [id, name] of [["carto", "Light (CARTO)"], ["maptiler-streets", "Street map"]]) {
+        const warning = await control.restore(id);
+        assert.match(warning, /unavailable|not configured/);
         assert.equal(control.snapshot(), "detailed");
+        assert.equal(control.snapshot({preferred: true}), id);
+        const status = control.root.querySelector("p");
+        assert.equal(status.hidden, false);
+        assert.equal(status.textContent, warning);
+        assert.ok(warning.includes(name) && warning.includes("Default basemap"));
+        assert.doesNotMatch(warning, /test-key/);
+        const select = control.root.querySelector("select");
+        assert.notEqual(select.value, "detailed", "the displayed fallback must remain an explicit choice");
+        assert.equal(select.children.filter(option => option.disabled).length, 1);
+        assert.deepEqual([...map.attributions.keys()], [configured.attribution]);
     }
     await control.restore("none");
     assert.equal(control.snapshot(), "none");
+    assert.equal(control.root.querySelector("p").hidden, true);
+    assert.equal(control.root.querySelector("select").children.some(option => option.disabled), false);
     control.remove();
 });
 
@@ -230,7 +243,7 @@ test("late outline responses cannot replace None or a removed map control", asyn
     }
 });
 
-test("outline load failure shows a retryable message and leaves None selected", async () => {
+test("outline load failure displays None while retaining Country outlines for retry", async () => {
     const { leaflet, leafletMap: map } = createLeafletDouble();
     let fail = true;
     const control = addBasemapControl(leaflet, map, configured, bounds, async () => {
@@ -238,12 +251,16 @@ test("outline load failure shows a retryable message and leaves None selected", 
         return { ok: true, json: async () => geometry };
     });
     await choose(control, "outlines");
-    assert.equal(control.root.querySelector("select").value, "none");
+    assert.equal(control.snapshot(), "none");
+    assert.equal(control.snapshot({preferred: true}), "outlines");
+    assert.notEqual(control.root.querySelector("select").value, "none", "None must remain an explicit choice");
+    assert.match(control.root.children[1].textContent, /Country outlines.*None/);
     assert.match(control.root.children[1].textContent, /unavailable.*retry/);
     assert.equal(map.attached.size, 0);
     fail = false;
     await choose(control, "outlines");
     assert.equal(map.attached.size, 1);
+    assert.equal(control.snapshot(), "outlines");
     assert.equal(control.root.children[1].hidden, true);
     control.remove();
 });
