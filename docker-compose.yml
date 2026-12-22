@@ -160,7 +160,7 @@ services:
         max-size: 10m
         max-file: "3"
 
-  # A single writer for the local mirror. Exits successfully when disabled.
+  # One worker per deployment. Workers sharing a mirror lock it for each transfer.
   local-data-worker:
     build:
       context: .

@@ -2,11 +2,15 @@
 
 import logging
 import os
+import re
 import stat
 import subprocess
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 from rasterio.errors import RasterioError
@@ -18,6 +22,34 @@ from eolab_app.raster.reader import open_raster_data
 from eolab_app.raster.source_contract import require_signed_raster_dependencies
 from eolab_app.raster.source_identity import RasterSourceIdentity
 from eolab_app.scan_source import verify_scan_source
+
+
+@contextmanager
+def _exclusive_writer(root: Path) -> Iterator[None]:
+    """Serialize one transfer across independent databases on the same host.
+
+    Args:
+        root: Shared local directory mounted by every participating worker.
+
+    Yields:
+        Exclusive access to staging and publication. Closing the descriptor or
+        exiting the process releases the lock, including after a failed copy.
+
+    Raises:
+        OSError: If the root is invalid or its filesystem cannot provide locking.
+    """
+    # Only the Linux copy worker needs flock. Bind mounts share the directory
+    # inode even when different containers use different names for it.
+    import fcntl
+
+    if root.resolve(strict=True) != root:
+        raise OSError("Invalid local mount")
+    descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def _standalone(source: Path) -> bool:
@@ -42,10 +74,10 @@ def _standalone(source: Path) -> bool:
 
 @dataclass(frozen=True)
 class MirrorWorker:
-    """Serialize transfers under a PostgreSQL session lock shared by replicas.
+    """Own one database queue and coordinate publication with other deployments.
 
     Attributes:
-        store: Dedicated local destination and durable work queue.
+        store: Local destination and this deployment's independent work queue.
         directories: Configured scan directories relative to the NAS mount.
         check_file: Required read-only check path on the same mount.
     """
@@ -113,19 +145,10 @@ class MirrorWorker:
         if not row:
             return False
         item_id, key = row
-        version = self._current(db, item_id)
-        if version is None or version.key != key:
-            self._finish(db, item_id, key, "skipped")
-            return True
         try:
-            verify_scan_source(
-                self.store.mount, self.directories, check_file=self.check_file
-            )
-        except OSError:
-            self._finish(db, item_id, key, "failed", "Scan source unavailable")
-            return False
-        try:
-            self._copy(db, item_id, version)
+            # Never hold a database transaction while waiting for a peer.
+            with _exclusive_writer(self.store.root):
+                return self._sync_claim(db, item_id, key)
         except (
             OSError,
             ValueError,
@@ -139,6 +162,39 @@ class MirrorWorker:
             elif isinstance(error, subprocess.CalledProcessError):
                 reason = f"rsync exited with code {error.returncode}"
             self._finish(db, item_id, key, "failed", reason)
+        return True
+
+    def _sync_claim(self, db: psycopg.Connection, item_id: str, key: str) -> bool:
+        """Recheck the queue's Catalog and shared files after gaining the lock.
+
+        Args:
+            db: Session owning this deployment's queue.
+            item_id: Claimed Catalog Item identifier.
+            key: Version queued before waiting for the local directory.
+
+        Returns:
+            False to pause the worker when the share is unavailable.
+
+        Raises:
+            OSError: If the local store or source cannot serve the transfer.
+            subprocess.CalledProcessError: If rsync fails.
+            psycopg.Error: If the transfer cannot be recorded.
+        """
+        version = self._current(db, item_id)
+        if version is None or version.key != key:
+            self._finish(db, item_id, key, "skipped")
+            return True
+        if version.published(self.store.root):
+            self._finish(db, item_id, key, "ready")
+            return True
+        try:
+            verify_scan_source(
+                self.store.mount, self.directories, check_file=self.check_file
+            )
+        except OSError:
+            self._finish(db, item_id, key, "failed", "Scan source unavailable")
+            return False
+        self._copy(db, item_id, version)
         return True
 
     def _current(self, db: psycopg.Connection, item_id: str) -> LocalGeoTiff | None:
@@ -217,20 +273,22 @@ class MirrorWorker:
         if RasterSourceIdentity.read(source) != version.identity:
             self._finish(db, item_id, version.key, "failed", "Source needs a new scan")
             return
-        if root.resolve(strict=True) != root or root.samefile(mount):
+        if root.samefile(mount):
             raise OSError("Invalid local mount")
-        if version.published(root):
-            self._finish(db, item_id, version.key, "ready")
-            return
         destination = version.destination(root)
-        for folder in (destination.parent.parent, destination.parent):
+        staging = destination.parent.parent / ".staging"
+        for folder in (destination.parent.parent, destination.parent, staging):
             folder.mkdir(exist_ok=True)
             if not stat.S_ISDIR(folder.lstat().st_mode):
                 raise OSError("Invalid local directory")
-        # There is a single writer. Reclaim only its unpublished staging file
-        # after an abrupt shutdown, never an object visible to readers.
-        stage = destination.parent.parent / ".transfer.part"
-        stage.unlink(missing_ok=True)
+        # With the directory lock held, only abandoned transfers can remain.
+        # Never visit published shards or remove unrelated temporary files.
+        for part in staging.iterdir():
+            if re.fullmatch(r"eolab-[0-9a-f]{32}\.part", part.name) and stat.S_ISREG(
+                part.lstat().st_mode
+            ):
+                part.unlink()
+        stage = staging / f"eolab-{uuid4().hex}.part"
         with stage.open("xb"):
             pass
         try:

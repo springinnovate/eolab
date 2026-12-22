@@ -2,11 +2,17 @@
 
 import asyncio
 import errno
+import os
 import subprocess
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
+from threading import Event
 from time import monotonic, sleep
 from typing import Any
+from unittest.mock import patch
+from uuid import uuid4
 
 import httpx2
 import numpy
@@ -14,6 +20,7 @@ import psycopg
 import pytest
 import rasterio
 from fastapi.testclient import TestClient
+from psycopg import sql
 from psycopg.types.json import Jsonb
 from rasterio.shutil import copy as copy_raster
 from rasterio.transform import from_origin
@@ -35,6 +42,19 @@ from raster_source_support import local_request_slots  # noqa: F401
 from test_processing_jobs import store  # noqa: F401
 from tests.app_support import mounted_geotiff_item
 from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
+
+
+def _install_catalog(db: psycopg.Connection) -> None:
+    """Install the Catalog projection and production transfer schema.
+
+    Args:
+        db: Connection to a disposable test database.
+    """
+    db.execute("CREATE SCHEMA IF NOT EXISTS pgstac")
+    db.execute(
+        "CREATE TABLE pgstac.items (collection text, id text, content jsonb, PRIMARY KEY(collection, id))"
+    )
+    db.execute(Path("catalog/migrations/0012_local_data.sql").read_text())
 
 
 @pytest.fixture
@@ -76,18 +96,44 @@ def mirror(
         MirrorStore(mount, root, store.conninfo), (Path("."),), ".eolab-check"
     )
     with psycopg.connect(store.conninfo, autocommit=True) as db:
-        db.execute("CREATE SCHEMA IF NOT EXISTS pgstac")
-        db.execute(
-            "CREATE TABLE pgstac.items (collection text, id text, content jsonb, PRIMARY KEY(collection, id))"
-        )
-        migration = Path("catalog/migrations/0012_local_data.sql").read_text()
-        db.execute(migration)
+        _install_catalog(db)
         try:
             assert worker.start(db)
             yield worker, db, source
         finally:
             db.execute("DROP TABLE pgstac.items")
             db.execute("DROP SCHEMA eolab_local CASCADE")
+
+
+@pytest.fixture
+def second_deployment(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> Iterator[tuple[MirrorWorker, psycopg.Connection]]:
+    """Start an independent deployment sharing only the NAS and local files.
+
+    Args:
+        mirror: First deployment on the guarded disposable PostgreSQL server.
+
+    Yields:
+        Second worker and its own database session with a separate queue lock.
+    """
+    first, db, _ = mirror
+    name = f"eolab_processing_test_mirror_{uuid4().hex}"
+    database = sql.Identifier(name)
+    dsn = psycopg.conninfo.make_conninfo(first.store.conninfo, dbname=name)
+    worker = MirrorWorker(
+        MirrorStore(first.store.mount, first.store.root, dsn),
+        first.directories,
+        first.check_file,
+    )
+    db.execute(sql.SQL("CREATE DATABASE {}").format(database))
+    try:
+        with psycopg.connect(dsn, autocommit=True) as other:
+            _install_catalog(other)
+            assert worker.start(other)
+            yield worker, other
+    finally:
+        db.execute(sql.SQL("DROP DATABASE {}").format(database))
 
 
 def _commit(db: psycopg.Connection, item: dict[str, Any]) -> None:
@@ -303,6 +349,169 @@ def test_transfer_failure_fallback_and_restart(
         assert local != source and local.read_bytes() == original
         local.write_bytes(b"short")
         assert resolver.resolve(item) == source
+
+
+def test_unsupported_directory_lock_prevents_publication(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Leave the NAS usable when the local filesystem cannot serialize workers.
+
+    Args:
+        mirror: Worker and disposable database with a readable NAS.
+    """
+    worker, db, source = mirror
+    item = _admit(worker, db, source)
+    with patch("fcntl.flock", side_effect=OSError(errno.ENOTSUP, "unsupported")):
+        assert worker.run_once(db)
+    assert "failed" in worker.store.status()["transfers"]
+    assert not list(worker.store.root.iterdir())
+    resolver = MountedRasterResolver(
+        worker.store.mount, local_data_path=worker.store.root
+    )
+    assert resolver.resolve(item) == source
+
+
+@pytest.mark.parametrize("interrupt", [False, True], ids=["reuse", "takeover"])
+def test_independent_deployments_share_one_transfer(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    second_deployment: tuple[MirrorWorker, psycopg.Connection],
+    monkeypatch: pytest.MonkeyPatch,
+    interrupt: bool,
+) -> None:
+    """Race two databases for one version and observe independent recovery.
+
+    Args:
+        mirror: First worker, database and source.
+        second_deployment: Other worker with its own PostgreSQL lock.
+        monkeypatch: Pause rsync before the first publication.
+        interrupt: Fail the first attempt so the waiting worker must take over.
+    """
+    first, db, source = mirror
+    second, other = second_deployment
+    item = _admit(first, db, source)
+    _commit(other, item)
+    second.store.request_resync()
+    root = first.store.root
+    resolver = MountedRasterResolver(first.store.mount, local_data_path=root)
+    stages: list[Path] = []
+    started, release, second_transfer = Event(), Event(), Event()
+    run = subprocess.run
+
+    def pause_first(command: list[str], *, check: bool) -> None:
+        """Expose an incomplete transfer while another deployment asks for it."""
+        stage = Path(command[-1])
+        stages.append(stage)
+        if len(stages) == 1:
+            stage.write_bytes(b"partial")
+            started.set()
+            assert release.wait(15)
+            if interrupt:
+                raise subprocess.CalledProcessError(20, command)
+        else:
+            second_transfer.set()
+        run(command, check=check)
+
+    with monkeypatch.context() as concurrent, ThreadPoolExecutor(max_workers=2) as pool:
+        concurrent.setattr(subprocess, "run", pause_first)
+        copying = pool.submit(first.run_once, db)
+        try:
+            assert started.wait(10)
+            waiting = pool.submit(second.run_once, other)
+            deadline = monotonic() + 10
+            while (
+                "copying" not in second.store.status()["transfers"]
+                and not waiting.done()
+            ):
+                assert monotonic() < deadline
+                sleep(0.01)
+            # A queued writer cannot finish by stealing the other staging file.
+            assert not second_transfer.wait(0.5), f"Overlapping transfers used {stages}"
+            assert not waiting.done()
+            assert len(stages) == 1 and stages[0].read_bytes() == b"partial"
+            assert resolver.resolve(item) == source
+        finally:
+            release.set()
+        assert copying.result(timeout=10)
+        assert waiting.result(timeout=10)
+
+    local = resolver.resolve(item)
+    assert local != source and local.read_bytes() == source.read_bytes()
+    assert list(root.rglob("*.tif")) == [local]
+    assert not list(root.rglob("*.part"))
+    assert len(stages) == len(set(stages)) == (2 if interrupt else 1)
+    assert "ready" in second.store.status()["transfers"]
+    if interrupt:
+        assert "failed" in first.store.status()["transfers"]
+        first.store.request_resync()
+        assert not first.run_once(db)
+    assert "ready" in first.store.status()["transfers"]
+    # A removal from one Catalog cannot withdraw the other deployment's copy.
+    db.execute("DELETE FROM pgstac.items")
+    first.store.request_resync()
+    assert not first.run_once(db)
+    assert first.store.status()["transfers"] == {}
+    assert resolver.resolve(item) == local
+    assert "ready" in second.store.status()["transfers"]
+
+
+def _crash_during_transfer(worker: MirrorWorker) -> None:
+    """Leave the lock and partial file to the OS by exiting without unwinding.
+
+    Args:
+        worker: Child's copy worker on the disposable database.
+    """
+
+    def crash(command: list[str], *, check: bool) -> None:
+        """Stop this child after writing a partial destination."""
+        Path(command[-1]).write_bytes(b"interrupted")
+        os._exit(17)
+
+    with psycopg.connect(worker.store.conninfo, autocommit=True) as db:
+        assert worker.start(db)
+        with patch("subprocess.run", crash):
+            worker.run_once(db)
+
+
+def test_peer_recovers_after_an_abrupt_worker_exit(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    second_deployment: tuple[MirrorWorker, psycopg.Connection],
+) -> None:
+    """Reclaim abandoned staging without removing other files or published data.
+
+    Args:
+        mirror: First deployment whose worker process will exit.
+        second_deployment: Independent deployment taking over the same file.
+    """
+    first, db, source = mirror
+    second, other = second_deployment
+    item = _admit(first, db, source)
+    _admit(second, other, source)
+    db.execute("SELECT pg_advisory_unlock_all()")
+    child = get_context("spawn").Process(target=_crash_during_transfer, args=(first,))
+    child.start()
+    try:
+        child.join(60)
+        assert child.exitcode == 17
+    finally:
+        if child.is_alive():
+            child.kill()
+            child.join()
+        child.close()
+
+    root = first.store.root
+    (abandoned,) = root.rglob("*.part")
+    unrelated = abandoned.with_name("unrelated.part")
+    unrelated.write_bytes(b"keep")
+    resolver = MountedRasterResolver(first.store.mount, local_data_path=root)
+    assert resolver.resolve(item) == source
+    assert second.run_once(other)
+    local = resolver.resolve(item)
+    assert local != source and local.read_bytes() == source.read_bytes()
+    assert not abandoned.exists()
+    assert unrelated.read_bytes() == b"keep"
+    assert first.start(db)
+    assert not first.run_once(db)
+    assert "ready" in first.store.status()["transfers"]
 
 
 def test_superseded_transfer_and_private_download(
