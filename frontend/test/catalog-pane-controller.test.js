@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
+import { getRasterUpload, getUpload } from "../src/uploads/api.js";
 
 class FakeClassList {
   constructor() {
@@ -277,6 +278,39 @@ test("choosing a new subject replaces the previous visit and its related return 
   assert.equal(current.aborted, false);
   document.querySelector("#close-open-details").dispatchEvent(new Event("click"));
   assert.equal(current.aborted, true);
+});
+
+test("upload details keep reading while suspended and cancel both file types on replacement or close", async context => {
+  const {document, pane} = createCatalogPaneFixture();
+  document.createElement = () => new FakeElement({}, document);
+  const requests = [];
+  context.mock.method(globalThis, "fetch", (url, {signal}) => new Promise(resolve => {
+    requests.push({url, signal, resolve});
+  }));
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const start = source.indexOf("    async function showUploadDetails(");
+  const showUploadDetails = new Function("document", "getRasterUpload", "getUpload", "createUploadDetails",
+    source.slice(start, source.indexOf("\n    /**", start)) + "\nreturn showUploadDetails;"
+  )(document, getRasterUpload, getUpload, (_doc, upload) => upload);
+  const raster = new FakeElement(), vector = new FakeElement();
+  const first = pane.showInspector({layerKey: "mask", title: "Mask", content: raster});
+  const loadingMask = showUploadDetails(raster, "mask", true, first);
+  pane.suspend();
+  assert.equal(requests[0].signal, first, "the raster request must receive the visit signal");
+  assert.equal(requests[0].signal.aborted, false);
+  const second = pane.showInspector({layerKey: "sites", title: "Sites", content: vector});
+  const loadingSites = showUploadDetails(vector, "sites", false, second);
+  assert.equal(requests[0].signal.aborted, true);
+  assert.equal(requests[1].signal, second, "the vector request must receive its own visit signal");
+  assert.equal(requests[1].signal.aborted, false);
+  pane.close();
+  assert.equal(requests[1].signal.aborted, true);
+  assert.deepEqual(requests.map(request => request.url), ["/api/raster-uploads/mask", "/api/vector-uploads/sites"]);
+  // Responses already in flight may finish despite cancellation.
+  for (const request of requests) request.resolve(Response.json({name: "Late file"}));
+  await Promise.all([loadingMask, loadingSites]);
+  assert.equal(raster.children, undefined);
+  assert.equal(vector.children, undefined);
 });
 
 test("Catalog inspector shows requested metadata without a second disclosure", () => {
