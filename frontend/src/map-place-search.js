@@ -52,24 +52,29 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
     const events = { signal: listeners.signal };
     /** @type {AbortController|null} */
     let pending = null;
+    let showingSelectedPlace = false;
     /** @type {import("leaflet").CircleMarker|null} */
     let addressPin = null;
 
-    /** Cancel the previous query and empty its results after an edit or close. @return {void} */
-    function clearSearch() {
+    /** Cancel obsolete matches while keeping the last chosen place visible during edits. @return {void} */
+    function clearMatches() {
         pending?.abort();
         pending = null;
         results.replaceChildren();
         results.hidden = true;
-        status.classList.remove("visually-hidden");
-        status.textContent = "";
+        if (!showingSelectedPlace) {
+            status.classList.remove("visually-hidden");
+            status.textContent = "";
+        }
         submitButton.disabled = !input.value.trim();
     }
 
-    /** Remove the address marker from the map. @return {void} */
-    function removeAddressPin() {
+    /** Retire the selection and any address pin when submitting or leaving a search. @return {void} */
+    function clearSearch() {
         addressPin?.remove();
         addressPin = null;
+        showingSelectedPlace = false;
+        clearMatches();
     }
 
     /**
@@ -98,12 +103,11 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         } else {
             input.value = "";
             clearSearch();
-            removeAddressPin();
         }
     }
 
     /**
-     * Fit a place's area or center its point at a zoom suitable for its type.
+     * Fit the chosen area or point, show its full name and return focus to the editable query.
      * @param {MapTilerPlace} place The chosen search match.
      * @return {void}
      */
@@ -117,7 +121,6 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
             maxZoom: fitsArea ? 17 : type.zoom,
             animate: false,
         });
-        removeAddressPin();
         if (isAddress) {
             addressPin = leaflet.circleMarker(place.center, {
                 className: "map-place-search-pin", pane: "markerPane", radius: 7, weight: 2,
@@ -127,7 +130,8 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         input.focus();
         results.replaceChildren();
         results.hidden = true;
-        status.classList.add("visually-hidden");
+        showingSelectedPlace = true;
+        status.classList.remove("visually-hidden");
         status.textContent = `Map zoomed to ${place.label}.`;
     }
 
@@ -185,7 +189,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
     }
 
     form.addEventListener("submit", submitSearch, events);
-    input.addEventListener("input", clearSearch, events);
+    input.addEventListener("input", clearMatches, events);
     toggleButton.addEventListener("click", () => setVisibility(panel.hidden), events);
     closeButton.addEventListener("click", () => {
         setVisibility(false);
@@ -203,7 +207,6 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
     control.onRemove = () => {
         listeners.abort();
         clearSearch();
-        removeAddressPin();
         toggleButton.hidden = true;
     };
     control.addTo(map);
