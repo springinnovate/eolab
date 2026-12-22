@@ -295,10 +295,9 @@ def create_app(
             verify_scan_source,
             app_global_configuration.scan_mount_path,
             app_global_configuration.scan_paths_within_mount,
-            expected_id=app_global_configuration.scan_source_id,
             check_file=app_global_configuration.scan_check_file,
         )
-        if app_global_configuration.scan_source_protected
+        if app_global_configuration.scan_check_file
         else None
     )
     catalog_client = httpx2.AsyncClient(

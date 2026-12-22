@@ -196,26 +196,13 @@ def test_upload_cleanup_retains_active_reads_and_retries_after_failure() -> None
     assert deletes == [cache, cache, "/geoserver/rest/workspaces/eolab/datastores/" + name]
 
 
-@pytest.mark.parametrize(
-    ("offline", "use_file"),
-    [
-        (None, False),
-        ("catalog", False),
-        ("source", False),
-        ("raster", False),
-        ("vector", False),
-        ("source", True),
-        ("raster", True),
-        ("vector", True),
-    ],
-)
+@pytest.mark.parametrize("offline", [None, "catalog", "source", "raster", "vector"])
 def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
     configured_environment: None,
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     offline: str | None,
-    use_file: bool,
 ) -> None:
     """Check that two background passes share one catalog inventory or skip on failure.
 
@@ -225,7 +212,6 @@ def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
         monkeypatch: Accelerate the loop and simulate catalog responses.
         tmp_path: Isolated share for mid-inventory outages.
         offline: Which dependency is unavailable during the mounted cleanup.
-        use_file: Verify an existing file in place of a dedicated source ID.
     """
     inventory = AsyncMock(return_value=set())
     if offline == "catalog":
@@ -233,11 +219,10 @@ def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
     lost_during_inventory = offline in {"raster", "vector"}
     if offline == "source" or lost_during_inventory:
         monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
-        monkeypatch.setenv("SCAN_SOURCE_ID", "" if use_file else "primary")
-        monkeypatch.setenv("SCAN_CHECK_FILE", "reference.dat" if use_file else "")
+        monkeypatch.setenv("SCAN_CHECK_FILE", "reference.dat")
     if lost_during_inventory:
-        marker = tmp_path / ("reference.dat" if use_file else ".eolab-storage-id")
-        marker.write_text("primary")
+        check_file = tmp_path / "reference.dat"
+        check_file.touch()
         publisher = (
             GeoServerRasterPublisher
             if offline == "raster"
@@ -253,7 +238,7 @@ def test_mounted_inventory_runs_once_across_temporary_cleanup_passes(
             Returns:
                 An unregistered layer whose file appears to be missing.
             """
-            marker.unlink()
+            check_file.unlink()
             return ("unregistered",)
 
         candidates = AsyncMock(side_effect=disconnect)

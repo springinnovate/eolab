@@ -1,4 +1,4 @@
-"""Validate the configured scan directories and identify the mounted share."""
+"""Validate the scan directories and check that the mounted share is readable."""
 
 import stat
 from pathlib import Path
@@ -57,44 +57,29 @@ def verify_scan_source(
     mount: Path,
     relative_paths: tuple[Path, ...],
     *,
-    expected_id: str,
     check_file: str,
 ) -> None:
-    """Require every configured share check before scanning or removing data.
+    """Read the configured file and verify the scan folders before cleanup.
 
     Args:
         mount: Read-only source root.
         relative_paths: Configured directories to check on the live mount.
-        expected_id: Expected contents of the share marker, or empty to skip it.
-        check_file: Validated mount-relative file to read, or empty to skip it.
+        check_file: Validated path relative to the mount. An empty file is valid.
 
     Raises:
-        OSError: If a check fails. The public error omits the source ID, private
-            file path, mount path and underlying filesystem details.
+        OSError: If a check fails. The public error omits private paths and
+            underlying filesystem details.
     """
     try:
-        if check_file:
-            path = mount.resolve(strict=True) / check_file
-            if path.resolve(strict=True) != path or not stat.S_ISREG(
-                path.lstat().st_mode
-            ):
-                raise ValueError("Expected a regular file without symbolic links")
-            # A cached directory entry alone cannot establish read access.
-            with path.open("rb", buffering=0) as stream:
-                stream.read(1)
-        if expected_id:
-            marker = mount / ".eolab-storage-id"
-            if not stat.S_ISREG(marker.lstat().st_mode):
-                raise ValueError("Expected a regular source marker")
-            expected = expected_id.encode("ascii")
-            with marker.open("rb") as stream:
-                # Allow LF or CRLF and read one extra byte to reject a prefix.
-                value = stream.read(len(expected) + 3)
-            if value not in (expected, expected + b"\n", expected + b"\r\n"):
-                raise ValueError("Unexpected source marker")
+        path = mount.resolve(strict=True) / check_file
+        if path.resolve(strict=True) != path or not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError("Expected a regular file without symbolic links")
+        # Test read access without loading the dataset. EOF is valid for a marker.
+        with path.open("rb", buffering=0) as stream:
+            stream.read(1)
         validate_scan_directories(mount, relative_paths, check_filesystem=True)
     except (OSError, RuntimeError, ValueError) as error:
         raise OSError(
-            "Cannot verify the Catalog source. Check the mounted share, the "
-            "configured files and the scan folders, then scan again."
+            "Cannot verify the Catalog source. Check that the share is mounted "
+            "and the check file and scan folders are readable, then scan again."
         ) from error
