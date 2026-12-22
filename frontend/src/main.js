@@ -3494,8 +3494,10 @@ async function initializeCatalog(
         const upload = layer.sourceOrigin === "upload" && (raster ? visitorAvailability.rasterUploads : visitorAvailability.polygonUploads)
             ? (raster ? layer.source : record.adapter.describeSource(record).source).uploadId : null;
         const metadata = layer.source?.kind === "pinnedRaster" ? pins.layers.get(key)?.metadata : null;
-        const jobId = layer.source?.kind === "runArtifact" ? layer.source.jobId : layer.group?.id;
-        const extra = metadata || jobId || upload ? document.createElement("section") : null;
+        // Timeline previews have a job for provenance, but only results in run history have a run group.
+        const historyRunId = layer.group?.id;
+        const provenanceJobId = layer.source?.kind === "runArtifact" ? layer.source.jobId : historyRunId;
+        const extra = metadata || provenanceJobId || upload ? document.createElement("section") : null;
         const actions = [];
         /** Bind commands to the retained record, even when another copy becomes current.
          * @param {string} label Command label.
@@ -3529,7 +3531,7 @@ async function initializeCatalog(
             inspectDataset(item, () => button, layer.label, true, false);
         }, "catalog", true);
         if (upload) addAction("Manage upload", () => dataSources.open("uploads", upload), "file", true);
-        if (jobId) addAction("View run", () => openProducingRun(jobId), "calculate", true);
+        if (historyRunId) addAction("View run", () => openProducingRun(historyRunId), "calculate", true);
         const overview = createLayerOverview(document, layer, actions,
             item ? sourceActions.describe(item).filename : null,
             item?.properties["eolab:metadata"]?.description ?? item?.properties.description, extra);
@@ -3548,7 +3550,7 @@ async function initializeCatalog(
         });
         catalogPaneControls.refreshLayer(mapLayerController.snapshots());
         if (upload) void showUploadDetails(extra, upload, raster, signal);
-        if (metadata || jobId) void showLayerProvenance(extra, jobId, metadata, signal);
+        if (metadata || provenanceJobId) void showLayerProvenance(extra, provenanceJobId, metadata, signal);
     }
 
     catalogCopy.addEventListener("change", () => updateCatalogMapAction(catalogState.selectedItem));
