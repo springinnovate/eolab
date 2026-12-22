@@ -150,6 +150,7 @@ class Settings:
         geoserver_admin_password: GeoServer administrator password.
         scan_mount_path: Read-only mounted dataset root.
         scan_source_id: Optional expected share identifier for scans and cleanup.
+        scan_check_file: Optional existing file relative to the read-only mount.
         scan_paths_within_mount: Relative mounted directories to scan.
         scan_display_path_prefix: User-facing mounted-source prefix.
         scan_writer_count: Concurrent catalog writers.
@@ -265,6 +266,7 @@ class Settings:
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
     scan_source_id: str = field(default="", repr=False)
+    scan_check_file: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         """Validate the application settings contract.
@@ -419,11 +421,27 @@ class Settings:
                 "SCAN_SOURCE_ID must use 1–128 ASCII letters, digits, dots, "
                 "hyphens or underscores"
             )
+        if self.scan_check_file and (
+            not self.scan_check_file.strip()
+            or not self.scan_check_file.isprintable()
+            or "\\" in self.scan_check_file
+            or ":" in self.scan_check_file
+            or any(part in {"", ".", ".."} for part in self.scan_check_file.split("/"))
+        ):
+            raise ValueError(
+                "SCAN_CHECK_FILE must be a relative file path within the scan mount. "
+                "Use forward slashes between folders."
+            )
         validate_scan_directories(
             self.scan_mount_path,
             self.scan_paths_within_mount,
-            check_filesystem=not self.scan_source_id,
+            check_filesystem=not self.scan_source_protected,
         )
+
+    @property
+    def scan_source_protected(self) -> bool:
+        """Return whether runtime share checks replace startup availability checks."""
+        return bool(self.scan_check_file or self.scan_source_id)
 
     def as_public_dict(self) -> dict[str, object]:
         """Serialize settings for the public browser configuration endpoint.
@@ -636,6 +654,7 @@ def load_settings(
         scan_mount_path=Path(os.environ["SCAN_MOUNT_PATH"]),
         scan_paths_within_mount=tuple(Path(scan_path) for scan_path in scan_paths),
         scan_source_id=os.environ.get("SCAN_SOURCE_ID", ""),
+        scan_check_file=os.environ.get("SCAN_CHECK_FILE", ""),
         scan_display_path_prefix=os.environ["SCAN_DISPLAY_PATH_PREFIX"].strip(),
         scan_writer_count=int(os.environ["SCAN_WRITER_COUNT"]),
         scan_batch_size=int(os.environ["SCAN_BATCH_SIZE"]),

@@ -184,16 +184,26 @@ def test_public_scan_paths_use_the_user_facing_prefix(
 
 
 @pytest.mark.parametrize(
-    "outage",
+    ("outage", "protection"),
     [
-        "empty",
-        "wrong",
-        "missing-folder",
-        "linked-marker",
-        "escaped-folder",
-        "discovery",
-        "lost-during-check",
-        "lost-during-indexing",
+        ("empty", "id"),
+        ("wrong", "id"),
+        ("missing-folder", "id"),
+        ("linked-marker", "id"),
+        ("escaped-folder", "id"),
+        ("discovery", "id"),
+        ("lost-during-check", "id"),
+        ("lost-during-indexing", "id"),
+        ("empty", "file"),
+        ("missing-folder", "file"),
+        ("directory", "file"),
+        ("linked-marker", "file"),
+        ("linked-parent", "file"),
+        ("unreadable", "file"),
+        ("lost-during-check", "file"),
+        ("lost-during-indexing", "file"),
+        ("empty", "both"),
+        ("wrong", "both"),
     ],
 )
 def test_protected_scan_preserves_catalog_until_source_recovers(
@@ -203,6 +213,7 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
     tmp_path: Path,
     version_file_path: Path,
     outage: str,
+    protection: str,
 ) -> None:
     """Keep the last Item across a failed scan and remove it after a healthy retry.
 
@@ -213,14 +224,20 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
         tmp_path: Disposable share and application storage.
         version_file_path: Version used by the application factory.
         outage: Failure at startup, discovery, indexing or removal verification.
+        protection: Check the source ID, an existing file or both.
     """
     root = tmp_path / "share"
     root.mkdir()
     folder = root / "rasters"
     marker = root / ".eolab-storage-id"
     expected = "primary-storage"
+    relative_file = "Reference data/baseline.bin"
+    check_file = root / relative_file
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(root))
-    monkeypatch.setenv("SCAN_SOURCE_ID", expected)
+    use_id = protection in {"id", "both"}
+    use_file = protection in {"file", "both"}
+    monkeypatch.setenv("SCAN_SOURCE_ID", expected if use_id else "")
+    monkeypatch.setenv("SCAN_CHECK_FILE", relative_file if use_file else "")
     monkeypatch.setenv("SCAN_PATHS_WITHIN_MOUNT", '["rasters"]')
     if outage == "escaped-folder":
         outside = tmp_path / "outside"
@@ -228,12 +245,25 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
         folder.symlink_to(outside, target_is_directory=True)
     elif outage != "missing-folder":
         folder.mkdir()
-    if outage == "linked-marker":
+    if use_id:
+        marker.write_text("other-storage" if outage == "wrong" else expected)
+    if use_file:
+        if outage == "linked-parent":
+            outside = tmp_path / "other share"
+            outside.mkdir()
+            check_file.parent.symlink_to(outside, target_is_directory=True)
+        else:
+            check_file.parent.mkdir()
+        check_file.write_bytes(b"\xff\x00\x80")
+    watched = check_file if use_file else marker
+    if outage in {"empty", "linked-marker", "directory"}:
+        watched.unlink()
+    if outage == "directory":
+        watched.mkdir()
+    elif outage == "linked-marker":
         other = tmp_path / "elsewhere"
         other.write_text(expected)
-        marker.symlink_to(other)
-    elif outage != "empty":
-        marker.write_text("other-storage" if outage == "wrong" else expected)
+        watched.symlink_to(other)
     writer = RecordingCatalogWriter()
     database = RecordingCatalogDatabase(writer)
     key = ("eolab-mounted-geotiffs", "geotiff-old")
@@ -276,9 +306,33 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
     )
     with TestClient(create_app(version_file_path, catalog_transport=catalog)) as client:
         assert client.get("/healthz").status_code == 200
-        assert expected not in client.get("/api/config").text
+        public = client.get("/api/config").text
+        assert expected not in public
+        assert relative_file not in public
         with monkeypatch.context() as failure:
-            if outage == "lost-during-indexing":
+            if outage == "unreadable":
+                original_open = Path.open
+
+                def deny_read(path: Path, *args: Any, **kwargs: Any) -> Any:
+                    """Deny the check file while keeping other files readable.
+
+                    Args:
+                        path: File being opened.
+                        *args: Positional open options.
+                        **kwargs: Named open options.
+
+                    Returns:
+                        The original stream for unrelated paths.
+
+                    Raises:
+                        PermissionError: If the existing file cannot be opened.
+                    """
+                    if path == check_file:
+                        raise PermissionError(str(path))
+                    return original_open(path, *args, **kwargs)
+
+                failure.setattr(Path, "open", deny_read)
+            elif outage == "lost-during-indexing":
 
                 def disconnect_before_reading(root: Path) -> bool:
                     """Simulate losing the mount as the metadata reader starts.
@@ -289,7 +343,7 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
                     Returns:
                         Whether a restricted subtree was found.
                     """
-                    (root / ".eolab-storage-id").unlink()
+                    watched.unlink()
                     return False
 
                 failure.setattr(
@@ -309,7 +363,7 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
                         The actual missing-file decision.
                     """
                     missing = check(*args)
-                    marker.unlink()
+                    watched.unlink()
                     return missing
 
                 failure.setattr(reconciliation, "catalog_item_is_missing", disconnect)
@@ -323,20 +377,32 @@ def test_protected_scan_preserves_catalog_until_source_recovers(
         assert database.deleted_batches == []
         assert status["state"] == "failed"
         assert expected not in str(status)
+        assert relative_file not in str(status)
         assert str(root) not in str(status)
         results = client.get(f"/stac/collections/{key[0]}/items")
         assert results.status_code == 200
         assert results.json()["features"][0]["properties"]["title"] == "Annual rainfall"
         if outage == "linked-marker":
-            marker.unlink()
+            watched.unlink()
+        if outage == "directory":
+            watched.rmdir()
+        if outage == "linked-parent":
+            check_file.parent.unlink()
+            check_file.parent.mkdir()
         if outage == "escaped-folder":
             folder.unlink()
-        marker.write_text(expected + "\n")
+        if use_id:
+            marker.write_text(expected + "\n")
+        if use_file:
+            check_file.write_bytes(b"\xff\x00\x80")
         folder.mkdir(exist_ok=True)
         recovered = scan(client)
         assert recovered["state"] == "completed", recovered
         assert recovered["reconciliation"]["removed"] == 1
         assert key not in writer.write_session.items
+        if use_file:
+            assert check_file.read_bytes() == b"\xff\x00\x80"
+            assert marker.exists() == use_id
 
 
 def test_load_settings_reads_scan_operational_limits(
@@ -1601,21 +1667,37 @@ def test_load_settings_rejects_out_of_range_number(
         load_settings(version_file_path)
 
 
-@pytest.mark.parametrize("source_id", ["  ", "one\ntwo", "x" * 129])
-def test_invalid_scan_source_id_cannot_disable_protection(
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("SCAN_SOURCE_ID", "  "),
+        ("SCAN_SOURCE_ID", "one\ntwo"),
+        ("SCAN_SOURCE_ID", "x" * 129),
+        ("SCAN_CHECK_FILE", "  "),
+        ("SCAN_CHECK_FILE", "."),
+        ("SCAN_CHECK_FILE", "dir/../../outside"),
+        ("SCAN_CHECK_FILE", "/outside"),
+        ("SCAN_CHECK_FILE", "C:/outside"),
+        ("SCAN_CHECK_FILE", "dir\\outside"),
+        ("SCAN_CHECK_FILE", "file\nname"),
+    ],
+)
+def test_invalid_scan_source_check_cannot_disable_protection(
     configured_environment: None,
     monkeypatch: pytest.MonkeyPatch,
     version_file_path: Path,
-    source_id: str,
+    name: str,
+    value: str,
 ) -> None:
-    """Reject malformed identifiers to prevent accidental loss of protection.
+    """Reject malformed source checks to prevent accidental loss of protection.
 
     Args:
         configured_environment: Valid baseline deployment.
         monkeypatch: Supply the malformed setting.
         version_file_path: Baked version fixture.
-        source_id: Invalid identifier supplied by an operator.
+        name: Source check setting supplied by the operator.
+        value: Invalid value for that setting.
     """
-    monkeypatch.setenv("SCAN_SOURCE_ID", source_id)
-    with pytest.raises(ValueError, match="SCAN_SOURCE_ID"):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
         load_settings(version_file_path)
