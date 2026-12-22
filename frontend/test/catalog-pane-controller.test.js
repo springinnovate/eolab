@@ -467,9 +467,17 @@ for (const catalogAvailable of [true, false]) {
       "return {select: selectCatalogItem, inspect: inspectRetainedMapLayer};"
     )(...Object.values(dependencies));
     if (catalogAvailable) {
-      select(canopy);
+      const result = new FakeElement({}, fixture.document);
+      result.classList = {add() {}, remove() {}};
+      state.resultViews.set(dependencies.getCatalogItemKey(canopy), {detailsButton: result});
+      select(canopy, result);
       assert.equal(displayedItem, canopy);
       assert.deepEqual(actions, [], "Opening Catalog details must leave the map unchanged");
+      pane.closeCatalogResult();
+      assert.equal(fixture.dock.title, null);
+      select(canopy, null, undefined, "run details");
+      pane.closeCatalogResult();
+      assert.equal(fixture.dock.title, canopy.id, "a matching result does not make the Catalog the opener");
       pane.close();
     }
     opener.focus();

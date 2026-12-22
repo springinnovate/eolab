@@ -577,6 +577,7 @@ async function initializeCatalog(
         searchText: "",
         selectedButton: null,
         selectedItem: null,
+        selectedFromResult: false,
     };
 
     let visitorAvailability = resolveVisitorControls(isSharedViewer
@@ -2877,6 +2878,7 @@ async function initializeCatalog(
         catalogState.selectedButton?.setAttribute("aria-pressed", "false");
         catalogState.selectedButton = null;
         catalogState.selectedItem = null;
+        catalogState.selectedFromResult = false;
         catalogMapActionStatus.textContent = "";
         updateCatalogMapAction(null);
         catalogPaneControls.close();
@@ -2888,17 +2890,17 @@ async function initializeCatalog(
      * @param {string} destination Name of the return surface.
      * @param {boolean} related Keep the original layer details behind the source.
      * @param {boolean} catalogActions Offer the selected Item's authorized map actions.
-     * @param {boolean} [fromCatalog=false] Dismiss this visit when its search results close.
      * @returns {void}
      */
-    function inspectDataset(item, opener, destination, related, catalogActions, fromCatalog = false) {
+    function inspectDataset(item, opener, destination, related, catalogActions) {
         const presentation = sourceActions.describe(item);
         const content = createDatasetDetails(document, item, catalogState.collectionsDocument?.collections ?? [],
             appGlobalConfiguration.scanDisplayPathPrefix);
         catalogPaneControls.showInspector({
             title: presentation.filename,
             context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
-            content, destination, opener, catalogActions, fromCatalog,
+            content, destination, opener, catalogActions,
+            fromCatalog: catalogActions && catalogState.selectedFromResult,
         }, related);
     }
 
@@ -2924,6 +2926,8 @@ async function initializeCatalog(
         }
         catalogState.selectedButton = itemButton;
         catalogState.selectedItem = item;
+        // A matching row can also exist when a run, AskEO or a layer opened this item.
+        catalogState.selectedFromResult = requestedButton !== null;
         catalogMapActionStatus.textContent = "";
         itemButton?.classList.add("is-selected");
         itemButton?.setAttribute("aria-pressed", "true");
@@ -2934,7 +2938,7 @@ async function initializeCatalog(
             rasterVisualization.activateAnalysis(item);
         }
         updateCatalogMapAction(item);
-        inspectDataset(item, () => returnFocusTarget ?? catalogState.selectedButton, destination, related, true, requestedButton !== null);
+        inspectDataset(item, () => returnFocusTarget ?? catalogState.selectedButton, destination, related, true);
     }
 
     /** Open Map layers at a retained Catalog view without changing its visibility.
