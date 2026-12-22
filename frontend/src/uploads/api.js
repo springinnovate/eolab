@@ -97,11 +97,12 @@ export async function listUploads(fetchImplementation = globalThis.fetch) {
  * Get an upload's metadata using this browser's ownership cookie.
  * @param {string} uploadId Opaque upload identifier from a list or saved map.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] Same-origin HTTP transport.
+ * @param {AbortSignal} [signal] Cancel this metadata read when the caller no longer needs it.
  * @return {Promise<VectorUpload>} Authorized metadata for reopening the layer.
- * @throws {Error} If the upload was deleted, belongs to another browser, or cannot be read.
+ * @throws {Error} If the upload is unavailable, the read fails or the caller cancels it.
  */
-export async function getUpload(uploadId, fetchImplementation = globalThis.fetch) {
-    return requestUploads(`/${encodeURIComponent(uploadId)}`, { method: "GET" }, fetchImplementation);
+export async function getUpload(uploadId, fetchImplementation = globalThis.fetch, signal) {
+    return requestUploads(`/${encodeURIComponent(uploadId)}`, { method: "GET", signal }, fetchImplementation);
 }
 
 /**
@@ -133,11 +134,12 @@ export async function uploadRasterMask(file, name, fetchImplementation = globalT
 /** Return one owned raster's metadata without exposing its server path.
  * @param {string} uploadId Opaque uploaded raster identifier.
  * @param {typeof fetch} [fetchImplementation=globalThis.fetch] Same-origin transport.
+ * @param {AbortSignal} [signal] Cancel this metadata read when the caller no longer needs it.
  * @return {Promise<UploadSummary>} Available raster metadata.
- * @throws {Error} If unavailable or the request fails.
+ * @throws {Error} If the upload is unavailable, the read fails or the caller cancels it.
  */
-export async function getRasterUpload(uploadId, fetchImplementation = globalThis.fetch) {
-    return requestUploads(`/${encodeURIComponent(uploadId)}`, {method: "GET"}, fetchImplementation, "/api/raster-uploads");
+export async function getRasterUpload(uploadId, fetchImplementation = globalThis.fetch, signal) {
+    return requestUploads(`/${encodeURIComponent(uploadId)}`, {method: "GET", signal}, fetchImplementation, "/api/raster-uploads");
 }
 
 /** Delete one owned raster while accepted calculations retain their input.

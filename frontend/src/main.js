@@ -3467,7 +3467,7 @@ async function initializeCatalog(
         }
     }
 
-    /** Load the original file through its owner and discard late responses.
+    /** Load the original file through its owner, cancel retired reads and discard late responses.
      * @param {HTMLElement} section Private file details for this copy.
      * @param {string} uploadId Opaque upload identity.
      * @param {boolean} raster Request the raster summary instead of a vector schema.
@@ -3480,7 +3480,8 @@ async function initializeCatalog(
         message.textContent = "Loading file details…";
         section.append(message);
         try {
-            const upload = await (raster ? getRasterUpload(uploadId) : getUpload(uploadId));
+            const readUpload = raster ? getRasterUpload : getUpload;
+            const upload = await readUpload(uploadId, undefined, signal);
             if (!signal.aborted) section.replaceChildren(createUploadDetails(document, upload));
         } catch (error) {
             if (!signal.aborted) message.textContent = `File details unavailable. ${error.message}`;
