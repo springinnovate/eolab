@@ -10,11 +10,12 @@ import { SavedMapViewLocalStorage } from "../src/saved-map-view/local-storage.js
  * @param {number} status Configuration response status.
  * @param {string} [url="https://viewer.example/"] Browser URL before startup.
  * @param {string} [appTitle="Test"] Site name returned by the configuration endpoint.
+ * @param {(signal:AbortSignal)=>Promise<Response>} [fetchSettings] Simulate a delayed response or incomplete body.
  * @return {{start:()=>Promise<void>,release:()=>void,calls:Object[],browser:EventTarget,location:URL,
  * element:(selector:string)=>EventTarget & {selector:string,hidden:boolean,textContent:string}}}
  * Startup, browser navigation boundary, visible controls and observations.
  */
-function startup(sharedViewer, status = 200, url = "https://viewer.example/", appTitle = "Test") {
+function startup(sharedViewer, status = 200, url = "https://viewer.example/", appTitle = "Test", fetchSettings) {
     const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
     const configurationStart = source.indexOf("async function loadAppGlobalConfiguration()");
     const configurationEnd = source.indexOf("\n/**", configurationStart);
@@ -53,6 +54,7 @@ function startup(sharedViewer, status = 200, url = "https://viewer.example/", ap
         window: browser,
         fetch: async (url, options) => {
             calls.push({url, options});
+            if (fetchSettings) return fetchSettings(options.signal);
             await pending;
             return new Response(JSON.stringify({appTitle, appVersion: "0.9.0-10-gabcdef0"}), {status});
         },
@@ -131,9 +133,12 @@ for (const sharedViewer of [false, true]) {
         const {start, release, calls, element} = startup(sharedViewer);
         const running = start();
         assert.equal(calls.length, 1);
-        assert.deepEqual(calls[0], {url: "/api/config", options: {
+        const {signal, ...options} = calls[0].options;
+        assert.ok(signal instanceof AbortSignal);
+        assert.equal(calls[0].url, "/api/config");
+        assert.deepEqual(options, {
             headers: {Accept: "application/json"}, credentials: "same-origin", cache: "no-store",
-        }});
+        });
         await Promise.resolve();
         assert.equal(calls.length, 1);
         release();
@@ -162,6 +167,66 @@ for (const sharedViewer of [false, true]) {
     });
 }
 
+for (const stage of ["Web Lock", "response headers", "response body"]) {
+    test(`a stalled settings request at ${stage} offers Reload map and never starts tools`, async t => {
+        const deadline = new AbortController();
+        const timeout = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+        const pending = Promise.withResolvers();
+        /** Simulate a queued lock or fetch that waits until the browser cancels it.
+         * @param {AbortSignal} signal Startup deadline.
+         * @return {Promise<Response>} Pending work.
+         * @throws {DOMException} When the wait is cancelled.
+         */
+        const wait = signal => {
+            signal?.addEventListener("abort", () => pending.reject(signal.reason), {once: true});
+            return pending.promise;
+        };
+        const url = "https://viewer.example/maps/survey?layer=rainfall";
+        const h = startup(true, 200, url, "Test", async signal => {
+            if (stage === "response headers") return wait(signal);
+            const body = new ReadableStream({
+                /** @param {ReadableStreamDefaultController} stream Await the final bytes or cancellation. @return {void} */
+                start(stream) { wait(signal).catch(error => stream.error(error)); },
+            });
+            return new Response(body);
+        });
+        if (stage === "Web Lock") {
+            h.browser.navigator.locks = {request: (_name, {signal}) => wait(signal)};
+        }
+        const running = h.start();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(h.element("#retry-map-startup").hidden, true);
+        deadline.abort(new DOMException("Timed out", "TimeoutError"));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(h.element("#retry-map-startup").hidden, false, "a stalled startup must offer recovery");
+        await running;
+        assert.deepEqual(timeout.mock.calls.map(call => call.arguments), [[15000]]);
+        timeout.mock.restore();
+        assert.equal(h.element("#app").hidden, true);
+        assert.deepEqual(h.calls.map(call => call.url), stage === "Web Lock" ? [] : ["/api/config"]);
+        h.element("#retry-map-startup").dispatchEvent(new Event("click"));
+        assert.equal(h.calls.at(-1).reload, url);
+        const retry = startup(true, 200, h.calls.at(-1).reload);
+        retry.release();
+        await retry.start();
+        assert.equal(retry.element("#app").hidden, false);
+        assert.equal(retry.calls.filter(call => call.features).length, 1);
+    });
+}
+
+test("settings delivered after the startup deadline cannot initialize the map", async t => {
+    const deadline = new AbortController();
+    t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    const h = startup(false);
+    const running = h.start();
+    deadline.abort();
+    h.release();
+    await running;
+    assert.equal(h.element("#app").hidden, true);
+    assert.equal(h.element("#retry-map-startup").hidden, false);
+    assert.equal(h.calls.length, 1);
+});
+
 test("two tabs wait for the first configuration response before sending the next request", async () => {
     const first = startup(false);
     const second = startup(true);
@@ -169,11 +234,16 @@ test("two tabs wait for the first configuration response before sending the next
     const locks = {
         /** Queue callbacks from both tabs that request the same exclusive lock.
          * @param {string} name Origin-scoped lock name.
+         * @param {{signal:AbortSignal}} options Deadline for waiting on an earlier tab.
          * @param {()=>Promise<Response>} acquire Request to run while holding the lock.
          * @return {Promise<Response>} Result of this tab's configuration request.
+         * @throws {Error} If the deadline expires or the request fails.
          */
-        request(name, acquire) {
-            const held = (queues.get(name) ?? Promise.resolve()).then(acquire);
+        request(name, {signal}, acquire) {
+            const held = (queues.get(name) ?? Promise.resolve()).then(() => {
+                signal.throwIfAborted();
+                return acquire();
+            });
             queues.set(name, held.catch(() => {}));
             return held;
         },

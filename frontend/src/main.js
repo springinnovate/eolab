@@ -231,22 +231,26 @@ let basemapControl = null;
  * Load application settings and establish the browser's private ownership cookies.
  * Browsers with Web Locks serialize this request across tabs until the cookie
  * headers arrive. Each tab can then load history and use features independently.
+ * One 15-second deadline covers the lock wait, response headers and settings body.
  *
  * @return {Promise<AppGlobalConfiguration>} The application settings.
- * @throws {Error} If the settings request fails or returns unreadable JSON.
+ * @throws {Error} If startup times out, the request fails or the JSON is unreadable.
  */
 async function loadAppGlobalConfiguration() {
+    const signal = AbortSignal.timeout(15000);
     /** Fetch the settings and let the browser apply the server's cookie headers.
      * @return {Promise<Response>} Same-origin configuration response.
+     * @throws {Error} If the request fails or the startup deadline expires.
      */
     const requestConfiguration = () => fetch("/api/config", {
         headers: { Accept: "application/json" },
         credentials: "same-origin",
         cache: "no-store",
+        signal,
     });
     const locks = window.navigator.locks;
     const configurationResponse = await (locks
-        ? locks.request("eolab-browser-startup", requestConfiguration)
+        ? locks.request("eolab-browser-startup", {signal}, requestConfiguration)
         : requestConfiguration());
 
     if (!configurationResponse.ok) {
@@ -255,7 +259,9 @@ async function loadAppGlobalConfiguration() {
         );
     }
 
-    return configurationResponse.json();
+    const configuration = await configurationResponse.json();
+    signal.throwIfAborted();
+    return configuration;
 }
 
 /**
