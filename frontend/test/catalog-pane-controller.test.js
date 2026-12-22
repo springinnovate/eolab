@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
+import { describeLayerSource } from "../src/map-layers/layer-stack-view.js";
+import { RasterPins } from "../src/raster/pins.js";
 import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
 import { getRasterUpload, getUpload } from "../src/uploads/api.js";
 
@@ -218,7 +220,10 @@ test("Back follows a renamed copy, restoring provenance, focus and scroll. Remov
   const source = new FakeElement({}, document);
   const updates = [], visible = [];
   const copy = {title: "Change", context: "Result", destination: "Map layers", content: {}, opener: () => row,
-    layerKey: "copy", onVisibility: shown => visible.push(shown), update: (layer, position) => updates.push([layer.visible, position])};
+    layerKey: "copy", onVisibility: shown => visible.push(shown), update: (layer, position) => {
+      updates.push([layer.visible, position]);
+      return "Result";
+    }};
   const dataset = {title: "Canopy", context: "Dataset", content: {}, opener: () => source};
   const signal = pane.showInspector(copy);
   inspectorBody.scrollTop = 302;
@@ -546,5 +551,59 @@ for (const catalogAvailable of [true, false]) {
       assert.deepEqual(actions.slice(3), [["zoom", canopy], ["style", canopy], ["add", canopy]]);
     }
     assert.equal(dependencies.mapLayerController.getRecord(layer.key).item, parcels);
+  });
+}
+
+for (const visit of ["open", "suspended", "source"]) {
+  test(`publishing a saved raster refreshes its ${visit} layer visit without losing provenance`, async () => {
+    const {document, pane, dock, inspectorPane} = createCatalogPaneFixture();
+    document.createElement = () => new FakeElement({}, document);
+    const context = document.querySelector("#catalog-item-context");
+    const records = new Map(), provenance = [];
+    const pins = new RasterPins({changed() {}, display: async (raster, _lifecycle, {key}) => {
+      const record = {entry: {key}, raster};
+      records.set(key, record);
+      return record;
+    }});
+    const metadata = {name: "Rain", detail: "July", kind: "observation", grid: {}};
+    const pin = {metadata, pinId: "a".repeat(32), shared: false};
+    const other = {metadata, pinId: "b".repeat(32), shared: false};
+    await pins.add(pin, {});
+    await pins.add(other, {});
+    const mapLayerController = {
+      getRecord: key => records.get(key),
+      snapshots: () => Array.from(records, ([key, {raster}]) => ({...raster, key, datasetKind: "raster"})),
+    };
+    const dependencies = {document, mapLayerController, pins, describeLayerSource, catalogPaneControls: pane,
+      isSharedViewer: false, createLayerActionIcon: () => null, onLayerInspectionChange() {},
+      mapLayerStackView: {setInspectedLayer() {}}, createLayerOverview: () => ({element: {}, update() {}}),
+      showLayerProvenance: (_section, _job, metadata, signal) => provenance.push({metadata, signal})};
+    const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+    const start = source.indexOf("    function inspectRetainedMapLayer(");
+    const inspect = new Function(...Object.keys(dependencies),
+      source.slice(start, source.indexOf("    catalogCopy.addEventListener", start)) + "\nreturn inspectRetainedMapLayer;"
+    )(...Object.values(dependencies));
+    inspect(mapLayerController.snapshots()[0], {opener: () => null});
+    assert.equal(context.textContent, "Layer details · Saved · Private");
+    Object.assign(other, {shared: true, pinId: "c".repeat(32)});
+    pane.refreshLayer(mapLayerController.snapshots());
+    assert.equal(context.textContent, "Layer details · Saved · Private", "another copy has the same title");
+    if (visit === "source") pane.showInspector({title: "Rain", context: "Dataset details", content: {},
+      opener: () => null}, true);
+    if (visit === "suspended") pane.suspend();
+    Object.assign(pin, {shared: true, pinId: "d".repeat(32)});
+    pane.refreshLayer(mapLayerController.snapshots());
+    if (visit === "source") {
+      assert.equal(context.textContent, "Dataset details");
+      dock.back();
+    }
+    if (visit === "suspended") {
+      assert.equal(inspectorPane.hidden, true);
+      document.querySelector("#map-inspection-tab-details").dispatchEvent(new Event("click"));
+    }
+    assert.equal(context.textContent, "Layer details · Raster · From published map");
+    assert.equal(provenance.length, 1);
+    assert.equal(provenance[0].metadata, metadata);
+    assert.equal(provenance[0].signal.aborted, false);
   });
 }

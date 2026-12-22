@@ -12,7 +12,7 @@
  * @property {boolean} [fromCatalog] The visit originated in the Add data search results.
  * @property {string} [layerKey] Retained copy to follow across renames and reordering.
  * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot)=>boolean} [matches] Check whether the layer still refers to this result.
- * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot,position:number)=>void} [update] Refresh copy properties.
+ * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot,position:number)=>string} [update] Refresh copy properties and return the current type and origin for the heading.
  */
 
 /** Bind the workspace inspector and retain the originating copy while reading its source.
@@ -171,6 +171,7 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
             if (current?.fromCatalog) close();
         },
         /** Update only the inspected copy. Removal retires its return path and actions.
+         * Refresh the name and origin even while reading the copy's source.
          * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} layers Current drawing order.
          * @return {void}
          */
@@ -182,8 +183,9 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
                 return close(pane.contains(doc.activeElement));
             }
             const layer = layers[index];
-            visit.update(layer, index + 1);
-            if (visit.title === layer.label) return;
+            const layerContext = visit.update(layer, index + 1);
+            if (visit.title === layer.label && visit.context === layerContext) return;
+            visit.context = layerContext;
             visit.title = layer.label;
             if (parent) current.destination = layer.label;
             updateHeading();
