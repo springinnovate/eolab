@@ -577,6 +577,7 @@ async function initializeCatalog(
         searchText: "",
         selectedButton: null,
         selectedItem: null,
+        selectedFromResult: false,
     };
 
     let visitorAvailability = resolveVisitorControls(isSharedViewer
@@ -2879,6 +2880,7 @@ async function initializeCatalog(
         catalogState.selectedButton?.setAttribute("aria-pressed", "false");
         catalogState.selectedButton = null;
         catalogState.selectedItem = null;
+        catalogState.selectedFromResult = false;
         catalogMapActionStatus.textContent = "";
         updateCatalogMapAction(null);
         catalogPaneControls.close();
@@ -2900,6 +2902,7 @@ async function initializeCatalog(
             title: presentation.filename,
             context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
             content, destination, opener, catalogActions,
+            fromCatalog: catalogActions && catalogState.selectedFromResult,
         }, related);
     }
 
@@ -2925,6 +2928,8 @@ async function initializeCatalog(
         }
         catalogState.selectedButton = itemButton;
         catalogState.selectedItem = item;
+        // A matching row can also exist when a run, AskEO or a layer opened this item.
+        catalogState.selectedFromResult = requestedButton !== null;
         catalogMapActionStatus.textContent = "";
         itemButton?.classList.add("is-selected");
         itemButton?.setAttribute("aria-pressed", "true");
@@ -3762,7 +3767,7 @@ async function startApplication() {
         invalidateMapSize: () => leafletMap.invalidateSize(),
         onCatalogChange: open => {
             if (open) catalogPaneControls.suspend();
-            else catalogPaneControls.close();
+            else catalogPaneControls.closeCatalogResult();
         },
         onPanelVisibility: visible => {
             if (!visible) catalogPaneControls.suspend();

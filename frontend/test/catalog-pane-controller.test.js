@@ -264,6 +264,40 @@ test("Back follows a renamed copy, restoring provenance, focus and scroll. Remov
   assert.equal(inspectorPane.hidden, true);
 });
 
+test("closing Add data only dismisses details opened from its own search results", () => {
+  const {pane, document, dock, inspectorBody, inspectorPane} = createCatalogPaneFixture();
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const layout = source.slice(source.indexOf("onCatalogChange: open =>"), source.indexOf("onPanelVisibility: visible =>"));
+  const toggle = new Function("catalogPaneControls", "return ({" + layout + "}).onCatalogChange;")(pane);
+  const opener = () => new FakeElement({}, document);
+  for (const nested of [false, true]) {
+    const signal = pane.showInspector({layerKey: "copy", title: "Change", destination: "Map layers", opener});
+    inspectorBody.scrollTop = 210;
+    if (nested) pane.showInspector({title: "Rain", opener, catalogActions: true}, true);
+    toggle(true);
+    toggle(false);
+    assert.equal(signal.aborted, false, "closing the Catalog must not retire a layer");
+    assert.equal(inspectorPane.hidden, true);
+    assert.equal(dock.title, nested ? "Rain" : "Change");
+    document.querySelector("#map-inspection-tab-details").dispatchEvent(new Event("click"));
+    if (nested) dock.back();
+    assert.equal(dock.destination, "Map layers");
+    assert.equal(inspectorBody.scrollTop, 210);
+    dock.back();
+    assert.equal(signal.aborted, true);
+  }
+  const runSource = pane.showInspector({title: "Rain", destination: "run details", opener, catalogActions: true});
+  toggle(true);
+  toggle(false);
+  assert.equal(runSource.aborted, false);
+  toggle(true);
+  const result = pane.showInspector({title: "Rain", destination: "Catalog", opener, catalogActions: true, fromCatalog: true});
+  assert.equal(runSource.aborted, true);
+  toggle(false);
+  assert.equal(result.aborted, true);
+  assert.equal(dock.title, null);
+});
+
 test("choosing a new subject replaces the previous visit and its related return path", () => {
   const {pane, dock, document} = createCatalogPaneFixture();
   const opener = () => null;
@@ -441,9 +475,17 @@ for (const catalogAvailable of [true, false]) {
       "return {select: selectCatalogItem, inspect: inspectRetainedMapLayer};"
     )(...Object.values(dependencies));
     if (catalogAvailable) {
-      select(canopy);
+      const result = new FakeElement({}, fixture.document);
+      result.classList = {add() {}, remove() {}};
+      state.resultViews.set(dependencies.getCatalogItemKey(canopy), {detailsButton: result});
+      select(canopy, result);
       assert.equal(displayedItem, canopy);
       assert.deepEqual(actions, [], "Opening Catalog details must leave the map unchanged");
+      pane.closeCatalogResult();
+      assert.equal(fixture.dock.title, null);
+      select(canopy, null, undefined, "run details");
+      pane.closeCatalogResult();
+      assert.equal(fixture.dock.title, canopy.id, "a matching result does not make the Catalog the opener");
       pane.close();
     }
     opener.focus();
