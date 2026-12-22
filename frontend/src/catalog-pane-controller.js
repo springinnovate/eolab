@@ -17,11 +17,12 @@
 /** Bind the workspace inspector and retain the originating copy while reading its source.
  * @param {Document} doc Workbench document.
  * @param {(title:string|null)=>void} setTitle Publish the retained title to Open views, or null after dismissal.
+ * @param {()=>void} showMapPanel Restore the originating list before revealing details and focusing its heading.
  * @returns {{showInspector:(visit:DetailsVisit,related?:boolean)=>AbortSignal,
  * close:(moveFocus?:boolean)=>void, suspend:()=>void,
  * refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
  */
-export function initializeCatalogPaneControls(doc, setTitle) {
+export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
     const backButton = doc.querySelector("#catalog-details-back");
     const expand = doc.querySelector("#expand-catalog-details");
     const pane = doc.querySelector("#catalog-item-inspector");
@@ -64,12 +65,13 @@ export function initializeCatalogPaneControls(doc, setTitle) {
         (parent ?? current).onVisibility?.(false);
     }
 
-    /** Show the retained visit, keeping focus in the list during layer navigation.
+    /** Restore the map panel and visit, keeping focus in the list during layer navigation.
      * @param {boolean} [keepFocus=false] Skip moving focus to the heading.
      * @returns {void}
      */
     function reveal(keepFocus = false) {
         if (pane.hidden) {
+            showMapPanel();
             pane.hidden = false;
             (parent ?? current).onVisibility?.(true);
         }

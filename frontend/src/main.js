@@ -3748,7 +3748,9 @@ async function startApplication() {
     }, () => mapInspection.showSettings());
     bindPanelFadeSettings(document.querySelector("#app"), workspace?.fading ?? new SavedMapViewLocalStorage(null));
     const leafletMap = initializeMap(appGlobalConfiguration);
-    const catalogPaneControls = initializeCatalogPaneControls(document, title => mapInspection.setDetailsTitle(title));
+    const catalogPaneControls = initializeCatalogPaneControls(document,
+        title => mapInspection.setDetailsTitle(title),
+        () => layoutController.setControlPanelCollapsed(false));
     const layoutController = new EomapLayoutController({
         documentContext: document,
         schedule: window.setTimeout.bind(window),

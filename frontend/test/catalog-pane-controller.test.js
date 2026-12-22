@@ -90,7 +90,7 @@ function createCatalogPaneFixture() {
     back: () => document.querySelector("#catalog-details-back").dispatchEvent(new Event("click")),
     get destination() { return document.querySelector("#catalog-details-back").textContent.slice("Back to ".length); },
   };
-  const pane = initializeCatalogPaneControls(document, title => { dock.title = title; });
+  const pane = initializeCatalogPaneControls(document, title => { dock.title = title; }, () => { layout.inert = false; });
   return {closeItemDetails, content, document, dock, inspectorBody, inspectorHeading, inspectorPane, layout, pane,
     resultsBody: new FakeElement({}, document)};
 }
@@ -188,6 +188,11 @@ test("Back restores the Catalog row and cancels pending work without resetting s
   assert.equal(inspectorPane.dataset.catalogActions, "true");
   assert.equal(document.activeElement, inspectorHeading);
   assert.equal(inspectorBody.scrollTop, 0);
+  layout.inert = true;
+  pane.suspend();
+  document.querySelector("#map-inspection-tab-details").dispatchEvent(new Event("click"));
+  assert.equal(layout.inert, false, "resuming details restores the panel containing the Catalog result");
+  assert.equal(document.activeElement, inspectorHeading);
   const expand = document.querySelector("#expand-catalog-details");
   expand.dispatchEvent(new Event("click"));
   assert.equal(expand.getAttribute("aria-pressed"), "true");
@@ -207,7 +212,7 @@ test("Back restores the Catalog row and cancels pending work without resetting s
 });
 
 test("Back follows a renamed copy, restoring provenance, focus and scroll. Removal drops both levels", () => {
-  const {document, inspectorBody, content, inspectorPane, pane, dock} = createCatalogPaneFixture();
+  const {document, inspectorBody, content, inspectorPane, pane, dock, layout} = createCatalogPaneFixture();
   let row = new FakeElement({}, document);
   const source = new FakeElement({}, document);
   const updates = [], visible = [];
@@ -220,10 +225,12 @@ test("Back follows a renamed copy, restoring provenance, focus and scroll. Remov
   assert.equal(inspectorBody.scrollTop, 0);
   assert.equal(dock.destination, "Change");
   assert.deepEqual(visible, [true]);
+  layout.inert = true;
   pane.suspend();
   assert.equal(inspectorPane.hidden, true);
   assert.equal(signal.aborted, false);
   document.querySelector("#map-inspection-tab-details").dispatchEvent(new Event("click"));
+  assert.equal(layout.inert, false, "resuming a layer's source restores the panel containing Map layers");
   assert.equal(inspectorPane.hidden, false);
   assert.deepEqual(visible, [true, false, true]);
   pane.refreshLayer([{key: "original"}, {key: "copy", label: "West", visible: false}]);
