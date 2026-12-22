@@ -3752,7 +3752,7 @@ async function startApplication() {
         appGlobalConfiguration = await loadAppGlobalConfiguration();
     } catch {
         document.querySelector("#map-startup-message").textContent =
-            "Couldn’t load the map settings. Check your connection.";
+            "Couldn’t load the map settings. Reload the map to try again.";
         const retry = document.querySelector("#retry-map-startup");
         retry.hidden = false;
         retry.addEventListener("click", () => window.location.reload(), {once: true});
