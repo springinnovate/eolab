@@ -97,7 +97,7 @@ def create_catalog_router(
         return FileResponse(
             attachment.path,
             media_type="application/octet-stream",
-            filename=attachment.path.name,
+            filename=attachment.filename or attachment.path.name,
             content_disposition_type="attachment",
             headers={
                 "Cache-Control": "private, no-store",

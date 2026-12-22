@@ -189,6 +189,8 @@ from eolab_app.routes.vectors import (
 )
 from eolab_app.routes.wms_proxy import create_wms_proxy_router
 from eolab_app.scan_source import verify_scan_source
+from eolab_app.local_data.store import MirrorStore
+from eolab_app.routes.local_data import create_local_data_router
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
     load_settings,
@@ -289,6 +291,12 @@ def create_app(
         ValueError: If an environment value violates the settings contract.
     """
     app_global_configuration = load_settings(version_file_path)
+    local_data_path = app_global_configuration.local_data_path
+    mirror = (
+        MirrorStore(app_global_configuration.scan_mount_path, local_data_path)
+        if local_data_path is not None
+        else None
+    )
     verify_source = (
         partial(
             asyncio.to_thread,
@@ -335,12 +343,15 @@ def create_app(
         app_global_configuration.catalog_internal_url,
         access_rules,
     )
-    raster_source_resolver = MountedRasterResolver(
+    nas_resolver = MountedRasterResolver(
         app_global_configuration.scan_mount_path
     )
+    nas_authorizer = CatalogRasterSourceAuthorizer(raster_catalog, nas_resolver)
     raster_source_authorizer = CatalogRasterSourceAuthorizer(
         raster_catalog,
-        raster_source_resolver,
+        MountedRasterResolver(
+            app_global_configuration.scan_mount_path, local_data_path=local_data_path
+        ),
     )
     published_rasters = PublishedRasterRegistry()
     vector_catalog = StacVectorCatalog(
@@ -490,7 +501,7 @@ def create_app(
         subject_grants=subject_grants,
         catalog_lookup=lookup_item,
         changes=processing_events,
-        model_authorizer=raster_source_authorizer,
+        model_authorizer=nas_authorizer,
         uploads=vector_uploads,
         upload_storage=upload_storage,
         pins=pins,
@@ -574,14 +585,16 @@ def create_app(
 
     raster_publication = RasterPublicationService(
         raster_catalog,
-        raster_source_resolver,
+        nas_resolver,
         GeoServerRasterPublisher(
             geoserver_rest_client,
             app_global_configuration.geoserver_internal_url,
         ),
         published_rasters,
         request_slots,
-        source_access=raster_sources,
+        source_access=RasterSourceAccess(
+            nas_authorizer, source_files, uploads=upload_storage, pins=pins
+        ),
         source_available=processing_service.model_artifact_is_available,
         upload_available=partial(upload_is_available, kind="raster"),
     )
@@ -1000,6 +1013,10 @@ def create_app(
         )
     )
     catalog_database = PgStacCatalogDatabase()
+    if mirror is not None:
+        application.include_router(
+            create_local_data_router(mirror, app_global_configuration.admin_password)
+        )
 
     async def get_catalog_attachment(
         collection_id: str, item_id: str, asset_key: str
@@ -1025,6 +1042,7 @@ def create_app(
         return await asyncio.to_thread(
             resolve_catalog_attachment, asset, app_global_configuration.scan_mount_path,
             guarded_download=guarded,
+            local_data_path=local_data_path if asset_key == "data" else None,
         )
 
     async def get_field_values(query: CatalogVectorFieldValueQuery) -> VectorFieldValuePage | None:
@@ -1205,12 +1223,14 @@ def create_app(
         )
     )
 
-    async def refresh_temporal_items(item_keys: tuple[tuple[str, str], ...]) -> None:
-        """Invalidate analysis caches and temporal layers after explicit Catalog writes.
+    async def catalog_items_updated(item_keys: tuple[tuple[str, str], ...]) -> None:
+        """Enqueue local copies and refresh temporal consumers after Catalog writes.
 
         Args:
             item_keys: Collection and Item IDs written or retired by the scan.
         """
+        if mirror is not None:
+            await mirror.items_written(item_keys)
         await raster_statistics_service.invalidate_temporal_items(item_keys)
         await raster_publication.invalidate_temporal_items(item_keys)
 
@@ -1237,7 +1257,8 @@ def create_app(
         item_finalizer=CompositeDatasetItemFinalizer((
             vector_assessment_finalizer,
         )),
-        items_updated=refresh_temporal_items,
+        items_updated=catalog_items_updated,
+        scan_completed=mirror.scan_completed if mirror is not None else None,
         verify_source=verify_source,
         catalog_changes=access_rules.writing,
         reconciler=MissingItemReconciler(

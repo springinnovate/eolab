@@ -225,7 +225,13 @@ For local use, see the [Compose override](docker-compose.local.yml) and [environ
 
 Keep the file on the NAS only. EOLab checks that it can read the file, reads at most one byte and never writes to the share. The contents can be anything. Another share with the same path could pass the check, so choose a path unique to this NAS.
 
-With protection enabled, the app can start and search the saved Catalog while scan folders are unavailable. Docker still needs the read-only mount. Opening data requires the source files. If the check file or a scan folder is unavailable, EOLab suspends scans and cleanup of mounted GeoServer layers. Restore access or update the setting and redeploy, then choose **Scan folders** in **Catalog & rendering**.
+With protection enabled, the app can start and search the saved Catalog while scan folders are unavailable. Docker still needs the read-only mount. If the check file or a scan folder is unavailable, EOLab suspends scans and cleanup of mounted GeoServer layers. Restore access or update the setting and redeploy, then choose **Scan folders** in **Catalog & rendering**.
+
+**Keep standalone GeoTIFFs and COGs locally.** Leave `EOLAB_LOCAL_DATA_PATH` empty for NAS-only operation. To enable copying, configure `EOLAB_SCAN_CHECK_FILE` as above and set `EOLAB_LOCAL_DATA_PATH` to the absolute host path of a dedicated local directory. Pre-create it with write access for the image's `eolab` user. Keep it separate from the scan mount and other deployments, including through bind mounts and symlinks. Allow space for the Catalog, previous versions and a transfer in progress.
+
+After deployment, the worker checks the saved Catalog and copies one file at a time. New scans queue files as batches are saved. Analysis and authorized downloads use complete copies of the current version even during an outage. They use the NAS while a copy is missing or incomplete. Scans, GeoServer, Processing and multi-file datasets still require the NAS. Removing an item from the Catalog stops access to its copy. Old copies stay on disk.
+
+With [administration enabled](.env.example), sign in as `admin` using HTTP Basic authentication. Read `GET /api/admin/local-data` for file and byte counts, disk space, recent failures and the last healthy scan. Failed copies retry after five minutes. To repair missing files or retry sooner, send `POST /api/admin/local-data/resync` on the same site with the header `X-EOLab-Admin: 1`. A 202 response queues the request. Resync reuses the saved Catalog. If the NAS contents changed, use **Scan folders** first.
 
 To limit AskEO spending, set `EOLAB_ASK_CALLS_PER_QUESTION` in the [deployment environment](.env.example) and redeploy the app. Each request to OpenAI counts, including the final answer. A limit of 25 allows up to 24 tool calls. The access key’s minute and daily limits and the site’s daily limit still apply, so a question can stop sooner.
 

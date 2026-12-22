@@ -110,6 +110,7 @@ def build_image(
                     for filename in (
                         "0010_catalog_access_keys.sql",
                         "0011_ask_usage.sql",
+                        "0012_local_data.sql",
                     )
                 ]
                 paths += list((ROOT / "tests").rglob("*.py"))

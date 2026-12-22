@@ -1672,3 +1672,31 @@ def test_invalid_scan_check_file_cannot_disable_protection(
     monkeypatch.setenv("SCAN_CHECK_FILE", value)
     with pytest.raises(ValueError, match="SCAN_CHECK_FILE"):
         load_settings(version_file_path)
+
+
+def test_local_data_requires_check_file_and_separate_roots(
+    configured_environment: None,
+    monkeypatch: pytest.MonkeyPatch,
+    version_file_path: Path,
+    tmp_path: Path,
+) -> None:
+    """Reject overlap even when Compose gives the mounts distinct internal paths.
+
+    Args:
+        configured_environment: Valid NAS-only settings.
+        monkeypatch: Supply the storage settings for each deployment.
+        version_file_path: Baked application version.
+        tmp_path: Isolated path prefix for the simulated storage roots.
+    """
+    assert load_settings(version_file_path).local_data_path is None
+    mount = tmp_path / "nas"
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(mount))
+    monkeypatch.setenv("LOCAL_DATA_PATH", str(tmp_path / "mirror"))
+    with pytest.raises(ValueError, match="SCAN_CHECK_FILE"):
+        load_settings(version_file_path)
+    monkeypatch.setenv("SCAN_CHECK_FILE", ".eolab-check")
+    monkeypatch.setenv("SCAN_HOST_PATH", str(mount))
+    for invalid in (mount, mount / "child", mount.parent, "relative", mount / ".." / "data"):
+        monkeypatch.setenv("LOCAL_HOST_PATH", str(invalid))
+        with pytest.raises(ValueError, match="separate absolute paths"):
+            load_settings(version_file_path)

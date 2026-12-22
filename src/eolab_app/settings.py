@@ -1,6 +1,5 @@
 """Load and validate EOLab application settings from the environment."""
 
-import json
 import math
 import os
 import re
@@ -13,7 +12,12 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
 )
-from eolab_app.scan_source import validate_scan_directories
+from eolab_app.scan_source import (
+    local_data_from_environment,
+    scan_directories_from_environment,
+    validate_check_file,
+    validate_scan_directories,
+)
 
 APPLICATION_VERSION_PATH = Path("/app/version")
 
@@ -150,6 +154,7 @@ class Settings:
         geoserver_admin_password: GeoServer administrator password.
         scan_mount_path: Read-only mounted dataset root.
         scan_check_file: Optional existing file relative to the read-only mount.
+        local_data_path: Optional read-only mount for synchronized GeoTIFFs.
         scan_paths_within_mount: Relative mounted directories to scan.
         scan_display_path_prefix: User-facing mounted-source prefix.
         scan_writer_count: Concurrent catalog writers.
@@ -265,6 +270,7 @@ class Settings:
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
     scan_check_file: str = field(default="", repr=False)
+    local_data_path: Path | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Validate the application settings contract.
@@ -412,17 +418,8 @@ class Settings:
                 raise ValueError(
                     f"{environment_variable_name} must be greater than zero"
                 )
-        if self.scan_check_file and (
-            not self.scan_check_file.strip()
-            or not self.scan_check_file.isprintable()
-            or "\\" in self.scan_check_file
-            or ":" in self.scan_check_file
-            or any(part in {"", ".", ".."} for part in self.scan_check_file.split("/"))
-        ):
-            raise ValueError(
-                "SCAN_CHECK_FILE must be a relative file path within the scan mount. "
-                "Use forward slashes between folders."
-            )
+        if self.scan_check_file:
+            validate_check_file(self.scan_check_file)
         validate_scan_directories(
             self.scan_mount_path,
             self.scan_paths_within_mount,
@@ -551,11 +548,7 @@ def load_settings(
         KeyError: If a required environment variable is missing.
         ValueError: If a setting violates its type or range contract.
     """
-    scan_paths = json.loads(os.environ["SCAN_PATHS_WITHIN_MOUNT"])
-    if not isinstance(scan_paths, list) or not all(
-        isinstance(scan_path, str) and scan_path for scan_path in scan_paths
-    ):
-        raise ValueError("SCAN_PATHS_WITHIN_MOUNT must be a JSON array of paths")
+    scan_paths = scan_directories_from_environment()
 
     raw_upload_max_bytes = os.environ.get("VECTOR_UPLOAD_MAX_BYTES", "").strip()
     try:
@@ -638,7 +631,8 @@ def load_settings(
         geoserver_admin_user=os.environ["GEOSERVER_ADMIN_USER"].strip(),
         geoserver_admin_password=os.environ["GEOSERVER_ADMIN_PASSWORD"],
         scan_mount_path=Path(os.environ["SCAN_MOUNT_PATH"]),
-        scan_paths_within_mount=tuple(Path(scan_path) for scan_path in scan_paths),
+        scan_paths_within_mount=scan_paths,
+        local_data_path=local_data_from_environment(),
         scan_check_file=os.environ.get("SCAN_CHECK_FILE", ""),
         scan_display_path_prefix=os.environ["SCAN_DISPLAY_PATH_PREFIX"].strip(),
         scan_writer_count=int(os.environ["SCAN_WRITER_COUNT"]),

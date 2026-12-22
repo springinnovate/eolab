@@ -52,6 +52,8 @@ class PathSelectionTests(unittest.TestCase):
             ("src/eolab_app/drawings/store.py", FULL_PROCESSING),
             ("services/jobs/job_service/app.py", FULL_PROCESSING),
             ("catalog/migrations/0011_ask_usage.sql", FULL_PROCESSING | {"catalog"}),
+            ("catalog/migrations/0012_local_data.sql", FULL_PROCESSING | {"catalog"}),
+            ("src/eolab_app/local_data/worker.py", FULL_PROCESSING),
             ("frontend/src/catalog/catalog-pane.js", {"frontend"}),
             ("frontend/index.html", {"frontend"}),
             ("frontend/src/style.css", {"frontend"}),

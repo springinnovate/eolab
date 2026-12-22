@@ -72,6 +72,7 @@ class ScanManager:
         item_finalizer: DatasetItemFinalizer | None = None,
         reconciler: CatalogReconciler | None = None,
         verify_source: Callable[[], Awaitable[None]] | None = None,
+        scan_completed: Callable[[], Awaitable[None]] | None = None,
         items_updated: (
             Callable[[tuple[tuple[str, str], ...]], Awaitable[None]] | None
         ) = None,
@@ -97,6 +98,7 @@ class ScanManager:
             reconciler: Optional destructive reconciliation collaborator.
             verify_source: Optional check of the expected share and scan folders
                 before discovery and destructive Catalog changes.
+            scan_completed: Optional notification after successful reconciliation.
             items_updated: Optional callback receiving Collection and Item IDs
                 written or retired after successful publication, for refreshing
                 dependent caches.
@@ -132,6 +134,7 @@ class ScanManager:
         self.items_updated = items_updated
         self.catalog_changes = catalog_changes
         self.verify_source = verify_source
+        self.scan_completed = scan_completed
         self.reconciler = reconciler or MissingItemReconciler(
             source_root,
             catalog_database,
@@ -256,6 +259,8 @@ class ScanManager:
                 if self._status.reconciliation.state == "failed":
                     raise OSError(self._status.reconciliation.error)
             await self._invalidate_search_count_cache()
+            if self.scan_completed is not None:
+                await self.scan_completed()
             self._status.state = "completed"
         except asyncio.CancelledError:
             if reconciliation_task is not None:

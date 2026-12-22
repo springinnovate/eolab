@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from eolab_app.raster.local_data import LocalGeoTiff
+
 ASSET_SOURCE_KEY = "eolab:asset-source"
 
 
@@ -41,10 +43,12 @@ class CatalogAttachment:
     """An original local file authorized for download through its catalog identity.
 
     Attributes:
-        path: Canonical file path confined to the configured scan mount.
+        path: Canonical file path confined to the source or local mount.
+        filename: Original name when the file has an opaque storage name.
     """
 
     path: Path
+    filename: str | None = None
 
 
 def get_asset_source_href(asset: dict[str, Any]) -> str | None:
@@ -64,7 +68,11 @@ def get_asset_source_href(asset: dict[str, Any]) -> str | None:
 
 
 def resolve_catalog_attachment(
-    asset: object, scan_mount: Path, *, guarded_download: bool = False
+    asset: object,
+    scan_mount: Path,
+    *,
+    guarded_download: bool = False,
+    local_data_path: Path | None = None,
 ) -> CatalogAttachment:
     """Resolve an admitted local Asset to a downloadable file within its mount.
 
@@ -73,6 +81,7 @@ def resolve_catalog_attachment(
             Only Assets explicitly published with catalog access are admitted.
         scan_mount: Configured read-only root containing the source files.
         guarded_download: The calling catalog boundary authorized this guarded asset.
+        local_data_path: Optional read-only mirror for a primary data asset.
 
     Returns:
         The canonical original file, without reading or hashing its payload.
@@ -97,6 +106,10 @@ def resolve_catalog_attachment(
     href = get_asset_source_href(asset)
     if href is None:
         raise CatalogAttachmentNotFound("This catalog Asset has no valid local file.")
+    if local_data_path is not None:
+        version = LocalGeoTiff.from_asset(scan_mount, asset, href)
+        if version and (local := version.published(local_data_path)):
+            return CatalogAttachment(path=local, filename=version.source.name)
     try:
         mount = scan_mount.resolve(strict=True)
         mount_uri = urlsplit(mount.as_uri())

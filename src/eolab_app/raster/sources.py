@@ -20,6 +20,7 @@ from eolab_app.raster.temporal_source import (
 )
 
 from eolab_app.raster.catalog_contract import GEOTIFF_MEDIA_TYPES
+from eolab_app.raster.local_data import LocalGeoTiff
 from eolab_app.raster.errors import (
     RasterAssetError,
     RasterConflictError,
@@ -33,13 +34,17 @@ from eolab_app.raster.wms_authorization import PublishedRasterAuthorization
 class MountedRasterResolver:
     """Resolve scanner-owned STAC Assets within one read-only mount."""
 
-    def __init__(self, scan_mount_path: Path) -> None:
+    def __init__(
+        self, scan_mount_path: Path, *, local_data_path: Path | None = None
+    ) -> None:
         """Create a resolver confined to a configured scan mount.
 
         Args:
             scan_mount_path: Read-only root shared by scanner and GeoServer.
+            local_data_path: Optional read-only store of completed GeoTIFF copies.
         """
         self._scan_mount_path = scan_mount_path
+        self._local_data_path = local_data_path
 
     def resolve(self, item: dict[str, Any]) -> Path:
         """Resolve an Item's original data Asset to a readable mounted GeoTIFF.
@@ -70,6 +75,13 @@ class MountedRasterResolver:
             raise RasterAssetError(
                 "The Item has no supported GeoTIFF data Asset"
             )
+
+        if self._local_data_path is not None:
+            version = LocalGeoTiff.from_asset(
+                self._scan_mount_path, data_asset, source_href
+            )
+            if version and (path := version.published(self._local_data_path)):
+                return path
 
         asset_uri = urlsplit(source_href)
         mount_uri = urlsplit(self._scan_mount_path.resolve().as_uri())

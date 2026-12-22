@@ -1,7 +1,84 @@
 """Validate the scan directories and check that the mounted share is readable."""
 
+import json
+import os
 import stat
 from pathlib import Path
+
+
+def scan_directories_from_environment() -> tuple[Path, ...]:
+    """Read the same relative directory list for discovery and copying.
+
+    Returns:
+        Configured scan directories in operator-supplied order.
+
+    Raises:
+        ValueError: If the setting is not a JSON list of nonempty strings.
+    """
+    paths = json.loads(os.environ["SCAN_PATHS_WITHIN_MOUNT"])
+    if not isinstance(paths, list) or not all(
+        isinstance(path, str) and path for path in paths
+    ):
+        raise ValueError("SCAN_PATHS_WITHIN_MOUNT must be a JSON array of paths")
+    return tuple(Path(path) for path in paths)
+
+
+def validate_check_file(check_file: str) -> None:
+    """Reject check names that could refer outside the read-only mount.
+
+    Args:
+        check_file: Operator-supplied path relative to the mount.
+
+    Raises:
+        ValueError: If blank, absolute, ambiguous or containing traversal.
+    """
+    if (
+        not check_file.strip()
+        or not check_file.isprintable()
+        or "\\" in check_file
+        or ":" in check_file
+        or any(part in {"", ".", ".."} for part in check_file.split("/"))
+    ):
+        raise ValueError(
+            "SCAN_CHECK_FILE must be a relative file path within the scan mount. "
+            "Use forward slashes between folders."
+        )
+
+
+def local_data_from_environment() -> Path | None:
+    """Require disjoint absolute roots on both sides of the Compose bind mounts.
+
+    Returns:
+        The optional container path without touching either filesystem.
+
+    Raises:
+        ValueError: If configured for unsafe copying or without outage protection.
+    """
+    destination = os.environ.get("LOCAL_DATA_PATH")
+    if not destination:
+        return None
+    validate_check_file(os.environ.get("SCAN_CHECK_FILE", ""))
+    source = os.environ["SCAN_MOUNT_PATH"]
+    for origin, target in (
+        (source, destination),
+        (
+            os.environ.get("SCAN_HOST_PATH", source),
+            os.environ.get("LOCAL_HOST_PATH", destination),
+        ),
+    ):
+        scan, local = Path(origin), Path(target)
+        if (
+            not scan.is_absolute()
+            or not local.is_absolute()
+            or ".." in scan.parts
+            or ".." in local.parts
+            or scan.is_relative_to(local)
+            or local.is_relative_to(scan)
+        ):
+            raise ValueError(
+                "SCAN_MOUNT_PATH and LOCAL_DATA_PATH must be separate absolute paths"
+            )
+    return Path(destination)
 
 
 def validate_scan_directories(
