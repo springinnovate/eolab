@@ -156,8 +156,11 @@ the same pane for a related source. Keep the originating list and its
 scroll position available when comparing records. On a narrower display,
 give the results and metadata priority over the layer stack and map.
 
-Keep a histogram visible alongside its layer’s documentation when
-space permits. Put an unfinished calculator away during inspection so
+Put the **Layer details** information button beside the **Map layers**
+count. Show it as pressed while inspecting a layer or its source. Keep
+the names in reach so people can compare copies without reopening the
+menu. Keep a histogram visible alongside the documentation when space
+permits. Put an unfinished calculator away during inspection so
 a temporary change in map width cannot become the area of a new run.
 Restore the draft or result on return.
 
@@ -167,7 +170,11 @@ Open a map with several dozen layers across multiple datasets, a mixture
 of visible and hidden copies, several open activities and an unfinished
 calculation. Scroll into the stack. Click raster and vector names and use
 Up and Down. Check that the current row is clear and the map stays in
-place with no tool or panel opening. Then open a histogram explicitly.
+place with no tool or panel opening. Open **Layer details** in the
+header. Repeat the same steps and check the title, properties, inspected
+row and focus at each step. Follow a source, then choose another copy
+and check its own layer details appear. Close details and check that
+ordinary navigation leaves it closed. Then open a histogram explicitly.
 Alternate between nearby rasters over the same area, toggle visibility,
 check statistics, adjust one copy's style, pan and zoom, then repeat.
 

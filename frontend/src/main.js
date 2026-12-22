@@ -770,6 +770,7 @@ async function initializeCatalog(
     /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
     let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
+        onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
             if (heatMap?.active || layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) return;
             if (histogramHeaders.has(activeSamplingTool) && !dimensions.checked) inspectRaster(layer);
@@ -3478,11 +3479,12 @@ async function initializeCatalog(
         }
     }
 
-    /** Inspect a retained map copy independently of the current row or Catalog selection.
+    /** Show a retained map copy, replacing any prior source visit when navigating layer names.
      * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer Invoking row.
+     * @param {import("./map-layers/layer-stack-view.js").LayerDetailsFocus} focus Return target and keyboard navigation behavior.
      * @return {void}
      */
-    function inspectRetainedMapLayer(layer) {
+    function inspectRetainedMapLayer(layer, focus) {
         const {key} = layer;
         const record = mapLayerController.getRecord(key);
         if (!record) return;
@@ -3541,8 +3543,8 @@ async function initializeCatalog(
             matches: current => mapLayerController.getRecord(key) === record && current.source?.jobId === layer.source?.jobId,
             context: ["Layer details", type, origin?.label].filter(Boolean).join(" · "),
             destination: "Map layers",
-            opener: () => mapLayerStackView.list.querySelector(
-                `[data-layer-key="${CSS.escape(key)}"][data-layer-action="details"]`),
+            opener: focus.opener,
+            keepFocus: focus.keepFocus,
         });
         catalogPaneControls.refreshLayer(mapLayerController.snapshots());
         if (upload) void showUploadDetails(extra, upload, raster, signal);

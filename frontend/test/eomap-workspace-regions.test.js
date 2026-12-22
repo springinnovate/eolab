@@ -158,12 +158,16 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(STYLESHEET, /\.operational-status-notice:not\(\.visually-hidden\)/);
 });
 
-test("Map layers and Add data share a bar with a permanent heading and one disclosure", () => {
+test("Map layers has a details toggle beside its heading and a separate Add data disclosure", () => {
     const catalog = requireElementRange("eomap-catalog-region");
     const layers = requireElementRange("eomap-map-layers-region");
     const heading = requireElementRange("map-layers-heading");
     const dataButton = requireElementRange("toggle-catalog-workspace");
-    assert.ok(heading.end < dataButton.start && dataButton.end < catalog.start);
+    const info = requireElementRange("toggle-layer-details");
+    assert.ok(heading.end < info.start && info.end < dataButton.start && dataButton.end < catalog.start);
+    assert.match(info.source, /aria-controls="catalog-item-inspector"/);
+    assert.match(info.source, /aria-label="Layer details"/);
+    assert.match(info.source, /aria-pressed="false"/);
     assert.match(heading.source, /^<h2 .*tabindex="-1"/);
     assert.doesNotMatch(heading.source, /aria-expanded/);
     assert.match(requireElementRange("close-add-data").source, /aria-controls="eomap-catalog-region"/);

@@ -124,7 +124,8 @@ export class MapLayerController {
      * @param {(layers:Object[])=>void} [configuration.onOrderChange]
      * Observer for explicit reorders, excluding restoration and asynchronous layer additions.
      * @param {(item:Object)=>boolean} [configuration.onItemZoom] Fit an authoritative Catalog Item and report whether its bounds were available.
-     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onLayerInfo] Open information for the exact retained view, including local layers.
+     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot, focus:import("./layer-stack-view.js").LayerDetailsFocus)=>void}
+     * [configuration.onLayerInfo] Show the exact retained copy and remember which control invoked it.
      * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onShareLayer] Request a link to this view through composition.
      * @param {(key:string)=>string|null} [configuration.removalBlocker] Explain any open editor protecting this copy.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]

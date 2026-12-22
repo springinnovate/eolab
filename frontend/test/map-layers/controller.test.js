@@ -651,7 +651,7 @@ test("controller forwards authoritative Items to composition callbacks", async (
         leafletMap: createMap(),
         view,
         onItemZoom: item => { received.push(["zoom", item]); return true; },
-        onLayerInfo: layer => received.push(["info", layer.item]),
+        onLayerInfo: (layer, focus) => received.push(["info", layer.item, focus]),
     });
     const item = catalogItem("navigation");
     const key = getCatalogItemKey(item);
@@ -660,12 +660,13 @@ test("controller forwards authoritative Items to composition callbacks", async (
     view.handlers.onZoom(key);
     assert.equal(controller.zoomToLayer(key), true);
     assert.equal(controller.zoomToLayer("missing"), false);
-    view.handlers.onInfo(controller.snapshots()[0]);
+    const navigation = {opener: () => null, keepFocus: true};
+    view.handlers.onInfo(controller.snapshots()[0], navigation);
 
     assert.deepEqual(received, [
         ["zoom", item],
         ["zoom", item],
-        ["info", item],
+        ["info", item, navigation],
     ]);
 });
 
@@ -1149,7 +1150,7 @@ test("local layers keep their identity and survive Catalog clearing and restorat
     const record = controller.addLocal({key: "local:annotation:one", label: "Workshop"}, local);
     assert.equal(record.entry.item, null);
     view.handlers.onZoom(record.entry.key);
-    view.handlers.onInfo(controller.snapshots()[0]);
+    view.handlers.onInfo(controller.snapshots()[0], {opener: () => null, keepFocus: false});
     assert.deepEqual(information, [[null, record.entry.key]]);
     assert.equal(inspected, 0);
     view.handlers.onSourceInfo(record.entry.key);

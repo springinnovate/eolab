@@ -371,10 +371,15 @@
           aria-label="Map panels"
         >
           <nav class="workspace-destinations" aria-label="Map panel">
-            <h2 id="map-layers-heading" tabindex="-1">
-              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
-              Map layers <span id="map-layer-counts">0</span>
-            </h2>
+            <div class="map-layers-header">
+              <h2 id="map-layers-heading" tabindex="-1">
+                Map layers <span id="map-layer-counts">0</span>
+              </h2>
+              <button id="toggle-layer-details" type="button" aria-label="Layer details"
+                aria-controls="catalog-item-inspector" aria-pressed="false" disabled>
+                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v7m0-11v2"/></svg>
+              </button>
+            </div>
             <div class="add-data-actions" id="add-data-actions">
               <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" value="catalog"
                 aria-controls="eomap-catalog-region" aria-expanded="false" aria-labelledby="add-data-label data-source-name">

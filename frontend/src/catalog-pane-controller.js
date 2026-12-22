@@ -3,6 +3,7 @@
 /** @typedef {Object} DetailsVisit
  * @property {string} title Subject to show in the heading and Open views.
  * @property {(visible:boolean)=>void} [onVisibility] Mark the originating copy while it or its source is visible.
+ * @property {boolean} [keepFocus] Leave keyboard focus in the list while following a layer name.
  * @property {string} context Object type and origin.
  * @property {HTMLElement} content Read-only properties and commands for this exact object.
  * @property {string} destination Named return destination.
@@ -63,13 +64,16 @@ export function initializeCatalogPaneControls(doc, setTitle) {
         (parent ?? current).onVisibility?.(false);
     }
 
-    /** Return the retained visit to the workspace and focus its subject. @returns {void} */
-    function reveal() {
+    /** Show the retained visit, keeping focus in the list during layer navigation.
+     * @param {boolean} [keepFocus=false] Skip moving focus to the heading.
+     * @returns {void}
+     */
+    function reveal(keepFocus = false) {
         if (pane.hidden) {
             pane.hidden = false;
             (parent ?? current).onVisibility?.(true);
         }
-        heading.focus({preventScroll: true});
+        if (!keepFocus) heading.focus({preventScroll: true});
     }
 
     /** Restore the logical opener, or the nearest available surface after a refresh.
@@ -127,7 +131,7 @@ export function initializeCatalogPaneControls(doc, setTitle) {
         event.stopPropagation();
         back();
     });
-    doc.querySelector("#map-inspection-tab-details").addEventListener("click", reveal);
+    doc.querySelector("#map-inspection-tab-details").addEventListener("click", () => reveal());
     doc.querySelector("#close-catalog-item-details").addEventListener("click", () => close(true));
     doc.querySelector("#close-open-details").addEventListener("click", () => close());
 
@@ -151,7 +155,7 @@ export function initializeCatalogPaneControls(doc, setTitle) {
             current = visit;
             updateHeading();
             content.replaceChildren(visit.content);
-            reveal();
+            reveal(visit.keepFocus);
             body.scrollTop = 0;
             return request.signal;
         },

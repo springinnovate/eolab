@@ -262,8 +262,16 @@ test("choosing a new subject replaces the previous visit and its related return 
   const opener = () => null;
   const signal = pane.showInspector({layerKey: "other", title: "Old", opener});
   pane.showInspector({title: "Source", opener}, true);
-  const current = pane.showInspector({title: "New", destination: "Catalog", opener});
+  const name = new FakeElement({}, document);
+  name.focus();
+  const next = pane.showInspector({layerKey: "next", title: "Next copy", destination: "Map layers",
+    opener: () => name, keepFocus: true});
   assert.equal(signal.aborted, true);
+  assert.equal(document.activeElement, name, "following a layer leaves focus in the stack");
+  assert.equal(dock.destination, "Map layers");
+  assert.equal(dock.title, "Next copy");
+  const current = pane.showInspector({title: "New", destination: "Catalog", opener});
+  assert.equal(next.aborted, true);
   assert.equal(dock.destination, "Catalog");
   pane.refreshLayer([]);
   assert.equal(current.aborted, false);
@@ -407,9 +415,7 @@ for (const catalogAvailable of [true, false]) {
         displayedLayer = selectedLayer; commands = actions;
         return {element: {}, update() {}};
       },
-      CSS: {escape: value => value}, mapLayerStackView: {setInspectedLayer: key => { fixture.inspected = key; }, list: {querySelector: selector => {
-        assert.ok(selector.includes(layer.key)); return opener;
-      }}},
+      mapLayerStackView: {setInspectedLayer: key => { fixture.inspected = key; }},
       layerStyleEditor: {open: key => actions.push(["style view", key])},
       vectorFilterControls: {open: key => actions.push(["filter view", key])},
       updateCatalogMapAction: item => { actionItem = item; },
@@ -433,7 +439,7 @@ for (const catalogAvailable of [true, false]) {
       pane.close();
     }
     opener.focus();
-    inspect(layer);
+    inspect(layer, {opener: () => opener, keepFocus: false});
     assert.equal(displayedLayer, layer);
     assert.equal(fixture.inspectorPane.dataset.catalogActions, "false");
     assert.deepEqual(commands.map(command => command.label), ["Zoom to layer", "Edit style", "Filter features", "Dataset details"]);

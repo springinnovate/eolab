@@ -249,6 +249,7 @@ class FakeLayerStackDocument extends EventTarget {
       ["#raster-layer-list", new FakeLayerStackElement("ol", this)],
       ["#raster-layer-stack-status", new FakeLayerStackElement("p", this)],
       ["#map-layer-counts", new FakeLayerStackElement("span", this)],
+      ["#toggle-layer-details", new FakeLayerStackElement("button", this)],
       ["#toggle-catalog-workspace", new FakeLayerStackElement("button", this)],
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-hide-all", new FakeLayerStackElement("button", this)],
@@ -420,7 +421,14 @@ function gradientLegend(style) {
 test("inspection follows one hidden copy through reorder without changing the current layer or removal selection", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
-  view.bind({onRemoveLayers: () => assert.fail("inspection removed layers")});
+  const subjects = [];
+  view.bind({
+    onInfo: layer => {
+      subjects.push(layer.key);
+      view.setInspectedLayer(layer.key);
+    },
+    onRemoveLayers: () => assert.fail("inspection removed layers"),
+  });
   const copies = ["a", "b"].map(key => ({...LAYERS[0], key, visible: key === "a"}));
   view.render(copies, null);
   actionControl(view.list.children[0], "name").dispatchEvent(new Event("click"));
@@ -432,10 +440,68 @@ test("inspection follows one hidden copy through reorder without changing the cu
   assert.equal(inspected()[0].getAttribute("aria-description"), "Showing layer details");
   assert.equal(actionControl(view.list.children[1], "name").getAttribute("aria-current"), "true");
   assert.equal(actionControl(view.list.children[0], "name").getAttribute("aria-pressed"), "false");
-  view.setInspectedLayer("a");
+  const current = actionControl(view.list.children[1], "name");
+  current.dispatchEvent(new Event("click"));
+  assert.deepEqual(subjects, ["a"], "activating the current name replaces another copy's details");
   assert.deepEqual(inspected(), [view.list.children[1]]);
+  current.dispatchEvent(interactionEvent("keydown", {key: "ArrowUp"}));
+  assert.deepEqual(subjects, ["a", "b"]);
+  assert.deepEqual(inspected(), [view.list.children[0]]);
+  assert.equal(doc.activeElement, actionControl(view.list.children[0], "name"));
   view.setInspectedLayer(null);
   assert.deepEqual(inspected(), []);
+  current.dispatchEvent(new Event("click"));
+  assert.deepEqual(subjects, ["a", "b"], "ordinary navigation leaves closed or suspended details alone");
+});
+
+test("header details follows raster and vector names, leaving visibility and removal gestures independent", () => {
+  const doc = new FakeLayerStackDocument(), visits = [];
+  const toggle = doc.querySelector("#toggle-layer-details");
+  const view = new MapLayerStackView(doc, {
+    onCloseLayerDetails: () => view.setInspectedLayer(null),
+  });
+  view.bind({
+    onInfo: (layer, focus) => {
+      visits.push([layer.key, focus]);
+      view.setInspectedLayer(layer.key);
+    },
+    onVisibility: () => {},
+  });
+  view.render([], null);
+  assert.equal(toggle.disabled, true);
+  const raster = {...LAYERS[0], datasetKind: "raster"};
+  const vector = {...LAYERS[1], datasetKind: "vector", visible: false};
+  view.render([raster, vector], raster.key);
+  const [a, b] = view.list.children.map(row => actionControl(row, "name"));
+  assert.equal(toggle.disabled, false);
+  toggle.dispatchEvent(new Event("click"));
+  assert.equal(visits[0][0], raster.key);
+  assert.equal(visits[0][1].opener(), toggle);
+  assert.equal(visits[0][1].keepFocus, true);
+  assert.equal(toggle.getAttribute("aria-pressed"), "true");
+  assert.equal(doc.activeElement, a);
+  assert.equal(a.getAttribute("aria-pressed"), "false", "opening details alone selects nothing for removal");
+  b.dispatchEvent(interactionEvent("click", {ctrlKey: true}));
+  a.dispatchEvent(interactionEvent("keydown", {key: "ArrowDown", shiftKey: true}));
+  actionControl(view.list.children[1], "visibility").dispatchEvent(new Event("change"));
+  assert.equal(visits.length, 1);
+  a.dispatchEvent(interactionEvent("keydown", {key: "ArrowDown"}));
+  const [key, focus] = visits.at(-1);
+  assert.equal(key, vector.key);
+  assert.equal(focus.opener(), b);
+  assert.equal(focus.keepFocus, true);
+  assert.equal(doc.activeElement, b);
+  assert.equal(vector.visible, false);
+  b.dispatchEvent(new Event("click"));
+  assert.equal(visits.length, 2, "the same copy keeps its reading position");
+  view.render([raster, vector], raster.key);
+  assert.equal(focus.opener(), actionControl(view.list.children[1], "name"), "Back finds the rebuilt name");
+  toggle.dispatchEvent(new Event("click"));
+  assert.equal(toggle.getAttribute("aria-pressed"), "false");
+  actionControl(view.list.children[0], "name").dispatchEvent(new Event("click"));
+  assert.equal(visits.length, 2);
+  view.render([], null);
+  assert.equal(toggle.disabled, true);
 });
 
 test("range, toggle and Delete target listed copies without following focus into another histogram", () => {
