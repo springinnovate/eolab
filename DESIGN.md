@@ -92,6 +92,12 @@ administration under their existing access rules.
 
 ## Workspace priorities and information density
 
+Design for desktop and laptop workspaces, including smaller windows,
+split screens, tablets and browser zoom. Phones are outside EOLab’s
+design and acceptance scope. Avoid phone-specific layouts, controls
+and test requirements. Keep keyboard access, readable text and usable
+targets at narrower working widths.
+
 Design for sustained, iterative investigation with dozens of layers,
 multiple datasets and several analyses in progress. Allocate space by
 how often people interact with something, how long they use it and what
@@ -138,15 +144,25 @@ occupy the center when the user opens it.
 
 | Region | Responsibility |
 | --- | --- |
-| Left | Map layers, object management and temporary Catalog access |
+| Left | Map layers, temporary Catalog access, and details for the dataset or layer being inspected |
 | Center | Geographic investigation |
-| Right | Inspection, configuration, analysis and interpretation |
+| Right | Map tools, analysis results, configuration and interpretation |
 | Top | Commands and frequently used tools |
 | Bottom | Compact status and contextual information |
 
-Keep **Add data** with **Map layers**. Let the Catalog open temporarily
-to the right of the layer stack without shortening the stack or
-displacing the inspector.
+Keep **Add data** with **Map layers**. Open **Dataset details** beside
+the Catalog results and **Layer details** beside the layer list. Reuse
+the same pane for a related source. Keep the originating list and its
+scroll position available when comparing records. On a narrower display,
+give the results and metadata priority over the layer stack and map.
+
+Put the **Layer details** information button beside the **Map layers**
+count. Show it as pressed while inspecting a layer or its source. Keep
+the names in reach so people can compare copies without reopening the
+menu. Keep a histogram visible alongside the documentation when space
+permits. Put an unfinished calculator away during inspection so
+a temporary change in map width cannot become the area of a new run.
+Restore the draft or result on return.
 
 ### Acceptance scenario — repeated layer inspection
 
@@ -154,7 +170,11 @@ Open a map with several dozen layers across multiple datasets, a mixture
 of visible and hidden copies, several open activities and an unfinished
 calculation. Scroll into the stack. Click raster and vector names and use
 Up and Down. Check that the current row is clear and the map stays in
-place with no tool or panel opening. Then open a histogram explicitly.
+place with no tool or panel opening. Open **Layer details** in the
+header. Repeat the same steps and check the title, properties, inspected
+row and focus at each step. Follow a source, then choose another copy
+and check its own layer details appear. Close details and check that
+ordinary navigation leaves it closed. Then open a histogram explicitly.
 Alternate between nearby rasters over the same area, toggle visibility,
 check statistics, adjust one copy's style, pan and zoom, then repeat.
 
@@ -209,7 +229,7 @@ lifetimes or consequences.
 
 | Where | What to make visible |
 | --- | --- |
-| Map layers | Highlight the current copy. Show a separate focus ring. A crossed eye and accessible name identify a hidden layer. Keep it readable and distinguish it from a disabled action. |
+| Map layers | Highlight the current copy. Mark the inspected copy at its right edge while reading its details or source. Inspection alone never changes the current copy or selects a layer for removal. Show a separate focus ring. A crossed eye and accessible name identify a hidden layer. Keep it readable and distinguish it from a disabled action. |
 | Catalog | Use **On map** for retained copies. Show how many are visible, for example **2 on map · 1 visible**. Name the copy a command affects. |
 | Inspector and task | Identify the inspected object in the heading. Keep the tool target near the map gesture and each input's inclusion and capture timing beside the choice. |
 | Results | Show the sample or run, its scope and freshness alongside the presentation choice. Keep units, precision and full values accessible across views. |

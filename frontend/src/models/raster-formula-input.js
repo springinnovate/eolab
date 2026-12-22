@@ -158,14 +158,15 @@ function restoreDraft(state, saved) {
 /** Describe the captured formula and resampling choices beside completed results.
  * @param {Object} value Captured calculator settings.
  * @param {Object} _definition Installed raster formula input.
- * @param {{describeRaster:(source:Object)=>string}} formatters Source labels for this saved run.
+ * @param {{describeRaster:(source:Object)=>string,multiline?:boolean}} formatters Source labels and whether to put each alias on its own line.
  * @return {string} Readable formula, grid and per-layer settings.
  */
-function describeFormula(value, _definition, {describeRaster}) {
+function describeFormula(value, _definition, {describeRaster, multiline}) {
     const grid = value.grid.kind === "match" ? "Match the grid of " + value.grid.alias :
         [value.grid.crs, value.grid.pixelSize.join(" × ")].join(" · ");
     const methods = value.layers.map(layer =>
         layer.alias + " = " + describeRaster(layer.source) + " (" + RESAMPLING_WITH_OVERVIEW.find(option => option.value === layer.resampling).label + ")");
+    if (multiline) return [value.expression, grid, ...methods].join("\n");
     return [value.expression, grid, methods.join(", ")].join(" · ");
 }
 

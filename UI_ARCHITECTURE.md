@@ -87,6 +87,14 @@ panel. With focus on a name, Up and Down make the adjacent copy current
 under the same rule. This applies to every raster, vector and drawing,
 including uploaded layers and calculation results.
 
+**Layer details.** The header button opens the current copy. From
+**More actions**, open that row's copy without changing the current layer
+or removal selection. While layer details or its source is visible,
+activating a different layer name replaces the visit with that copy's
+layer details. Cancel the old reads and keep focus on the new name.
+Back returns to the latest row. A standalone Catalog visit and a hidden
+visit in **Open views** keep their subjects.
+
 An open 1D histogram follows the current raster within the existing
 sample. Choosing a vector leaves the histogram on its named raster.
 Keep an open overview or comparison in place. Preserve both axes,

@@ -277,12 +277,14 @@ export class UploadsDialog {
 
     /**
      * Refresh the inline file list unless a file action or its confirmation is in progress.
+     * @param {string} [uploadId] Focus this exact file after following Manage upload from a layer.
      * @return {Promise<void>} Completion with current list errors available for retry.
      */
-    async loadUploads() {
+    async loadUploads(uploadId) {
         if (this.pending || this.confirming !== null) return;
         this.usageRequest = null;
         const invoker = this.document.activeElement;
+        const query = this.search.value;
         const request = Symbol("upload-list");
         this.listRequest = request;
         this.retry.hidden = true;
@@ -294,6 +296,17 @@ export class UploadsDialog {
             if (this.listRequest !== request) return;
             this.applySummary(summary);
             this.message("");
+            if (uploadId && this.search.value === query && this.document.activeElement === this.search && !this.library.hidden) {
+                const row = this.rows.find(candidate => candidate.upload.id === uploadId);
+                if (!row) this.message("This file is no longer in Your uploads.", true);
+                else {
+                    if (row.row.hidden) {
+                        this.search.value = "";
+                        this.filterUploads();
+                    }
+                    row.more.focus();
+                }
+            }
         } catch (error) {
             if (this.listRequest !== request) return;
             this.summary = null;

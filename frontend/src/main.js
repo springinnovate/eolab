@@ -1,9 +1,8 @@
 import { createLayerActionIcon } from "./map-layers/action-icon.js";
 import { numericInspectorFields } from "./feature-field-formats.js";
 import {
-    createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-    catalogReferenceIdentity, createCatalogSection, safeCatalogHttpReference,
-} from "./catalog-curated-metadata.js";
+    createCatalogMetadataList, createDatasetDetails, createLayerOverview, createUploadDetails,
+} from "./catalog-inspector-view.js";
 import { captureMapViewportArea, polygonSamplingArea, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
 import { findVectorLayerAtPointer } from "./vector/feature-hover.js";
@@ -27,7 +26,6 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { watchApplicationVersion } from "./application-version.js";
 import {
-    buildCatalogItemDetails,
     CatalogResultStream,
     CatalogSearchClient,
     CatalogSearchSyntaxError,
@@ -84,7 +82,7 @@ import { addMapPlaceSearch } from "./map-place-search.js";
 import { addMapCoordinateGuide } from "./map-coordinate-guide.js";
 import { MapLayerStyleEditor } from "./map-layers/style-editor.js";
 import { MapLayerController } from "./map-layers/controller.js";
-import { MapLayerStackView } from "./map-layers/layer-stack-view.js";
+import { MapLayerStackView, describeLayerSource } from "./map-layers/layer-stack-view.js";
 import { OnMapLegend } from "./map-layers/on-map-legend.js";
 import { buildLegendSwatch } from "./map-layers/legend-view.js";
 import { LeafletLayerSet } from "./map-layers/leaflet-layer-set.js";
@@ -159,7 +157,7 @@ import { describeRasterSource, outputRasterSource } from "./raster-source-api.js
 import { ModelOutputLayers } from "./model-output-preview/controller.js";
 import { createArtifactPreviewLayer } from "./model-output-preview/leaflet.js";
 import { labeledRasterSource } from "./raster-source.js";
-import { ModelsView } from "./models/view.js";
+import { ModelsView, calculationSourceRoles } from "./models/view.js";
 import { createSourceDatasets, datasetViewRestriction, loadSourceDatasets } from "./provenance.js";
 import { toolDiagram } from "./models/tool-library.js";
 import "./models/style.css";
@@ -477,284 +475,6 @@ async function loadCatalogCollections(catalogUrl) {
 }
 
 /**
- * Creates a semantic metadata list whose labels are application display text
- * and whose values come from the selected STAC Item and Collection.
- *
- * @param {{label: string, value: string}[]} metadata Inspector metadata.
- * @return {HTMLDListElement} Definition list containing the metadata.
- */
-function createCatalogMetadataList(metadata) {
-    const metadataList = document.createElement("dl");
-    metadataList.className = "catalog-metadata";
-    for (const metadataEntry of metadata) {
-        const metadataTerm = document.createElement("dt");
-        metadataTerm.textContent = metadataEntry.label;
-        const metadataDescription = document.createElement("dd");
-        metadataDescription.textContent = metadataEntry.value;
-        metadataList.append(metadataTerm, metadataDescription);
-    }
-    return metadataList;
-}
-
-/** Show a retained view's identity, active filter and available editing actions above source metadata.
- * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer Selected map view.
- * @param {string|null} description Catalog description when available.
- * @param {Array<{label:string,run:()=>void,kind?:string}>} actions Commands scoped to this retained view.
- * @param {HTMLElement|null} provenance Saved inputs of a derived raster.
- * @return {HTMLElement} Two-column overview of this layer on the map.
- */
-function createLayerOverview(layer, description, actions, provenance) {
-    const overview = document.createElement("section");
-    overview.className = "retained-layer-overview";
-    const source = layer.sourceOrigin === "privatePin" ? "Private saved raster" :
-        layer.sourceOrigin === "sharedPin" ? "Published map" :
-        layer.sourceOrigin === "upload" ? "Your uploads" : layer.sourceOrigin === "runArtifact" || layer.group
-        ? "Tool result" : layer.datasetKind === "annotation" ? layer.typeLabel : "Catalog";
-    const rows = [
-        {label: "Source", value: source},
-        {label: "Type", value: layer.typeLabel ?? ({raster: "Raster", vector: "Vector"}[layer.datasetKind] ?? "Layer")},
-        {label: "Source layer", value: layer.sourceName !== layer.label ? layer.sourceName : null},
-        {label: "Group", value: layer.group?.label},
-        {label: "Description", value: description},
-        {label: "Active filter", value: layer.canFilter ? layer.filterStatus || "None" : null},
-        {label: "Time", value: layer.timeline?.time},
-        {label: "Attribution", value: layer.attribution},
-    ];
-    overview.append(createCatalogMetadataList(rows.filter(row => row.value)));
-    if (provenance) overview.append(provenance);
-    if (actions.length) {
-        const controls = document.createElement("div");
-        controls.className = "retained-layer-commands";
-        for (const action of actions) {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.textContent = action.label;
-            if (action.kind === "style") button.prepend(createLayerActionIcon(document, "style"));
-            if (action.kind === "remove") button.className = "layer-remove-action";
-            button.addEventListener("click", action.run);
-            controls.append(button);
-        }
-        overview.append(controls);
-    }
-    return overview;
-}
-
-/**
- * Display curated study evidence, supporting files and technical details for the selected Item.
- * The same pane serves Catalog results and retained/shared map layers; supplied
- * publications and annotations never control map or analysis availability.
- *
- * @param {Object|null} item Selected STAC Item, or null for the empty state.
- * @param {Object[]} collections STAC Collections available to the Catalog.
- * @param {string} scanDisplayPathPrefix User-facing root for mounted files.
- * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot|null} [layer=null] Retained view when opened from Map layers.
- * @param {Array<{label:string,run:()=>void,kind?:string}>} [actions=[]] Commands for that exact view.
- * @param {HTMLElement|null} [provenance=null] Source datasets and saved settings for a raster.
- * @return {void}
- */
-function renderCatalogItemInspector(
-    item,
-    collections,
-    scanDisplayPathPrefix,
-    layer = null,
-    actions = [],
-    provenance = null
-) {
-    const inspectorHeading = document.querySelector(
-        "#catalog-inspector-heading"
-    );
-    const content = document.querySelector("#catalog-inspector-content");
-    const inspectorStatus = document.querySelector(
-        "#catalog-inspector-status"
-    );
-    const inspectorContext = document.querySelector("#catalog-item-context");
-    content.replaceChildren();
-    let inspectorContent = content;
-    if (layer) {
-        inspectorHeading.textContent = layer.label;
-        inspectorHeading.title = layer.label;
-        inspectorContext.textContent = "";
-        inspectorStatus.textContent = `Layer information for ${layer.label}.`;
-        if (item === null) {
-            content.append(createLayerOverview(layer, null, actions, provenance));
-            return;
-        }
-    }
-
-    // Render the empty state when no Item is selected.
-    if (item === null) {
-        inspectorHeading.textContent = "Dataset details";
-        inspectorHeading.removeAttribute("title");
-        inspectorContext.textContent = "";
-        inspectorStatus.textContent = "";
-        return;
-    }
-
-    // Render the Item's identity, description, and core metadata.
-    const inspector = buildCatalogItemDetails(
-        item,
-        collections,
-        scanDisplayPathPrefix
-    );
-    const presentation = buildCatalogResultPresentation(
-        item,
-        MOUNTED_DATASET_TYPES.get(item.collection)
-    );
-    if (layer) {
-        inspectorContent = createCatalogSection(document, "Dataset details");
-        content.append(createLayerOverview(layer, inspector.description, actions, provenance), inspectorContent);
-    } else {
-        inspectorHeading.textContent = presentation.filename;
-        inspectorHeading.title = presentation.fullTitle;
-        inspectorContext.textContent = [presentation.datasetType, presentation.context].filter(Boolean).join(" · ");
-    }
-    const licenseAccess = item.properties?.["eolab:license-access"];
-    if (licenseAccess) {
-        const accessSection = document.createElement("section");
-        const heading = document.createElement("h3");
-        heading.textContent = "Access and license";
-        accessSection.append(heading);
-        for (const terms of licenseAccess.terms ?? []) {
-            const paragraph = document.createElement("p");
-            paragraph.textContent = [terms.provider, terms.license?.summary].filter(Boolean).join(" · ");
-            const url = safeCatalogHttpReference(terms.license?.url ?? "");
-            if (url) {
-                const anchor = document.createElement("a");
-                anchor.href = url;
-                anchor.textContent = terms.license.name ?? "Full license";
-                paragraph.append(" ", anchor);
-            }
-            accessSection.append(paragraph);
-        }
-        if (!licenseAccess.allowed?.view) {
-            const message = document.createElement("p");
-            message.textContent = licenseAccess.view === "disabled" ? "Viewing is unavailable." : "Enter a catalog access key to open this dataset.";
-            accessSection.append(message);
-        }
-        inspectorContent.append(accessSection);
-    }
-    if (!layer && inspector.description !== null) {
-        const description = document.createElement("p");
-        description.className = "catalog-inspector-description";
-        description.textContent = inspector.description;
-        inspectorContent.append(description);
-    }
-    const curated = item.properties["eolab:metadata"];
-    // Data actions own their destinations even when a citation repeats the URL.
-    const dataReferenceOwners = new Map();
-    for (const asset of inspector.assets ?? []) {
-        const sourceAsset = item.assets[asset.key];
-        if (!sourceAsset.roles?.includes("data")) continue;
-        const reference = catalogAssetReference(item, asset.key, sourceAsset);
-        if (reference?.external !== true) continue;
-        const identity = catalogReferenceIdentity(reference.href);
-        if (!dataReferenceOwners.has(identity)) dataReferenceOwners.set(identity, asset.key);
-    }
-    const references = new Set(dataReferenceOwners.keys());
-    if (curated) inspectorContent.append(createCuratedMetadataView(curated, {
-        section: "context", references,
-    }));
-    // Reserve canonical source links before checking duplicate Asset references.
-    const sourceReferences = curated ? createCuratedMetadataView(curated, {
-        section: "references", references,
-    }) : null;
-    const technicalDetails = curated
-        ? createCatalogSection(document, "Technical details") : document.createElement("div");
-    technicalDetails.append(createCatalogMetadataList([
-        { label: "Item title", value: inspector.title },
-        ...inspector.metadata,
-    ]));
-    if (inspector.fields.length > 0) {
-        const fieldsHeading = document.createElement("h4");
-        fieldsHeading.textContent = "Fields";
-        technicalDetails.append(fieldsHeading, createCatalogMetadataList(inspector.fields));
-    }
-
-    if (!curated) inspectorContent.append(technicalDetails);
-
-    // Announce selection without changing the independent map or analysis actions.
-    if (!layer) inspectorStatus.textContent = `Dataset details: ${inspector.title}.`;
-    if (inspector.assets !== null) {
-        const assetsHeading = document.createElement("h4");
-        assetsHeading.textContent = "Data and supporting files";
-        inspectorContent.append(assetsHeading);
-        if (inspector.assets.length === 0) {
-            const noAssetsMessage = document.createElement("p");
-            noAssetsMessage.className = "catalog-inspector-note";
-            noAssetsMessage.textContent = "No files are recorded for this dataset.";
-            inspectorContent.append(noAssetsMessage);
-        }
-    }
-
-    for (const asset of inspector.assets ?? []) {
-        const sourceAsset = item.assets[asset.key];
-        const assetCurated = sourceAsset["eolab:metadata"];
-        const reference = catalogAssetReference(item, asset.key, sourceAsset);
-        const referenceIdentity = reference?.external === true
-            ? catalogReferenceIdentity(reference.href) : null;
-        const repeatedReference = referenceIdentity !== null
-            && references.has(referenceIdentity)
-            && dataReferenceOwners.get(referenceIdentity) !== asset.key;
-        const assetCard = document.createElement("article");
-        assetCard.className = "catalog-asset";
-        const assetHeading = document.createElement("h5");
-        assetHeading.textContent = asset.title;
-        assetCard.append(assetHeading);
-        if (reference !== null && !repeatedReference) {
-            const link = createCatalogReferenceLink(document, reference);
-            link.setAttribute("aria-label", reference.label + ": " + asset.title);
-            assetCard.append(link);
-            if (reference.external) references.add(catalogReferenceIdentity(reference.href));
-        }
-        const assetDescription = assetCurated ? assetCurated.description : sourceAsset.description;
-        if (assetDescription != null) {
-            const description = document.createElement("p");
-            description.className = "catalog-inspector-description";
-            description.textContent = assetDescription;
-            assetCard.append(description);
-        }
-        if (assetCurated) assetCard.append(createCuratedMetadataView(assetCurated, {
-            scope: "file", headingLevel: 6, section: "context", references,
-        }));
-        const fileDetails = curated
-            ? createCatalogSection(document, "File details") : document.createElement("div");
-        fileDetails.append(createCatalogMetadataList([
-            { label: "Asset key", value: asset.key },
-            ...(repeatedReference ? [{ label: "Source reference", value: reference.href }] : []),
-            ...asset.metadata,
-        ]));
-        if (assetCurated) fileDetails.append(createCuratedMetadataView(assetCurated, {
-            scope: "file", headingLevel: 6, section: "references", references,
-        }));
-        if (asset.bands.length > 0) {
-            const bandsHeading = document.createElement("strong");
-            bandsHeading.className = "catalog-bands-heading";
-            bandsHeading.textContent = "Raster bands";
-            const bandList = document.createElement("ul");
-            bandList.className = "catalog-band-list";
-            for (const band of asset.bands) {
-                const bandItem = document.createElement("li");
-                const bandHeading = document.createElement("strong");
-                bandHeading.textContent = band.title;
-                const bandDetails = document.createElement("span");
-                bandDetails.textContent = band.metadata
-                    .map((metadataEntry) => `${metadataEntry.label}: ${metadataEntry.value}`)
-                    .join(" · ");
-                bandItem.append(bandHeading, bandDetails);
-                bandList.append(bandItem);
-            }
-            fileDetails.append(bandsHeading, bandList);
-        }
-        assetCard.append(fileDetails);
-        // Keep every Asset record available without repeating a source action.
-        (repeatedReference ? technicalDetails : inspectorContent).append(assetCard);
-    }
-    if (sourceReferences !== null) inspectorContent.append(sourceReferences);
-    if (curated) inspectorContent.append(technicalDetails);
-
-}
-
-/**
  * Connects Catalog search, progressive loading, selection, and updates after a scan.
  *
  * @param {AppGlobalConfiguration} appGlobalConfiguration Application settings.
@@ -763,8 +483,7 @@ function renderCatalogItemInspector(
  * @param {(viewer: import("./raster/raster-viewer.js").RasterViewer) => void}
  * [onRasterViewerReady=() => {}] Receives the raster public boundary before
  * asynchronous catalog loading begins.
- * @param {import("./catalog-pane-controller.js").CatalogPaneControls}
- * catalogPaneControls Catalog-owned progressive inspector presentation.
+ * @param {ReturnType<typeof initializeCatalogPaneControls>} catalogPaneControls Named dataset and layer visits.
  * @param {MapInspectionController} mapInspection Shared map-side tools.
  * @param {() => void} [onRenderingWorkspaceRequested=() => {}] Reveals Map
  * layers for an explicit layer action.
@@ -773,6 +492,7 @@ function renderCatalogItemInspector(
  * @param {(options:import("./eomap-layout-controller.js").WorkspacePanelOptions)=>void}
  * [onWorkspaceOptionsChange=() => {}] Applies visitor panel choices before restoring sources.
  * @param {(locked:boolean)=>void} [onDataPanelLockChange=() => {}] Suspends or restores editing in the data workspace.
+ * @param {(visible:boolean)=>void} [onLayerInspectionChange] Keep the layer list beside the inspected copy.
  * @return {Promise<() => Promise<void>>} Reload the search, layer access and available dates after a scan.
  * @throws {TypeError} If the rendering-workspace callback is not callable.
  */
@@ -787,7 +507,8 @@ async function initializeCatalog(
     onCatalogWorkspaceRequested = () => {},
     onLayoutChange = () => {},
     onWorkspaceOptionsChange = () => {},
-    onDataPanelLockChange = () => {}
+    onDataPanelLockChange = () => {},
+    onLayerInspectionChange = () => {}
 ) {
     if (
         typeof onRenderingWorkspaceRequested !== "function" ||
@@ -885,16 +606,11 @@ async function initializeCatalog(
         openStyle: key => layerStyleEditor.open(key),
         zoomToBounds: bounds => leafletMap.fitBounds(bounds, { padding: [24, 24], maxZoom: 9 }),
         onPrepared: (item, visualization) => {
-            if (!catalogItemsMatch(catalogState.selectedItem, item) || catalogPaneControls.isShowingMapLayer()) return;
+            if (!catalogItemsMatch(catalogState.selectedItem, item)) return;
             catalogMapActions.applyAssessment(catalogState.selectedItem);
             if (visualization?.kind === "raster" && !visualization.metadata.temporal) {
                 rasterVisualization.activateAnalysis(catalogState.selectedItem);
             }
-            renderCatalogItemInspector(
-                catalogState.selectedItem,
-                catalogState.collectionsDocument?.collections ?? [],
-                appGlobalConfiguration.scanDisplayPathPrefix
-            );
         },
         onRemoved: (item, kind) => {
             if (kind === "raster" && !getCatalogVisualization(item).metadata.temporal && catalogItemsMatch(catalogState.selectedItem, item)) {
@@ -1054,6 +770,7 @@ async function initializeCatalog(
     /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
     let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
+        onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
             if (heatMap?.active || layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) return;
             if (histogramHeaders.has(activeSamplingTool) && !dimensions.checked) inspectRaster(layer);
@@ -1157,6 +874,7 @@ async function initializeCatalog(
         view: mapLayerStackView,
         leafletLayers,
         onLayersChange: (layers, change) => {
+            catalogPaneControls.refreshLayer(layers);
             mapLegend.update(layers);
             if (inspectedRaster) {
                 const retained = layers.find(layer => layer.key === inspectedRaster.key);
@@ -1299,6 +1017,15 @@ async function initializeCatalog(
     document.querySelector("#toggle-map-inspection-dock").addEventListener("click", () => {
         if (heatMap.active) document.querySelector("#heat-mode-bar .heat-mode-edit").focus({preventScroll:true});
     });
+    /** Open the submitted run from a result, keeping unfinished setup available in Open views.
+     * @param {string} id Producing run ID.
+     * @return {void}
+     */
+    function openProducingRun(id) {
+        void models.showRun(id);
+        void models.open();
+    }
+
     outputLayers = new ModelOutputLayers({
         api: processingApi,
         onRunObserved: job => processingJobs.accept(job),
@@ -1310,7 +1037,7 @@ async function initializeCatalog(
         removeLayer: key => mapLayerController.removeKey(key),
         refreshLayers: () => mapLayerController.render(),
         createLayer: (key, data, appearance) => createArtifactPreviewLayer(L, leafletMap, key, data, appearance, document),
-        openRun: id => { models.open(); void models.showRun(id); },
+        openRun: openProducingRun,
         onChange: () => {
             models?.render();
             for (const notice of document.querySelectorAll("[data-private-result-notice]")) notice.hidden = !outputLayers?.layers.size;
@@ -1360,7 +1087,7 @@ async function initializeCatalog(
         compare.addEventListener("click", () => mapInspection.setDetail(compare.dataset.comparing === "true"));
     }
     document.querySelector("#expand-inspection").addEventListener("click", event => {
-        if (event.currentTarget.getAttribute("aria-pressed") === "false") {
+        if (mapInspection.activeTool === "histogram" && event.currentTarget.getAttribute("aria-pressed") === "false") {
             document.querySelector('#map-histogram-panel :is(#compare-paired,#compare-histograms)[data-comparing="true"]')?.click();
         }
     });
@@ -1802,10 +1529,10 @@ async function initializeCatalog(
             snapshot.local?.kind === "uploaded-raster" && snapshot.local.uploadId === uploadId);
         for (const key of getUploadedLayerKeys(uploadId)) mapLayerController.removeKey(key);
     }
-    const dataSources = initializeDataSources(document, name => {
+    const dataSources = initializeDataSources(document, (name, uploadId) => {
+        catalogPaneControls.suspend();
         onCatalogWorkspaceRequested();
-        if (name === "catalog") catalogPaneControls.showResults();
-        if (name === "uploads") void uploadsDialog.loadUploads();
+        if (name === "uploads") void uploadsDialog.loadUploads(uploadId);
         if (name === "drawings") annotations.showDrawingLayers();
         if (name === "shared") void annotationSessions.showYourLayers();
     });
@@ -1913,13 +1640,10 @@ async function initializeCatalog(
         reveal: item => {
             const [target] = catalogMapActions.state(item).copies;
             if (!target || !visitorAvailability.mapContents) return;
-            if (catalogPaneControls.isShowingMapLayer()) catalogPaneControls.showResults();
             revealCatalogLayer(target.key);
         },
-        open: item => {
-            if (!catalogAvailable()) return;
-            dataSources.open("catalog");
-            selectCatalogItem(item);
+        open: (item, button) => {
+            if (catalogAvailable()) selectCatalogItem(item, null, button, "run details");
         },
         add: addSourceDataset,
     };
@@ -2429,6 +2153,7 @@ async function initializeCatalog(
             }
         },
         applyVisitorControls: settings => {
+            catalogPaneControls.close();
             visitorAvailability = resolveVisitorControls(settings);
             askPanel?.refreshDatasets();
             document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
@@ -2652,9 +2377,10 @@ async function initializeCatalog(
         if (!event.persisted) mapLayerController.finishLayerRemovals();
         savedMapViewController.flushWorkspace(!event.persisted);
     });
-    leafletMap.on("moveend", () =>
-        savedMapViewController?.scheduleRemember()
-    );
+    // Opening the inspector resizes the map. Leaflet emits moveend alone for that layout change.
+    leafletMap.on("movestart", () => {
+        leafletMap.once("moveend", () => savedMapViewController?.scheduleRemember());
+    });
     leafletMap.on("basemapchange", () => savedMapViewController?.scheduleRemember());
     rasterSeries.setArea(rasterSeriesArea, rasterSeriesAreaLabel);
     void rasterSeries.start();
@@ -3153,13 +2879,26 @@ async function initializeCatalog(
         catalogState.selectedItem = null;
         catalogMapActionStatus.textContent = "";
         updateCatalogMapAction(null);
-        if (catalogPaneControls.isShowingMapLayer()) return;
-        renderCatalogItemInspector(
-            null,
-            catalogState.collectionsDocument?.collections ?? [],
-            appGlobalConfiguration.scanDisplayPathPrefix
-        );
-        catalogPaneControls.showResults();
+        catalogPaneControls.close();
+    }
+
+    /** Show the named Item in place without promoting a map copy to a Catalog selection.
+     * @param {Object} item Item selected in Catalog or supplied by its layer.
+     * @param {()=>HTMLElement|null} opener Resolve the originating control after a refresh.
+     * @param {string} destination Name of the return surface.
+     * @param {boolean} related Keep the original layer details behind the source.
+     * @param {boolean} catalogActions Offer the selected Item's authorized map actions.
+     * @returns {void}
+     */
+    function inspectDataset(item, opener, destination, related, catalogActions) {
+        const presentation = sourceActions.describe(item);
+        const content = createDatasetDetails(document, item, catalogState.collectionsDocument?.collections ?? [],
+            appGlobalConfiguration.scanDisplayPathPrefix);
+        catalogPaneControls.showInspector({
+            title: presentation.filename,
+            context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
+            content, destination, opener, catalogActions,
+        }, related);
     }
 
     /**
@@ -3170,10 +2909,11 @@ async function initializeCatalog(
      * button when the Item is already present in the current page.
      * @param {HTMLElement|null} [returnFocusTarget=null] Control to focus on close,
      * defaulting to the matching Catalog result button.
-     * @param {string} [backLabel] Name the panel that will regain focus when opened outside Catalog.
+     * @param {string} [destination] Name the surface that will regain focus on Back.
+     * @param {boolean} [related=false] Keep the parent layer while following a provenance link.
      * @return {void}
      */
-    function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null, backLabel = undefined) {
+    function selectCatalogItem(item, requestedButton = null, returnFocusTarget = null, destination = "Catalog", related = false) {
         catalogMapActions.applyAssessment(item);
         const itemButton = requestedButton ??
             catalogState.resultViews.get(getCatalogItemKey(item))?.detailsButton ?? null;
@@ -3186,11 +2926,6 @@ async function initializeCatalog(
         catalogMapActionStatus.textContent = "";
         itemButton?.classList.add("is-selected");
         itemButton?.setAttribute("aria-pressed", "true");
-        renderCatalogItemInspector(
-            item,
-            catalogState.collectionsDocument?.collections ?? [],
-            appGlobalConfiguration.scanDisplayPathPrefix
-        );
         const visualization = getCatalogVisualization(item);
         if (visualization?.kind !== "raster" || visualization.metadata.temporal) {
             rasterVisualization.deactivateAnalysis(null);
@@ -3198,9 +2933,7 @@ async function initializeCatalog(
             rasterVisualization.activateAnalysis(item);
         }
         updateCatalogMapAction(item);
-        catalogPaneControls.showInspector({
-            moveFocus: true, returnFocusTarget: returnFocusTarget ?? itemButton, backLabel,
-        });
+        inspectDataset(item, () => returnFocusTarget ?? catalogState.selectedButton, destination, related, true);
     }
 
     /** Open Map layers at a retained Catalog view without changing its visibility.
@@ -3347,7 +3080,8 @@ async function initializeCatalog(
         if (searchSequence !== catalogState.searchSequence) return;
         catalogMapActions.clearTransientState();
         catalogState.searchText = catalogSearchInput.value;
-        clearCatalogSelection();
+        // A new query replaces rows, while the inspected record remains bound to its Item.
+        catalogState.selectedButton = null;
         catalogState.resultViews.clear();
         catalogResultsElement.replaceChildren();
         applyCatalogSystemState(
@@ -3501,6 +3235,7 @@ async function initializeCatalog(
      * @returns {Promise<void>} Completion after the current search reflects the access change.
      */
     async function refreshCatalogAccess(item = null) {
+        clearCatalogSelection();
         void refreshRasterAccess();
         if (!catalogAvailable()) return;
         const key = item && getCatalogItemKey(item);
@@ -3569,8 +3304,7 @@ async function initializeCatalog(
                 const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
                 if (action === "add") return sourceActions.add(item);
                 if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-                dataSources.open("catalog");
-                selectCatalogItem(item, null, button, "Back to AskEO");
+                selectCatalogItem(item, null, button, "AskEO");
                 return;
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
@@ -3603,6 +3337,7 @@ async function initializeCatalog(
      * @return {Promise<void>} Completion after results and retained views refresh.
      */
     async function refreshCatalogDatasets() {
+        clearCatalogSelection();
         await Promise.all([loadCatalog(true), refreshRasterAccess()]);
         await Promise.all([rasterVisualization.refreshTemporalLayers(), models.loadTemporalDates(undefined, true),
             rasterSeries.loadTemporalItem()]);
@@ -3678,14 +3413,14 @@ async function initializeCatalog(
         return true;
     }
 
-    /** Show a derived raster's saved settings and the datasets authorized for this result.
+    /** Show the original run or saved raster's settings and the datasets authorized for it.
      * @param {HTMLElement} section This inspector's provenance section.
-     * @param {Object} source Path-free run artifact or saved raster identity.
+     * @param {string|undefined} jobId Producing run identity for a live result.
      * @param {Object|null} metadata Saved copy's self-contained record, if any.
      * @param {AbortSignal} signal Stop updating when these details close.
      * @return {Promise<void>} Completion after the settings or an access error is displayed.
      */
-    async function showRasterProvenance(section, source, metadata, signal) {
+    async function showLayerProvenance(section, jobId, metadata, signal) {
         section.className = "provenance";
         const heading = document.createElement("h3");
         heading.textContent = "Provenance";
@@ -3694,70 +3429,126 @@ async function initializeCatalog(
         status.textContent = "Loading source datasets…";
         section.append(heading, status);
         try {
-            const record = metadata ?? await processingApi.readModelInvocation(source.jobId, signal);
+            const record = metadata ?? await processingApi.readModelInvocation(jobId, signal);
             if (signal.aborted) return;
             const datasets = await loadSourceDatasets(record.datasets, getCatalogItem, signal);
             if (signal.aborted) return;
             const title = document.createElement("h4");
-            title.textContent = "Calculation settings";
-            const settings = metadata ? createCatalogMetadataList(describePinnedSettings(metadata))
-                : modelsView.createCalculationSettings(record, {sourceDatasets: datasets, runs: processingJobs.jobs,
+            title.textContent = metadata ? "Calculation settings · Saved" : "Calculation settings · Submitted";
+            const settings = metadata ? createCatalogMetadataList(document, describePinnedSettings(metadata))
+                : modelsView.createCalculationSettings(record, {sourceDatasets: datasets, runs: processingJobs.jobs, multiline: true,
                     rasterNames: models.mapRasterNames()});
             if (!metadata) {
                 const tool = document.createElement("dt");
                 tool.textContent = "Tool";
                 const name = document.createElement("dd");
-                name.textContent = record.model.definition.title;
+                name.textContent = [record.model.definition.title, record.model.version].filter(Boolean).join(" · ");
                 settings.prepend(tool, name);
             }
             settings.className = "provenance-settings";
-            layerSources = createSourceDatasets(document, datasets, sourceActions);
+            layerSources = createSourceDatasets(document, datasets, {
+                ...sourceActions,
+                open: (item, button) => {
+                    if (!signal.aborted && catalogAvailable()) selectCatalogItem(item, null, button, "Layer details", true);
+                },
+            }, metadata ? undefined : calculationSourceRoles(record));
             signal.addEventListener("abort", () => { layerSources = null; }, {once: true});
-            section.replaceChildren(heading, layerSources.element, title, settings);
+            section.replaceChildren(heading, title, settings, layerSources.element);
         } catch (error) {
             if (!signal.aborted) status.textContent = `Could not load provenance. ${error.message}`;
         }
     }
 
-    /** Open information and editing commands for the chosen view in its own layer workspace.
-     * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer The same retained view shown in the row.
+    /** Load the original file through its owner and discard late responses.
+     * @param {HTMLElement} section Private file details for this copy.
+     * @param {string} uploadId Opaque upload identity.
+     * @param {boolean} raster Request the raster summary instead of a vector schema.
+     * @param {AbortSignal} signal Aborted when the inspector or its layer is retired.
+     * @return {Promise<void>} Completion after file details or an availability notice.
+     */
+    async function showUploadDetails(section, uploadId, raster, signal) {
+        const message = document.createElement("p");
+        message.setAttribute("role", "status");
+        message.textContent = "Loading file details…";
+        section.append(message);
+        try {
+            const upload = await (raster ? getRasterUpload(uploadId) : getUpload(uploadId));
+            if (!signal.aborted) section.replaceChildren(createUploadDetails(document, upload));
+        } catch (error) {
+            if (!signal.aborted) message.textContent = `File details unavailable. ${error.message}`;
+        }
+    }
+
+    /** Show a retained map copy, replacing any prior source visit when navigating layer names.
+     * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot} layer Invoking row.
+     * @param {import("./map-layers/layer-stack-view.js").LayerDetailsFocus} focus Return target and keyboard navigation behavior.
      * @return {void}
      */
-    function inspectRetainedMapLayer(layer) {
+    function inspectRetainedMapLayer(layer, focus) {
         const {key} = layer;
+        const record = mapLayerController.getRecord(key);
+        if (!record) return;
+        const item = layer.item ?? layer.informationItem;
+        const origin = describeLayerSource(layer);
+        const raster = layer.datasetKind === "raster";
+        const upload = layer.sourceOrigin === "upload" && (raster ? visitorAvailability.rasterUploads : visitorAvailability.polygonUploads)
+            ? (raster ? layer.source : record.adapter.describeSource(record).source).uploadId : null;
+        const metadata = layer.source?.kind === "pinnedRaster" ? pins.layers.get(key)?.metadata : null;
+        const jobId = layer.source?.kind === "runArtifact" ? layer.source.jobId : layer.group?.id;
+        const extra = metadata || jobId || upload ? document.createElement("section") : null;
         const actions = [];
-        /** Return to the originating view before opening another editor or removing the layer.
-         * @param {string} label Visible command.
-         * @param {()=>void} action Existing action scoped to the retained key.
-         * @param {"style"|"remove"} [kind] Distinguishes appearance and removal commands.
+        /** Bind commands to the retained record, even when another copy becomes current.
+         * @param {string} label Command label.
+         * @param {()=>void} run Existing operation for this copy.
+         * @param {string} [icon] Layer action glyph.
+         * @param {boolean} [sourceAction=false] Put the command beside its source.
          * @return {void}
          */
-        function addAction(label, action, kind) {
-            actions.push({label, kind, run: () => {
-                catalogPaneControls.showResults({moveFocus: true});
-                action();
-            }});
+        function addAction(label, run, icon, sourceAction = false) {
+            actions.push({label, icon: icon && createLayerActionIcon(document, icon), source: sourceAction,
+                remove: icon === "menu-remove", run: () => {
+                    if (mapLayerController.getRecord(key) === record) run();
+                }});
         }
+        addAction("Zoom to layer", () => mapLayerController.zoomToLayer(key), "zoom");
         if (layer.styleEditingEnabled) addAction("Edit style", () => layerStyleEditor.open(key), "style");
-        if (layer.canFilter) addAction("Filter features", () => vectorFilterControls.open(key));
+        if (layer.canFilter) addAction("Filter features", () => vectorFilterControls.open(key), "filter");
         if (layer.isCustom && layer.canCalculateFields && !isSharedViewer) {
-            addAction("Field calculator", () => vectorFieldCalculator.open(key));
+            addAction("Field calculator", () => vectorFieldCalculator.open(key), "field-calculator");
         }
         if (layer.styleEditingEnabled && layer.canEditFieldDisplay) {
-            addAction("Edit units and field names", () => vectorFeatureInspector.openFieldEditor(key));
+            addAction("Edit units and field names", () => vectorFeatureInspector.openFieldEditor(key), "edit-field-display");
         }
-        if (!isSharedViewer) addAction("Remove from map", () => mapLayerController.removeWithUndo(key), "remove");
-        const metadata = layer.source?.kind === "pinnedRaster" ? pins.layers.get(key)?.metadata : null;
-        const provenance = metadata || (layer.datasetKind === "raster" && layer.source?.kind === "runArtifact")
-            ? document.createElement("section") : null;
-        renderCatalogItemInspector(layer.item ?? layer.informationItem ?? null, catalogState.collectionsDocument?.collections ?? [],
-            appGlobalConfiguration.scanDisplayPathPrefix, layer, actions, provenance);
+        if (!isSharedViewer) addAction("Remove from map", () => {
+            const remove = () => mapLayerController.removeWithUndo(key);
+            if (layer.requestRemoval) layer.requestRemoval(remove);
+            else remove();
+        }, "menu-remove");
+        if (item) addAction("Dataset details", () => {
+            const button = document.activeElement;
+            inspectDataset(item, () => button, layer.label, true, false);
+        }, "catalog", true);
+        if (upload) addAction("Manage upload", () => dataSources.open("uploads", upload), "file", true);
+        if (jobId) addAction("View run", () => openProducingRun(jobId), "calculate", true);
+        const overview = createLayerOverview(document, layer, actions,
+            item ? sourceActions.describe(item).filename : null,
+            item?.properties["eolab:metadata"]?.description ?? item?.properties.description, extra);
+        const type = layer.typeLabel ?? (raster ? "Raster" : layer.datasetKind === "vector" ? "Vector" : null);
         const signal = catalogPaneControls.showInspector({
-            fromMapLayers: true, moveFocus: true,
-            getLayerOpener: () => mapLayerStackView.list.querySelector(
-                `[data-layer-key="${CSS.escape(key)}"][data-layer-action="name"]`),
+            layerKey: key, title: layer.label, content: overview.element, update: overview.update,
+            onVisibility: visible => {
+                mapLayerStackView.setInspectedLayer(visible ? key : null);
+                onLayerInspectionChange(visible);
+            },
+            matches: current => mapLayerController.getRecord(key) === record && current.source?.jobId === layer.source?.jobId,
+            context: ["Layer details", type, origin?.label].filter(Boolean).join(" · "),
+            destination: "Map layers",
+            opener: focus.opener,
+            keepFocus: focus.keepFocus,
         });
-        if (provenance) void showRasterProvenance(provenance, layer.source, metadata, signal);
+        catalogPaneControls.refreshLayer(mapLayerController.snapshots());
+        if (upload) void showUploadDetails(extra, upload, raster, signal);
+        if (metadata || jobId) void showLayerProvenance(extra, jobId, metadata, signal);
     }
 
     catalogCopy.addEventListener("change", () => updateCatalogMapAction(catalogState.selectedItem));
@@ -3919,14 +3710,6 @@ async function initializeScanner(refreshCatalog) {
  * @return {Promise<void>} Resolves after initialization or after showing a settings error.
  */
 async function startApplication() {
-    /** @type {EomapLayoutController|null} */
-    let layoutController = null;
-    const catalogPaneControls = initializeCatalogPaneControls(
-        document,
-        () => layoutController?.notifyLayoutChange(),
-        { detailsDialog: isSharedViewer ? document.querySelector("#shared-layer-details") : null,
-            mapLayersPane: document.querySelector("#eomap-map-layers-region") }
-    );
     if (isSharedViewer || editableMapSlug !== null) {
         document.querySelector("#reset-map-view").hidden = true;
         document.querySelector("#open-publish-map").hidden = true;
@@ -3965,11 +3748,17 @@ async function startApplication() {
     }, () => mapInspection.showSettings());
     bindPanelFadeSettings(document.querySelector("#app"), workspace?.fading ?? new SavedMapViewLocalStorage(null));
     const leafletMap = initializeMap(appGlobalConfiguration);
-    layoutController = new EomapLayoutController({
+    const catalogPaneControls = initializeCatalogPaneControls(document, title => mapInspection.setDetailsTitle(title));
+    const layoutController = new EomapLayoutController({
         documentContext: document,
         schedule: window.setTimeout.bind(window),
         invalidateMapSize: () => leafletMap.invalidateSize(),
+        onCatalogChange: open => {
+            if (open) catalogPaneControls.suspend();
+            else catalogPaneControls.close();
+        },
         onPanelVisibility: visible => {
+            if (!visible) catalogPaneControls.suspend();
             const notice = document.querySelector("#visitor-map-changes");
             const parent = document.querySelector(visible ? ".panel-heading" : "#app");
             if (notice.parentElement !== parent) parent.append(notice);
@@ -3981,6 +3770,10 @@ async function startApplication() {
     });
     const mapInspection = new MapInspectionController({
         startCollapsed: true,
+        onToolRequest: () => {
+            catalogPaneControls.suspend();
+            layoutController.showTools();
+        },
         onLayoutChange: layout => layoutController.setInspectionLayout(layout),
     });
     // The directory commands remain authoritative for availability on shared maps.
@@ -4018,11 +3811,15 @@ async function startApplication() {
         () => {},
         catalogPaneControls,
         mapInspection,
-        () => layoutController.showWorkspace("map-layers"),
+        () => {
+            catalogPaneControls.suspend();
+            layoutController.showWorkspace("map-layers");
+        },
         () => layoutController.showWorkspace("catalog"),
         () => layoutController.notifyLayoutChange(),
         options => layoutController.setWorkspaceOptions(options),
-        locked => layoutController.setDataPanelLocked(locked)
+        locked => layoutController.setDataPanelLocked(locked),
+        visible => layoutController.setLayerInspection(visible)
     );
     if (!isSharedViewer) await initializeScanner(refreshCatalog);
 }

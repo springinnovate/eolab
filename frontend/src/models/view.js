@@ -66,6 +66,37 @@ function savedMaskName(source, names) {
     return names?.get(source.uploadId) ?? `Mask ending in ${source.uploadId.slice(-8)} (name unavailable)`;
 }
 
+/** Group submitted raster roles beside the single link for each original Catalog dataset.
+ * @param {Object} invocation Saved definition and actual input bindings for the producing run.
+ * @return {Map<string,string[]>} Catalog identities with their roles in definition and formula order.
+ * @throws {TypeError} If a recorded Catalog reference is invalid.
+ */
+export function calculationSourceRoles(invocation) {
+    const roles = new Map();
+    /** Keep the role of each use, including multiple observations from the same dataset.
+     * @param {Object|null} source Submitted raster or omitted optional input.
+     * @param {string} label Input label or formula alias.
+     * @return {void}
+     */
+    function addRole(source, label) {
+        if (!source?.collectionId) return;
+        const key = temporalDatasetKey(source);
+        if (!roles.has(key)) roles.set(key, []);
+        roles.get(key).push(label);
+    }
+    for (const [name, input] of Object.entries(invocation.model.definition.inputs)) {
+        const value = invocation.inputs[name];
+        if (input.type === "raster_formula") {
+            for (const layer of value.layers) addRole(layer.source, "Raster " + layer.alias);
+        } else if (input.type === "raster" || input.type === "optional_raster") {
+            addRole(value, input.label);
+        } else if (value?.kind === "raster") {
+            addRole(value.source, input.label);
+        }
+    }
+    return roles;
+}
+
 /** Describe a recorded raster input in run and layer details.
  * @param {Object} source Path-free raster reference captured with the calculation.
  * @param {Object} state Map input names, run statuses, artifact manifests and exact Catalog titles.
@@ -773,6 +804,7 @@ export class ModelsView {
     /** Describe the captured inputs and parameters in both run and raster details.
      * @param {Object} invocation Authorized saved model definition and effective inputs.
      * @param {Object} state Source datasets, available runs and private input names for display.
+     * @param {boolean} [state.multiline] Put formula input roles on separate lines in the inspector.
      * @return {HTMLDListElement} A new definition list for this result.
      */
     createCalculationSettings(invocation, state) {
@@ -835,7 +867,7 @@ export class ModelsView {
             }
             const handler = getModelInputHandler(input);
             const description = handler ? handler.describe(value, input, {
-                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
+                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames, multiline: state.multiline,
                 describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state),
             }) :
                 input.type === "optional_raster" ? value ? describeModelRaster(value, state) : "None" :

@@ -94,6 +94,11 @@
               <h3>Open views</h3>
               <div id="map-inspection-tabs" class="task-history" role="group" aria-label="Open views">
                 <span class="open-view-row">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v7m0-11v2"/></svg>
+                  <button id="map-inspection-tab-details" class="open-view-button" type="button" aria-controls="catalog-item-inspector" hidden>Details</button>
+                  <button id="close-open-details" class="open-view-close" type="button" aria-label="Close details">×</button>
+                </span>
+                <span class="open-view-row">
                   <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4v16h17M8 16v-4m5 4V6m5 10V9"/></svg>
                   <button id="map-click-histogram" class="open-view-button" type="button" aria-controls="map-histogram-panel"
                    >Raster histogram</button>
@@ -366,10 +371,15 @@
           aria-label="Map panels"
         >
           <nav class="workspace-destinations" aria-label="Map panel">
-            <h2 id="map-layers-heading" tabindex="-1">
-              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg>
-              Map layers <span id="map-layer-counts">0</span>
-            </h2>
+            <div class="map-layers-header">
+              <h2 id="map-layers-heading" tabindex="-1">
+                Map layers <span id="map-layer-counts">0</span>
+              </h2>
+              <button id="toggle-layer-details" type="button" aria-label="Layer details"
+                aria-controls="catalog-item-inspector" aria-pressed="false" disabled>
+                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10v7m0-11v2"/></svg>
+              </button>
+            </div>
             <div class="add-data-actions" id="add-data-actions">
               <button id="toggle-catalog-workspace" class="workspace-disclosure" type="button" value="catalog"
                 aria-controls="eomap-catalog-region" aria-expanded="false" aria-labelledby="add-data-label data-source-name">
@@ -517,72 +527,6 @@
                   </div>
                 </div>
               </section>
-              <aside
-                class="catalog-inspector catalog-pane"
-                id="catalog-item-inspector"
-                aria-hidden="true"
-                aria-labelledby="catalog-inspector-heading"
-                hidden
-              >
-                <div class="catalog-item-heading">
-                  <button
-                    class="secondary-button catalog-inspector-close"
-                    id="close-catalog-item-details"
-                    type="button"
-                    aria-label="Back to catalog results"
-                    title="Back to catalog results"
-                  ><span aria-hidden="true">←</span> Back</button>
-                  <h3 id="catalog-inspector-heading" tabindex="-1">Dataset details</h3>
-                  <p class="catalog-item-context" id="catalog-item-context"></p>
-                </div>
-                <div class="catalog-pane-body catalog-inspector-body" id="catalog-inspector-body">
-                  <div class="catalog-map-actions" id="catalog-map-actions" hidden>
-                    <span class="catalog-on-map" id="catalog-on-map" hidden>On map</span>
-                    <select id="catalog-layer-copy" aria-label="Map layer for dataset actions" hidden></select>
-                    <button
-                      class="secondary-button catalog-add-action"
-                      id="toggle-catalog-layer"
-                      type="button"
-                      aria-describedby="catalog-map-action-status"
-                    >
-                      Add to map
-                    </button>
-                    <button
-                      class="secondary-button"
-                      id="zoom-catalog-layer"
-                      type="button"
-                      aria-controls="map"
-                      hidden
-                    >
-                      Zoom to layer
-                    </button>
-                    <button
-                      class="secondary-button"
-                      id="style-catalog-layer"
-                      type="button"
-                      aria-controls="layer-style-editor"
-                      hidden
-                    >
-                      Style
-                    </button>
-                    <p
-                      class="catalog-map-action-status"
-                      id="catalog-map-action-status"
-                      role="status"
-                      aria-live="polite"
-                      aria-atomic="true"
-                    ></p>
-                  </div>
-                  <div id="catalog-inspector-content">
-                  </div>
-                  <p
-                    class="visually-hidden"
-                    id="catalog-inspector-status"
-                    role="status"
-                    aria-live="polite"
-                  ></p>
-                </div>
-              </aside>
             </div>
           </section>
           <section
@@ -839,6 +783,60 @@
         </section>
         <div id="workspace-lock-notice" class="workspace-lock-notice" hidden>
           <p>Exit heat map mode to add or change data layers.</p>
+        </div>
+      </section>
+
+      <section class="catalog-inspector" data-map-panel data-pixel-picker-obstacle="left" id="catalog-item-inspector" aria-labelledby="catalog-inspector-heading" hidden>
+        <header class="catalog-details-header">
+          <button type="button" id="catalog-details-back"></button>
+          <button type="button" id="expand-catalog-details" aria-label="Expand details" title="Expand details" aria-pressed="false">
+            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 3h7v7M10 21H3v-7M21 3l-7 7M3 21l7-7"/></svg>
+          </button>
+        </header>
+        <div id="catalog-inspector-body" tabindex="0" role="region" aria-labelledby="catalog-inspector-heading">
+          <div class="catalog-item-heading">
+            <p id="catalog-item-context"></p>
+            <button id="close-catalog-item-details" type="button" aria-label="Close details" title="Close details">×</button>
+            <h3 id="catalog-inspector-heading" tabindex="-1">Dataset details</h3>
+          </div>
+          <div class="catalog-map-actions" id="catalog-map-actions" hidden>
+            <span class="catalog-on-map" id="catalog-on-map" hidden>On map</span>
+            <select id="catalog-layer-copy" aria-label="Map layer for dataset actions" hidden></select>
+            <button
+              class="secondary-button catalog-add-action"
+              id="toggle-catalog-layer"
+              type="button"
+              aria-describedby="catalog-map-action-status"
+            >
+              Add to map
+            </button>
+            <button
+              class="secondary-button"
+              id="zoom-catalog-layer"
+              type="button"
+              aria-controls="map"
+              hidden
+            >
+              Zoom to layer
+            </button>
+            <button
+              class="secondary-button"
+              id="style-catalog-layer"
+              type="button"
+              aria-controls="layer-style-editor"
+              hidden
+            >
+              Style
+            </button>
+            <p
+              class="catalog-map-action-status"
+              id="catalog-map-action-status"
+              role="status"
+              aria-live="polite"
+              aria-atomic="true"
+            ></p>
+          </div>
+          <div id="catalog-inspector-content"></div>
         </div>
       </section>
 
@@ -2527,7 +2525,6 @@
       </form>
     </dialog>
 
-    <dialog id="shared-layer-details" class="saved-map-view-dialog shared-layer-details" aria-labelledby="catalog-inspector-heading"></dialog>
 
     <dialog class="saved-map-view-dialog" id="workspace-question" aria-labelledby="workspace-heading" aria-describedby="workspace-summary workspace-privacy workspace-location">
       <form method="dialog">

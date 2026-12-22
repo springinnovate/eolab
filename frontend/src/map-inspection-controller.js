@@ -31,6 +31,7 @@ export class MapInspectionController {
      * @param {Object} dependencies Presentation dependencies.
      * @param {boolean} [dependencies.startCollapsed=false] Leave the full map available until the first inspection.
      * @param {Document} [dependencies.documentContext=document] Owning document.
+     * @param {()=>void} [dependencies.onToolRequest] Make room for an explicitly opened or restored tool.
      * @param {function({open: boolean, expanded: boolean, wide: boolean, tall: boolean, toolbarHeight: number}):void}
      * [dependencies.onLayoutChange] Receives initial layout and subsequent changes.
      * Expanded includes the home directory and task pages. Wide selects
@@ -38,8 +39,9 @@ export class MapInspectionController {
      * Toolbar height is measured in CSS pixels.
      * Result updates report a change only when they change these states or dimensions.
      */
-    constructor({ documentContext = document, startCollapsed = false, onLayoutChange = () => {} } = {}) {
+    constructor({ documentContext = document, startCollapsed = false, onToolRequest = () => {}, onLayoutChange = () => {} } = {}) {
         this.document = documentContext;
+        this.onToolRequest = onToolRequest;
         this.onLayoutChange = onLayoutChange;
         this.reportedLayout = null;
         this.root = documentContext.querySelector("#map-inspection");
@@ -59,6 +61,8 @@ export class MapInspectionController {
         this.homeHeading = documentContext.querySelector("#task-directory-heading");
         this.backButton = documentContext.querySelector("#map-task-back");
         this.backDestination = documentContext.querySelector("#map-task-back-to");
+        this.detailsTab = documentContext.querySelector("#map-inspection-tab-details");
+        this.detailsTab.hidden = this.detailsTab.parentElement.hidden = true;
         this.onBack = () => this.#goBack();
         this.backButton.addEventListener("click", this.onBack);
         this.parentButton = documentContext.querySelector("#task-parent");
@@ -210,6 +214,7 @@ export class MapInspectionController {
          */
         this.onTogglePanel = event => {
             this.minimized = event.currentTarget === this.collapseButton;
+            if (!this.minimized) this.onToolRequest();
             this.#renderDock();
             (this.minimized ? this.expandButton : this.collapseButton).focus();
         };
@@ -235,7 +240,7 @@ export class MapInspectionController {
                 else this.#showPanelList(true, true);
             } else if (event.target.classList.contains("open-view-button")) {
                 this.#showPanelList(false);
-                this.#focusPageTitle();
+                if (event.target !== this.detailsTab) this.#focusPageTitle();
             }
         };
         this.panelButton.addEventListener("click", this.onTogglePanels);
@@ -296,7 +301,7 @@ export class MapInspectionController {
         if (!show) { this.panelButton.focus(); return; }
         const open = this.panelTools.filter(tool => !tool.tab.hidden);
         const current = open.find(tool => tool.tab.getAttribute("aria-current") === "page");
-        (current ?? open[0]).tab.focus();
+        (current?.tab ?? open[0]?.tab ?? this.detailsTab).focus();
     }
 
     /**
@@ -502,6 +507,7 @@ export class MapInspectionController {
      */
     #visitPage(name) {
         if (this.#heatMapOpen && name !== "heat-map") return;
+        this.onToolRequest();
         const moveFocus = this.root.contains(this.document.activeElement);
         this.#leaveFor(name);
         this.fromFeatures = this.#returningTo?.fromFeatures ??
@@ -932,6 +938,7 @@ export class MapInspectionController {
             this.#renderDock();
             return;
         }
+        this.onToolRequest();
         this.#leaveFor(name);
         const focusFromPage = this.activeTool !== name && this.root.contains(this.document.activeElement);
         if (this.#returningTo) this.fromFeatures = this.#returningTo.fromFeatures;
@@ -951,12 +958,23 @@ export class MapInspectionController {
         if (focusFromPage && !this.#returningTo) this.#focusPageTitle();
     }
 
+    /** List the workspace inspector independently of the dock's active tool and Back history.
+     * @param {string|null} title Inspected subject, or null after the visit closes.
+     * @return {void}
+     */
+    setDetailsTitle(title) {
+        this.detailsTab.hidden = this.detailsTab.parentElement.hidden = title === null;
+        this.detailsTab.textContent = title ?? "Details";
+        this.#renderDock();
+    }
+
     /** Enlarge the current tool without replacing the underlying map or adding a visit.
      * @param {boolean} expanded Whether to cover the geographic view.
      * @return {void}
      */
     setDetail(expanded) {
         if (!this.expandView) return;
+        if (expanded) this.onToolRequest();
         this.root.dataset.detail = String(expanded);
         this.expandView.setAttribute("aria-pressed", String(expanded));
         this.expandView.title = expanded ? "Return to map" : "Expand inspection";
@@ -1126,7 +1144,7 @@ export class MapInspectionController {
         this.toolbar.hidden = this.minimized || this.#heatMapOpen;
         this.expandButton.hidden = !this.minimized || this.#heatMapOpen;
         if (!this.minimized && expandWasFocused) this.collapseButton.focus();
-        let count = 0;
+        let count = this.detailsTab.hidden ? 0 : 1;
         for (const { name, panel, tab, context, detail, badge, page, switchTarget } of this.tools) {
             const active = !panel.hidden && this.activeTool === name;
             panel.setAttribute("data-map-inspection-active", String(active));

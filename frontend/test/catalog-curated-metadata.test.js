@@ -4,11 +4,10 @@ import test from "node:test";
 import {
     catalogAssetReference, catalogDoiReference, createCatalogReferenceLink,
     createCuratedMetadataView, safeCatalogHttpReference, catalogReferenceIdentity,
-    createCatalogSection,
 } from "../src/catalog-curated-metadata.js";
-import { buildCatalogItemDetails, getCatalogVisualization, MOUNTED_DATASET_TYPES } from "../src/catalog.js";
+import { buildCatalogItemDetails, getCatalogVisualization } from "../src/catalog.js";
 
-import { buildCatalogResultPresentation } from "../src/catalog-result-presentation.js";
+import { createDatasetDetails, createLayerOverview } from "../src/catalog-inspector-view.js";
 
 const records = JSON.parse(readFileSync(
     new URL("../../tests/fixtures/catalog_descriptors/public-items.json", import.meta.url), "utf8",
@@ -319,51 +318,53 @@ test("curated files sort semantically after JSON key order changes and preserve 
     assert.deepEqual(item, original);
 });
 
-/**
- * Exercise the composition root's existing inspector with a minimal DOM.
- * Extract just the two presentation functions to avoid booting unrelated map
- * infrastructure; their production imports and call sites remain unchanged.
- * @param {Object|null} item Public STAC Item, or null for a local source.
- * @param {Object|null} [layer=null] Exact retained view if opened from Map layers.
- * @return {TestElement} Actual inspector content produced by the composition root.
+/** Render the actual Catalog view using the same controlled document as the scientific fixtures.
+ * @param {Object} item Published record.
+ * @return {TestElement} Metadata and available actions.
  */
-function renderInspector(item, layer = null) {
-    const documentContext = new TestDocument();
-    const nodes = new Map(["heading", "content", "status"].map(name =>
-        [`#catalog-inspector-${name}`, documentContext.createElement("div")]));
-    nodes.set("#catalog-item-context", documentContext.createElement("div"));
-    documentContext.querySelector = selector => nodes.get(selector);
-    const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-    const start = source.indexOf("function createCatalogMetadataList(");
-    const end = source.indexOf("/**\n * Connects Catalog search", start);
-    const renderSelected = new Function(
-        "document", "buildCatalogItemDetails", "buildCatalogResultPresentation", "MOUNTED_DATASET_TYPES",
-        "createCuratedMetadataView", "catalogAssetReference", "createCatalogReferenceLink",
-        "catalogReferenceIdentity", "createCatalogSection",
-        source.slice(start, end) + "\nreturn renderCatalogItemInspector;",
-    )(documentContext, buildCatalogItemDetails, buildCatalogResultPresentation, MOUNTED_DATASET_TYPES,
-        createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
-        catalogReferenceIdentity, createCatalogSection);
-    const priorDocument = globalThis.document;
-    globalThis.document = documentContext;
-    try {
-        renderSelected(item, [], "unused", layer);
-    } finally {
-        if (priorDocument === undefined) delete globalThis.document;
-        else globalThis.document = priorDocument;
-    }
-    return nodes.get("#catalog-inspector-content");
+function renderInspector(item) {
+    return createDatasetDetails(new TestDocument(), item, [], "unused");
 }
 
 test("retained information pairs the displayed view with its true source, attribution and filter", () => {
     const layer = {label: "Field visits", sourceOrigin: "upload", sourceName: "survey.gpkg", datasetKind: "vector",
-        attribution: "Shared by Maria", canFilter: true, filterStatus: "3 of 12 features match"};
-    const fields = renderInspector(null, layer).children[0].children[0].children;
-    assert.deepEqual(fields.map(field => [field.tagName, field.textContent]), [
-        ["dt", "Source"], ["dd", "Your uploads"], ["dt", "Type"], ["dd", "Vector"],
-        ["dt", "Source layer"], ["dd", "survey.gpkg"], ["dt", "Active filter"], ["dd", "3 of 12 features match"],
-        ["dt", "Attribution"], ["dd", "Shared by Maria"],
-    ]);
+        visible: false, opacity: 0, attribution: "Shared by Maria", canFilter: true, filterStatus: "3 of 12 features match"};
+    const view = createLayerOverview(new TestDocument(), layer, [], null, null, null);
+    view.update(layer, 7);
+    assert.match(view.element.textContent, /Uploaded filesurvey.gpkg/);
+    assert.deepEqual(elements(view.element, "dd").map(field => field.textContent),
+        ["7", "Hidden", "0%", "3 of 12 features match", "Shared by Maria"]);
+    view.update({...layer, visible: true, opacity: 0.375, filterStatus: ""}, 9);
+    assert.deepEqual(elements(view.element, "dd").map(field => field.textContent),
+        ["9", "Visible", "37.5%", "None", "Shared by Maria"]);
+});
+
+test("a calculated time range identifies its statistic instead of the last single observation", () => {
+    const layer = {label: "Heat", datasetKind: "raster", visible: true, opacity: 1,
+        timeline: {variableLabel: "Air temperature", time: "2025-01-03T00:00:00Z"}};
+    const view = createLayerOverview(new TestDocument(), layer, [], "Weather", null, null);
+    view.update(layer, 2);
+    assert.match(view.element.textContent, /Air temperature.*2025-01-03/);
+    view.update({...layer, timeline: {...layer.timeline, range: {id: "run", label: "Mean for January"}}}, 2);
+    assert.match(view.element.textContent, /Air temperature.*Mean for January/);
+    assert.doesNotMatch(view.element.textContent, /2025-01-03/);
+});
+
+test("a published grid keeps band units and interpretation, attribution, exact pixel size and a safe source", () => {
+    const item = structuredClone(records[0].item);
+    Object.assign(item.properties, {"proj:transform": [0.00000001, 0, -5, 0, -0.5, 7], "proj:epsg": 4326,
+        "eolab:source_url": "https://example.org/data", "eolab:attribution": "Research team"});
+    item.assets.data["raster:bands"] = [{data_type: "float32", description: "Depth above ground", unit: "m", nodata: 0}];
+    const view = renderInspector(item);
+    assert.match(view.textContent, /Pixel valuesData typefloat32NoData0UnitmDescriptionDepth above ground/);
+    assert.match(view.textContent, /Pixel size1e-8 × 0.5 degrees/);
+    assert.match(view.textContent, /AttributionResearch team/);
+    assert.ok(elements(view, "a").some(link => link.href === "https://example.org/data"));
+    item.properties["proj:transform"][1] = 0.25;
+    item.properties["eolab:source_url"] = "javascript:alert(1)";
+    const rotated = renderInspector(item);
+    assert.doesNotMatch(rotated.textContent, /Pixel size|javascript:/);
+    assert.match(rotated.textContent, /Grid transform1e-8, 0.25/);
 });
 
 test("actual inspector places downloads before sources and preserves duplicate Asset records in detail", () => {
@@ -374,12 +375,13 @@ test("actual inspector places downloads before sources and preserves duplicate A
     };
     const original = structuredClone(item);
     const view = renderInspector(item);
-    const firstFile = view.children.findIndex(child => child.className === "catalog-asset");
-    const sources = view.children.findIndex(child => child.textContent.includes("Source publications"));
-    const technical = view.children.at(-1);
-    assert.ok(firstFile > 0 && sources > firstFile);
-    assert.equal(technical.tagName, "section");
-    assert.equal(technical.children[0].textContent, "Technical details");
+    const [files, sources, technical] = view.children[1].children;
+    assert.equal(files.children[0].textContent, "Data and supporting files");
+    assert.match(sources.textContent, /Source publications/);
+    assert.doesNotMatch(sources.textContent, /Sources and citationSource and citation/);
+    assert.equal(technical.tagName, "details");
+    assert.equal(technical.children[0].textContent, "Catalog record");
+    assert.equal(technical.open, false);
     assert.match(technical.textContent, /Asset keypublication/);
     assert.match(technical.textContent, /https:\/\/example.org\/papers\/flood/);
     const links = elements(view, "a");
@@ -388,9 +390,9 @@ test("actual inspector places downloads before sources and preserves duplicate A
         && link.attributes.get("aria-label").includes("Study findings and limits")));
     assert.equal(links.some(link => link.attributes.get("aria-label")?.includes("Study findings and limits")
         && /Read/.test(link.textContent)), false);
-    for (const asset of view.children.filter(child => child.className === "catalog-asset")) {
-        assert.ok(asset.children.find(child => child.tagName === "section").textContent.includes("Asset key"));
-        assert.notEqual(asset.children[1].tagName, "section");
+    for (const asset of files.children.filter(child => child.className === "catalog-asset")) {
+        assert.ok(asset.children.find(child => child.tagName === "details").textContent.includes("Asset key"));
+        assert.notEqual(asset.children[1].tagName, "details");
     }
     assert.deepEqual(item, original);
 });
@@ -419,7 +421,7 @@ test("a data Asset keeps its prominent action when its destination also appears 
     item.assets.data.href = "https://doi.org/10.1234/example-flood-dataset";
     item.assets.data["eolab:access"] = { kind: "external" };
     const view = renderInspector(item);
-    const dataCard = view.children.find(child => child.className === "catalog-asset"
+    const dataCard = elements(view, "article").find(child => child.className === "catalog-asset"
         && child.children[0].textContent === "Flood depth raster");
     assert.ok(dataCard);
     assert.ok(elements(dataCard, "a").some(link => link.href === item.assets.data.href));
@@ -428,9 +430,9 @@ test("a data Asset keeps its prominent action when its destination also appears 
 
 test("file annotations need only the existing File details section", () => {
     const view = renderInspector(records[0].item);
-    const observations = view.children.find(child => child.className === "catalog-asset"
+    const observations = elements(view, "article").find(child => child.className === "catalog-asset"
         && child.children[0].textContent === "Supporting observations");
-    const details = elements(observations, "section").filter(section => section.children[0]?.textContent === "File details");
+    const details = elements(observations, "details").filter(section => section.children[0]?.textContent === "File details");
     assert.equal(details.length, 1);
     assert.match(details[0].textContent, /metres/);
     assert.match(details[0].textContent, /true/);
@@ -451,7 +453,9 @@ test("legacy temporal Items keep variables and coverage visible without opening 
         },
     };
     const view = renderInspector(item);
-    assert.equal(elements(view, "details").length, 0);
+    const [measurements, coverage, record] = elements(view, "details");
+    assert.ok(measurements.open && coverage.open && !record.open);
+    assert.doesNotMatch(view.textContent, /january\.tif|march\.tif/);
     assert.match(view.textContent, /VariablesTemperature \(temperature; K\)/);
     assert.match(view.textContent, /Observation times \(UTC\)2020-01/);
     assert.match(view.textContent, /Months with data2/);
