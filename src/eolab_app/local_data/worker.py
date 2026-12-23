@@ -23,6 +23,8 @@ from eolab_app.raster.source_contract import require_signed_raster_dependencies
 from eolab_app.raster.source_identity import RasterSourceIdentity
 from eolab_app.scan_source import verify_scan_source
 
+_MAX_PRIORITY_STREAK = 3
+
 
 @contextmanager
 def _exclusive_writer(root: Path) -> Iterator[None]:
@@ -121,26 +123,45 @@ class MirrorWorker:
         return True
 
     def run_once(self, db: psycopg.Connection) -> bool:
-        """Process at most one current transfer without holding a transaction open.
+        """Copy one due file, reserving every fourth turn for the oldest eligible file.
+
+        Claim the file and record the turn together before waiting for the
+        shared directory. No transaction stays open during the transfer.
 
         Args:
             db: Autocommit session owning the worker lock.
 
         Returns:
             Whether there is work to continue immediately.
+
+        Raises:
+            psycopg.Error: If the queue cannot claim or record the transfer.
         """
-        (requested,) = db.execute(
-            "SELECT resync_requested FROM eolab_local.progress"
+        requested, streak = db.execute(
+            "SELECT resync_requested, priority_streak FROM eolab_local.progress"
         ).fetchone()
         if requested:
             self.store.resync(db)
+        # Lock the selected version until the claim completes so a concurrent
+        # scan cannot transfer an old request's priority to replacement bytes.
+        prefer_recent = streak < _MAX_PRIORITY_STREAK
         row = db.execute(
-            """UPDATE eolab_local.transfers AS t SET state = 'copying', failure = NULL
-               WHERE item_id = (
-                   SELECT item_id FROM eolab_local.transfers
-                   WHERE state IN ('pending', 'failed') AND next_attempt <= now()
-                   ORDER BY next_attempt, item_id LIMIT 1
-               ) RETURNING item_id, version"""
+            """WITH claimed AS (
+                   UPDATE eolab_local.transfers SET state = 'copying', failure = NULL
+                   WHERE item_id = coalesce(
+                       (SELECT item_id FROM eolab_local.transfers
+                        WHERE %s AND requested_at IS NOT NULL
+                          AND state IN ('pending', 'failed') AND next_attempt <= now()
+                        ORDER BY requested_at DESC, item_id LIMIT 1 FOR UPDATE),
+                       (SELECT item_id FROM eolab_local.transfers
+                        WHERE state IN ('pending', 'failed') AND next_attempt <= now()
+                        ORDER BY next_attempt, item_id LIMIT 1 FOR UPDATE)
+                   ) RETURNING item_id, version, requested_at
+               )
+               UPDATE eolab_local.progress
+               SET priority_streak = CASE WHEN claimed.requested_at IS NULL THEN 0 ELSE %s END
+               FROM claimed RETURNING claimed.item_id, claimed.version""",
+            (prefer_recent, streak + 1 if prefer_recent else 0),
         ).fetchone()
         if not row:
             return False
@@ -222,7 +243,7 @@ class MirrorWorker:
         state: str,
         failure: str | None = None,
     ) -> bool:
-        """Complete an attempt only while it still owns the queued version.
+        """Record this attempt and clear priority only for the version it claimed.
 
         Args:
             db: Worker session.
@@ -233,11 +254,15 @@ class MirrorWorker:
 
         Returns:
             Whether this attempt still owned the version and updated its state.
+
+        Raises:
+            psycopg.Error: If the queue cannot record the result.
         """
         return (
             db.execute(
                 """UPDATE eolab_local.transfers
-               SET state = %s, failure = %s, next_attempt = now() + interval '5 minutes'
+               SET state = %s, failure = %s, requested_at = NULL,
+                   next_attempt = now() + interval '5 minutes'
                WHERE item_id = %s AND version = %s AND state = 'copying'""",
                 (state, failure, item_id, key),
             ).rowcount

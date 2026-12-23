@@ -187,6 +187,8 @@ class RasterPublicationService:
         request: CatalogRasterRequest | RasterSourceRequest,
         owner: str | None = None,
         upload_owner: str | None = None,
+        *,
+        on_nas_publication: Callable[[str, str], None] | None = None,
     ) -> PublishedRaster:
         """Publish an authorized raster file or selected temporal observation.
 
@@ -194,6 +196,8 @@ class RasterPublicationService:
             request: Validated catalog identity or explicit original-source reference.
             owner: Server-derived session identity for a temporary output.
             upload_owner: Separate browser identity authorizing an uploaded raster.
+            on_nas_publication: Register follow-up work for a successfully published
+                NAS raster using its Catalog item ID and eligible version key.
 
         Returns:
             Browser-safe WMS layer identity and WGS 84 bounding box.
@@ -242,10 +246,17 @@ class RasterPublicationService:
                     request, version, path, previous.revision if previous else 0
                 )
             self._raster_registry.authorize(layer_name, (request.collection_id, request.item_id))
-            return PublishedRaster(
+            published = PublishedRaster(
                 layerName=layer_name,
                 bbox=tuple(item["bbox"]),
             )
+            if (
+                on_nas_publication is not None
+                and version is not None
+                and path == version.source
+            ):
+                on_nas_publication(resource_name, version.key)
+            return published
 
     def _mounted_guard(self, name: str) -> asyncio.Condition:
         """Coordinate changes to one store without blocking reads of other rasters.

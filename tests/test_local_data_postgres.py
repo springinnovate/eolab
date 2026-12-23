@@ -40,7 +40,7 @@ from eolab_app.raster.sources import MountedRasterResolver
 from raster_fixture_support import write_source
 from raster_source_support import local_request_slots  # noqa: F401
 from test_processing_jobs import store  # noqa: F401
-from tests.app_support import mounted_geotiff_item
+from tests.app_support import GeoServerPublicationMock, mounted_geotiff_item
 from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
 
 
@@ -167,6 +167,172 @@ def _admit(
     _commit(db, item)
     asyncio.run(worker.store.items_written(((item["collection"], item["id"]),)))
     return item
+
+
+def _queue_rasters(
+    worker: MirrorWorker, db: psycopg.Connection, source: Path, count: int
+) -> list[tuple[str, LocalGeoTiff]]:
+    """Queue distinct GeoTIFFs in admission order.
+
+    Args:
+        worker: Worker with temporary NAS and mirror directories.
+        db: Disposable Catalog connection.
+        source: Real GeoTIFF used to populate each source.
+        count: Number of separate Catalog items.
+
+    Returns:
+        The Catalog ID and admitted version for each queued file.
+    """
+    queued = []
+    for index in range(count):
+        path = source.with_name(f"rainfall-{index}.tif")
+        path.write_bytes(source.read_bytes())
+        item = build_stac_item(worker.store.mount, path)
+        _commit(db, item)
+        asyncio.run(worker.store.items_written(((item["collection"], item["id"]),)))
+        version = catalog_version(worker.store.mount, item["assets"]["data"])
+        assert version is not None
+        queued.append((item["id"], version))
+    return queued
+
+
+@pytest.mark.parametrize("outcome", ["added", "denied", "failed", "queue_unavailable"])
+def test_map_addition_prioritizes_only_a_successful_publication(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    version_file_path: Path,
+    outcome: str,
+) -> None:
+    """Check which file rsync actually copies after a map publication request.
+
+    Args:
+        mirror: Isolated queue with a mounted source.
+        version_file_path: Application build identifier.
+        outcome: Publication result or a simulated queue outage.
+    """
+    worker, db, source = mirror
+    ((_, older),) = _queue_rasters(worker, db, source, 1)
+    item = _admit(worker, db, source)
+    version = catalog_version(worker.store.mount, item["assets"]["data"])
+    assert version is not None
+    if outcome == "denied":
+        item["properties"]["eolab:access-rules"] = []
+        _commit(db, item)
+    if outcome == "queue_unavailable":
+        db.execute("ALTER TABLE eolab_local.transfers RENAME TO unavailable")
+    publication = GeoServerPublicationMock()
+
+    def geoserver(request: httpx2.Request) -> httpx2.Response:
+        """Handle the versioned store write alongside standard publication.
+
+        Args:
+            request: Internal REST request for the selected layer.
+
+        Returns:
+            The configured GeoServer response.
+        """
+        if (
+            request.method == "PUT"
+            and "/coveragestores/" in request.url.path
+            and request.url.path.endswith(".json")
+        ):
+            return httpx2.Response(503 if outcome == "failed" else 200)
+        return publication(request)
+
+    app = application.create_app(
+        version_file_path,
+        catalog_transport=httpx2.MockTransport(
+            lambda _: httpx2.Response(200, json=item)
+        ),
+        geoserver_transport=httpx2.MockTransport(geoserver),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/rendering/layers",
+            json={"collectionId": item["collection"], "itemId": item["id"]},
+        )
+        if outcome in {"added", "queue_unavailable"}:
+            assert response.status_code == 200, response.text
+            assert response.json()["layerName"] == "eolab:" + item["id"]
+        elif outcome == "denied":
+            assert response.status_code == 403
+            assert not publication.requests
+        else:
+            assert response.is_server_error
+    if outcome == "queue_unavailable":
+        db.execute("ALTER TABLE eolab_local.unavailable RENAME TO transfers")
+    assert worker.run_once(db)
+    assert (version.published(worker.store.root) is not None) == (outcome == "added")
+    assert (older.published(worker.store.root) is not None) == (outcome != "added")
+
+
+def test_recent_copies_take_turns_with_the_oldest_transfer(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Follow the newest request, coalesce repeats and keep the backlog moving.
+
+    Args:
+        mirror: Isolated worker and queue with a mounted raster.
+    """
+    worker, db, source = mirror
+    queue = _queue_rasters(worker, db, source, 6)
+    store = worker.store
+    for index in (1, 2, 3, 4, 2):
+        item_id, version = queue[index]
+        store.prioritize_copy(item_id, version.key)
+    assert store.status()["transfers"]["pending"]["files"] == len(queue)
+    for turn, expected in enumerate((2, 4, 3, 0, 5, 1)):
+        if turn == 2:
+            # Recover both outstanding demand and the number of priority turns used.
+            db.execute("SELECT pg_advisory_unlock_all()")
+            assert worker.start(db)
+        if turn == 3:
+            item_id, version = queue[5]
+            store.prioritize_copy(item_id, version.key)
+        assert worker.run_once(db)
+        item_id, version = queue[expected]
+        assert version.published(store.root) is not None, expected
+        store.prioritize_copy(item_id, version.key)
+    assert not worker.run_once(db)
+
+
+def test_priority_respects_retries_replacement_and_removal(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Keep delayed and superseded versions from jumping ahead of eligible files.
+
+    Args:
+        mirror: Isolated database, worker and mounted GeoTIFF.
+    """
+    worker, db, source = mirror
+    store = worker.store
+    failed, ordinary, replaced, retired = _queue_rasters(worker, db, source, 4)
+    check = store.mount / worker.check_file
+    check.unlink()
+    assert not worker.run_once(db)
+    check.touch()
+    store.prioritize_copy(failed[0], failed[1].key)
+    store.prioritize_copy(replaced[0], replaced[1].key)
+    path = replaced[1].source
+    path.unlink()
+    write_source(path, numpy.array([[76, 81]], dtype="uint8"))
+    item = build_stac_item(store.mount, path)
+    assert item["id"] == replaced[0]
+    _commit(db, item)
+    asyncio.run(store.items_written(((item["collection"], item["id"]),)))
+    # A delayed response to the old map request must not promote its replacement.
+    store.prioritize_copy(replaced[0], replaced[1].key)
+    store.prioritize_copy(retired[0], retired[1].key)
+    db.execute("DELETE FROM pgstac.items WHERE id = %s", (retired[0],))
+    asyncio.run(store.scan_completed())
+    assert worker.run_once(db)
+    assert ordinary[1].published(store.root) is not None
+    assert failed[1].published(store.root) is None
+    assert retired[1].published(store.root) is None
+    assert replaced[1].published(store.root) is None
+    assert worker.run_once(db)
+    current = catalog_version(store.mount, item["assets"]["data"])
+    assert current is not None and current.published(store.root) is not None
+    assert not worker.run_once(db)
 
 
 def _scan(client: TestClient) -> dict[str, Any]:
@@ -378,7 +544,7 @@ def test_independent_deployments_share_one_transfer(
     monkeypatch: pytest.MonkeyPatch,
     interrupt: bool,
 ) -> None:
-    """Race two databases for one version and observe independent recovery.
+    """Race an ordinary copy and a prioritized peer for the same version.
 
     Args:
         mirror: First worker, database and source.
@@ -390,6 +556,17 @@ def test_independent_deployments_share_one_transfer(
     second, other = second_deployment
     item = _admit(first, db, source)
     _commit(other, item)
+    second.store.resync(other)
+    version = catalog_version(first.store.mount, item["assets"]["data"])
+    assert version is not None
+    second.store.prioritize_copy(item["id"], version.key)
+    assert (
+        other.execute("SELECT requested_at FROM eolab_local.transfers").fetchone()[0]
+        is not None
+    )
+    assert db.execute("SELECT requested_at FROM eolab_local.transfers").fetchone() == (
+        None,
+    )
     second.store.request_resync()
     root = first.store.root
     resolver = MountedRasterResolver(first.store.mount, local_data_path=root)
@@ -416,6 +593,7 @@ def test_independent_deployments_share_one_transfer(
         copying = pool.submit(first.run_once, db)
         try:
             assert started.wait(10)
+            first.store.prioritize_copy(item["id"], version.key)
             waiting = pool.submit(second.run_once, other)
             deadline = monotonic() + 10
             while (
