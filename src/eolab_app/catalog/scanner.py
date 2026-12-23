@@ -37,7 +37,10 @@ from eolab_app.catalog.ports import (
     DatasetItemFinalizer,
     DatasetMetadataReader,
 )
-from eolab_app.catalog.reconciliation import MissingItemReconciler
+from eolab_app.catalog.reconciliation import (
+    MissingItemReconciler,
+    catalog_item_is_missing,
+)
 from eolab_app.source_files import finish_source_task
 from eolab_jobs.scheduling import RequestSlots, RequestSchedulerUnavailable
 from eolab_app.catalog.descriptors import (
@@ -68,6 +71,7 @@ class ScanManager:
         metadata_pipeline: DatasetMetadataReader | None = None,
         item_finalizer: DatasetItemFinalizer | None = None,
         reconciler: CatalogReconciler | None = None,
+        verify_source: Callable[[], Awaitable[None]] | None = None,
         items_updated: (
             Callable[[tuple[tuple[str, str], ...]], Awaitable[None]] | None
         ) = None,
@@ -91,6 +95,8 @@ class ScanManager:
             item_finalizer: Optional external assessment collaborator applied
                 after extraction and before persistence.
             reconciler: Optional destructive reconciliation collaborator.
+            verify_source: Optional check of the expected share and scan folders
+                before discovery and destructive Catalog changes.
             items_updated: Optional callback receiving Collection and Item IDs
                 written or retired after successful publication, for refreshing
                 dependent caches.
@@ -125,6 +131,7 @@ class ScanManager:
         self.item_finalizer = item_finalizer
         self.items_updated = items_updated
         self.catalog_changes = catalog_changes
+        self.verify_source = verify_source
         self.reconciler = reconciler or MissingItemReconciler(
             source_root,
             catalog_database,
@@ -201,6 +208,8 @@ class ScanManager:
             retained_sources = await self.catalog_database.descriptor_sources(
                 SCAN_COLLECTION_IDENTIFIERS
             )
+            if self.verify_source is not None:
+                await self.verify_source()
             dataset_candidates, discovery_errors = await self._discover_datasets(
                 retained_sources
             )
@@ -210,18 +219,27 @@ class ScanManager:
                 if error["path"] is not None
             )
             self._record_discovery(dataset_candidates, discovery_errors)
+            if self.verify_source is not None:
+                if discovery_errors:
+                    raise OSError(
+                        "Cannot verify all datasets. Check the scan errors and retry "
+                        "before removing missing Catalog items."
+                    )
+                await self.verify_source()
 
             async with self.catalog_writer.session() as catalog_session:
                 await self._write_collections(catalog_session)
-                reconciliation_task = asyncio.create_task(
-                    self._reconcile_missing_items(protected_paths)
-                )
+                # A protected scan must finish reading the share before absence
+                # can authorize removal. Other scans retain concurrent cleanup.
+                if self.verify_source is None:
+                    reconciliation_task = asyncio.create_task(
+                        self._reconcile_missing_items(protected_paths)
+                    )
                 if any(
                     candidate.item_key is not None for candidate in dataset_candidates
                 ):
-                    # A stable ID may move directories. Finish removal of its old
-                    # entry before writing it again, then check retained owners.
-                    await reconciliation_task
+                    if reconciliation_task is not None:
+                        await reconciliation_task
                     dataset_candidates = await self._reject_claimed_item_ids(
                         dataset_candidates
                     )
@@ -231,7 +249,12 @@ class ScanManager:
                     existing_item_keys,
                 )
 
-            await reconciliation_task
+            if reconciliation_task is not None:
+                await reconciliation_task
+            else:
+                await self._reconcile_missing_items(protected_paths)
+                if self._status.reconciliation.state == "failed":
+                    raise OSError(self._status.reconciliation.error)
             await self._invalidate_search_count_cache()
             self._status.state = "completed"
         except asyncio.CancelledError:
@@ -254,11 +277,11 @@ class ScanManager:
 
         Returns:
             Candidates whose IDs are unclaimed or belong to the same source.
-            Conflicts are recorded as dataset errors. Reconciliation must have
-            finished so removed sources no longer claim their old IDs.
+            Conflicts are recorded as dataset errors. When cleanup is deferred,
+            a moved dataset may reclaim its ID only if its old source is missing.
 
         Raises:
-            Exception: If the catalog source inventory cannot be read.
+            Exception: If the catalog inventory or a previous source cannot be checked.
         """
         declared = {
             candidate.item_key: candidate
@@ -282,6 +305,14 @@ class ScanManager:
                     if source.descriptor is not None
                     else source.asset_hrefs
                 ):
+                    if self.verify_source is not None and await asyncio.to_thread(
+                        catalog_item_is_missing,
+                        source,
+                        self.source_root,
+                        source_paths=self.source_paths,
+                    ):
+                        # The upsert replaces the old location without a delete gap.
+                        continue
                     self._record_dataset_error(
                         candidate.path,
                         f"Catalog Item {'/'.join(key)} already belongs to another "
@@ -475,6 +506,13 @@ class ScanManager:
             if catalog_write_tasks:
                 await asyncio.wait(catalog_write_tasks)
                 self._raise_completed_catalog_writes(catalog_write_tasks)
+            if self.verify_source is not None:
+                await self.verify_source()
+                if self._status.failed:
+                    raise OSError(
+                        "Some datasets could not be indexed. Check the scan errors "
+                        "and scan again. Cleanup was skipped."
+                    )
             await self._retire_descriptor_items(published_descriptors, attached_sources)
         finally:
             await metadata_results.aclose()
@@ -522,6 +560,8 @@ class ScanManager:
                 ):
                     retired.append(key)
         if retired:
+            if self.verify_source is not None:
+                await self.verify_source()
             await self.catalog_database.delete_item_batches(
                 retired[index : index + self.item_batch_size]
                 for index in range(0, len(retired), self.item_batch_size)
@@ -657,12 +697,16 @@ class ScanManager:
         phase_started = perf_counter()
         retired_keys: tuple[tuple[str, str], ...] = ()
         try:
+            if self.verify_source is not None:
+                await self.verify_source()
             await catalog_session.upsert_items(items)
             self._status.indexed += len(items)
             self._status.already_in_catalog += sum(
                 (item["collection"], item["id"]) in existing_item_keys for item in items
             )
             if items[0]["collection"] == TEMPORAL_COLLECTION_ID:
+                if self.verify_source is not None:
+                    await self.verify_source()
                 retired_keys = (
                     await self.catalog_database.delete_replaced_temporal_items(items)
                 )
@@ -688,6 +732,7 @@ class ScanManager:
                 self._status.reconciliation,
                 protected_paths=protected_paths,
                 source_paths=self.source_paths,
+                verify_source=self.verify_source,
             )
         finally:
             self._status.timing.reconciliation_seconds = perf_counter() - phase_started
@@ -740,7 +785,9 @@ class ScanManager:
             removed_items = 0
             if reconciliation_task is not None:
                 removed_items = await reconciliation_task
-            if removed_items:
+            if removed_items or (
+                self.verify_source is not None and self._status.indexed
+            ):
                 await self.catalog_database.invalidate_search_count_cache()
         except Exception as cleanup_error:
             LOGGER.exception(

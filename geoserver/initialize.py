@@ -35,7 +35,11 @@ SCAN_SOURCE_URL_CHECK_NAME = "eolab-scan-source"
 MOUNTED_SOURCE_URL_PATTERN = (
     r"^file:///(?:scan-source/.*|processing-data/results/[a-f0-9]{32}/"
     r"[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:tif|tiff)|"
-    r"vector-uploads/\.raster-pins/[a-f0-9]{32}/data\.tif)$"
+    r"vector-uploads/\.raster-pins/[a-f0-9]{32}/data\.tif|"
+    # UploadStorage publishes the original under a browser owner hash and UUID4.
+    r"vector-uploads/[a-f0-9]{64}/"
+    r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}/"
+    r"source\.tif)$"
 )
 ADMIN_PASSWORD_PATTERN = re.compile(r"[A-Za-z0-9._-]{16,}")
 GEOWEBCACHE_CONFIGURATION_PATH = Path(__file__).with_name("gwc-gs.xml")
@@ -211,8 +215,8 @@ def initialize_geoserver(
             "regexUrlCheck": {
                 "name": SCAN_SOURCE_URL_CHECK_NAME,
                 "description": (
-                    "Allow GeoServer to publish files from EOLab's "
-                    "read-only scan mount, published results and pinned rasters"
+                    "Allow GeoServer to publish files from EOLab's read-only scan "
+                    "mount, published results, pinned rasters and uploaded masks"
                 ),
                 "enabled": True,
                 "regex": MOUNTED_SOURCE_URL_PATTERN,

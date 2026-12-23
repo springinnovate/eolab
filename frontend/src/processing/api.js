@@ -8,6 +8,17 @@ import { rasterSourceReference } from "../raster-source.js";
 import { interpolationInput } from "../habitat-interpolation.js";
 import { PendingModelInputs } from "./model-inputs.js";
 
+/** @typedef {{running:number, cancelling:number, queued:number}} JobCounts
+ * Occupied slots, the subset still stopping and the number waiting.
+ */
+/** @typedef {{ageSeconds:number, reporting:number|null, memoryBytes:number|null, cpuCores:number|null}} WorkerReport
+ * Worker check-ins and container usage. Only the age remains when the report is stale.
+ */
+/** @typedef {JobCounts & {observedAt:string, capacity:number, interactiveOnly:boolean,
+ * oldestQueuedSeconds:number|null, processing:JobCounts, workers:WorkerReport|null}} QueueActivity
+ * Shared slot totals, their Processing subset and the independent worker report.
+ */
+
 /** Give a saved time series the names captured at submission, keeping duplicate labels distinct.
  * The model requires unique labels of at most 80 characters. Local statistic IDs stay in the recovery record.
  * @param {{label:string,expression:string}[]} calculations Formulas in their original order.
@@ -310,17 +321,33 @@ export class ProcessingApiClient {
         return this.session;
     }
 
-    /** Read shared scheduler totals without opening a session's run history.
+    /** Read shared job counts and worker observations without opening run history.
      * @param {AbortSignal} signal Cancels or times out this snapshot request.
-     * @return {Promise<{running:number, queued:number}>} Occupied slots and waiting jobs.
-     * @throws {Error} If the request fails or a count is invalid.
+     * @return {Promise<QueueActivity>} Shared totals and browser-safe diagnostics.
+     * @throws {Error} If the request fails or the snapshot is inconsistent.
      */
     async readQueueActivity(signal) {
-        const {running, queued} = await this.request("/queue-activity", "GET", undefined, signal);
-        if (![running, queued].every(count => Number.isSafeInteger(count) && count >= 0)) {
-            throw new Error("Invalid job queue counts.");
+        const snapshot = await this.request("/queue-activity", "GET", undefined, signal);
+        const {running, queued, cancelling, capacity, processing, workers, oldestQueuedSeconds} = snapshot;
+        const counts = [running, queued, cancelling, capacity, processing.running, processing.cancelling, processing.queued];
+        if (!counts.every(value => Number.isSafeInteger(value) && value >= 0) ||
+            capacity < 1 || capacity > 32 || running > capacity ||
+            processing.cancelling > processing.running || processing.cancelling > cancelling ||
+            processing.running - processing.cancelling > running - cancelling || processing.queued > queued ||
+            typeof snapshot.interactiveOnly !== "boolean" || !Number.isFinite(Date.parse(snapshot.observedAt)) ||
+            (queued ? !Number.isFinite(oldestQueuedSeconds) || oldestQueuedSeconds < 0 : oldestQueuedSeconds !== null)) {
+            throw new Error("Invalid job queue snapshot.");
         }
-        return {running, queued};
+        if (workers !== null) {
+            const {ageSeconds, reporting, cpuCores, memoryBytes} = workers;
+            if (!Number.isFinite(ageSeconds) || ageSeconds < 0 ||
+                (reporting !== null && (!Number.isSafeInteger(reporting) || reporting < 0 || reporting > capacity)) ||
+                (memoryBytes !== null && (!Number.isSafeInteger(memoryBytes) || memoryBytes < 0)) ||
+                (cpuCores !== null && (!Number.isFinite(cpuCores) || cpuCores < 0))) {
+                throw new Error("Invalid Processing worker report.");
+            }
+        }
+        return snapshot;
     }
 
     /** Recover owned jobs independently of current map state. @return {Promise<Object[]>} Recent jobs. */
