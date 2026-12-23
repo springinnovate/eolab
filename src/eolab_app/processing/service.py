@@ -2367,10 +2367,10 @@ class ProcessingService:
         return await self._job_status(row)
 
     async def read_queue_activity(self) -> QueueActivity:
-        """Return the shared queue totals for display on the map.
+        """Return the shared queue snapshot and Processing worker health for the map.
 
         Returns:
-            Counts of occupied worker slots and waiting jobs across sessions.
+            Aggregate job counts, waiting time and the latest worker report.
 
         Raises:
             ProcessingError: If job storage cannot be read.

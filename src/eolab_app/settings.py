@@ -13,6 +13,7 @@ from eolab_app.processing.habitat_earth_engine import (
     HabitatEarthEngineRuntime,
     HabitatEarthEngineSettings,
 )
+from eolab_app.scan_source import validate_scan_directories
 
 APPLICATION_VERSION_PATH = Path("/app/version")
 
@@ -148,6 +149,7 @@ class Settings:
         geoserver_admin_user: GeoServer administrator username.
         geoserver_admin_password: GeoServer administrator password.
         scan_mount_path: Read-only mounted dataset root.
+        scan_check_file: Optional existing file relative to the read-only mount.
         scan_paths_within_mount: Relative mounted directories to scan.
         scan_display_path_prefix: User-facing mounted-source prefix.
         scan_writer_count: Concurrent catalog writers.
@@ -262,6 +264,7 @@ class Settings:
     ask_daily_calls: int = 10_000
     ask_key_calls_per_minute: int = 16
     ask_key_daily_calls: int = 32
+    scan_check_file: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         """Validate the application settings contract.
@@ -409,40 +412,22 @@ class Settings:
                 raise ValueError(
                     f"{environment_variable_name} must be greater than zero"
                 )
-        if not self.scan_mount_path.is_absolute():
-            raise ValueError("SCAN_MOUNT_PATH must be an absolute path")
-        if not self.scan_mount_path.is_dir():
-            raise ValueError("SCAN_MOUNT_PATH must be an existing directory")
-        if not self.scan_paths_within_mount:
-            raise ValueError("SCAN_PATHS_WITHIN_MOUNT must contain at least one path")
-
-        resolved_mount_path = self.scan_mount_path.resolve()
-        source_paths: list[Path] = []
-        for relative_path in self.scan_paths_within_mount:
-            if relative_path.is_absolute():
-                raise ValueError("SCAN_PATHS_WITHIN_MOUNT paths must be relative")
-            if ".." in relative_path.parts:
-                raise ValueError("SCAN_PATHS_WITHIN_MOUNT paths must not contain '..'")
-            source_path = (resolved_mount_path / relative_path).resolve()
-            if not source_path.is_relative_to(resolved_mount_path):
-                raise ValueError(
-                    "SCAN_PATHS_WITHIN_MOUNT paths must remain within the mount"
-                )
-            if not source_path.is_dir():
-                raise ValueError(
-                    "SCAN_PATHS_WITHIN_MOUNT paths must identify existing directories"
-                )
-            source_paths.append(source_path)
-
-        if len(source_paths) != len(set(source_paths)):
-            raise ValueError("SCAN_PATHS_WITHIN_MOUNT paths must not be duplicated")
-        for source_index, source_path in enumerate(source_paths):
-            for other_source_path in source_paths[source_index + 1 :]:
-                if (
-                    source_path in other_source_path.parents
-                    or other_source_path in source_path.parents
-                ):
-                    raise ValueError("SCAN_PATHS_WITHIN_MOUNT paths must not overlap")
+        if self.scan_check_file and (
+            not self.scan_check_file.strip()
+            or not self.scan_check_file.isprintable()
+            or "\\" in self.scan_check_file
+            or ":" in self.scan_check_file
+            or any(part in {"", ".", ".."} for part in self.scan_check_file.split("/"))
+        ):
+            raise ValueError(
+                "SCAN_CHECK_FILE must be a relative file path within the scan mount. "
+                "Use forward slashes between folders."
+            )
+        validate_scan_directories(
+            self.scan_mount_path,
+            self.scan_paths_within_mount,
+            check_filesystem=not self.scan_check_file,
+        )
 
     def as_public_dict(self) -> dict[str, object]:
         """Serialize settings for the public browser configuration endpoint.
@@ -654,6 +639,7 @@ def load_settings(
         geoserver_admin_password=os.environ["GEOSERVER_ADMIN_PASSWORD"],
         scan_mount_path=Path(os.environ["SCAN_MOUNT_PATH"]),
         scan_paths_within_mount=tuple(Path(scan_path) for scan_path in scan_paths),
+        scan_check_file=os.environ.get("SCAN_CHECK_FILE", ""),
         scan_display_path_prefix=os.environ["SCAN_DISPLAY_PATH_PREFIX"].strip(),
         scan_writer_count=int(os.environ["SCAN_WRITER_COUNT"]),
         scan_batch_size=int(os.environ["SCAN_BATCH_SIZE"]),

@@ -658,11 +658,11 @@
             </span>
           </button>
           <button id="toggle-operational-status" type="button"
-            aria-label="Catalog &amp; rendering"
-            title="Scan the catalog and check map rendering"
+            aria-label="System status"
+            title="Scan Catalog folders and check GeoServer and Processing"
             aria-controls="eomap-operational-status-body" aria-expanded="false">
             <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
-            <span>Catalog &amp; rendering</span>
+            <span>System status</span>
             <svg class="map-panel-icon status-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
           </button>
         </footer>
@@ -670,7 +670,7 @@
         <section
           class="eomap-workspace-region operational-status-region"
           id="eomap-operational-status-region"
-          aria-label="Operational status"
+          aria-label="System status"
         >
         <p
           class="operational-status-notice visually-hidden"
@@ -687,6 +687,9 @@
           aria-atomic="true"
         ></p>
         <p class="operational-status-notice" id="rendering-notice" aria-hidden="true" hidden></p>
+        <p class="operational-status-notice visually-hidden" id="processing-state-announcement"
+          role="status" aria-live="polite" aria-atomic="true"></p>
+        <p class="operational-status-notice" id="processing-notice" aria-hidden="true" hidden></p>
         <div
           class="workspace-region-body operational-status-body"
           id="eomap-operational-status-body"
@@ -746,6 +749,7 @@
             <span class="rendering-reading">
               <span id="rendering-state-text" class="rendering-cause">Checking rendering status…</span>
               <span class="rendering-numbers" hidden>
+                <span>GeoServer</span>
                 <span id="rendering-slots"><b id="running-count"></b> rendering</span>
                 <span id="rendering-ready" hidden>Rendering ready</span>
                 <span><b id="waiting-count"></b> queued</span>
@@ -817,6 +821,40 @@
             <div class="app-version">
               <span>EOLab <span id="app-version"></span></span>
               <button type="button" class="cookies-link" id="version-cookie-info" aria-haspopup="dialog" aria-controls="cookie-info">How we use cookies</button>
+            </div>
+          </div>
+        </details>
+        <details class="system-state" id="processing-status">
+          <summary>
+            <span class="status-dot" aria-hidden="true"></span>
+            <strong>Processing</strong>
+            <span id="processing-headline">Checking queue…</span>
+          </summary>
+          <div class="system-state-details-body" role="region" aria-label="Processing queue and workers" tabindex="0">
+            <p id="processing-unavailable" hidden>Couldn’t read the job queue. Checking again automatically.</p>
+            <div id="processing-snapshot" hidden>
+              <div id="processing-slots" aria-hidden="true"></div>
+              <p id="processing-slot-detail"></p>
+              <table aria-label="All users’ jobs by type and status">
+                <thead>
+                  <tr><th scope="col">All users’ jobs</th><th scope="col">Running</th><th scope="col">Cancelling</th><th scope="col">Queued</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Processing</th><td></td><td></td><td></td></tr>
+                  <tr><th scope="row">Other requests</th><td></td><td></td><td></td></tr>
+                </tbody>
+              </table>
+              <div class="processing-reading">Longest wait in the queue <strong id="processing-wait"></strong></div>
+              <div class="processing-workers">
+                <div class="processing-reading"><strong>Processing workers</strong><span id="processing-report-age"></span></div>
+                <p id="processing-worker-warning" hidden>Check the Processing worker logs. Jobs keep their slots until they stop.</p>
+                <dl id="processing-usage" hidden>
+                  <div><dt>Reporting</dt><dd id="processing-reporting"></dd></div>
+                  <div><dt>Container memory</dt><dd id="processing-memory"></dd></div>
+                  <div><dt>Container CPU</dt><dd id="processing-cpu"></dd></div>
+                </dl>
+              </div>
+              <p class="processing-checked">Queue checked at <time id="processing-checked"></time></p>
             </div>
           </div>
         </details>

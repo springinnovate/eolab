@@ -127,6 +127,7 @@ from eolab_app.processing.native_processes import create_native_process
 from eolab_app.processing.job_events import PostgresJobEvents
 from eolab_app.processing.service import ProcessingService
 from eolab_app.processing.worker import ProcessingWorker, serve as serve_processing
+from eolab_app.processing.worker_status import report_worker_activity
 from eolab_app.raster.catalog import StacRasterCatalog
 from eolab_app.raster.geoserver import GeoServerRasterPublisher
 from eolab_app.raster.errors import (
@@ -187,6 +188,7 @@ from eolab_app.routes.vectors import (
     create_vector_feature,
 )
 from eolab_app.routes.wms_proxy import create_wms_proxy_router
+from eolab_app.scan_source import verify_scan_source
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
     load_settings,
@@ -287,6 +289,17 @@ def create_app(
         ValueError: If an environment value violates the settings contract.
     """
     app_global_configuration = load_settings(version_file_path)
+    verify_source = (
+        partial(
+            asyncio.to_thread,
+            verify_scan_source,
+            app_global_configuration.scan_mount_path,
+            app_global_configuration.scan_paths_within_mount,
+            check_file=app_global_configuration.scan_check_file,
+        )
+        if app_global_configuration.scan_check_file
+        else None
+    )
     catalog_client = httpx2.AsyncClient(
         transport=catalog_transport,
         timeout=10,
@@ -766,6 +779,14 @@ def create_app(
                     "Mounted publication cleanup skipped. Catalog inventory unavailable."
                 )
                 continue
+            if verify_source is not None:
+                try:
+                    await verify_source()
+                except OSError as error:
+                    logging.getLogger(__name__).warning(
+                        "Mounted publication cleanup skipped. %s", error
+                    )
+                    continue
             for collection, cleanup_mounted in (
                 (MOUNTED_GEOTIFF_COLLECTION_ID, raster_publication.cleanup_mounted),
                 (MOUNTED_VECTOR_COLLECTION_ID, vector_publication.cleanup_mounted),
@@ -774,6 +795,7 @@ def create_app(
                     await cleanup_mounted(
                         {item for owner, item in keys if owner == collection},
                         app_global_configuration.scan_mount_path,
+                        verify_source=verify_source,
                     )
                 except Exception:
                     logging.getLogger(__name__).warning(
@@ -1216,6 +1238,7 @@ def create_app(
             vector_assessment_finalizer,
         )),
         items_updated=refresh_temporal_items,
+        verify_source=verify_source,
         catalog_changes=access_rules.writing,
         reconciler=MissingItemReconciler(
             app_global_configuration.scan_mount_path,
@@ -1360,7 +1383,7 @@ def create_app(
 
 
 async def run_processing_worker() -> None:
-    """Start configured worker loops, each with its own native calculation process.
+    """Run the Processing loops and report their check-ins and container usage.
 
     No web application or GeoServer client is constructed.
     Install or verify the Processing schema and interrupt unfinished jobs once
@@ -1424,6 +1447,7 @@ async def run_processing_worker() -> None:
             or settings.processing_data_path / "habitat-cache"
         )
         async with asyncio.TaskGroup() as workers:
+            worker_loops = {}
             for index in range(limits.worker_count):
                 execution_native = create_native_process(limits)
                 lifecycle.push_async_callback(execution_native.close)
@@ -1448,6 +1472,8 @@ async def run_processing_worker() -> None:
                 )
                 with worker_cpu_scope(worker_masks[index] if worker_masks else frozenset()):
                     execution_native.warm()
-                    workers.create_task(
+                    loop_task = workers.create_task(
                         serve_processing(worker, PostgresJobWakeup(), cleanup_lock)
                     )
+                    worker_loops[loop_task] = worker
+            await report_worker_activity(jobs, worker_loops)

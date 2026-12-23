@@ -6,7 +6,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 from typing import Any, IO
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import numpy
 import pytest
@@ -110,6 +110,7 @@ def scan(
     root: Path,
     writer: RecordingCatalogWriter,
     *,
+    protected: bool = False,
     paths: tuple[Path, ...] | None = None,
     registry: DatasetHandlerRegistry | None = None,
     production_workers: bool = False,
@@ -120,6 +121,7 @@ def scan(
     Args:
         root: Authorized mounted source root.
         writer: Inventory retained between scans.
+        protected: Simulate a healthy verified share with deferred cleanup.
         paths: Optional partial scan scope.
         registry: Existing-handler registry, optionally with one controlled reader.
         production_workers: Use actual spawned metadata processes when true.
@@ -139,6 +141,7 @@ def scan(
         1,
         2,
         dataset_handlers=handlers,
+        verify_source=AsyncMock() if protected else None,
         metadata_pipeline=MetadataPipeline(
             root,
             slots,
@@ -769,11 +772,15 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
     )
 
 
-def test_nonspatial_descriptor_move_keeps_declared_identity(tmp_path: Path) -> None:
-    """Reconcile the old location before publishing its stable ID at a new path.
+@pytest.mark.parametrize("protected", [False, True])
+def test_nonspatial_descriptor_move_keeps_declared_identity(
+    tmp_path: Path, protected: bool
+) -> None:
+    """Keep a stable ID when the descriptor moves, including with deferred cleanup.
 
     Args:
         tmp_path: Isolated mounted source tree.
+        protected: Whether to verify the share before cleanup.
     """
     (tmp_path / "data.csv").touch()
     old = tmp_path / "old.eolab.yaml"
@@ -782,7 +789,7 @@ def test_nonspatial_descriptor_move_keeps_declared_identity(tmp_path: Path) -> N
     writer = RecordingCatalogWriter()
     assert scan(tmp_path, writer)["failed"] == 0
     old.rename(tmp_path / "new.eolab.yaml")
-    assert scan(tmp_path, writer)["failed"] == 0
+    assert scan(tmp_path, writer, protected=protected)["failed"] == 0
     assert set(writer.write_session.items) == {(NONSPATIAL_COLLECTION_ID, "study")}
     item = next(iter(writer.write_session.items.values()))
     assert (

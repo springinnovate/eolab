@@ -381,7 +381,9 @@ class RasterPublicationService:
 
         if self._source_access is None:
             raise SourceFileError("Temporary raster publication is unavailable.", 503)
-        source = await self._source_access.resolve(reference, owner, upload_owner)
+        source = await self._source_access.resolve(
+            reference, owner, upload_owner, for_external_reader=True
+        )
         if isinstance(reference, PinnedRasterReference):
             bounds = source.bounds
         else:
@@ -444,7 +446,13 @@ class RasterPublicationService:
             await self._source_access.resolve(reference, owner, upload_owner)
         return private
 
-    async def cleanup_mounted(self, catalog_ids: set[str], scan_root: Path) -> None:
+    async def cleanup_mounted(
+        self,
+        catalog_ids: set[str],
+        scan_root: Path,
+        *,
+        verify_source: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
         """Retire missing mounted rasters left by earlier app processes.
 
         Inspect unowned stores outside the publication lock. Recheck the registry
@@ -453,6 +461,7 @@ class RasterPublicationService:
         Args:
             catalog_ids: Current item IDs in the mounted GeoTIFF collection.
             scan_root: Read-only source mount shared with GeoServer.
+            verify_source: Optional share check before removing each store.
 
         Raises:
             Exception: If discovery or removal fails and should be retried.
@@ -462,6 +471,8 @@ class RasterPublicationService:
             async with self._publish_lock:
                 layer = f"{GEOSERVER_WORKSPACE_NAME}:{name}"
                 if self._raster_registry.catalog_item(layer) is None:
+                    if verify_source is not None:
+                        await verify_source()
                     await self._publisher.remove(name)
 
     async def cleanup(self) -> None:

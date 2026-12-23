@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePath
 from threading import Event
+from time import monotonic
 import logging
 import hashlib
 import json
@@ -93,6 +94,10 @@ class ProcessingWorker:
     Job storage controls claims and leases; registered operations prepare and
     calculate results. The worker maintains the lease and coordinates cancellation
     and cleanup throughout each attempt.
+
+    Attributes:
+        last_check_in: Monotonic time of startup, the latest queue check or a
+            successful job heartbeat. Diagnostics only, independent of leases.
     """
 
     def __init__(
@@ -140,6 +145,7 @@ class ProcessingWorker:
         self.artifacts = artifacts
         self.limits = limits
         self.native = native
+        self.last_check_in = monotonic()
         self._unanswered_claim: str | None = None
         self._stopped_attempt: tuple[str, str] | None = None
         self.aggregate_limits = replace(
@@ -771,6 +777,7 @@ class ProcessingWorker:
         """
         await self._finish_stopped_attempt()
         row = await self._claim_job()
+        self.last_check_in = monotonic()
         if row is None:
             return False
         if "_spatialFilterDrawings" in row["spec"]:
@@ -802,6 +809,7 @@ class ProcessingWorker:
                     )
                     finished = True
                     return True
+                self.last_check_in = monotonic()
                 await asyncio.wait((task,), timeout=2)
             artifact = task.result()
             reusable_results = None
