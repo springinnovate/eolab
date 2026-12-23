@@ -501,6 +501,7 @@ test("preparation and publication errors are local and retryable", async () => {
     const item = raster(boundary), row = h.addRow(item), other = h.addRow(vector("unrelated"));
     await h.run(item);
     assert.equal(row.state.feedback.message, "Service unavailable");
+    assert.equal(row.state.feedback.retryMap, true);
     assert.equal(row.state.feedback.isError, true);
     assert.equal(row.state.retained, false);
     assert.equal(row.state.pendingAction, null);

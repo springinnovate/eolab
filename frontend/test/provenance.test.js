@@ -101,7 +101,7 @@ test("Back from a resumed source returns to the same available run after switchi
     const pane = initializeCatalogPaneControls(document, title => dock.setDetailsTitle(title),
         () => { document.querySelector("#control-panel").hidden = false; });
     const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
-    const bindings = {document, catalogPaneControls: pane, mapInspection: dock,
+    const bindings = {document, isSharedViewer: false, catalogPaneControls: pane, mapInspection: dock,
         catalogState: {selectedButton: null, resultViews: new Map()}, catalogMapActionStatus: {},
         appGlobalConfiguration: {}, getCatalogItemKey: item => item.id, getCatalogVisualization: () => null,
         rasterVisualization: {deactivateAnalysis() {}}, updateCatalogMapAction() {}, catalogMapActions: {applyAssessment() {}},

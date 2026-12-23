@@ -2,7 +2,7 @@
 
 import { formatCatalogVisualizationReason } from "./catalog.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
-import {catalogCopyLabel, catalogMembership} from "./catalog-result-presentation.js";
+import {catalogCopyLabel, catalogMapStatus, catalogMembership} from "./catalog-result-presentation.js";
 
 /**
  * Update inspector controls without replacing nodes or repeating live messages.
@@ -57,7 +57,7 @@ export function renderCatalogMapAction(elements, item, state) {
     elements.zoom.title = canZoom ? "Zoom to the dataset’s extent."
         : "This dataset has no recorded extent.";
     elements.actionStatus.classList.toggle("visually-hidden", pendingAction === null && feedback?.isError !== true);
-    const actionStatus = pendingAction?.statusText ?? feedback?.message ?? "";
+    const actionStatus = catalogMapStatus(item, state);
     if (elements.actionStatus.textContent !== actionStatus) {
         elements.actionStatus.textContent = actionStatus;
     }
@@ -65,6 +65,7 @@ export function renderCatalogMapAction(elements, item, state) {
     elements.onMap.textContent = retained && picker.hidden
         ? `${catalogMembership(copies)} · ${target.label}` : catalogMembership(copies);
     elements.toggle.classList.toggle("catalog-add-action", !retained);
-    elements.toggle.textContent = pendingAction?.buttonText ?? (retained ? "Remove from map" : "Add to map");
+    const addLabel = feedback?.retryMap ? "Retry map" : "Add to map";
+    elements.toggle.textContent = pendingAction?.buttonText ?? (retained ? "Remove from map" : addLabel);
     elements.layerStatus.textContent = formatCatalogVisualizationReason(item, visualization?.metadata?.reason);
 }

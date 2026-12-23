@@ -240,7 +240,10 @@ class RasterFormulaView {
         this.status = ui.element("p", "", "models-formula-error");
         this.status.id = "models-" + name + "-error";
         this.status.setAttribute("role", "status");
-        this.root.append(heading, this.picker, this.layers, this.editor, this.output);
+        this.access = ui.analysisControls?.("models-" + name + "-access");
+        this.root.append(heading, this.picker, this.layers);
+        if (this.access) this.root.append(this.access.element);
+        this.root.append(this.editor, this.output);
     }
 
     /** Offer repeated source choices without leaving the formula or staging a second set of bindings.
@@ -480,6 +483,7 @@ class RasterFormulaView {
         this.state = state;
         const {ui} = this;
         const sources = new Map(state.sources.map(source => [modelSourceKey(source), source]));
+        this.access?.update(sources);
         this.refreshMetadata(sources, state.layers);
         const layerNames = new Set(state.layers.map(layer => layer.alias));
         for (const [alias, row] of this.rows) {

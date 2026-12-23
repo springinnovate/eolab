@@ -5,6 +5,8 @@ import test from "node:test";
 import { describeLayerSource } from "../src/map-layers/layer-stack-view.js";
 import { RasterPins } from "../src/raster/pins.js";
 import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
+import { updateDatasetDetails } from "../src/catalog-inspector-view.js";
+import { FakeRasterControlDocument } from "../test-support/raster/fake-controls-document.js";
 import { getRasterUpload, getUpload } from "../src/uploads/api.js";
 
 class FakeClassList {
@@ -417,6 +419,83 @@ test("Catalog selection delegates progressive presentation without feature coupl
   );
   assert.doesNotMatch(appendPage, /leafletMap\.|L\.geoJSON/);
   assert.match(appendPage, /onZoom: \(item, key\) => catalogMapActions\.zoom\(item, key\)/);
+});
+
+test("access rechecks preserve the visit, fail closed, retry and ignore superseded reads", async () => {
+  const {document, pane, dock} = createCatalogPaneFixture();
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const start = source.indexOf("    function inspectDataset(");
+  const end = source.indexOf("\n    /**", source.indexOf("    function selectCatalogItem("));
+  const catalogState = {resultViews: new Map(), selectedButton: null};
+  const checks = [], outcomes = [];
+  const bindings = {
+    catalogState, document, isSharedViewer: false, catalogPaneControls: pane, appGlobalConfiguration: {},
+    catalogMapActionStatus: {}, catalogMapActions: {applyAssessment() {}}, updateCatalogMapAction() {},
+    rasterVisualization: {deactivateAnalysis() {}}, getCatalogVisualization: () => null,
+    getCatalogItemKey: item => item.id, sourceActions: {describe: item => ({filename: item.id})},
+    catalogItemClient: {get: () => new Promise((resolve, reject) => checks.push({resolve, reject}))},
+    createDatasetDetails: (doc, item, collections, prefix, controls) => ({isConnected: true, controls}),
+    updateDatasetDetails: (content, replacement) => outcomes.push(replacement.controls),
+    catalogItemsMatch: (a, b) => a?.id === b.id, catalogKeyOutcome: () => "Confirmed",
+  };
+  const select = new Function(...Object.keys(bindings), source.slice(start, end) +
+    "return selectCatalogItem;")(...Object.values(bindings));
+  const rain = {id: "rain", properties: {}};
+  select(rain);
+  const initial = pane.refreshAccess(rain);
+  assert.equal(outcomes.at(-1).check, "pending");
+  assert.equal(catalogState.selectedAccessUnconfirmed, true);
+  checks[0].reject(new Error("unavailable"));
+  await initial;
+  assert.equal(outcomes.at(-1).check, "failed");
+  assert.equal(catalogState.selectedAccessUnconfirmed, true);
+  const retry = outcomes.at(-1).retry();
+  const fresh = {...rain};
+  checks[1].resolve(fresh);
+  await retry;
+  assert.equal(catalogState.selectedItem, fresh);
+  assert.equal(catalogState.selectedAccessUnconfirmed, false);
+  assert.equal(dock.title, "rain");
+  const delayed = pane.refreshAccess(fresh);
+  const wind = {id: "wind", properties: {}};
+  select(wind);
+  checks[2].resolve(rain);
+  await delayed;
+  assert.equal(catalogState.selectedItem, wind);
+  assert.equal(dock.title, "wind");
+  assert.equal(outcomes.length, 5);
+});
+
+test("a late exchange for another source leaves the next key field and focus intact", () => {
+  const doc = new FakeRasterControlDocument();
+  const content = doc.createElement("div");
+  const body = {scrollTop: 83};
+  content.closest = () => body;
+  const find = content.querySelector.bind(content);
+  const heading = doc.createElement("h4");
+  content.querySelector = selector => selector === ".dataset-access h4" ? heading : find(selector);
+  const panel = doc.createElement("details");
+  panel.setAttribute("class", "catalog-key-panel");
+  panel.open = true;
+  const field = doc.createElement("textarea");
+  field.value = "unfinished";
+  panel.append(field);
+  content.append(panel);
+  field.focus();
+  for (const pending of [true, false]) {
+    const replacement = doc.createElement("div");
+    const section = doc.createElement("section");
+    section.setAttribute("class", "dataset-access");
+    const control = doc.createElement(pending ? "span" : "details");
+    control.setAttribute("class", pending ? "is-pending" : "catalog-key-panel");
+    section.append(control);
+    replacement.append(section);
+    updateDatasetDetails(content, replacement);
+    assert.ok(content.querySelector("textarea") === field, "Retain the field while refreshing access");
+    assert.equal(field.value, "unfinished");
+    assert.equal(doc.activeElement, field);
+    assert.equal(body.scrollTop, 83);
+  }
 });
 
 test("appending a catalog page initializes the new actions without rewriting previous rows", () => {

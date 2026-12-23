@@ -1,7 +1,7 @@
 import { createLayerActionIcon } from "./map-layers/action-icon.js";
 import { numericInspectorFields } from "./feature-field-formats.js";
 import {
-    createCatalogMetadataList, createDatasetDetails, createLayerOverview, createUploadDetails,
+    createCatalogMetadataList, createDatasetDetails, updateDatasetDetails, createLayerOverview, createUploadDetails,
 } from "./catalog-inspector-view.js";
 import { captureMapViewportArea, polygonSamplingArea, viewFilter, waitingForPolygonLayer } from "./selected-area.js";
 import { MapFeatureHover } from "./map-feature-hover.js";
@@ -54,6 +54,8 @@ import { initializeAskWindow } from "./ask-window.js";
 import "./ask-panel.css";
 import "./ask-markdown.css";
 import { CatalogAnalysisAccess, redeemCatalogKey, rememberCatalogAccess } from "./catalog-access-client.js";
+import {catalogKeyOutcome} from "./catalog-permissions.js";
+import {createAnalysisAccessControls} from "./catalog-result-key.js";
 import { CatalogScanControls } from "./catalog-scan-controls.js";
 import { getCatalogItemKey } from "./catalog-item-identity.js";
 import {
@@ -574,6 +576,7 @@ async function initializeCatalog(
         searchText: "",
         selectedButton: null,
         selectedItem: null,
+        selectedAccessUnconfirmed: false,
         selectedFromResult: false,
     };
 
@@ -1653,10 +1656,15 @@ async function initializeCatalog(
      * @throws {Error} If the dataset is no longer available.
      */
     const getCatalogItem = (source, signal) => catalogItemClient.get({collection: source.collectionId, id: source.itemId}, signal);
-    const modelsView = new ModelsView(document, {sourceActions, libraryEntry: isSharedViewer ? null : {
-        section: document.querySelector("#planning-tools"),
-        keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
-    }});
+    const modelsView = new ModelsView(document, {
+        sourceActions,
+        analysisControls: isSharedViewer ? undefined : id =>
+            createAnalysisAccessControls(document, id, block => unlockCatalogAccess(block), refreshRasterAccess),
+        libraryEntry: isSharedViewer ? null : {
+            section: document.querySelector("#planning-tools"),
+            keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
+        },
+    });
     let modelFilterControls = null;
     /** Expose the drawing owner's filter action to both Map contents and model setup.
      * @param {string} key Map layer being edited.
@@ -2860,6 +2868,9 @@ async function initializeCatalog(
      */
     function updateCatalogMapAction(item) {
         renderCatalogMapAction(catalogMapActionElements, item, catalogMapActions.state(item));
+        if (catalogState.selectedAccessUnconfirmed && catalogLayerToggle.dataset.action === "add") {
+            catalogLayerToggle.disabled = true;
+        }
     }
 
     /**
@@ -2877,6 +2888,7 @@ async function initializeCatalog(
         catalogState.selectedButton?.setAttribute("aria-pressed", "false");
         catalogState.selectedButton = null;
         catalogState.selectedItem = null;
+        catalogState.selectedAccessUnconfirmed = false;
         catalogState.selectedFromResult = false;
         catalogMapActionStatus.textContent = "";
         updateCatalogMapAction(null);
@@ -2893,14 +2905,58 @@ async function initializeCatalog(
      */
     function inspectDataset(item, opener, destination, related, catalogActions) {
         const presentation = sourceActions.describe(item);
-        const content = createDatasetDetails(document, item, catalogState.collectionsDocument?.collections ?? [],
-            appGlobalConfiguration.scanDisplayPathPrefix);
-        catalogPaneControls.showInspector({
+        let current = item;
+        let revision = 0;
+        /** Build this visit using the most recently confirmed source.
+         * @param {Object} [status] Permission check or key outcome to display.
+         * @return {HTMLElement} Dataset and controls.
+         */
+        const details = (status = {}) => createDatasetDetails(document, current,
+            catalogState.collectionsDocument?.collections ?? [], appGlobalConfiguration.scanDisplayPathPrefix, {
+                unlock: isSharedViewer ? undefined : block => unlockCatalogAccess(block, current),
+                retry: () => refreshAccess(null), ...status,
+            });
+        const content = details();
+        const signal = catalogPaneControls.showInspector({
             title: presentation.filename,
             context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
-            content, destination, opener, catalogActions,
+            content, destination, opener, catalogActions, refreshAccess,
             fromCatalog: catalogActions && catalogState.selectedFromResult,
         }, related);
+        // A retained map copy can predate the last change to this browser's keys.
+        if (!catalogActions && item.properties?.["eolab:license-access"]) void refreshAccess(null);
+
+        /** Recheck the exact inspected Item even when it is outside the current search.
+         * @param {Object|null} previous Item where the key was entered.
+         * @returns {Promise<void>} Completion after a current response or recoverable failure.
+         */
+        async function refreshAccess(previous) {
+            const request = ++revision;
+            updateDatasetDetails(content, details({check: "pending"}));
+            if (catalogActions) {
+                // Do not leave the previous session's Add action enabled during a check or an outage.
+                catalogState.selectedAccessUnconfirmed = true;
+                updateCatalogMapAction(catalogState.selectedItem);
+            }
+            let fresh;
+            try { fresh = await catalogItemClient.get(item, signal); }
+            catch {
+                if (!signal.aborted && request === revision && content.isConnected) {
+                    updateDatasetDetails(content, details({check: "failed"}));
+                }
+                return;
+            }
+            if (signal.aborted || request !== revision || !content.isConnected) return;
+            current = fresh;
+            if (catalogActions) {
+                catalogMapActions.applyAssessment(current);
+                catalogState.selectedAccessUnconfirmed = false;
+                catalogState.selectedItem = current;
+                updateCatalogMapAction(current);
+            }
+            const outcome = catalogItemsMatch(previous, current) ? catalogKeyOutcome(previous, current) : "";
+            updateDatasetDetails(content, details({outcome}));
+        }
     }
 
     /**
@@ -2925,6 +2981,7 @@ async function initializeCatalog(
         }
         catalogState.selectedButton = itemButton;
         catalogState.selectedItem = item;
+        catalogState.selectedAccessUnconfirmed = false;
         // A matching row can also exist when a run, AskEO or a layer opened this item.
         catalogState.selectedFromResult = requestedButton !== null;
         catalogMapActionStatus.textContent = "";
@@ -2986,15 +3043,7 @@ async function initializeCatalog(
                 onDetails: selectCatalogItem,
                 onAdd: item => catalogMapActions.add(item),
                 onRemove: (item, key) => catalogMapActions.remove(item, key),
-                onUnlock: async (block, requestedItem) => {
-                    const {access, warning} = await redeemCatalogKey(block);
-                    void keySettings.refresh();
-                    void askPanel.refreshAccess();
-                    if (!access) return warning + " Search for this dataset again to check access.";
-                    if (warning) return warning;
-                    await refreshCatalogAccess(requestedItem);
-                    return null;
-                },
+                onUnlock: (block, requestedItem) => unlockCatalogAccess(block, requestedItem, true),
                 onStyle: (item, key) => catalogMapActions.style(item, key),
                 onZoom: (item, key) => catalogMapActions.zoom(item, key),
                 onReveal: revealCatalogLayer,
@@ -3082,7 +3131,7 @@ async function initializeCatalog(
      */
     async function loadCatalog(reloadCollections = false, searchSequence = beginCatalogSearch(), restoreResultCount = 0) {
         if (searchSequence !== catalogState.searchSequence) return;
-        catalogMapActions.clearTransientState();
+        if (!restoreResultCount) catalogMapActions.clearTransientState();
         catalogState.searchText = catalogSearchInput.value;
         // A new query replaces rows, while the inspected record remains bound to its Item.
         catalogState.selectedButton = null;
@@ -3234,24 +3283,55 @@ async function initializeCatalog(
         updateRasterChoices();
     }
 
-    /**
-     * Refresh the visible search pages using the server's updated permissions.
-     * @param {Object|null} [item=null] Result where the visitor entered a key, for feedback and focus.
+    /** Use the existing browser key exchange from results, details and Data tools.
+     * @param {string} block Complete access key.
+     * @param {Object|null} [item] Item for dataset-specific feedback.
+     * @param {boolean} [fromRow] Restore focus and feedback to the refreshed result.
+     * @returns {Promise<string|null>} Guidance when browser access could not be confirmed.
+     * @throws {Error} If the key exchange fails.
+     */
+    async function unlockCatalogAccess(block, item = null, fromRow = false) {
+        const {access, warning} = await redeemCatalogKey(block);
+        void keySettings.refresh();
+        void askPanel.refreshAccess();
+        if (!access && fromRow) return warning + " Search for this dataset again to check access.";
+        if (!warning) await refreshCatalogAccess(item, fromRow);
+        return warning;
+    }
+
+    /** Refresh permissions without leaving the active visit or replacing any retained layers.
+     * @param {Object|null} [item] Dataset that initiated the change.
+     * @param {boolean} [fromRow] Show the outcome in Catalog results.
+     * @returns {Promise<void>} Completion of independent checks.
+     */
+    async function refreshCatalogAccess(item = null, fromRow = false) {
+        await Promise.all([refreshRasterAccess(), catalogPaneControls.refreshAccess(item),
+            refreshCatalogResults(fromRow ? item : null)]);
+    }
+
+    /** Refresh visible search pages using the server's updated permissions.
+     * @param {Object|null} item Result where the visitor entered a key, for feedback and focus.
      * @returns {Promise<void>} Completion after the current search reflects the access change.
      */
-    async function refreshCatalogAccess(item = null) {
-        clearCatalogSelection();
-        void refreshRasterAccess();
+    async function refreshCatalogResults(item) {
         if (!catalogAvailable()) return;
         const key = item && getCatalogItemKey(item);
         const scrollTop = catalogResultsScrollElement.scrollTop;
-        const moveFocus = key && catalogState.resultViews.get(key)?.element.contains(document.activeElement);
+        const focused = document.activeElement;
+        const activeRow = [...catalogState.resultViews.values()].find(view => view.element.contains(focused));
+        const activeKey = activeRow && getCatalogItemKey(activeRow.item);
+        const editing = activeRow && activeKey !== key && focused.matches(".catalog-key-panel textarea") && !focused.readOnly;
         const count = catalogState.resultViews.size;
         const sequence = beginCatalogSearch();
         await loadCatalog(false, sequence, count);
         if (sequence !== catalogState.searchSequence) return;
         catalogResultsScrollElement.scrollTop = scrollTop;
-        if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body);
+        const restoreFocus = document.activeElement === document.body;
+        if (key) catalogState.resultViews.get(key)?.showKeyResult(activeKey === key && restoreFocus, item);
+        if (editing) catalogState.resultViews.get(activeKey)?.resumeKeyEntry(focused, restoreFocus);
+        else if (restoreFocus && activeRow && activeKey !== key) {
+            catalogState.resultViews.get(activeKey)?.detailsButton.focus({preventScroll: true});
+        }
     }
 
     /** Update Catalog results, retained analysis choices and AskEO after a browser key change.
