@@ -110,7 +110,9 @@ test("submitting shows disambiguated usable places and selecting one fits its bo
     assert.deepEqual(buttons.map(button => button.children.map(child => child.textContent)), [
         [paris.place_name, "City or town"], [texas.place_name, "City or town"],
     ]);
-    buttons[0].dispatchEvent(new Event("click"));
+    const pointerClick = Object.assign(new Event("click", {bubbles: true}), {detail: 1});
+    buttons[0].dispatchEvent(pointerClick);
+    assert.equal(pointerClick.cancelBubble, true, "Removing the result must not pass the pointer click to the map");
     assert.deepEqual(ui.views, [{
         bounds: [[48.81, 2.22], [48.91, 2.47]], options: {padding: [20, 20], maxZoom: 17, animate: false},
     }]);
@@ -125,7 +127,11 @@ test("an address zooms to its point and hiding the panel removes its pin", async
     const ui = mountPlaceSearch({ fetcher: async () => Response.json({features: [address]}) });
     typePlace(ui.input, "350 Fifth Avenue");
     await submitPlaceSearch(ui.form);
-    ui.results.querySelector("button").dispatchEvent(new Event("click"));
+    const keyboardClick = Object.assign(new Event("click", {bubbles: true}), {detail: 0});
+    ui.results.querySelector("button").dispatchEvent(keyboardClick);
+    assert.equal(keyboardClick.cancelBubble, true, "A keyboard activation must not reach the map at (0, 0)");
+    assert.equal(ui.views.length, 1);
+    assert.equal(ui.document.activeElement, ui.input);
     assert.deepEqual(ui.views[0], {
         bounds: [[40.74844, -73.98566], [40.74844, -73.98566]],
         options: {padding: [20, 20], maxZoom: 17, animate: false},

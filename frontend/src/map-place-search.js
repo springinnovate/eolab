@@ -151,7 +151,11 @@ export function addMapPlaceSearch(leaflet, map, {
             const type = doc.createElement("small");
             type.textContent = (PLACE_TYPES.get(place.type) ?? OTHER_PLACE_TYPE).label;
             button.append(name, type);
-            button.addEventListener("click", () => zoomToPlace(place));
+            button.addEventListener("click", event => {
+                // Zooming removes the button before Leaflet can recognize its parent control.
+                event.stopPropagation();
+                zoomToPlace(place);
+            });
             row.append(button);
             results.append(row);
         }
