@@ -33,6 +33,7 @@ function resultButton(doc, className, label) {
  * @param {(item:Object,key:string)=>void} options.onZoom Fit the dataset extent for the selected copy.
  * @param {Document} [options.documentContext=document] Owning document.
  * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean,previous?:Object)=>void,
+ * resumeKeyEntry:(field:HTMLTextAreaElement,moveFocus:boolean)=>void,
  * update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Mounted row and update controls.
  */
 export function createCatalogResultView({
@@ -236,6 +237,20 @@ export function createCatalogResultView({
 
     return {
         item, element, detailsButton,
+        /** Resume an unsent field interrupted by a different access change for this browser.
+         * @param {HTMLTextAreaElement} field Field from the previous row for this exact Item.
+         * @param {boolean} moveFocus No other control has taken focus since the search restarted.
+         * @return {void}
+         */
+        resumeKeyEntry(field, moveFocus) {
+            if (keyEntry && !field.readOnly) {
+                keyEntry.panel.open = true;
+                keyEntry.field.value = field.value;
+                keyEntry.field.selectionStart = field.selectionStart;
+                keyEntry.field.selectionEnd = field.selectionEnd;
+            }
+            if (moveFocus) (keyEntry?.field ?? detailsButton).focus({preventScroll: true});
+        },
         /**
          * Report the refreshed Item's view permission after a key was accepted.
          * @param {boolean} moveFocus Restore keyboard focus to the next available action.

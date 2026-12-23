@@ -63,7 +63,7 @@ function bandValues(document, bands, description) {
     return section;
 }
 
-/** @typedef {{unlock?:(block:string,item:Object)=>Promise<string|null>,retry?:()=>void,
+/** @typedef {{unlock?:(block:string)=>Promise<string|null>,retry?:()=>void,
  * check?:"pending"|"failed",outcome?:string}} AccessControls */
 
 const permissionText = {allowed: "Allowed", key: "Key required", disabled: "Not permitted",
@@ -117,8 +117,7 @@ function accessTerms(document, item, name, {unlock, retry, check, outcome}) {
     }
     if (requests.length && unlock) {
         const action = new Intl.ListFormat("en").format(requests);
-        const entry = createCatalogResultKeyEntry(document, "dataset-access", name,
-            block => unlock(block, item), action);
+        const entry = createCatalogResultKeyEntry(document, "dataset-access", name, unlock, action);
         section.append(entry.panel);
     }
     for (const terms of item.properties["eolab:license-access"]?.terms ?? []) {
@@ -294,11 +293,22 @@ export function updateDatasetDetails(content, replacement) {
     const focus = "summary, a, button, textarea, [tabindex]";
     const active = doc.activeElement;
     const restore = content.contains(active);
+    // A different key exchange may finish while this visit's field is being edited.
+    // Move the unsent form itself so the key never enters application or draft state.
+    const panel = content.querySelector(".catalog-key-panel");
+    const nextPanel = replacement.querySelector(".catalog-key-panel");
+    if (panel?.open && !panel.querySelector("textarea").readOnly &&
+        (nextPanel || replacement.querySelector(".is-pending"))) {
+        nextPanel?.remove();
+        replacement.querySelector(".dataset-access").append(panel);
+    }
     const index = restore && !active.closest(".dataset-access")
         ? [...content.querySelectorAll(focus)].filter(el => !el.closest(".dataset-access")).indexOf(active) : -1;
     content.replaceChildren(...replacement.children);
     content.querySelectorAll(disclosures).forEach((section, i) => { section.open = opened[i] ?? section.open; });
-    if (restore) {
+    if (restore && content.contains(active)) {
+        active.focus({preventScroll: true});
+    } else if (restore) {
         const candidate = [...content.querySelectorAll(focus)].filter(el => !el.closest(".dataset-access"))[index];
         (candidate?.textContent === active.textContent ? candidate : content.querySelector(".dataset-access h4"))
             .focus({preventScroll: true});

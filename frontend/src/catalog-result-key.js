@@ -146,7 +146,8 @@ export function createAnalysisAccessControls(doc, id, unlock, retry) {
             status.textContent = failed ? "Couldn’t check analysis access." : checking ? "Checking analysis access…" : "";
         }
         for (const [key, entry] of entries) {
-            if (sources.get(key)?.analysisKeyRequired) continue;
+            const source = sources.get(key);
+            if (source?.analysisKeyRequired || (source?.analysisAccessPending && entry.panel.open && !entry.field.readOnly)) continue;
             if (entry.panel.contains(doc.activeElement)) status.focus({preventScroll: true});
             entry.panel.remove();
             entries.delete(key);

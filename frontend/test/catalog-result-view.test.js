@@ -114,6 +114,13 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.match(message.textContent, /doesn’t grant additional access/);
   assert.match(message.textContent, /Access saved in this browser/);
   assert.equal(f.document.activeElement, field);
+  field.value = "unfinished";
+  const refreshed = fixture({}, {view: "key_required", allowed: {view: false}});
+  refreshed.view.resumeKeyEntry(field, true);
+  const nextPanel = refreshed.view.element.children.find(child => child.className === "catalog-key-panel");
+  assert.equal(nextPanel.open, true);
+  assert.equal(refreshed.document.activeElement.value, "unfinished");
+  assert.equal(refreshed.calls.length, 0);
   const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
   assert.equal(unavailable.view.element.children.some(child => child.className === keyPanel.className), false);
   const admin = fixture({}, {view: "disabled", allowed: {view: true}});

@@ -2916,7 +2916,7 @@ async function initializeCatalog(
          */
         const details = (status = {}) => createDatasetDetails(document, current,
             catalogState.collectionsDocument?.collections ?? [], appGlobalConfiguration.scanDisplayPathPrefix, {
-                unlock: isSharedViewer ? undefined : (block, previous) => unlockCatalogAccess(block, previous),
+                unlock: isSharedViewer ? undefined : block => unlockCatalogAccess(block, current),
                 retry: () => refreshAccess(null), ...status,
             });
         const content = details();
@@ -3320,13 +3320,21 @@ async function initializeCatalog(
         if (!catalogAvailable()) return;
         const key = item && getCatalogItemKey(item);
         const scrollTop = catalogResultsScrollElement.scrollTop;
-        const moveFocus = key && catalogState.resultViews.get(key)?.element.contains(document.activeElement);
+        const focused = document.activeElement;
+        const activeRow = [...catalogState.resultViews.values()].find(view => view.element.contains(focused));
+        const activeKey = activeRow && getCatalogItemKey(activeRow.item);
+        const editing = activeRow && activeKey !== key && focused.matches(".catalog-key-panel textarea") && !focused.readOnly;
         const count = catalogState.resultViews.size;
         const sequence = beginCatalogSearch();
         await loadCatalog(false, sequence, count);
         if (sequence !== catalogState.searchSequence) return;
         catalogResultsScrollElement.scrollTop = scrollTop;
-        if (key) catalogState.resultViews.get(key)?.showKeyResult(moveFocus && document.activeElement === document.body, item);
+        const restoreFocus = document.activeElement === document.body;
+        if (key) catalogState.resultViews.get(key)?.showKeyResult(activeKey === key && restoreFocus, item);
+        if (editing) catalogState.resultViews.get(activeKey)?.resumeKeyEntry(focused, restoreFocus);
+        else if (restoreFocus && activeRow && activeKey !== key) {
+            catalogState.resultViews.get(activeKey)?.detailsButton.focus({preventScroll: true});
+        }
     }
 
     /** Update Catalog results, retained analysis choices and AskEO after a browser key change.

@@ -5,6 +5,8 @@ import test from "node:test";
 import { describeLayerSource } from "../src/map-layers/layer-stack-view.js";
 import { RasterPins } from "../src/raster/pins.js";
 import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
+import { updateDatasetDetails } from "../src/catalog-inspector-view.js";
+import { FakeRasterControlDocument } from "../test-support/raster/fake-controls-document.js";
 import { getRasterUpload, getUpload } from "../src/uploads/api.js";
 
 class FakeClassList {
@@ -462,6 +464,38 @@ test("access rechecks preserve the visit, fail closed, retry and ignore supersed
   assert.equal(catalogState.selectedItem, wind);
   assert.equal(dock.title, "wind");
   assert.equal(outcomes.length, 5);
+});
+
+test("a late exchange for another source leaves the next key field and focus intact", () => {
+  const doc = new FakeRasterControlDocument();
+  const content = doc.createElement("div");
+  const body = {scrollTop: 83};
+  content.closest = () => body;
+  const find = content.querySelector.bind(content);
+  const heading = doc.createElement("h4");
+  content.querySelector = selector => selector === ".dataset-access h4" ? heading : find(selector);
+  const panel = doc.createElement("details");
+  panel.setAttribute("class", "catalog-key-panel");
+  panel.open = true;
+  const field = doc.createElement("textarea");
+  field.value = "unfinished";
+  panel.append(field);
+  content.append(panel);
+  field.focus();
+  for (const pending of [true, false]) {
+    const replacement = doc.createElement("div");
+    const section = doc.createElement("section");
+    section.setAttribute("class", "dataset-access");
+    const control = doc.createElement(pending ? "span" : "details");
+    control.setAttribute("class", pending ? "is-pending" : "catalog-key-panel");
+    section.append(control);
+    replacement.append(section);
+    updateDatasetDetails(content, replacement);
+    assert.ok(content.querySelector("textarea") === field, "Retain the field while refreshing access");
+    assert.equal(field.value, "unfinished");
+    assert.equal(doc.activeElement, field);
+    assert.equal(body.scrollTop, 83);
+  }
 });
 
 test("appending a catalog page initializes the new actions without rewriting previous rows", () => {
