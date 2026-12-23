@@ -1,6 +1,6 @@
 """External contracts used by the catalog scan coordinator."""
 
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import AbstractAsyncContextManager
 from typing import Any, Protocol
 from pathlib import Path
@@ -75,6 +75,7 @@ class CatalogReconciler(Protocol):
         *,
         protected_paths: tuple[Path, ...] = (),
         source_paths: tuple[Path, ...] = (),
+        verify_source: Callable[[], Awaitable[None]] | None = None,
     ) -> int:
         """Run reconciliation while updating typed progress.
 
@@ -82,6 +83,7 @@ class CatalogReconciler(Protocol):
             status: Mutable reconciliation status for the active scan.
             protected_paths: Failed descriptor/directory paths whose records remain.
             source_paths: Explicit scan scope; other descriptor records remain.
+            verify_source: Optional share check immediately before deletion.
 
         Returns:
             Number of Items removed, or zero after a captured failure.

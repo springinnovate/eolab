@@ -3,7 +3,7 @@
 import asyncio
 import json
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from itertools import batched
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -56,6 +56,7 @@ class MissingItemReconciler:
         *,
         protected_paths: tuple[Path, ...] = (),
         source_paths: tuple[Path, ...] = (),
+        verify_source: Callable[[], Awaitable[None]] | None = None,
     ) -> int:
         """Verify source Assets and delete only proven stale Items.
 
@@ -63,6 +64,7 @@ class MissingItemReconciler:
             status: Mutable reconciliation progress owned by the active scan.
             protected_paths: Failed descriptor/directory paths whose records remain.
             source_paths: Current scan directories; other descriptor records remain.
+            verify_source: Optional share check immediately before deletion.
 
         Returns:
             Number of catalog Items removed. Any verification or deletion
@@ -121,6 +123,8 @@ class MissingItemReconciler:
                         "The mounted scan source changed during reconciliation"
                     )
 
+                if verify_source is not None:
+                    await verify_source()
                 status.state = "deleting"
                 missing_items.seek(0)
                 status.removed = await self.catalog_database.delete_item_batches(

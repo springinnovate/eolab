@@ -135,16 +135,59 @@ class JobSubmission:
     prepared: "PreparedJobPlan | ProcessingError"
 
 
-class QueueActivity(BaseModel):
-    """Current shared queue totals across browser sessions and executor types.
+WORKER_REPORT_SECONDS = 2
+WORKER_STALE_SECONDS = 15
+
+
+class JobCounts(BaseModel):
+    """Count each job once, including jobs with multiple subscribers.
 
     Attributes:
-        running: Jobs occupying worker slots, including attempts still stopping.
+        running: Occupied slots, including jobs still stopping.
+        cancelling: Subset of occupied slots waiting for native exit.
         queued: Jobs waiting for a worker.
     """
 
-    running: int
-    queued: int
+    running: int = Field(ge=0)
+    cancelling: int = Field(ge=0)
+    queued: int = Field(ge=0)
+
+
+class WorkerReport(BaseModel):
+    """Show recent Processing check-ins and usage of the worker container.
+
+    Attributes:
+        ageSeconds: Time since the last sample, even if it is stale.
+        reporting: Loops that checked in within 15 seconds, unknown if stale.
+        memoryBytes: Current container memory charge, including native children.
+        cpuCores: Average CPU cores used between samples. Either resource can
+            be unavailable independently. Both are omitted from stale readings.
+    """
+
+    ageSeconds: float = Field(ge=0)
+    reporting: int | None = Field(default=None, ge=0)
+    memoryBytes: int | None = Field(default=None, ge=0)
+    cpuCores: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+
+class QueueActivity(JobCounts):
+    """Describe the shared queue separately from the Processing supervisor.
+
+    Attributes:
+        observedAt: Database time of the queue snapshot.
+        capacity: Configured slots across all executors.
+        interactiveOnly: Whether the only free slot requires interactive work.
+        oldestQueuedSeconds: Longest current wait across all jobs, or None if empty.
+        processing: Subset of the totals handled by the Processing supervisor.
+        workers: Latest report, or None before the first sample.
+    """
+
+    observedAt: datetime
+    capacity: int = Field(gt=0)
+    interactiveOnly: bool
+    oldestQueuedSeconds: float | None = Field(ge=0)
+    processing: JobCounts
+    workers: WorkerReport | None
 
 
 class JobResultResponse(BaseModel):

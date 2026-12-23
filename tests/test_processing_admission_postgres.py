@@ -497,7 +497,7 @@ def test_concurrent_maintenance_reclaims_old_records_and_admits_every_request(
 
 @pytest.mark.parametrize(
     ("installed_version", "has_legacy_deadline"),
-    [(version, False) for version in range(22, 34)]
+    [(version, False) for version in range(22, 35)]
     + [pytest.param(29, True, id="29-with-deadline")],
 )
 def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
@@ -634,6 +634,7 @@ def test_queue_upgrade_retains_known_group_turns_after_job_cleanup(
         "ALTER TABLE processing.jobs DROP COLUMN executor_scope",
         "ALTER TABLE processing.scheduling_state DROP COLUMN handoff_until",
         "ALTER TABLE processing.jobs DROP COLUMN started_interactive",
+        "ALTER TABLE processing.worker_report DROP COLUMN check_in_ages",
         "ALTER TABLE processing.jobs DROP COLUMN private_attachment",
         "ALTER TABLE processing.jobs ALTER COLUMN expires_at SET NOT NULL",
         "ALTER TABLE processing.jobs DROP CONSTRAINT durable_job_expiry",
@@ -676,6 +677,7 @@ def test_schema_startup_leaves_partial_or_historical_layout_untouched(
                 (32,),
                 (33,),
                 (34,),
+                (35,),
             ]
             assert (
                 connection.execute(
@@ -837,20 +839,76 @@ def test_queue_activity_counts_shared_work_until_its_worker_stops(
     client, *_ = boundary
     endpoint = "/api/processing/queue-activity"
     idle = client.get(endpoint)
-    assert idle.json() == {"running": 0, "queued": 0}
+    empty = {"running": 0, "cancelling": 0, "queued": 0}
+    assert idle.json() == {
+        **empty,
+        "observedAt": idle.json()["observedAt"],
+        "processing": empty,
+        "workers": None,
+        "capacity": 1,
+        "interactiveOnly": False,
+        "oldestQueuedSeconds": None,
+    }
     assert idle.headers["cache-control"] == "no-store"
     shared = PreparedJobPlan({}, {}, operation="test.v1", work_key="same")
     first = store.submit("a", "first", shared, "hash")
     second = store.submit("b", "second", shared, "hash")
-    assert client.get(endpoint).json() == {"running": 0, "queued": 1}
+    waiting = client.get(endpoint).json()
+    assert waiting["processing"] == {**empty, "queued": 1}
+    assert (waiting["running"], waiting["queued"]) == (0, 1)
     claimed = store.claim_next_job()
     store.submit("c", "third", PreparedJobPlan({}, {}, operation="test.v1"), "hash")
-    assert client.get(endpoint).json() == {"running": 1, "queued": 1}
+    active = client.get(endpoint).json()
+    assert (active["running"], active["queued"], active["cancelling"]) == (1, 1, 0)
+    assert active["oldestQueuedSeconds"] >= 0
     store.cancel(first["id"], "a")
     assert store.cancel(second["id"], "b")["status"] == "cancelling"
-    assert client.get(endpoint).json() == {"running": 1, "queued": 1}
+    stopping = client.get(endpoint).json()
+    assert (stopping["running"], stopping["queued"], stopping["cancelling"]) == (1, 1, 1)
+    assert stopping["processing"] == {"running": 1, "queued": 1, "cancelling": 1}
     assert store.finish(claimed["id"], claimed["attempt_id"], None)
-    assert client.get(endpoint).json() == {"running": 0, "queued": 1}
+    released = client.get(endpoint).json()
+    assert (released["running"], released["queued"], released["cancelling"]) == (0, 1, 0)
+
+
+def test_queue_ages_worker_check_ins_independently_of_jobs(
+    boundary: Any, store: PostgresJobStore
+) -> None:
+    """Keep current waits visible when one worker or the entire reporter goes quiet.
+
+    Args:
+        boundary: HTTP client without a subscriber in the queue.
+        store: Disposable PostgreSQL store with two configured workers.
+    """
+    client, *_ = boundary
+    store.limits = replace(store.limits, worker_count=2)
+    store.submit("private", "first", PreparedJobPlan({}, {}, "test.v1"), "hash")
+    with psycopg.connect(store.conninfo) as db:
+        db.execute("UPDATE processing.jobs SET created_at=now()-interval '2 minutes'")
+    store.submit("private", "later", PreparedJobPlan({}, {}, "test.v1"), "hash")
+    store.record_worker_report([0, 12], 4194304, 1.5)
+    endpoint = "/api/processing/queue-activity"
+    fresh = client.get(endpoint).json()
+    assert fresh["queued"] == 2 and 120 <= fresh["oldestQueuedSeconds"] < 150
+    assert fresh["workers"] == {
+        "ageSeconds": fresh["workers"]["ageSeconds"],
+        "reporting": 2,
+        "memoryBytes": 4194304,
+        "cpuCores": 1.5,
+    }
+    with psycopg.connect(store.conninfo) as db:
+        db.execute("UPDATE processing.worker_report SET observed_at=now()-interval '5 seconds'")
+    assert client.get(endpoint).json()["workers"]["reporting"] == 1
+    with psycopg.connect(store.conninfo) as db:
+        db.execute("UPDATE processing.worker_report SET observed_at=now()-interval '15 seconds'")
+    stale = client.get(endpoint).json()
+    assert stale["queued"] == 2 and stale["workers"]["ageSeconds"] >= 15
+    assert stale["workers"]["reporting"] is None
+    assert stale["workers"]["memoryBytes"] is stale["workers"]["cpuCores"] is None
+    store.record_worker_report([0, 0], None, 0.0)
+    recovered = client.get(endpoint).json()["workers"]
+    assert recovered["reporting"] == 2 and recovered["memoryBytes"] is None
+    assert recovered["cpuCores"] == 0
 
 
 @pytest.mark.parametrize("cancelling", [False, True])
