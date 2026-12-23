@@ -218,10 +218,16 @@ that distinction into the table, chart and file.
   that drives the colors. Use **Categories** for exact values and
   **Numeric ranges** to group numbers into **classes**. **Continuous** shows
   a gradient.
-- **Color palette** names a set of colors. Use **Compare in 2D** to open a
-  **Paired raster histogram**. Label each raster **Horizontal (X)** or
-  **Vertical (Y)**. **Color combination** names the pairing and **Color key**
+- **Color palette** names a set of colors. Use **2D** on the histogram tab
+  and **Compare in 2D** for a command that opens a **Paired raster histogram**.
+  Label the pickers **X axis** and **Y axis**.
+  Identify **Horizontal (X)** and **Vertical (Y)** next to the scales.
+  **Color combination** names the pairing and **Color key**
   explains how to read it.
+- Use **Low**, **Mid** and **High** for histogram percentile ranks and
+  **L**, **M** and **H** on their plot markers. Distinguish the percentage
+  from the estimated raster value. **Rescale map colors** names the effect
+  on the map. **At least** and **At most** both include the cutoff.
 - Give **Opacity** as a percentage in controls and validation messages.
   State the scale in file instructions when the CSV uses values from 0 to 1.
 - For rasters, use **NoData** for missing data and **Unmapped values** for

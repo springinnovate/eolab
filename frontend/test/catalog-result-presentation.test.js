@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   buildCatalogResultPresentation,
+  catalogResultFacts,
   formatCatalogResultCount,
 } from "../src/catalog-result-presentation.js";
 
@@ -32,6 +33,21 @@ test("Catalog results lead with raster filenames and hazard context", () => {
       "Raster, Source: droughts-historic-speibase-v2-11/" +
       "drought_frequency_2000.tif",
   });
+});
+
+test("result facts distinguish observations, time series, study context and file dates", () => {
+  const properties = {"proj:shape": [512, 1024], "eolab:time_basis": "observation",
+    datetime: "2020-01-01T00:00:00Z"};
+  assert.deepEqual(catalogResultFacts({properties}), ["1024 × 512 px", "2020-01-01"]);
+  properties["eolab:time_basis"] = "source-modified";
+  assert.deepEqual(catalogResultFacts({properties}), ["1024 × 512 px", null]);
+  properties["eolab:metadata"] = {annotations: {study_location: "Nepal"}, study_time: "1994–1997"};
+  assert.deepEqual(catalogResultFacts({properties}), ["Nepal", "Study 1994–1997"]);
+  properties["cube:dimensions"] = {time: {extent: ["2001-02-03T06:00:00Z", "2024-10-17T18:00:00Z"]}};
+  assert.deepEqual(catalogResultFacts({properties}), ["Nepal", "2001-02-03 – 2024-10-17"]);
+  assert.deepEqual(catalogResultFacts({properties: {"eolab:time_basis": "observation", datetime: null,
+    start_datetime: "2010-03-07T00:00:00Z", end_datetime: "2010-04-30T00:00:00Z", "proj:epsg": 4326}}),
+    ["EPSG:4326", "2010-03-07 – 2010-04-30"]);
 });
 
 test("Catalog results retain GeoPackage and geodatabase layer identity", () => {

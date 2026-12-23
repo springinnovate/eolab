@@ -17,11 +17,13 @@ test("percentile inspection reports immediate estimates and independent rescale 
     view.render(RASTER_STATISTICS, DEFAULT_RASTER_STYLE, SETTINGS, true, "");
     second.render(RASTER_STATISTICS, DEFAULT_RASTER_STYLE, SETTINGS, true, "");
 
-    for (const [name, label] of [["lower", "Lower"], ["middle", "Middle"], ["upper", "Upper"]]) {
+    for (const [name, label] of [["lower", "Low"], ["middle", "Mid"], ["upper", "High"]]) {
         const input = view.bar.inputs[name];
-        assert.equal(input.parentElement.children[0].textContent, label[0]);
+        assert.equal(input.parentElement.children[0].textContent, label);
         assert.equal(input.getAttribute("aria-label"), label + " percentile");
     }
+    assert.equal(view.rescaleLabel.children[1].textContent, "Rescale map colors to these percentiles");
+    assert.ok(view.root.children.indexOf(view.rescaleLabel) > view.root.children.indexOf(view.bar.root));
     assert.equal(view.rescaleInput.checked, false);
     assert.match(view.bar.values.lower.textContent, /^≈ /);
     assert.equal(view.bar.inputs.lower.getAttribute("aria-valuetext"), "5% " + view.bar.values.lower.textContent);
@@ -29,7 +31,7 @@ test("percentile inspection reports immediate estimates and independent rescale 
     view.bar.inputs.lower.dispatchEvent(new Event("input"));
     assert.deepEqual(received, [{ ...SETTINGS, lower: 20 }]);
     assert.equal(view.markers[0].value, estimateRasterHistogramPercentile(RASTER_STATISTICS, 20));
-    assert.equal(view.markers[0].label, "lower 20%");
+    assert.equal(view.markers[0].label, "Low 20%");
     assert.equal(view.markers[0].color, DEFAULT_RASTER_STYLE.minimumColor);
     assert.equal(second.bar.inputs.lower.value, "5");
     assert.equal(second.rescaleInput.checked, false);
@@ -178,15 +180,17 @@ for (const [name, requested, accepted] of [
     });
 }
 
-test("adjacent percentile stops remain ordered at either end of the track", () => {
+test("adjacent percentile labels stay ordered at the center and both ends of the scale", () => {
     const view = new RasterPercentileControlsView(new FakeRasterControlDocument(), () => {});
     for (const settings of [
         { lower: 0, middle: 1, upper: 2, rescale: false },
+        { lower: 49, middle: 50, upper: 51, rescale: false },
         { lower: 98, middle: 99, upper: 100, rescale: false },
     ]) {
         for (const name of ["lower", "middle", "upper"]) {
             for (const requested of [0, 100]) {
                 view.render(RASTER_STATISTICS, DEFAULT_RASTER_STYLE, settings, true, "");
+                assert.match(view.bar.inputs.middle.getAttribute("aria-description"), /Move /);
                 view.bar.inputs[name].value = String(requested);
                 view.bar.inputs[name].dispatchEvent(new Event("input"));
                 const accepted = view.settings;

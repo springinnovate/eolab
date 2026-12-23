@@ -308,7 +308,7 @@ for (const kind of ["uploaded raster", "generated vector"]) {
             },
         };
         const addStart = source.indexOf("addToMap: async upload =>");
-        const addAction = source.slice(addStart, source.indexOf("isOnMap:", addStart));
+        const addAction = source.slice(addStart, source.indexOf("\n        },", addStart) + "\n        }".length);
         const {restoreUpload, restoreRaster, addVector, addUpload} = new Function(...Object.keys(dependencies),
             "getUploadedLayerKeys", `${functions}\n` +
             `return {restoreUpload: restoreSavedUpload, restoreRaster: restoreUploadedRaster, addVector: addGeneratedVector,
@@ -553,7 +553,9 @@ test("inspection layout changes only the changed shell attributes without schedu
 
 test("Map layers stays visible when Add data opens and closes", () => {
     const fixture = createLayoutFixture();
+    const visits = [];
     const controller = new EomapLayoutController({documentContext: fixture.document,
+        onCatalogChange: open => visits.push(open),
         invalidateMapSize() {}, schedule: fixture.schedule});
     assert.equal(fixture.renderingRegion.hidden, false);
     assert.equal(fixture.renderingRegion.getAttribute("aria-hidden"), "false");
@@ -566,11 +568,22 @@ test("Map layers stays visible when Add data opens and closes", () => {
     assert.equal(fixture.catalogTab.hidden, false);
     assert.equal(fixture.catalogRegion.hidden, false);
     assert.equal(fixture.renderingRegion.hidden, false);
+    assert.equal(fixture.app.classList.contains("is-browsing-catalog"), true);
+    controller.setLayerInspection(true);
+    assert.equal(fixture.catalogRegion.hidden, true);
+    assert.equal(fixture.catalogTab.getAttribute("aria-expanded"), "false");
+    assert.equal(fixture.renderingRegion.hidden, false);
+    controller.setLayerInspection(false);
+    assert.equal(fixture.catalogRegion.hidden, false);
+    controller.showTools();
+    assert.equal(fixture.app.classList.contains("is-browsing-catalog"), false);
+    assert.equal(fixture.catalogRegion.hidden, false);
     const close = fixture.document.querySelector("#close-add-data");
     assert.equal(close.hidden, false);
     close.focus();
     close.dispatchEvent(new Event("click"));
     assert.equal(close.hidden, true);
+    assert.deepEqual(visits, [true, false]);
     assert.equal(fixture.catalogRegion.hidden, true);
     assert.equal(fixture.document.activeElement, fixture.catalogTab);
     controller.destroy();

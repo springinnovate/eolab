@@ -92,6 +92,7 @@ export class RasterHistogramControlsView {
             documentContext,
             "#raster-histogram-chart"
         );
+        this.detailFilterHost = requireRasterControl(documentContext, "#raster-histogram-filter");
         this.detailBarHeightHost = requireRasterControl(documentContext, "#raster-histogram-bar-height");
         this.headerStatistics = requireRasterControl(documentContext, "#histogram-header-statistics");
         this.detailStatisticsHost = requireRasterControl(documentContext, "#raster-histogram-statistics-menu");
@@ -177,7 +178,8 @@ export class RasterHistogramControlsView {
         const keys = [...this.summaryCards.keys()];
         this.compare.hidden = keys.length < 2;
         if (this.compare.hidden || !this.modeIsCompatible) this.comparing = false;
-        this.compare.setAttribute("aria-pressed", String(Boolean(this.comparing)));
+        this.compare.dataset.comparing = String(Boolean(this.comparing));
+        this.compare.textContent = this.comparing ? "Back to histogram" : "Compare side by side";
         this.choices.hidden = !this.comparing;
         this.histogramList.classList.toggle("is-comparing", this.comparing);
         if (this.comparing) {
@@ -211,10 +213,10 @@ export class RasterHistogramControlsView {
         this.headerStatistics.hidden = !this.modeIsCompatible || hidden;
         this.display.hidden = !this.modeIsCompatible || this.summaryCards.size === 0;
         this.overview.hidden = this.summaryCards.size < 2 && !missing;
-        this.overview.setAttribute("aria-pressed", String(Boolean(this.showAll)));
+        this.overview.textContent = this.showAll ? "Back to histogram" : "Show overview";
         this.inclusion.hidden = !single || hidden || !missing || !this.summaryCards.size;
         if (!this.inclusion.hidden) this.inclusion.textContent =
-            `${this.inspectedLabel} isn’t in this sample. Check the sample area or open Overview.`;
+            `${this.inspectedLabel} isn’t in this sample. Check the sample area or choose Show overview.`;
         this.#updateEmptyMessage();
         for (const [key, card] of this.summaryCards) {
             const wasHidden = card.root.hidden;
@@ -514,6 +516,7 @@ export class RasterHistogramControlsView {
                     this.handlers?.onHistogramPercentiles(key, settings);
                 }, valueUnit, choice => this.handlers?.onHistogramFilter(key, choice));
             this.detailPercentileControls?.setStyleEditingEnabled(this.styleEditingEnabled);
+            this.detailFilterHost.replaceChildren(...(this.detailPercentileControls ? [this.detailPercentileControls.filterRow] : []));
             this.detailAxesHost.replaceChildren(...(this.detailPercentileControls ? [this.detailPercentileControls.root] : []));
         }
         this.detailPercentileControls?.render(statistics, style, percentileContext.settings,
@@ -544,7 +547,7 @@ export class RasterHistogramControlsView {
         this.detailStatisticsMenu = statisticsMenu;
         this.detailStatisticsHost.append(statisticsMenu.root);
         this.detailAxisControls = controls;
-        this.detailBarHeightHost.replaceChildren(controls.createChartToolbar());
+        this.detailBarHeightHost.replaceChildren(controls.createChartToolbar("", this.detailPercentileControls?.count));
         this.setStatisticsBusy(this.histogram.getAttribute("aria-busy") === "true");
         presentation.redraw = redraw;
         this.detailAxesHost.insertBefore(controls.navigator.root, this.detailPercentileControls?.root ?? null);
@@ -571,6 +574,7 @@ export class RasterHistogramControlsView {
         this.detailPercentileControls = null;
         this.detailPresentation = null;
         this.detailBarHeightHost.replaceChildren();
+        this.detailFilterHost.replaceChildren();
         this.detailAxesHost.replaceChildren();
         this.categoryHost.replaceChildren();
         this.histogramChart.hidden = true;
@@ -684,11 +688,11 @@ export class RasterHistogramControlsView {
             card.percentileControls = new RasterPercentileControlsView(this.documentContext, settings => {
                 card.redraw?.();
                 this.handlers?.onHistogramPercentiles(card.key, settings);
-            }, summary.valueUnit, choice => this.handlers?.onHistogramFilter(card.key, choice));
+            }, summary.valueUnit, choice => this.handlers?.onHistogramFilter(card.key, choice), summary.label);
             card.percentileControls.setStyleEditingEnabled(this.styleEditingEnabled);
             card.percentileControls.render(summary.statistics, summary.style,
                 summary.percentileSettings, summary.canRescale, summary.percentileMessage, summary.filter);
-            content.append(card.percentileControls.root);
+            content.append(card.percentileControls.filterRow, card.percentileControls.root);
         }
         if (summary.categorical && summary.state === "ready") {
             const chart = createCategoricalRasterHistogram(summary.categorical, this.documentContext, {
@@ -751,7 +755,9 @@ export class RasterHistogramControlsView {
         card.chart = chart;
         card.redraw = redraw;
         card.statisticsMenu = statisticsMenu;
-        card.toolbar = controls.createChartToolbar();
+        card.toolbar = controls.createChartToolbar(summary.label, card.percentileControls?.count);
+        statisticsMenu.trigger.setAttribute("aria-label", "Statistics for " + summary.label);
+        controls.navigator.rangeTrigger.setAttribute("aria-label", "Set range… for " + summary.label);
         for (const node of [card.toolbar, chart, controls.navigator.root]) {
             card.root.insertBefore(node, card.percentileControls?.root ?? null);
         }

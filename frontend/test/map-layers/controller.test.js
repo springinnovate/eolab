@@ -651,7 +651,7 @@ test("controller forwards authoritative Items to composition callbacks", async (
         leafletMap: createMap(),
         view,
         onItemZoom: item => { received.push(["zoom", item]); return true; },
-        onLayerInfo: layer => received.push(["info", layer.item]),
+        onLayerInfo: (layer, focus) => received.push(["info", layer.item, focus]),
     });
     const item = catalogItem("navigation");
     const key = getCatalogItemKey(item);
@@ -660,12 +660,13 @@ test("controller forwards authoritative Items to composition callbacks", async (
     view.handlers.onZoom(key);
     assert.equal(controller.zoomToLayer(key), true);
     assert.equal(controller.zoomToLayer("missing"), false);
-    view.handlers.onInfo(controller.snapshots()[0]);
+    const navigation = {opener: () => null, keepFocus: true};
+    view.handlers.onInfo(controller.snapshots()[0], navigation);
 
     assert.deepEqual(received, [
         ["zoom", item],
         ["zoom", item],
-        ["info", item],
+        ["info", item, navigation],
     ]);
 });
 
@@ -1149,7 +1150,7 @@ test("local layers keep their identity and survive Catalog clearing and restorat
     const record = controller.addLocal({key: "local:annotation:one", label: "Workshop"}, local);
     assert.equal(record.entry.item, null);
     view.handlers.onZoom(record.entry.key);
-    view.handlers.onInfo(controller.snapshots()[0]);
+    view.handlers.onInfo(controller.snapshots()[0], {opener: () => null, keepFocus: false});
     assert.deepEqual(information, [[null, record.entry.key]]);
     assert.equal(inspected, 0);
     view.handlers.onSourceInfo(record.entry.key);
@@ -1862,7 +1863,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
         "vectorFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess", "showInspectionKey", "inspectedRaster",
+        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess", "showInspectionKey", "inspectedRaster", "catalogPaneControls",
         `${source.slice(source.indexOf("const analysisAccess ="), source.indexOf("const temporalDatasets ="))}
         let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
@@ -1880,7 +1881,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         { setLayers: layers => timelineLayers.push(layers) },
         () => calls.push(["spatial-filters"]), { refresh: () => calls.push(["map-tools"]) },
         { syncLayerDownloads: () => calls.push(["downloads"]) }, edit,
-        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess, () => {}, null,
+        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess, () => {}, null, {refreshLayer() {}},
     );
     const map = createMap();
     controller = new MapLayerController({ leafletMap: map, view, onLayersChange: observer,

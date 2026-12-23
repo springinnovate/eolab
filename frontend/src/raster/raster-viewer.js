@@ -1067,14 +1067,14 @@ export function initializeRasterViewer(
         analysis.histogramFilter = state;
         const value = Number(choice.cutoff);
         if (choice.mode !== "nonzero" && (!choice.cutoff.trim() || !Number.isFinite(value))) {
-            state.message = "Enter a number for the cutoff or choose All values.";
+            state.message = "Enter a number for the cutoff or choose All.";
             return;
         }
         const empty = choice.mode === "nonzero" ? sample.sampleMinimum === 0 && sample.sampleMaximum === 0
             : choice.mode === "below" ? value > sample.sampleMaximum : value < sample.sampleMinimum;
         if (empty) {
             state.included = 0;
-            state.message = "No sampled pixels match. Try another cutoff or choose All values.";
+            state.message = "No sampled pixels match. Try another cutoff or choose All.";
             return;
         }
         const filter = choice.mode === "nonzero" ? "nonzero" : {direction: choice.mode, value};

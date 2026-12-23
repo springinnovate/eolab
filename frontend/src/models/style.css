@@ -34,13 +34,127 @@
 .models-vector-row-remove { justify-self: end; }
 .models-vector-row-remove:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .models-vector-row-add { justify-self: start; }
-.models-formula-layers { display: grid; gap: 8px; }
-.models-form .models-formula-row { gap: 6px 8px; margin: 0; padding: 6px 8px 8px; border: 1px solid var(--border-1); border-radius: var(--radius); }
-.models-formula-row, .models-formula-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 6px 8px; }
-.models-formula-row :is(p, button), .models-formula-grid > :first-child { grid-column: 1 / -1; }
-.models-formula-row button { justify-self: end; }
-.models-formula-insert { display: flex; flex-wrap: wrap; gap: 4px; }
-.models-formula-insert button { font-family: monospace; }
+/* Keep setup density local to the calculator, including in the expanded panel. */
+#models-panel:has(#models-setup:not([hidden]) .models-calculator) { padding: 10px 12px; }
+#models-page:has(.models-calculator) #models-setup-heading:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font-size: 1.15rem; line-height: 1.4; font-weight: 600; letter-spacing: normal;
+}
+/* Center the diagram across the Data tools link and title without adding a row. */
+#models-setup-heading > .models-diagram { margin-block-start: -34px; pointer-events: none; }
+.models-calculator {
+  container: calculator / inline-size;
+  --control-height: 28px;
+  --field-label: 7rem;
+  --raster-columns: 3rem minmax(0, 1fr) 7.5rem var(--control-height);
+  line-height: 1.4;
+}
+.models-calculator > fieldset { margin: 8px 0; grid-template-columns: minmax(0, 1fr); }
+#models-panel .models-calculator :is(input, select, textarea) { min-height: var(--control-height); padding: 3px 6px; }
+#models-panel .models-calculator :is(button, summary) { min-height: var(--control-height); }
+.models-calculator .models-action { padding: 2px 5px; }
+.models-calculator summary { cursor: pointer; color: var(--brand-hover); font-size: var(--font-size-ui); padding: 4px 0; }
+.models-calculator .models-help { margin: 0; font-variant-numeric: tabular-nums; }
+.models-calculator .models-primary { justify-self: end; font: inherit; font-weight: 600; padding: 5px 14px; }
+.models-calculator .models-details, .models-calculator + .models-details { margin: 0; }
+.models-calculator > .models-details { border-top: 1px solid var(--border-1); padding-top: 4px; }
+.models-formula-heading, .models-formula-editor, .models-formula-output { border-top: 1px solid var(--border-1); padding-top: 8px; }
+.models-formula-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-top: 4px; }
+.models-formula-heading strong { margin-inline-end: auto; }
+.models-formula-heading strong, .models-formula-editor > label { font-size: 1rem; line-height: 1.43; font-weight: 600; }
+.models-formula-heading button[aria-expanded=true] { background: var(--surface-selected); border-color: var(--brand); }
+.models-formula-picker { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; margin: 4px 0 8px; }
+.models-formula-picker > :is(p, div) { grid-column: 1 / -1; }
+.models-formula-matches { max-height: 12rem; overflow-y: auto; }
+.models-formula-matches .models-action {
+  display: flex; width: 100%; text-align: left; justify-content: space-between; gap: 8px;
+  border-bottom-color: var(--border-2); overflow-wrap: anywhere; scroll-margin: 4px;
+}
+#models-page .models-formula-matches button:focus-visible { outline-offset: -2px; }
+.models-formula-matches small { flex: none; color: var(--text-2); font-size: var(--font-size-support); }
+.models-formula-columns, .models-formula-row {
+  display: grid; grid-template-columns: var(--raster-columns); gap: 3px 8px; align-items: center;
+}
+.models-formula-columns { color: var(--text-2); font-size: var(--font-size-support); margin-bottom: 3px; }
+.models-formula-columns > :first-child { text-align: center; }
+.models-formula-row { margin-bottom: 8px; }
+.models-formula-method { min-width: 0; }
+.models-formula-method span { display: none; }
+.models-formula-row > .models-help, .models-formula-row > .models-formula-error { grid-column: 2 / -1; }
+.models-formula-row > button:first-child {
+  font: 600 1rem monospace; background: var(--surface-selected); border-color: var(--border-custom-layer);
+}
+.models-formula-row .models-formula-remove { font-size: 1.25rem; line-height: 1; color: var(--text-2); }
+.models-formula-row .models-formula-remove:disabled { opacity: var(--disabled-opacity); cursor: default; }
+/* Wrap the full selected name over the native field. Keep its arrow, focus and keyboard behavior. */
+.models-formula-choice { display: grid; grid-template-columns: minmax(0, 1fr); }
+.models-formula-choice > * { grid-area: 1 / 1; }
+.models-formula-choice select { height: 100%; }
+.models-formula-choice span {
+  z-index: 1; margin: 1px 22px 1px 2px; padding: 3px 5px; align-content: center;
+  background: var(--surface-2); overflow-wrap: anywhere; pointer-events: none;
+}
+.models-formula-editor { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; }
+.models-formula-editor > .models-field, .models-formula-editor > .models-formula-error { grid-column: 1 / -1; }
+.models-formula-editor > .models-formula-error { grid-row: 2; }
+#models-panel .models-formula-editor textarea { font: 400 1rem/1.45 monospace; padding: 6px 8px; }
+.models-formula-insert { display: flex; flex-wrap: wrap; align-items: start; gap: 3px; }
+.models-formula-insert button, .models-formula-functions button { font-family: monospace; border-color: var(--border-1); }
+.models-formula-insert button { min-width: var(--control-height); }
+.models-formula-functions[open] { grid-column: 1 / -1; }
+.models-formula-functions > summary { font-weight: 600; }
+.models-formula-functions > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 8px; align-items: center; margin: 4px 0; }
+.models-formula-functions strong { display: block; margin-top: 8px; }
+.models-formula-functions .models-action { justify-content: start; }
+.models-formula-output { margin-top: 8px; display: grid; }
+.models-formula-output > label, .models-calculator .models-spatial-input > .models-field { font-weight: 600; }
+.models-formula-output > :is(.models-formula-grid, p) { grid-column: 1 / -1; }
+.models-formula-output, .models-calculator .models-spatial-input > .models-field {
+  grid-template-columns: var(--field-label) minmax(0, 1fr); align-items: center; gap: 8px;
+}
+#models-panel .models-calculator select { font-weight: 400; }
+.models-formula-grid { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 8px; }
+.models-formula-grid input[type=number] { text-align: end; }
+.models-calculator .models-spatial-input { gap: 4px; }
+.models-calculator .models-output-names {
+  display: grid; grid-template-columns: var(--field-label) minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding-top: 8px;
+}
+.models-calculator .models-output-heading { display: contents; }
+.models-calculator .models-output-heading button { grid-column: 3; grid-row: 1; }
+.models-calculator .models-output-names > input { grid-column: 2; grid-row: 1; }
+.models-calculator .models-output-names:has(.models-action[hidden]) > input { grid-column-end: -1; }
+.models-calculator .models-output-names > :is(p, details) { grid-column: 1 / -1; }
+.models-formula-error { color: var(--status-danger); margin: 0; overflow-wrap: anywhere; }
+.models-formula-choice select:disabled + span { color: var(--text-2); }
+#models-panel .models-calculator [aria-invalid=true] { border-color: var(--status-danger); }
+@container calculator (max-width: 30rem) {
+  .models-formula-editor { grid-template-columns: minmax(0, 1fr); }
+}
+@container calculator (max-width: 28rem) {
+  .models-formula-columns { display: none; }
+  .models-formula-row { grid-template-columns: 3rem minmax(0, 1fr) var(--control-height); margin-top: 6px; }
+  .models-formula-method { grid-row: 2; grid-column: 2 / -1; display: flex; align-items: center; gap: 8px; }
+  .models-formula-method span { display: block; font-size: var(--font-size-support); color: var(--text-2); }
+  .models-formula-row > .models-formula-remove { grid-row: 1; grid-column: 3; }
+  .models-formula-grid { grid-template-columns: 1fr 1fr; }
+  .models-formula-grid > :first-child { grid-column: 1 / -1; }
+  .models-calculator .models-output-names { grid-template-columns: minmax(0, 1fr) auto; }
+  .models-calculator .models-output-names > input { grid-column: 1 / -1; grid-row: 2; }
+  .models-calculator .models-output-heading button { grid-column: 2; }
+}
+@container calculator (max-width: 22rem) {
+  .models-formula-output, .models-calculator .models-spatial-input > .models-field,
+  .models-formula-functions > div { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+}
+@media (max-height: 50rem) {
+  .models-calculator > fieldset { gap: 4px; }
+  .models-formula-row { margin-bottom: 4px; }
+}
+@media (pointer: coarse) {
+  .models-calculator { --control-height: 44px; --raster-columns: 44px minmax(0, 1fr) 7.5rem 44px; }
+  .models-formula-row > button { min-width: 44px; }
+  .models-formula-editor { grid-template-columns: minmax(0, 1fr); }
+}
 .models-spatial-reference { padding: 8px; border: 1px solid var(--border-1); border-radius: var(--radius); }
 .models-habitat-datasets { display: grid; gap: 6px; font-size: var(--font-size-ui); line-height: 1.35; }
 .models-habitat-datasets .models-details { margin: 0; font-size: inherit; }

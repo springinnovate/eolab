@@ -37,9 +37,11 @@ export class HistogramAreaPicker {
         this.samplePolygons = samplePolygons;
         this.readLayer = readLayer;
         this.element = document.querySelector("#histogram-area-picker");
-        this.mode = document.querySelector("#histogram-area");
-        this.polygons = document.querySelector("#histogram-area-polygons");
-        this.layerOption = document.querySelector("#histogram-area-layer");
+        this.areaInputs = {
+            box: document.querySelector("#histogram-area-box"),
+            polygons: document.querySelector("#histogram-area-polygons"),
+            layer: document.querySelector("#histogram-area-layer"),
+        };
         this.layerChoice = document.querySelector("#histogram-polygon-layer-choice");
         this.layer = document.querySelector("#histogram-polygon-layer");
         this.scope = document.querySelector("#histogram-area-scope");
@@ -62,21 +64,22 @@ export class HistogramAreaPicker {
         this.read = null;
         this.listeners = new AbortController();
         const options = {signal: this.listeners.signal};
-        this.mode.addEventListener("change", () => {
-            const area = this.mode.value;
-            if (area === this.area) {
-                this.pendingArea = null;
-                this.renderChoices();
-            } else if (area === "box") this.openBox();
-            else if (area === "polygons" && this.choices.length === 1) {
-                void this.openPolygons(this.choices[0].key);
-            } else {
-                this.pendingArea = area;
-                this.renderChoices();
-            }
-        }, options);
+        for (const [area, radio] of Object.entries(this.areaInputs)) {
+            radio.addEventListener("change", () => {
+                if (area === this.area) {
+                    this.pendingArea = null;
+                    this.renderChoices();
+                } else if (area === "box") this.openBox();
+                else if (area === "polygons" && this.choices.length === 1) {
+                    void this.openPolygons(this.choices[0].key);
+                } else {
+                    this.pendingArea = area;
+                    this.renderChoices();
+                }
+            }, options);
+        }
         this.layer.addEventListener("change", () => {
-            void this.openPolygons(this.layer.value, this.mode.value);
+            void this.openPolygons(this.layer.value, this.pendingArea ?? this.area);
         }, options);
         this.retry.addEventListener("click", () => this.open(), options);
         this.element.addEventListener("keydown", event => {
@@ -85,7 +88,7 @@ export class HistogramAreaPicker {
             event.stopPropagation();
             this.pendingArea = null;
             this.renderChoices();
-            this.mode.focus();
+            this.areaInputs[this.area ?? "box"].focus();
         }, options);
         this.renderChoices();
     }
@@ -240,7 +243,7 @@ export class HistogramAreaPicker {
         }
     }
 
-    /** Keep the Area and Layer fields synchronized with the requested source and active sample.
+    /** Show the requested area and explain which polygons or box still supply the displayed results.
      * @return {void}
      */
     renderChoices() {
@@ -248,12 +251,16 @@ export class HistogramAreaPicker {
         const selected = this.area === "polygons" && this.choices.find(choice => choice.key === this.requestedKey);
         const count = selected ? selected.count : this.choices.reduce((total, choice) => total + choice.count, 0);
         const across = !selected && this.choices.length > 1 ? ` across ${this.choices.length} layers` : "";
-        this.polygons.textContent = count ? `Selected polygons (${count.toLocaleString()}${across})` : "Selected polygons";
-        this.polygons.disabled = !count;
-        if (count) this.mode.removeAttribute("aria-describedby");
-        else this.mode.setAttribute("aria-describedby", "histogram-selection-help");
-        this.layerOption.disabled = !this.layers.length;
-        this.mode.value = mode ?? "box";
+        const {polygons, layer} = this.areaInputs;
+        polygons.setAttribute("aria-label", count ? `Selected polygons (${count.toLocaleString()}${across})` : "Selected polygons");
+        polygons.disabled = !count;
+        layer.disabled = !this.layers.length;
+        for (const [radio, help] of [[polygons, "histogram-selection-help"], [layer, "histogram-layer-help"]]) {
+            if (radio.disabled) radio.setAttribute("aria-describedby", help);
+            else radio.removeAttribute("aria-describedby");
+            radio.title = radio.disabled ? this.document.querySelector("#" + help).textContent : radio.getAttribute("aria-label") ?? "";
+        }
+        for (const [area, radio] of Object.entries(this.areaInputs)) radio.checked = area === (mode ?? "box");
         this.element.classList.toggle("is-choosing-layer", !!this.pendingArea);
         this.current.hidden = !this.pendingArea || !this.area;
         if (!this.current.hidden) {

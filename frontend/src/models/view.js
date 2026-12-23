@@ -66,6 +66,37 @@ function savedMaskName(source, names) {
     return names?.get(source.uploadId) ?? `Mask ending in ${source.uploadId.slice(-8)} (name unavailable)`;
 }
 
+/** Group submitted raster roles beside the single link for each original Catalog dataset.
+ * @param {Object} invocation Saved definition and actual input bindings for the producing run.
+ * @return {Map<string,string[]>} Catalog identities with their roles in definition and formula order.
+ * @throws {TypeError} If a recorded Catalog reference is invalid.
+ */
+export function calculationSourceRoles(invocation) {
+    const roles = new Map();
+    /** Keep the role of each use, including multiple observations from the same dataset.
+     * @param {Object|null} source Submitted raster or omitted optional input.
+     * @param {string} label Input label or formula alias.
+     * @return {void}
+     */
+    function addRole(source, label) {
+        if (!source?.collectionId) return;
+        const key = temporalDatasetKey(source);
+        if (!roles.has(key)) roles.set(key, []);
+        roles.get(key).push(label);
+    }
+    for (const [name, input] of Object.entries(invocation.model.definition.inputs)) {
+        const value = invocation.inputs[name];
+        if (input.type === "raster_formula") {
+            for (const layer of value.layers) addRole(layer.source, "Raster " + layer.alias);
+        } else if (input.type === "raster" || input.type === "optional_raster") {
+            addRole(value, input.label);
+        } else if (value?.kind === "raster") {
+            addRole(value.source, input.label);
+        }
+    }
+    return roles;
+}
+
 /** Describe a recorded raster input in run and layer details.
  * @param {Object} source Path-free raster reference captured with the calculation.
  * @param {Object} state Map input names, run statuses, artifact manifests and exact Catalog titles.
@@ -123,11 +154,13 @@ export class ModelsView {
      * @param {Document} [documentContext=globalThis.document] Owning document.
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
      * @param {import("../provenance.js").SourceDatasetActions} [dependencies.sourceActions] Open and add the original datasets.
+     * @param {(id:string)=>{element:HTMLElement,update:(sources:Map<string,Object>)=>void}} [dependencies.analysisControls] Optional permission controls for raster inputs.
      * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
-    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions} = {}) {
+    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions, analysisControls} = {}) {
         this.sourceActions = sourceActions;
+        this.analysisControls = analysisControls;
         this.libraryEntry = libraryEntry;
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
@@ -322,10 +355,14 @@ export class ModelsView {
      */
     buildSetup(draft) {
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
-        const form = this.element("form", "", "models-form");
+        const calculator = draft.model.id === "raster-calculator";
+        const heading = this.elements["setup-heading"];
+        heading.textContent = draft.model.title;
+        if (calculator) heading.append(toolDiagram(this.document, draft.model));
+        const form = this.element("form", "", calculator ? "models-form models-calculator" : "models-form");
         const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
         const introduction = buildToolIntroduction(this, draft.model);
-        fields.append(introduction.root);
+        if (!calculator) fields.append(introduction.root);
         const temporal = draft.temporal ? new TemporalModelInputsView({element: this.element.bind(this), field: this.field.bind(this),
             button: this.button.bind(this), options: this.options.bind(this), document: this.document}, this.handlers,
             Object.values(draft.model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type)).label) : null;
@@ -344,6 +381,7 @@ export class ModelsView {
             if (owned) inputs[name] = owned;
             else if (handler) {
                 inputs[name] = handler.buildView({element: this.element.bind(this), field: this.field.bind(this),
+                    analysisControls: this.analysisControls,
                     options: this.options.bind(this), describeFilter: describeModelFilter}, this.handlers, name, input);
                 fields.append(inputs[name].root);
             }
@@ -382,6 +420,11 @@ export class ModelsView {
         const names = buildOutputNames({element: this.element.bind(this), button: this.button.bind(this)},
             draft.model, label => this.handlers.onEdit({label}));
         fields.append(names.root, run); form.append(fields);
+        if (calculator) {
+            const guide = this.element("details", "", "models-details");
+            guide.append(this.element("summary", "Calculator guide"), introduction.root);
+            form.append(guide);
+        }
         form.addEventListener("submit", event => { event.preventDefault(); this.handlers.onSubmit(); });
         const details = this.recipeDetails();
         this.elements.setup.replaceChildren(form, details.root);
@@ -531,7 +574,10 @@ export class ModelsView {
     renderSetup(state) {
         const draft = state.draft;
         if (!draft) {
-            if (this.setup) this.elements.setup.replaceChildren();
+            if (this.setup) {
+                this.elements.setup.replaceChildren();
+                this.elements["setup-heading"].replaceChildren();
+            }
             this.setup = null;
             return;
         }
@@ -761,6 +807,7 @@ export class ModelsView {
     /** Describe the captured inputs and parameters in both run and raster details.
      * @param {Object} invocation Authorized saved model definition and effective inputs.
      * @param {Object} state Source datasets, available runs and private input names for display.
+     * @param {boolean} [state.multiline] Put formula input roles on separate lines in the inspector.
      * @return {HTMLDListElement} A new definition list for this result.
      */
     createCalculationSettings(invocation, state) {
@@ -823,7 +870,7 @@ export class ModelsView {
             }
             const handler = getModelInputHandler(input);
             const description = handler ? handler.describe(value, input, {
-                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
+                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames, multiline: state.multiline,
                 describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state),
             }) :
                 input.type === "optional_raster" ? value ? describeModelRaster(value, state) : "None" :
@@ -970,7 +1017,6 @@ export class ModelsView {
         this.elements.page.setAttribute("aria-label", {library: "Data tools", setup: setupTitle,
             runs: "View runs", run: "Run details"}[state.page]);
         this.elements["setup-heading"].hidden = state.page !== "setup";
-        this.elements["setup-heading"].textContent = setupTitle;
         const pageError = state.page === "runs" ? state.historyError : state.libraryError;
         const error = state.error || (state.page === "setup" ? "" : pageError || state.observationError) || "";
         this.elements.error.textContent = error; this.elements.error.hidden = !error;

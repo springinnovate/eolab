@@ -76,7 +76,7 @@ export class ModelsController {
      * @param {(job:Object)=>void} [dependencies.onRunChange] Notify composition of authoritative run availability and expiry.
      * @param {(jobId:string)=>Object[]} [dependencies.captureRunLayers] Capture display state through composition before deletion.
      * @param {(layers:Object[],isCurrent:()=>boolean)=>Promise<void>} [dependencies.restoreRunLayers] Restore captured displays through their existing owners.
-     * @param {()=>Promise<{uploads:{id:string,kind:string,name:string,created_at:string}[]}>} [dependencies.listUploads] Browser-owned upload metadata for naming saved raster masks.
+     * @param {(signal?:AbortSignal)=>Promise<{uploads:{id:string,kind:string,name:string,created_at:string}[]}>} [dependencies.listUploads] Browser-owned upload metadata for naming saved raster masks.
      * @param {Object} [dependencies.clock=globalThis] Timeout scheduler for deletion notices.
      * @param {()=>string} [dependencies.newId] Generate draft and request identities.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve the installed setup adapter.
@@ -1163,7 +1163,7 @@ export class ModelsController {
         void this.loadRunDatasetLabels(revision);
     }
 
-    /** Load Catalog and private input names without changing the saved calculation.
+    /** Update the open run with Catalog and private input names as they arrive.
      * @param {Object} invocation Run setup with distinct source identities.
      * @param {number} revision Navigation revision that opened this run.
      * @return {Promise<void>} Completion of upload naming. Catalog titles load independently.
@@ -1174,31 +1174,44 @@ export class ModelsController {
             this.state.sourceDatasets = items;
             this.render();
         });
+        const names = await this.loadMaskNames(invocation.inputs);
+        if (revision !== this.revision || this.destroyed || !names.size) return;
+        this.state.maskNames = names;
+        this.render();
+    }
+
+    /** Look up this browser's available raster masks for run or layer details.
+     * @param {Object} inputs Saved calculation inputs, including formula and habitat layers.
+     * @param {AbortSignal} [signal] Cancel an upload inventory read when layer details close.
+     * @return {Promise<Map<string,string>>} Display names by upload ID. Missing entries keep the saved ID suffix.
+     */
+    async loadMaskNames(inputs, signal) {
         const ids = new Set();
-        for (const value of Object.values(invocation.inputs)) {
+        for (const value of Object.values(inputs)) {
             const rows = [value, ...(value?.layers ?? []), ...(value?.predictors ?? []), ...(value?.responses ?? [])];
             for (const row of rows) {
                 const source = row?.source ?? row;
                 if (source?.kind === "uploadedRaster") ids.add(source.uploadId);
             }
         }
-        if (!ids.size || !this.listUploads) return;
+        if (!ids.size || !this.listUploads) return new Map();
         try {
-            const {uploads} = await this.listUploads();
-            if (revision !== this.revision || this.destroyed) return;
+            const {uploads} = await this.listUploads(signal);
             const masks = uploads.filter(file => file.kind === "raster");
-            const names = new Map();
+            const choices = new Map();
             for (const file of masks) {
                 if (!ids.has(file.id)) continue;
                 const repeated = masks.some(other => other.id !== file.id && other.name === file.name);
-                names.set(file.id, repeated ? `${file.name} · uploaded ${new Date(file.created_at).toLocaleString()}` : file.name);
+                const label = repeated ? `${file.name} · uploaded ${new Date(file.created_at).toLocaleString()}` : file.name;
+                choices.set(file.id, {label});
             }
-            this.state.maskNames = names;
+            // Two uploads can have the same name and displayed timestamp.
+            const numbered = getNumberedRasterLabels(choices);
+            return new Map([...choices].map(([id, {label}]) => [id, numbered.get(id) ?? label]));
         } catch {
-            // The run and its saved inputs remain available after an upload expires.
-            return;
+            // Unavailable private names must not hide the rest of the saved calculation.
+            return new Map();
         }
-        this.render();
     }
 
     /** Add optional display names after the saved run's exact inputs are visible.
