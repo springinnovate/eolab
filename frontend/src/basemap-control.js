@@ -33,8 +33,8 @@ const ERROR_TILE_URL = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/200
  * @param {BasemapConfiguration} configuration Browser-safe tile settings.
  * @param {number[][]} bounds Canonical single-world bounds.
  * @param {typeof fetch} [fetchAsset=globalThis.fetch] Static outline asset reader.
- * @return {Object} Leaflet control with snapshot()/restore(id) for provider IDs;
- * removing it cancels loading and removes its background.
+ * @return {Object} Leaflet control with restore(id) and snapshot({preferred}) for provider IDs.
+ * Removing it cancels loading and removes its background.
  */
 export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsset = globalThis.fetch) {
     const paneName = "eolab-basemap-pane";
@@ -48,9 +48,9 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         { id: "maptiler", label: "Satellite (MapTiler)", tiles: configuration.maptiler },
         { id: "detailed", label: baseName, tiles: configuration },
         { id: "maptiler-streets", label: "Street map", tiles: configuration.maptilerStreets },
-    ].filter(option => option.tiles);
+    ];
     const options = [
-        ...tileOptions,
+        ...tileOptions.filter(option => option.tiles),
         { id: "outlines", label: "Country outlines" },
         { id: "none", label: "None" },
     ];
@@ -58,6 +58,8 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     const layers = new Map();
     let activeLayer = null;
     let pending = null;
+    /** @type {{preferred:string,effective:string,option:HTMLOptionElement,warning:string}|null} */
+    let fallback = null;
     let select, status;
     const control = leaflet.control({ position: "bottomright" });
 
@@ -135,8 +137,7 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
                     }));
                 } catch {
                     if (request.signal.aborted) return;
-                    select.value = "none";
-                    status.textContent = "Country outlines unavailable. Select them again to retry.";
+                    showFallback("outlines", "Country outlines", "none");
                     return;
                 } finally {
                     if (pending === request) {
@@ -158,26 +159,65 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         activeLayer.addTo(map);
     }
 
-    /** Apply the dropdown's selected background. @return {void} */
+    /** Show the unavailable choice separately so the user can explicitly pick the fallback.
+     * @param {string} preferred Requested background to remember.
+     * @param {string} label Name of the unavailable background.
+     * @param {"detailed"|"none"} effective Background currently on the map.
+     * @return {void}
+     */
+    function showFallback(preferred, label, effective) {
+        const displayed = effective === "none" ? "None" : baseName;
+        const option = select.ownerDocument.createElement("option");
+        option.disabled = true;
+        option.value = "";
+        const shortLabel = {carto: "Light", maptiler: "Satellite"}[preferred] ?? label;
+        option.textContent = `${shortLabel} → ${displayed}`;
+        select.append(option);
+        select.value = "";
+        const warning = `${label} unavailable. Showing ${displayed}.` +
+            (preferred === "outlines" ? " Select Country outlines to retry." : "");
+        fallback = {preferred, effective, option, warning};
+        status.textContent = warning;
+        status.hidden = false;
+    }
+
+    /** Retire the temporary option when the user chooses a background or opens another map.
+     * @return {void}
+     */
+    function clearFallback() {
+        fallback?.option.remove();
+        fallback = null;
+    }
+
+    /** Replace the saved choice with the user's explicit selection. @return {void} */
     function applySelectedBasemap() {
+        clearFallback();
         void selectBasemap(select.value);
         map.fire("basemapchange");
     }
 
-    /** Read the selected provider ID without including URLs or keys. @return {string} Provider ID. */
-    control.snapshot = () => select.value;
+    /** Return a provider ID without including URLs or keys.
+     * @param {{preferred?:boolean}} [options] Keep the requested ID for a personal workspace.
+     * @return {string} Displayed ID by default, or the preferred ID across a temporary fallback.
+     */
+    control.snapshot = ({preferred = false} = {}) => {
+        if (!fallback) return select.value;
+        return preferred ? fallback.preferred : fallback.effective;
+    };
 
     /**
-     * Restore a saved provider, or use the default with a visible warning if unavailable.
+     * Restore a saved background and explain a temporary fallback beside the selector.
      * @param {string} id Saved provider ID.
      * @return {Promise<string|null>} Warning for an unavailable provider, otherwise null.
      */
     control.restore = async function restore(id) {
+        clearFallback();
         const available = options.some(option => option.id === id);
-        const warning = available ? null : "Saved basemap unavailable. Showing " + baseName + ".";
-        select.value = warning ? "detailed" : id;
-        await selectBasemap(select.value);
-        return warning;
+        select.value = available ? id : "detailed";
+        const loading = selectBasemap(select.value);
+        if (!available) showFallback(id, tileOptions.find(option => option.id === id)?.label ?? "Saved basemap", "detailed");
+        await loading;
+        return fallback?.preferred === id ? fallback.warning : null;
     };
 
     /**
@@ -217,6 +257,7 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
 
     /** Release pending work, listeners, and the active background. @return {void} */
     control.onRemove = function onRemove() {
+        clearFallback();
         pending?.abort();
         pending = null;
         select.removeEventListener("change", applySelectedBasemap);

@@ -125,7 +125,8 @@ export class SavedMapViewController {
      * [configuration.applyVisitorControls] Apply a validated public map's choices before restoring its layers.
      * @param {(changes:VisitorChanges,restored:boolean)=>void} [configuration.onVisitorChanges]
      * Present the visitor's changes and indicate a completed reset without warnings.
-     * @param {{snapshot:()=>string,restore:(id:string)=>Promise<string|null>}} [configuration.basemap] Public basemap interface.
+     * @param {{snapshot:(options?:{preferred?:boolean})=>string,restore:(id:string)=>Promise<string|null>}} [configuration.basemap]
+     * Read the displayed background for publication or the preferred one for personal storage.
      * @param {{snapshot:()=>{visible:boolean,collapsed:boolean},restore:(state:Object)=>void}|null} [configuration.mapLegend] Map legend presentation preferences.
      * @param {()=>Date} [configuration.clock] Creation-time provider.
      * @param {(handler:()=>void,delay:number)=>unknown} [configuration.setTimer]
@@ -283,7 +284,7 @@ export class SavedMapViewController {
             const target = editLink === null ? null : await this.publicationApi.openEditLink(editLink, this.viewerOrigin);
             if (this.destroyed) return;
             const choices = [];
-            this.publication = {snapshot: this.#snapshotCurrentView({choices}), choices, target};
+            this.publication = {snapshot: this.#snapshotCurrentView({publication: {choices}}), choices, target};
             return this.view.showPublicationForm(
                 this.#loadPublisherModels(), choices, this.deviceDrawingNames(), target?.settings
             );
@@ -447,7 +448,7 @@ export class SavedMapViewController {
         this.view.showPublishedMapEditStatus("Saving changes for everyone…");
         try {
             const choices = [];
-            const snapshot = this.#snapshotCurrentView({choices});
+            const snapshot = this.#snapshotCurrentView({publication: {choices}});
             const view = this.#publicationView(snapshot, choices.filter(row => row.privatePin), selectedLayers, visitorControls);
             const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected);
             if (sharing === null) {
@@ -1072,17 +1073,19 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture layer identifiers and map appearance in drawing order.
+     * Capture layer identifiers and map appearance in drawing order. Personal snapshots
+     * retain an unavailable background preference. Publications use the displayed background.
      * Every exported layer records whether its card is Catalog or Custom.
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
      * @param {Object} [options] Omit options for personal workspace storage or reset recovery.
-     * @param {Object[]} [options.choices] Collect publication rows for eligible rasters, including private pins for review.
+     * @param {{choices:Object[]}} [options.publication] Capture the displayed map and collect eligible raster rows for review.
      * @param {VisitorWorkspace|null} [options.visitor] Save only private additions to this shared map.
      * @return {Readonly<Object>} Validated portable map document.
      * @throws {Error} If a layer cannot be exported or the saved document is invalid.
      */
-    #snapshotCurrentView({choices, visitor = null} = {}) {
+    #snapshotCurrentView({publication, visitor = null} = {}) {
+        const choices = publication?.choices;
         const records = this.mapLayers.retainedRecords;
         const retainedLayers = [];
         for (const record of records) {
@@ -1124,7 +1127,7 @@ export class SavedMapViewController {
             },
             createdAt: this.clock().toISOString(),
             viewport: this.viewport.snapshot(),
-            basemap: this.basemap.snapshot(),
+            basemap: this.basemap.snapshot({preferred: !publication}),
             ...(this.mapLegend ? { mapLegend: this.mapLegend.snapshot() } : {}),
             layers: retainedLayers,
         });
@@ -1172,7 +1175,8 @@ export class SavedMapViewController {
      * @param {VisitorWorkspace|null} [options.visitor] Record publisher keys separately from the visitor's top rows.
      * @param {(completed:number,names:string[])=>void} [options.onProgress] Report finished attempts and the names of layers being prepared.
      * @return {Promise<{loaded:number,total:number,details:string[]}|null>}
-     * Per-layer restoration report, or null after supersession.
+     * Per-layer restoration report, or null after supersession. A basemap-only warning
+     * stays beside the selector instead of opening a layer report.
      */
     async #restore(savedMapView, restoreGeneration, { privateStartup = false, preserveProtectedSources = false, visitor, onProgress } = {}) {
         /** @type {()=>boolean} Whether this map still owns its restore and progress. */
@@ -1281,13 +1285,19 @@ export class SavedMapViewController {
                     published: Boolean(visitor && !added)}] : [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
+        const details = [
+            ...(this.unavailableLayers.length ? ["Missing layers are still saved. Review or remove them under Unavailable layers."] : []),
+            ...preparations.map(({detail}) => detail).filter(detail => detail !== null),
+        ];
+        // A private startup can finish after the user chose a different background or retried successfully.
+        if (details.length && basemapWarning && this.basemap.snapshot({preferred: true}) === savedMapView.basemap &&
+            this.basemap.snapshot() !== savedMapView.basemap) {
+            details.unshift(basemapWarning);
+        }
         return {
             loaded: stagedLayers.length + preparations.filter(result => result.key).length,
             total: savedMapView.layers.length,
-            details: [...(basemapWarning ? [basemapWarning] : []),
-                ...(this.unavailableLayers.length ? ["Missing layers are still saved. Review or remove them under Unavailable layers."] : []), ...preparations
-                .map(({ detail }) => detail)
-                .filter((detail) => detail !== null)],
+            details,
         };
     }
 
