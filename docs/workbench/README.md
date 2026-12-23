@@ -4,22 +4,34 @@ Use [DESIGN.md](../../DESIGN.md), [UI_ARCHITECTURE.md](../../UI_ARCHITECTURE.md)
 
 The [approved interaction reference](eolab-investigation.html) uses synthetic data. Open the downloaded file locally in a browser. It illustrates the layout and sampling workflow. The [layer activation rules](../../UI_ARCHITECTURE.md#transitions) supersede the prototype’s automatic inspection on a name click. Its simulated data, limits and omissions never define eligibility or replace the production owners.
 
-The [first slice](eolab-raster-slice.md) and [local comparison procedure](eolab-local-comparison.md) describe the pinned baseline and acceptance scenarios. Update [migration coverage](eolab-migration-coverage.csv) with each change, retaining inventory IDs and primary stages.
+The [first slice](eolab-raster-slice.md) and [local comparison procedure](eolab-local-comparison.md) describe the pinned baseline and acceptance scenarios.
+
+## Use the migration checklist
+
+Filter [migration coverage](eolab-migration-coverage.csv) by **Primary stage** and **Integration status**. Stages 1–8 cover the application. X1.1 is the separate load testbench. Update the affected rows with each change. Keep the IDs, planned stages and baseline columns intact.
+
+Read **Checks and limits** alongside the status. A verified row covers the named task. Some verified workflows still use their existing presentation. For calculations, check the inputs, values and units before marking the row verified. Keep a row pending when the central task needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
+
+The [merged workbench](https://github.com/springinnovate/eolab/commit/dd09f2fa18e15de3d237eb20f54f1a4bab458761) passed representative checks for all 18 Stage 1 tasks. Five Stage 2 tasks still need verification.
+
+| Inventory ID | What to verify |
+| --- | --- |
+| A5.2 | Grant and remove access with a Raster calculator draft open. Check the input, expression and run name, then check file downloads and sharing independently. |
+| A7.1–A7.2 | On an AskEO-enabled site, check access, streaming, cancellation and return to a long answer. Follow a reference and check copying. |
+| A7.3–A7.4 | Compare grouped matches with unique Catalog results. Add a batch beside an existing copy, undo only the additions and open a recommended tool. |
 
 ## Review the production frontend
 
-Check the [sample site version](https://test.ecoshard.org/healthz) against the deployed commit recorded in [PR #2556](https://github.com/springinnovate/eolab/pull/2556) before using [EOLab Test](https://test.ecoshard.org/). For a stable comparison pin the revision of this guide and [the baseline](https://github.com/springinnovate/eolab/commit/e8d7d7c2c6b0af4bdd2cd12b8618f65ccc9ec968) locally. The earlier [reference snapshot](https://github.com/springinnovate/eolab/commit/ff454a6e6963644ade5f6b9bcda91740a0f09bbd) preserves the agreed design and original inventory before the frontend edits.
+Check the [site version](https://test.ecoshard.org/healthz) before using [EOLab Test](https://test.ecoshard.org/). The combined checks used [2b858208](https://github.com/springinnovate/eolab/commit/2b8582088e9f7b7e9c8cf26fe2e1b1a07311779b), which has the same files as the #2556 merge. For a stable comparison pin the revision of this guide and [the baseline](https://github.com/springinnovate/eolab/commit/e8d7d7c2c6b0af4bdd2cd12b8618f65ccc9ec968) locally. The earlier [reference snapshot](https://github.com/springinnovate/eolab/commit/ff454a6e6963644ade5f6b9bcda91740a0f09bbd) preserves the agreed design and original inventory before the frontend edits.
 
-1. Choose **Add data → Catalog** and add `test-gradient.tif`. Zoom to the layer. Click the layer name. Check that only the current row changes. Choose **Histogram** and click the map. Compare the blue sample with the dashed pointer preview. With **Area** set to **Sampling box**, change **Box width** by typing, using the slider or pressing Alt while scrolling. Expand **Percentiles** above the style editor.
+1. Choose **Add data → Catalog** and add `test-gradient.tif`. Zoom to the layer. With details closed, click the layer name and check that no panel opens. Choose **Histogram** and click the map. Compare the blue sample with the dashed pointer preview. Choose **Sampling box** and change **Box width** by typing, moving the slider or pressing Alt while scrolling. Drag **Mid** on the visible percentile bar. The rank and estimate should update while the label stays in place.
 2. Under **More actions**, duplicate the raster and rename one copy. Move between the names with ↑ and ↓. Pin the style target, change the inspected copy and check both names before editing. Choose **2D**, switch rows, swap axes and choose **Compare side by side**. A duplicate produces a diagonal in the joint plot. Two different datasets are still needed to check alignment across grids.
-3. Add `test-areas.gpkg`. Click the vector name and check that the histogram still identifies the raster. Open **More actions → Layer details** to inspect the vector, then close details. Use the vector row’s **More actions → Filter** to set **name equals Northeast**. In **Histogram**, set **Area** to **Polygon layer**. The box sample stays in effect until you choose a **Layer**. Press Esc to cancel the pending choice. Choose the filtered layer and confirm one matching polygon and 16,384 sampled pixels.
+3. Add `test-areas.gpkg`. Click the vector name and check that the histogram still identifies the raster. Open **Layer details** from the **Map layers** header. Click another layer name, then the vector name again. Check that the highlighted row and details follow each choice. Close details. Use the vector row’s **More actions → Filter** to set **name equals Northeast**. In **Histogram**, choose **Polygon layer**. The box sample stays in effect until you choose a **Layer**. Press Esc to cancel the pending choice. Choose **Polygon layer** again, select the filtered layer and confirm one matching polygon and 16,384 sampled pixels.
 4. Open **Tools → Data tools → Raster calculator**. Set `a` to the gradient, use `a * 2`, match the grid to `a` and choose **Visible map area**. Change rows while the setup is open. Confirm it stays open, then hide it. Choose **Histogram**, inspect another raster copy and edit its opacity. Choose **Open views → Raster calculator**. Confirm the source, expression, grid and area. The actual visible extent is read at submission. After running, use **Show on map**, **Download** and **View runs**.
 
 Click a name or use ↑ and ↓ to make a layer current. Choose its swatch to edit its style. **More actions** keeps metadata, destructive actions and source-specific commands. Use the grip to drag or press Space, move with the arrows and press Space to drop or Esc to cancel. The numbered position menu is retired. Existing group semantics, full style editors, Data tools, run history and specialist panels remain in use. Some advanced settings scroll. One-dimensional comparisons retain separate samples. Two-dimensional comparisons use the same paired sample for both marginal plots.
 
 ## Evidence for issue #2555
-
-The [inventory](eolab-migration-coverage.csv) keeps every original column, including the planned stage. Read **Integration status** with **Checks and limits**. Verified rows cover the named representative task. Opening a tool alone does not verify a calculation. Keep a row pending when the central task still needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
 
 ### Chrome with live test services
 
@@ -30,7 +42,7 @@ The initial end-to-end checks ran on `4c8b38b3` using isolated browser profiles 
 - **Appearance.** Log, Linear and Auto updated the vertical scale. Changing the palette kept matching enabled. Resizing from 300 to 580 km changed the stops from 386 / 505 / 624 to 276 / 504.5 / 733. After disabling matching, returning to 300 km kept the latter stops. The regression case checks that resampling preserves the expanded controls on that copy alone.
 - **Continuity and output.** In a 1440 × 900 session the resumed formula produced a 459 × 586 GeoTIFF. All 234,496 valid cells equalled twice the corresponding original cells. The outer grid includes NoData beyond the source and requested area. The result appeared above the inputs and in the run history.
 - **Vectors and persistence.** A GeoJSON upload mapped successfully. The downloaded GeoPackage contained four named polygons. At about 1.977° E, 1.977° N, two copies yielded two Northeast hits. Next, Previous, attributes and zoom were available. A reload restored both Catalog layers, the edited label and 99% opacity after opting into workspace memory. Reset followed by Undo restored both layers.
-- **Limits.** A valid single-band Byte mask uploaded but adding it to the map and retrying returned HTTP 502 at `POST /api/rendering/layers` on both the earlier site (`881fa5e9`) and the redesign. See A6.2. No live publication, permission changes, administrator operations or destructive run management. Non-calculator model submissions, temporal inputs, data from different grids and full accessibility trials remain open.
+- **Limits.** A valid single-band Byte mask uploaded but adding it to the map and retrying returned HTTP 502 at `POST /api/rendering/layers` on both the earlier site (`881fa5e9`) and the redesign. [PR #2580](https://github.com/springinnovate/eolab/pull/2580) subsequently fixed this failure. See A6.2 for the successful stored and new upload checks. The original comparison did not exercise live map publication, permission changes, administrator operations or destructive run management. Non-calculator model submissions, temporal inputs, data from different grids and full accessibility trials remain open.
 
 ### Chrome with replayed services
 
