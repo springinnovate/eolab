@@ -162,12 +162,47 @@ test("satellite loads only when selected, preserves overlays, and removes its at
     assert.deepEqual([...map.attributions.keys()], ["Data source"]);
 });
 
+test("Retry requests only failed tiles for each active background and leaves map data alone", async () => {
+    const { leaflet, leafletMap: map, calls, document } = createLeafletDouble();
+    const overlay = leaflet.geoJSON(geometry, { attribution: "Data source" }).addTo(map);
+    map.setView([12, 34], 7);
+    const viewport = calls.setView;
+    const control = addBasemapControl(leaflet, map, { ...configured, carto, maptiler, maptilerStreets }, bounds);
+    const status = control.root.querySelector("p"), retry = control.root.querySelector("button");
+    for (const id of ["detailed", "carto", "maptiler", "maptiler-streets"]) {
+        if (id !== "detailed") await choose(control, id);
+        const tiles = calls.layers.at(-1);
+        const visible = { src: "placeholder" }, discarded = { src: "placeholder" };
+        tiles.fire("tileerror", { tile: visible, coords: { z: 7, x: 76, y: 59 } });
+        assert.equal(status.hidden, false, id);
+        assert.doesNotMatch(status.textContent, /test-key|https:|quota/);
+        assert.equal(retry.hidden, false);
+        tiles.fire("tileerror", { tile: discarded, coords: { z: 7, x: 75, y: 59 } });
+        tiles.fire("tileunload", { tile: discarded });
+        retry.focus();
+        retry.click();
+        assert.match(visible.src, /\/7\/76\/59\./);
+        assert.equal(discarded.src, "placeholder");
+        assert.equal(status.hidden, true);
+        assert.equal(retry.hidden, true);
+        assert.equal(document.activeElement, control.root.querySelector("select"));
+        assert.equal(control.snapshot(), id);
+        assert.deepEqual([...map.attached], [overlay, tiles]);
+        assert.equal(calls.setView, viewport);
+        tiles.fire("tileerror", { tile: visible, coords: { z: 7, x: 76, y: 59 } });
+        assert.equal(retry.hidden, false);
+        tiles.fire("tileunload", { tile: visible });
+        assert.equal(retry.hidden, true);
+    }
+    control.remove();
+});
+
 test("satellite tile failures are visible only for the active background and allow switching away", async () => {
     const { leaflet, leafletMap: map, calls } = createLeafletDouble();
     const control = addBasemapControl(leaflet, map, { ...configured, maptiler }, bounds);
     await choose(control, "maptiler");
     const satellite = calls.layers.at(-1), status = control.root.children[1];
-    satellite.fire("tileerror");
+    satellite.fire("tileerror", { tile: {}, coords: { z: 5, x: 10, y: 12 } });
     assert.equal(status.hidden, false);
     assert.match(status.textContent, /satellite tiles could not load/);
     assert.doesNotMatch(status.textContent, /test-key/);
@@ -206,7 +241,7 @@ test("Street map loads on demand and restores from a saved map", async () => {
     const restoredMap = parseSavedMapView(serializeSavedMapView(savedMap));
 
     const status = control.root.querySelector("p");
-    streets.fire("tileerror");
+    streets.fire("tileerror", { tile: {}, coords: { z: 5, x: 10, y: 12 } });
     assert.equal(status.hidden, false);
     assert.match(status.textContent, /street map tiles could not load/);
     assert.doesNotMatch(status.textContent, /test-key/);

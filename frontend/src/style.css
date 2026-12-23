@@ -7599,6 +7599,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   display: grid;
   justify-items: end;
   gap: 4px;
+  min-width: 0;
   max-width: min(230px, 100%);
 }
 .eolab-basemap-control select,
@@ -7617,8 +7618,15 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   font: inherit;
   cursor: pointer;
 }
-.eolab-basemap-control p { margin: 0; padding: 5px 8px; font-size: var(--font-size-support); }
-.eolab-basemap-control p[hidden] { display: none; }
+@container map-controls (min-width: 300px) {
+  .eolab-basemap-control:has(button:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto; }
+  .eolab-basemap-control button { grid-column: 2; grid-row: 1; align-self: center; }
+}
+.eolab-basemap-control p {
+  grid-column: 1 / -1;
+  margin: 0; padding: 5px 8px; font-size: var(--font-size-support);
+}
+.eolab-basemap-control [hidden] { display: none; }
 @media (pointer: coarse) {
   .eolab-basemap-control select { min-height: 44px; }
 }
@@ -8075,7 +8083,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   inset: 0 0 var(--map-row-bottom) var(--map-controls-left, 0px);
   container: map-controls / inline-size;
   display: grid;
-  grid-template-columns: fit-content(48%) minmax(0, 1fr) auto;
+  /* A tile warning must leave room for the map actions and provider credits. */
+  grid-template-columns: fit-content(48%) minmax(0, 1fr) fit-content(min(230px, 62%));
   grid-template-rows: minmax(0, 1fr) auto;
   align-items: center;
   gap: 5px 8px;
