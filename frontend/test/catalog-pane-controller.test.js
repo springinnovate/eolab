@@ -419,6 +419,51 @@ test("Catalog selection delegates progressive presentation without feature coupl
   assert.match(appendPage, /onZoom: \(item, key\) => catalogMapActions\.zoom\(item, key\)/);
 });
 
+test("access rechecks preserve the visit, fail closed, retry and ignore superseded reads", async () => {
+  const {document, pane, dock} = createCatalogPaneFixture();
+  const source = readFileSync(new URL("../src/main.js", import.meta.url), "utf8");
+  const start = source.indexOf("    function inspectDataset(");
+  const end = source.indexOf("\n    /**", source.indexOf("    function selectCatalogItem("));
+  const catalogState = {resultViews: new Map(), selectedButton: null};
+  const checks = [], outcomes = [];
+  const bindings = {
+    catalogState, document, isSharedViewer: false, catalogPaneControls: pane, appGlobalConfiguration: {},
+    catalogMapActionStatus: {}, catalogMapActions: {applyAssessment() {}}, updateCatalogMapAction() {},
+    rasterVisualization: {deactivateAnalysis() {}}, getCatalogVisualization: () => null,
+    getCatalogItemKey: item => item.id, sourceActions: {describe: item => ({filename: item.id})},
+    catalogItemClient: {get: () => new Promise((resolve, reject) => checks.push({resolve, reject}))},
+    createDatasetDetails: (doc, item, collections, prefix, controls) => ({isConnected: true, controls}),
+    updateDatasetDetails: (content, replacement) => outcomes.push(replacement.controls),
+    catalogItemsMatch: (a, b) => a?.id === b.id, catalogKeyOutcome: () => "Confirmed",
+  };
+  const select = new Function(...Object.keys(bindings), source.slice(start, end) +
+    "return selectCatalogItem;")(...Object.values(bindings));
+  const rain = {id: "rain", properties: {}};
+  select(rain);
+  const initial = pane.refreshAccess(rain);
+  assert.equal(outcomes.at(-1).check, "pending");
+  assert.equal(catalogState.selectedAccessUnconfirmed, true);
+  checks[0].reject(new Error("unavailable"));
+  await initial;
+  assert.equal(outcomes.at(-1).check, "failed");
+  assert.equal(catalogState.selectedAccessUnconfirmed, true);
+  const retry = outcomes.at(-1).retry();
+  const fresh = {...rain};
+  checks[1].resolve(fresh);
+  await retry;
+  assert.equal(catalogState.selectedItem, fresh);
+  assert.equal(catalogState.selectedAccessUnconfirmed, false);
+  assert.equal(dock.title, "rain");
+  const delayed = pane.refreshAccess(fresh);
+  const wind = {id: "wind", properties: {}};
+  select(wind);
+  checks[2].resolve(rain);
+  await delayed;
+  assert.equal(catalogState.selectedItem, wind);
+  assert.equal(dock.title, "wind");
+  assert.equal(outcomes.length, 5);
+});
+
 test("appending a catalog page initializes the new actions without rewriting previous rows", () => {
   const first = {collection: "rasters", id: "canopy"};
   const next = {collection: "rasters", id: "rain"};

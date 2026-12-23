@@ -159,14 +159,14 @@ export class CatalogMapActionRegistry {
  * @property {boolean} canZoom Whether the Item has usable map bounds.
  * @property {boolean} canStyle Whether the visitor can edit this retained Item's appearance.
  * @property {{item:Object,key:string,buttonText:string,statusText:string}|null} pendingAction In-flight action for this composite identity.
- * @property {{message:string,isError:boolean,retained:boolean}|null} feedback Outcome matching current map membership.
+ * @property {{message:string,isError:boolean,retryMap:boolean,retained:boolean}|null} feedback Outcome matching current map membership.
  */
 
 /** Manage Catalog map actions without owning selection, DOM, or map controllers. */
 export class CatalogMapActions {
     #pending = new CatalogMapActionRegistry();
     #assessments = new CatalogVectorAssessmentCache();
-    /** @type {Map<string, {message:string,isError:boolean,retained:boolean}>} */
+    /** @type {Map<string, {message:string,isError:boolean,retryMap:boolean,retained:boolean}>} */
     #feedback = new Map();
     /** @type {Map<string, CatalogCopy[]>} Latest layer summaries supplied by composition. */
     #copies = new Map();
@@ -320,7 +320,7 @@ export class CatalogMapActions {
             if (addition?.signal.aborted) return;
             this.#setFeedback(item, formatCatalogVisualizationReason(
                 item, error.message
-            ), true);
+            ), true, true);
         } finally {
             if (this.#pending.finish(pendingAction)) this.commands.onChange();
         }
@@ -359,11 +359,12 @@ export class CatalogMapActions {
      * @param {Object} item Item whose action completed.
      * @param {string} message Accessible result or error text.
      * @param {boolean} [isError=false] Whether to display failure feedback.
+     * @param {boolean} [retryMap=false] The display request failed after a supported action.
      * @return {void}
      */
-    #setFeedback(item, message, isError = false) {
+    #setFeedback(item, message, isError = false, retryMap = false) {
         this.#feedback.set(getCatalogItemKey(item), {
-            message, isError, retained: this.#copies.has(getCatalogItemKey(item)),
+            message, isError, retryMap, retained: this.#copies.has(getCatalogItemKey(item)),
         });
         this.commands.onChange();
     }

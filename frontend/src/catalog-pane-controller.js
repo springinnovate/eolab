@@ -9,6 +9,7 @@
  * @property {string} destination Named return destination.
  * @property {()=>HTMLElement|null} opener Find the originating control after a list refresh.
  * @property {boolean} [catalogActions] Show the selected Catalog Item's commands.
+ * @property {(previous:Object|null)=>Promise<void>} [refreshAccess] Check the current dataset without opening another visit.
  * @property {boolean} [fromCatalog] The visit originated in the Add data search results.
  * @property {string} [layerKey] Retained copy to follow across renames and reordering.
  * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot)=>boolean} [matches] Check whether the layer still refers to this result.
@@ -20,7 +21,7 @@
  * @param {(title:string|null)=>void} setTitle Publish the retained title to Open views, or null after dismissal.
  * @param {()=>void} showMapPanel Restore the originating list before revealing details and focusing its heading.
  * @returns {{showInspector:(visit:DetailsVisit,related?:boolean)=>AbortSignal,
- * close:(moveFocus?:boolean)=>void, suspend:()=>void, closeCatalogResult:()=>void,
+ * close:(moveFocus?:boolean)=>void, suspend:()=>void, closeCatalogResult:()=>void, refreshAccess:(previous:Object|null)=>Promise<void>|undefined,
  * refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
  */
 export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
@@ -163,6 +164,11 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
             return request.signal;
         },
         close,
+        /** Refresh only the dataset still being inspected.
+         * @param {Object|null} previous Dataset where a key was entered, if any.
+         * @return {Promise<void>|undefined} Completion when the visit has access controls.
+         */
+        refreshAccess(previous) { return current?.refreshAccess?.(previous); },
         suspend,
         /** Dismiss the search result when Add data closes, retaining visits opened elsewhere.
          * @returns {void}

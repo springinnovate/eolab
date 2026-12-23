@@ -1345,7 +1345,22 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .catalog-inspector :is(dt, dd):last-of-type { border-bottom: none; }
 .catalog-inspector .catalog-asset { padding-bottom: 4px; }
 .catalog-inspector .catalog-asset + .catalog-asset { border-top: 1px solid var(--border-2); }
-.dataset-access { border-left: 3px solid var(--status-warning); padding-left: 10px; }
+.dataset-access { min-width: 0; border-bottom: 1px solid var(--border-2); padding-block-end: 10px; }
+.dataset-access ul { list-style: none; padding: 0; margin: 5px 0; }
+.dataset-access li {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  column-gap: 8px; padding: 3px 0; font-size: var(--font-size-ui);
+}
+.dataset-access li + li { border-top: 1px solid var(--border-3); }
+.dataset-permission { color: var(--text-2); font-weight: 600; }
+.dataset-permission::before { content: "–" / ""; display: inline-block; margin-right: 5px; }
+.dataset-permission.is-allowed::before { content: "✓" / ""; color: var(--status-success); }
+.dataset-permission.is-key::before {
+  content: ""; width: 1em; height: 1em; vertical-align: -.14em; background: var(--status-warning);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' d='M8 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM9 7l-7 7m2-2 2 2m0-4 2 2'/%3E%3C/svg%3E") center/contain;
+}
+.dataset-permission.is-pending::before { content: "…" / ""; }
+.dataset-permission.is-unknown::before { content: "?" / ""; }
 .dataset-access p { margin: 4px 0; }
 .layer-overview { padding-top: 6px; }
 .retained-layer-commands button, .layer-source .inspect-source { display: inline-flex; gap: 5px; align-items: center; }
@@ -3129,7 +3144,7 @@ div.chart-tooltip {
   .catalog-result-actions, .catalog-result-on-map, .catalog-result-reveal { grid-row: 2; }
   .catalog-result-actions > button, .catalog-result-on-map, .catalog-result-reveal { margin-block-end: 4px; }
 }
-.catalog-result-access, .catalog-key-panel {
+.catalog-result-access, .catalog-result > .catalog-key-panel {
   grid-column: 1 / -1;
   margin-inline-start: 28px;
   padding-bottom: 4px;
@@ -3153,7 +3168,15 @@ div.chart-tooltip {
 .catalog-key-instructions { color: var(--text-2); font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 .catalog-key-instructions p { margin: 2px 0; }
 .catalog-key-instructions span { margin-inline-start: 5px; }
-.catalog-result-key-entry { display: flex; align-items: center; gap: 6px; margin-block: 3px 6px; }
+.catalog-result-key-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 3px 6px; }
+.catalog-key-panel { min-width: 0; overflow-wrap: anywhere; }
+.catalog-key-panel .catalog-result-unlock {
+  background: var(--brand-hover); border: 1px solid var(--brand-hover); border-radius: var(--radius);
+  color: white; padding: 3px 8px; font: 500 var(--font-size-ui)/1.4 var(--font-sans); cursor: pointer;
+}
+.catalog-key-panel .catalog-result-unlock:hover:enabled { background: var(--brand-press); }
+.catalog-key-panel .catalog-result-unlock[aria-disabled=true] { opacity: var(--disabled-opacity); cursor: wait; }
+.catalog-key-panel .catalog-result-key-entry textarea { flex: 1 1 120px; min-width: 0; }
 .catalog-result-key-entry textarea {
   width: 136px; height: 28px; padding: 5px; resize: none; scrollbar-width: none;
   border: 1px solid var(--border-1); border-radius: var(--radius); background: var(--surface-2);
@@ -3242,6 +3265,7 @@ div.chart-tooltip {
   color: var(--status-danger);
   line-height: 1.4;
 }
+.catalog-result-status.catalog-key-outcome:not(.visually-hidden) { color: var(--text-2); }
 .catalog-empty {
   margin: 0;
   padding: 12px 4px;

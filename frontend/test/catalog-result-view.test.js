@@ -111,19 +111,31 @@ test("a key-guarded result accepts the complete key in the map action slot", asy
   assert.deepEqual(f.calls, [["unlock", block, f.item]]);
   assert.equal(field.value, "");
   f.view.showKeyResult(true);
-  assert.match(message.textContent, /doesn’t grant access/);
+  assert.match(message.textContent, /doesn’t grant additional access/);
   assert.match(message.textContent, /Access saved in this browser/);
   assert.equal(f.document.activeElement, field);
   const unavailable = fixture({}, {view: "disabled", allowed: {view: false}});
   assert.equal(unavailable.view.element.children.some(child => child.className === keyPanel.className), false);
   const admin = fixture({}, {view: "disabled", allowed: {view: true}});
   assert.equal(admin.addButton.disabled, false);
-  assert.ok(admin.view.element.children.some(child => child.textContent === "Unlocked"));
+  assert.equal(admin.view.element.children.some(child => child.textContent === "Unlocked"), false);
   const permitted = fixture({}, {view: "key_required", allowed: {view: true}});
   assert.equal(permitted.addButton.hidden, false);
   permitted.view.showKeyResult(true);
   assert.equal(permitted.document.activeElement, permitted.addButton);
   assert.equal(permitted.view.element.children.some(child => child.className === keyPanel.className), false);
+});
+
+test("result hints distinguish analysis keys, viewing only and unrestricted access", () => {
+  const access = {view: "public", analyze: "key_required", downloads: "disabled", shared_maps: "disabled",
+    allowed: {view: true, analyze: false, downloads: false, shared_maps: false}};
+  const hint = f => f.view.element.children.find(child => child.className === "catalog-result-access")?.textContent;
+  const f = fixture({}, access);
+  assert.equal(hint(f), "Analysis needs a key");
+  assert.equal(f.addButton.hidden, false);
+  assert.equal(hint(fixture({}, {...access, analyze: "disabled"})), "Viewing only");
+  assert.notEqual(hint(fixture({}, {...access, analyze: "disabled", downloads: "key_required"})), "Viewing only");
+  assert.equal(hint(fixture()), undefined);
 });
 
 test("result rows display curated titles and distinguish native vector layers", () => {
@@ -299,13 +311,19 @@ test("Zoom to uses a separate native action and mirrors membership, bounds, and 
 
 test("errors are visible beside the affected action; retries hide stale errors", () => {
   const f = fixture();
-  const feedback = { message: "Unable to read raster metadata", isError: true };
+  const feedback = { message: "Unable to read raster metadata", isError: true, retryMap: true };
   f.update({ feedback });
+  assert.equal(f.addButton.textContent, "Retry map");
   assert.equal(f.status.textContent, feedback.message);
   assert.equal(f.status.classList.contains("visually-hidden"), false);
   f.update({ feedback, pendingAction: { buttonText: "Adding to map...", statusText: "Retrying" } });
   assert.equal(f.status.textContent, "Retrying");
   assert.equal(f.status.classList.contains("visually-hidden"), true);
+  const permitted = fixture({}, {allowed: {view: true, analyze: true}});
+  permitted.update({feedback, visualization: {kind: "raster", metadata: {temporal: false}}});
+  assert.match(permitted.status.textContent, /Unable to read raster metadata.*Analysis is allowed/);
+  permitted.addButton.dispatchEvent(new Event("click"));
+  assert.deepEqual(permitted.calls, [["map", permitted.item]]);
 });
 
 test("unsupported Items keep details, and source strings are rendered as text", () => {

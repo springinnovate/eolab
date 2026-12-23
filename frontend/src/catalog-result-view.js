@@ -1,6 +1,7 @@
 /** Catalog discovery, access and copy-specific map commands. */
 import {createCatalogResultKeyEntry} from "./catalog-result-key.js";
-import {catalogCopyLabel, catalogMembership, catalogResultFacts} from "./catalog-result-presentation.js";
+import {catalogAccessHint, catalogKeyOutcome} from "./catalog-permissions.js";
+import {catalogCopyLabel, catalogMapStatus, catalogMembership, catalogResultFacts} from "./catalog-result-presentation.js";
 
 /**
  * Create a native command for a dataset or one of its map copies.
@@ -31,7 +32,7 @@ function resultButton(doc, className, label) {
  * @param {(item:Object,key:string)=>void} options.onStyle Open the selected copy's editor.
  * @param {(item:Object,key:string)=>void} options.onZoom Fit the dataset extent for the selected copy.
  * @param {Document} [options.documentContext=document] Owning document.
- * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean)=>void,
+ * @return {{item:Object,element:HTMLDivElement,detailsButton:HTMLButtonElement,showKeyResult:(moveFocus:boolean,previous?:Object)=>void,
  * update:(state:import("./catalog-map-actions.js").CatalogMapActionState,canReveal:boolean)=>void}} Mounted row and update controls.
  */
 export function createCatalogResultView({
@@ -75,19 +76,13 @@ export function createCatalogResultView({
         ? createCatalogResultKeyEntry(doc, id, [filename, context].filter(Boolean).join(" · "),
             block => onUnlock(block, item))
         : null;
-    let accessLabel, keyPanel;
+    const hint = catalogAccessHint(item);
     if (keyEntry) {
-        keyPanel = doc.createElement("details");
-        keyPanel.className = "catalog-key-panel";
-        const summary = doc.createElement("summary");
-        summary.textContent = "Enter access key";
-        summary.setAttribute("aria-label", `Enter access key for ${fullTitle}`);
-        keyPanel.append(summary, keyEntry.label, keyEntry.instructions, keyEntry.entry);
-        element.append(keyPanel);
-    } else if (access?.view === "disabled" || access?.view === "key_required") {
-        accessLabel = doc.createElement("small");
+        element.append(keyEntry.panel);
+    } else if (hint) {
+        const accessLabel = doc.createElement("small");
         accessLabel.className = "catalog-result-access";
-        accessLabel.textContent = access.allowed?.view ? "Unlocked" : "Access restricted";
+        accessLabel.textContent = hint;
         element.append(accessLabel);
     }
     const actions = doc.createElement("div");
@@ -244,16 +239,20 @@ export function createCatalogResultView({
         /**
          * Report the refreshed Item's view permission after a key was accepted.
          * @param {boolean} moveFocus Restore keyboard focus to the next available action.
+         * @param {Object} [previous] Original result before entering the key.
          * @return {void}
          */
-        showKeyResult(moveFocus) {
-            if (keyEntry) keyEntry.message.textContent = "Access saved in this browser. This key doesn’t grant access to this layer.";
-            else if (accessLabel && access?.allowed?.view) {
-                accessLabel.textContent = "Access saved in this browser.";
-                status.textContent = accessLabel.textContent;
+        showKeyResult(moveFocus, previous = item) {
+            const outcome = catalogKeyOutcome(previous, item);
+            if (keyEntry) {
+                keyEntry.message.textContent = outcome;
+                keyEntry.panel.open = true;
+            } else {
+                status.textContent = outcome;
+                status.classList.toggle("catalog-key-outcome", true);
+                status.classList.toggle("visually-hidden", false);
             }
-            if (keyPanel) keyPanel.open = true;
-            if (moveFocus) (keyEntry?.field ?? (!addButton.hidden && !addButton.disabled ? addButton : detailsButton)).focus();
+            if (moveFocus) (keyEntry?.field ?? (!addButton.hidden && !addButton.disabled ? addButton : detailsButton)).focus({preventScroll: true});
         },
         /**
          * Refresh membership without changing inspection, captured targets or unrelated focus.
@@ -299,7 +298,7 @@ export function createCatalogResultView({
             addButton.disabled = Boolean(access && !access.allowed?.view);
             addButton.setAttribute("aria-disabled", String(addButton.disabled || pendingAction !== null));
             addButton.setAttribute("aria-busy", String(pendingAction !== null));
-            const addLabel = pendingAction?.buttonText ?? "Add to map";
+            const addLabel = pendingAction?.buttonText ?? (feedback?.retryMap ? "Retry map" : "Add to map");
             addButton.textContent = addLabel.startsWith("Adding") ? "Adding…" : addLabel;
             addButton.title = `${addLabel}: ${fullTitle}`;
             addButton.setAttribute("aria-label", addButton.title);
@@ -313,7 +312,8 @@ export function createCatalogResultView({
             } else if (retained && focused === reveal && !canReveal) {
                 layerActions.focus({preventScroll: true});
             }
-            const message = pendingAction?.statusText ?? feedback?.message ?? "";
+            const message = catalogMapStatus(item, state);
+            status.classList.toggle("catalog-key-outcome", false);
             status.classList.toggle("visually-hidden", pendingAction !== null || feedback?.isError !== true);
             if (status.textContent !== message) status.textContent = message;
         },

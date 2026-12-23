@@ -1,5 +1,7 @@
 /** Present the scientific record and the individual map copy in the workbench inspector. */
 import {buildCatalogItemDetails} from "./catalog.js";
+import {catalogUses, datasetPermissions, catalogPermission} from "./catalog-permissions.js";
+import {createCatalogResultKeyEntry} from "./catalog-result-key.js";
 import {
     createCuratedMetadataView, catalogAssetReference, createCatalogReferenceLink,
     catalogReferenceIdentity, safeCatalogHttpReference,
@@ -61,25 +63,65 @@ function bandValues(document, bands, description) {
     return section;
 }
 
-/** Show the dataset's viewing terms even when the data cannot be added to the map.
+/** @typedef {{unlock?:(block:string,item:Object)=>Promise<string|null>,retry?:()=>void,
+ * check?:"pending"|"failed",outcome?:string}} AccessControls */
+
+const permissionText = {allowed: "Allowed", key: "Key required", disabled: "Not permitted",
+    unknown: "Couldn’t check access", pending: "Checking access…"};
+
+/** Show each use and the provider terms even when the data cannot be added to the map.
  * @param {Document} document Owning document.
- * @param {Object} access Catalog license decision for this browser.
+ * @param {Object} item Catalog Item with this browser's decisions.
+ * @param {string} name Dataset name for a key request.
+ * @param {AccessControls} controls Available commands and the last check.
  * @return {HTMLElement} Access and license terms with safe references.
  */
-function accessTerms(document, access) {
+function accessTerms(document, item, name, {unlock, retry, check, outcome}) {
     const section = document.createElement("section");
     section.className = "dataset-access";
     const heading = document.createElement("h4");
-    heading.textContent = "Access and license";
+    heading.textContent = "Access in this browser";
+    heading.tabIndex = -1;
     section.append(heading);
-    if (!access.allowed?.view) {
+    const permissions = datasetPermissions(item);
+    const list = document.createElement("ul");
+    const requests = [];
+    let unknown = false;
+    for (const [use, decision] of Object.entries(permissions)) {
+        const state = check === "pending" ? "pending" : check === "failed" ? "unknown" : decision;
+        const row = document.createElement("li");
+        const label = document.createElement("span");
+        label.textContent = catalogUses[use].label;
+        const value = document.createElement("span");
+        value.className = "dataset-permission is-" + state;
+        value.textContent = permissionText[state];
+        row.append(label, value);
+        list.append(row);
+        if (state === "key") requests.push(catalogUses[use].request);
+        if (state === "unknown") unknown = true;
+    }
+    section.append(list);
+    if (outcome) {
         const notice = document.createElement("p");
-        notice.textContent = access.view === "key_required"
-            ? "Viewing requires an access key. Enter it beside this dataset in Catalog."
-            : "Viewing is unavailable.";
+        notice.setAttribute("role", "status");
+        notice.textContent = outcome;
         section.append(notice);
     }
-    for (const terms of access.terms ?? []) {
+    if (unknown && retry) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "catalog-key-link";
+        button.textContent = "Retry access check";
+        button.addEventListener("click", retry);
+        section.append(button);
+    }
+    if (requests.length && unlock) {
+        const action = new Intl.ListFormat("en").format(requests);
+        const entry = createCatalogResultKeyEntry(document, "dataset-access", name,
+            block => unlock(block, item), action);
+        section.append(entry.panel);
+    }
+    for (const terms of item.properties["eolab:license-access"]?.terms ?? []) {
         const paragraph = document.createElement("p");
         paragraph.textContent = [terms.provider, terms.license?.summary].filter(Boolean).join(" · ");
         const href = safeCatalogHttpReference(terms.license?.url ?? "");
@@ -96,10 +138,11 @@ function accessTerms(document, access) {
  * @param {Object} item Catalog Item with this browser's access decision.
  * @param {Object[]} collections Available STAC Collections.
  * @param {string} scanDisplayPathPrefix Configured display prefix for mounted assets.
+ * @param {AccessControls} [controls] Optional commands for access changes in this visit.
  * @return {HTMLElement} Measurements, coverage, files and source references.
  * @throws {TypeError} If the Item lacks a valid Catalog identity for a file action.
  */
-export function createDatasetDetails(document, item, collections, scanDisplayPathPrefix) {
+export function createDatasetDetails(document, item, collections, scanDisplayPathPrefix, controls = {}) {
     const inspector = buildCatalogItemDetails(item, collections, scanDisplayPathPrefix);
     const content = document.createElement("div");
     content.className = "dataset-details";
@@ -108,8 +151,7 @@ export function createDatasetDetails(document, item, collections, scanDisplayPat
     content.append(overview, resources);
     const properties = item.properties;
     const curated = properties["eolab:metadata"];
-    const access = properties["eolab:license-access"];
-    if (access) overview.append(accessTerms(document, access));
+    overview.append(accessTerms(document, item, inspector.title, controls));
     const description = document.createElement("p");
     description.className = "catalog-inspector-description";
     description.textContent = inspector.description || "No description provided.";
@@ -194,7 +236,15 @@ export function createDatasetDetails(document, item, collections, scanDisplayPat
         const assetHeading = document.createElement("h5");
         assetHeading.textContent = asset.title;
         assetCard.append(assetHeading);
-        if (reference !== null && !repeatedReference) {
+        const fileAccess = sourceAsset["eolab:license-access"];
+        const guarded = fileAccess || sourceAsset["eolab:access"]?.kind === "guarded";
+        if (guarded && (controls.check || !fileAccess?.allowed?.downloads)) {
+            const notice = document.createElement("p");
+            const state = controls.check === "pending" ? "pending" : controls.check ? "unknown"
+                : catalogPermission(fileAccess ?? {}, "downloads");
+            notice.textContent = "Download · " + permissionText[state];
+            assetCard.append(notice);
+        } else if (reference !== null && !repeatedReference) {
             const link = createCatalogReferenceLink(document, reference);
             link.setAttribute("aria-label", reference.label + ": " + asset.title);
             assetCard.append(link);
@@ -228,6 +278,32 @@ export function createDatasetDetails(document, item, collections, scanDisplayPat
     if (sources.children.length > 1) resources.append(sources);
     resources.append(technical);
     return content;
+}
+
+/** Refresh the dataset in place, retaining the reading position and expanded file records.
+ * @param {HTMLElement} content Current visit.
+ * @param {HTMLElement} replacement Fresh dataset presentation with updated access and links.
+ * @return {void}
+ */
+export function updateDatasetDetails(content, replacement) {
+    const doc = content.ownerDocument;
+    const body = content.closest("#catalog-inspector-body");
+    const scrollTop = body.scrollTop;
+    const disclosures = "details:not(.catalog-key-panel)";
+    const opened = Array.from(content.querySelectorAll(disclosures), section => section.open);
+    const focus = "summary, a, button, textarea, [tabindex]";
+    const active = doc.activeElement;
+    const restore = content.contains(active);
+    const index = restore && !active.closest(".dataset-access")
+        ? [...content.querySelectorAll(focus)].filter(el => !el.closest(".dataset-access")).indexOf(active) : -1;
+    content.replaceChildren(...replacement.children);
+    content.querySelectorAll(disclosures).forEach((section, i) => { section.open = opened[i] ?? section.open; });
+    if (restore) {
+        const candidate = [...content.querySelectorAll(focus)].filter(el => !el.closest(".dataset-access"))[index];
+        (candidate?.textContent === active.textContent ? candidate : content.querySelector(".dataset-access h4"))
+            .focus({preventScroll: true});
+    }
+    body.scrollTop = scrollTop;
 }
 
 /** Show this browser's original upload independently of the map copy's display name.

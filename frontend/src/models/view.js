@@ -154,11 +154,13 @@ export class ModelsView {
      * @param {Document} [documentContext=globalThis.document] Owning document.
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
      * @param {import("../provenance.js").SourceDatasetActions} [dependencies.sourceActions] Open and add the original datasets.
+     * @param {(id:string)=>{element:HTMLElement,update:(sources:Map<string,Object>)=>void}} [dependencies.analysisControls] Optional permission controls for raster inputs.
      * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
-    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions} = {}) {
+    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions, analysisControls} = {}) {
         this.sourceActions = sourceActions;
+        this.analysisControls = analysisControls;
         this.libraryEntry = libraryEntry;
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
@@ -379,6 +381,7 @@ export class ModelsView {
             if (owned) inputs[name] = owned;
             else if (handler) {
                 inputs[name] = handler.buildView({element: this.element.bind(this), field: this.field.bind(this),
+                    analysisControls: this.analysisControls,
                     options: this.options.bind(this), describeFilter: describeModelFilter}, this.handlers, name, input);
                 fields.append(inputs[name].root);
             }

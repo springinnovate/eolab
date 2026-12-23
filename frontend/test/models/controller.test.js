@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { ModelsView, calculationSourceRoles } from "../../src/models/view.js";
 import { createSourceDatasets, loadSourceDatasets } from "../../src/provenance.js";
 import { CatalogAnalysisAccess } from "../../src/catalog-access-client.js";
+import { createAnalysisAccessControls } from "../../src/catalog-result-key.js";
 import { SummaryControlDocument, SUMMARY_MARKUP } from "../../test-support/processing/summary-document.js";
 import { ModelsController } from "../../src/models/controller.js";
 import { getModelInputHandler } from "../../src/models/input-handlers.js";
@@ -616,7 +617,10 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis when a key changes during setup`, async t => {
-    const view = new ModelsView(new SummaryControlDocument());
+    const document = new SummaryControlDocument();
+    const view = new ModelsView(document, {analysisControls: id => createAnalysisAccessControls(document, id,
+        async () => { await permissions.refresh([item], async () => unlocked); h.controller.refreshMapLayers(); return null; },
+        () => refresh())});
     const h = fixture({}, view);
     t.after(() => { h.controller.destroy(); h.jobs.destroy(); });
     const access = {analyze: "disabled", downloads: "disabled", allowed: {view: true, analyze: false}};
@@ -667,6 +671,33 @@ for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis
     if (type === "raster_formula") assert.equal(editor.matches.children[0].disabled, true);
     assert.equal(view.setup.run.disabled, true);
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "revoked"));
+    assert.equal(permissions.choice(item).analysisKeyRequired, undefined);
+    const guarded = refresh();
+    finish({properties: {"eolab:license-access": {...access, analyze: "key_required"}}});
+    await guarded;
+    assert.equal(permissions.choice(item).analysisKeyRequired, true);
+    assert.equal(control.value, modelSourceKey(raster));
+    if (type === "raster_formula") {
+        const panel = editor.access.element.querySelector("details");
+        assert.match(panel.querySelector("summary").textContent, /Enter analysis key/);
+        editor.formula.value = "a * 2";
+        editor.formula.dispatchEvent(new Event("input"));
+        const field = panel.querySelector("textarea");
+        field.value = "example";
+        panel.querySelector("form").dispatchEvent(new Event("submit", {cancelable: true}));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(field.value, "");
+        assert.equal(editor.formula.value, "a * 2");
+        assert.equal(editor.access.element.querySelector("details"), null);
+        assert.match(editor.access.element.firstElementChild.textContent, /Analysis allowed/);
+    } else {
+        const restore = refresh();
+        finish(unlocked);
+        await restore;
+    }
+    assert.equal(view.setup.inputs.source, editor);
+    assert.equal(control.value, modelSourceKey(raster));
+    assert.equal(view.setup.run.disabled, false);
 });
 
 test("a restored raster rechecks analysis on all contributing datasets after their views are removed", async t => {
@@ -720,6 +751,7 @@ test("a restored raster rechecks analysis on all contributing datasets after the
     h.controller.refreshMapLayers();
     assert.equal(view.setup.run.disabled, true);
     assert.match(choice().textContent, /Analysis unavailable/);
+    assert.equal(permissions.choice(null, items).analysisCheckFailed, true);
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {

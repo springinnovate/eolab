@@ -6,6 +6,22 @@
  * in the item inspector.
  */
 
+/** Report map display failures separately from a confirmed analysis permission.
+ * @param {Object|null} item Dataset for the map command.
+ * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current operation and outcome.
+ * @returns {string} Local status without implying the raster was added.
+ */
+export function catalogMapStatus(item, {pendingAction, feedback, visualization, retained}) {
+    if (pendingAction) return pendingAction.statusText;
+    const message = feedback?.message ?? "";
+    const access = item?.properties?.["eolab:license-access"];
+    if (feedback?.isError && !retained && visualization?.kind === "raster" &&
+        !visualization.metadata?.temporal && access?.allowed?.analyze === true) {
+        return message + " Analysis is allowed for this dataset.";
+    }
+    return message;
+}
+
 /** Scanner-supported file and container endings that identify path titles. */
 const CATALOG_FILE_PATH = /\.(?:tiff?|gpkg|gdb|shp|geojson|zip)[\\/]*$/i;
 

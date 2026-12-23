@@ -326,6 +326,22 @@ function renderInspector(item) {
     return createDatasetDetails(new TestDocument(), item, [], "unused");
 }
 
+test("Dataset details separates browser permissions, primary file overrides and provider terms", () => {
+    const item = structuredClone(records[0].item);
+    item.properties["eolab:license-access"] = {
+        view: "key_required", analyze: "key_required", downloads: "public", shared_maps: "disabled",
+        allowed: {view: true, analyze: false, downloads: true, shared_maps: false},
+        terms: [{provider: "Rainfall group", license: {summary: "Attribution required"}}],
+    };
+    item.assets.data = {...Object.values(item.assets)[0], roles: ["data"],
+        "eolab:license-access": {downloads: "disabled", allowed: {downloads: false}}};
+    const view = renderInspector(item);
+    assert.match(view.textContent, /Access in this browser.*View on map.*Allowed.*Use in analysis.*Key required/s);
+    assert.match(view.textContent, /Download source file.*Not permitted.*Include in shared maps.*Not permitted/s);
+    assert.match(view.textContent, /Rainfall group.*Attribution required/);
+    assert.doesNotMatch(view.textContent, /beside this dataset/);
+});
+
 test("retained information pairs the displayed view with its true source, attribution and filter", () => {
     const layer = {label: "Field visits", sourceOrigin: "upload", sourceName: "survey.gpkg", datasetKind: "vector",
         visible: false, opacity: 0, attribution: "Shared by Maria", canFilter: true, filterStatus: "3 of 12 features match"};
