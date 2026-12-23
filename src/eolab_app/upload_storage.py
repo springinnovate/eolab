@@ -699,7 +699,12 @@ class UploadStorage:
             self._incoming_usage = None
 
     def get_upload_source(
-        self, owner: str, identifier: UUID, kind: UploadKind
+        self,
+        owner: str,
+        identifier: UUID,
+        kind: UploadKind,
+        *,
+        for_external_reader: bool = False,
     ) -> tuple[UploadRecord, Path]:
         """Authorize one unexpired original without reopening its admitted dataset.
 
@@ -707,6 +712,8 @@ class UploadStorage:
             owner: Browser identity hash supplied by the ownership boundary.
             identifier: Opaque UUID from the validated public reference.
             kind: Format family accepted by the calling source adapter.
+            for_external_reader: Let a separate process on the read-only mount
+                open the authorized original by its exact path.
 
         Returns:
             Immutable admission metadata and the confined original file path.
@@ -738,6 +745,14 @@ class UploadStorage:
                     raise UploadError(
                         404, "This upload is not available to this browser."
                     )
+                if for_external_reader:
+                    # Published directories retain the staging mode (0700).
+                    # Prepare existing uploads on demand, without granting
+                    # directory listing or sharing the admission metadata.
+                    (directory / "metadata.json").chmod(0o600)
+                    source.chmod(0o644)
+                    for parent in (self.root, directory.parent, directory):
+                        parent.chmod(parent.stat().st_mode | 0o011)
                 return metadata, source
         except FileNotFoundError as error:
             raise UploadError(

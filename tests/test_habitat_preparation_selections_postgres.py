@@ -90,6 +90,7 @@ def catalog_items(store: PostgresJobStore) -> Iterator[psycopg.Connection]:
             "CREATE TABLE pgstac.items (collection text, id text, PRIMARY KEY (collection, id))"
         )
         db.execute("ALTER TABLE processing.transfers ADD COLUMN catalog_output text")
+        db.execute("DROP TABLE processing.worker_report")
         db.execute("DELETE FROM processing.schema_version WHERE version >= 33")
         try:
             yield db

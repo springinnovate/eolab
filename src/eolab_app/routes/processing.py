@@ -979,13 +979,14 @@ def create_processing_router(
 
     @router.get("/queue-activity")
     async def read_queue_activity(response: Response) -> QueueActivity:
-        """Show how many jobs are running or waiting across all sessions.
+        """Show shared queue activity and the latest Processing worker measurements.
 
         Args:
             response: HTTP response receiving the cache policy for this snapshot.
 
         Returns:
-            Aggregate totals, including stopping attempts in the running count.
+            Aggregate counts across sessions, including cancelling jobs in occupied
+            slots. A stale worker report retains only its age.
 
         Raises:
             HTTPException: If job storage is unavailable.

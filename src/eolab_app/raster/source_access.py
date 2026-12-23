@@ -388,6 +388,8 @@ class RasterSourceAccess:
         reference: RasterAnalysisSourceReference,
         owner: str | None = None,
         upload_owner: str | None = None,
+        *,
+        for_external_reader: bool = False,
     ) -> RasterReadSource:
         """Authorize an original raster for the ordinary short-read pipeline.
 
@@ -395,6 +397,8 @@ class RasterSourceAccess:
             reference: Validated file identity or temporal observation selection.
             owner: Server-derived session hash for a private output.
             upload_owner: Separate browser hash authorizing uploaded rasters.
+            for_external_reader: Prepare an uploaded original for a reader on
+                the shared read-only volume after authorization.
 
         Returns:
             Original file or observation and its selection identity, without a retention lease.
@@ -414,6 +418,7 @@ class RasterSourceAccess:
                     upload_owner,
                     reference.upload_id,
                     "raster",
+                    for_external_reader=for_external_reader,
                 )
             except UploadError as error:
                 raise SourceFileError(str(error), error.status) from error

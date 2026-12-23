@@ -761,8 +761,66 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 
 .operational-status-region:not(.is-collapsed) #rendering-notice,
+.operational-status-region:not(.is-collapsed) #processing-notice,
 .rendering-diagnostics [hidden] {
   display: none;
+}
+
+#processing-status {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-support);
+}
+#processing-status > summary { flex-wrap: wrap; row-gap: 2px; }
+#processing-headline { margin-inline-start: auto; }
+#processing-status.is-warning > summary {
+  background: color-mix(in srgb, var(--status-warning) 10%, var(--surface-2));
+  box-shadow: inset 3px 0 var(--status-warning);
+  color: var(--pressure-ink);
+}
+#processing-status .system-state-details-body { padding: 9px 16px; line-height: 1.3; }
+#processing-status p { margin: 0; }
+#processing-slots { display: flex; gap: 3px; margin-bottom: 5px; }
+#processing-slots span { flex: 1; height: 6px; border-radius: 2px; background: var(--border-2); }
+#processing-slots .running { background: var(--brand); }
+#processing-slots .cancelling { background: var(--status-warning); }
+#processing-slots .reserved {
+  background: repeating-linear-gradient(-50deg, var(--surface-selected) 0 4px, var(--brand) 4px 6px);
+}
+#processing-status table {
+  width: 100%;
+  margin: 5px 0;
+  border-collapse: collapse;
+  font: inherit;
+}
+#processing-status :is(th, td) {
+  text-align: end;
+  padding: 3px 0 3px 4px;
+  border-bottom: 1px solid var(--border-3);
+  font-weight: 400;
+}
+#processing-status th:first-child { text-align: start; padding-inline-start: 0; }
+#processing-status thead th:first-child { font-weight: 600; }
+.processing-reading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 6px;
+}
+.processing-workers { margin-block: 8px 5px; padding: 7px 9px; background: var(--surface-3); border-radius: var(--radius); }
+#processing-usage:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 5px 0 0;
+}
+#processing-usage dd { margin: 2px 0 0; color: var(--text-1); font-weight: 600; }
+#processing-report-age, .processing-checked, #processing-usage dt { color: var(--text-3); font-size: 11px; }
+@container workspace-sidebar (max-width: 340px) {
+  #processing-status .system-state-details-body { padding-inline: 10px; }
+  #processing-status table { font-size: 11px; }
+  #processing-usage > div { display: flex; width: 100%; justify-content: space-between; align-items: baseline; }
 }
 
 .rendering-diagnostics .status-dot {
@@ -3910,9 +3968,12 @@ div.chart-tooltip {
 .operational-status-region {
   grid-row: 5;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .operational-status-notice:not(.visually-hidden) {
+  flex-shrink: 0;
   margin: 0;
   border-left: 3px solid var(--status-warning);
   background: color-mix(in srgb, var(--status-warning) 8%, var(--surface-2));
@@ -3926,6 +3987,8 @@ div.chart-tooltip {
   border-top: 1px solid var(--border-2);
   max-height: min(34dvh, 280px);
 }
+
+.operational-status-body:has(#processing-status[open]) { max-height: min(41dvh, 350px); }
 
 .map-panel-icon {
   flex: 0 0 15px; width: 15px; height: 15px; fill: none;
@@ -6988,6 +7051,9 @@ article.raster-histogram-summary {
   }
   #app.is-expanded-map-layers-workspace:has(.panel-heading #visitor-map-changes:not([hidden])) {
     --inspection-sheet-height: min(36dvh, max(25dvh, var(--map-workspace-height) - 410px));
+  }
+  #app:has(.operational-status-body:not([hidden]) #processing-status[open]) {
+    --inspection-sheet-height: min(36dvh, max(25dvh, var(--map-workspace-height) - 540px));
   }
   #app[data-inspection-expanded="true"] {
     --inspection-space: 0px;

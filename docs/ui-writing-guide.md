@@ -396,6 +396,10 @@ Give operators the precise operation and target. **Scan folders** checks
 configured data folders. Use **Error details** for specific scan failures
 and **Download report** for a report file. In diagnostics, name the affected
 service, such as GeoServer, and give details an operator can act on.
+In **System status**, distinguish the shared **worker slots** used by all
+requests from the **Processing workers** reporting their own activity.
+**Container memory** includes native calculations. **Heap** refers to
+GeoServer’s Java heap. A late report means a reading is missing.
 In the map, describe the effect on the named layer and which actions
 remain available. For example, distinguish a layer that needs an access
 key from one that supports analysis only and one that failed to load.
