@@ -349,11 +349,11 @@ def create_app(
         app_global_configuration.scan_mount_path
     )
     nas_authorizer = CatalogRasterSourceAuthorizer(raster_catalog, nas_resolver)
+    mounted_rasters = MountedRasterResolver(
+        app_global_configuration.scan_mount_path, local_data_path=local_data_path
+    )
     raster_source_authorizer = CatalogRasterSourceAuthorizer(
-        raster_catalog,
-        MountedRasterResolver(
-            app_global_configuration.scan_mount_path, local_data_path=local_data_path
-        ),
+        raster_catalog, mounted_rasters
     )
     published_rasters = PublishedRasterRegistry()
     vector_catalog = StacVectorCatalog(
@@ -587,10 +587,12 @@ def create_app(
 
     raster_publication = RasterPublicationService(
         raster_catalog,
-        nas_resolver,
+        mounted_rasters,
         GeoServerRasterPublisher(
             geoserver_rest_client,
             app_global_configuration.geoserver_internal_url,
+            scan_root=app_global_configuration.scan_mount_path,
+            local_root=local_data_path,
         ),
         published_rasters,
         request_slots,
@@ -703,6 +705,7 @@ def create_app(
                     await vector_publication.authorize_artifact_layers(layer_names, owner)
                     or private
                 )
+            request.state.raster_revision = raster_publication.map_revision(layer_names)
             return private
         except (DrawingError, ProcessingError) as error:
             raise HTTPException(error.status, str(error), headers={"Cache-Control": "private, no-store"}) from error
@@ -739,9 +742,12 @@ def create_app(
         """
         try:
             async with AsyncExitStack() as stack:
-                await stack.enter_async_context(
-                    raster_publication.use_layers(layer_names)
-                )
+                with catalog_read_scope(
+                    getattr(request.state, "catalog_map_operation", "view")
+                ):
+                    await stack.enter_async_context(
+                        raster_publication.use_layers(layer_names)
+                    )
                 inputs = [published_vectors.private_inputs(name) for name in layer_names]
                 uploads = {identifier for source in inputs for identifier in source.uploads}
                 if uploads:
@@ -1226,12 +1232,13 @@ def create_app(
     )
 
     async def catalog_items_updated(item_keys: tuple[tuple[str, str], ...]) -> None:
-        """Enqueue local copies and refresh temporal consumers after Catalog writes.
+        """Invalidate changed map sources, enqueue copies and refresh temporal consumers.
 
         Args:
             item_keys: Collection and Item IDs written or retired by the scan.
         """
         if mirror is not None:
+            await raster_publication.invalidate_mounted_items(item_keys)
             await mirror.items_written(item_keys)
         await raster_statistics_service.invalidate_temporal_items(item_keys)
         await raster_publication.invalidate_temporal_items(item_keys)

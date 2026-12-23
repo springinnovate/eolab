@@ -113,6 +113,7 @@ services:
       - "9404"
     volumes:
       - geoserver-data:/opt/geoserver_data
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       - processing-data:/processing-data:ro
       - vector-uploads:/vector-uploads:ro
       # GeoServer also verifies at startup that /scan-source is read-only.

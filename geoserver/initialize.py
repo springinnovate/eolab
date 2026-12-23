@@ -33,7 +33,8 @@ VECTOR_STYLE_PATHS = {
 }
 SCAN_SOURCE_URL_CHECK_NAME = "eolab-scan-source"
 MOUNTED_SOURCE_URL_PATTERN = (
-    r"^file:///(?:scan-source/.*|processing-data/results/[a-f0-9]{32}/"
+    r"^file:///(?:scan-source/.*|local-data/geotiffs/([a-f0-9]{2})/\1[a-f0-9]{62}\.tif|"
+    r"processing-data/results/[a-f0-9]{32}/"
     r"[A-Za-z0-9][A-Za-z0-9_.-]*\.(?i:tif|tiff)|"
     r"vector-uploads/\.raster-pins/[a-f0-9]{32}/data\.tif|"
     # UploadStorage publishes the original under a browser owner hash and UUID4.
@@ -216,7 +217,7 @@ def initialize_geoserver(
                 "name": SCAN_SOURCE_URL_CHECK_NAME,
                 "description": (
                     "Allow GeoServer to publish files from EOLab's read-only scan "
-                    "mount, published results, pinned rasters and uploaded masks"
+                    "mount, synchronized GeoTIFFs, published results, pinned rasters and uploaded masks"
                 ),
                 "enabled": True,
                 "regex": MOUNTED_SOURCE_URL_PATTERN,

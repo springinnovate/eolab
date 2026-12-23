@@ -42,6 +42,17 @@ def test_only_missing_unowned_mounted_layers_are_removed(
     stale, current, live, shared, outside, registered = names
     paths = {live: existing, outside: tmp_path / ("other" + extension)}
     raster = prefix == "geotiff"
+    local = tmp_path / "mirror"
+    removable = [stale]
+    if raster:
+        local.mkdir()
+        lost, staging, wrong_shard = ("geotiff-" + digit * 24 for digit in "123")
+        names.extend((lost, staging, wrong_shard))
+        filename = "a" * 64 + ".tif"
+        paths[lost] = local / "geotiffs" / "aa" / filename
+        paths[staging] = local / "staging" / filename
+        paths[wrong_shard] = local / "geotiffs" / "bb" / filename
+        removable.append(lost)
     store = "coverageStore" if raster else "dataStore"
     resource = "coverage" if raster else "featureType"
     parent = "/geoserver/rest/workspaces/eolab/" + store.lower() + "s"
@@ -102,7 +113,11 @@ def test_only_missing_unowned_mounted_layers_are_removed(
                 rasters = PublishedRasterRegistry()
                 rasters.authorize("eolab:" + registered, ("collection", registered))
                 service = RasterPublicationService(
-                    Mock(), Mock(), GeoServerRasterPublisher(client, url), rasters, Mock()
+                    Mock(),
+                    Mock(),
+                    GeoServerRasterPublisher(client, url, local_root=local),
+                    rasters,
+                    Mock(),
                 )
             else:
                 vectors = PublishedVectorRegistry()
@@ -118,8 +133,12 @@ def test_only_missing_unowned_mounted_layers_are_removed(
     asyncio.run(reconcile())
     assert current not in inspected
     assert deleted == [
-        "/geoserver/gwc/rest/layers/eolab:" + stale + ".xml",
-        parent + "/" + stale,
+        endpoint
+        for name in removable
+        for endpoint in (
+            "/geoserver/gwc/rest/layers/eolab:" + name + ".xml",
+            parent + "/" + name,
+        )
     ]
     assert existing.read_bytes() == b"keep"
 

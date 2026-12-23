@@ -125,7 +125,7 @@ def test_initialization_creates_only_missing_eolab_resources() -> None:
             "name": "eolab-scan-source",
             "description": (
                 "Allow GeoServer to publish files from EOLab's read-only scan "
-                "mount, published results, pinned rasters and uploaded masks"
+                "mount, synchronized GeoTIFFs, published results, pinned rasters and uploaded masks"
             ),
             "enabled": True,
             "regex": MOUNTED_SOURCE_URL_PATTERN,
@@ -351,6 +351,7 @@ def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> N
     upload = f"file:///vector-uploads/{owner_hash}/{upload_id}"
     for url in (
         "file:///scan-source/catalog.tif",
+        f"file:///local-data/geotiffs/ab/ab{'c' * 62}.tif",
         f"file:///processing-data/results/{attempt}/coverage.tif",
         f"file:///processing-data/results/{attempt}/result.TIFF",
         f"file:///vector-uploads/.raster-pins/{attempt}/data.tif",
@@ -359,6 +360,10 @@ def test_source_url_rule_allows_published_rasters_only_on_expected_mounts() -> N
         assert re.fullmatch(MOUNTED_SOURCE_URL_PATTERN, url)
     for url in (
         f"file:///processing-data/attempts/{attempt}/scratch.tif",
+        f"file:///local-data/geotiffs/aa/{'b' * 64}.tif",
+        f"file:///local-data/geotiffs/aa/.pending-{'a' * 64}.tif",
+        f"file:///local-data/staging/aa/{'a' * 64}.tif",
+        "file:///local-data/geotiffs/aa/../unrelated.tif",
         f"file:///processing-data/results/{attempt}/../secret.tif",
         f"file:///processing-data/results/{attempt}/manifest.json",
         f"file:///vector-uploads/.raster-pins/{attempt}/item.json",

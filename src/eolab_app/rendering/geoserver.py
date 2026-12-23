@@ -32,6 +32,32 @@ _CONTROL_PATTERN = re.compile(r"[\x00-\x1f\x7f]+")
 _WHITESPACE_PATTERN = re.compile(r"\s+")
 
 
+def mounted_file_path(location: object) -> Path | None:
+    """Decode an absolute GeoServer store path without probing any mount.
+
+    Args:
+        location: Local filename or file URI supplied by GeoServer REST.
+
+    Returns:
+        A lexical path for checking ownership, or None for an ambiguous location.
+        The caller must still confine the path to an approved root before use.
+    """
+    if not isinstance(location, str):
+        return None
+    try:
+        if location.startswith("file:"):
+            uri = urlsplit(location)
+            if uri.netloc or uri.query or uri.fragment:
+                return None
+            location = url2pathname(uri.path)
+        path = Path(location)
+        if path.is_absolute() and ".." not in path.parts and "\x00" not in location:
+            return path
+    except (ValueError, OSError):
+        return None
+    return None
+
+
 def mounted_file_is_missing(
     location: object, scan_root: Path, extensions: tuple[str, ...]
 ) -> bool:
@@ -46,19 +72,11 @@ def mounted_file_is_missing(
         True only for a missing file under an accessible mount. Ambiguous paths,
         links, remote URIs and other filesystem errors leave the store intact.
     """
-    if not isinstance(location, str):
-        return False
+    path = mounted_file_path(location)
     try:
-        if location.startswith("file:"):
-            uri = urlsplit(location)
-            if uri.netloc or uri.query or uri.fragment:
-                return False
-            location = url2pathname(uri.path)
-        path = Path(location)
         if (
-            not path.is_absolute()
+            path is None
             or not path.is_relative_to(scan_root)
-            or ".." in path.parts
             or path.suffix.lower() not in extensions
             or not scan_root.is_dir()
             or path.resolve() != path

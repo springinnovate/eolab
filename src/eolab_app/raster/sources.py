@@ -32,7 +32,7 @@ from eolab_app.raster.wms_authorization import PublishedRasterAuthorization
 
 
 class MountedRasterResolver:
-    """Resolve scanner-owned STAC Assets within one read-only mount."""
+    """Resolve scanner-owned STAC assets on the read-only source or mirror."""
 
     def __init__(
         self, scan_mount_path: Path, *, local_data_path: Path | None = None
@@ -62,6 +62,36 @@ class MountedRasterResolver:
             RasterAssetError: If the data Asset is missing, unavailable, not
                 a GeoTIFF, or outside the scan mount.
         """
+        return self.resolve_with_version(item)[0]
+
+    def published_copy(self, version: LocalGeoTiff) -> Path | None:
+        """Find a completed copy without touching the source mount.
+
+        Args:
+            version: Immutable GeoTIFF identity returned by this resolver.
+
+        Returns:
+            Readable local filename or None while the copy is unavailable.
+        """
+        if self._local_data_path is None:
+            return None
+        return version.published(self._local_data_path)
+
+    def resolve_with_version(
+        self, item: dict[str, Any]
+    ) -> tuple[Path, LocalGeoTiff | None]:
+        """Select a readable GeoTIFF and identify the copy a long-lived reader can follow.
+
+        Args:
+            item: Authoritative STAC Item from the Catalog.
+
+        Returns:
+            Current file and its mirror identity, absent for NAS-only sources.
+
+        Raises:
+            RasterAssetError: The asset is unsupported or outside the mount.
+            RasterConflictError: Neither copy is available.
+        """
         assets = item.get("assets")
         data_asset = assets.get("data") if isinstance(assets, dict) else None
         source_href = (
@@ -76,12 +106,13 @@ class MountedRasterResolver:
                 "The Item has no supported GeoTIFF data Asset"
             )
 
+        version = None
         if self._local_data_path is not None:
             version = LocalGeoTiff.from_asset(
                 self._scan_mount_path, data_asset, source_href
             )
-            if version and (path := version.published(self._local_data_path)):
-                return path
+            if version and (path := self.published_copy(version)):
+                return path, version
 
         asset_uri = urlsplit(source_href)
         mount_uri = urlsplit(self._scan_mount_path.resolve().as_uri())
@@ -116,7 +147,7 @@ class MountedRasterResolver:
             raise RasterAssetError(
                 "The GeoTIFF Asset is outside the mounted scan source"
             )
-        return source_path
+        return source_path, version
 
     def get_observations(
         self,
