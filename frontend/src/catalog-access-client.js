@@ -1,5 +1,6 @@
 /** Manage browser keys and the Catalog permissions of retained items. */
 import { getCatalogItemKey } from "./catalog-item-identity.js";
+import {catalogPermission} from "./catalog-permissions.js";
 
 const sessionPath = "/api/catalog/access-session";
 let pendingChange = Promise.resolve();
@@ -24,18 +25,23 @@ export class CatalogAnalysisAccess {
     /** Describe analysis availability across every dataset used by a raster.
      * @param {Object|null} item Retained Catalog item, absent for derived or local data.
      * @param {{collection:string,id:string}[]} [contributors] Catalog identities retained with the source.
-     * @return {{available?:false,analysisRestriction?:string}} Restrictions for a model input, empty when allowed.
+     * @return {{available?:false,analysisRestriction?:string,analysisKeyRequired?:true,analysisCheckFailed?:true,analysisAccessPending?:true}} Restrictions for a model input, empty when allowed.
      */
     choice(item, contributors = []) {
+        let restriction = {};
         for (const source of item ? [item, ...contributors] : contributors) {
             const access = this.#access.has(source) ? this.#access.get(source) :
                 source === item ? item.properties?.["eolab:license-access"] : {};
-            if (!access || access.allowed?.analyze) continue;
-            const analysisRestriction = access.analyze === "disabled" ? "Analysis disabled" :
-                access.analyze === "key_required" ? "Access key required for analysis" : "Analysis unavailable";
-            return {available: false, analysisRestriction};
+            const state = catalogPermission(access, "analyze");
+            if (state === "disabled") return {available: false, analysisRestriction: "Analysis disabled"};
+            if (state === "unknown") restriction = access.pending
+                ? {available: false, analysisRestriction: "Checking access…", analysisAccessPending: true}
+                : {available: false, analysisRestriction: "Analysis unavailable", analysisCheckFailed: true};
+            if (state === "key" && !restriction.analysisRestriction) {
+                restriction = {available: false, analysisRestriction: "Access key required for analysis", analysisKeyRequired: true};
+            }
         }
-        return {};
+        return restriction;
     }
 
     /** Check newly retained dataset references without interrupting other map inputs.
@@ -71,14 +77,14 @@ export class CatalogAnalysisAccess {
     async #check(items, read) {
         const {signal} = this.#request;
         await Promise.all(items.map(async item => {
-            this.#access.set(item, {});
+            this.#access.set(item, {pending: true});
             const key = getCatalogItemKey(item);
             try {
                 if (!this.#pending.has(key)) this.#pending.set(key, read(item, signal));
                 const current = await this.#pending.get(key);
                 if (!signal.aborted) this.#access.set(item, current.properties["eolab:license-access"] ?? null);
             } catch {
-                // Keep a failed lookup unavailable until the next Catalog refresh.
+                if (!signal.aborted) this.#access.set(item, {});
             } finally {
                 if (!signal.aborted) this.#pending.delete(key);
             }

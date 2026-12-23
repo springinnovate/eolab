@@ -6,6 +6,22 @@
  * in the item inspector.
  */
 
+/** Report map display failures separately from a confirmed analysis permission.
+ * @param {Object|null} item Dataset for the map command.
+ * @param {import("./catalog-map-actions.js").CatalogMapActionState} state Current operation and outcome.
+ * @returns {string} Local status without implying the raster was added.
+ */
+export function catalogMapStatus(item, {pendingAction, feedback, visualization, retained}) {
+    if (pendingAction) return pendingAction.statusText;
+    const message = feedback?.message ?? "";
+    const access = item?.properties?.["eolab:license-access"];
+    if (feedback?.isError && !retained && visualization?.kind === "raster" &&
+        !visualization.metadata?.temporal && access?.allowed?.analyze === true) {
+        return message + " Analysis is allowed for this dataset.";
+    }
+    return message;
+}
+
 /** Scanner-supported file and container endings that identify path titles. */
 const CATALOG_FILE_PATH = /\.(?:tiff?|gpkg|gdb|shp|geojson|zip)[\\/]*$/i;
 
@@ -158,6 +174,51 @@ export function buildCatalogResultPresentation(item, datasetType) {
         fullTitle,
         accessibleLabel: `Details for ${accessibleParts.join(", ")}`
     };
+}
+
+/**
+ * Pick distinguishing facts from the published Item. Never treat a file
+ * timestamp as an observation or an envelope as surveyed coverage.
+ * @param {Object} item STAC Item from search.
+ * @return {[string|null,string|null]} Place or grid context and a date or period, when supplied.
+ */
+export function catalogResultFacts(item) {
+    const properties = item.properties ?? {};
+    const metadata = properties["eolab:metadata"];
+    const annotations = metadata?.annotations;
+    const place = optionalLabel(annotations?.location) ?? optionalLabel(annotations?.study_location);
+    const shape = properties["proj:shape"];
+    const geometry = properties["table:columns"]?.find(column => column.name === properties["table:primary_geometry"]);
+    const spatial = place ?? geometry?.type ?? (shape ? `${shape[1]} × ${shape[0]} px`
+        : properties["proj:epsg"] ? `EPSG:${properties["proj:epsg"]}` : null);
+    const extent = properties["cube:dimensions"]?.time?.extent;
+    const observation = properties["eolab:time_basis"] === "observation";
+    const start = extent?.[0] ?? (observation && (properties.datetime ?? properties.start_datetime));
+    const end = extent?.[1] ?? (observation && properties.end_datetime);
+    const study = optionalLabel(metadata?.study_time);
+    const period = start ? [start, end].filter(Boolean).map(value => value.slice(0, 10)).join(" – ")
+        : study ? `Study ${study}` : null;
+    return [spatial, period];
+}
+
+/**
+ * Describe membership independently of the visibility of any one layer.
+ * @param {import("./catalog-map-actions.js").CatalogCopy[]} copies Retained layers of one source.
+ * @return {string} Compact status for results and dataset actions.
+ */
+export function catalogMembership(copies) {
+    if (!copies.length) return "";
+    if (copies.length === 1) return copies[0].visible ? "On map · Visible" : "On map · Hidden";
+    return `${copies.length} on map · ${copies.filter(copy => copy.visible).length} visible`;
+}
+
+/**
+ * Distinguish identically named copies using their current position in Map layers.
+ * @param {import("./catalog-map-actions.js").CatalogCopy} copy Layer in drawing order.
+ * @return {string} Label for choosing the target of a layer command.
+ */
+export function catalogCopyLabel(copy) {
+    return `${copy.position}. ${copy.label} · ${copy.visible ? "Visible" : "Hidden"}`;
 }
 
 /**

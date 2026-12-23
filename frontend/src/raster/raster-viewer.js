@@ -1067,14 +1067,14 @@ export function initializeRasterViewer(
         analysis.histogramFilter = state;
         const value = Number(choice.cutoff);
         if (choice.mode !== "nonzero" && (!choice.cutoff.trim() || !Number.isFinite(value))) {
-            state.message = "Enter a number for the cutoff or choose All values.";
+            state.message = "Enter a number for the cutoff or choose All.";
             return;
         }
         const empty = choice.mode === "nonzero" ? sample.sampleMinimum === 0 && sample.sampleMaximum === 0
             : choice.mode === "below" ? value > sample.sampleMaximum : value < sample.sampleMinimum;
         if (empty) {
             state.included = 0;
-            state.message = "No sampled pixels match. Try another cutoff or choose All values.";
+            state.message = "No sampled pixels match. Try another cutoff or choose All.";
             return;
         }
         const filter = choice.mode === "nonzero" ? "nonzero" : {direction: choice.mode, value};
@@ -1604,7 +1604,9 @@ export function initializeRasterViewer(
             ? activeLayerKey
             : null;
         const allOutsideBox = records.length > 0 && summaries.length === 0;
-        controlsView.renderLayerHistograms(summaries, activeRetainedKey, allOutsideBox);
+        const omitted = followsVisibleLayers && !bivariateMode.active ?
+            Math.max(0, visibleStatisticsRecords().length - MAXIMUM_VISIBLE_RASTER_HISTOGRAMS) : 0;
+        controlsView.renderLayerHistograms(summaries, activeRetainedKey, allOutsideBox, omitted);
         publishHistogramPresentation();
     }
 
@@ -5479,7 +5481,7 @@ export function initializeRasterViewer(
         onAppearanceModeChange: createManualStyleHandler(handleAppearanceModeChange),
         onCategoricalStyleInput: createManualStyleHandler(handleCategoricalStyleInput),
         onCategoricalStyleChange: createManualStyleHandler(commitRasterStyle),
-        onPaletteChange: createManualStyleHandler(handlePaletteChange),
+        onPaletteChange: handlePaletteChange,
         onResetStyle: createManualStyleHandler(handleResetStyle),
         onHistogramPercentiles: handleHistogramPercentiles,
         onHistogramFilter: handleHistogramFilter,

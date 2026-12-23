@@ -2,64 +2,17 @@
 /** @typedef {import("./vector/selection-analysis.js").SelectedPolygonLayer} SelectedPolygonLayer */
 /** @typedef {import("./vector/selection-analysis.js").PolygonLayerChoice} PolygonLayerChoice */
 
-/** Create a decorative symbol for a polygon layer, its filter or the active choice.
- * @param {Document} document Histogram document.
- * @param {string} path SVG path data.
- * @param {number} size Width and height of the square coordinate system.
- * @return {SVGSVGElement} Non-interactive icon.
+/** Describe a layer's applied filter and polygon membership without editing either.
+ * @param {PolygonLayerChoice} layer Polygon source offered for sampling.
+ * @return {string} Scope shown beside the chosen source and in the list of alternatives.
  */
-function layerIcon(document, path, size) {
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
-    svg.setAttribute("aria-hidden", "true");
-    const shape = document.createElementNS(svg.namespaceURI, "path");
-    shape.setAttribute("d", path);
-    svg.append(shape);
-    return svg;
-}
-
-/** Show the same name, filter and coverage in the list and in its collapsed button.
- * @param {HTMLButtonElement} button Layer choice or summary.
- * @param {PolygonLayerChoice} layer Original map layer and applied filter.
- * @param {number} index Position in the map layer list, used for the swatch.
- * @param {boolean} summary Whether this row reopens the list.
- * @return {void}
- */
-function renderLayerRow(button, layer, index, summary) {
-    const document = button.ownerDocument;
-    const details = document.createElement("span");
-    const name = document.createElement("strong");
-    name.textContent = layer.label;
-    const coverage = document.createElement("span");
-    const count = document.createElement("span");
-    count.setAttribute("class", "histogram-layer-count");
-    details.append(name, coverage);
-    const {counts, filterSummary} = layer;
+function describePolygonLayer({counts, filterSummary}) {
     if (filterSummary) {
-        const badge = document.createElement("span");
-        badge.className = "histogram-filter-flag";
-        badge.append(layerIcon(document, "M2 3h16l-6.4 7.6V16l-3.2 1v-6.4Z", 20), "Filtered");
-        coverage.append(badge);
-        count.textContent = counts ? `${counts.matched.toLocaleString()} of ${counts.total.toLocaleString()} polygons match` : "Count unavailable";
-        const rule = document.createElement("small");
-        rule.textContent = filterSummary;
-        details.append(rule);
-    } else {
-        count.textContent = "Whole layer" + (counts ? ` · ${counts.total.toLocaleString()} ${counts.total === 1 ? "polygon" : "polygons"}` : "");
+        const matches = counts ? `${counts.matched.toLocaleString()} of ${counts.total.toLocaleString()} polygons match` : "Count unavailable";
+        return `Filtered · ${matches} · ${filterSummary}`;
     }
-    coverage.append(count);
-    const icon = layerIcon(document, "m3 8 9-5 9 4-2 11-11 3-5-6Z", 24);
-    button.dataset.swatch = String(index % 3);
-    button.replaceChildren(icon, details);
-    if (summary) {
-        const change = document.createElement("span");
-        change.textContent = "Change";
-        button.append(change);
-        button.setAttribute("aria-label", `Change polygon layer. ${layer.label} · ${count.textContent}` +
-            (filterSummary ? " · " + filterSummary : ""));
-    } else {
-        button.append(layerIcon(document, "m3 10 4.5 4.5L17 5", 20));
-    }
+    if (!counts) return "Whole layer";
+    return `Whole layer · ${counts.total.toLocaleString()} ${counts.total === 1 ? "polygon" : "polygons"}`;
 }
 
 /** Keep histogram area controls and the requested polygon membership together across placement and results. */
@@ -84,19 +37,19 @@ export class HistogramAreaPicker {
         this.samplePolygons = samplePolygons;
         this.readLayer = readLayer;
         this.element = document.querySelector("#histogram-area-picker");
-        this.box = document.querySelector("#histogram-area-box");
-        this.polygons = document.querySelector("#histogram-area-polygons");
+        this.areaInputs = {
+            box: document.querySelector("#histogram-area-box"),
+            polygons: document.querySelector("#histogram-area-polygons"),
+            layer: document.querySelector("#histogram-area-layer"),
+        };
         this.layerChoice = document.querySelector("#histogram-polygon-layer-choice");
         this.layer = document.querySelector("#histogram-polygon-layer");
         this.scope = document.querySelector("#histogram-area-scope");
-        this.controls = document.querySelector("#histogram-area-controls");
-        this.trigger = document.querySelector("#histogram-area-layer");
-        this.list = document.querySelector("#histogram-layer-options");
         this.summary = document.querySelector("#histogram-layer-summary");
         this.current = document.querySelector("#histogram-current-sample");
-        this.help = document.querySelector("#histogram-selection-help");
-        this.selectedSummary = document.querySelector("#histogram-selected-summary");
-        this.expanded = false;
+        this.retry = document.querySelector("#histogram-area-retry");
+        /** @type {"layer"|"polygons"|null} Choice awaiting a source. The displayed sample still belongs to this.area. */
+        this.pendingArea = null;
         /** @type {PolygonLayerChoice[]} */
         this.layers = [];
         /** @type {SelectedPolygonLayer[]} */
@@ -111,56 +64,37 @@ export class HistogramAreaPicker {
         this.read = null;
         this.listeners = new AbortController();
         const options = {signal: this.listeners.signal};
-        this.box.addEventListener("click", () => this.openBox(), options);
-        this.polygons.addEventListener("click", () => this.openPolygons(this.layer.value), options);
-        this.layer.addEventListener("change", () => this.openPolygons(this.layer.value), options);
-        this.trigger.addEventListener("click", () => this.toggleList(!this.expanded), options);
-        this.summary.addEventListener("click", () => this.toggleList(true, true), options);
-        this.controls.addEventListener("keydown", event => this.navigateList(event), options);
-        document.addEventListener("click", event => {
-            if (this.expanded && !this.controls.contains(event.target)) this.toggleList(false);
+        for (const [area, radio] of Object.entries(this.areaInputs)) {
+            radio.addEventListener("change", () => {
+                if (area === this.area) {
+                    this.pendingArea = null;
+                    this.renderChoices();
+                } else if (area === "box") this.openBox();
+                else if (area === "polygons" && this.choices.length === 1) {
+                    void this.openPolygons(this.choices[0].key);
+                } else {
+                    this.pendingArea = area;
+                    this.renderChoices();
+                }
+            }, options);
+        }
+        this.layer.addEventListener("change", () => {
+            void this.openPolygons(this.layer.value, this.pendingArea ?? this.area);
+        }, options);
+        this.retry.addEventListener("click", () => this.open(), options);
+        this.element.addEventListener("keydown", event => {
+            if (event.key !== "Escape" || !this.pendingArea) return;
+            event.preventDefault();
+            event.stopPropagation();
+            this.pendingArea = null;
+            this.renderChoices();
+            this.areaInputs[this.area ?? "box"].focus();
         }, options);
         this.renderChoices();
     }
 
     /** Whether the current sample uses polygons instead of a sampling box. @return {boolean} */
     get usesPolygons() { return this.area === "polygons" || this.area === "layer"; }
-
-    /** Browse layer choices without starting a read or changing the current sample.
-     * @param {boolean} open Whether to expand the list.
-     * @param {boolean} [focus] Focus the current layer or the first enabled choice.
-     * @return {void}
-     */
-    toggleList(open, focus = false) {
-        this.expanded = open;
-        this.renderChoices();
-        if (focus) {
-            const rows = [...this.list.children];
-            (rows.find(row => row.getAttribute("aria-current") === "true") ??
-                rows.find(row => !row.disabled) ?? this.trigger).focus();
-        }
-    }
-
-    /** Move within the attached list or return to its button without leaving the histogram.
-     * @param {KeyboardEvent} event Key pressed in the sample area controls.
-     * @return {void}
-     */
-    navigateList(event) {
-        const {key, target} = event;
-        if (key === "Escape" && this.expanded) {
-            this.toggleList(false);
-            this.trigger.focus();
-        } else if (target === this.trigger && ["ArrowDown", "ArrowUp"].includes(key)) {
-            this.toggleList(true, true);
-        } else if (this.list.contains(target) && ["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) {
-            const rows = [...this.list.children].filter(row => !row.disabled);
-            const next = key === "Home" ? 0 : key === "End" ? rows.length - 1 :
-                (rows.indexOf(target) + (key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
-            rows[next].focus();
-        } else return;
-        event.preventDefault();
-        event.stopPropagation();
-    }
 
     /** Reflect a sample supplied by another map action without opening the histogram.
      * @param {"box"|"whole"|"vector"|"selectedFeatures"} method The sampling method chosen by the raster workflow.
@@ -174,7 +108,8 @@ export class HistogramAreaPicker {
         this.read = null;
         this.pendingRefresh = null;
         this.area = method === "box" ? "box" : null;
-        this.expanded = false;
+        this.pendingArea = null;
+        this.retry.hidden = true;
         this.scope.textContent = "";
         this.scope.classList.remove("visually-hidden");
         this.renderChoices();
@@ -189,15 +124,8 @@ export class HistogramAreaPicker {
         const previous = this.layers.find(layer => layer.key === this.requestedKey);
         this.layers = layers.map(layer => ({...layer}));
         this.choices = choices.filter(choice => choice.scope !== "layer");
-        const layerOptions = [{key: "", label: "Choose a polygon layer"}, ...this.choices];
-        this.layer.replaceChildren(...layerOptions.map(({key, label}) => {
-            const option = this.document.createElement("option");
-            option.value = key;
-            option.textContent = label;
-            return option;
-        }));
-        this.layer.value = this.choices.length === 1 ? this.choices[0].key : "";
-        if (!layers.length) this.expanded = false;
+        if ((this.pendingArea === "layer" && !layers.length) ||
+            (this.pendingArea === "polygons" && !this.choices.length)) this.pendingArea = null;
         if (this.area === "layer") {
             const current = this.layers.find(layer => layer.key === this.requestedKey);
             if (current && current.identity === previous.identity && current.counts?.matched !== 0) {
@@ -226,7 +154,10 @@ export class HistogramAreaPicker {
     setActive(active) {
         if (this.active === active) return;
         this.active = active;
-        if (!active && this.expanded) this.toggleList(false);
+        if (!active && this.pendingArea) {
+            this.pendingArea = null;
+            this.renderChoices();
+        }
         if (!active && this.read) {
             this.read.abort();
             this.pendingRefresh = "polygons";
@@ -245,7 +176,7 @@ export class HistogramAreaPicker {
         }
         if (this.area === "layer") void this.openPolygons(this.requestedKey, "layer");
         else if (this.area === "polygons" && this.choices.some(choice => choice.key === this.requestedKey)) void this.openPolygons(this.requestedKey);
-        else if (this.choices.length) void this.openPolygons(this.layer.value);
+        else if (this.choices.length) void this.openPolygons(this.choices.length === 1 ? this.choices[0].key : "");
         else this.openBox();
     }
 
@@ -268,9 +199,9 @@ export class HistogramAreaPicker {
         if (this.prepared) { this.clearPolygons(); this.releaseArea(this.prepared); }
         this.prepared = null;
         this.area = scope;
-        this.expanded = false;
+        this.pendingArea = null;
+        this.retry.hidden = true;
         this.pendingRefresh = null;
-        if (!layer) this.layer.value = key;
         this.requestedKey = key;
         const read = this.read = layer || selected ? new AbortController() : null;
         this.scope.classList.remove("visually-hidden");
@@ -305,66 +236,68 @@ export class HistogramAreaPicker {
             if (!read.signal.aborted) {
                 this.scope.classList.remove("visually-hidden");
                 this.scope.textContent = error.message;
+                this.retry.hidden = false;
             }
         } finally {
             if (this.read === read) this.read = null;
         }
     }
 
-    /** Present the current sample and independently expandable layer list. @return {void} */
+    /** Show the requested area and explain which polygons or box still supply the displayed results.
+     * @return {void}
+     */
     renderChoices() {
-        const layer = this.choices.find(choice => choice.key === this.layer.value);
-        const count = layer?.count ?? this.choices.reduce((total, choice) => total + choice.count, 0);
-        const label = "Selected polygons";
-        const across = !layer && this.choices.length > 1 ? ` across ${this.choices.length} layers` : "";
-        this.polygons.textContent = count ? `${label} (${count.toLocaleString()}${across})` : label;
-        this.polygons.disabled = !count;
-        this.polygons.setAttribute("aria-pressed", String(this.area === "polygons"));
-        this.box.setAttribute("aria-pressed", String(this.area === "box"));
-        this.layerChoice.hidden = this.expanded || this.area !== "polygons" || this.choices.length < 2;
-        this.help.hidden = this.expanded || !!count || this.area !== "box";
-        if (this.help.hidden) this.polygons.removeAttribute("aria-describedby");
-        else this.polygons.setAttribute("aria-describedby", "histogram-selection-help");
-        this.selectedSummary.hidden = this.expanded || this.area !== "polygons" || !layer;
-        if (!this.selectedSummary.hidden) {
-            const view = this.layers.find(choice => choice.key === layer.key);
-            const available = view?.counts?.matched;
-            const total = available == null ? "" : " of " + available.toLocaleString() + (view.filterSummary ? " matching" : "");
-            this.document.querySelector("#histogram-selected-name").textContent = layer.label;
-            this.document.querySelector("#histogram-selected-count").textContent =
-                count.toLocaleString() + total + ((available ?? count) === 1 ? " polygon selected" : " polygons selected");
+        const mode = this.pendingArea ?? this.area;
+        const selected = this.area === "polygons" && this.choices.find(choice => choice.key === this.requestedKey);
+        const count = selected ? selected.count : this.choices.reduce((total, choice) => total + choice.count, 0);
+        const across = !selected && this.choices.length > 1 ? ` across ${this.choices.length} layers` : "";
+        const {polygons, layer} = this.areaInputs;
+        polygons.setAttribute("aria-label", count ? `Selected polygons (${count.toLocaleString()}${across})` : "Selected polygons");
+        polygons.disabled = !count;
+        layer.disabled = !this.layers.length;
+        for (const [radio, help] of [[polygons, "histogram-selection-help"], [layer, "histogram-layer-help"]]) {
+            if (radio.disabled) radio.setAttribute("aria-describedby", help);
+            else radio.removeAttribute("aria-describedby");
+            radio.title = radio.disabled ? this.document.querySelector("#" + help).textContent : radio.getAttribute("aria-label") ?? "";
         }
-        this.trigger.disabled = !this.layers.length;
-        this.trigger.setAttribute("aria-pressed", String(this.area === "layer"));
-        this.trigger.setAttribute("aria-expanded", String(this.expanded));
-        this.list.hidden = !this.expanded;
-        this.summary.hidden = this.expanded || this.area !== "layer";
-        if (this.expanded) {
-            const focused = [...this.list.children].find(row => row === this.document.activeElement)?.value;
-            this.list.replaceChildren(...this.layers.map((choice, index) => {
-                const button = this.document.createElement("button");
-                button.type = "button";
-                button.value = choice.key;
-                button.disabled = choice.counts?.matched === 0;
-                button.setAttribute("aria-current", String(this.area === "layer" && this.requestedKey === choice.key));
-                renderLayerRow(button, choice, index, false);
-                button.addEventListener("click", () => {
-                    this.trigger.focus();
-                    void this.openPolygons(choice.key, "layer");
-                });
-                return button;
-            }));
-            if (focused) [...this.list.children].find(row => row.value === focused && !row.disabled)?.focus();
-        } else if (!this.summary.hidden) {
-            const index = this.layers.findIndex(choice => choice.key === this.requestedKey);
-            renderLayerRow(this.summary, this.layers[index], index, true);
-        }
-        this.current.hidden = !this.expanded || !this.area;
+        for (const [area, radio] of Object.entries(this.areaInputs)) radio.checked = area === (mode ?? "box");
+        this.element.classList.toggle("is-choosing-layer", !!this.pendingArea);
+        this.current.hidden = !this.pendingArea || !this.area;
         if (!this.current.hidden) {
             const km = this.document.querySelector("#raster-sample-window-number").value;
-            const sample = this.area === "box" ? "Sampling box" + (km ? " · " + km + " km wide" : "") : this.scope.textContent;
-            this.current.textContent = "Current sample · " + sample;
+            this.current.textContent = this.area === "box" ? `Using the ${km} km sampling box` : "Current sample · " + this.scope.textContent;
         }
+        this.layerChoice.hidden = mode !== "polygons" && mode !== "layer";
+        this.summary.hidden = true;
+        this.summary.textContent = "";
+        if (this.layerChoice.hidden) return;
+        const key = this.pendingArea ? "" : this.requestedKey;
+        const placeholder = this.document.createElement("option");
+        placeholder.textContent = "Choose polygon layer";
+        placeholder.value = "";
+        placeholder.disabled = true;
+        const choices = mode === "layer" ? this.layers : this.choices;
+        this.layer.replaceChildren(placeholder, ...choices.map(choice => {
+            const option = this.document.createElement("option");
+            option.value = choice.key;
+            option.textContent = choice.label;
+            if ("counts" in choice) {
+                option.disabled = choice.counts?.matched === 0;
+                if (choice.key !== key) option.textContent += " · " + describePolygonLayer(choice);
+            }
+            return option;
+        }));
+        this.layer.value = key;
+        const source = this.layers.find(choice => choice.key === key);
+        this.layer.title = (mode === "layer" ? source : selected)?.label ?? "";
+        if (mode === "layer" && source) this.summary.textContent = describePolygonLayer(source);
+        if (mode === "polygons" && selected && key) {
+            const available = source?.counts?.matched;
+            const total = available == null ? "" : " of " + available.toLocaleString() + (source.filterSummary ? " matching" : "");
+            this.summary.textContent = count.toLocaleString() + total +
+                ((available ?? count) === 1 ? " polygon selected" : " polygons selected");
+        }
+        this.summary.hidden = !this.summary.textContent;
     }
 
     /** Detach controls and cancel any original-feature lookup. @return {void} */

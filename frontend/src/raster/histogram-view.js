@@ -101,7 +101,10 @@ function drawRasterHistogramChart(
     const focusedMarker = focusedElement?.getAttribute("data-threshold-id");
     const focusedStatistic = focusedElement?.getAttribute("data-statistic-label");
     const { counts, edges, integerBinWidth } = statistics.histogram;
-    const plot = {left: 36, top: 28, width: width - 42, height: HISTOGRAM_PLOT_HEIGHT, bottom: 28 + HISTOGRAM_PLOT_HEIGHT};
+    // A compact panel can shorten the bars without scaling the text or changing the automatic scale.
+    const plotHeight = Number(documentContext.defaultView?.getComputedStyle?.(chart)
+        .getPropertyValue("--histogram-plot-height")) || HISTOGRAM_PLOT_HEIGHT;
+    const plot = {left: 36, top: 28, width: width - 42, height: plotHeight, bottom: 28 + plotHeight};
     const scales = histogramScales(statistics, plot.width, axes);
     const yTicks = [0, 0.5, 1];
     const yLabels = yTicks.map(fraction => formatHistogramTick(scales.yAxis.valueAt(fraction),
@@ -129,8 +132,8 @@ function drawRasterHistogramChart(
         `${provenance} band 1 histogram with ${counts.length} bins from ` +
         `${statistics.validSampleCount.toLocaleString()} valid values. ` +
         `Values range from ${formatRasterValue(statistics.sampleMinimum, valueUnit)} to ${formatRasterValue(statistics.sampleMaximum, valueUnit)}. ` +
-        `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
-        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` +
+        (statistics.percentiles ? `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
+        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` : "") +
         `Horizontal axis: ${formatRasterLabelWithUnit("Raster value", valueUnit)}${scales.offset === 0 ? "" : `, tick offset ${scales.offset}`}. ` +
         `Vertical axis: percentage of valid sampled pixels, from ${scales.yAxis.minimum} to ${scales.maximumPercent}%. ` +
         `X scale: ${scales.xAxis.scale}; Y scale: ${scales.yAxis.scale}. ` +

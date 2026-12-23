@@ -507,6 +507,25 @@ current UI.
   Verify wording from setup through results and downloads. Report evidence
   and untested cases in the PR.
 
+### Functional parity for every redesign task
+
+Require functional parity before accepting a redesign. For each affected
+workflow, including those reached through a surface being replaced, record
+the baseline revision, entry points, permitted users and observable outcome.
+Use the working application as the baseline. An omission from a mockup or
+a later redesign date never authorizes removing access.
+
+Map each capability to its retained or replacement route in the PR. Give
+a reproducible check and the observed result for each, including the way
+back to ongoing work. Use representative data to compare the same inputs,
+results, permissions and recovery before and after the change. Reuse the
+tests and browser checks above. Identify any intentional difference,
+its explicit approval and the evidence for the new behavior.
+
+Keep the working route available until its replacement is verified.
+Report missing and unverified cases as open acceptance items. A passing
+suite alone cannot establish parity.
+
 ## Check that the app gives users the right result
 
 For substantial audits, divide the work among these four roles.
@@ -625,7 +644,8 @@ Every remediation pull request must report:
 5. Whether any subsystem acquired knowledge of a sibling.
 6. Every public-contract change.
 7. Any architectural compromise or remaining coupling.
-8. The behavior and safety invariants preserved.
+8. The behavior and safety invariants preserved. For UI redesigns, include
+   the [functional parity evidence](#functional-parity-for-every-redesign-task).
 9. The exact tests, builds, formatters, linters, and checks executed.
 10. Tests that were skipped or could not be executed, with the reason.
 11. The exact commit deployed for verification, when applicable.

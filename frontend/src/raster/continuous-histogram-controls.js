@@ -2,6 +2,7 @@
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { formatHistogramMagnitude, HISTOGRAM_PLOT_HEIGHT } from "./histogram-axes.js";
 import { HistogramRangeNavigator } from "./histogram-range-navigator.js";
+import { createHistogramChoices } from "./histogram-choices.js";
 import { histogramValueRange } from "./histogram-bins.js";
 
 /** @typedef {import("./histogram-bins.js").HistogramBins} HistogramBins */
@@ -24,7 +25,7 @@ export class ContinuousHistogramControls {
         this.valueUnit = valueUnit;
         this.document = doc;
         this.enabled = true;
-        this.scaleButtons = [];
+        this.scaleInputs = [];
         this.full = statistics.histogram;
         this.total = statistics.validSampleCount;
         this.bins = this.full;
@@ -41,39 +42,36 @@ export class ContinuousHistogramControls {
     }
 
     /** Show the sample size, bin width and scale choices, including the scale selected by Auto.
-     * @return {HTMLDivElement} Chart toolbar with the current sample metadata and scale buttons.
+     * @param {string} [layer] Target layer name when comparing distributions.
+     * @param {HTMLSpanElement} [count] Live count supplied by a filterable histogram.
+     * @return {HTMLDivElement} Sample metadata and keyboard-accessible scale choices.
      */
-    createChartToolbar() {
+    createChartToolbar(layer = "", count) {
         const toolbar = this.document.createElement("div");
         toolbar.className = "histogram-chart-toolbar";
         const pixelCount = this.document.createElement("span");
         pixelCount.className = "histogram-sample-count";
-        pixelCount.textContent = `${this.total.toLocaleString()} sampled pixels · `;
-        pixelCount.append(this.binWidth);
+        pixelCount.append(count ?? `${this.total.toLocaleString()} sampled pixels`, " · ", this.binWidth);
         const group = this.document.createElement("div");
         group.className = "histogram-bar-height-scale";
-        group.setAttribute("role", "group");
-        group.setAttribute("aria-label", "Bar height scale");
         const label = this.document.createElement("span");
-        label.textContent = "Sampled pixels (%)";
-        group.append(label);
-        for (const [value, caption] of [["linear", "Linear"], ["log", "Log"], ["auto", "Auto"]]) {
-            const button = this.document.createElement("button");
-            button.type = "button";
-            button.className = "secondary-button";
-            button.value = value;
-            button.textContent = caption;
-            button.addEventListener("click", () => {
+        label.textContent = "Pixels (%)";
+        const choices = createHistogramChoices(this.document, "Bar height scale" + (layer ? " for " + layer : ""), [
+            ["linear", "Linear"], ["log", "Log"], ["auto", "Auto"],
+        ]);
+        group.append(label, choices.root);
+        this.scaleInputs = choices.inputs;
+        this.autoCaption = choices.captions[2];
+        for (const input of this.scaleInputs) {
+            input.addEventListener("change", () => {
                 if (!this.enabled) return;
-                this.state.scale = value;
+                this.state.scale = input.value;
                 this.heightAxis = this.#barHeightAxis();
-                this.#updateScaleButtons();
+                this.#updateScaleInputs();
                 this.redraw();
             });
-            this.scaleButtons.push(button);
-            group.append(button);
         }
-        this.#updateScaleButtons();
+        this.#updateScaleInputs();
         toolbar.append(pixelCount, group);
         return toolbar;
     }
@@ -81,12 +79,9 @@ export class ContinuousHistogramControls {
     /** Mark the user's choice and name the current scale when Auto is selected.
      * @return {void}
      */
-    #updateScaleButtons() {
-        for (const button of this.scaleButtons) {
-            const selected = button.value === this.state.scale;
-            button.setAttribute("aria-pressed", String(selected));
-            if (button.value === "auto") button.textContent = selected ? `Auto (${this.heightAxis.scale})` : "Auto";
-        }
+    #updateScaleInputs() {
+        for (const input of this.scaleInputs) input.checked = input.value === this.state.scale;
+        if (this.autoCaption) this.autoCaption.textContent = this.state.scale === "auto" ? `Auto (${this.heightAxis.scale})` : "Auto";
     }
 
     /** Fit bar heights to the displayed bins using percentages of the full sample.
@@ -181,7 +176,7 @@ export class ContinuousHistogramControls {
     #display(bins) {
         this.bins = bins;
         this.heightAxis = this.#barHeightAxis();
-        this.#updateScaleButtons();
+        this.#updateScaleInputs();
         this.valueAxis = createHistogramAxis({...bins, total: this.total});
         this.#showCountStatus();
         this.redraw();
@@ -212,7 +207,7 @@ export class ContinuousHistogramControls {
     setEnabled(enabled) {
         const resume = enabled && !this.enabled;
         this.enabled = enabled;
-        for (const button of this.scaleButtons) button.disabled = !enabled;
+        for (const input of this.scaleInputs) input.disabled = !enabled;
         this.navigator.setEnabled(enabled);
         if (!enabled) this.#cancel();
         if (resume) this.#select();

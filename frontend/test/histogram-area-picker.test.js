@@ -6,6 +6,16 @@ import {FeatureSelectionAnalysis} from "../src/vector/selection-analysis.js";
 import {resolveVisitorControls} from "../src/visitor-controls.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
+/** Commit a choice in the polygon source dropdown.
+ * @param {EventTarget & {value:string}} select Polygon layer field.
+ * @param {string} value Option to choose.
+ * @return {void}
+ */
+function chooseOption(select, value) {
+    select.value = value;
+    select.dispatchEvent(new Event("change"));
+}
+
 test("the histogram opens on original polygons, switches areas and defaults to a box for lines or an empty selection", async t => {
     const document = new FakeRasterControlDocument();
     const get = document.getElementById = id => document.querySelector("#" + id);
@@ -30,45 +40,62 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(areas.at(-1), "box");
     assert.equal(get("histogram-area-polygons").disabled, true);
     assert.equal(get("histogram-area-layer").disabled, false);
-    const trigger = get("histogram-area-layer"), list = get("histogram-layer-options");
-    trigger.dispatchEvent(new Event("click"));
-    assert.equal(trigger.getAttribute("aria-expanded"), "true");
-    assert.equal(list.children.length, 2, "only polygon layers appear without a selection");
-    assert.equal(list.children[0].querySelector("small").textContent, 'region equals "Andes"');
-    assert.equal(list.children[0].querySelector(".histogram-layer-count").textContent, "8 of 42 polygons match");
-    assert.equal(list.children[1].querySelector(".histogram-layer-count").textContent, "Whole layer · 36 polygons");
+    const box = get("histogram-area-box"), polygons = get("histogram-area-polygons");
+    const layerOption = get("histogram-area-layer"), list = get("histogram-polygon-layer");
+    assert.equal(box.checked, true);
+    get("raster-sample-window-number").value = "68";
+    layerOption.dispatchEvent(new Event("change"));
+    assert.equal(get("histogram-polygon-layer-choice").hidden, false);
+    assert.equal(list.value, "", "the current sample does not imply a layer choice");
+    assert.deepEqual(list.children.map(option => option.value), ["", "Parcels", "Basins"], "only polygon layers appear");
+    assert.match(list.children[1].textContent, /8 of 42 polygons match · region equals "Andes"/);
+    assert.match(list.children[2].textContent, /Whole layer · 36 polygons/);
+    assert.equal(get("histogram-current-sample").textContent, "Using the 68 km sampling box");
     assert.equal(samples.length, 0, "browsing layers keeps the sampling box");
-    trigger.dispatchEvent(new Event("click"));
+    assert.deepEqual(areas, ["box"]);
+    assert.equal(layerOption.checked, true);
+    assert.equal(box.checked, false);
+    get("histogram-area-picker").dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
+    assert.equal(document.activeElement, box);
+    assert.equal(box.checked, true);
+    assert.equal(layerOption.checked, false);
+    assert.deepEqual(areas, ["box"], "cancelling a pending choice retains the sample");
+    layerOption.dispatchEvent(new Event("change"));
+    box.dispatchEvent(new Event("change"));
+    assert.equal(get("histogram-polygon-layer-choice").hidden, true);
     const observations = [1, 5].map(id => ({sourceId: "Parcels", layerLabel: "Parcels", featureId: String(id), properties: {}}));
     const selection = {...layers[0].selection, filter: {featureIds: ["1", "5"]}};
     features.setSample({state: "ready", method: "lasso", sourceId: "Parcels", observations, selection});
     picker.open();
     await nextTurn();
     assert.equal(areas.at(-1), "polygons");
-    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (2)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (2)");
     assert.deepEqual(samples.at(-1), {selection, label: "Parcels · 2 polygons combined"});
-    assert.equal(get("histogram-selected-count").textContent, "2 of 8 matching polygons selected");
-    trigger.dispatchEvent(new Event("click"));
+    assert.equal(get("histogram-layer-summary").textContent, "2 of 8 matching polygons selected");
+    assert.equal(polygons.checked, true);
+    assert.equal(list.value, "Parcels");
+    layerOption.dispatchEvent(new Event("change"));
     assert.equal(samples.length, 1);
-    list.children[0].dispatchEvent(new Event("click"));
+    assert.equal(list.value, "", "a selection is distinct from the entire layer");
+    chooseOption(list, "Parcels");
     await nextTurn();
-    assert.equal(trigger.getAttribute("aria-expanded"), "false");
-    assert.equal(trigger.getAttribute("aria-pressed"), "true");
-    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (2)");
+    assert.equal(get("histogram-current-sample").hidden, true);
+    assert.equal(layerOption.checked, true);
+    assert.equal(get("histogram-layer-summary").textContent, 'Filtered · 8 of 42 polygons match · region equals "Andes"');
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (2)");
     assert.deepEqual(samples.at(-1), {selection: layers[0].selection, label: "Parcels · 8 matching polygons combined"});
     features.setSample({state: "empty", method: "lasso", observations: []});
     assert.equal(get("histogram-area-polygons").disabled, true);
-    assert.equal(trigger.getAttribute("aria-pressed"), "true", "clearing a lasso retains an explicit layer");
+    assert.equal(layerOption.checked, true, "clearing a lasso retains an explicit layer");
     features.setSample({state: "ready", method: "lasso", sourceId: "Parcels", observations, selection});
     assert.equal(samples.length, 2, "changing selected features does not reload the layer histogram");
-    get("histogram-layer-summary").dispatchEvent(new Event("click"));
-    assert.equal(list.children[0].getAttribute("aria-current"), "true");
-    list.children[1].dispatchEvent(new Event("click"));
+    assert.equal(list.value, "Parcels");
+    chooseOption(list, "Basins");
     await nextTurn();
     assert.deepEqual(samples.at(-1), {selection: layers[1].selection, label: "Basins · Whole layer · 36 polygons combined"});
-    get("histogram-area-box").dispatchEvent(new Event("click"));
-    assert.equal(get("histogram-area-box").getAttribute("aria-pressed"), "true");
-    get("histogram-area-polygons").dispatchEvent(new Event("click"));
+    box.dispatchEvent(new Event("change"));
+    assert.equal(box.checked, true);
+    polygons.dispatchEvent(new Event("change"));
     await nextTurn();
     assert.deepEqual(samples.at(-1).selection, selection);
     features.setSample({state: "ready", method: "lasso", sourceId: "Streams", selection: layers[2].selection,
@@ -87,7 +114,7 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     assert.equal(areas.at(-1), "polygons");
     assert.equal(get("histogram-polygon-layer-choice").hidden, false);
     assert.equal(reads.length, 0, "a mixed point pick first asks which polygon layer to use");
-    assert.equal(get("histogram-area-polygons").textContent, "Selected polygons (3 across 2 layers)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (3 across 2 layers)");
     get("histogram-polygon-layer").value = "Basins";
     get("histogram-polygon-layer").dispatchEvent(new Event("change"));
     await nextTurn();
@@ -114,12 +141,14 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
         selection: {...selection, featureIds: ["west", "east"]}, featureCounts: {total: 3, matched: 2}}]);
     features.setSample({method: "click", state: "empty", observations: []});
     const polygons = document.getElementById("histogram-area-polygons");
-    const trigger = document.getElementById("histogram-area-layer");
+    const layerOption = document.getElementById("histogram-area-layer");
     assert.equal(polygons.disabled, true, "committing a drawing does not select features");
-    assert.equal(trigger.disabled, false, "committing a nonempty drawing makes it available");
-    trigger.dispatchEvent(new Event("click"));
+    assert.equal(layerOption.disabled, false, "committing a nonempty drawing makes it available");
+    layerOption.dispatchEvent(new Event("change"));
     assert.equal(samples.length, 0, "even one drawing requires a choice");
-    document.getElementById("histogram-layer-options").firstElementChild.dispatchEvent(new Event("click"));
+    const source = document.getElementById("histogram-polygon-layer");
+    assert.equal(source.value, "");
+    chooseOption(source, "survey");
     await nextTurn();
     assert.deepEqual(samples.at(-1).featureIds, ["west", "east"]);
     assert.equal(document.getElementById("histogram-area-scope").textContent, "Survey · 2 matching polygons combined");
@@ -127,13 +156,13 @@ test("committed drawing polygons can be sampled before a pick and a lasso uses o
         observations: [{sourceId: "survey", layerLabel: "Survey", featureId: "east", properties: {}}]});
     await picker.openPolygons("survey");
     assert.deepEqual(samples.at(-1).featureIds, ["east"]);
-    assert.equal(polygons.textContent, "Selected polygons (1)");
+    assert.equal(polygons.getAttribute("aria-label"), "Selected polygons (1)");
     picker.setActive(true);
     features.setSample({method: "click", state: "empty", observations: []});
     assert.equal(picker.usesPolygons, false, "an empty pick leaves committed drawings available for an explicit choice");
     features.setSample({method: "lasso", state: "empty", observations: []});
     assert.equal(polygons.disabled, true, "an empty lasso cannot silently expand to the whole drawing");
-    assert.equal(trigger.disabled, false, "the drawing still allows an explicit layer choice");
+    assert.equal(layerOption.disabled, false, "the drawing still allows an explicit layer choice");
 });
 
 test("zero matches, changed predicates and late layer reads cannot sample the whole layer", async t => {
@@ -148,17 +177,17 @@ test("zero matches, changed predicates and late layer reads cannot sample the wh
     const layer = {key: "countries", label: "Countries", filterSummary: 'iso3 equals "PER"', selection,
         identity: JSON.stringify(selection), counts: null};
     const empty = {...layer, identity: "empty", counts: {matched: 0, total: 253}};
-    const trigger = document.querySelector("#histogram-area-layer");
-    const list = document.querySelector("#histogram-layer-options");
+    const layerOption = document.querySelector("#histogram-area-layer");
+    const list = document.querySelector("#histogram-polygon-layer");
     picker.setActive(true);
     picker.setChoices([], [empty]);
     picker.open();
-    trigger.dispatchEvent(new Event("click"));
-    assert.equal(list.firstElementChild.disabled, true);
-    assert.equal(list.firstElementChild.querySelector(".histogram-layer-count").textContent, "0 of 253 polygons match");
+    layerOption.dispatchEvent(new Event("change"));
+    assert.equal(list.children[1].disabled, true);
+    assert.match(list.children[1].textContent, /0 of 253 polygons match/);
     picker.setChoices([], [layer]);
     assert.equal(reads.length, 0);
-    list.firstElementChild.dispatchEvent(new Event("click"));
+    chooseOption(list, "countries");
     assert.equal(reads[0].selection, selection);
     picker.setChoices([], [empty]);
     assert.equal(reads[0].signal.aborted, true);
@@ -167,13 +196,12 @@ test("zero matches, changed predicates and late layer reads cannot sample the wh
     assert.deepEqual(samples, []);
     assert.equal(picker.usesPolygons, false);
     picker.setChoices([], [layer]);
-    trigger.dispatchEvent(new Event("click"));
-    list.firstElementChild.dispatchEvent(new Event("click"));
+    layerOption.dispatchEvent(new Event("change"));
+    chooseOption(list, "countries");
     reads[1].resolve({selection, matched: 1, total: 253});
     await nextTurn();
     assert.deepEqual(samples, [selection]);
-    assert.equal(document.querySelector("#histogram-layer-summary").querySelector(".histogram-layer-count").textContent,
-        "1 of 253 polygons match");
+    assert.match(document.querySelector("#histogram-layer-summary").textContent, /1 of 253 polygons match/);
     picker.setActive(false);
     picker.setChoices([], [{...layer, identity: "all", filterSummary: "", counts: {matched: 253, total: 253}}]);
     assert.equal(areas.at(-1), "polygons", "editing the filter stays in the filter editor");
@@ -184,7 +212,7 @@ test("zero matches, changed predicates and late layer reads cannot sample the wh
     assert.deepEqual(samples, [selection], "returning cannot automatically sample all countries");
     picker.setChoices([], []);
     assert.deepEqual(releases, [selection]);
-    assert.equal(trigger.disabled, true);
+    assert.equal(layerOption.disabled, true);
     assert.equal(picker.usesPolygons, false);
 });
 
@@ -213,7 +241,10 @@ test("a late or failed picked-feature lookup cannot replace another area or reop
     pending[2].reject(new Error("Original feature lookup failed."));
     await nextTurn();
     assert.match(document.querySelector("#histogram-area-scope").textContent, /Original feature lookup failed/);
-    picker.open();
+    const retry = document.querySelector("#histogram-area-retry");
+    assert.equal(retry.hidden, false);
+    retry.dispatchEvent(new Event("click"));
+    assert.equal(retry.hidden, true);
     pending[3].resolve("current membership");
     await nextTurn();
     assert.deepEqual(samples, ["current membership"]);

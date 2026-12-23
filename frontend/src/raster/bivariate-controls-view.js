@@ -1,6 +1,7 @@
 /** Focused presentation for bivariate map controls and paired histograms. */
 import { lab } from "d3";
 import { createChartTooltip } from "../charts/chart-presentation.js";
+import { clearRasterHistogramChart, renderRasterHistogramChart } from "./histogram-view.js";
 import { createHistogramAxis } from "./histogram-axis-scale.js";
 import { PairedHistogramControls } from "./paired-histogram-controls.js";
 import { requireRasterControl } from "./required-control.js";
@@ -17,7 +18,7 @@ import {
 import { formatHistogramBinRange, formatHistogramMagnitude } from "./histogram-axes.js";
 import { appendHistogramThresholdMarkers } from "./histogram-threshold-markers.js";
 import { formatRasterLabelWithUnit, formatRasterValue } from "./value-format.js";
-import { clampHistogramPercentileInput } from "./percentile-slider-input.js";
+import { HistogramPercentileBar, PERCENTILE_LABELS } from "./percentile-slider-input.js";
 
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
 const LEGEND_GRID_SIZE = 12;
@@ -220,6 +221,26 @@ export class BivariateRasterControlsView {
             documentContext,
             "#raster-comparison-mode"
         );
+        this.single = documentContext.querySelector("#histogram-1d");
+        this.paired = documentContext.querySelector("#histogram-2d");
+        this.singleResults = documentContext.querySelector("#histogram-1d-results");
+        const tabs = [this.single, this.paired];
+        for (const [index, tab] of tabs.entries()) {
+            tab?.addEventListener("keydown", event => {
+                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                event.preventDefault();
+                const next = tabs[event.key === "Home" ? 0 : event.key === "End" ? 1 : 1 - index];
+                if (next && !next.disabled) next.focus({preventScroll: true});
+            });
+        }
+        this.single?.addEventListener("click", () => { if (this.mode.checked) this.mode.click(); });
+        this.paired?.addEventListener("click", () => { if (!this.mode.checked) this.mode.click(); });
+        this.compare = documentContext.querySelector("#compare-paired");
+        this.distributions = documentContext.querySelector("#paired-distributions");
+        this.compare?.addEventListener("click", () => {
+            this.showMarginals = this.distributions.hidden;
+            this.#presentDistributions();
+        });
         this.axisPicker = requireRasterControl(documentContext, "#raster-bivariate-axes");
         this.xRaster = requireRasterControl(documentContext, "#raster-bivariate-x");
         this.yRaster = requireRasterControl(documentContext, "#raster-bivariate-y");
@@ -309,26 +330,18 @@ export class BivariateRasterControlsView {
         this.rangePreviews = { x: null, y: null };
         this.thresholdMarkers = null;
         this.statisticsIsCurrent = false;
-        this.rangeControls = Object.fromEntries(["x", "y"].map((axis) => [axis, {
-            label: requireRasterControl(documentContext, `#bivariate-${axis}-range-label`),
-            inputs: Object.fromEntries(["lower", "middle", "upper"].map((name) => [
-                name, requireRasterControl(documentContext, `#bivariate-${axis}-${name}`),
-            ])),
-            values: Object.fromEntries(["lower", "middle", "upper"].map((name) => [
-                name, requireRasterControl(documentContext, `#bivariate-${axis}-${name}-value`),
-            ])),
-            status: requireRasterControl(documentContext, `#bivariate-${axis}-range-status`),
-            rescale: requireRasterControl(documentContext, `#match-bivariate-${axis}-percentiles`),
-            /**
-             * Clamp this axis's edited slider before reporting its accepted values.
-             * @param {Event} event Native slider input or matching-checkbox change.
-             * @return {void}
-             */
-            onInput: (event) => {
-                clampHistogramPercentileInput(this.rangeControls[axis].inputs, event.currentTarget);
-                this.handlers?.onBivariatePercentileInput(axis);
-            },
-        }]));
+        this.rangeControls = Object.fromEntries(["x", "y"].map(axis => {
+            const bar = new HistogramPercentileBar(documentContext, axis);
+            requireRasterControl(documentContext, `#bivariate-${axis}-percentiles`).replaceChildren(bar.root);
+            return [axis, {
+                bar,
+                label: requireRasterControl(documentContext, `#bivariate-${axis}-range-label`),
+                status: requireRasterControl(documentContext, `#bivariate-${axis}-range-status`),
+                rescale: requireRasterControl(documentContext, `#match-bivariate-${axis}-percentiles`),
+                /** Report edits only for this axis. @return {void} */
+                onInput: () => this.handlers?.onBivariatePercentileInput(axis),
+            }];
+        }));
         this.cells = new Map();
         this.activeCell = null;
         this.statistics = null;
@@ -376,9 +389,7 @@ export class BivariateRasterControlsView {
         this.swapButton.addEventListener("click", this.boundSwap);
         this.retryButton.addEventListener("click", this.boundRetry);
         for (const controls of Object.values(this.rangeControls)) {
-            for (const input of Object.values(controls.inputs)) {
-                input.addEventListener("input", controls.onInput);
-            }
+            controls.bar.bind(controls.onInput);
             controls.rescale.addEventListener("change", controls.onInput);
         }
     }
@@ -396,9 +407,7 @@ export class BivariateRasterControlsView {
         this.swapButton.removeEventListener("click", this.boundSwap);
         this.retryButton.removeEventListener("click", this.boundRetry);
         for (const controls of Object.values(this.rangeControls)) {
-            for (const input of Object.values(controls.inputs)) {
-                input.removeEventListener("input", controls.onInput);
-            }
+            controls.bar.unbind();
             controls.rescale.removeEventListener("change", controls.onInput);
         }
         this.handlers = null;
@@ -411,8 +420,7 @@ export class BivariateRasterControlsView {
      */
     readPercentiles(axis) {
         const controls = this.rangeControls[axis];
-        return { ...Object.fromEntries(Object.entries(controls.inputs)
-            .map(([name, input]) => [name, Number(input.value)])), rescale: controls.rescale.checked };
+        return { ...controls.bar.read(), rescale: controls.rescale.checked };
     }
 
     /**
@@ -426,19 +434,30 @@ export class BivariateRasterControlsView {
     renderPercentiles(axis, state) {
         const controls = this.rangeControls[axis];
         const percentiles = state.settings;
-        for (const name of ["lower", "middle", "upper"]) {
-            if (controls.inputs[name].value !== String(percentiles[name])) controls.inputs[name].value = String(percentiles[name]);
-            controls.inputs[name].disabled = !state.available;
-            controls.inputs[name].setAttribute("aria-invalid", String(state.invalid));
-            const text = `${percentiles[name]}% ≈ ${state.values?.[name] ?? "—"}`;
-            controls.values[name].textContent = text;
-            controls.inputs[name].setAttribute("aria-valuetext", text);
-        }
+        controls.bar.render(percentiles, state.values, state.available, state.invalid);
         controls.status.textContent = state.message;
         controls.rescale.checked = percentiles.rescale;
         controls.rescale.disabled = !percentiles.rescale && !state.applicable;
         this.rangePreviews[axis] = state.applicable ? state.range ?? null : null;
         this.#renderThresholdMarkers();
+    }
+
+    /** Select the requested histogram tab without switching modes on keyboard focus.
+     * @return {void}
+     */
+    #showAxes() {
+        const paired = this.mode.checked;
+        this.axisPicker.hidden = !paired;
+        if (this.singleResults) this.singleResults.hidden = paired;
+        if (this.single) {
+            this.single.setAttribute("aria-selected", String(!paired));
+            this.single.tabIndex = paired ? -1 : 0;
+        }
+        if (this.paired) {
+            this.paired.setAttribute("aria-selected", String(paired));
+            this.paired.tabIndex = paired ? 0 : -1;
+            this.paired.disabled = this.mode.disabled;
+        }
     }
 
     /**
@@ -451,13 +470,13 @@ export class BivariateRasterControlsView {
      */
     setAvailability(choices, keys, guidance) {
         const canEnter = keys.length === 2;
-        this.root.hidden = choices.length < 2;
+        this.root.hidden = false;
         this.mode.disabled = !canEnter;
         if (!canEnter) this.mode.checked = false;
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
         this.root.title = guidance;
         this.status.textContent = guidance;
-        this.status.classList.toggle("visually-hidden", canEnter);
+        this.status.classList.toggle("visually-hidden", canEnter || choices.length < 2);
         // Keep a native menu open during unrelated map updates.
         const signature = JSON.stringify([choices, keys]);
         if (signature === this.axisSignature) return;
@@ -478,6 +497,9 @@ export class BivariateRasterControlsView {
                 return option;
             }));
             menu.value = keys[index] ?? "";
+            // A native menu can change before the viewer accepts the new pair.
+            if (canEnter) menu.dataset.histogramKey = keys[index];
+            else delete menu.dataset.histogramKey;
         }
     }
 
@@ -489,7 +511,7 @@ export class BivariateRasterControlsView {
         if (placingBox === this.placingBox) return;
         this.placingBox = placingBox;
         this.mode.checked = !this.panel.hidden;
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
     }
 
     /** @return {boolean} Whether the user chose a paired histogram for the square about to be placed. */
@@ -505,7 +527,7 @@ export class BivariateRasterControlsView {
      */
     renderMode(state) {
         if (!this.placingBox || !this.panel.hidden || state.active) this.mode.checked = state.active;
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
         this.panel.hidden = !state.active;
         this.statisticsPanel.hidden = !state.active;
         if (!state.active) {
@@ -541,6 +563,7 @@ export class BivariateRasterControlsView {
     setStatisticsLoading(message) {
         this.#clearZoom();
         this.statisticsIsCurrent = false;
+        this.#presentDistributions();
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
         this.statisticsStatus.textContent = message;
@@ -558,6 +581,7 @@ export class BivariateRasterControlsView {
     renderStatisticsError(error, canRetry) {
         this.#clearZoom();
         this.statisticsIsCurrent = false;
+        this.#presentDistributions();
         this.rangePreviews = { x: null, y: null };
         this.#renderThresholdMarkers();
         this.statisticsStatus.textContent = error.message;
@@ -1102,24 +1126,18 @@ export class BivariateRasterControlsView {
         this.histogram.replaceChildren(...children, this.thresholdMarkers);
         const tooltip = createChartTooltip(this.documentContext, this.histogram);
         this.#renderThresholdMarkers(focusedThresholdId);
+        this.#presentDistributions();
         this.histogram.setAttribute("aria-label", summary);
         this.histogram.removeAttribute("aria-busy");
         this.histogram.removeAttribute("hidden");
-        this.histogramSummary.textContent =
-            this.inView ? `Most common bin · ${this.#compactCellDescription(
-                highest.xBin,
-                highest.yBin,
-                highest.count
-            )}` : "No paired pixels in these ranges. Expand a range or reset both axes.";
-        this.statisticsStatus.textContent =
-            (histogram === this.zoom.sample.histogram ? "" : this.inView.toLocaleString() + " of ") +
-            `${statistics.pairedSampleCount.toLocaleString()} paired pixels · ` +
-            `${statistics.approximate ? "approximate" : "exact"}`;
+        this.histogramSummary.textContent = this.inView ? "" :
+            "No paired pixels in these ranges. Expand a range or reset both axes.";
+        this.statisticsStatus.textContent = "";
         this.retryButton.hidden = true;
     }
 
     /**
-     * Draw committed or draft L/M/U stops on the two marginal histograms.
+     * Draw committed or draft L/M/H stops on the two marginal histograms.
      * Replaces only the marker group so slider previews preserve the plot's
      * hover, keyboard focus, and sampled-cell state. Drafts are shown only
      * while the disclosure is open and the paired sample is current.
@@ -1146,8 +1164,9 @@ export class BivariateRasterControlsView {
                 "data-threshold-axis": axis,
                 "data-threshold-mode": preview === null ? "committed" : "preview",
             });
-            const markers = [["minimum", "L", "Lower"], ["midpoint", "M", "Middle"], ["maximum", "U", "Upper"]]
-                .flatMap(([name, label, description]) => {
+            const markers = [["minimum", "lower"], ["midpoint", "middle"], ["maximum", "upper"]]
+                .flatMap(([name, stop]) => {
+                    const description = PERCENTILE_LABELS[stop];
                     const value = range[name];
                     const rawFraction = displayAxis.position(value);
                     if (!Number.isFinite(rawFraction)) return [];
@@ -1156,7 +1175,7 @@ export class BivariateRasterControlsView {
                         ? HISTOGRAM_PLOT_X + fraction * HISTOGRAM_PLOT_SIZE
                         : HISTOGRAM_PLOT_Y + (1 - fraction) * HISTOGRAM_PLOT_SIZE;
                     return [{
-                        id: name, label, position, value, color: style[`${name}Color`],
+                        id: name, label: description[0], position, value, color: style[`${name}Color`],
                         description: `${description} threshold for ${this.labels[`${axis}Label`]} (${axis.toUpperCase()}) at ${formatRasterValue(value, this.labels[`${axis}Unit`])}`,
                     }];
                 });
@@ -1217,6 +1236,7 @@ export class BivariateRasterControlsView {
         this.#clearZoom();
         this.statistics = null;
         this.statisticsIsCurrent = false;
+        this.#presentDistributions();
         this.rangePreviews = { x: null, y: null };
         this.thresholdMarkers = null;
         this.labels = null;
@@ -1229,6 +1249,35 @@ export class BivariateRasterControlsView {
         this.histogramSummary.textContent = "";
         this.statisticsStatus.textContent = "";
         this.retryButton.hidden = true;
+    }
+
+    /** Draw the two marginals using the same window, denominator and styles as the paired plot.
+     * @return {void}
+     */
+    #presentDistributions() {
+        if (!this.compare) return;
+        this.compare.hidden = !this.statisticsIsCurrent || !this.inView;
+        if (this.compare.hidden) this.showMarginals = false;
+        this.distributions.hidden = !this.showMarginals;
+        this.compare.dataset.comparing = String(Boolean(this.showMarginals));
+        this.compare.textContent = this.showMarginals ? "Back to 2D histogram" : "Compare side by side";
+        for (const axis of ["x", "y"]) {
+            const chart = this.documentContext.querySelector("#distribution-" + axis);
+            clearRasterHistogramChart(chart);
+            if (this.distributions.hidden) continue;
+            const sample = this.statistics;
+            this.documentContext.querySelector("#distribution-" + axis + "-title").textContent =
+                axis.toUpperCase() + " · " + this.labels[axis + "Label"];
+            renderRasterHistogramChart(chart, {
+                histogram: {
+                    counts: sample.histogram[axis + "MarginalCounts"],
+                    edges: sample.histogram[axis + "Edges"],
+                },
+                validSampleCount: sample.pairedSampleCount, estimated: sample.approximate,
+                sampleMinimum: sample[axis + "Minimum"], sampleMaximum: sample[axis + "Maximum"],
+            }, this.labels[axis + "Style"], this.documentContext, this.labels[axis + "Unit"], [],
+            {x: this.axes[axis], y: this.axes[axis + "Frequency"]});
+        }
     }
 
     /**
@@ -1348,7 +1397,7 @@ export class BivariateRasterControlsView {
 
     /** Apply the comparison choice to the open result, or leave it staged until placement. @return {void} */
     #handleModeChange() {
-        this.axisPicker.hidden = !this.mode.checked;
+        this.#showAxes();
         if (this.placingBox && this.panel.hidden) return;
         this.handlers?.onBivariateModeChange(this.mode.checked ? "bivariate" : "overlay");
     }

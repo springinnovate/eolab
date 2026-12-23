@@ -123,6 +123,7 @@ function bindPanelActivity(doc, app) {
 /**
  * @typedef {Object} EomapLayoutDependencies
  * @property {() => void} invalidateMapSize Notifies the map after transitions.
+ * @property {(open:boolean)=>void} [onCatalogChange] Coordinate visits when Add data opens or closes.
  * @property {(visible:boolean)=>void} [onPanelVisibility] Position controls that must remain available outside the closed panel.
  * @property {Document} [documentContext=globalThis.document] Layout document.
  * @property {(callback: () => void, delay: number) => *} [schedule]
@@ -152,6 +153,7 @@ export class EomapLayoutController {
     constructor({
         invalidateMapSize,
         onPanelVisibility,
+        onCatalogChange,
         documentContext = globalThis.document,
         schedule = globalThis.setTimeout.bind(globalThis),
         allowAddData = true,
@@ -168,6 +170,7 @@ export class EomapLayoutController {
         }
         this.invalidateMapSize = invalidateMapSize;
         this.onPanelVisibility = onPanelVisibility;
+        this.onCatalogChange = onCatalogChange;
         this.documentContext = documentContext;
         this.schedule = schedule;
         this.allowAddData = allowAddData;
@@ -236,7 +239,8 @@ export class EomapLayoutController {
         this.layersHeading = requireLayoutElement(documentContext, "#map-layers-heading");
         this.layersRegion = requireLayoutElement(documentContext, "#eomap-map-layers-region");
         this.catalogOpen = false;
-        this.boundCatalogToggle = () => this.#setCatalogOpen(!this.catalogOpen);
+        this.layerInspection = false;
+        this.boundCatalogToggle = () => this.#setCatalogOpen(this.catalogRegion.hidden);
         this.boundCloseCatalog = () => this.#setCatalogOpen(false);
         this.catalogToggle.addEventListener("click", this.boundCatalogToggle);
         this.closeCatalog.addEventListener("click", this.boundCloseCatalog);
@@ -462,14 +466,32 @@ export class EomapLayoutController {
         this.closeCatalog.removeEventListener("click", this.boundCloseCatalog);
     }
 
+    /** Place the inspected copy next to its layer row without changing the saved Add data choice.
+     * @param {boolean} visible Whether a layer or its related source is visible.
+     * @return {void}
+     */
+    setLayerInspection(visible) {
+        this.layerInspection = visible;
+        if (this.catalogOpen) this.#synchronizeWorkspacePresentation();
+    }
+
+    /** Restore room for a requested tool without losing the current search.
+     * @return {void}
+     */
+    showTools() {
+        this.appElement.classList.toggle("is-browsing-catalog", false);
+    }
+
     /** Toggle Add data without replacing the layer list or rebuilding either column.
      * @param {boolean} open Whether to display the source browser.
      * @return {void}
      */
     #setCatalogOpen(open) {
-        if (this.dataPanelLocked || !this.allowAddData || open === this.catalogOpen) return;
+        const catalogVisible = !this.catalogRegion.hidden;
+        if (this.dataPanelLocked || !this.allowAddData || open === catalogVisible) return;
         if (!this.allowMapContents && !open) return;
         this.catalogOpen = open;
+        this.onCatalogChange?.(open);
         this.#synchronizeWorkspacePresentation();
         this.#scheduleMapInvalidation();
         this.workspaceStorage?.write(JSON.stringify({catalogOpen: open, mapLayersOpen: this.allowMapContents}));
@@ -480,20 +502,22 @@ export class EomapLayoutController {
      * @return {void}
      */
     #synchronizeWorkspacePresentation() {
+        const showCatalog = this.catalogOpen && !this.layerInspection;
         const focused = this.documentContext.activeElement;
         const lostFocus = (!this.allowAddData && focused === this.catalogToggle) ||
-            (!this.catalogOpen && (this.catalogRegion.contains(focused) || focused === this.closeCatalog)) ||
+            (!showCatalog && (this.catalogRegion.contains(focused) || focused === this.closeCatalog)) ||
             (!this.allowMapContents && (this.layersRegion.contains(focused) || focused === this.layersHeading));
         this.catalogToggle.hidden = this.catalogToggle.disabled = !this.allowAddData;
-        this.catalogToggle.setAttribute("aria-expanded", String(this.catalogOpen));
-        this.closeCatalog.hidden = !this.catalogOpen || !this.allowMapContents;
-        this.catalogRegion.inert = !this.catalogOpen;
-        this.catalogRegion.hidden = !this.catalogOpen;
-        this.catalogRegion.setAttribute("aria-hidden", String(!this.catalogOpen));
+        this.catalogToggle.setAttribute("aria-expanded", String(showCatalog));
+        this.closeCatalog.hidden = !showCatalog || !this.allowMapContents;
+        this.catalogRegion.inert = !showCatalog;
+        this.catalogRegion.hidden = !showCatalog;
+        this.catalogRegion.setAttribute("aria-hidden", String(!showCatalog));
         this.layersHeading.hidden = this.layersRegion.hidden = !this.allowMapContents;
         this.layersRegion.setAttribute("aria-hidden", String(!this.allowMapContents));
         this.appElement.classList.toggle("is-expanded-map-layers-workspace", this.allowMapContents);
-        this.appElement.classList.toggle("is-expanded-catalog-workspace", this.catalogOpen);
+        this.appElement.classList.toggle("is-expanded-catalog-workspace", showCatalog);
+        this.appElement.classList.toggle("is-browsing-catalog", showCatalog);
         if (lostFocus) {
             const target = this.allowAddData ? this.catalogToggle : this.allowMapContents ? this.layersHeading : this.mapElement;
             const showOpener = this.controlPanelIsCollapsed && (this.allowAddData || this.allowMapContents);
@@ -630,7 +654,7 @@ export class EomapLayoutController {
         }
         if (!this.controlPanelIsCollapsed && this.controlPanelElement.contains(focusedElement)) {
             keyboardEvent.preventDefault();
-            if (this.catalogOpen && this.allowMapContents && !this.dataPanelLocked) this.#setCatalogOpen(false);
+            if (!this.catalogRegion.hidden && this.allowMapContents && !this.dataPanelLocked) this.#setCatalogOpen(false);
             else this.setControlPanelCollapsed(true);
         }
     }

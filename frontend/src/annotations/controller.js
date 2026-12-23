@@ -590,6 +590,7 @@ export class AnnotationController {
                 canShowAsReference: true,
                 legend: this.layerLegend(layer),
                 requestRemoval: remove => this.isPersonalDrawing(layer) ? remove() : controls.requestRemoval(remove),
+                canRemoveTogether: () => this.isPersonalDrawing(layer) || !controls.needsRemovalDecision(),
                 canFilter: true, detailsControl: controls.viewPolygons, primaryControl: controls.cardActions,
                 filterActive: layer.filter.enabled && !!layer.filter.rules.length,
                 filterStatus: this.clearedFilterLayerIds.has(layer.id) ? "Saved filter cleared—all polygons included" : (layer.filter.enabled && layer.filter.rules.length)

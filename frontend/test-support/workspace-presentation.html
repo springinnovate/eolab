@@ -12,11 +12,15 @@
     import L from "leaflet";
     import "leaflet/dist/leaflet.css";
     import { addBottomLeftMapButton, createSingleWorldMap } from "../src/map.js";
+    import { addMapPlaceSearch } from "../src/map-place-search.js";
     import { addMapCoordinateGuide } from "../src/map-coordinate-guide.js";
     import { initializeAskWindow } from "../src/ask-window.js";
     import "../src/ask-panel.css";
     import { addMapRenderStatus } from "../src/map-layers/map-render-status.js";
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
+    import { BivariateRasterControlsView } from "../src/raster/bivariate-controls-view.js";
+    import { showHistogramLayerLinks } from "../src/histogram-layer-links.js";
+    import { HistogramAreaPicker } from "../src/histogram-area-picker.js";
     import { DEFAULT_RASTER_STYLE, DEFAULT_RASTER_PALETTE_NAME } from "../src/raster/style.js";
     import { RASTER_STATISTICS } from "./raster/fixtures.js";
     import { ObservationAxis } from "../src/raster/observation-axis.js";
@@ -24,6 +28,7 @@
     import { RasterPins } from "../src/raster/pins.js";
     import { OnMapLegend } from "../src/map-layers/on-map-legend.js";
     import { initializeCatalogPaneControls, initializeDataSources } from "../src/catalog-pane-controller.js";
+    import { createCatalogResultView } from "../src/catalog-result-view.js";
     import { CatalogSearchSuggestions } from "../src/catalog-search-suggestions.js";
     import { EomapLayoutController } from "../src/eomap-layout-controller.js";
     import { bindPanelFadeSettings } from "../src/panel-fade-settings.js";
@@ -600,6 +605,189 @@
         "Escape must return focus to Set range");
     }
 
+    /** Check exact copy matches in both directions without changing the working surface.
+     * @param {MapInspectionController} dock Workspace inspector.
+     * @returns {Promise<void>} Resolves after checking selection, redraw and cleanup.
+     * @throws {Error} If a label is missing, ambiguous or changes the layout.
+     */
+    async function checkHistogramLinks(dock) {
+      dock.showHistogram();
+      const stack = new MapLayerStackView(document);
+      const layers = Array.from({length: 48}, (_, index) => ({
+        key: "copy-" + index, label: index < 2 ? "Projected annual rainfall, 1991–2020 (mm)" : "Observation " + index,
+        item: {collection: "climate", id: "rain"}, datasetKind: "raster", visible: true, opacity: 1, legend: null,
+      }));
+      stack.render(layers, layers[2].key);
+      const rows = document.querySelector("#raster-layer-list").children;
+      const cards = document.querySelector("#raster-histogram-list").children;
+      const view = new RasterHistogramControlsView(document);
+      view.inspectHistogram({...layers[1], hidden: false});
+      view.renderLayerHistograms(layers.slice(0, 3).map(({key, label}) => ({
+        key, label, automatic: true, state: "ready", counts: RASTER_STATISTICS.histogram.counts,
+        statistics: RASTER_STATISTICS, style: DEFAULT_RASTER_STYLE, valueUnit: "mm",
+      })), layers[2].key);
+      await settleLayout();
+      const height = rows[1].offsetHeight, width = document.querySelector("#map").offsetWidth;
+      const clear = showHistogramLayerLinks(document);
+      const marker = element => element.querySelector(".histogram-marker");
+      const linked = element => element.classList.contains("is-histogram-match");
+      check(marker(rows[1]) && marker(cards[1]) && !marker(rows[0]) && !marker(rows[2]),
+        "A single chart must identify its exact copy, even with a duplicate name");
+      check(rows[1].offsetHeight === height && document.querySelector("#map").offsetWidth === width,
+        "Linking a long name changed the row height or the map width");
+      const icon = marker(rows[1]);
+      check(icon.matches("button") && icon.getAttribute("aria-label").includes(layers[1].label) &&
+        !marker(cards[1]).matches("button"), "Only the layer glyph must act as a named button");
+      const scroll = document.querySelector("#map-histogram-panel");
+      /** @returns {Element|null} The one plotted surface the layer button currently highlights. */
+      const pulse = () => scroll.querySelector("[data-linked-pulse]");
+      icon.focus();
+      icon.click();
+      check(pulse() === cards[1].querySelector(".raster-histogram-chart") &&
+        getComputedStyle(pulse()).outlineStyle === "solid" &&
+        document.activeElement === icon && rows[2].classList.contains("is-current"),
+        "Highlighting a graph must preserve focus and the separate current layer");
+      const hiddenCopy = {...layers[1], visible: false};
+      stack.render(layers.map(row => row.key === hiddenCopy.key ? hiddenCopy : row), layers[2].key);
+      view.inspectHistogram({...hiddenCopy, hidden: true});
+      await settleLayout();
+      const notice = document.querySelector("#histogram-hidden-layer");
+      const showLayer = document.querySelector("#show-histogram-layer");
+      check(notice && !notice.hidden && notice.innerText.includes(hiddenCopy.label + " is hidden") &&
+        showLayer.innerText.trim() === "Show layer" && notice.scrollWidth <= notice.clientWidth,
+        "A hidden raster must name the copy and offer Show layer without overflow");
+      check(!marker(rows[1]) && rows[1].offsetHeight === height && document.querySelector("#map").offsetWidth === width,
+        "A hidden copy must not claim a plotted distribution or resize the workbench");
+      const originalSize = document.documentElement.style.fontSize;
+      document.documentElement.style.fontSize = 2 * parseFloat(getComputedStyle(document.documentElement).fontSize) + "px";
+      check(notice.scrollWidth <= notice.clientWidth && showLayer.offsetWidth <= notice.clientWidth,
+        "The hidden layer name and action must fit at double text size");
+      document.documentElement.style.fontSize = originalSize;
+      notice.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[1]) && !linked(rows[0]) && rows[2].classList.contains("is-current"),
+        "Hovering the message must identify the hidden copy without changing the current layer");
+      notice.dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));
+      rows[1].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(notice), "The hidden layer must highlight its message");
+      rows[1].dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));
+      showLayer.focus();
+      check(linked(rows[1]) && !linked(rows[0]), "Show layer must identify its target on keyboard focus");
+      stack.render(layers, layers[2].key);
+      view.inspectHistogram({...layers[1], hidden: false});
+      await settleLayout();
+      check(notice.hidden && marker(rows[1]) && !linked(notice), "Showing the copy restores the normal link");
+      cards[1].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[1]) && !linked(rows[0]) && rows[2].classList.contains("is-current"),
+        "Reading a plot must highlight its copy and preserve the current row");
+      view.compare.click();
+      await settleLayout();
+      check(marker(rows[1]).textContent === "X" && marker(cards[0]).textContent === "Y",
+        "Comparison markers disagree with the left and right controls");
+      marker(rows[1]).click();
+      marker(rows[0]).click();
+      check(pulse() === cards[0].querySelector(".raster-histogram-chart") &&
+        scroll.querySelectorAll("[data-linked-pulse]").length === 1, "Only the last requested side should pulse");
+      const pencil = rows[1].querySelector('[data-layer-action="rename"]').getBoundingClientRect();
+      const glyph = marker(rows[1]).getBoundingClientRect();
+      check(pencil.right <= glyph.left || pencil.bottom <= glyph.top || glyph.bottom <= pencil.top,
+        "Rename must leave the histogram icon and axis letter visible on hover");
+      rows[0].dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(cards[0]) && !linked(cards[1]), "A row must highlight just its own distribution");
+      rows[0].dispatchEvent(new PointerEvent("pointerout", {bubbles: true}));
+      check(!linked(cards[0]), "Leaving the row must clear the temporary highlight");
+      stack.render(layers, layers[2].key);
+      await settleLayout();
+      check(marker(rows[1]).textContent === "X", "Redrawing the stack lost the comparison");
+      view.overview.click();
+      await settleLayout();
+      check(marker(rows[2]) && !marker(rows[3]) && marker(rows[0]).textContent === "",
+        "Overview must clear axis roles and mark only the displayed copies");
+      const layerList = document.querySelector("#eomap-map-layers-body");
+      const stackTop = layerList.scrollTop;
+      marker(rows[2]).click();
+      const bounds = pulse().getBoundingClientRect();
+      check(pulse() === cards[2].querySelector(".raster-histogram-chart") &&
+        bounds.top < scroll.getBoundingClientRect().bottom && bounds.bottom > document.querySelector("#histogram-result-header").getBoundingClientRect().bottom &&
+        layerList.scrollTop === stackTop, "Reveal the requested graph inside the inspector alone");
+      const pair = new BivariateRasterControlsView(document);
+      const choices = layers.slice(0, 3).map(({key, label}) => ({key, label, unit: "mm", categorical: false}));
+      pair.setAvailability(choices, [layers[0].key, layers[1].key], "");
+      view.setModeCompatible(false);
+      const presentation = {active: true, paletteName: "orangeBlue", xItem: {}, yItem: {},
+        xLabel: layers[0].label, yLabel: layers[1].label, xStyle: DEFAULT_RASTER_STYLE, yStyle: DEFAULT_RASTER_STYLE};
+      pair.renderMode(presentation);
+      pair.renderStatistics({pairedSampleCount: 4, xMinimum: 0, xMaximum: 2, yMinimum: 0, yMaximum: 2,
+        histogram: {xEdges: [0, 1, 2], yEdges: [0, 1, 2], counts: [[1, 2], [1, 0]],
+          xMarginalCounts: [2, 2], yMarginalCounts: [3, 1]}}, presentation);
+      await settleLayout();
+      const plot = document.querySelector(".paired-histogram-frame");
+      plot.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[0]) && linked(rows[1]) && !marker(rows[2]), "The paired plot must identify both axes");
+      pair.xRaster.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+      check(linked(rows[0]) && !linked(rows[1]), "A single picker must identify only its own axis");
+      pair.setAvailability(choices, [layers[1].key, layers[0].key], "");
+      await settleLayout();
+      check(linked(rows[1]) && marker(rows[1]).textContent === "X" && !linked(rows[0]) &&
+        marker(rows[0]).textContent === "Y", "Redrawing must keep the latest pointer target and follow its new copy");
+      marker(rows[0]).click();
+      check(pulse()?.id === "raster-bivariate-histogram" && pulse().dataset.linkedPulse === "y",
+        "A swapped axis must highlight its current position in the joint plot");
+      pair.compare.click();
+      await settleLayout();
+      marker(rows[1]).click();
+      check(pulse()?.id === "distribution-x", "The X icon must identify just the X marginal");
+      pair.compare.click();
+      await settleLayout();
+      if (innerWidth >= 960) {
+        const firstName = rows[0].querySelector(".raster-layer-name");
+        firstName.focus();
+        firstName.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+        firstName.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
+        await settleLayout();
+        check(rows[1].contains(document.activeElement) && linked(rows[1]) && !linked(rows[0]) &&
+          linked(pair.xRaster.parentElement), "A stationary pointer must not override arrow-key focus after redraw");
+        firstName.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
+        check(linked(rows[0]) && !linked(rows[1]), "Returning to the pointer must identify the other axis");
+      }
+      marker(rows[0]).click();
+      clear();
+      check(!pulse() && !document.querySelector(".histogram-marker, .is-histogram-match") &&
+        !rows[1].querySelector(".raster-layer-name").hasAttribute("aria-description"),
+        "A background histogram left cues on the map");
+      pair.unbind();
+      view.unbind();
+    }
+
+    /** Check the ranks, handle positions and readings in one mounted histogram.
+     * @param {HTMLElement} group Fieldset for a single distribution or paired axis.
+     * @returns {void}
+     * @throws {Error} If the shared scale or its values are clipped or inaccessible.
+     */
+    function checkPercentileBar(group) {
+      const bar = group.querySelector(".percentile-bar");
+      bar.scrollIntoView({block: "nearest"});
+      const track = bar.querySelector(".percentile-track").getBoundingClientRect();
+      const sliders = [...bar.querySelectorAll('input[type="range"]')];
+      const numbers = [...bar.querySelectorAll('input[type="number"]')];
+      check(sliders.length === 3 && numbers.length === 3 && bar.scrollWidth <= bar.clientWidth,
+        `Three handles and ranks must fit in ${bar.parentElement.id || "1D"} (${bar.scrollWidth}px of ${bar.clientWidth}px)`);
+      for (const [index, slider] of sliders.entries()) {
+        const grip = slider.getBoundingClientRect();
+        const number = numbers[index];
+        const reading = number.closest(".percentile-stop").querySelector("output");
+        const mark = number.closest(".percentile-stop").querySelector(".percentile-mark").getBoundingClientRect();
+        const expected = track.left + track.width * Number(slider.value) / 100;
+        check(Math.abs(mark.left + mark.width / 2 - expected) < 1 && mark.top < track.bottom && mark.bottom > track.top,
+          "Each mark must show its true percentile even when neighboring ranks are close");
+        check(grip.height >= 24 && isReachable(slider) && grip.top >= track.bottom &&
+          isReachable(number) && number.value === slider.value && reading.getBoundingClientRect().width > 0 &&
+          slider.getAttribute("aria-valuetext") === number.value + "% " + reading.textContent,
+          "Each percentile needs a distinct handle and a matching editable reading");
+        if (index > 0) check(grip.left >= sliders[index - 1].getBoundingClientRect().right - 0.5,
+          "Adjacent percentile grips must remain individually reachable");
+      }
+    }
+
     /** Check that histogram controls leave room for the chart in the open task panel.
      * @param {MapInspectionController} dock Mounted task panel.
      * @returns {Promise<void>} Resolves after the sampled chart has been checked at this viewport size.
@@ -610,6 +798,9 @@
       const view = new RasterHistogramControlsView(document);
       const widthEditor = document.querySelector("#raster-sampling-editor");
       const placement = widthEditor.parentElement;
+      const picker = new HistogramAreaPicker(document, {chooseArea() {}});
+      picker.reflectSamplingMethod("box");
+      document.querySelector("#histogram-result-controls").prepend(picker.element);
       document.querySelector("#histogram-result-controls").append(widthEditor);
       try {
         view.renderLayerHistograms([{
@@ -620,21 +811,31 @@
         }], "flood");
         await settleLayout();
         const panel = document.querySelector("#map-inspection").getBoundingClientRect();
+        const radios = [...picker.element.querySelectorAll('input[type="radio"]')];
+        check(radios.length === 3 && radios[0].checked && radios[1].disabled && radios[2].disabled &&
+          radios.every(input => input.offsetWidth && input.getBoundingClientRect().top === radios[0].getBoundingClientRect().top &&
+            input.nextElementSibling.scrollWidth <= input.offsetWidth + 1),
+          "All three sample choices must fit together with unavailable sources disabled");
         const card = document.querySelector("#raster-histogram-list article");
         const plot = card.querySelector("svg.raster-histogram-chart").getBoundingClientRect();
         const count = card.querySelector(".histogram-sample-count").getBoundingClientRect();
         const scale = card.querySelector(".histogram-bar-height-scale").getBoundingClientRect();
         const histogram = document.querySelector("#map-histogram-panel");
         const viewport = histogram.getBoundingClientRect();
+        const toggle = card.querySelector(".histogram-zoom-toggle");
+        check(card.querySelector(".histogram-overview").hidden && toggle.getAttribute("aria-expanded") === "false" &&
+          isReachable(toggle) && !card.querySelector(".percentile-bar").closest("details"),
+          "Percentiles must be exposed by default and range zoom one click away");
+        toggle.click();
         const strip = card.querySelector(".histogram-overview").getBoundingClientRect();
         check(histogram.scrollWidth <= histogram.clientWidth && plot.left >= viewport.left && plot.right <= viewport.right,
           "The chart and controls must fit without horizontal scrolling");
         check(count.height > 0 && scale.height > 0 && Math.min(count.top, scale.top) >= viewport.top &&
           Math.max(count.bottom, scale.bottom) <= plot.top && plot.height > 0 && plot.bottom <= strip.top,
           "The sample count and scale must fit above the full chart");
-        const scaleButtons = [...card.querySelectorAll(".histogram-bar-height-scale button")];
-        check(scaleButtons.length === 3 && scaleButtons.every(button =>
-          isReachable(button) && button.getBoundingClientRect().top === scaleButtons[0].getBoundingClientRect().top),
+        const scaleInputs = [...card.querySelectorAll('.histogram-bar-height-scale input[type="radio"]')];
+        check(scaleInputs.length === 3 && scaleInputs.every(input =>
+          isReachable(input) && input.getBoundingClientRect().top === scaleInputs[0].getBoundingClientRect().top),
           "Linear, Log and Auto must stay together on one reachable row");
         const grips = [...card.querySelectorAll(".histogram-grip")];
         check(strip.width >= 120 && strip.bottom <= viewport.bottom && grips.length === 3 && grips.every(isReachable),
@@ -644,38 +845,49 @@
           "Box width and its map shortcut must fit on one row");
         if (innerWidth <= 700) check(panel.top >= 120, "The histogram leaves too little map space to place another sampling box");
         checkHistogramRangeEditor(card);
+        toggle.click();
 
+        const filters = [...card.querySelectorAll('.histogram-value-filter input[type="radio"]')];
+        check(filters.length === 4 && filters.every(isReachable) && filters[0].checked &&
+          !card.querySelector(".histogram-cutoff").getClientRects().length,
+          "All four choices must be reachable above the chart without an unused cutoff");
         const percentiles = card.querySelector(".raster-histogram-percentiles");
         percentiles.scrollIntoView({block: "nearest"});
-        const filters = [...percentiles.querySelectorAll(".histogram-value-filter :is(button, select, input)")];
-        check(filters.length === 4 && filters.every(isReachable) &&
-          isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
-          "Scrolling must reveal the value filters, cutoff and map color checkbox");
-        const sliders = percentiles.querySelectorAll('input[type="range"]');
-        check(sliders.length === 3, "Expected three single-raster percentiles");
-        for (const slider of sliders) {
-          const track = slider.getBoundingClientRect();
-          const estimate = slider.closest("label").querySelector("output").getBoundingClientRect();
-          check(isReachable(slider) && track.height >= 24 && estimate.width > 0 && estimate.left >= track.right &&
-            estimate.top < track.bottom && estimate.bottom > track.top && estimate.right <= viewport.right,
-            "Each percentile slider must be reachable with its estimate alongside it");
-        }
-
+        check(isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
+          "Scrolling must reveal the map color checkbox");
+        checkPercentileBar(percentiles);
+        view.setStyleEditingEnabled(false);
+        check(!isReachable(percentiles.querySelector(".raster-histogram-rescale input")),
+          "Read-only histograms must hide matching and keep ranks available");
+        checkPercentileBar(percentiles);
+        view.setStyleEditingEnabled(true);
+        const pair = new BivariateRasterControlsView(document);
         const paired = document.querySelector("#raster-bivariate-statistics");
         const pairControls = document.querySelector("#raster-bivariate-panel");
         paired.hidden = pairControls.hidden = false;
         try {
           const axes = pairControls.querySelectorAll("fieldset");
           check(axes.length === 2, "Expected percentile controls for both axes");
-          for (const fieldset of axes) {
-            const row = [...fieldset.querySelectorAll('input[type="range"]')].map(input => input.getBoundingClientRect());
-            check(row.length === 3 && row.every(rect => rect.height >= 24 && Math.abs(rect.top - row[0].top) <= 1),
-              "Lower, middle and upper percentile sliders must share a row on each paired axis");
+          for (const [axis, lower] of [["x", 49], ["x", 0], ["y", 98]]) {
+            pair.renderPercentiles(axis, {
+              settings: {lower, middle: lower + 1, upper: lower + 2, rescale: false},
+              values: {lower: "0.57 mm", middle: "1.13 mm", upper: "3.06 mm"},
+              available: true, applicable: true, invalid: false, message: "",
+            });
+            checkPercentileBar(axes[axis === "x" ? 0 : 1]);
           }
+          pair.setStyleEditingEnabled(false);
+          check([...pairControls.querySelectorAll(".raster-bivariate-rescale")].every(label => !label.getClientRects().length),
+            "A read-only comparison must hide both map color actions");
+          for (const group of axes) checkPercentileBar(group);
+          pair.setStyleEditingEnabled(true);
         } finally {
+          pair.unbind();
           paired.hidden = pairControls.hidden = true;
         }
       } finally {
+        picker.destroy();
+        placement.prepend(picker.element);
         placement.append(widthEditor);
         view.unbind();
       }
@@ -911,7 +1123,6 @@
       if (matchMedia("(max-width: 700px)").matches) {
         const search = document.querySelector("#map-place-search");
         search.hidden = false;
-        search.showPopover();
         const sheet = document.querySelector("#map-inspection").getBoundingClientRect();
         const visibleSearch = search.getBoundingClientRect();
         check(visibleSearch.top >= 0 && visibleSearch.bottom <= sheet.top,
@@ -920,7 +1131,6 @@
         check(search.getBoundingClientRect().bottom > sheet.top, "Hiding the task sheet left unused space below place search");
         expandRight.click();
         check(search.getBoundingClientRect().bottom <= sheet.top, "Restoring the task sheet covered its rows with place search");
-        search.hidePopover();
         search.hidden = true;
       }
       inspection.showPointInspection();
@@ -1512,8 +1722,212 @@
       editor.hidden = true;
     }
 
+    /** Start a real Timeline range and hold its service response during Catalog navigation.
+     * @param {import("leaflet").Map} map Workbench viewport that supplies the range extent.
+     * @returns {Promise<()=>void>} Check that the original request is still running, then release it.
+     * @throws {Error} If disclosure cancels, restarts or changes the pending calculation.
+     */
+    async function startPendingRange(map) {
+      const root = document.querySelector("#temporal-scrubber");
+      const openButton = document.querySelector("#open-map-timeline");
+      addBottomLeftMapButton(L, map, openButton);
+      /** @type {AbortSignal[]} Signals for range runs started by the workbench. */
+      const signals = [];
+      const timeline = new TemporalScrubber(root, {
+        openButton, canCalculateRange: () => true, selectTime: async () => {}, prepare: async () => null,
+        viewport: () => {
+          const b = map.getBounds();
+          return {bounds: {west: b.getWest(), east: b.getEast(), south: b.getSouth(), north: b.getNorth()}, pixelSize: 1000};
+        },
+        calculateRange: (request, report, signal) => {
+          signals.push(signal);
+          return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once: true}));
+        },
+      });
+      /** Notify Timeline of a changed calculation area as in the workbench. @returns {void} */
+      const viewportChanged = () => timeline.viewportChanged();
+      map.on("moveend", viewportChanged);
+      const times = ["2024-06-01T00:00:00Z", "2024-06-02T00:00:00Z"];
+      timeline.setLayers([{key: "rain-6", label: "Rainfall · 2024-06", visible: true, opacity: 1, timeline: {
+        axis: new ObservationAxis({times: [[Date.parse(times[0]) / 1000, 86400, 2]], rangeCache: {width: 20, height: 10}}),
+        name: "Rainfall", variable: "rain", variableLabel: "Rain", times, time: times[0],
+        months: ["2024-06"], month: "2024-06", loading: false, error: null, layerName: "first",
+      }}]);
+      const view = root.querySelector("[data-timeline=view]");
+      view.value = "range";
+      view.dispatchEvent(new Event("change"));
+      await settleLayout();
+      check(signals.length === 1, "Expected a pending rainfall range before opening Add data");
+      root.querySelector("[data-timeline=close]").click();
+      return () => {
+        check(signals.length === 1 && !signals[0].aborted && view.value === "range",
+          "Opening Add data disrupted the pending rainfall range");
+        map.off("moveend", viewportChanged);
+        timeline.destroy();
+      };
+    }
+
+    /** Measure the same scrolled map copies before, during and after Catalog use.
+     * @param {number} count Number of monthly observations on the map.
+     * @param {()=>Promise<void>} settle Wait for the sidebar to finish moving.
+     * @returns {Promise<string>} Fully visible row counts with the Catalog closed and open.
+     * @throws {Error} If disclosure moves the stack, loses state or blocks another control.
+     */
+    async function checkCatalogDensity(count, settle) {
+      const sidebar = document.querySelector("#control-panel");
+      const inspector = document.querySelector("#map-inspection");
+      const contents = document.querySelector("#eomap-map-layers-body");
+      const add = document.querySelector("#toggle-catalog-workspace");
+      const search = document.querySelector("#catalog-search");
+      const results = document.querySelector("#catalog-results-scroll");
+      const layers = Array.from({length: count}, (_, i) => ({
+        key: `rain-${i}`, label: `Rainfall · ${2024 - Math.floor(i / 12)}-${String(12 - i % 12).padStart(2, "0")}`,
+        item: {collection: "rainfall", id: String(i)}, datasetKind: "raster", sourceOrigin: "catalog",
+        visible: i % 3 === 0, opacity: 1, legend: null, error: null,
+      }));
+      new MapLayerStackView(document).render(layers, null);
+      const rows = [...document.querySelectorAll("#raster-layer-list > li")];
+      const names = rows.map(row => row.querySelector('[data-layer-action="name"]'));
+      contents.scrollTop = rows[4].offsetTop - rows[0].offsetTop;
+      names[6].click();
+      names[8].dispatchEvent(new MouseEvent("click", {bubbles: true, ctrlKey: true}));
+      const position = contents.scrollTop;
+      /** @returns {HTMLElement[]} Complete rows inside the scrollport, excluding clipped rows. */
+      function visibleRows() {
+        const bounds = contents.getBoundingClientRect();
+        return rows.filter(row => {
+          const rect = row.getBoundingClientRect();
+          return rect.height && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
+        });
+      }
+      const before = visibleRows();
+      const height = contents.clientHeight;
+      check(rows.length === count && position > 0 && before.length > 0, "Expected a populated and scrolled stack");
+      const map = createSingleWorldMap(L, {
+        initialView: {latitude: 4, longitude: 32, zoom: 5},
+        basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
+      }, undefined, [sidebar, inspector]);
+      addBottomLeftMapButton(L, map, document.querySelector("#map-find-place"));
+      addMapCoordinateGuide(L, map);
+      const toggle = document.querySelector(".workbench-legend");
+      toggle.hidden = false;
+      addBottomLeftMapButton(L, map, toggle);
+      const legend = new OnMapLegend(L, map, {
+        toggleButton: document.querySelector("#toggle-map-legend"), onInclusion() {}, onChange() {},
+      });
+      const rainfallLegend = {kind: "gradient", gradient: "linear-gradient(90deg, #eff3ff, #08519c)",
+        description: "Rainfall (mm)", labels: [0, 150, 300]};
+      legend.update([{...layers[6], legend: rainfallLegend}]);
+      const place = document.querySelector("#map-place-search");
+      addMapPlaceSearch(L, map, {
+        panel: place, toggleButton: document.querySelector("#map-find-place"), apiKey: "",
+        directoryButton: document.querySelector("#toggle-place-search"),
+        storage: {read: () => "shown", write: () => true}, toMapBounds: () => null, onDirectorySelection() {},
+      });
+      const find = document.querySelector("#map-find-place");
+      const coordinates = document.querySelector(".coordinate-guide-toggle").getBoundingClientRect();
+      const button = find.getBoundingClientRect();
+      check(isReachable(find) && button.left >= coordinates.right && button.top === coordinates.top,
+        "Find a place belongs immediately after Coordinates on the same row");
+      check(isReachable(place.querySelector("input")) && isReachable(legend.collapse),
+        "Find a place and the open legend must both be reachable");
+      const checkRange = count === 100 ? await startPendingRange(map) : null;
+      const extent = map.getBounds().toBBoxString();
+      const list = document.querySelector("#catalog-results");
+      document.querySelector("#catalog-summary").textContent = `${count} results`;
+      let styledKey = null;
+      for (const {key, item, label} of layers) {
+        const filename = label.replace("Rainfall", "Evapotranspiration");
+        const result = createCatalogResultView({id: key, item: {...item, collection: "evapotranspiration"},
+          presentation: {filename, fullTitle: filename, datasetType: "Raster", context: "Monthly total (mm)"},
+          onAdd() {}, onDetails() {}, onStyle: (_, copyKey) => { styledKey = copyKey; }});
+        const copies = key === layers[0].key ? [
+          {key: "first", label: filename, visible: true, position: 1},
+          {key: "second", label: filename, visible: false, position: 2},
+        ] : [];
+        result.update({supported: true, retained: copies.length > 0, copies, pendingAction: null,
+          canZoom: true, canStyle: true, canRemove: true}, true);
+        list.append(result.element);
+      }
+      add.click();
+      await settle();
+      search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      const report = `${count} layers, ${before.length} closed / ${visibleRows().length} open`;
+      /** Verify row identity, position, multi-selection and focus after a disclosure change.
+       * @param {HTMLElement} target Expected keyboard destination.
+       * @returns {void}
+       * @throws {Error} If the user's place or selection has changed.
+       */
+      function checkStack(target) {
+        const visible = visibleRows();
+        check(contents.clientHeight === height && contents.scrollTop === position && visible.length === before.length &&
+          before.every((row, i) => visible[i] === row), `Add data changed the stack (${report})`);
+        check(map.getBounds().toBBoxString() === extent, "Add data changed the geographic bounds used by calculations");
+        check(document.activeElement === target && isReachable(target) && names[6].ariaCurrent === "true" &&
+          names[6].ariaPressed === "true" && names[8].ariaPressed === "true", "Lost focus or layer selection");
+      }
+      checkStack(search);
+      for (const control of [toggle, legend.collapse, place.querySelector("input"), ...document.querySelectorAll(
+        "#map-find-place, .coordinate-guide-toggle, .eolab-basemap-control select, #toggle-map-inspection-dock")]) {
+        check(isReachable(control), `Add data obstructs ${control.id || control.className}`);
+      }
+      const addToMap = list.querySelector(".catalog-result-add:not([hidden])");
+      const details = addToMap.closest(".catalog-result").querySelector(".catalog-result-details");
+      const title = details.querySelector(".catalog-result-name");
+      const addBounds = addToMap.getBoundingClientRect(), detailsBounds = details.getBoundingClientRect();
+      check(isReachable(addToMap) && addToMap.innerText === "Add to map" &&
+        parseFloat(getComputedStyle(addToMap).fontSize) > 0 && addToMap.scrollWidth <= addToMap.clientWidth &&
+        (detailsBounds.right < addBounds.left || detailsBounds.bottom <= addBounds.top),
+        "Show the full Add to map label on a separate button beside or below dataset details");
+      check(getComputedStyle(title, "::after").content !== "none" &&
+        getComputedStyle(details, "::after").content === "none",
+        "Keep the details chevron on the dataset name, away from the map command");
+      const firstResult = list.querySelector(".catalog-result-details");
+      firstResult.focus();
+      firstResult.dispatchEvent(new KeyboardEvent("keydown", {key: "F10", shiftKey: true, bubbles: true, cancelable: true}));
+      await settleLayout();
+      const choices = list.querySelectorAll(".catalog-copy-choice");
+      check(choices.length === 2 && document.activeElement === choices[0] && isReachable(choices[0]),
+        "Open the copy chooser from the result name");
+      choices[0].dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true, cancelable: true}));
+      check(document.activeElement === choices[1] && choices[1].textContent.includes("Hidden"), "Focus the hidden copy");
+      choices[1].click();
+      const styleCopy = list.querySelector(".catalog-result-style");
+      check(isReachable(styleCopy) && styleCopy.getAttribute("aria-label").includes("Hidden"), "Name the copy before editing");
+      styleCopy.click();
+      check(styledKey === "second", "Style must receive the hidden copy's key");
+      search.focus();
+      checkStack(search);
+      results.scrollTop = 120;
+      const reading = results.scrollTop;
+      check(reading > 0 && contents.scrollTop === position, "Catalog must scroll independently");
+      document.querySelector("#close-add-data").click();
+      await settle();
+      checkStack(add);
+      add.click();
+      await settle();
+      checkStack(search);
+      search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      check(results.scrollTop === reading, "Catalog lost its reading position");
+      if (count === 100 || innerWidth === 900) {
+        legend.update(layers.map(layer => ({...layer, legend: rainfallLegend})));
+        await settleLayout();
+        check(isReachable(place.querySelector("input")), "A long legend blocked Find a place");
+        place.querySelector(".map-panel-collapse").click();
+        await settleLayout();
+        check(legend.root.getBoundingClientRect().bottom <= toggle.getBoundingClientRect().top &&
+          isReachable(toggle) && isReachable(document.querySelector(".eolab-basemap-control select")),
+          `A long legend covered map controls (${report})`);
+        legend.body.scrollTop = legend.body.scrollHeight;
+        check(legend.body.scrollTop > 0 && isReachable(legend.contents.lastElementChild),
+          `Cannot scroll to the last legend entry (${report})`);
+      }
+      checkRange?.();
+      return report;
+    }
+
     /** Exercise workspace scrolling, panel disclosures and result navigation at this viewport size.
-     * @returns {Promise<void>} Resolves after the current viewport passes.
+     * @returns {Promise<string|void>} Optional measurements after the current viewport passes.
      * @throws {Error} If markup cannot load or a presentation outcome fails.
      */
     async function checkWorkspace() {
@@ -1536,6 +1950,7 @@
       });
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       const catalogOnly = new URLSearchParams(location.search).has("catalog");
+      const histogramOnly = new URLSearchParams(location.search).has("histograms");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       let mapLayersAvailable = false;
       const pins = new RasterPins({
@@ -1548,9 +1963,9 @@
       check(["pin-observation", "pin-summary", "pin-heat", "timeline-save-help", "heat-save-help"]
         .every(id => document.getElementById(id).hidden), "Hide saves until the map allows access to Map layers");
       mapLayersAvailable = true;
-      if (!heatMapOnly && !catalogOnly) await checkTimelineLoading(pins);
+      if (!heatMapOnly && !catalogOnly && !histogramOnly) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
-      if (!heatMapOnly && !catalogOnly) await checkEditorPins();
+      if (!heatMapOnly && !catalogOnly && !histogramOnly) await checkEditorPins();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1559,6 +1974,10 @@
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
+      if (histogramOnly) {
+        await checkHistogramControlVisibility(inspection);
+        return checkHistogramLinks(inspection);
+      }
       if (new URLSearchParams(location.search).has("tools")) {
         const home = document.querySelector("#workspace-tool-actions");
         const point = directoryButton("task-inspect-point");
@@ -1577,9 +1996,8 @@
         layout.destroy();
         return;
       }
-      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(), {
-        mapLayersPane: document.querySelector("#eomap-map-layers-region"),
-      });
+      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(),
+        () => layout.setControlPanelCollapsed(false));
       new CatalogSearchSuggestions(document);
       const dataSources = initializeDataSources(document, source => {
         layout.showWorkspace("catalog");
@@ -1611,6 +2029,8 @@
         await settleLayout();
       }
       await settleWorkspace();
+      const count = Number(new URLSearchParams(location.search).get("layers"));
+      if (catalogOnly && [48, 100].includes(count)) return checkCatalogDensity(count, settleWorkspace);
       check(isReachable(mapLayers) && catalogPane.hidden,
         "The workspace did not start on Map layers");
       const before = mapLayers.getBoundingClientRect();
@@ -1653,8 +2073,17 @@
       const resultsBounds = document.querySelector("#catalog-results-body").getBoundingClientRect();
       check(Math.abs(fieldBounds.left - resultsBounds.left) <= 1 && Math.abs(fieldBounds.right - resultsBounds.right) <= 1,
         "Search catalog must span the full width above the results");
-      check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker),
-        "Search suggestions cover the Add data bar");
+      const filters = document.querySelector("#catalog-filters");
+      check(search.getAttribute("aria-expanded") === "false" && isReachable(filters),
+        "Catalog opens with its results available and a visible filter control");
+      filters.click();
+      const suggestions = document.querySelector("#catalog-search-suggestions").getBoundingClientRect();
+      check(search.getAttribute("aria-expanded") === "true" && isReachable(addData) && isReachable(picker) &&
+        suggestions.x >= 0 && suggestions.right <= innerWidth && suggestions.bottom <= innerHeight,
+        "Keep suggestions inside the viewport and the Add data bar reachable");
+      search.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true, cancelable: true}));
+      check(document.activeElement === search && search.getAttribute("aria-expanded") === "false",
+        "Esc must close only the suggestions and keep focus in search");
       search.value = "flood";
       search.dispatchEvent(new Event("input", {bubbles: true}));
       /** Verify that all Add data controls travel with their source panel and leave the layer heading neutral.
@@ -1805,12 +2234,20 @@
           "The new layer and the focused catalog search must be visible together");
         const place = document.querySelector("#map-place-search");
         place.hidden = false;
-        place.showPopover();
         const searchBounds = place.getBoundingClientRect();
         const sidebarBounds = document.querySelector("#control-panel").getBoundingClientRect();
         check(!searchBounds.width || searchBounds.left >= sidebarBounds.right || searchBounds.top >= sidebarBounds.bottom,
           "Find a place must not cover the catalog or layer list");
-        if (innerWidth >= 960) {
+        if (innerWidth < 900) {
+          document.querySelector("#collapse-panel").click();
+          const reopen = document.querySelector("#open-panel");
+          check(isReachable(reopen) && isReachable(place.querySelector("input")) && document.activeElement === reopen,
+            "Hiding the compact sidebar must reveal Find a place and focus the return control");
+          reopen.click();
+          await settleWorkspace();
+          check(isReachable(search) && resultsScroll.scrollTop === catalogPosition && !catalogPane.hidden,
+            "Restoring the compact sidebar must return to the same Catalog results");
+        } else {
           document.querySelector("#toggle-map-inspection-dock").click();
           const map = createSingleWorldMap(L, {
             initialView: {latitude: 0, longitude: 0, zoom: 2},
@@ -1832,7 +2269,6 @@
             map.remove();
           }
         }
-        place.hidePopover();
         place.hidden = true;
         closeData.click();
         inspection.destroy();
@@ -1956,8 +2392,8 @@
 
     if (new URLSearchParams(location.search).has("frame")) {
       try {
-        await checkWorkspace();
-        parent.postMessage({ workspacePresentation: "passed" }, location.origin);
+        const message = await checkWorkspace();
+        parent.postMessage({ workspacePresentation: "passed", message }, location.origin);
       } catch (error) {
         parent.postMessage({ workspacePresentation: "failed", message: error.message }, location.origin);
       }
@@ -1969,13 +2405,18 @@
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
+      if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       if (catalogOnly) viewports.splice(1, 0, [1024, 602], [900, 700]);
-      for (const [width, height] of viewports) {
+      if (catalogOnly) {
+        viewports.push([900, 700, 48], [1024, 602, 48]);
+        for (const count of [48, 100]) viewports.push([1366, 768, count], [1440, 900, count], [1920, 1080, count]);
+      }
+      for (const [width, height, count] of viewports) {
         const frame = document.createElement("iframe");
         frame.width = width;
         frame.height = height;
-        frame.title = `Workspace at ${width} by ${height}`;
+        frame.title = `Workspace at ${width} by ${height}${count ? ` with ${count} layers` : ""}`;
         const result = new Promise(resolve => {
           // The full scenario can spend more than 15 seconds waiting for workspace transitions.
           const timeout = setTimeout(() => {
@@ -1995,7 +2436,9 @@
           addEventListener("message", receive);
         });
         frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
+        if (count) frame.src += `&layers=${count}`;
         if (new URLSearchParams(location.search).has("tools")) frame.src += "&tools";
+        if (new URLSearchParams(location.search).has("histograms")) frame.src += "&histograms";
         if (new URLSearchParams(location.search).has("built")) frame.src += "&built";
         document.body.append(frame);
         const outcome = await result;

@@ -360,7 +360,11 @@ export function createCuratedMetadataView(metadata, {
     ]) {
         if (metadata[key] != null) sourceEntries.push([label, metadata[key]]);
     }
-    appendAnnotationSection(root, "Source and citation", sourceEntries, headingLevel, references);
+    if (section === "references" && scope === "dataset") {
+        if (sourceEntries.length) root.append(createAnnotationList(documentContext, sourceEntries, references));
+    } else {
+        appendAnnotationSection(root, "Source and citation", sourceEntries, headingLevel, references);
+    }
     if (metadata.doi != null) {
         const href = catalogDoiReference(metadata.doi);
         const label = (scope === "dataset" ? "Dataset DOI: " : "File DOI: ") + metadata.doi;

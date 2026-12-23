@@ -103,9 +103,12 @@ function normalizeCustomLayerName(value) {
  */
 
 /**
- * A removal card with its own deadline and the data needed to restore the view.
+ * Position in the drawing order including every pending copy, even when one card covers several.
+ * @typedef {{snapshot:RemovedMapLayer,position:number}} RemovalSlot
+ *
+ * One command has a single deadline and a card anchored at the initiating copy.
  * @typedef {import("./layer-stack-view.js").LayerRemoval & {snapshot:RemovedMapLayer,
- *   expiresAt:number, timer:ReturnType<typeof setTimeout>}} LayerRemoval
+ *   slots:RemovalSlot[], expiresAt:number, timer:ReturnType<typeof setTimeout>}} LayerRemoval
  */
 
 /** Maintain the map's layer list using each dataset type's rendering and style adapter. */
@@ -121,8 +124,10 @@ export class MapLayerController {
      * @param {(layers:Object[])=>void} [configuration.onOrderChange]
      * Observer for explicit reorders, excluding restoration and asynchronous layer additions.
      * @param {(item:Object)=>boolean} [configuration.onItemZoom] Fit an authoritative Catalog Item and report whether its bounds were available.
-     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onLayerInfo] Open information for the exact retained view, including local layers.
+     * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot, focus:import("./layer-stack-view.js").LayerDetailsFocus)=>void}
+     * [configuration.onLayerInfo] Show the exact retained copy and remember which control invoked it.
      * @param {(layer:import("./layer-stack-view.js").MapLayerStackSnapshot)=>void} [configuration.onShareLayer] Request a link to this view through composition.
+     * @param {(key:string)=>string|null} [configuration.removalBlocker] Explain any open editor protecting this copy.
      * @param {(snapshot:RemovedMapLayer,isCurrent:()=>boolean)=>Promise<void>} [configuration.restoreRemovedLayer]
      * Composition callback that restores a snapshot through its owning component.
      * @param {(snapshot:RemovedMapLayer,pending:RemovedMapLayer[])=>void} [configuration.onRemovalFinalized]
@@ -141,6 +146,7 @@ export class MapLayerController {
         onLayerInfo = () => {},
         onShareLayer,
         onRemovalFinalized = () => {},
+        removalBlocker = () => null,
         restoreRemovedLayer = async () => { throw new Error("Layer restoration is unavailable."); },
         stack = new MapLayerStack(),
         leafletLayers = new LeafletLayerSet(leafletMap),
@@ -166,6 +172,7 @@ export class MapLayerController {
         this.pendingAdapters = new Map();
         this.restoreRemovedLayer = restoreRemovedLayer;
         this.onRemovalFinalized = onRemovalFinalized;
+        this.removalBlocker = removalBlocker;
         /** @type {LayerRemoval[]} Outstanding Undo offers, oldest removal first. */
         this.removals = [];
         /** @type {LayerRemoval|null} Restoration currently using a source owner's attachment pipeline. */
@@ -208,6 +215,7 @@ export class MapLayerController {
             onSort: (order) => this.sortLayers(order),
             onRename: (key, name) => this.renameLayer(key, name),
             onRemove: (key) => this.removeWithUndo(key),
+            onRemoveLayers: (keys, focusKey) => this.removeLayersWithUndo(keys, focusKey),
             onUndoRemove: (removal, options) => void this.undoLayerRemoval(removal, options),
             onDismissRemoval: removal => this.dismissLayerRemoval(removal),
         });
@@ -1059,108 +1067,166 @@ export class MapLayerController {
      * @return {boolean} Whether removal succeeded; errors are shown in Map contents.
      */
     removeWithUndo(key) {
-        let removal;
-        try {
-            const snapshot = this.captureLayerSnapshot(key);
-            let cardIndex = snapshot.index;
-            for (const pending of this.#positionRemovalCards()) {
-                if (pending.cardIndex <= cardIndex) cardIndex++;
-            }
-            removal = { snapshot, cardIndex, error: null, expiresAt: Date.now() + REMOVAL_UNDO_MILLISECONDS,
-                timer: setTimeout(() => {
-                    if (this.restoringLayer !== removal) this.dismissLayerRemoval(removal);
-                }, REMOVAL_UNDO_MILLISECONDS) };
-            this.removals.push(removal);
-            // Capture the card before the source owner detaches any controls that affect its height.
-            this.#showRemovalCards();
-            this.removeKey(key, { focusNextLayer: false });
-            this.view.announceStatus?.(`${snapshot.label} removed from the map. Undo within 4 seconds.`);
-            return true;
-        } catch (error) {
-            if (removal && this.records.has(key)) {
-                clearTimeout(removal.timer);
-                this.removals.splice(this.removals.indexOf(removal), 1);
-                this.#showRemovalCards();
-                this.render();
-            }
-            this.view.setStatus(error.message);
-            return false;
-        }
+        return this.removeLayersWithUndo([key]);
     }
 
-    /**
-     * Find each removed layer's current insertion point among live layers. Cards beyond the end
-     * of a shortened stack stay together at the bottom, in their original relative order.
+    /** Validate all exact copies before detaching them under one four-second Undo.
+     * @param {string[]} keys Listed copy identities at invocation, in any order.
+     * @param {string} [focusKey] Initiating row for the shared recovery card.
+     * @return {boolean} Whether the command removed the selected copies.
+     */
+    removeLayersWithUndo(keys, focusKey = keys[0]) {
+        const targets = new Set(keys);
+        if (!targets.size || targets.size !== keys.length || !targets.has(focusKey)) return false;
+        const pending = this.#pendingSlots();
+        /** @type {RemovalSlot[]} Copies in drawing order, including their positions across earlier removals. */
+        const slots = [];
+        try {
+            for (const entry of this.stack.entries) {
+                if (!targets.has(entry.key)) continue;
+                const blocker = this.removalBlocker(entry.key);
+                if (blocker) throw new Error(`${entry.label} — ${blocker}`);
+                const snapshot = this.captureLayerSnapshot(entry.key);
+                let position = snapshot.index;
+                for (const slot of pending) {
+                    if (slot.position <= position) position++;
+                }
+                slots.push({snapshot, position});
+            }
+            if (slots.length !== targets.size) throw new Error("The layer list changed. Select the layers again.");
+        } catch (error) {
+            this.view.setStatus(error.message, {reveal: true});
+            return false;
+        }
+        const {snapshot} = slots.find(slot => slot.snapshot.key === focusKey);
+        const label = slots.length > 1 ? `${slots.length} layers` : snapshot.label;
+        /** @type {LayerRemoval} */
+        const removal = {
+            snapshot, slots, label, batch: slots.length > 1, cardIndex: 0, error: null,
+            expiresAt: Date.now() + REMOVAL_UNDO_MILLISECONDS,
+            timer: setTimeout(() => {
+                if (this.restoringLayer !== removal) this.dismissLayerRemoval(removal);
+            }, REMOVAL_UNDO_MILLISECONDS),
+        };
+        this.removals.push(removal);
+        // Capture focus and row height while the initiating controls still exist.
+        this.#showRemovalCards();
+        // Detach the active presentation last so no intermediate fallback is activated.
+        const active = this.presentationActiveKey;
+        for (const key of targets) {
+            if (key !== active) this.#detachLayer(key);
+        }
+        const activateFallback = targets.has(active) && this.#detachLayer(active);
+        if (this.stack.entries.length) this.#applyLeafletOrder();
+        if (activateFallback && this.stack.activeKey !== null) this.#activateRecord(this.stack.activeKey);
+        this.render();
+        this.view.announceStatus?.(`${label} removed from the map. Undo within 4 seconds.`);
+        return true;
+    }
+
+    /** Read all recoverable copies, including the ones sharing a card.
+     * @return {RemovalSlot[]} Pending slots in drawing order.
+     */
+    #pendingSlots() {
+        return this.removals.flatMap(removal => removal.slots).sort((a, b) => a.position - b.position);
+    }
+
+    /** Translate logical positions into live insertion points and one visible row per command.
      * @return {LayerRemoval[]} Pending cards in top-first display order.
      */
     #positionRemovalCards() {
-        const ordered = this.removals.toSorted((a, b) => a.cardIndex - b.cardIndex);
-        ordered.forEach((removal, index) => {
-            removal.snapshot.index = Math.min(removal.cardIndex - index, this.stack.entries.length);
-            removal.cardIndex = removal.snapshot.index + index;
+        this.#pendingSlots().forEach((slot, index) => {
+            slot.snapshot.index = Math.min(slot.position - index, this.stack.entries.length);
+            slot.position = slot.snapshot.index + index;
         });
-        return ordered;
+        const anchors = this.removals.map(card => ({
+            card, slot: card.slots.find(slot => slot.snapshot === card.snapshot) ?? card.slots[0],
+        })).sort((a, b) => a.slot.position - b.slot.position);
+        return anchors.map(({card, slot}, index) => {
+            card.cardIndex = slot.snapshot.index + index;
+            return card;
+        });
     }
 
-    /** Display the ordered removal cards and identify the source currently being restored.
+    /** Display the ordered removal cards and identify the command currently being restored.
      * @return {void}
      */
     #showRemovalCards() {
-        const ordered = this.#positionRemovalCards();
-        this.view.showRemovals?.(ordered, this.restoringLayer, this.removals.at(-1));
+        this.view.showRemovals?.(this.#positionRemovalCards(), this.restoringLayer, this.removals.at(-1));
     }
 
-    /**
-     * Finalize one removal, cancel any unfinished restore and advance the following cards.
-     * @param {LayerRemoval} [removal] Selected card, or the most recent removal when omitted.
+    /** Consume one recovery slot. Only an abandoned slot closes a gap in the drawing order.
+     * @param {LayerRemoval} removal Owning command.
+     * @param {RemovalSlot} slot Exact source and insertion position.
+     * @param {boolean} restored Whether the live stack already replaced the slot.
+     * @return {void}
+     */
+    #releaseSlot(removal, slot, restored) {
+        removal.slots.splice(removal.slots.indexOf(slot), 1);
+        if (!removal.slots.length) {
+            clearTimeout(removal.timer);
+            this.removals.splice(this.removals.indexOf(removal), 1);
+        } else {
+            if (removal.snapshot === slot.snapshot) removal.snapshot = removal.slots[0].snapshot;
+            removal.label = removal.slots.length === 1 ? removal.snapshot.label : `${removal.slots.length} layers`;
+        }
+        if (restored) return;
+        const pending = this.#pendingSlots();
+        for (const other of pending) {
+            if (other.position > slot.position) other.position--;
+        }
+        this.onRemovalFinalized(slot.snapshot, pending.map(other => other.snapshot));
+    }
+
+    /** Dismiss one command and release only its outstanding copies.
+     * @param {LayerRemoval} [removal] Chosen card or latest offer.
      * @return {void}
      */
     dismissLayerRemoval(removal = this.removals.at(-1)) {
-        const index = this.removals.indexOf(removal);
-        if (index === -1) return;
-        clearTimeout(removal.timer);
-        this.removals.splice(index, 1);
-        for (const other of this.removals) {
-            if (other.cardIndex > removal.cardIndex) other.cardIndex--;
-        }
-        this.onRemovalFinalized(removal.snapshot, this.removals.map(card => card.snapshot));
+        if (!this.removals.includes(removal)) return;
+        for (const slot of [...removal.slots]) this.#releaseSlot(removal, slot, false);
         this.#showRemovalCards();
         this.render();
-        this.view.announceStatus?.(`Undo dismissed for ${removal.snapshot.label}.`);
+        this.view.announceStatus?.(`Undo dismissed for ${removal.label}.`);
     }
 
-    /** End all outstanding Undo offers when leaving or replacing the map.
-     * Attached layers are unaffected. A successful Undo has already removed its card.
+    /** Cancel pending attachment and release all outstanding copies on workspace replacement.
      * @return {void}
      */
     finishLayerRemovals() {
         this.removalGeneration += 1;
         this.restoringLayer = null;
-        while (this.removals.length) {
-            const removal = this.removals.pop();
-            clearTimeout(removal.timer);
-            this.onRemovalFinalized(removal.snapshot, this.removals.map(card => card.snapshot));
+        this.view.clearLayerSelection?.();
+        for (const removal of [...this.removals]) {
+            for (const slot of [...removal.slots]) this.#releaseSlot(removal, slot, false);
         }
         this.#showRemovalCards();
     }
 
-    /** Discard Undo when composition reports that its original source was deleted.
-     * @param {(snapshot:RemovedMapLayer)=>boolean} matches Whether the removed source is no longer available.
+    /** Discard recoveries for a deleted source while preserving unrelated copies in the batch.
+     * @param {(snapshot:RemovedMapLayer)=>boolean} matches Whether the source is no longer available.
      * @return {void}
      */
     forgetUnavailableRemoval(matches) {
-        for (const removal of this.removals.filter(card => matches(card.snapshot))) {
-            this.dismissLayerRemoval(removal);
+        const lost = [];
+        for (const removal of [...this.removals]) {
+            for (const slot of [...removal.slots]) {
+                if (!matches(slot.snapshot)) continue;
+                lost.push(slot.snapshot.label);
+                this.#releaseSlot(removal, slot, false);
+            }
+        }
+        if (lost.length) {
+            this.#showRemovalCards();
+            this.render();
+            this.view.setStatus(`Source unavailable. Cannot restore ${lost.join(", ")}.`);
         }
     }
 
-    /**
-     * Restore the selected layer at its former position. An Undo started in time can finish
-     * after the deadline. A failed attempt can be retried within the original four seconds.
-     * Dismissal, source deletion and map or owner reset invalidate an unfinished attachment.
-     * @param {LayerRemoval} [removal] Selected card, or the most recent removal when omitted.
-     * @param {{focusRestoredLayer?:boolean}} [options] Focus the restored row by default. A caller with its own Undo control can keep focus there.
-     * @return {Promise<void>} Completion after restoration, cancellation or a visible error.
+    /** Restore the still-authorized members in drawing order, retaining failed copies for retry.
+     * @param {LayerRemoval} [removal] Selected command or latest offer.
+     * @param {{focusRestoredLayer?:boolean}} [options] Keep focus in Add data when invoked there.
+     * @return {Promise<void>} Completion after restoration, cancellation or a reported error.
      */
     async undoLayerRemoval(removal = this.removals.at(-1), {focusRestoredLayer = true} = {}) {
         if (!this.removals.includes(removal) || this.restoringLayer || this.destroyed) return;
@@ -1168,28 +1234,47 @@ export class MapLayerController {
             this.dismissLayerRemoval(removal);
             return;
         }
-        const { snapshot } = removal;
         const generation = this.removalGeneration;
-        const isCurrent = () => !this.destroyed && this.removals.includes(removal) && this.removalGeneration === generation;
+        const anchor = removal.snapshot;
         this.restoringLayer = removal;
         removal.error = null;
         this.#showRemovalCards();
+        /** @type {string[]} */
+        const failures = [];
+        /** @type {RemovedMapLayer[]} */
+        const restored = [];
         try {
-            await this.restoreLayerSnapshot(snapshot, isCurrent);
-            if (isCurrent()) {
-                clearTimeout(removal.timer);
-                this.removals.splice(this.removals.indexOf(removal), 1);
-                this.#showRemovalCards();
-                this.render(focusRestoredLayer ? { key: snapshot.key, action: "remove" } : null);
-                this.view.announceStatus(`Restored ${snapshot.label}.`);
+            for (const slot of [...removal.slots]) {
+                /** Check the exact source before and after each asynchronous owner call.
+                 * @return {boolean} Whether this copy can still be attached.
+                 */
+                const isCurrent = () => !this.destroyed && removal.slots.includes(slot) &&
+                    this.removalGeneration === generation;
+                if (!isCurrent()) continue;
+                try {
+                    this.#positionRemovalCards();
+                    await this.restoreLayerSnapshot(slot.snapshot, isCurrent);
+                    if (!isCurrent()) continue;
+                    restored.push(slot.snapshot);
+                    this.#releaseSlot(removal, slot, true);
+                } catch (error) {
+                    if (isCurrent()) failures.push(`${slot.snapshot.label}: ${error.message}`);
+                }
             }
-        } catch (error) {
-            if (isCurrent()) removal.error = error.message;
+            if (this.removalGeneration !== generation || this.destroyed) return;
+            if (failures.length) removal.error = failures.join(" ");
+            if (!restored.length) return;
+            const target = restored.includes(anchor) ? anchor : restored[0];
+            const focus = focusRestoredLayer && !removal.slots.length &&
+                (this.view.hasRemovalFocus?.(removal) ?? true);
+            this.#showRemovalCards();
+            this.render(focus ? {key: target.key, action: "remove"} : null);
+            this.view.announceStatus?.(`Restored ${restored.length === 1 ? target.label : restored.length + " layers"}.`);
         } finally {
             if (this.restoringLayer === removal) this.restoringLayer = null;
             if (this.removals.includes(removal) && Date.now() >= removal.expiresAt) {
                 this.dismissLayerRemoval(removal);
-                if (removal.error) this.view.setStatus(`Could not restore ${snapshot.label}. ${removal.error}`);
+                if (removal.error) this.view.setStatus(`Could not restore ${removal.error}`);
             } else if (!this.destroyed) this.#showRemovalCards();
         }
     }
@@ -1270,18 +1355,11 @@ export class MapLayerController {
      * @return {void}
      */
     removeKey(key, { focusNextLayer = true } = {}) {
-        this.recordIntent();
-        this.#invalidatePublication(key);
-        const record = this.#requireRecord(key);
         const removedIndex = this.stack.entries.findIndex(
             (candidate) => candidate.key === key
         );
-        const wasActive = this.presentationActiveKey === key;
-        const removal = record.adapter.beforeRemove?.(record, { wasActive }) ?? {};
-        const { activeKey } = this.stack.remove(key);
-        this.leafletLayers.remove(key);
-        this.records.delete(key);
-        record.adapter.removed?.(record, { wasActive });
+        const activateFallback = this.#detachLayer(key);
+        const { activeKey } = this.stack;
         if (this.stack.entries.length > 0) {
             this.#applyLeafletOrder();
         }
@@ -1289,18 +1367,33 @@ export class MapLayerController {
             this.stack.entries[removedIndex]?.key ??
             this.stack.entries[removedIndex - 1]?.key ??
             null;
-        if (wasActive && activeKey !== null && removal.activateFallback !== false) {
+        if (activateFallback && activeKey !== null) {
             this.#activate(activeKey, focusNextLayer ? { key: activeKey, action: "style" } : null);
         } else {
-            // Adapter cleanup may reentrantly establish another presentation.
-            // Clear only the removed key, never that newer valid transition.
-            if (wasActive && this.presentationActiveKey === key) {
-                this.presentationActiveKey = null;
-            }
             this.render(
                 !focusNextLayer || focusKey === null ? null : { key: focusKey, action: "style" }
             );
         }
+    }
+
+    /** Detach a retained copy through its adapter before publishing the resulting stack.
+     * @param {string} key Exact copy already validated by the caller.
+     * @return {boolean} Whether the owner requests activation of the surviving fallback.
+     */
+    #detachLayer(key) {
+        this.recordIntent();
+        this.#invalidatePublication(key);
+        const record = this.#requireRecord(key);
+        const wasActive = this.presentationActiveKey === key;
+        const removal = record.adapter.beforeRemove?.(record, {wasActive}) ?? {};
+        this.stack.remove(key);
+        this.leafletLayers.remove(key);
+        this.records.delete(key);
+        record.adapter.removed?.(record, {wasActive});
+        // Cleanup can establish a replacement presentation. Keep it intact.
+        if (!wasActive || this.presentationActiveKey !== key) return false;
+        this.presentationActiveKey = null;
+        return removal.activateFallback !== false;
     }
 
     /**

@@ -101,6 +101,8 @@ The file size limit is 1 GB.
 | **Source datasets** | The original Catalog datasets used in the calculation, including those used by earlier runs. Use **Add to map** for an available action and **On map** for membership. |
 | **Calculation settings** | The inputs and choices recorded for this result, such as a date range, statistic, area or heat map cutoffs. Include units. Identify private uploads here. |
 | **Layer** | One entry in **Map layers**, with its own name, visibility, style and filter. Two layers can use the same dataset. |
+| **Current layer** | The copy with the current marker in **Map layers**. Use **Make [layer name] current** for its name button. Reserve **Layer details** for the command that opens its information. |
+| **Selected layers** | Map copies chosen for removal. Name the count and scope, for example **Remove 3** with the accessible name **Remove 3 selected layers from map**. Distinguish selected layers from selected features and the current layer. |
 | **Raster** | A grid of pixels. Name the value and unit a pixel represents. |
 | **Vector layer** | A set of features. A **feature** is one point, line or polygon. A **field** holds an attribute such as population. |
 
@@ -129,6 +131,11 @@ The file size limit is 1 GB.
   **Retry loading dates** or **Retry loading shared layers**.
 
 ## Map tools
+
+Use **Tools** to find an operation, **Open views** to return to a named
+subject and **View runs** to find submitted calculations and their results.
+Identify a view by its subject, such as **April rainfall**, and include
+the date, input or run name when needed to tell similar views apart.
 
 Name the task first. Use a short description to explain the gesture, area
 or question. **Open** alone is ambiguous when a person could view a result,
@@ -211,10 +218,16 @@ that distinction into the table, chart and file.
   that drives the colors. Use **Categories** for exact values and
   **Numeric ranges** to group numbers into **classes**. **Continuous** shows
   a gradient.
-- **Color palette** names a set of colors. Use **Compare in 2D** to open a
-  **Paired raster histogram**. Label each raster **Horizontal (X)** or
-  **Vertical (Y)**. **Color combination** names the pairing and **Color key**
+- **Color palette** names a set of colors. Use **2D** on the histogram tab
+  and **Compare in 2D** for a command that opens a **Paired raster histogram**.
+  Label the pickers **X axis** and **Y axis**.
+  Identify **Horizontal (X)** and **Vertical (Y)** next to the scales.
+  **Color combination** names the pairing and **Color key**
   explains how to read it.
+- Use **Low**, **Mid** and **High** for histogram percentile ranks and
+  **L**, **M** and **H** on their plot markers. Distinguish the percentage
+  from the estimated raster value. **Rescale map colors** names the effect
+  on the map. **At least** and **At most** both include the cutoff.
 - Give **Opacity** as a percentage in controls and validation messages.
   State the scale in file instructions when the CSV uses values from 0 to 1.
 - For rasters, use **NoData** for missing data and **Unmapped values** for

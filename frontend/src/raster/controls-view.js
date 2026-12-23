@@ -101,16 +101,25 @@ export class RasterControlsView {
         this.#histogramView.enableActiveRasterActions();
     }
 
+    /** Follow the inspected copy's name and visibility without changing the histogram sample.
+     * @param {{key:string,label:string,hidden:boolean}|null} layer Inspected copy and whether showing it can restore its histogram.
+     * @return {void}
+     */
+    inspectHistogram(layer) {
+        this.#histogramView.inspectHistogram(layer);
+    }
+
     /**
      * Show applicable raster histograms or the reason the sampling box is empty.
      *
      * @param {Object[]} summaries Presentation-ready histogram summaries.
      * @param {string|null} activeKey Active retained raster key, or null.
      * @param {boolean} [allOutsideBox=false] Every participating source missed the box.
+     * @param {number} [omitted=0] Eligible copies beyond the automatic sampling limit.
      * @return {void}
      */
-    renderLayerHistograms(summaries, activeKey, allOutsideBox = false) {
-        this.#histogramView.renderLayerHistograms(summaries, activeKey, allOutsideBox);
+    renderLayerHistograms(summaries, activeKey, allOutsideBox = false, omitted = 0) {
+        this.#histogramView.renderLayerHistograms(summaries, activeKey, allOutsideBox, omitted);
     }
 
     /**

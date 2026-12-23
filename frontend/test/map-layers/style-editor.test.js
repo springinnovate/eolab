@@ -13,6 +13,7 @@ import { FakeRasterControlDocument } from '../../test-support/raster/fake-contro
 function fixture(canEditStyle = () => true) {
     const doc = new FakeRasterControlDocument();
     const root = doc.mountLayerStyleSheet();
+    doc.querySelector('#app').append(root);
     const histogram = doc.querySelector('#map-histogram-panel');
     histogram.hidden = true;
     doc.mountOpenViews(readFileSync(new URL('../../index.html', import.meta.url), 'utf8'), 'map-inspection-tabs');
@@ -68,6 +69,52 @@ function fixture(canEditStyle = () => true) {
         vectorStyleEvents, openedTargets, rasterTargets, drawings, vectorTarget,
         setLayers(value) { layers = value; } };
 }
+
+test('a raster swatch opens a visible sheet when Catalog just hid the histogram or its placement controls', () => {
+    const h = fixture();
+    h.layers[0].datasetKind = 'raster';
+    const mapLayerController = {snapshots: () => h.layers};
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    const binding = main.slice(main.indexOf('mapLayerController.onStyle ='), main.indexOf('/** Keep the histogram and header'));
+    new Function('document', 'mapInspection', 'mapLayerController', 'layerStyleEditor', `
+        const histogramHeaders = new Set(["histogram", "histogram-placement"]);
+        let activeSamplingTool;
+        mapInspection.subscribeActiveTool(tool => { activeSamplingTool = tool; });
+        ${binding}
+    `)(h.doc, h.inspection, mapLayerController, h.editor);
+    let width = 360;
+    h.surface.getBoundingClientRect = () => ({width});
+    for (const [sample, slot] of [[false, '#placement-style'], [true, '#inspected-style']]) {
+        width = 360;
+        h.inspection.inspectAreaHistogram(sample);
+        mapLayerController.onStyle('a');
+        assert.equal(h.root.parentElement, h.doc.querySelector(slot));
+        width = 0;
+        mapLayerController.onStyle('a');
+        assert.equal(h.editor.docked, false, 'the swatch must work before the next resize notification');
+        assert.equal(h.root.hidden, false);
+        assert.equal(h.doc.activeElement, h.doc.querySelector('#close-layer-style'));
+    }
+    h.editor.destroy();
+    h.inspection.destroy();
+});
+
+test('following the current raster leaves a dismissed style editor closed', () => {
+    const h = fixture();
+    const host = h.doc.createElement('div');
+    h.editor.inspect('a', host, {openIfClosed: true});
+    assert.equal(h.root.hidden, false);
+    h.editor.close();
+    h.editor.inspect('a', host);
+    assert.equal(h.root.hidden, true);
+    h.editor.open('a', {host, focus: false});
+    assert.equal(h.root.hidden, false);
+    const separate = fixture();
+    separate.editor.open('b');
+    separate.editor.close();
+    separate.editor.inspect('a', separate.doc.createElement('div'));
+    assert.equal(separate.root.hidden, true, 'Changing rows must not reopen a dismissed standalone editor');
+});
 
 test('one editor keeps its layer identity through reorder and persists opacity on close', () => {
     const h = fixture();
