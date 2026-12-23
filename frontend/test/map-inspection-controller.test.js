@@ -26,6 +26,7 @@ function fixture(configureDocument = () => {}) {
     const vectorTimeSeries = doc.querySelector("#vector-time-series");
     const vectorFeatureProfile = doc.querySelector("#vector-feature-profile");
     doc.querySelector("#map-inspection-context").hidden = true;
+    doc.querySelector("#catalog-item-inspector").hidden = true;
     doc.querySelector("#models-panel").hidden = true;
     doc.querySelector("#planning-panel").hidden = true;
     doc.querySelector("#settings-panel").hidden = true;
@@ -45,13 +46,15 @@ function fixture(configureDocument = () => {}) {
     const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     doc.mountOpenViews(markup, "map-inspection-tabs");
     configureDocument(doc);
+    const toolRequests = [];
     const layouts = [];
     const controller = new MapInspectionController({
+        onToolRequest: () => toolRequests.push("show"),
         documentContext: doc, onLayoutChange: layout => layouts.push(layout),
     });
     doc.querySelector("#open-raster-series-dock").addEventListener("click", () => controller.showRasterSeries());
     return {
-        layouts,
+        layouts, toolRequests,
         toolActions, mapToolsButton, toolbar,
         doc,
         histogram,
@@ -517,6 +520,28 @@ test("distributions remain reachable before a click and after empty or failed ar
     h.controller.destroy();
 });
 
+test("Open views lists a named workspace inspection without replacing the histogram or reopening the dock", t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    h.controller.showHistogram();
+    const details = h.doc.querySelector("#map-inspection-tab-details");
+    h.controller.setDetailsTitle("Canopy");
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.equal(details.textContent, "Canopy");
+    assert.equal(h.doc.querySelector("#open-panels-count").textContent, "2");
+    const requests = h.toolRequests.length;
+    h.doc.querySelector("#expand-inspection").click();
+    assert.equal(h.toolRequests.length, requests + 1, "expansion makes room for the histogram");
+    h.minimizeButton.click();
+    h.controller.setDetailsTitle("Renamed");
+    assert.equal(details.textContent, "Renamed");
+    assert.equal(h.controller.minimized, true);
+    h.controller.setDetailsTitle(null);
+    assert.ok(details.hidden);
+    assert.equal(h.doc.querySelector("#open-panels-count").textContent, "1");
+    assert.equal(h.controller.activeTool, "histogram");
+});
+
 test("Open views lists only opened work and restores the original layer editor", t => {
     const h = fixture();
     t.after(() => h.controller.destroy());
@@ -732,6 +757,65 @@ test("Back reopens the retained statistics panel and explicit Close returns to i
     h.controller.hideRasterSeries();
     assert.equal(statistics.hidden, true);
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
+    h.controller.destroy();
+});
+
+test("a hidden dock pauses Raster statistics and restores only the retained, unminimized tool", () => {
+    let notifyResize;
+    let width = 360;
+    const h = fixture(doc => {
+        doc.querySelector("#map-inspection").getBoundingClientRect = () => ({width});
+        doc.defaultView.ResizeObserver = class {
+            /** @param {ResizeObserverCallback} callback Capture changes to the dock's layout. */
+            constructor(callback) { notifyResize = callback; }
+            /** @return {void} Layout changes are delivered explicitly. */
+            observe() {}
+            /** @return {void} No native observations to release. */
+            disconnect() {}
+        };
+    });
+    const activity = [];
+    h.controller.subscribeActiveTool(tool => activity.push(tool));
+    h.controller.showRasterSeries();
+    width = 0;
+    notifyResize();
+    assert.deepEqual(activity, ["home", "raster-series", null], "Add data must pause new calculations");
+    assert.equal(h.controller.activeTool, "raster-series");
+    assert.equal(h.doc.querySelector("#raster-series").hidden, false, "the sample stays open");
+    const late = [];
+    h.controller.subscribeActiveTool(tool => late.push(tool));
+    notifyResize();
+    width = 480;
+    notifyResize();
+    assert.deepEqual(late, [null, "raster-series"]);
+    h.minimizeButton.click();
+    width = 0;
+    notifyResize();
+    width = 360;
+    notifyResize();
+    assert.deepEqual(late, [null, "raster-series", null], "closing Catalog respects Hide panel");
+    h.controller.destroy();
+});
+
+test("a histogram link reveals the same plot without reactivating its selection or overriding Hide panel", () => {
+    const h = fixture();
+    let width = 360;
+    h.root.getBoundingClientRect = () => ({width});
+    h.controller.onToolRequest = () => { width = 360; };
+    const visible = [], linked = [];
+    h.controller.subscribeActiveTool(tool => visible.push(tool));
+    h.controller.subscribeActiveTool(tool => linked.push(tool), {includeHidden: true});
+    h.controller.showHistogram(2);
+    width = 0;
+    h.controller.syncVisibility();
+    h.controller.revealSelectedTool();
+    assert.deepEqual(visible, ["home", "histogram", null, "histogram"]);
+    assert.deepEqual(linked, ["home", "histogram"], "keep the existing button and its keyboard focus");
+    h.minimizeButton.click();
+    width = 0;
+    h.controller.revealSelectedTool();
+    assert.equal(width, 0);
+    assert.equal(linked.at(-1), null);
     h.controller.destroy();
 });
 

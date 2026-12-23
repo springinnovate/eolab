@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { MapLayerController } from "../../src/map-layers/controller.js";
+import { addBasemapControl } from "../../src/basemap-control.js";
+import { createLeafletDouble } from "../../test-support/fake-basemap-leaflet.js";
 import { SavedMapViewController } from "../../src/saved-map-view/controller.js";
 import { SavedMapApiClient } from "../../src/saved-map-view/api-client.js";
 import { createNamedMapFixture } from "../../test-support/named-map.js";
@@ -1711,6 +1713,97 @@ test("destroyed saved map restoration never commits its detached batch", async (
   assert.equal(committed, false);
   assert.equal(view.result, null);
   assert.deepEqual(view.progress, [[0, 1]], "a destroyed map cannot report later progress");
+});
+
+for (const [preferred, fallback] of [["maptiler", "detailed"], ["outlines", "none"]]) {
+  test(`personal saves retain ${preferred} until the user explicitly chooses ${fallback}`, async () => {
+    const saved = {...emptySavedMap(10, 20, 6), basemap: preferred};
+    const storage = createStorage(serializeSavedMapView(saved)), view = createView();
+    const {leaflet, leafletMap} = createLeafletDouble();
+    const config = {url: "https://tile.opentopomap.org/{z}/{x}/{y}.png", attribution: "OpenTopoMap"};
+    const bounds = [[-90, -180], [90, 180]];
+    const basemap = addBasemapControl(leaflet, leafletMap, config, bounds, async () => ({ok: false}));
+    let position, published;
+    const controller = createController({
+      view, storage, basemap, viewerVersion: saved.viewer.version, viewerOrigin: saved.viewer.origin,
+      viewport: {restore: value => { position = value; }, snapshot: () => position},
+      catalogVisualization: {clear() {}}, mapLayers: {retainedRecords: [], commitStaged() {}},
+      publicationApi: {review: async () => ({datasets: []}),
+        create: async candidate => { published = candidate.view; return candidate; }},
+    });
+    await controller.restoreStartupView();
+    controller.flushWorkspace();
+    assert.deepEqual(position, saved.viewport);
+    assert.equal(basemap.snapshot(), fallback);
+    assert.equal(JSON.parse(storage.serialized).basemap, preferred);
+    assert.equal(view.result, null, "a background warning alone must not open a layer report");
+    const status = basemap.root.querySelector("p");
+    assert.equal(status.hidden, false);
+    assert.match(status.textContent, preferred === "outlines" ? /Country outlines.*None/ : /Satellite.*OpenTopoMap/);
+    position = emptySavedMap(-15, 35, 7).viewport;
+    controller.scheduleRemember();
+    controller.flushWorkspace();
+    const remembered = JSON.parse(storage.serialized);
+    assert.deepEqual(remembered.viewport, position);
+    assert.equal(remembered.basemap, preferred);
+    assert.doesNotMatch(storage.serialized, /tile\.opentopomap/);
+    await controller.openPublicationDialog();
+    await controller.publishMap({title: "Survey", slug: "survey", subtitle: ""});
+    assert.equal(published.basemap, fallback, "publication captures the displayed map");
+
+    const recovered = createLeafletDouble();
+    const restored = addBasemapControl(recovered.leaflet, recovered.leafletMap, {...config,
+      maptiler: {url: "https://example.test/{z}/{x}/{y}?key=test-key", attribution: "Satellite"}},
+      bounds, async () => ({ok: true, json: async () => ({type: "FeatureCollection", features: []})}));
+    assert.equal(await restored.restore(remembered.basemap), null);
+    assert.equal(restored.snapshot(), preferred);
+    assert.equal(restored.root.querySelector("p").hidden, true);
+    const select = basemap.root.querySelector("select");
+    assert.notEqual(select.value, fallback);
+    assert.equal(select.children.find(option => option.disabled).textContent,
+      preferred === "outlines" ? "Country outlines → None" : "Satellite → OpenTopoMap");
+    select.value = fallback;
+    select.dispatchEvent(new Event("change"));
+    controller.scheduleRemember();
+    controller.flushWorkspace();
+    assert.equal(JSON.parse(storage.serialized).basemap, fallback);
+    assert.equal(status.hidden, true);
+    controller.destroy();
+  });
+}
+
+test("layer warnings survive a fallback and omit a background that recovered during startup", async () => {
+  const saved = {...emptySavedMap(10, 20, 6), basemap: "outlines", layers: [{
+    catalogItem: {collection: "rivers", id: "banks"}, visible: true, opacity: 1,
+    style: {kind: "vector", definition: {}},
+  }]};
+  for (const retry of [false, true]) {
+    const view = createView(), {leaflet, leafletMap} = createLeafletDouble();
+    let available = false;
+    const basemap = addBasemapControl(leaflet, leafletMap, {url: "https://example.test/{z}/{x}/{y}", attribution: "Test"},
+      [[-90, -180], [90, 180]], async () => ({ok: available, json: async () => ({type: "FeatureCollection", features: []})}));
+    let failLayer;
+    const controller = createController({
+      view, basemap, storage: createStorage(serializeSavedMapView(saved)), viewerOrigin: saved.viewer.origin,
+      viewport: {restore() {}, snapshot: () => saved.viewport}, mapLayers: {retainedRecords: [], commitStaged() {}},
+      catalogVisualization: {clear() {}}, catalogItems: {get: () => new Promise((_, reject) => { failLayer = reject; })},
+    });
+    const restoring = controller.restoreStartupView();
+    await flushAsyncWork();
+    if (retry) {
+      available = true;
+      const select = basemap.root.querySelector("select");
+      select.value = "outlines";
+      select.dispatchEvent(new Event("change"));
+      await flushAsyncWork();
+    }
+    failLayer(new Error("Source unavailable"));
+    await restoring;
+    assert.equal(view.result.total, 1);
+    assert.ok(view.result.details.some(message => message.includes("rivers/banks: Source unavailable")));
+    assert.equal(view.result.details.some(message => message.includes("Country outlines")), !retry);
+    controller.destroy();
+  }
 });
 
 test("startup silently restores a valid remembered map through the transaction", async () => {

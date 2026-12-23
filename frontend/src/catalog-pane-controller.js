@@ -1,210 +1,202 @@
-/**
- * Show catalog results and selected-dataset details in the available screen space.
- *
- * In authoring mode, Catalog search and results remain available. The selected
- * Item opens next to results when space permits. The same inspector opens
- * inside Map layers for a retained view and returns to its originating row.
- * Shared maps present dataset and layer details in a dialog.
+/** Keep dataset and layer visits beside their originating list, independent of the active map tool. */
+
+/** @typedef {Object} DetailsVisit
+ * @property {string} title Subject to show in the heading and Open views.
+ * @property {(visible:boolean)=>void} [onVisibility] Mark the originating copy while it or its source is visible.
+ * @property {boolean} [keepFocus] Leave keyboard focus in the list while following a layer name.
+ * @property {string} context Object type and origin.
+ * @property {HTMLElement} content Read-only properties and commands for this exact object.
+ * @property {string} destination Named return destination.
+ * @property {()=>HTMLElement|null} opener Find the originating control after a list refresh.
+ * @property {boolean} [catalogActions] Show the selected Catalog Item's commands.
+ * @property {(previous:Object|null)=>Promise<void>} [refreshAccess] Check the current dataset without opening another visit.
+ * @property {boolean} [fromCatalog] The visit originated in the Add data search results.
+ * @property {string} [layerKey] Retained copy to follow across renames and reordering.
+ * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot)=>boolean} [matches] Check whether the layer still refers to this result.
+ * @property {(layer:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot,position:number)=>string} [update] Refresh copy properties and return the current type and origin for the heading.
  */
 
-/**
- * @typedef {Object} CatalogPaneControls
- * @property {(options?: CatalogPaneFocusOptions) => AbortSignal} showInspector
- * Reveals metadata and cancels its reads when the inspector closes or changes.
- * @property {(options?: CatalogPaneFocusOptions) => void} showResults Hides
- * the selected-Item inspector and returns to the results presentation.
- * @property {() => boolean} isShowingMapLayer Whether the visible inspector belongs to Map layers.
- * @property {() => boolean} isInspectorVisible Reports whether the selected
- * Item is currently presented.
+/** Bind the workspace inspector and retain the originating copy while reading its source.
+ * @param {Document} doc Workbench document.
+ * @param {(title:string|null)=>void} setTitle Publish the retained title to Open views, or null after dismissal.
+ * @param {()=>void} showMapPanel Restore the originating list before revealing details and focusing its heading.
+ * @returns {{showInspector:(visit:DetailsVisit,related?:boolean)=>AbortSignal,
+ * close:(moveFocus?:boolean)=>void, suspend:()=>void, closeCatalogResult:()=>void, refreshAccess:(previous:Object|null)=>Promise<void>|undefined,
+ * refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
  */
+export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
+    const backButton = doc.querySelector("#catalog-details-back");
+    const expand = doc.querySelector("#expand-catalog-details");
+    const pane = doc.querySelector("#catalog-item-inspector");
+    const body = doc.querySelector("#catalog-inspector-body");
+    const content = doc.querySelector("#catalog-inspector-content");
+    const heading = doc.querySelector("#catalog-inspector-heading");
+    const context = doc.querySelector("#catalog-item-context");
+    /** @type {DetailsVisit|null} */
+    let current = null;
+    /** @type {DetailsVisit|null} */
+    let parent = null;
+    let parentScroll = 0;
+    /** @type {AbortController|null} */
+    let request = null;
 
-/**
- * @typedef {Object} CatalogPaneFocusOptions
- * @property {boolean} [moveFocus=false] Whether to move focus to the heading
- * of the pane being shown.
- * @property {HTMLElement|null} [returnFocusTarget=null] Result control to focus
- * when returning from details, if it still exists in the current results.
- * @property {string} [backLabel] Return action for a result opened from another panel.
- * @property {boolean} [fromMapLayers=false] Present details in the retained layer list.
- * @property {() => HTMLElement|null} [getLayerOpener] Find the originating row after a list refresh.
- */
-
-/**
- * Connect the catalog's results, dataset details and back controls.
- *
- * @param {Document} documentContext Document containing the Catalog workspace.
- * @param {() => void} [onLayoutChange=() => {}] Notifies the composition root
- * when progressive inspector visibility changes the workspace allocation.
- * @param {Object} [options] Presentation options supplied by composition.
- * @param {HTMLDialogElement|null} [options.detailsDialog=null] Present included-layer
- * metadata in this dialog instead of opening the catalog browser.
- * @param {HTMLElement|null} [options.mapLayersPane=null] Workspace that hosts retained layer information.
- * @return {CatalogPaneControls} Controls for opening details or returning to results.
- * @throws {TypeError} When the layout-change notifier is not callable.
- * @throws {Error} When required Catalog pane markup is absent.
- */
-export function initializeCatalogPaneControls(
-    documentContext = document,
-    onLayoutChange = () => {},
-    { detailsDialog = null, mapLayersPane = null } = {}
-) {
-    if (typeof onLayoutChange !== "function") {
-        throw new TypeError("Catalog layout-change notifier must be callable");
+    /** Update the subject without replacing the workbench controls. @return {void} */
+    function updateHeading() {
+        context.textContent = current.context;
+        heading.textContent = heading.title = current.title;
+        pane.dataset.catalogActions = String(Boolean(current.catalogActions));
+        backButton.textContent = backButton.title = "Back to " + current.destination;
+        setTitle(current.title);
     }
-    const requiredElements = {
-        layout: "#catalog-layout",
-        resultsPane: "#catalog-results-pane",
-        resultsBody: "#catalog-results-body",
-        resultsHeading: "#catalog-results-heading",
-        inspectorPane: "#catalog-item-inspector",
-        inspectorBody: "#catalog-inspector-body",
-        inspectorHeading: "#catalog-inspector-heading",
-        closeItemDetails: "#close-catalog-item-details"
-    };
-    const elements = Object.fromEntries(
-        Object.entries(requiredElements).map(([key, selector]) => [
-            key,
-            documentContext.querySelector(selector)
-        ])
-    );
-    const missingElement = Object.entries(elements).find(
-        ([, element]) => element === null
-    );
-    if (missingElement !== undefined) {
-        throw new Error(
-            `Catalog panes require ${requiredElements[missingElement[0]]}`
-        );
-    }
-    let returnFocusTarget = null;
-    let fromMapLayers = false;
-    let getLayerOpener = null;
-    let inspectorRequest = null;
-    if (detailsDialog) detailsDialog.append(elements.inspectorPane);
 
-    /**
-     * Show or hide the inspector and notify the layout when its visibility changes.
-     *
-     * @param {boolean} isVisible Whether the inspector is presented.
-     * @param {CatalogPaneFocusOptions} [options={}] Focus behavior.
+    /** Change the reading width without expanding a tool or adding a visit.
+     * @param {boolean} wide Whether to use the remaining workspace.
+     * @returns {void}
+     */
+    function setExpanded(wide) {
+        pane.dataset.expanded = String(wide);
+        expand.setAttribute("aria-pressed", String(wide));
+        expand.title = wide ? "Restore details width" : "Expand details";
+        expand.setAttribute("aria-label", expand.title);
+    }
+
+    /** Hide the visit for another task without discarding its content or pending reads. @returns {void} */
+    function suspend() {
+        if (pane.hidden) return;
+        pane.hidden = true;
+        (parent ?? current).onVisibility?.(false);
+    }
+
+    /** Restore the map panel and visit, keeping focus in the list during layer navigation.
+     * @param {boolean} [keepFocus=false] Skip moving focus to the heading.
+     * @returns {void}
+     */
+    function reveal(keepFocus = false) {
+        if (pane.hidden) {
+            showMapPanel();
+            pane.hidden = false;
+            (parent ?? current).onVisibility?.(true);
+        }
+        if (!keepFocus) heading.focus({preventScroll: true});
+    }
+
+    /** Restore the logical opener, or the nearest available surface after a refresh.
+     * @param {DetailsVisit} visit Dismissed details.
      * @return {void}
      */
-    function setInspectorVisible(isVisible, { moveFocus = false } = {}) {
-        const visibilityChanged = elements.inspectorPane.hidden === isVisible;
-        elements.inspectorPane.hidden = !isVisible;
-        elements.inspectorPane.setAttribute(
-            "aria-hidden",
-            String(!isVisible)
-        );
-        elements.inspectorBody.hidden = !isVisible;
-        elements.layout.classList.toggle(
-            "is-catalog-inspector-visible",
-            isVisible && !fromMapLayers
-        );
-        elements.layout.classList.toggle(
-            "is-catalog-inspector-collapsed",
-            !isVisible || fromMapLayers
-        );
-        elements.inspectorPane.scrollTop = 0;
-        elements.inspectorBody.scrollTop = 0;
-        if (detailsDialog) {
-            if (isVisible && !detailsDialog.open) detailsDialog.showModal();
-            if (!isVisible && detailsDialog.open) detailsDialog.close();
+    function restoreFocus(visit) {
+        const opener = visit.opener();
+        if (opener?.isConnected) opener.focus({preventScroll: !visit.layerKey});
+        if (!opener || doc.activeElement !== opener) {
+            const fallback = current ? heading : doc.querySelector(visit.layerKey ? "#map-layers-heading" : "#catalog-search");
+            fallback.focus({preventScroll: true});
+            if (doc.activeElement !== fallback) doc.querySelector("#map").focus({preventScroll: true});
         }
-
-        if (!isVisible && fromMapLayers && !detailsDialog) elements.layout.append(elements.inspectorPane);
-        if (moveFocus) {
-            const opener = getLayerOpener?.() ?? (returnFocusTarget?.isConnected ? returnFocusTarget : null);
-            const target = isVisible ? elements.inspectorHeading : opener ??
-                (fromMapLayers || detailsDialog ? documentContext.querySelector("#map-layers-heading") : elements.resultsHeading);
-            target.focus();
-        }
-        if (!isVisible) {
-            inspectorRequest?.abort();
-            inspectorRequest = null;
-            fromMapLayers = false;
-            getLayerOpener = null;
-            elements.inspectorPane.classList.toggle("is-retained-layer", false);
-        }
-        if (visibilityChanged) onLayoutChange();
     }
 
-    /**
-     * Returns from the active inspector without closing the Catalog workspace.
-     *
-     * @param {KeyboardEvent} event Keyboard event dispatched within inspector.
+    /** Dismiss both levels, cancel source reads and drop the previous object's content.
+     * @param {boolean} [moveFocus=false] Return to the originating surface on user dismissal.
      * @return {void}
      */
-    function handleInspectorKeydown(event) {
-        if (event.key !== "Escape" || elements.inspectorPane.hidden) {
-            return;
-        }
+    function close(moveFocus = false) {
+        if (!current) return;
+        const origin = parent ?? current;
+        suspend();
+        current = parent = null;
+        request.abort();
+        request = null;
+        setTitle(null);
+        setExpanded(false);
+        heading.textContent = heading.title = context.textContent = "";
+        delete pane.dataset.catalogActions;
+        content.replaceChildren();
+        if (moveFocus) restoreFocus(origin);
+    }
+
+    /** Go up one level, keeping the original disclosure state and reading position.
+     * @return {void}
+     */
+    function back() {
+        if (!parent) return close(true);
+        const source = current;
+        current = parent;
+        parent = null;
+        updateHeading();
+        content.replaceChildren(current.content);
+        body.scrollTop = parentScroll;
+        restoreFocus(source);
+    }
+
+    backButton.addEventListener("click", back);
+    expand.addEventListener("click", () => setExpanded(pane.dataset.expanded !== "true"));
+    pane.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat) return;
         event.preventDefault();
         event.stopPropagation();
-        setInspectorVisible(false, { moveFocus: true });
-    }
-
-    setInspectorVisible(!elements.inspectorPane.hidden);
-    detailsDialog?.addEventListener("cancel", (event) => {
-        event.preventDefault();
-        setInspectorVisible(false, { moveFocus: true });
+        back();
     });
+    doc.querySelector("#map-inspection-tab-details").addEventListener("click", () => reveal());
+    doc.querySelector("#close-catalog-item-details").addEventListener("click", () => close(true));
+    doc.querySelector("#close-open-details").addEventListener("click", () => close());
 
-    elements.closeItemDetails.addEventListener("click", () => {
-        setInspectorVisible(false, { moveFocus: true });
-    });
-    elements.inspectorPane.addEventListener(
-        "keydown",
-        handleInspectorKeydown
-    );
-
-    return Object.freeze({
-        /**
-         * Reveal metadata and remember where to return focus when details close.
-         *
-         * @param {CatalogPaneFocusOptions} [options={}] Inspector location and focus behavior.
-         * @return {AbortSignal} Canceled when these details are replaced or closed.
+    return {
+        /** Show one copy or dataset. A related source keeps its originating copy mounted in memory.
+         * @param {DetailsVisit} visit New subject.
+         * @param {boolean} [related=false] Open a dataset from the inspected layer.
+         * @returns {AbortSignal} Cancel pending reads on dismissal or replacement.
          */
-        showInspector(options = {}) {
-            const showMapLayer = options.fromMapLayers === true;
-            if (!elements.inspectorPane.hidden && showMapLayer !== fromMapLayers) setInspectorVisible(false);
-            inspectorRequest?.abort();
-            inspectorRequest = new AbortController();
-            fromMapLayers = showMapLayer;
-            getLayerOpener = options.getLayerOpener ?? null;
-            if (!detailsDialog && mapLayersPane) {
-                (fromMapLayers ? mapLayersPane : elements.layout).append(elements.inspectorPane);
+        showInspector(visit, related = false) {
+            if (related && current?.layerKey) {
+                parent = current;
+                parentScroll = body.scrollTop;
+                visit.destination = parent.title;
+            } else {
+                suspend();
+                request?.abort();
+                request = new AbortController();
+                parent = null;
             }
-            elements.inspectorPane.classList.toggle("is-retained-layer", fromMapLayers);
-            const backLabel = fromMapLayers ? "Back to Map layers" : options.backLabel ?? "Back to catalog results";
-            elements.closeItemDetails.setAttribute("aria-label", backLabel);
-            elements.closeItemDetails.title = backLabel;
-            returnFocusTarget = options.returnFocusTarget ?? null;
-            setInspectorVisible(true, options);
-            return inspectorRequest.signal;
+            current = visit;
+            updateHeading();
+            content.replaceChildren(visit.content);
+            reveal(visit.keepFocus);
+            body.scrollTop = 0;
+            return request.signal;
         },
-
-        /**
-         * Returns to results and optionally focuses their heading.
-         *
-         * @param {CatalogPaneFocusOptions} [options={}] Focus behavior.
+        close,
+        /** Refresh only the dataset still being inspected.
+         * @param {Object|null} previous Dataset where a key was entered, if any.
+         * @return {Promise<void>|undefined} Completion when the visit has access controls.
+         */
+        refreshAccess(previous) { return current?.refreshAccess?.(previous); },
+        suspend,
+        /** Dismiss the search result when Add data closes, retaining visits opened elsewhere.
+         * @returns {void}
+         */
+        closeCatalogResult() {
+            if (current?.fromCatalog) close();
+        },
+        /** Update only the inspected copy. Removal retires its return path and actions.
+         * Refresh the name and origin even while reading the copy's source.
+         * @param {import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} layers Current drawing order.
          * @return {void}
          */
-        showResults(options = {}) {
-            setInspectorVisible(false, options);
+        refreshLayer(layers) {
+            const visit = parent ?? current;
+            if (!visit?.layerKey) return;
+            const index = layers.findIndex(layer => layer.key === visit.layerKey);
+            if (index < 0 || (visit.matches && !visit.matches(layers[index]))) {
+                return close(pane.contains(doc.activeElement));
+            }
+            const layer = layers[index];
+            const layerContext = visit.update(layer, index + 1);
+            if (visit.title === layer.label && visit.context === layerContext) return;
+            visit.context = layerContext;
+            visit.title = layer.label;
+            if (parent) current.destination = layer.label;
+            updateHeading();
         },
-
-        /**
-         * Reports the current inspector presentation state.
-         *
-         * @return {boolean} True when the selected-Item pane is visible.
-         */
-        isInspectorVisible() {
-            return !elements.inspectorPane.hidden;
-        },
-
-        /** Whether background catalog updates should leave retained information in place. @return {boolean} */
-        isShowingMapLayer() { return fromMapLayers; }
-    });
+    };
 }
 
 /** @typedef {"catalog"|"uploads"|"drawings"|"shared"} AddDataSourceName Source shown in the Add data workspace. */
@@ -212,8 +204,8 @@ export function initializeCatalogPaneControls(
 /** Connect Add data and its source menu to the mounted searches and results.
  * Opening the menu reveals the current source without moving focus into its search.
  * @param {Document} doc Map viewer document.
- * @param {(name:AddDataSourceName)=>void} onSelect Reveal the workspace and prepare the named source.
- * @return {{open:(name:AddDataSourceName)=>void,setAvailableSources:(sources:Record<AddDataSourceName,boolean>)=>void}}
+ * @param {(name:AddDataSourceName,uploadId?:string)=>void} onSelect Reveal the workspace and prepare the named source.
+ * @return {{open:(name:AddDataSourceName,uploadId?:string)=>void,setAvailableSources:(sources:Record<AddDataSourceName,boolean>)=>void}}
  * Controls to apply the map's available sources or open one from a layer action.
  */
 export function initializeDataSources(doc, onSelect) {
@@ -249,13 +241,14 @@ export function initializeDataSources(doc, onSelect) {
 
     /** Select an available source and focus its search after revealing the workspace.
      * @param {AddDataSourceName} name Source requested by the user.
+     * @param {string} [uploadId] Opaque identity to reveal in Your uploads.
      * @return {void}
      */
-    function openSource(name) {
+    function openSource(name, uploadId) {
         if (shortcut.disabled || !availableChoices.some(choice => choice.value === name)) return;
         menu.hidePopover();
         showPane(name);
-        onSelect(name);
+        onSelect(name, uploadId);
         panes[name].querySelector('input[type="search"]').focus({preventScroll: true});
     }
     // Both the native button and ArrowDown open this popover. Leave focus in the choices.

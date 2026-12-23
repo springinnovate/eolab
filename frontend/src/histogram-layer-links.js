@@ -23,14 +23,18 @@ function highlightHistogramCopies(targets, source) {
  *
  * @param {Document} doc Workbench document.
  * @param {boolean} [placing=false] Only the notice is in view while placing a sample.
+ * @param {()=>void} [revealPlot] Restore the inspector before measuring a linked plot.
  * @return {()=>void} Remove the transient presentation when leaving the results.
  */
-export function showHistogramLayerLinks(doc, placing = false) {
+export function showHistogramLayerLinks(doc, placing = false, revealPlot = () => {}) {
     const stack = doc.querySelector("#raster-layer-list");
     const cards = doc.querySelector("#raster-histogram-list");
     const detail = doc.querySelector("#raster-histogram");
     const axes = doc.querySelector("#raster-bivariate-axes");
     const paired = doc.querySelector("#raster-bivariate-statistics");
+    const marginals = doc.querySelector("#paired-distributions");
+    const panel = doc.querySelector("#map-histogram-panel");
+    const header = doc.querySelector("#histogram-result-header");
     const inspected = doc.querySelector("#inspected-layer-key");
     const notice = doc.querySelector("#histogram-hidden-layer");
     const template = doc.querySelector("#histogram-marker").content.firstElementChild;
@@ -42,9 +46,82 @@ export function showHistogramLayerLinks(doc, placing = false) {
     let hovered = null;
     /** @type {Element|null} Linked target with visible keyboard focus. */
     let focused = null;
+    /** @type {Element|null} Plot currently outlined by a layer button. */
+    let highlighted = null;
+    let pulseTimer = 0;
+
+    /** End the current highlight on timeout, replacement or exit. @return {void} */
+    function clearPulse() {
+        clearTimeout(pulseTimer);
+        highlighted?.removeAttribute("data-linked-pulse");
+        highlighted = null;
+    }
+
+    /**
+     * Locate the live distribution for a copy, including a separately expanded detail.
+     * @param {string} key Map copy key, independent of the layer label.
+     * @param {string} axis X or Y in a comparison, otherwise empty.
+     * @return {Element|null} The plotted data, or its current message while unavailable.
+     */
+    function plotFor(key, axis) {
+        if (!paired.hidden) {
+            const graph = marginals.hidden ? paired.querySelector("#raster-bivariate-histogram") :
+                marginals.querySelector("#distribution-" + axis.toLowerCase());
+            return graph.getClientRects().length ? graph : paired.querySelector("#raster-bivariate-statistics-status");
+        }
+        const owner = detail.dataset.histogramKey === key ? detail :
+            [...cards.children].find(card => card.dataset.histogramKey === key);
+        return owner?.querySelector(".raster-histogram-chart:not([hidden]), .categorical-area-chart, .raster-histogram-summary-preview") ??
+            owner?.querySelector(".raster-histogram-summary-status, .raster-histogram-status") ?? null;
+    }
+
+    /**
+     * Reveal an obscured plot below the sticky header, scrolling only the inspector.
+     * @param {Element|null} plot Current graph or status for the chosen layer.
+     * @param {string} axis Axis title to emphasize on a shared plot.
+     * @return {void}
+     */
+    function highlightPlot(plot, axis) {
+        clearPulse();
+        if (!plot) return;
+        const bounds = plot.getBoundingClientRect();
+        const top = header.getBoundingClientRect().bottom;
+        const bottom = panel.getBoundingClientRect().bottom;
+        if (bounds.top < top || bounds.bottom > bottom) {
+            panel.scrollTop += bounds.top - top - Math.max(0, (bottom - top - bounds.height) / 2);
+        }
+        highlighted = plot;
+        plot.setAttribute("data-linked-pulse", axis.toLowerCase() || "single");
+        pulseTimer = setTimeout(clearPulse, 1100);
+    }
+
+    /**
+     * Add a keyboard-accessible action beside the layer name without activating the row.
+     * @param {Element} row Map layer with a corresponding histogram.
+     * @param {string} key Exact map copy shown in the graph.
+     * @param {string} [axis] Optional comparison position.
+     * @return {void}
+     */
+    function markLayer(row, key, axis = "") {
+        const icon = template.cloneNode(true);
+        icon.querySelector("b").textContent = axis;
+        const button = doc.createElement("button");
+        button.type = "button";
+        button.className = "histogram-marker";
+        const joint = !paired.hidden && marginals.hidden;
+        button.title = joint ? `Highlight ${axis} axis` : axis ? `Highlight ${axis} histogram` : "Highlight histogram";
+        button.setAttribute("aria-label", button.title + " for " + row.getAttribute("aria-label"));
+        button.append(...icon.childNodes);
+        button.addEventListener("click", () => {
+            revealPlot();
+            highlightPlot(plotFor(key, axis), axis);
+        });
+        row.querySelector(".map-layer-title").append(button);
+        markers.add(button);
+    }
 
     /** Add one decorative mark without replacing any label or focus target.
-     * @param {Element} label Map title, histogram name or axis label.
+     * @param {Element} label Histogram name or axis label.
      * @param {string} [axis] Optional comparison position.
      * @return {void}
      */
@@ -57,6 +134,7 @@ export function showHistogramLayerLinks(doc, placing = false) {
 
     /** Remove only the cues owned by the foreground histogram. @return {void} */
     function clear() {
+        clearPulse();
         for (const marker of markers) marker.remove();
         markers.clear();
         for (const element of targets.keys()) {
@@ -146,7 +224,7 @@ export function showHistogramLayerLinks(doc, placing = false) {
             if (!roles.has(key)) continue;
             const axis = roles.get(key);
             targets.set(row, [key]);
-            mark(row.querySelector(".map-layer-title"), axis);
+            markLayer(row, key, axis);
             let description = "Shown in Raster histogram";
             if (axis && !paired.hidden) description = "Raster histogram · " + axis + " axis";
             else if (axis) description = axis === "X" ? "Raster histogram · X (left)" : "Raster histogram · Y (right)";
@@ -186,6 +264,7 @@ export function showHistogramLayerLinks(doc, placing = false) {
     labels.observe(inspected, {attributeFilter: ["data-layer-key"]});
     labels.observe(notice, {attributeFilter: ["data-layer-key"]});
     labels.observe(paired, {attributeFilter: ["hidden"]});
+    labels.observe(marginals, {attributeFilter: ["hidden"]});
     for (const region of [cards, detail, axes]) {
         labels.observe(region, {subtree: true, attributeFilter: ["data-histogram-key", "data-histogram-axis"]});
     }

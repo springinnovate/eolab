@@ -126,12 +126,15 @@ export function buildOutputNames({element, button}, model, onChange) {
         input.focus();
     }, "models-action");
     header.append(label, reset);
-    const hint = element("p", "Results use this name and the run date and time.", "models-help");
+    const calculator = model.id === "raster-calculator";
+    const hint = element("p", calculator ? "One temporary GeoTIFF named with the run name, date and time." :
+        "Results use this name and the run date and time.", "models-help");
     hint.id = "models-run-name-help";
     const error = element("p", "", "models-error");
     error.id = "models-run-name-error"; error.setAttribute("role", "alert");
     input.setAttribute("aria-describedby", hint.id + " " + error.id);
-    const previews = element("div", "", "models-output-previews");
+    const previews = element(calculator ? "details" : "div", "", "models-output-previews");
+    if (calculator) previews.append(element("summary", "Map layer and files"));
     const updatePreviews = buildOutputPreviews(element, previews, model);
     root.append(header, input, error, hint, previews);
 
