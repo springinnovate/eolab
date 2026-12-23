@@ -844,7 +844,7 @@ function sortCatalogAssets(assets, primaryAssetKey) {
 /**
  * Builds display details for a STAC Item, including its identity, datetime or
  * datetime range, geometry, bounding box, projection, raster dimensions,
- * assets, vector fields, and raster bands. Temporal datasets show their variables,
+ * assets, vector fields, and raster bands with their units and descriptions. Temporal datasets show their variables,
  * observation-label extent and month count instead of individual monthly assets.
  * Curated source-modified dates are labeled separately from observation periods;
  * catalog attachment URLs stay in file actions rather than location labels.
@@ -892,13 +892,13 @@ export function buildCatalogItemDetails(
                 (asset) => asset.roles.includes("data")
             ).length)
         });
-    } else if (properties.datetime === null) {
+    } else if (properties.datetime == null && properties.start_datetime && properties.end_datetime) {
         metadata.push({
             label: properties["eolab:time_basis"] === "observation"
                 ? "Observation period" : "Date range",
             value: `${properties.start_datetime} – ${properties.end_datetime}`
         });
-    } else {
+    } else if (properties.datetime != null) {
         metadata.push({
             label: properties["eolab:time_basis"] === "source-modified" ? "Source file modified"
                 : properties["eolab:time_basis"] === "observation" ? "Observation time" : "Date",
@@ -931,6 +931,16 @@ export function buildCatalogItemDetails(
             label: "Raster dimensions",
             value: `${width} × ${height} pixels`
         });
+    }
+    const transform = properties["proj:transform"];
+    if (transform) {
+        const [width, skewX, , skewY, height] = transform;
+        if (skewX === 0 && skewY === 0) {
+            const units = properties["proj:epsg"] === 4326 ? "degrees" : "CRS units";
+            metadata.push({label: "Pixel size", value: `${Math.abs(width)} × ${Math.abs(height)} ${units}`});
+        } else {
+            metadata.push({label: "Grid transform", value: transform.join(", ")});
+        }
     }
     const vectorDetails = buildVectorInspectorDetails(properties);
     metadata.push(...vectorDetails.metadata);
@@ -1005,6 +1015,8 @@ export function buildCatalogItemDetails(
                     value: String(band.nodata)
                 });
             }
+            if (band.unit) bandMetadata.push({label: "Unit", value: band.unit});
+            if (band.description) bandMetadata.push({label: "Description", value: band.description});
             return { title: `Band ${bandIndex + 1}`, metadata: bandMetadata };
         });
 

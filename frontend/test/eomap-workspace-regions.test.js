@@ -160,12 +160,16 @@ test("compact header owns branding and actions while alerts stay outside hidden 
     assert.match(STYLESHEET, /\.operational-status-notice:not\(\.visually-hidden\)/);
 });
 
-test("Map layers and Add data share a bar with a permanent heading and one disclosure", () => {
+test("Map layers has a details toggle beside its heading and a separate Add data disclosure", () => {
     const catalog = requireElementRange("eomap-catalog-region");
     const layers = requireElementRange("eomap-map-layers-region");
     const heading = requireElementRange("map-layers-heading");
     const dataButton = requireElementRange("toggle-catalog-workspace");
-    assert.ok(heading.end < dataButton.start && dataButton.end < catalog.start);
+    const info = requireElementRange("toggle-layer-details");
+    assert.ok(heading.end < info.start && info.end < dataButton.start && dataButton.end < catalog.start);
+    assert.match(info.source, /aria-controls="catalog-item-inspector"/);
+    assert.match(info.source, /aria-label="Layer details"/);
+    assert.match(info.source, /aria-pressed="false"/);
     assert.match(heading.source, /^<h2 .*tabindex="-1"/);
     assert.doesNotMatch(heading.source, /aria-expanded/);
     assert.match(requireElementRange("close-add-data").source, /aria-controls="eomap-catalog-region"/);
@@ -199,7 +203,10 @@ test("Catalog owns discovery, inspection, and its explicit layer action only", (
     assert.match(catalogRegion.source, /id="catalog-search"/);
     assert.match(catalogRegion.source, /id="catalog-search-label">Search catalog</);
     assert.match(catalogRegion.source, /id="catalog-search"[^>]*aria-labelledby="catalog-search-label"/);
-    assert.match(catalogRegion.source, /id="catalog-item-inspector"/);
+    assert.doesNotMatch(catalogRegion.source, /id="catalog-item-inspector"/);
+    assert.ok(catalogInspector.start > requireElementRange("control-panel").end);
+    assert.ok(catalogInspector.end < requireElementRange("map-inspection").start);
+    assert.match(catalogInspector.source, /id="expand-catalog-details"/);
     assert.match(catalogInspector.source, /id="toggle-catalog-layer"/);
     assert.match(catalogInspector.source, />\s*Add to map\s*</);
     assert.match(catalogActions.source, /id="catalog-map-action-status"/);
@@ -318,17 +325,39 @@ test("Map contents has one heading and collapse control with no nested list widg
 });
 
 
+test("resizing the map to read details does not ask to remember the workspace", () => {
+  const events = new EventTarget();
+  const map = {
+    on: (type, handler) => events.addEventListener(type, handler),
+    once: (type, handler) => events.addEventListener(type, handler, {once: true}),
+  };
+  const start = COMPOSITION_SOURCE.indexOf('    leafletMap.on("move', COMPOSITION_SOURCE.indexOf("savedMapViewController.flushWorkspace(!event.persisted)"));
+  const end = COMPOSITION_SOURCE.indexOf('    rasterSeries.setArea(', start);
+  let writes = 0;
+  new Function("leafletMap", "savedMapViewController", COMPOSITION_SOURCE.slice(start, end))(
+    map, {scheduleRemember: () => writes++},
+  );
+  events.dispatchEvent(new Event("moveend"));
+  assert.equal(writes, 0, "Leaflet invalidates the canvas size without starting a pan");
+  events.dispatchEvent(new Event("movestart"));
+  events.dispatchEvent(new Event("moveend"));
+  events.dispatchEvent(new Event("moveend"));
+  assert.equal(writes, 1);
+  events.dispatchEvent(new Event("basemapchange"));
+  assert.equal(writes, 2);
+});
+
 test("Catalog, provenance and Ask reveal the exact map layer through composition", () => {
     assert.match(COMPOSITION_SOURCE, /onReveal: revealCatalogLayer,/);
     assert.match(COMPOSITION_SOURCE, /action === "reveal"\) return sourceActions\.reveal\(ref\)/);
-    assert.match(COMPOSITION_SOURCE, /reveal: item => \{\s*const target = catalogMapActions\.state\(item\)\.removalTarget;[\s\S]*?revealCatalogLayer\(target\.key\)/);
+    assert.match(COMPOSITION_SOURCE, /reveal: item => \{\s*const \[target\] = catalogMapActions\.state\(item\)\.copies;[\s\S]*?revealCatalogLayer\(target\.key\)/);
     assert.match(
         COMPOSITION_SOURCE,
         /function revealCatalogLayer\(key\) \{\s*onRenderingWorkspaceRequested\(\);\s*mapLayerStackView\.revealLayer\(key\)/
     );
     assert.match(
         COMPOSITION_SOURCE,
-        /\(\) => layoutController\.showWorkspace\("map-layers"\)/
+        /catalogPaneControls\.suspend\(\);\s*layoutController\.showWorkspace\("map-layers"\)/
     );
     assert.match(
         COMPOSITION_SOURCE,
@@ -367,21 +396,26 @@ test("composition forwards inspection layout and CSS does not infer it from chan
     assert.doesNotMatch(STYLESHEET, /#map-inspection:has\(/);
     assert.match(STYLESHEET, /#app\[data-inspection-expanded="true"\]/);
     assert.match(STYLESHEET, /#app\[data-inspection-wide="true"\]/);
+    const sheet = STYLESHEET.slice(STYLESHEET.indexOf(':has(> #map-inspection[data-active-tool="histogram"]:not([data-detail="true"]))'));
+    assert.match(sheet, /@media \(min-width: 900px\)\s*\{\s*--map-frame-bottom:\s*calc\(var\(--status-height\) \+ var\(--inspection-sheet-height\)\)/,
+        "Layer details with a bottom histogram must leave the sampled map above the chart");
+    assert.match(STYLESHEET, /#app \.map-frame\s*\{[^}]*bottom:\s*var\(--map-frame-bottom\)/,
+        "Leaflet must size the map to the exposed region so the sample remains in view");
 });
 
-test("composition forwards compatible map areas and closes inspection when no raster accepts a click", () => {
+test("composition forwards compatible areas and preserves hidden-layer recovery when a click has no raster", () => {
     assert.match(
         COMPOSITION_SOURCE,
-        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*inspectPoint: rasterValues,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);[\s\S]*?if \(!rasterClickSelected\) \{\s*if \(histogramBox\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
+        /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*inspectPoint: rasterValues,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);[\s\S]*?if \(!rasterClickSelected\) \{\s*if \(histogramBox && !inspectedRaster\?\.hidden\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
     );
     assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event, \{\s*keepSelection: mapInspection\.minimized \|\| mapInspection\.activeTool !== "point",\s*onPointSample: sample => pointInspection\.setFeatureSample\(sample\),?\s*\}\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool === "annotations"\}\);\s*\}/);
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 
-test("retained layer information uses the layer workspace and leaves Catalog search and analysis alone", () => {
+test("retained layer information uses the named inspector and leaves Catalog search and analysis alone", () => {
     const start = COMPOSITION_SOURCE.indexOf("    function inspectRetainedMapLayer(");
     const information = COMPOSITION_SOURCE.slice(start, COMPOSITION_SOURCE.indexOf("    catalogLayerZoom.addEventListener", start));
-    assert.match(information, /catalogPaneControls\.showInspector\(\{\s*fromMapLayers: true/);
+    assert.match(information, /catalogPaneControls\.showInspector\(\{\s*layerKey: key, title: layer\.label/);
     assert.doesNotMatch(information, /selectCatalogItem|onCatalogWorkspaceRequested|rasterVisualization/);
 });
 
@@ -404,9 +438,11 @@ test("histogram placement owns the single box editor and the map remains unobstr
     assert.match(requireElementRange("raster-download-new").source, />Change area<\/button>/);
     const toolbar = requireElementRange("map-tools-toolbar");
     const picker = requireElementRange("histogram-area-picker").source;
-    assert.match(picker, /<label[^>]*>\s*Area\s*<select id="histogram-area"/, "Area is a labeled dropdown");
+    const area = requireElementRange("histogram-area").source;
+    assert.match(area, /role="radiogroup" aria-label="Sample area"/);
+    assert.doesNotMatch(area, /<select/);
     assert.match(picker, /<label[^>]*>\s*Layer\s*<select id="histogram-polygon-layer"/);
-    assert.deepEqual([...requireElementRange("histogram-area").source.matchAll(/<option\b[^>]*>([^<]*)<\/option>/g)]
+    assert.deepEqual([...area.matchAll(/<input\b[^>]*type="radio" name="histogram-area"[^>]*>\s*<span>([^<]*)<\/span>/g)]
         .map(match => match[1]), ["Sampling box", "Selected polygons", "Polygon layer"]);
     const box = requireElementRange("raster-map-box-controls");
     const placement = requireElementRange("histogram-placement-page");
@@ -443,6 +479,7 @@ test("the panel switcher groups opened analysis views and pairs each view with i
     const navigation = requireElementRange("retained-map-tasks");
     const histogram = requireElementRange("map-histogram-panel");
     for (const [id, panel, caption] of [
+        ["map-inspection-tab-details", "catalog-item-inspector", "Details"],
         ["map-click-histogram", "map-histogram-panel", "Raster histogram"],
         ["open-raster-series-dock", "raster-series", "Raster statistics"],
         ["map-inspection-tab-feature", "vector-feature-inspector", "Features"],
@@ -458,6 +495,7 @@ test("the panel switcher groups opened analysis views and pairs each view with i
     assert.ok(navigation.end < histogram.start);
     const tabs = requireElementRange("map-inspection-tabs");
     for (const [tabId, closeId] of [
+        ["map-inspection-tab-details", "close-open-details"],
         ["map-click-histogram", "close-map-histogram"],
         ["open-raster-series-dock", "close-raster-series"],
         ["map-inspection-tab-feature", "close-vector-inspector"],
@@ -489,8 +527,12 @@ test("histogram comparison is labeled at the top and paired results precede thei
     assert.match(requireElementRange("map-click-histogram").source,
         />Raster histogram</);
     const mode = requireElementRange("raster-bivariate-controls");
-    assert.match(mode.source, /id="histogram-1d" aria-label="1D histogram" aria-pressed="true"/);
-    assert.match(mode.source, /id="histogram-2d" aria-label="Compare in 2D" aria-pressed="false"/);
+    assert.match(mode.source, /role="tablist"/);
+    assert.match(mode.source, /id="histogram-1d" role="tab" aria-label="1D histogram" aria-selected="true" aria-controls="histogram-1d-results"/);
+    assert.match(mode.source, /id="histogram-2d" role="tab" aria-label="2D histogram" aria-selected="false" aria-controls="raster-bivariate-statistics"/);
+    for (const panel of ["histogram-1d-results", "raster-bivariate-statistics"]) {
+        assert.match(requireElementRange(panel).source, /role="tabpanel"/);
+    }
     assert.match(mode.source, /aria-describedby="raster-bivariate-status"/);
     for (const id of ["raster-histogram-list", "raster-histogram", "raster-bivariate-statistics"]) {
         assert.ok(mode.end < requireElementRange(id).start, `${id} follows the comparison choice`);
@@ -547,6 +589,9 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
 
 test("Legend leads the map buttons and live credits sit between the actions and basemap", () => {
     const coordinates = COMPOSITION_SOURCE.indexOf("addMapCoordinateGuide(L, leafletMap)");
+    const place = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector("#map-find-place"))');
+    assert.ok(place >= 0 && place < coordinates, "Mount Find a place before Coordinates so it appears on the right");
+    assert.match(requireElementRange("map-find-place").source, />Find a place<\/button>$/);
     const legend = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"))');
     assert.ok(coordinates >= 0 && legend > coordinates,
         "Leaflet prepends each bottom button, so mount Legend after Coordinates");
@@ -554,7 +599,7 @@ test("Legend leads the map buttons and live credits sit between the actions and 
         "Leave the middle column for Leaflet's attribution links");
     assert.ok(/\.eolab-basemap-control\s*\{[^}]*grid-column:\s*3\b/.test(STYLESHEET),
         "The basemap selector belongs at the far right");
-    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*grid-row:\s*2\b/.test(STYLESHEET),
+    assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*1 \/ -1[^}]*grid-row:\s*3\b/.test(STYLESHEET),
         "When space runs out, give the credits their own full-width line");
     assert.ok(!/#map-inspection\s*\{[^}]*margin-bottom:\s*var\(--map-row-space\)/.test(STYLESHEET),
         "Minimized AskEO must not shift the inspection sheet over the credits");
@@ -652,7 +697,12 @@ test("supporting analysis controls preserve native buttons, clear names and disc
     const timeline = requireElementRange("temporal-scrubber").source;
     assert.match(timeline, /data-timeline="close"[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide timeline<\/span>/s);
     const placeSearch = requireElementRange("map-place-search").source;
-    assert.match(placeSearch, /<button [^>]*map-panel-collapse[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?href="#hide-panel-icon".*?<\/svg>\s*<span>Hide search<\/span>/s);
+    assert.match(placeSearch, /<button [^>]*map-panel-collapse[^>]*aria-label="Close place search"[^>]*>\s*<svg [^>]*aria-hidden="true"/);
+    for (const id of ["map-find-place", "toggle-place-search"]) {
+        const command = requireElementRange(id).source;
+        assert.match(command, /Find a place/);
+        assert.match(command, /aria-controls="map-place-search" aria-expanded="false" hidden/);
+    }
     assert.match(requireElementRange("open-map-tools").source, /aria-expanded="false"/);
     for (const id of ["workspace-tool-actions", "retained-map-tasks", "map-inspection-tabs", "map-inspection-panels"]) {
         assert.equal(countMarkupId(id), 1, `supporting control target ${id} exists once`);
@@ -776,7 +826,7 @@ test("Add data owns uploads, new drawings and shared layer memberships", () => {
     assert.match(shared.source, /id="join-shared-annotation-layer"/);
     assert.doesNotMatch(layers.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="create-annotation-layer"/);
-    assert.match(uploads.source, /id="upload-polygons"[^>]*>Upload a file<\/button>/);
+    assert.match(uploads.source, /id="upload-polygons"[^>]*aria-haspopup="dialog"[^>]*>Upload a file…<\/button>/);
     const drawings = requireElementRange("source-drawings");
     assert.match(drawings.source, /id="draw-private-polygon"[^>]*>New drawing layer<\/button>/);
     assert.doesNotMatch(layers.source, /id="draw-private-polygon"/);

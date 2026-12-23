@@ -303,7 +303,7 @@ for (const lateReply of ["success", "failure"]) {
     const events = main.slice(main.indexOf("    const scheduleCatalogSearch"), main.indexOf("    retryPageButton.addEventListener"));
     const elements = Object.fromEntries(
       ["catalogSearchInput", "catalogSearchError", "retryPageButton", "catalogResultsElement", "catalogMessageElement",
-       "catalogSummaryElement", "streamStatusElement"]
+       "catalogSummaryElement", "streamStatusElement", "retrySearchButton", "catalogLoaded", "loadPageButton"]
         .map(name => [name, new FakeRasterControlElement()]),
     );
     const oldSearch = Promise.withResolvers();
@@ -895,7 +895,7 @@ test("buildCatalogItemDetails presents scanned GeoTIFF metadata", () => {
           roles: ["data"],
           updated: "2025-02-11T17:31:52Z",
           "file:size": 2048,
-          "raster:bands": [{ data_type: "uint8", nodata: 0 }],
+          "raster:bands": [{ data_type: "uint8", nodata: 0, unit: "mm", description: "Rainfall" }],
         },
       },
     },
@@ -945,6 +945,8 @@ test("buildCatalogItemDetails presents scanned GeoTIFF metadata", () => {
           metadata: [
             { label: "Data type", value: "uint8" },
             { label: "Nodata", value: "0" },
+            { label: "Unit", value: "mm" },
+            { label: "Description", value: "Rainfall" },
           ],
         },
       ],
@@ -1196,6 +1198,10 @@ test("buildCatalogItemDetails omits unavailable optional metadata", () => {
   ]);
   assert.deepEqual(inspector.assets, []);
   assert.deepEqual(inspector.fields, []);
+  const undated = buildCatalogItemDetails({
+    id: "notes", collection: "sample", geometry: null, properties: {datetime: null}, assets: {},
+  }, [], "");
+  assert.deepEqual(undated.metadata.map(row => row.label), ["Item ID", "Collection"]);
 });
 
 test("buildCatalogItemDetails preserves non-file Asset locations", () => {

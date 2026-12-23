@@ -1,13 +1,15 @@
 /**
- * Build the inline key field and request instructions for a locked catalog result.
+ * Build the inline key field and request instructions for a protected operation.
  * @param {Document} doc Owning document.
  * @param {string} id Unique result ID prefix.
  * @param {string} name Dataset name shown in catalog results.
  * @param {(block:string)=>Promise<string|null>} unlock Return guidance for unconfirmed access, or null after refreshing.
- * @returns {{label:HTMLElement, instructions:HTMLElement, entry:HTMLFormElement, field:HTMLTextAreaElement,
+ * @param {string} [action] Requested use in the message to the administrator.
+ * @param {string} [title] Disclosure label.
+ * @returns {{panel:HTMLDetailsElement, label:HTMLElement, instructions:HTMLElement, entry:HTMLFormElement, field:HTMLTextAreaElement,
  * message:HTMLElement}} Result controls and status for reporting the server's access decision.
  */
-export function createCatalogResultKeyEntry(doc, id, name, unlock) {
+export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "view", title = "Enter access key") {
     const label = doc.createElement("div");
     label.className = "catalog-result-context catalog-key-context";
     const message = doc.createElement("span");
@@ -31,7 +33,7 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock) {
     const recipient = doc.createElement("p");
     recipient.textContent = "Ask your catalog administrator for access.";
     const request = doc.createElement("p");
-    request.textContent = "Could you send me a catalog key to view “" + name + "”?";
+    request.textContent = "Could you send me a catalog key to " + action + " “" + name + "”?";
     const copy = doc.createElement("button");
     copy.type = "button";
     copy.className = "catalog-key-link";
@@ -94,5 +96,85 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock) {
             field.readOnly = false;
         }
     });
-    return {label, instructions, entry, field, message};
+    const panel = doc.createElement("details");
+    panel.className = "catalog-key-panel";
+    const summary = doc.createElement("summary");
+    summary.textContent = title;
+    summary.setAttribute("aria-label", title.includes(name) ? title : title + " for " + name);
+    panel.append(summary, label, instructions, entry);
+    panel.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || event.isComposing || !panel.open) return;
+        event.preventDefault();
+        event.stopPropagation();
+        panel.open = false;
+        summary.focus();
+    });
+    return {panel, label, instructions, entry, field, message};
+}
+
+/** Supply Catalog key and retry controls without passing credentials into a calculation draft.
+ * @param {Document} doc Owning document.
+ * @param {string} id Unique input prefix.
+ * @param {(block:string)=>Promise<string|null>} unlock Redeem a key and refresh current choices.
+ * @param {()=>Promise<void>} retry Recheck analysis access without redeeming another key.
+ * @returns {{element:HTMLElement,update:(sources:Map<string,Object>)=>void}} Stable controls for this input.
+ */
+export function createAnalysisAccessControls(doc, id, unlock, retry) {
+    const element = doc.createElement("div");
+    const status = doc.createElement("div");
+    status.setAttribute("role", "status");
+    status.tabIndex = -1;
+    const retryButton = doc.createElement("button");
+    retryButton.type = "button";
+    retryButton.className = "catalog-key-link";
+    retryButton.textContent = "Retry access check";
+    retryButton.addEventListener("click", () => { status.focus(); void retry(); });
+    element.append(status, retryButton);
+    const entries = new Map();
+    let current, outcomeKey, sequence = 0;
+    /** Keep fields intact during ordinary draft edits and report only confirmed changes.
+     * @param {Map<string,Object>} sources Current raster choices by original identity.
+     * @returns {void}
+     */
+    function update(sources) {
+        current = sources;
+        const failed = [...sources.values()].some(source => source.analysisCheckFailed);
+        const checking = [...sources.values()].some(source => source.analysisAccessPending);
+        retryButton.hidden = !failed;
+        if (checking || failed || !sources.has(outcomeKey)) {
+            outcomeKey = null;
+            status.textContent = failed ? "Couldn’t check analysis access." : checking ? "Checking analysis access…" : "";
+        }
+        for (const [key, entry] of entries) {
+            const source = sources.get(key);
+            if (source?.analysisKeyRequired || (source?.analysisAccessPending && entry.panel.open && !entry.field.readOnly)) continue;
+            if (entry.panel.contains(doc.activeElement)) status.focus({preventScroll: true});
+            entry.panel.remove();
+            entries.delete(key);
+        }
+        for (const [key, source] of sources) {
+            if (!source.analysisKeyRequired || entries.has(key)) continue;
+            const entry = createCatalogResultKeyEntry(doc, id + "-" + ++sequence, source.label, async block => {
+                const warning = await unlock(block);
+                if (warning) return warning;
+                const result = current.get(key);
+                if (!result || result.analysisCheckFailed || result.analysisAccessPending) return null;
+                outcomeKey = key;
+                status.textContent = result.available === false
+                    ? `Access saved. ${result.label} · ${result.analysisRestriction}.`
+                    : `Analysis allowed for ${result.label} in this browser.`;
+                element.hidden = false;
+                if (status === doc.activeElement && entries.has(key)) {
+                    const next = entries.get(key);
+                    next.panel.open = true;
+                    next.field.focus({preventScroll: true});
+                }
+                return null;
+            }, "analyze", "Enter analysis key · " + source.label);
+            entries.set(key, entry);
+            element.append(entry.panel);
+        }
+        element.hidden = !entries.size && !failed && !checking && !outcomeKey && status !== doc.activeElement;
+    }
+    return {element, update};
 }

@@ -87,12 +87,31 @@ panel. With focus on a name, Up and Down make the adjacent copy current
 under the same rule. This applies to every raster, vector and drawing,
 including uploaded layers and calculation results.
 
+**Layer details.** The header button opens the current copy. From
+**More actions**, open that row's copy without changing the current layer
+or removal selection. While layer details or its source is visible,
+activating a different layer name replaces the visit with that copy's
+layer details. Cancel the old reads and keep focus on the new name.
+Back returns to the latest row. A standalone Catalog visit and a hidden
+visit in **Open views** keep their subjects.
+
 An open 1D histogram follows the current raster within the existing
 sample. Choosing a vector leaves the histogram on its named raster.
 Keep an open overview or comparison in place. Preserve both axes,
 ranges, sample, map extent, pinned style target and calculation inputs.
 Leave hidden panels hidden. Use explicit commands to open a histogram,
 edit a style or view layer details.
+
+Activating the histogram icon beside a layer name locates the existing
+plot for that copy. Reveal it within the inspector if needed. Keep focus
+on the button and preserve the current layer, selection, sample, axes,
+map and layer list position. Leave the other plots and tools in place.
+
+When the raster in a single 1D histogram is hidden, keep the inspector
+and sample in place, even if it was the last visible raster. **Show layer**
+restores that copy through the same visibility action as its row. Offer
+this only for a retained, histogram-eligible copy with visibility off.
+Missing bins or a sample outside a visible layer do not imply it is hidden.
 
 **Separate navigation from reordering.** Only an explicit reorder
 interaction moves a layer. On the reorder handle, Space picks up the

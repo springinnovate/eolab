@@ -3799,11 +3799,6 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
         renderPairedStatisticsError: "renderStatisticsError",
         clearPairedStatistics: "clearStatistics",
     })) controlsView[adapter] = pairedView[method].bind(pairedView);
-    for (const axis of ["x", "y"]) {
-        for (const [name, value] of Object.entries({ lower: 5, middle: 50, upper: 95 })) {
-            pairedView.rangeControls[axis].inputs[name].value = String(value);
-        }
-    }
     let pairedReads = 0;
     let histogramOpens = 0;
     const h = visibleLayerFixture(undefined, {
@@ -3846,8 +3841,9 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(documentContext.activeElement, editor.closeButton);
     assert.equal(histogramOpens, beforeNavigation);
     const initialY = { ...pairedView.labels.yStyle };
-    pairedView.rangeControls.x.inputs.middle.value = "25";
-    pairedView.rangeControls.x.inputs.middle.dispatchEvent(new Event("input"));
+    pairedView.rangeControls.x.bar.ranks.middle.value = "25";
+    pairedView.rangeControls.x.bar.ranks.middle.dispatchEvent(new Event("change"));
+    assert.equal(pairedView.rangeControls.x.bar.inputs.middle.value, "25");
     const xMarkers = pairedView.thresholdMarkers.children[0];
     assert.equal(xMarkers.getAttribute("data-threshold-mode"), "preview");
     assert.equal(xMarkers.children.find(child => child.getAttribute("data-threshold") === "midpoint")
@@ -3858,8 +3854,9 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     clock.flush();
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.deepEqual(pairedView.labels.yStyle, initialY);
-    pairedView.rangeControls.y.inputs.middle.value = "75";
-    pairedView.rangeControls.y.inputs.middle.dispatchEvent(new Event("input"));
+    pairedView.rangeControls.y.bar.inputs.middle.value = "75";
+    pairedView.rangeControls.y.bar.inputs.middle.dispatchEvent(new Event("input"));
+    assert.equal(pairedView.rangeControls.y.bar.ranks.middle.value, "75");
     pairedView.rangeControls.y.rescale.checked = true;
     pairedView.rangeControls.y.rescale.dispatchEvent(new Event("change"));
     clock.flush();

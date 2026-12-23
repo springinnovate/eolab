@@ -49,13 +49,24 @@ body,
   overflow: hidden;
 }
 
-#map-startup {
-  padding: 1rem 1.5rem;
+#map-startup:not([hidden]) {
+  display: grid;
+  height: 100%;
+  align-content: safe center;
+  justify-items: center;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+}
+
+#map-startup-message {
+  margin: 0;
+  max-width: 34ch;
+  text-wrap: balance;
 }
 
 #app {
-  --catalog-results-width: clamp(300px, 27vw, 380px);
-  --catalog-inspector-width: clamp(340px, 25vw, 400px);
   --workspace-edge: 16px;
   --map-workspace-height: calc(100dvh - 2 * var(--heat-bar-height, 0px));
   --panel-toggle-size: 34px;
@@ -953,34 +964,194 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 
 
-.upload-polygons-dialog {
-  width: min(28rem, calc(100vw - 2rem));
-  max-height: calc(100vh - 2rem);
+#source-uploads:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  font: var(--font-size-ui)/1.38 var(--font-sans);
+  color: var(--text-1);
+  overflow-wrap: anywhere;
+}
+.upload-toolbar, .upload-polygons-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.upload-toolbar h3 { margin: 0 auto 0 0; font: 600 1rem/1.43 var(--font-sans); }
+#source-uploads #find-upload { flex: none; min-height: 28px; padding: 4px 8px; margin: 8px 0 0; }
+#source-uploads > p { margin: 6px 0 0; font-size: var(--font-size-support); color: var(--text-2); }
+#source-uploads > p:empty, .upload-polygons-dialog p:empty, .upload-polygons-confirmation p:empty { display: none; }
+.upload-storage {
+  flex: none;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+}
+.upload-storage summary { padding-block: 6px; cursor: pointer; }
+.upload-storage p { margin: 0 0 8px; }
+#source-uploads button, .upload-polygons-dialog button {
+  min-height: 28px;
+  padding: 4px 8px;
+  font: 500 var(--font-size-ui)/1.38 var(--font-sans);
+  color: var(--brand-hover);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+#source-uploads button:disabled, .upload-polygons-dialog button:disabled { cursor: not-allowed; }
+#source-uploads button:hover:enabled, .upload-polygons-dialog button:hover:enabled,
+#source-uploads .upload-more[aria-expanded="true"] { background: var(--surface-selected); }
+#source-uploads :focus-visible { outline-offset: -2px; }
+#source-uploads #refresh-uploads, #source-uploads .upload-more {
+  display: grid;
+  place-items: center;
+  width: max(28px, 2em);
+  white-space: nowrap;
+  padding: 0;
+  color: var(--text-2);
+}
+#source-uploads #upload-polygons, .upload-polygons-dialog button[type="submit"] {
+  background: var(--brand-hover);
+  color: var(--surface-2);
+  font-weight: 600;
+}
+#source-uploads #upload-polygons:hover:enabled, .upload-polygons-dialog button[type="submit"]:hover:enabled {
+  background: var(--brand-press);
+}
+#source-uploads #upload-polygons:focus-visible { outline-offset: 2px; }
+.upload-polygons-list {
+  min-height: 4rem;
+  margin: 0;
+  padding: 0;
   overflow-y: auto;
-  padding: 1rem;
-  border: 1px solid var(--border-2);
+  scrollbar-width: thin;
+  list-style: none;
+  border-top: 1px solid var(--border-1);
+}
+.upload-polygons-list:not(:has(li:not([hidden]))) { display: none; }
+.upload-polygons-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 4px;
+  padding: 3px 0 6px;
+  border-bottom: 1px solid var(--border-2);
+}
+.upload-polygons-list li:hover, .upload-polygons-list li:focus-within { background: var(--surface-hover); }
+.upload-polygons-list strong { padding-inline-start: 3px; }
+.upload-membership {
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-weight: 600;
+  padding-inline: 4px;
+}
+.upload-file-description, .upload-commands > span {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+  padding-inline-start: 3px;
+}
+.upload-commands:not([hidden]) {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0 4px;
+  background: var(--surface-2);
+}
+.upload-commands > span { flex-basis: 100%; padding: 6px 4px 0; border-top: 1px solid var(--border-2); }
+#source-uploads .upload-commands button { padding-inline: 4px; }
+#source-uploads .upload-delete, #source-uploads .upload-polygons-actions button:last-child,
+#source-uploads .is-error, .upload-polygons-dialog .is-error {
+  color: color-mix(in srgb, var(--status-danger) 85%, black);
+}
+#source-uploads .upload-polygons-actions button:last-child { border-color: currentColor; }
+.upload-polygons-dialog, .upload-polygons-confirmation {
+  width: min(32rem, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  padding: 16px;
+  border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text-1);
+  box-shadow: var(--elevation-panel);
+  font: var(--font-size-ui)/1.38 var(--font-sans);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
-
-.upload-polygons-dialog::backdrop { background: rgb(0 0 0 / 35%); }
-.upload-polygons-dialog h2 { font-size: 1.1rem; margin-top: 0; }
-.upload-polygons-dialog label { display: grid; gap: 0.25rem; margin-top: 0.75rem; }
-.upload-polygons-dialog input { width: 100%; min-width: 0; padding: 0.4rem; }
-.upload-polygons-dialog p { font-size: 0.85rem; overflow-wrap: anywhere; }
-.upload-polygons-dialog .is-error { color: var(--status-danger); }
-.upload-polygons-dialog progress { width: 100%; accent-color: var(--brand); }
-.upload-polygons-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-.upload-polygons-actions button { padding: 0.4rem 0.6rem; }
-.upload-polygons-dialog h3 { font-size: 1rem; margin: 1rem 0 0.5rem; }
-.upload-polygons-list { list-style: none; padding: 0; margin: 0; }
-.upload-polygons-list li { display: grid; gap: 0.5rem; padding: 0.75rem 0; border-bottom: 1px solid var(--border-2); }
-.upload-polygons-list strong { overflow-wrap: anywhere; }
-.upload-polygons-list .upload-file-description { margin: 0; color: var(--text-2); }
-.upload-storage-usage { font-weight: 600; }
-.upload-polygons-confirmation { padding: 0.75rem; border: 1px solid var(--status-danger); margin-top: 0.75rem; }
-.upload-polygons-confirmation button { margin-right: 0.5rem; }
+.upload-polygons-dialog::backdrop, .upload-polygons-confirmation::backdrop { background: rgb(0 0 0 / 28%); }
+.upload-polygons-dialog h2, .upload-polygons-confirmation h2 {
+  margin: 0 0 12px;
+  font: 600 1.14rem/1.38 var(--font-sans);
+}
+.upload-polygons-dialog label { display: grid; gap: 4px; font-weight: 600; }
+.upload-polygons-dialog input {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  padding: 5px 8px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  font-weight: 400;
+}
+.upload-polygons-dialog input[aria-invalid="true"] { border-color: var(--status-danger); }
+.upload-polygons-dialog input[type="file"] { padding: 0; border: 0; }
+.upload-polygons-dialog input::file-selector-button {
+  min-height: 30px;
+  margin-right: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  background: var(--surface-3);
+  color: var(--brand-hover);
+  font: inherit;
+  cursor: pointer;
+}
+.upload-polygons-dialog p, .upload-polygons-confirmation p { margin: 8px 0 0; }
+.upload-fields p { font-size: var(--font-size-support); color: var(--text-2); }
+.upload-polygons-dialog .upload-limit-notice { margin: 0 0 12px; font-weight: 600; }
+#upload-polygons-file-help {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+  margin: 8px 0;
+  font-size: var(--font-size-support);
+}
+#upload-polygons-file-help dt { font-weight: 600; }
+#upload-polygons-file-help dd { margin: 0; color: var(--text-2); }
+#upload-limits { margin-bottom: 12px; font-variant-numeric: tabular-nums; font-weight: 600; }
+@media (max-width: 400px) {
+  #upload-polygons-file-help { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  #upload-polygons-file-help dd + dt { margin-top: 4px; }
+}
+.upload-polygons-dialog progress { margin-top: 8px; width: 100%; accent-color: var(--brand); }
+.upload-polygons-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-2);
+}
+@container catalog-workspace (max-width: 18rem) {
+  .upload-polygons-list li { grid-template-columns: minmax(0, 1fr) auto; }
+  .upload-polygons-list strong { grid-column: 1 / -1; }
+  .upload-file-description { grid-row: 2; }
+  .upload-polygons-list button { justify-self: start; }
+}
+@media (max-width: 625px), (max-height: 520px) {
+  #source-uploads .upload-polygons-list { flex: none; overflow: visible; }
+}
+@media (pointer: coarse) {
+  #source-uploads button, .upload-polygons-dialog button,
+  #source-uploads #find-upload, .upload-polygons-dialog input, .upload-polygons-dialog input::file-selector-button,
+  .upload-storage summary {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 
 .map-layer-toolbar, .map-layer-visibility-actions, .layer-menu-heading {
   display: flex; align-items: center;
@@ -1066,30 +1237,6 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   flex-direction: column;
 }
 
-.catalog-item-heading {
-  display: grid; justify-items: start; gap: 4px; min-width: 0; margin-bottom: 10px;
-}
-.catalog-item-heading h3 {
-  min-width: 0; margin: 0; font-size: 18px; font-weight: 650; line-height: 1.24;
-  color: var(--text-1); overflow-wrap: anywhere;
-}
-.catalog-item-heading .catalog-inspector-close {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 26px;
-  border: 0; padding: 2px 3px; background: transparent; color: var(--brand-hover);
-  font: inherit; font-size: 12px; font-weight: 550;
-}
-.catalog-inspector-close:hover { text-decoration: underline; }
-.catalog-item-context {
-  min-width: 0; margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere;
-}
-@media (pointer: coarse) {
-  .catalog-item-heading .catalog-inspector-close, .retained-layer-commands button { min-height: 44px; }
-}
-
-.catalog-item-context:empty {
-  display: none;
-}
-
 .catalog-browser-body {
   display: flex;
   min-height: 0;
@@ -1098,82 +1245,165 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   overflow: hidden;
 }
 
-.catalog-inspector-body {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.catalog-pane-body[hidden] {
-  display: none;
-}
-
+/* A visit shares the full reading height of its originating list. */
 .catalog-inspector {
-  display: none;
-}
-
-.catalog-inspector-description,
-.catalog-inspector-note {
-  color: var(--text-2);
-  font-size: 0.8rem;
-  line-height: 1.5;
-}
-
-.catalog-inspector-description {
-  margin-bottom: 18px;
-}
-
-.catalog-map-actions {
-  position: sticky;
-  z-index: 2;
-  top: 0;
+  container: inspector / size;
+  position: fixed;
+  z-index: 1100;
+  inset: var(--work-top) auto var(--status-height) var(--details-start);
+  width: var(--details-width);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 12px;
-  background: var(--surface-2);
-  padding: 4px 0 10px;
-}
-
-.catalog-on-map {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--status-success);
-  font-size: 0.84rem;
-  font-weight: 600;
-}
-
-.catalog-on-map[hidden] {
-  display: none;
-}
-
-.catalog-map-actions .catalog-add-action {
-  background: var(--brand-hover);
-  padding: 7px 10px;
-  color: var(--surface-1);
-  font-size: 0.78rem;
-}
-
-.catalog-map-actions .catalog-add-action:hover:not(:disabled) {
-  background: var(--brand-press);
-  color: var(--surface-1);
-}
-
-.catalog-map-actions .catalog-add-action:active:not(:disabled) {
-  background: var(--brand-press);
-  color: var(--surface-1);
-}
-
-#toggle-catalog-layer {
-  max-width: 100%;
+  flex-direction: column;
+  border-right: 1px solid var(--border-1);
   overflow-wrap: anywhere;
+  font: 400 var(--font-size-ui)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  background: var(--surface-2);
 }
-
-.catalog-map-actions[hidden] {
-  display: none;
+.catalog-inspector[hidden],
+.catalog-inspector:not([data-catalog-actions="true"]) .catalog-map-actions { display: none; }
+.catalog-details-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 37px;
+  padding-inline: 6px;
+  background: var(--surface-3);
+  border-bottom: 1px solid var(--border-1);
+}
+.catalog-inspector .catalog-details-header button {
+  border: 0;
+  background: transparent;
+  color: var(--brand-hover);
+  min-height: 28px;
+  padding: 4px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#catalog-details-back::before { content: "←"; margin-right: 6px; }
+#expand-catalog-details { flex: none; color: var(--text-2); }
+#expand-catalog-details svg { display: block; width: 16px; height: 16px; }
+.catalog-item-heading {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 4px 8px 10px 12px;
+  border-bottom: 1px solid var(--border-2);
+  background: var(--surface-3);
+}
+@container inspector (min-height: 320px) {
+  .catalog-item-heading { position: sticky; top: 0; z-index: 1; max-height: 32%; overflow: auto; }
+  #catalog-inspector-body { scroll-padding-top: 32%; }
+}
+#catalog-item-context { margin: 0; font-size: var(--font-size-support); color: var(--text-2); }
+#catalog-inspector-heading {
+  grid-column: 1 / -1;
+  margin: 0 4px 0 0;
+  font: 600 1.14rem/1.36 var(--font-sans);
+}
+#close-catalog-item-details {
+  border: 0; background: transparent; color: var(--text-2);
+  width: 28px; height: 28px; padding: 0; font-size: 1.25rem;
+}
+#catalog-inspector-body {
+  min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain;
+  padding-bottom: 12px; scroll-padding-bottom: 8px;
+}
+.catalog-map-actions, #catalog-inspector-content { padding-inline: 12px; }
+.catalog-inspector :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
+#catalog-inspector-body:focus-visible { outline-offset: -2px; }
+.catalog-map-actions, .retained-layer-commands {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-block: 10px;
+}
+.catalog-map-actions { border-bottom: 1px solid var(--border-3); }
+.catalog-inspector :is(button, select) {
+  min-height: 28px; max-width: 100%; padding: 3px 7px;
+  border: 1px solid var(--border-1); border-radius: var(--radius);
+  background: var(--surface-2); color: var(--text-1);
+  font: 400 var(--font-size-ui)/1.4 var(--font-sans);
+  overflow-wrap: anywhere; cursor: pointer;
+}
+.catalog-inspector :is(button, select):disabled { cursor: default; opacity: var(--disabled-opacity); }
+.catalog-inspector button:hover:enabled, #close-catalog-item-details:hover { background: var(--surface-selected); }
+.catalog-map-actions .catalog-add-action { background: var(--brand-hover); border-color: var(--brand-hover); color: white; }
+.catalog-map-actions .catalog-add-action:hover:enabled { background: var(--brand-press); }
+.catalog-on-map { width: 100%; font-weight: 600; }
+#catalog-layer-copy { width: 100%; }
+.catalog-map-actions[hidden], .catalog-on-map[hidden] { display: none; }
+#catalog-inspector-content :is(h3,h4,h5,h6) { margin: 10px 0 6px; font: 600 1rem/1.42 var(--font-sans); }
+#catalog-inspector-content :is(h5,h6) { font-size: var(--font-size-ui); }
+.catalog-inspector-description { margin: 10px 0 12px; white-space: pre-wrap; line-height: 1.5; }
+.catalog-inspector details { border-top: 1px solid var(--border-2); }
+.catalog-inspector summary {
+  display: flex; align-items: center; gap: 8px; padding: 5px 2px;
+  list-style: none; cursor: pointer; font: 600 1rem/1.42 var(--font-sans);
+}
+.catalog-inspector summary:hover { background: var(--surface-hover); }
+.catalog-inspector summary::before, .inspect-source::after {
+  content: ""; flex: none; width: 6px; height: 6px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg); margin-right: 2px;
+}
+.catalog-inspector details[open] > summary::before { transform: rotate(45deg) translateY(-2px); }
+.catalog-inspector details[open] { padding-bottom: 8px; }
+.catalog-inspector details details > summary { font-size: var(--font-size-ui); color: var(--text-2); }
+.catalog-metadata, .catalog-inspector .provenance-settings {
+  display: grid; grid-template-columns: minmax(0, 34%) minmax(0, 1fr);
+  margin: 0; gap: 0 12px;
+}
+.catalog-inspector :is(dt, dd) { margin: 0; padding: 4px 0; min-width: 0; border-bottom: 1px solid var(--border-3); }
+.catalog-inspector dt { color: var(--text-2); font-size: var(--font-size-support); }
+.catalog-inspector :is(dt, dd):last-of-type { border-bottom: none; }
+.catalog-inspector .catalog-asset { padding-bottom: 4px; }
+.catalog-inspector .catalog-asset + .catalog-asset { border-top: 1px solid var(--border-2); }
+.dataset-access { min-width: 0; border-bottom: 1px solid var(--border-2); padding-block-end: 10px; }
+.dataset-access ul { list-style: none; padding: 0; margin: 5px 0; }
+.dataset-access li {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+  column-gap: 8px; padding: 3px 0; font-size: var(--font-size-ui);
+}
+.dataset-access li + li { border-top: 1px solid var(--border-3); }
+.dataset-permission { color: var(--text-2); font-weight: 600; }
+.dataset-permission::before { content: "–" / ""; display: inline-block; margin-right: 5px; }
+.dataset-permission.is-allowed::before { content: "✓" / ""; color: var(--status-success); }
+.dataset-permission.is-key::before {
+  content: ""; width: 1em; height: 1em; vertical-align: -.14em; background: var(--status-warning);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' d='M8 5a3 3 0 1 0 6 0 3 3 0 1 0-6 0ZM9 7l-7 7m2-2 2 2m0-4 2 2'/%3E%3C/svg%3E") center/contain;
+}
+.dataset-permission.is-pending::before { content: "…" / ""; }
+.dataset-permission.is-unknown::before { content: "?" / ""; }
+.dataset-access p { margin: 4px 0; }
+.layer-overview { padding-top: 6px; }
+.retained-layer-commands button, .layer-source .inspect-source { display: inline-flex; gap: 5px; align-items: center; }
+.layer-overview button svg { flex: none; width: 16px; height: 16px; }
+.layer-overview .layer-remove-action { color: var(--status-danger); border-color: transparent; }
+.layer-source { border-top: 1px solid var(--border-1); }
+.layer-source > strong { display: block; font-weight: 400; }
+.layer-source .inspect-source {
+  color: var(--brand-hover); font-weight: 600; padding-inline: 0 4px;
+  width: 100%; gap: 6px; margin: 4px 0; border-color: transparent;
+}
+.inspect-source::after { margin-left: auto; }
+.catalog-inspector .provenance { border-top: 1px solid var(--border-2); }
+.catalog-inspector .provenance-settings dd { white-space: pre-line; }
+@container inspector (min-width: 660px) {
+  .catalog-map-actions, #catalog-inspector-content, .catalog-item-heading { padding-inline: 20px; }
+  .dataset-details, .layer-overview {
+    display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    align-items: start; gap: 24px; max-width: 1160px; margin-inline: auto;
+  }
+  .dataset-details, .layer-overview { padding-top: 12px; }
+  .dataset-details > div + div, .layer-source { padding-left: 24px; border-left: 1px solid var(--border-2); }
+  .layer-source, .dataset-details > div + div > details:first-child { border-top: 0; }
+}
+@container inspector (max-width: 24rem) {
+  .catalog-inspector .catalog-annotations { grid-template-columns: minmax(0, 1fr); }
+  .catalog-inspector .catalog-annotations dt { border: none; padding-bottom: 0; }
+}
+@media (pointer: coarse) {
+  .catalog-inspector :is(button,select,summary,a), #close-catalog-item-details { min-height: 44px; min-width: 44px; }
 }
 
 .catalog-map-actions p,
@@ -1247,8 +1477,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   list-style: none;
 }
 
-.raster-layer-row,
-.catalog-result {
+.raster-layer-row {
   --font-size-title: 12px;
   --font-size-ui: 10px;
   --font-size-support: 9px;
@@ -1405,8 +1634,8 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   font: 500 11.5px/16px var(--font-sans); color: var(--brand-hover); text-decoration: underline;
   border: 0; background: transparent; padding: 0 2px; cursor: pointer;
 }
-.layer-eye, .layer-hide-all { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M3 3l18 18M2 12s3-6 10-6c6 0 10 6 10 6s-3 6-10 6S2 12 2 12z'/%3E%3C/svg%3E"); }
-.layer-eye:checked, .layer-show-all { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M2 12s3-6 10-6 10 6 10 6-3 6-10 6S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='2.6'/%3E%3C/svg%3E"); }
+.layer-eye, .layer-hide-all, .histogram-hidden-eye { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M3 3l18 18M2 12s3-6 10-6c6 0 10 6 10 6s-3 6-10 6S2 12 2 12z'/%3E%3C/svg%3E"); }
+.layer-eye:checked, .layer-show-all, #show-histogram-layer::before { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M2 12s3-6 10-6 10 6 10 6-3 6-10 6S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='2.6'/%3E%3C/svg%3E"); }
 .layer-eye {
   appearance: none;
   width: 100%; height: 32px; margin: 0; border: 0; border-radius: 3px; cursor: pointer;
@@ -1806,6 +2035,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   .map-layer-legend { padding-right: 48px; }
 }
 .on-map-legend {
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface-2);
@@ -2397,71 +2627,6 @@ div.chart-tooltip {
   display: none;
 }
 
-.catalog-inspector-note {
-  margin-bottom: 0;
-}
-
-.catalog-metadata {
-  display: grid;
-  grid-template-columns: minmax(110px, 0.42fr) minmax(0, 1fr);
-  gap: 8px 14px;
-  margin: 0;
-}
-
-.catalog-metadata dt {
-  color: var(--text-3);
-  font-size: 0.7rem;
-  font-weight: 600;
-}
-
-.catalog-metadata dd {
-  min-width: 0;
-  margin: 0;
-  color: var(--text-1);
-  font-size: 0.76rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.catalog-asset {
-  margin-bottom: 12px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-  background: var(--surface-3);
-  padding: 14px;
-}
-
-.catalog-bands-heading {
-  display: block;
-  margin-top: 14px;
-  font-size: 0.74rem;
-}
-
-.catalog-band-list {
-  display: grid;
-  gap: 7px;
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.catalog-band-list li {
-  display: grid;
-  gap: 2px;
-  border-left: 2px solid var(--border-1);
-  padding-left: 8px;
-}
-
-.catalog-band-list strong {
-  font-size: 0.72rem;
-}
-
-.catalog-band-list span {
-  color: var(--text-2);
-  font-size: 0.7rem;
-  overflow-wrap: anywhere;
-}
-
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -2512,13 +2677,20 @@ div.chart-tooltip {
 }
 
 .catalog-search {
-  display: grid;
-  gap: 6px;
+  position: relative;
   min-width: 0;
-  margin-bottom: 8px;
   color: var(--text-2);
   font-size: var(--font-size-support);
-  font-weight: 600;
+}
+.catalog-search::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  width: 16px;
+  height: 16px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' stroke='%23535f68' stroke-width='1.5' viewBox='0 0 16 16'%3E%3Ccircle cx='6.5' cy='6.5' r='5'/%3E%3Cpath d='M10 10l4.5 4.5'/%3E%3C/svg%3E");
+  pointer-events: none;
 }
 
 .catalog-search input, .source-search {
@@ -2532,21 +2704,58 @@ div.chart-tooltip {
   font-weight: 400;
 }
 
+.catalog-search input { min-height: 32px; padding: 5px 8px 5px 31px; }
+.catalog-search input:focus { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.catalog-result-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  min-height: 32px;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  font-variant-numeric: tabular-nums;
+}
+#catalog-loaded { color: var(--text-3); }
+#catalog-filters {
+  margin-inline-start: auto;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 2px 6px;
+  min-height: 28px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+  color: var(--brand-hover);
+  font-size: var(--font-size-ui);
+}
+#catalog-filters:is(:hover, [aria-expanded="true"]) { background: var(--surface-selected); }
 .catalog-search-suggestions {
   position: fixed;
   inset: auto;
   margin: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  width: 248px;
+  display: flex;
+  flex-direction: column;
+  width: min(304px, 100vw - 16px);
   padding: 0;
   border: 1px solid var(--border-1);
-  border-radius: 5px;
+  border-radius: var(--radius);
   background: var(--surface-2);
-  box-shadow: 0 3px 14px rgb(21 40 29 / 22%);
-  overflow: hidden;
+  box-shadow: var(--elevation-panel);
+  overflow: auto;
+  overscroll-behavior: contain;
   color: var(--text-1);
-  font: 400 14px/1.4 var(--font-sans);
+  font: 400 var(--font-size-ui)/1.4 var(--font-sans);
+}
+.catalog-filter-help {
+  margin: 0;
+  border-top: 1px solid var(--border-2);
+  padding: 6px 12px;
+  font-size: var(--font-size-support);
+  overflow-wrap: anywhere;
+  color: var(--text-2);
 }
 
 .catalog-search-suggestions[hidden],
@@ -2556,9 +2765,8 @@ div.chart-tooltip {
 
 .catalog-search-suggestion-list {
   display: grid;
+  flex: none;
   padding: 4px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .catalog-search-suggestion-heading, .catalog-search-shortcuts {
@@ -2586,24 +2794,24 @@ div.chart-tooltip {
 
 .catalog-search-suggestion {
   display: grid;
-  grid-template-columns: 107px minmax(0, 1fr);
+  grid-template-columns: 9em minmax(0, 1fr);
   align-items: baseline;
   gap: 6px;
-  min-height: 35px;
-  width: 100%;
+  min-height: 30px;
   cursor: pointer;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
-  padding: 8px 6px;
+  padding: 5px 6px;
   color: var(--text-1);
-  font: 400 12px/1.35 var(--font-sans);
+  font-size: var(--font-size-ui);
   text-align: left;
+  overflow-wrap: anywhere;
 }
 
 .catalog-search-suggestion code {
   color: var(--brand-hover);
-  font: 600 12px/1.4 Consolas, "Courier New", monospace;
+  font: 600 var(--font-size-support)/1.4 Consolas, "Courier New", monospace;
 }
 
 .catalog-search-suggestion-heading button:hover,
@@ -2621,7 +2829,8 @@ div.chart-tooltip {
   padding: 7px 10px;
   border-top: 1px solid var(--border-1);
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--font-size-support);
+  flex-wrap: wrap;
 }
 
 .catalog-search-shortcuts kbd {
@@ -2654,23 +2863,18 @@ div.chart-tooltip {
   display: none;
 }
 
-.catalog-result-count {
-  display: block;
-  margin: 0 0 5px;
-  color: var(--text-2);
-  font-size: var(--font-size-support);
-  line-height: 1.4;
-}
-
+.catalog-result-count { font-size: var(--font-size-ui); }
 .catalog-stream-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 14px;
-  color: var(--text-3);
-  font-size: var(--font-size-support);
+  gap: 4px 8px;
+  color: var(--text-2);
+  font-size: var(--font-size-ui);
 }
+.catalog-stream-status > :not(:empty, [hidden]) { margin-block: 6px; }
+.catalog-stream-status button { min-height: 28px; padding: 4px 8px; font-size: inherit; }
+#catalog-layer-copy { width: 100%; min-height: 28px; font-size: var(--font-size-ui); }
 
 .catalog-load-sentinel {
   height: 1px;
@@ -2805,24 +3009,29 @@ div.chart-tooltip {
 
 .catalog-result {
   min-width: 0;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: center;
-  row-gap: 2px;
-  width: 100%;
-  border: 0;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
   border-bottom: 1px solid var(--border-2);
-  border-radius: 0;
-  background: transparent;
-  padding: 6px 3px;
   color: var(--text-1);
-  text-align: left;
+  font-size: var(--font-size-ui);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-
-.catalog-result:hover {
-  background: var(--surface-hover);
+.catalog-result [hidden] { display: none; }
+.catalog-result :where(button) {
+  border: 0;
+  border-radius: var(--radius);
+  padding: 0;
+  background: transparent;
+  color: var(--brand-hover);
+  font: inherit;
+  cursor: pointer;
+}
+.catalog-result button:focus-visible, #catalog-filters:focus-visible { outline-offset: -2px; }
+.catalog-result button:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
+.catalog-result button:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"], .is-selected) {
+  background: var(--surface-selected);
 }
 
 .catalog-result:has(.catalog-result-details.is-selected) {
@@ -2837,65 +3046,132 @@ div.chart-tooltip {
   stroke-width: 2.5;
 }
 
-.catalog-result-name {
-  min-width: 0;
+.catalog-result-details {
+  grid-column: 1;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 1px 6px;
+  min-height: 44px;
+  align-content: center;
+  margin-inline-end: 4px;
+  padding: 5px 2px 5px 6px;
+  color: var(--text-1);
+  text-align: left;
   overflow-wrap: anywhere;
-  font-size: var(--font-size-title);
-  font-weight: 600;
-  line-height: 1.3;
-  white-space: normal;
 }
-
-.catalog-result-context {
-  min-width: 0;
-  overflow: hidden;
+.catalog-result-details::before {
+  content: "";
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23566470' stroke-width='1.3'%3E%3Cpath d='M3 1.5h6l4 4v9H3zM9 2v4h4M5 9h6M5 11.5h5'/%3E%3C/svg%3E");
+}
+.catalog-result-details[data-type="Raster"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' stroke='%2300619b' fill='none'%3E%3Cpath d='M1.5 1.5h13v13h-13zM1.5 6h13M1.5 10h13M6 1.5v13M10 1.5v13'/%3E%3Cpath fill='%2300619b' d='M6 6h4v4H6zM10 10h4v4h-4z'/%3E%3C/svg%3E");
+}
+.catalog-result-details[data-type="Vector"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' stroke='%23006761' stroke-width='1.4' fill='white'%3E%3Cpath d='M2 4l10-2 2 10-10 2z' fill='none'/%3E%3Cpath d='M1 3h3v3H1zM10 1h3v3h-3zM12 10h3v3h-3zM3 12h3v3H3z'/%3E%3C/svg%3E");
+}
+.catalog-result-details[data-type="Raster time series"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' stroke='%2300619b' stroke-width='1.4' fill='none'%3E%3Ccircle cx='8' cy='8' r='6.5'/%3E%3Cpath d='M8 3.5V8l3 2'/%3E%3C/svg%3E");
+}
+.catalog-result-name { line-height: 1.38; }
+/* Keep the chevron with the last word, including on wrapped titles. */
+.catalog-result-name::after {
+  content: "\00a0›" / "";
+  color: var(--text-3);
+  font-size: 1.6em;
+  font-weight: 400;
+  line-height: 0;
+  vertical-align: -0.04em;
+}
+.catalog-result-details:is(:hover, :focus-visible) .catalog-result-name::after {
+  color: var(--brand-hover);
+  font-weight: 600;
+}
+.catalog-result-context, .catalog-result-access {
+  grid-column: 2;
   color: var(--text-2);
   font-size: var(--font-size-support);
-  line-height: 1.35;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.34;
 }
-
-.catalog-result-type {
-  flex: none;
-  color: var(--text-3);
-  font-size: var(--font-size-support);
-  font-weight: 400;
-}
-
-.catalog-result-actions {
+.catalog-result-details .catalog-result-context {
   display: flex;
-  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  column-gap: 1em;
+  overflow: clip;
+}
+.catalog-result-context:empty { display: none; }
+.catalog-result-period { position: relative; max-width: 100%; }
+/* Put the separator in the gap so it disappears when the date wraps. */
+.catalog-result-period::before {
+  content: "·";
+  position: absolute;
+  inset-inline-end: 100%;
+  width: 1em;
+  text-align: center;
+}
+.catalog-result-period.is-range { flex-basis: 100%; }
+.catalog-result-actions {
+  grid-area: 1 / 3;
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 1px 10px;
 }
-
-.catalog-result-actions :where(button) {
-  min-height: 20px;
-  padding: 2px 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--text-2);
-  font: 500 var(--font-size-ui)/1.3 var(--font-sans);
-  text-underline-offset: 2px;
+.catalog-result-layer-actions {
+  min-width: 30px;
+  min-height: 30px;
+  white-space: nowrap;
+  font-weight: 600;
+  line-height: 1;
+}
+.catalog-result-add {
+  width: 6.35em;
+  min-height: 28px;
+  margin-inline-end: 4px;
+  padding: 3px 4px;
+  border: 1px solid var(--border-1);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: var(--font-size-support);
+  font-weight: 600;
+}
+.catalog-result-add:is(:hover, :focus-visible):not([aria-disabled="true"]) {
+  border-color: var(--brand-hover);
+  color: var(--brand-hover);
+}
+.catalog-result-on-map, .catalog-result-reveal {
+  grid-area: 1 / 2;
+  text-align: center;
+  padding: 3px 4px;
+  white-space: pre-line;
+  font-size: var(--font-size-support);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.catalog-result-on-map { color: var(--text-2); }
+.catalog-result-reveal:hover { text-decoration: underline; }
+/* Give the name its full line when enlarged text leaves little room beside Add to map. */
+@container catalog-workspace (width < 19rem) {
+  .catalog-result-details { grid-column: 1 / -1; }
+  .catalog-result-actions, .catalog-result-on-map, .catalog-result-reveal { grid-row: 2; }
+  .catalog-result-actions > button, .catalog-result-on-map, .catalog-result-reveal { margin-block-end: 4px; }
+}
+.catalog-result-access, .catalog-result > .catalog-key-panel {
+  grid-column: 1 / -1;
+  margin-inline-start: 28px;
+  padding-bottom: 4px;
+}
+.catalog-result-access { font-weight: 600; }
+.catalog-key-panel summary {
+  width: fit-content;
+  min-height: 24px;
   cursor: pointer;
+  color: var(--brand-hover);
+  font-size: var(--font-size-support);
+  line-height: 2;
 }
-.catalog-result-actions > button { white-space: nowrap; }
-.catalog-result-actions button:hover:not(:disabled, [aria-disabled="true"]) { text-decoration: underline; }
-.catalog-result-actions button:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
-.catalog-result-on-map { gap: 3px; font-size: var(--font-size-support); }
-.catalog-result-reveal, .catalog-result-add { color: var(--brand-hover); }
-.catalog-result-reveal { text-decoration: underline; }
-.catalog-result-reveal.is-hidden { color: var(--text-2); }
-.catalog-result-reveal.is-hidden::before { content: none; }
-.catalog-result-reveal::before, .catalog-result-add::before {
-  display: inline-block;
-}
-.catalog-result-reveal::before { content: "✓"; color: var(--status-success); margin-inline-end: 3px; }
-.catalog-result-add:not([aria-busy="true"])::before { content: "+"; margin-inline-end: 3px; }
-.catalog-result-details { margin-inline-start: auto; }
+.catalog-key-panel summary:focus-visible { outline-offset: -2px; }
 #catalog-key-value { box-sizing: border-box; max-width: 100%; }
 .catalog-key-context { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 5px; white-space: normal; overflow: visible; }
 .catalog-key-link {
@@ -2905,29 +3181,36 @@ div.chart-tooltip {
 .catalog-key-instructions { color: var(--text-2); font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 .catalog-key-instructions p { margin: 2px 0; }
 .catalog-key-instructions span { margin-inline-start: 5px; }
-.catalog-result-key-entry { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0; }
+.catalog-result-key-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 3px 6px; }
+.catalog-key-panel { min-width: 0; overflow-wrap: anywhere; }
+.catalog-key-panel .catalog-result-unlock {
+  background: var(--brand-hover); border: 1px solid var(--brand-hover); border-radius: var(--radius);
+  color: white; padding: 3px 8px; font: 500 var(--font-size-ui)/1.4 var(--font-sans); cursor: pointer;
+}
+.catalog-key-panel .catalog-result-unlock:hover:enabled { background: var(--brand-press); }
+.catalog-key-panel .catalog-result-unlock[aria-disabled=true] { opacity: var(--disabled-opacity); cursor: wait; }
+.catalog-key-panel .catalog-result-key-entry textarea { flex: 1 1 120px; min-width: 0; }
 .catalog-result-key-entry textarea {
-  width: 100px; height: 20px; padding: 2px 5px; resize: none; scrollbar-width: none;
+  width: 136px; height: 28px; padding: 5px; resize: none; scrollbar-width: none;
   border: 1px solid var(--border-1); border-radius: var(--radius); background: var(--surface-2);
   color: var(--text-1); font: 400 var(--font-size-ui)/14px var(--font-sans);
 }
 .catalog-result-key-entry textarea:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.catalog-result-unlock { color: var(--brand-hover); }
+.catalog-result-unlock, .catalog-key-link { min-height: 28px; }
 @media (pointer: coarse) {
   .catalog-key-link { min-width: 44px; min-height: 44px; }
   .catalog-result-key-entry textarea { width: 136px; height: 44px; padding-block: 10px; font-size: 16px; line-height: 22px; }
 }
-.catalog-result-details::after, .catalog-result-layer-actions::after {
-  content: "▾"; display: inline-block; font-size: .8em; margin-inline-start: 4px;
-}
-.catalog-result-details[aria-pressed="true"]::after,
-.catalog-result-actions:has(:popover-open) .catalog-result-layer-actions::after { transform: rotate(180deg); }
-
 .catalog-result-layer-menu {
-  width: max-content; max-width: min(22rem, calc(100vw - 12px)); min-width: 122px;
-  max-height: calc(100dvh - 12px); padding: 3px;
-  border: 1px solid var(--border-1); border-radius: var(--radius);
-  background: var(--surface-2); color: var(--text-1); box-shadow: var(--elevation-panel);
+  width: min(260px, 100vw - 16px);
+  max-height: min(55dvh, 28rem);
+  padding: 4px;
+  border: 1px solid var(--border-1);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--text-1);
+  box-shadow: var(--elevation-panel);
+  overscroll-behavior: contain;
 }
 @supports (position-area: bottom) {
   .catalog-result-layer-menu {
@@ -2935,39 +3218,73 @@ div.chart-tooltip {
     position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
   }
 }
-.catalog-result-layer-menu button:not([hidden]) {
-  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 24px; padding: 3px 6px;
-  text-align: start; overflow-wrap: anywhere;
-}
-.catalog-result-layer-menu button::before { flex: 0 0 12px; text-align: center; }
-.catalog-result-zoom::before { content: "⛶"; }
-.catalog-result-style::before { content: "✎"; }
-.catalog-result-layer-menu .catalog-result-remove {
-  margin-top: 2px; border-top: 1px solid var(--border-2); border-radius: 0; color: var(--status-danger);
-}
-.catalog-result-remove::before { content: "−"; }
-.catalog-result-layer-menu button:hover:not(:disabled) { background: var(--surface-hover); text-decoration: none; }
-@media (pointer: coarse) {
-  .catalog-result-actions button, .catalog-result-layer-menu button:not([hidden]) { min-width: 44px; min-height: 44px; }
-}
-
-.catalog-result-status:not(.visually-hidden) {
-  grid-column: 1 / -1;
-  margin: 6px 0 0;
-  color: var(--status-danger);
-  font-size: var(--font-size-title);
-  line-height: 1.4;
+.catalog-result-layer-menu strong {
+  display: block;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-2);
   overflow-wrap: anywhere;
 }
-
+.catalog-result-layer-menu button:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+}
+.catalog-result-layer-menu button:disabled { opacity: var(--disabled-opacity); }
+.catalog-copy-choice::after {
+  content: "";
+  flex: 0 0 6px;
+  height: 6px;
+  border-top: 1.5px solid var(--text-3);
+  border-right: 1.5px solid var(--text-3);
+  transform: rotate(45deg);
+}
+.catalog-result-layer-menu .catalog-result-remove:not([hidden]) {
+  margin-top: 2px;
+  border-top: 1px solid var(--border-2);
+  border-radius: 0;
+  color: var(--status-danger);
+}
+@media (pointer: coarse) {
+  .catalog-key-panel summary, .catalog-result button, .catalog-result-layer-menu button:not([hidden]), .catalog-stream-status button,
+  #catalog-filters, #catalog-layer-copy { min-width: 44px; min-height: 44px; }
+  .catalog-search input { min-height: 44px; font-size: 16px; }
+  .catalog-search::before { top: 14px; }
+}
+@media (max-width: 625px) and (max-height: 740px) {
+  .catalog-browser-body { position: relative; }
+  .catalog-search input { padding-inline-end: 46px; }
+  .catalog-result-bar { min-height: 21px; }
+  .catalog-result-details { padding-block: 3px; }
+  .catalog-result-period { flex-basis: 100%; }
+  #catalog-filters {
+    position: absolute;
+    inset: 0 0 auto auto;
+    min-width: 44px;
+    height: 32px;
+    justify-content: center;
+    font-size: 0;
+  }
+}
+.catalog-result-status:not(.visually-hidden) {
+  grid-column: 1 / -1;
+  margin: 4px 6px 6px;
+  color: var(--status-danger);
+  line-height: 1.4;
+}
+.catalog-result-status.catalog-key-outcome:not(.visually-hidden) { color: var(--text-2); }
 .catalog-empty {
   margin: 0;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-  background: var(--surface-3);
-  padding: 14px;
+  padding: 12px 4px;
+  overflow-wrap: anywhere;
   color: var(--text-2);
-  font-size: 0.8rem;
+  font-size: var(--font-size-ui);
 }
 
 .map-panel-openers {
@@ -3190,23 +3507,8 @@ div.chart-tooltip {
 /* The map extends under the workspace. Its Leaflet controls stay in the exposed area. */
 #map .leaflet-control-container {
   position: absolute;
-  inset: 0 0 0 var(--map-controls-left, 0px);
   z-index: 1000;
   pointer-events: none;
-}
-@media (min-width: 1200px) {
-  #app:not(.is-control-panel-collapsed):is(.is-expanded-catalog-workspace, .is-expanded-map-layers-workspace) .map-frame {
-    --map-controls-left: calc(var(--active-workspace-width) + var(--workspace-gap));
-  }
-  .map-frame {
-    --map-controls-max-width: calc(100vw - 2 * var(--workspace-edge) - var(--map-controls-left, 0px) - var(--inspection-space) - 20px);
-  }
-  #map .leaflet-control-container { right: var(--inspection-space); }
-  #map > #raster-first-sample-hint,
-  #temporal-scrubber {
-    left: calc((100% + var(--map-controls-left, 0px) - var(--inspection-space)) / 2);
-    max-width: var(--map-controls-max-width);
-  }
 }
 
 /* One activity state drives the visual surfaces, including native top-layer popovers. */
@@ -3589,6 +3891,7 @@ div.chart-tooltip {
 }
 #application-update h2 { font-size: 17px; font-weight: 650; }
 #application-update p { margin: 12px 0 18px; color: var(--text-2); font-size: 1rem; line-height: 1.55; }
+.reload-warning { display: block; margin-top: 12px; color: var(--text-1); }
 #application-update bdi, #application-reloaded bdi {
   display: inline-block;
   max-width: 100%;
@@ -3597,7 +3900,7 @@ div.chart-tooltip {
   font-weight: 600;
 }
 #application-update bdi { font-family: ui-monospace, Consolas, monospace; font-size: var(--font-size-ui); }
-#application-update button {
+.map-reload-button:not([hidden]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3610,14 +3913,14 @@ div.chart-tooltip {
   font-weight: 600;
   cursor: pointer;
 }
-#application-update button:hover { background: var(--brand-hover); }
-#application-update button:active { background: var(--brand-press); }
+.map-reload-button:hover { background: var(--brand-hover); }
+.map-reload-button:active { background: var(--brand-press); }
 @media (max-width: 410px) {
   #application-update { padding: 19px; }
   #application-update button { width: 100%; min-height: 44px; }
 }
 @media (pointer: coarse) {
-  #application-update button { min-height: 44px; }
+  .map-reload-button { min-height: 44px; }
 }
 
 #application-reloaded:popover-open {
@@ -3749,9 +4052,14 @@ div.chart-tooltip {
   font: 600 1rem/1.25 var(--font-sans);
   white-space: nowrap;
 }
-#map-layers-heading {
+.map-layers-header {
+  display: flex;
+  align-items: center;
   flex: none;
   width: var(--heading-width);
+  min-width: max-content;
+}
+#map-layers-heading {
   gap: 6px;
   padding-left: 11px;
   background: var(--surface-2);
@@ -3774,7 +4082,7 @@ div.chart-tooltip {
   box-shadow: inset 1px 0 var(--border-2);
 }
 .add-data-actions:has(.workspace-disclosure[hidden]), .data-source-toggle[hidden], #data-source-options button[hidden],
-:is(.data-source-pane, .catalog-layout)[hidden], #map-layers-heading[hidden], #close-add-data[hidden] { display: none; }
+:is(.data-source-pane, .catalog-layout)[hidden], .map-layers-header:has(#map-layers-heading[hidden]), #close-add-data[hidden] { display: none; }
 .workspace-disclosure, .data-source-toggle, #close-add-data {
   color: var(--brand-hover);
   cursor: pointer;
@@ -3830,16 +4138,16 @@ div.chart-tooltip {
 }
 /* Move the entire Add data group by growing the heading to the layer column's inner edge. */
 @media (min-width: 626px) {
-  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace #map-layers-heading {
-    width: calc(var(--layer-column-width) - 2px);
+  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .map-layers-header {
+    width: var(--layer-track-width);
   }
 }
 /* Finish the layout before focus returns to Add data, even during the global 0.01ms transitions. */
 @media (prefers-reduced-motion: reduce) {
-  #map-layers-heading, .add-data-actions { transition-property: none; }
+  .map-layers-header, .add-data-actions { transition-property: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  #map-layers-heading { transition: width var(--catalog-slide); }
+  .map-layers-header { transition: width var(--catalog-slide); }
   #close-add-data { transition: width var(--catalog-slide), display var(--catalog-slide) allow-discrete; }
   #close-add-data[hidden] { width: 0; }
   @starting-style {
@@ -3869,14 +4177,13 @@ div.chart-tooltip {
 #data-source-options button[aria-current="true"]::after {
   content: ""; width: 6px; height: 11px; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg);
 }
-@media (max-width: 903px), (min-width: 960px) and (max-width: 1019px) {
+@media (max-width: 1019px) {
   #map-layers-heading { gap: 4px; padding-left: 7px; }
   #map-layers-heading, .workspace-disclosure, .data-source-toggle { font-size: 13px; }
   .add-data-label { padding-inline-start: 9px; gap: 3px; }
 }
-@media (max-width: 365px), (min-width: 626px) and (max-width: 705px), (min-width: 960px) and (max-width: 999px) {
+@media (max-width: 365px), (min-width: 626px) and (max-width: 705px), (min-width: 900px) and (max-width: 999px) {
   .workspace-destinations { --heading-width: calc(var(--layer-column-width) * .35); }
-  #map-layers-heading .map-panel-icon { display: none; }
 }
 
 .catalog-panel,
@@ -4120,20 +4427,6 @@ div.chart-tooltip {
     .visitor-control-options label { min-height: 44px; }
 }
 
-.shared-layer-details .catalog-inspector:not([hidden]) {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 18px;
-}
-
-.shared-layer-details .catalog-inspector-body {
-  max-height: 65vh;
-  overflow: auto;
-  overflow-wrap: anywhere;
-}
-
 .map-layers-region {
   grid-area: 3 / 1;
   padding: 0 10px;
@@ -4141,18 +4434,6 @@ div.chart-tooltip {
   overflow: hidden;
 }
 
-.map-layers-region:has(> .is-retained-layer:not([hidden])) > .map-layers-body { display: none; }
-.map-layers-region:has(> .is-retained-layer:not([hidden])) > .map-layer-toolbar { display: none; }
-.map-layers-region > .is-retained-layer:not([hidden]) {
-  display: block; flex: 1; min-width: 0; min-height: 0;
-  padding: 5px 1px 10px; overflow: auto; overscroll-behavior: contain;
-}
-.map-layers-region > .is-retained-layer .catalog-inspector-body { overflow: visible; }
-.is-retained-layer #catalog-map-actions { display: none; }
-.retained-layer-overview { padding: 0 0 10px; }
-.retained-layer-overview .catalog-metadata { grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; padding-bottom: 9px; border-bottom: 1px solid var(--border-2); }
-.retained-layer-overview .catalog-metadata dt { font-size: 12px; font-weight: 500; }
-.retained-layer-overview .catalog-metadata dd { font-size: 13px; line-height: 1.4; }
 .provenance { overflow-wrap: anywhere; }
 .provenance h3 { margin: 12px 0 0; font-size: var(--font-size-ui); }
 .provenance h4 { margin: 10px 0 4px; font-size: 13px; }
@@ -4188,19 +4469,6 @@ div.chart-tooltip {
 @media (pointer: coarse) {
   .provenance-source button { min-height: 44px; }
 }
-.retained-layer-commands { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; }
-.retained-layer-commands button {
-  border: 1px solid transparent; border-radius: 4px; padding: 4px 6px; background: transparent;
-  color: var(--brand-hover); font: inherit; font-size: 12px; font-weight: 550; cursor: pointer;
-}
-.retained-layer-commands button:has(svg) { display: inline-flex; align-items: center; gap: 5px; border-color: var(--border-1); }
-.retained-layer-commands svg { width: 14px; height: 14px; }
-.retained-layer-commands button:hover { background: var(--surface-selected); }
-.retained-layer-commands .layer-remove-action { color: var(--status-danger); }
-.is-retained-layer .catalog-inspector-body { padding-right: 0; }
-.is-retained-layer #catalog-inspector-content > details {
-  border-top: 1px solid var(--border-2); padding: 8px 0; font-size: 12px;
-}
 .catalog-layout {
   display: grid;
   min-width: 0;
@@ -4220,7 +4488,8 @@ div.chart-tooltip {
 /* The layer column stays fixed while the Add data bar and its panel slide into place. */
 @media (min-width: 626px) {
   .is-expanded-map-layers-workspace .control-panel {
-    grid-template-columns: calc(var(--layer-column-width) - 2px) minmax(0, 1fr);
+    --layer-track-width: calc(var(--layer-column-width) - 1px);
+    grid-template-columns: var(--layer-track-width) minmax(0, 1fr);
   }
   .is-expanded-map-layers-workspace .catalog-panel {
     grid-area: 3 / 2 / -1 / 3;
@@ -4232,24 +4501,21 @@ div.chart-tooltip {
     background: color-mix(in srgb, var(--surface-3) 67%, var(--surface-2));
     contain: size;
   }
-  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace #control-panel { height: 520px; }
-  .is-expanded-map-layers-workspace .catalog-result-add:not([aria-busy="true"])::before { content: "←"; }
   @media (prefers-reduced-motion: no-preference) {
-    .control-panel { interpolate-size: allow-keywords; }
     .is-expanded-map-layers-workspace .catalog-panel { transition: display var(--catalog-slide) allow-discrete; }
   }
 }
 @media (max-width: 625px) {
   /* The bar spans rows 2–5 so top: 100% puts it just below the layers and footer. */
   .is-expanded-map-layers-workspace .workspace-destinations { display: contents; }
-  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace #map-layers-heading { width: 100%; }
+  .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .map-layers-header { width: 100%; }
   .is-expanded-map-layers-workspace #control-panel { --bar-height: 38px; }
   /* Restoring focus as the bar returns must not scroll the layer list under the header. */
   .is-expanded-map-layers-workspace #control-panel:has(.operational-status-region.is-collapsed) { overflow: clip; }
   @media (pointer: coarse) {
-    .is-expanded-map-layers-workspace #control-panel { --bar-height: 46px; }
+    .is-expanded-map-layers-workspace #control-panel { --bar-height: 46px; --layer-preview-height: 150px; }
   }
-  #map-layers-heading, .is-expanded-map-layers-workspace .add-data-actions {
+  .map-layers-header, .is-expanded-map-layers-workspace .add-data-actions {
     grid-area: 2 / 1;
     height: var(--bar-height);
     border-block: 1px solid var(--border-2);
@@ -4262,7 +4528,9 @@ div.chart-tooltip {
     margin-inline-start: var(--heading-width);
   }
   #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace #control-panel {
-    grid-template-rows: auto auto minmax(0, auto) auto auto var(--bar-height) minmax(175px, 1fr);
+    /* Leave room for a complete row between Find a layer and the selection footer.
+       On short screens the containing panel can scroll to the rest of the Catalog. */
+    grid-template-rows: auto auto minmax(var(--layer-preview-height, 100px), auto) auto auto var(--bar-height) minmax(150px, 1fr);
     overflow-y: auto;
   }
   .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .add-data-actions {
@@ -4271,47 +4539,6 @@ div.chart-tooltip {
   }
   .is-expanded-map-layers-workspace .catalog-panel { grid-area: 7 / 1; max-height: 340px; }
   .is-expanded-map-layers-workspace.is-expanded-catalog-workspace .map-layers-region { max-height: 150px; }
-  .is-expanded-map-layers-workspace .catalog-result-add:not([aria-busy="true"])::before { content: "↑"; }
-}
-
-@container catalog-workspace (min-width: 640px) {
-  .catalog-layout.is-catalog-inspector-visible {
-    grid-template-columns:
-      minmax(280px, var(--catalog-results-width))
-      minmax(320px, var(--catalog-inspector-width));
-    gap: 18px;
-  }
-
-  .catalog-layout.is-catalog-inspector-visible .catalog-inspector {
-    display: flex;
-    min-width: 0;
-    min-height: 0;
-    flex-direction: column;
-    overflow: hidden;
-    border-left: 1px solid var(--border-2);
-    padding-left: 18px;
-  }
-}
-
-@container catalog-workspace (max-width: 639px) {
-  .catalog-layout.is-catalog-inspector-visible {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
-  .catalog-layout.is-catalog-inspector-visible .catalog-browser {
-    display: none;
-  }
-
-  .catalog-layout.is-catalog-inspector-visible .catalog-inspector {
-    display: flex;
-    min-width: 0;
-    min-height: 0;
-    flex-direction: column;
-    overflow: hidden;
-    border: 0;
-    padding: 0;
-  }
 }
 
 .catalog-results-scroll {
@@ -4320,6 +4547,7 @@ div.chart-tooltip {
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+  overflow-anchor: none;
   padding-right: 4px;
   scrollbar-gutter: stable;
 }
@@ -4371,102 +4599,285 @@ div.chart-tooltip {
   overflow-wrap: anywhere;
 }
 
-.raster-histogram-percentiles {
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 3px 6px;
-  margin: 6px 0 2px;
+.raster-histogram-percentiles, .raster-bivariate-range {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 4px 0 2px;
   border: 0;
   border-top: 1px solid var(--border-1);
-  padding: 6px 0 0;
+  padding: 5px 0 0;
 }
 .raster-percentile-controls > p:empty { display: none; }
-.raster-histogram-percentiles > legend {
-  float: left;
-  grid-area: 1 / 1;
-  align-self: center;
-  padding: 0;
-  color: var(--text-2);
-  font-size: var(--font-size-support);
-  font-weight: 600;
-}
-.histogram-included-count {
-  align-self: center;
-  color: var(--text-3);
-  text-align: right;
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
-}
-.histogram-value-filter:not([hidden]), .histogram-cutoff {
-  display: flex;
+.histogram-value-filter:not([hidden]), .histogram-bar-height-scale, .histogram-cutoff:not([hidden]) {
+  display: grid;
+  grid-template-columns: var(--histogram-label, 68px) minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
+  row-gap: 4px;
   min-width: 0;
-  font-size: var(--font-size-support);
-}
-.histogram-value-filter {
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  margin-block: 2px;
-}
-.histogram-cutoff {
-  flex: 1 1 auto;
-  color: var(--text-2);
-  overflow-wrap: anywhere;
-}
-.histogram-value-filter :is(.secondary-button, select, input) {
   margin: 0;
-  min-height: 28px;
-  padding: 3px 6px;
-  font-size: inherit;
+  color: var(--text-2);
+  font: 400 var(--font-size-ui)/18px var(--font-sans);
 }
-.histogram-cutoff :is(select, input) {
+.histogram-value-filter:not([hidden]) { margin-block: 3px; }
+.histogram-value-filter > .histogram-included-count { grid-column: 1 / -1; }
+.histogram-choices {
+  display: flex;
   min-width: 0;
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
+}
+.histogram-bar-height-scale .histogram-choices {
+  display: grid;
+  grid-template-columns: 1fr 0.87fr 1.48fr;
+}
+.histogram-choices label {
+  position: relative;
+  display: grid;
+  flex: 1 0 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
   color: var(--text-1);
+  font: inherit;
+  text-align: center;
+}
+.histogram-choices label + label { border-left: 1px solid var(--border-2); }
+.histogram-choices input[type="radio"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.histogram-choices span {
+  display: grid;
+  place-items: center;
+  padding: 2px 4px;
+  min-height: 24px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.histogram-choices label:hover input:where(:enabled:not(:checked)) + span { background: var(--surface-hover); }
+.histogram-choices input:checked + span {
+  color: var(--brand-hover);
+  background: var(--surface-selected);
+  box-shadow: inset 0 -2px var(--brand);
+  font-weight: 600;
+}
+.histogram-choices input:disabled + span { opacity: var(--disabled-opacity); }
+.histogram-choices label:has(:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: 1px; z-index: 1; }
+.histogram-cutoff:not([hidden]) {
+  grid-column: 1 / -1;
+  grid-template-columns: var(--histogram-label, 68px) minmax(0, 1fr) auto;
 }
 .histogram-cutoff input {
-  width: 5.5rem;
-  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 2px 6px;
   text-align: right;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
 }
+.histogram-cutoff input + span { padding-inline: 7px 1px; }
 .histogram-cutoff input[aria-invalid="true"] { border-color: var(--status-danger); }
-.histogram-value-filter .secondary-button[aria-pressed="true"],
-.histogram-cutoff select:has(option:checked:not(:disabled)) {
-  background: var(--brand-hover);
-  color: var(--surface-2);
+.raster-percentile-controls :is(.raster-histogram-rescale, .raster-bivariate-rescale):not([hidden]) {
+  display: inline-flex;
+  gap: 6px;
+  min-height: 26px;
+  color: var(--text-1);
+  font: 400 var(--font-size-ui)/18px var(--font-sans);
+  cursor: pointer;
 }
-.histogram-cutoff option { background: var(--surface-2); color: var(--text-1); }
-.raster-histogram-percentiles label:not(.raster-histogram-rescale) {
-  grid-column: 1 / -1;
-  grid-template-columns: 5.3em minmax(2rem, 1fr) minmax(0, 9.5em);
-  gap: 5px;
+.raster-percentile-controls input[type="checkbox"] { margin: 0; flex: none; accent-color: var(--brand); }
+.percentile-bar {
+  position: relative;
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: 0 2px;
+  min-width: 0;
   font-size: var(--font-size-support);
-  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  --track-height: 22px;
+  --start: 15px;
+  --end: 28px;
 }
-.raster-histogram-percentiles output {
+.percentile-track {
+  grid-column: 1 / -1;
+  position: relative;
+  height: var(--track-height);
+  margin-inline: var(--start) var(--end);
+  color: var(--text-3);
+  user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  background:
+    linear-gradient(currentColor, currentColor) center / 1px 11px no-repeat,
+    repeating-linear-gradient(to right, color-mix(in srgb, currentColor 55%, transparent) 0 1px, transparent 1px 10%) center / 100% 8px no-repeat,
+    linear-gradient(to right, transparent calc(var(--lower) * 100%), var(--brand) 0 calc(var(--upper) * 100%), transparent 0) center / 100% 4px no-repeat,
+    linear-gradient(var(--border-1), var(--border-1)) center / 100% 4px no-repeat;
+}
+.percentile-track::before, .percentile-track::after {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   font-size: 0.78rem;
+  line-height: 1;
+}
+.percentile-track::before { content: "0"; left: calc(-1 * var(--start)); }
+.percentile-track::after { content: "100"; right: calc(-1 * var(--end)); }
+
+/* Only the marks move. Every rank has a stable drag target and an exact field. */
+.percentile-stop {
+  display: grid;
+  grid-template-columns: auto auto;
+  justify-content: center;
+  align-items: center;
+  gap: 1px 3px;
+  min-width: 0;
+  border-radius: var(--radius);
+}
+.percentile-lower { --rank: var(--lower); }
+.percentile-middle { --rank: var(--middle); }
+.percentile-upper { --rank: var(--upper); }
+.percentile-mark {
+  position: absolute;
+  left: calc(var(--start) + var(--rank) * (100% - var(--start) - var(--end)));
+  transition-property: none;
+  top: calc(var(--track-height) / 2);
+  transform: translate(-50%, -50%);
+  width: 1.5px;
+  height: 12px;
+  background: var(--brand-press);
+  pointer-events: none;
+}
+.percentile-middle .percentile-mark { height: 18px; }
+.percentile-stop:is(:hover, :focus-within) .percentile-mark {
+  z-index: 1;
+  width: 3px;
+  height: 18px;
+}
+.percentile-stop:is(:hover, :focus-within) .percentile-mark::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -2px;
+  width: 7px;
+  height: 7px;
+  background: inherit;
+  border-radius: 50%;
+}
+.percentile-bar:has(:disabled) .percentile-mark { display: none; }
+.percentile-handle {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+  min-height: 24px;
+  touch-action: none;
+  user-select: none;
+}
+.percentile-handle span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-1);
+  font: 500 var(--font-size-ui)/1.3 var(--font-sans);
+}
+.percentile-handle span::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  background: var(--brand);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' stroke='black' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round' fill='none'%3E%3Cpath d='M1.5 8h13M5 4.5 1.5 8 5 11.5m6-7L14.5 8 11 11.5'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.percentile-handle input[type="range"] {
+  position: absolute;
+  height: 100%;
+  padding: 0;
+  inset: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.percentile-bar .percentile-edit {
+  display: inline-flex;
+  gap: 0;
+  min-height: 24px;
+  padding: 0 1px;
+  border-bottom: 1px solid color-mix(in srgb, var(--brand) 35%, transparent);
+  color: var(--brand-hover);
+  font: 600 var(--font-size-ui)/1.25 var(--font-sans);
+  cursor: text;
+}
+.percentile-edit input[type="number"] {
+  appearance: textfield;
+  width: 2ch;
+  min-width: 0;
+  min-height: 24px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.percentile-upper .percentile-edit input { width: 3ch; }
+.percentile-edit input::-webkit-inner-spin-button,
+.percentile-edit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.percentile-bar output {
+  grid-column: 1 / -1;
+  min-width: 0;
+  text-align: center;
+  color: var(--text-2);
+  font: 400 var(--font-size-support)/1.4 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+}
+.percentile-stop:is(:hover, :focus-within) { background: var(--surface-selected); }
+.percentile-handle:has(:focus-visible), .percentile-edit:has(:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+.percentile-stop:has([aria-invalid="true"]) .percentile-handle span { color: var(--status-danger); }
+.percentile-bar:has(:disabled) :is(.percentile-track, .percentile-handle, .percentile-edit) {
+  opacity: var(--disabled-opacity);
+  pointer-events: none;
+}
+@container histogram-panel (max-width: 306px) {
+  .histogram-choices span { font-size: var(--font-size-support); padding-inline: 2px; }
+  .percentile-handle span { font-size: var(--font-size-support); }
+}
+@container histogram-panel (max-width: 284px) {
+  .histogram-value-filter, .histogram-bar-height-scale { --histogram-label: 56px; }
+}
+@container (max-width: 256px) {
+  .percentile-stop { grid-template-columns: minmax(0, 1fr); }
+  .percentile-edit { justify-self: center; }
+  .histogram-value-filter:not([hidden]), .histogram-bar-height-scale { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .histogram-value-filter :is(.secondary-button, select, input) { min-height: 44px; }
-  .histogram-cutoff :is(select, input) { font-size: 16px; }
+  .percentile-bar { --track-height: 44px; }
+  .percentile-handle, .histogram-choices span { min-height: 44px; }
+  .histogram-choices label { min-width: 44px; }
+  .histogram-bar-height-scale .histogram-choices { grid-template-columns: 1fr 1fr 1.5fr; }
+  .percentile-edit input[type="number"], .histogram-cutoff input { font-size: 16px; min-height: 44px; }
+  .raster-percentile-controls label:not([hidden]) { min-height: 44px; }
 }
-.raster-percentile-controls :is(.raster-histogram-rescale, .raster-bivariate-rescale) {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 6px;
-  font-weight: 400;
-}
-.raster-histogram-percentiles .raster-histogram-rescale {
-  font-size: var(--font-size-support);
-}
-.raster-histogram-rescale input { margin: 0; accent-color: var(--brand); }
-.raster-histogram-rescale + p { padding-left: 19px; }
-.raster-histogram-percentiles .raster-histogram-rescale[hidden] {
-  display: none;
+@media (forced-colors: active) {
+  .histogram-choices input:checked + span { outline: 2px solid Highlight; outline-offset: -3px; }
+  .percentile-mark, .percentile-handle span::before { forced-color-adjust: none; background: ButtonText; }
 }
 .raster-histogram-percentiles .raster-percentile-status {
   grid-column: 1 / -1;
@@ -4705,26 +5116,6 @@ article.raster-histogram-summary {
     inset: 0;
   }
 
-  .catalog-layout.is-catalog-inspector-visible {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-  }
-
-  .catalog-layout.is-catalog-inspector-visible .catalog-browser {
-    display: none;
-  }
-
-  #app.is-expanded-catalog-workspace
-    .catalog-layout.is-catalog-inspector-visible
-    .catalog-inspector {
-    display: flex;
-    min-width: 0;
-    min-height: 0;
-    flex-direction: column;
-    overflow: hidden;
-    border: 0;
-    padding: 0;
-  }
 }
 
 @media (max-width: 820px) {
@@ -5040,7 +5431,7 @@ article.raster-histogram-summary {
   gap: 4px 10px;
 }
 .raster-bivariate-statistics > .raster-histogram-heading { flex-wrap: wrap; }
-#raster-bivariate-zoom { margin-inline-start: auto; }
+#raster-bivariate-limits { justify-content: space-between; gap: 2px; }
 .paired-zoom-actions .secondary-button { margin: 0; padding: 3px 7px; font-size: 0.8rem; }
 .paired-zoom-actions [role="status"]:not(:empty) {
   flex-basis: 100%;
@@ -5091,18 +5482,8 @@ article.raster-histogram-summary {
   display: none;
 }
 
-.raster-bivariate-range {
-  min-width: 0;
-  margin: 2px 0 0;
-  padding: 2px 0 0;
-  border: 0;
-  border-top: 1px solid var(--border-2);
-  border-radius: 5px;
-  background: var(--surface-3);
-}
-
 .raster-bivariate-range legend {
-  font-size: 0.75rem;
+  font-size: var(--font-size-ui);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -5192,7 +5573,7 @@ article.raster-histogram-summary {
 #app :is(.control-panel, .map-filter-summary-group) { transition: var(--panel-fade, opacity 0s); }
 @media (min-width: 626px) and (prefers-reduced-motion: no-preference) {
   #app .control-panel {
-    transition: width var(--catalog-slide), height var(--catalog-slide), var(--panel-fade, opacity 0s);
+    transition: width var(--catalog-slide), var(--panel-fade, opacity 0s);
   }
 }
 .map-tools-header {
@@ -6084,7 +6465,7 @@ article.raster-histogram-summary {
   stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
 :is(#histogram-placement-controls, #histogram-result-controls) {
-  --area-label-width: 4.7rem;
+  --area-label-width: 68px;
   font-variant-numeric: tabular-nums;
 }
 #histogram-placement-controls { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -6094,11 +6475,22 @@ article.raster-histogram-summary {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-bottom: 5px;
   font-size: var(--font-size-support);
 }
-#histogram-area-picker:has(#histogram-polygon-layer-choice:not([hidden])) { --area-label-width: 3.15rem; }
-#histogram-area-picker > label,
+#histogram-area {
+  display: grid;
+  grid-template-columns: 1.03fr 1.33fr 1fr;
+  font: 400 var(--font-size-ui)/1.28 var(--font-sans);
+}
+#histogram-area span {
+  padding-inline: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+#histogram-area input:disabled { cursor: default; }
+#histogram-polygon-layer-choice:not([hidden]),
 :is(#histogram-placement-controls, #histogram-result-controls) #raster-map-box-controls:not([hidden]) {
   display: grid; grid-template-columns: var(--area-label-width) minmax(0, 1fr);
-  align-items: center; column-gap: 0; font-size: var(--font-size-support);
+  align-items: center; column-gap: 0; font-size: var(--font-size-ui);
 }
 #histogram-area-picker select {
   width: 100%; min-width: 0; min-height: 26px; padding: 2px 3px;
@@ -6108,6 +6500,10 @@ article.raster-histogram-summary {
 #histogram-area-picker select:hover { border-color: var(--text-3); }
 #histogram-area-picker small {
   font: inherit; color: var(--text-2); line-height: 1.4; overflow-wrap: anywhere;
+}
+#histogram-layer-summary { padding-inline-start: var(--area-label-width); }
+@container map-inspection (max-width: 345px) {
+  #histogram-layer-summary { padding-inline-start: 0; }
 }
 #histogram-area-scope:empty, #histogram-area-picker.is-choosing-layer ~ :is(#raster-sampling-editor, #histogram-placement-hint),
 #app:has(#histogram-area-picker.is-choosing-layer) #edit-sampling-width { display: none; }
@@ -6133,9 +6529,8 @@ article.raster-histogram-summary {
 
 :is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary { padding: 0; border: 0; background: transparent; gap: 2px; }
 :is(#map-histogram-panel, #heat-map-page) .raster-histogram-summary-name { font-size: 0.88rem; line-height: 1.3; }
-:is(#map-histogram-panel, #heat-map-page) .histogram-bar-height-scale { width: fit-content; gap: 4px; font-size: 0.76rem; }
 :is(#map-histogram-panel, #heat-map-page) { container: histogram-panel / inline-size; }
-:is(#map-histogram-panel, #heat-map-page) :is(.histogram-chart-toolbar, .raster-percentile-controls) {
+:is(#map-histogram-panel, #heat-map-page) :is(.histogram-chart-toolbar, .histogram-value-filter, .raster-percentile-controls) {
   box-sizing: border-box;
   inline-size: 100%;
   max-inline-size: 26rem;
@@ -6169,24 +6564,25 @@ article.raster-histogram-summary {
 }
 .raster-bivariate-controls input { margin: 0; accent-color: var(--brand); }
 #raster-bivariate-axes {
-  margin: 9px 0 6px;
-  padding-top: 10px;
+  margin: 5px 0 4px;
+  padding-top: 6px;
   border-top: 1px solid var(--border-2);
 }
 #raster-bivariate-axes .raster-bivariate-palette-controls {
   display: grid;
   width: 100%;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 6px 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   margin-bottom: 6px;
 }
+#raster-bivariate-axes [data-paired-axis] { display: grid; grid-template-columns: var(--area-label-width) minmax(0, 1fr); align-items: center; }
+#raster-bivariate-axes label { flex: none; gap: 1px; margin: 0; }
 #raster-bivariate-axes :is(label, select) { color: var(--text-1); font-size: var(--font-size-ui); }
-#raster-bivariate-axes select { width: 100%; min-height: 29px; }
-#raster-bivariate-axes .paired-zoom-actions { justify-content: start; gap: 4px; }
+#raster-bivariate-axes select { min-width: 0; width: 100%; min-height: 26px; }
+#raster-bivariate-axes .paired-zoom-actions { justify-content: space-between; gap: 3px; }
 #raster-bivariate-statistics > .raster-histogram-heading:has(#retry-raster-paired-statistics[hidden]) { display: none; }
 @container map-inspection (max-width: 324px) {
   #raster-bivariate-axes .paired-zoom-actions { gap: 2px; }
-  #raster-bivariate-axes .paired-zoom-actions button { padding-inline: 2px; }
 }
 @media (pointer: coarse) {
   #raster-bivariate-axes select { min-height: 44px; font-size: 16px; }
@@ -6682,31 +7078,6 @@ article.raster-histogram-summary {
   }
 }
 
-/* Keep tools to the right when three columns fit, otherwise dock below the catalog. */
-@media (min-width: 960px) and (max-width: 1199px) {
-  #app[data-inspection-expanded="false"]:not(.is-control-panel-collapsed) {
-    --tools-clearance: var(--map-tools-height, 0px);
-    .map-frame {
-      --map-controls-left: calc(var(--active-workspace-width) + var(--workspace-edge) + 4px);
-      --map-controls-max-width: calc(100vw - var(--map-controls-left) - 20px);
-      --map-controls-top-clearance: calc(var(--workspace-edge) + var(--panel-toggle-size) + 6px);
-    }
-  }
-  #app[data-inspection-expanded="true"] {
-    --layer-column-width: min(370px, calc(50vw - 180px));
-    --catalog-width: min(354px, calc(50vw - 180px));
-  }
-  #app[data-inspection-expanded="true"].is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed) {
-    --inspection-width: min(406px, calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
-  }
-}
-
-/* Keep the status column clear of the tools panel while reading diagnostics. */
-@media (min-width: 701px) and (max-width: 959px) {
-  #app:not(.is-expanded-catalog-workspace):has(.operational-status-body:not([hidden])) {
-    --inspection-width: min(406px, calc(100vw - var(--active-workspace-width) - 3 * var(--workspace-edge)));
-  }
-}
 @media (max-width: 700px) {
   #app {
     /* Split the space left after the command strip, status and map buttons. */
@@ -6734,7 +7105,7 @@ article.raster-histogram-summary {
     height: var(--inspection-sheet-height);
   }
 }
-@media (max-width: 959px) {
+@media (max-width: 899px) {
   #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed):has(#workspace-lock-notice[hidden]) {
     --inspection-sheet-height: min(25dvh, 190px);
     @media (min-width: 701px) {
@@ -6921,13 +7292,10 @@ article.raster-histogram-summary {
 
 .histogram-chart-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 2px 6px;
+  flex-direction: column;
+  gap: 4px;
+  margin: 1px 0 2px;
 }
-.histogram-chart-toolbar .histogram-sample-count { flex: 1 1 7rem; line-height: 1.2; }
-.histogram-bar-height-scale,
 .raster-series-switch {
   display: flex;
   flex-wrap: wrap;
@@ -6938,25 +7306,22 @@ article.raster-histogram-summary {
   font-size: var(--font-size-ui);
 }
 
-:is(.histogram-bar-height-scale, .raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button {
+:is(.raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button {
   margin: 0;
   min-height: 24px;
   padding: 2px 7px;
   font-size: inherit;
 }
 
-@container histogram-panel (max-width: 20rem) {
-  .histogram-chart-toolbar .histogram-bar-height-scale > .secondary-button { padding-inline: 5px; }
-}
-
-:is(.histogram-bar-height-scale, .raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button[aria-pressed="true"] {
+:is(.raster-series-switch, .raster-series-picker, .vector-plot-switch) > .secondary-button[aria-pressed="true"] {
   background: var(--brand-hover);
   color: var(--surface-2);
 }
 
-.histogram-sample-count, .histogram-bin-width, .histogram-overview-ticks {
-  color: var(--text-3);
-  font-size: 0.68rem;
+.histogram-sample-count, .histogram-included-count, .histogram-bin-width, .histogram-overview-ticks,
+.histogram-range-hint, .raster-percentile-controls > p {
+  color: var(--text-2);
+  font: 400 var(--font-size-support)/16px var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
 .histogram-navigator {
@@ -6966,7 +7331,7 @@ article.raster-histogram-summary {
   align-items: center;
   min-width: 0;
 }
-.histogram-zoom-toggle { grid-area: 2 / 3; }
+.histogram-navigator > .histogram-zoom-toggle { grid-area: 2 / 3; }
 .histogram-navigator > .histogram-overview-ticks { display: contents; }
 .histogram-navigator > .histogram-overview-ticks > * { grid-row: 2; }
 .histogram-navigator > .histogram-overview-ticks span:first-child { padding-inline-start: 9px; }
@@ -7125,8 +7490,9 @@ article.raster-histogram-summary {
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
-.histogram-limit-field input:not(:focus):not([aria-invalid="true"]) { color: transparent; }
+#map-inspection .histogram-limit-field input:not(:focus):not([aria-invalid="true"]) { color: transparent; }
 .histogram-limit-field input:is(:focus, [aria-invalid="true"]) + span { visibility: hidden; }
+.histogram-range-hint { margin: 6px 0; }
 .histogram-range-actions { display: flex; justify-content: space-between; gap: 6px; margin-top: 7px; }
 .histogram-range-actions .secondary-button { margin: 0; min-height: 24px; padding: 2px 7px; }
 .histogram-range-popover > strong { display: block; margin-bottom: 5px; }
@@ -7150,16 +7516,48 @@ article.raster-histogram-summary > .raster-histogram-summary-name { grid-column:
 article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; grid-row: 1; }
 #histogram-header-statistics:empty, #raster-histogram-statistics-menu:empty { display: none; }
 #histogram-header-statistics { margin-inline-start: auto; }
-.histogram-text-action {
-  min-height: 24px; margin: 0; padding: 2px 4px; border: 0; border-radius: 2px;
-  background: transparent; color: var(--brand-hover); font: 500 0.8rem/1.25 var(--font-sans);
-  text-decoration: underline; text-underline-offset: 2px; white-space: nowrap;
+.histogram-text-action, #raster-bivariate-axes .paired-zoom-actions :where(button:not([hidden])), #raster-bivariate-limits button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 26px;
+  margin: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--brand-hover);
+  font: 400 var(--font-size-ui)/18px var(--font-sans);
+  text-decoration: none;
+  white-space: nowrap;
 }
-.histogram-text-action:is(:hover,:focus-visible) { background: var(--surface-selected); }
+#raster-bivariate-limits button { font-size: var(--font-size-support); padding-inline: 2px; }
+:is(.histogram-text-action, #raster-bivariate-axes button, #raster-bivariate-limits button):is(:hover, :focus-visible):enabled,
+.histogram-statistics-menu > button[aria-expanded="true"] { background: var(--surface-selected); }
+.histogram-statistics-menu > button::after, .histogram-zoom-toggle::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+  margin: 0 3px 0 1px;
+}
+.histogram-statistics-menu > button::after, .histogram-zoom-toggle[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+  margin: 0 1px 3px 3px;
+}
+@container map-inspection (max-width: 324px) {
+  #raster-bivariate-axes .paired-zoom-actions button { font-size: var(--font-size-support); padding-inline: 2px; }
+}
+@media (pointer: coarse) {
+  #raster-bivariate-axes .paired-zoom-actions button, #raster-bivariate-limits button { min-height: 44px; }
+}
 .histogram-popover {
-  width: min(15rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 9px 11px;
+  width: min(18rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 9px 11px;
   border: 1px solid var(--border-1); border-radius: var(--radius); box-shadow: var(--elevation-panel);
-  background: var(--surface-2); color: var(--text-1); font: 0.86rem/1.35 var(--font-sans);
+  background: var(--surface-2); color: var(--text-1); font: 400 var(--font-size-ui)/18px var(--font-sans);
 }
 @supports (position-area: bottom) {
   .histogram-popover { inset: auto; margin: 4px 0; position-area: bottom span-left; justify-self: end; position-try-fallbacks: flip-block, flip-inline; }
@@ -7201,6 +7599,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   display: grid;
   justify-items: end;
   gap: 4px;
+  min-width: 0;
   max-width: min(230px, 100%);
 }
 .eolab-basemap-control select,
@@ -7219,34 +7618,45 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   font: inherit;
   cursor: pointer;
 }
-.eolab-basemap-control p { margin: 0; padding: 5px 8px; font-size: var(--font-size-support); }
-.eolab-basemap-control p[hidden] { display: none; }
+@container map-controls (min-width: 300px) {
+  .eolab-basemap-control:has(button:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto; }
+  .eolab-basemap-control button { grid-column: 2; grid-row: 1; align-self: center; }
+}
+.eolab-basemap-control p {
+  grid-column: 1 / -1;
+  margin: 0; padding: 5px 8px; font-size: var(--font-size-support);
+}
+.eolab-basemap-control [hidden] { display: none; }
 @media (pointer: coarse) {
   .eolab-basemap-control select { min-height: 44px; }
 }
 .eolab-maptiler-logo { vertical-align: middle; }
 
 .map-place-search {
-  --place-search-clearance: calc(var(--status-height) + var(--map-row-bottom)
-    + var(--map-controls-height) + var(--place-search-timeline-height, 0px));
-  position: fixed;
-  inset: auto auto calc(var(--workspace-edge) + var(--place-search-clearance))
-    calc(var(--workspace-edge) + var(--map-controls-left, 0px) + 10px);
+  --place-search-top: 12px;
+  position: relative;
+  order: -1;
+  flex: none;
   display: grid;
-  gap: 6px;
-  width: min(19rem, calc(100vw - 20px), var(--map-controls-max-width, 100vw));
-  max-height: calc(100dvh - 2 * var(--workspace-edge) - var(--place-search-clearance));
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  width: min(348px, calc(100cqi - var(--place-search-left, 10px) + 10px));
+  max-height: calc(100% - var(--place-search-top) - var(--place-search-timeline-height, 0px) - var(--place-search-bottom, 8px));
   overflow-y: auto;
-  padding: 7px 9px;
+  padding: 6px 10px 8px;
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
   color: var(--text-1);
-  box-shadow: var(--elevation-control);
+  box-shadow: var(--elevation-panel);
   font-size: var(--font-size-ui);
 }
-.leaflet-bottom .map-place-search { margin: 0; }
-.map-place-search:not(:popover-open),
+#map .map-place-search { margin: var(--place-search-top) 0 0 var(--place-search-left, 10px); }
+/* Leave the legend heading and its first row accessible on short maps. */
+#map .leaflet-top:has(.on-map-legend:not([hidden])) {
+  --place-search-bottom: calc(64px + max(var(--map-controls-top-clearance, 0px),
+    var(--map-tools-top-offset, 0px) + var(--map-tools-height, 0px) + 10px));
+}
 .map-place-search[hidden],
 .map-place-search [hidden],
 #toggle-place-search[hidden] { display: none; }
@@ -7257,30 +7667,43 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .map-place-search header,
 .map-place-search form { display: flex; align-items: center; gap: 6px; }
 .map-place-search header { justify-content: space-between; }
-.map-place-search h2 { margin: 0; font-size: inherit; }
-.map-place-search input { flex: 1 1 0; min-width: 0; font: inherit; }
-.map-place-search form button { flex: none; }
+.map-place-search h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.map-place-search .map-panel-collapse { min-height: 27px; padding: 4px; width: 28px; }
+.map-place-search .map-panel-collapse svg { stroke: currentColor; stroke-width: 2; width: 17px; height: 17px; }
+.map-place-search input {
+  flex: 1 1 0; min-width: 0; height: 32px; padding-inline: 8px; font: inherit;
+  background: var(--surface-2); color: var(--text-1); border: 1px solid var(--border-1); border-radius: var(--radius);
+}
+.map-place-search form button {
+  flex: none; background: var(--brand); color: white; border-color: var(--brand);
+  font-size: var(--font-size-ui); padding-inline: 12px;
+}
+.map-place-search form button:enabled:hover { background: var(--brand-hover); }
+.map-place-search :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .map-place-search-status,
 .map-place-search-credit { margin: 0; overflow-wrap: anywhere; }
-.map-place-search-credit { font-size: var(--font-size-support); }
+.map-place-search-credit { font-size: 11px; color: var(--text-3); }
+.map-place-search-credit a { color: var(--text-2); }
 .map-place-search-results {
-  display: grid;
-  gap: 2px;
-  max-height: min(14rem, 27dvh);
-  margin: 0;
-  padding: 2px;
+  max-height: min(245px, 39dvh);
+  margin: 0 -10px;
+  padding: 0;
   overflow: auto;
   overscroll-behavior: contain;
   list-style: none;
+  border-block: 1px solid var(--border-2);
 }
+.map-place-search-results li + li { border-top: 1px solid var(--border-3); }
 .map-place-search-results button {
   display: grid;
-  gap: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
   width: 100%;
-  padding: 5px 7px;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-  background: var(--surface-3);
+  min-height: 37px;
+  padding: 6px 10px;
+  border: none;
+  background: var(--surface-2);
   color: var(--text-1);
   text-align: start;
   font: inherit;
@@ -7288,11 +7711,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   cursor: pointer;
 }
 .map-place-search-results button:hover { background: var(--surface-hover); }
-.map-place-search-results small { color: var(--text-2); }
+.map-place-search-results button:focus-visible { background: var(--surface-selected); color: var(--brand-press); }
+.map-place-search-results small { color: var(--text-3); font-size: var(--font-size-support); }
 .map-place-search-pin { fill: var(--brand); stroke: var(--surface-2); }
-@media (max-width: 1199px) {
-  .map-place-search { left: calc(var(--map-controls-left, 0px) + 10px); }
-}
 @media (pointer: coarse) {
   .map-place-search input, .map-place-search form button, .map-place-search-results button { min-height: 44px; }
   .map-place-search input { font-size: 16px; }
@@ -7300,16 +7721,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 
 /* When the open workspace fills the map, keep floating controls off the results.
    Their visibility preferences take effect again as soon as there is space. */
-#app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed) {
-  @media (max-width: 959px) {
-    :is(#map-place-search, #toggle-place-search) { display: none; }
-  }
-  @media (max-width: 1449px) {
-    &[data-inspection-expanded="true"] {
-      :is(#map-place-search, #toggle-place-search) { display: none; }
-      #map .leaflet-control-container { left: 0; }
-    }
-  }
+@media (max-width: 899px) {
+  #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace:not(.is-control-panel-collapsed)
+    :is(#map-place-search, #toggle-place-search, #map-find-place) { display: none; }
 }
 
 /* Coordinate guide is a map-owned overlay; its marks never capture input. */
@@ -7334,7 +7748,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 .coordinate-crosshair line { stroke: rgb(30 65 90 / 45%); stroke-width: 1; stroke-dasharray: 3 4; }
 .coordinate-crosshair rect { fill: rgb(255 255 255 / 94%); }
 .coordinate-crosshair text { fill: #164d70; }
-.coordinate-guide-toggle, #open-map-timeline, #ask-restore { padding: 3px 6px; font-size: 0.75rem; }
+.coordinate-guide-toggle, #map-find-place, #open-map-timeline, #ask-restore { padding: 3px 6px; font-size: 0.75rem; }
 .coordinate-guide-toggle[aria-pressed="true"] { border-color: var(--brand); }
 .has-coordinate-guide .map-position { display: none; }
 
@@ -7424,8 +7838,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   border-radius: 2px;
 }
 
-.catalog-annotation-value,
-.catalog-inspector-description {
+.catalog-annotation-value {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -7457,17 +7870,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   margin-left: 0;
 }
 
-@container catalog-workspace (max-width: 639px) {
-  .catalog-annotations {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-  }
-
-  .catalog-annotations > dd {
-    margin-bottom: 8px;
-  }
-}
-
 .catalog-detail-section {
   min-width: 0;
   margin: 12px 0;
@@ -7481,10 +7883,6 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   font-weight: 600;
   overflow-wrap: anywhere;
   margin-bottom: 12px;
-}
-
-.catalog-detail-section > .catalog-asset {
-  margin-top: 12px;
 }
 
 /* The lasso uses the layer list's palette, toolbar dimensions and selected surface. */
@@ -7584,6 +7982,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app {
   --command-height: 43px;
   --status-height: 25px;
+  --map-frame-bottom: var(--status-height);
   /* Leave the longitude labels and pointer reading visible below the buttons. */
   --map-row-bottom: max(24px, var(--map-bottom-clearance, 0px));
   --map-row-height: 30px;
@@ -7623,7 +8022,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app-title, #app-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .command-spacer { flex: 1; }
 #workbench-commands > button, #workbench-commands #open-panels, #edit-sampling-width,
-.map-zoom button, .workbench-legend, #histogram-display button, .histogram-dimensions button, #expand-inspection {
+.workbench-legend, #histogram-display button, .histogram-dimensions button, #expand-inspection {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 30px; min-height: 0; padding: 0 8px; margin: 0; width: auto;
   font: 500 var(--font-size-ui)/1.2 var(--font-sans); color: var(--text-1);
@@ -7631,7 +8030,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   white-space: nowrap; cursor: pointer;
 }
 #workbench-commands #retained-map-tasks { position: static; margin: 0; flex: none; }
-#workbench-commands button svg, #workbench-status svg, :is(.map-zoom,.workbench-legend,#expand-inspection,#visible-layers-only,#pin-layer-style) .map-panel-icon {
+#workbench-commands button svg, #workbench-status svg, :is(.workbench-legend,#expand-inspection,#expand-catalog-details,#visible-layers-only,#pin-layer-style) .map-panel-icon {
   flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor;
   stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.6;
 }
@@ -7641,74 +8040,96 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   position: fixed; inset: var(--work-top) 5px auto auto; transform: none; margin: 0;
   width: min(352px, 96vw); max-height: var(--work-height); border-radius: var(--radius); color: var(--text-1);
 }
-#workbench-commands button:hover:enabled, #expand-inspection:hover, .map-zoom button:hover, .workbench-legend:hover,
-#visible-layers-only:hover, #histogram-display button:hover { background: var(--surface-4); color: var(--brand-hover); }
-#app :is(#workbench-commands > button, #open-panels, #visible-layers-only, .workbench-legend,
-  #pin-layer-style, #expand-inspection, .histogram-dimensions button, #histogram-display button):is([aria-pressed="true"],[aria-expanded="true"]) {
+#workbench-commands button:hover:enabled, #expand-inspection:hover, .workbench-legend:hover,
+#visible-layers-only:hover, #toggle-layer-details:enabled:hover, #histogram-display button:hover { background: var(--surface-4); color: var(--brand-hover); }
+#app :is(#workbench-commands > button, #open-panels, #visible-layers-only, #toggle-layer-details, .workbench-legend,
+  #pin-layer-style, #expand-inspection):is([aria-pressed="true"],[aria-expanded="true"]) {
   color: var(--brand-hover); border-color: color-mix(in srgb, var(--brand) 50%, var(--border-3)); background: var(--surface-selected);
 }
 #workbench-commands [hidden], #workbench-status [hidden], .workbench-legend[hidden], #map-layers-toolbar[hidden],
 #workspace-tool-actions .outside-search, .raster-layer-row[hidden], #layer-style-editor [hidden] { display: none; }
-#app :is(#workbench-commands,#map-layers-toolbar,#map-inspection,.map-zoom,#workbench-status) :focus-visible,
+#app :is(#workbench-commands,#map-layers-toolbar,#map-inspection,#workbench-status) :focus-visible,
+#map-find-place:focus-visible,
 .workbench-legend:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #edit-sampling-width, #histogram-display button { color: var(--brand-hover); font-size: var(--font-size-support); height: 24px; }
-.map-zoom, .workbench-legend {
+.workbench-legend {
   border: 1px solid var(--border-1);
   box-shadow: var(--elevation-control); border-radius: var(--radius); background: var(--surface-2);
 }
-.map-zoom { position: absolute; z-index: 1001; display: grid; top: 12px; left: 12px; }
-.map-zoom button { width: 29px; height: 29px; border-radius: 0; }
-.map-zoom span { display: none; }
-.map-zoom button + button { border-top-color: var(--border-2); }
+#map-find-place[hidden], body:has(#heat-mode-bar:not([hidden])) #map-find-place,
+.map-frame:has(.is-editing-annotation) #map-find-place { display: none; }
+#map-find-place { white-space: nowrap; }
+#map-find-place[aria-expanded="true"] { background: var(--brand); border-color: var(--brand); color: white; }
+#app.is-control-panel-collapsed .map-place-search { --place-search-top: 54px; }
 .workbench-legend { font-size: var(--font-size-support); }
-#app.is-control-panel-collapsed .map-zoom { top: 54px; }
 #app #restore-raster-cursor-values {
   right: calc(var(--right-edge, var(--inspection-space)) + 10px);
-  bottom: calc(var(--status-height) + var(--map-row-bottom) + var(--map-controls-height));
+  bottom: calc(var(--map-frame-bottom) + var(--map-row-bottom) + var(--map-controls-height));
   @supports (bottom: anchor(top)) {
     bottom: calc(max(anchor(--map-bottom-left top), anchor(--map-bottom-right top)) + 6px);
   }
 }
-#app #map .leaflet-top.leaflet-left { margin-left: 42px; }
-/* Keep Leaflet's live credits and controls in one row over the map. The top
-   corners remain absolutely positioned, outside this grid. */
+/* Stack the search above the scrolling legend. The grid reserves the actual
+   height of the buttons and attribution, including when they wrap. */
+#app #map .leaflet-top.leaflet-left {
+  right: 0;
+  grid-row: 1 / 2;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
 #app #map .leaflet-control-container {
-  inset: 0 0 var(--map-row-bottom);
+  inset: 0 0 var(--map-row-bottom) var(--map-controls-left, 0px);
   container: map-controls / inline-size;
   display: grid;
-  grid-template-columns: fit-content(48%) minmax(0, 1fr) auto;
-  align-content: end;
+  /* A tile warning must leave room for the map actions and provider credits. */
+  grid-template-columns: fit-content(48%) minmax(0, 1fr) fit-content(min(230px, 62%));
+  grid-template-rows: minmax(0, 1fr) auto;
   align-items: center;
   gap: 5px 8px;
   padding-inline: 10px;
 }
 #map .leaflet-bottom.leaflet-left {
-  position: relative; grid-area: 1 / 1; display: flex; flex-wrap: wrap;
+  position: relative; grid-area: 2 / 1; display: flex; flex-wrap: wrap;
   align-items: center; gap: 4px; min-width: 0;
 }
 #map .leaflet-bottom.leaflet-right { display: contents; }
 #map .leaflet-bottom .leaflet-control { margin: 0; }
 #map .map-render-status { position: absolute; bottom: calc(100% + 6px); width: max-content; max-width: min(310px, 100cqi); }
-#map :is(.workbench-legend, .coordinate-guide-toggle, #open-map-timeline, #ask-restore, .eolab-basemap-control select) {
+#map :is(.workbench-legend, .coordinate-guide-toggle, #map-find-place, #open-map-timeline, #ask-restore, .eolab-basemap-control select) {
   min-height: var(--map-row-height);
 }
 #map .leaflet-control-attribution {
-  grid-column: 2; grid-row: 1; justify-self: center;
+  grid-column: 2; grid-row: 2; justify-self: center;
   min-width: 0; text-align: center; overflow-wrap: anywhere;
 }
-#map .eolab-basemap-control { grid-column: 3; grid-row: 1; justify-self: end; }
+#map .eolab-basemap-control { grid-column: 3; grid-row: 2; justify-self: end; }
 @container map-controls (max-width: 550px) {
   #map .leaflet-bottom.leaflet-left { grid-column: 1 / 3; }
-  #map .leaflet-control-attribution { grid-column: 1 / -1; grid-row: 2; }
+  #map .leaflet-control-attribution { grid-column: 1 / -1; grid-row: 3; }
   #map .leaflet-control-attribution:empty { display: none; }
 }
-#app .map-frame { top: var(--command-height); bottom: var(--status-height); }
-@media (min-width: 960px) {
+/* On narrow maps, keep the three map actions together above the credits and basemap. */
+@container map-controls (max-width: 325px) {
+  #map:has(#map-find-place:not([hidden])) {
+    .leaflet-bottom.leaflet-left { grid-column: 1 / -1; }
+    .eolab-basemap-control { grid-row: 3; }
+    .leaflet-control-attribution { grid-row: 3; grid-column: 1 / 3; text-align: left; justify-self: start; }
+  }
+}
+@container map-controls (max-width: 248px) or (325px < width <= 350px) {
+  #map :is(.coordinate-guide-toggle, #map-find-place, .workbench-legend) { padding-inline: 4px; }
+}
+#app .map-frame { top: var(--command-height); bottom: var(--map-frame-bottom); }
+@media (min-width: 900px) {
   #app, #app[data-inspection-expanded] {
     --workspace-edge: 0px;
     --workspace-gap: 0px;
     --layer-column-width: clamp(244px, 19.8vw, 320px);
     --inspection-width: clamp(320px, 25vw, 398px);
+    /* Keep 320px of map where possible, including beside a wide tool. */
+    --catalog-width: clamp(270px, 100vw - var(--layer-column-width) - var(--right-edge) - 320px, 354px);
     --left-edge: var(--layer-column-width);
     --right-edge: 0px;
   }
@@ -7717,7 +8138,22 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   }
   #app[data-inspection-expanded="true"] { --right-edge: var(--inspection-width); }
   #app.is-control-panel-collapsed { --left-edge: 0px; }
-  #app .map-frame { left: var(--left-edge); right: var(--right-edge); --map-controls-max-width: calc(100% - 20px); }
+  /* Keep the canvas and the bounds used by viewport calculations unchanged.
+     Only controls and prompts move past the temporary Catalog. */
+  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace:not(.is-control-panel-collapsed) {
+    --map-controls-left: var(--catalog-width);
+    .leaflet-top.leaflet-left { --map-controls-max-width: 100cqi; }
+  }
+  #app .map-frame {
+    left: var(--left-edge);
+    right: var(--right-edge);
+    --map-controls-max-width: calc(100vw - var(--left-edge) - var(--right-edge) - var(--map-controls-left, 0px) - 20px);
+  }
+  #app #temporal-scrubber, #app #map > #raster-first-sample-hint {
+    left: calc((100% + var(--map-controls-left, 0px)) / 2);
+    max-width: var(--map-controls-max-width);
+    transform: translateX(-50%);
+  }
   #app #control-panel {
     top: var(--command-height); bottom: var(--status-height); height: auto; max-height: var(--work-height);
     border-width: 0 1px 0 0; border-radius: 0; box-shadow: none;
@@ -7727,9 +8163,28 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     height: calc(var(--work-height) - var(--map-tools-height, 0px)); max-height: var(--work-height);
     border-width: 0 0 0 1px; border-radius: 0; box-shadow: none;
   }
-  #app #map-inspection[data-detail="true"] { width: calc(100vw - var(--left-edge)); }
+  #app #map-inspection[data-detail="true"] { width: calc(100vw - var(--left-edge) - var(--map-controls-left, 0px)); }
   #app #layer-style-editor[popover] {
     inset: var(--work-top) 0 auto auto; max-height: var(--work-height); border-radius: 0;
+  }
+}
+/* When the map would be narrower than its controls, use the existing tools
+   sheet below the map. Both lists still get the full workbench height. */
+@media (min-width: 900px) and (max-width: 1199px) {
+  #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed,.is-browsing-catalog):has(#workspace-lock-notice[hidden]):not(:has(> #catalog-item-inspector:not([hidden]))) {
+    /* Trade the inspector's width for the Catalog so the canvas only translates. */
+    --catalog-width: var(--inspection-width);
+    --left-edge: var(--active-workspace-width);
+    --right-edge: 0px;
+    --map-controls-left: 0px;
+    --inspection-sheet-height: min(25dvh, 220px);
+    --map-row-bottom: calc(var(--inspection-sheet-height) + 24px);
+    #map-inspection:not([data-detail="true"]) {
+      inset: auto 0 var(--status-height) var(--left-edge);
+      width: auto;
+      height: var(--inspection-sheet-height);
+    }
+    .map-frame { --timeline-bottom: calc(var(--inspection-sheet-height) + 64px); }
   }
 }
 /* The heading shares the layer column's second grid row with Add data.
@@ -7741,23 +8196,33 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app:not(.is-expanded-map-layers-workspace.is-expanded-catalog-workspace) .add-data-actions {
   margin-inline-end: calc(var(--panel-hide-width) + 8px);
 }
-#collapse-panel span, #map-layers-heading svg, #data-source-name { display: none; }
+#collapse-panel span, #data-source-name { display: none; }
 #app .panel-footer { padding: 3px 6px; }
 #app .panel-footer button { min-height: 26px; padding: 3px 5px; font-size: var(--font-size-support); }
 #app .panel-heading { min-height: 0; padding: 0; }
 #app .workspace-destinations { --heading-width: calc(var(--layer-column-width) * .46); border-top: none; }
-#app #map-layers-heading { padding-left: 12px; min-width: max-content; font-size: 14px; font-weight: 600; gap: 6px; }
+#app #map-layers-heading { padding-left: 12px; font-size: 14px; font-weight: 600; gap: 6px; }
 #app #map-layer-counts { color: var(--text-3); font-size: var(--font-size-support); font-weight: 400; }
+#toggle-layer-details {
+  display: grid; place-items: center; width: 26px; height: 28px; padding: 0; margin-inline: 2px;
+}
+#toggle-layer-details .map-panel-icon { width: 18px; height: 18px; }
+#toggle-layer-details:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+#toggle-layer-details:disabled { opacity: var(--disabled-opacity); cursor: default; }
 #app #toggle-catalog-workspace { min-height: 36px; padding: 0 6px; }
 @container workspace-sidebar (max-width: 266px) {
-  #app #map-layers-heading { padding-left: 6px; gap: 4px; }
+  #app #map-layers-heading { padding-left: 6px; gap: 4px; font-size: 13px; }
+  #app #map-layer-counts { padding-inline: 3px; }
 }
 @container add-data (max-width: 123px) {
   #app #toggle-catalog-workspace { padding-inline: 3px; justify-content: center; }
   .add-data-label { padding-inline-start: 0; gap: 3px; }
 }
-@container add-data (max-width: 101px) {
+@container add-data (max-width: 114px) {
   .add-data-label svg { display: none; }
+  #app #toggle-catalog-workspace { min-width: 0; font-size: 13px; padding-inline: 2px; }
+  .add-data-label { white-space: normal; line-height: 1.1; }
+  .data-source-toggle { padding-inline: 3px; }
 }
 #map-layers-toolbar { padding: 5px 8px; gap: 3px; }
 #find-map-layer, #find-tool {
@@ -7767,7 +8232,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #find-tool { margin: 6px 0; }
 #map-layers-toolbar :is(#visible-layers-only,#map-layers-sort) { flex: none; width: 26px; height: 26px; min-height: 0; font-size: 0; padding: 4px; gap: 0; }
 #map-layers-toolbar .layer-menu-chevron { display: none; }
-#visible-layers-only { background: transparent; border: 1px solid transparent; color: var(--text-2); border-radius: var(--radius); cursor: pointer; }
+#visible-layers-only, #toggle-layer-details { background: transparent; border: 1px solid transparent; color: var(--text-2); border-radius: var(--radius); cursor: pointer; }
 #app .map-layer-visibility-actions { flex: none; white-space: nowrap; }
 #app .map-layer-visibility-actions button { padding: 0 3px; font-size: var(--font-size-support); }
 #app .map-tools-header { min-height: 36px; padding: 2px 5px; background: var(--surface-3); }
@@ -7781,15 +8246,24 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #map-inspection .layer-style-header { position: static; margin: 0 0 4px; padding: 1px 0; border-top: 1px solid var(--border-1); background: transparent; }
 #map-inspection #layer-style-heading, #map-inspection #layer-style-title { font-size: var(--font-size-ui); font-weight: 600; }
 #map-inspection #layer-style-heading { margin-right: auto; }
-#histogram-display { display: flex; justify-content: space-between; align-items: center; }
+#histogram-display { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; margin: 4px 0; }
 .histogram-dimensions { display: flex; }
-.histogram-dimensions button { height: 24px; border-color: var(--border-1); font-size: var(--font-size-support); }
+.histogram-dimensions button {
+  height: 26px; min-width: 39px; padding: 1px 5px; border-radius: 0;
+  border: 0; border-bottom: 2px solid transparent; color: var(--text-2); font-weight: 400;
+}
+.histogram-dimensions button[aria-selected="true"] { font-weight: 600; color: var(--brand-hover); border-color: var(--brand); }
+.histogram-dimensions button:enabled:hover { background: var(--surface-hover); }
 .histogram-dimensions button:disabled { opacity: var(--disabled-opacity); cursor: default; }
-.histogram-percentiles { margin: 4px 0; }
-.histogram-percentiles summary { color: var(--brand-hover); cursor: pointer; font-size: var(--font-size-support); }
 #raster-layer-list .raster-layer-row.is-current { box-shadow: inset 3px 0 var(--brand); }
 #raster-layer-list .raster-layer-row.is-current .raster-layer-name { font-weight: 600; color: var(--brand-press); }
 #raster-layer-list .raster-layer-row.is-selected { background: var(--surface-selected); }
+/* Mark the reading edge. The left bar still identifies the current layer,
+   and only a check mark denotes membership in a removal selection. */
+#raster-layer-list .raster-layer-row.is-inspected {
+  background: linear-gradient(var(--brand), var(--brand)) right / 3px 100% no-repeat var(--surface-selected);
+}
+#raster-layer-list .is-inspected [data-layer-action="details"] { color: var(--brand-hover); }
 #raster-layer-list .raster-layer-name[aria-pressed="true"]::before { content: "✓"; margin-right: 3px; color: var(--brand-press); }
 #raster-layer-list .raster-layer-name:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #map-layers-remove:enabled { color: var(--status-danger); }
@@ -7805,14 +8279,38 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   .raster-layer-row:not(:has(.map-layer-details:not([hidden]))) .map-layer-metadata,
   #raster-layer-list [data-layer-action="remove"] { display: none; }
 }
-@media (max-width: 959px) {
+@media (max-width: 899px) {
   #app {
     --workspace-edge: 6px;
     /* Allow two lines of attribution below the buttons on narrow maps. */
     --map-controls-height: calc(var(--map-row-height) + 42px);
   }
+  /* Size-contained Catalog contents cannot give an empty sidebar its height. */
+  #app.is-expanded-catalog-workspace.is-expanded-map-layers-workspace #control-panel { height: auto; }
   /* These panels overlay the map. Keep the row in the exposed space. */
   #app #map .leaflet-control-container { right: var(--inspection-space); }
+  #app:not(.is-control-panel-collapsed) .leaflet-top {
+    --place-search-left: calc(var(--active-workspace-width) + var(--workspace-edge) + 10px);
+  }
+  #app:not([data-inspection-expanded="true"]):not(.is-control-panel-collapsed) .leaflet-top:has(.map-place-search:not([hidden])) .on-map-legend {
+    margin-left: var(--place-search-left);
+    --map-controls-max-width: calc(100cqi - var(--place-search-left) + 10px);
+  }
+  /* Two floating panels leave too little room between them for the search.
+     Use the space below the layers list without covering the active tool. */
+  #app[data-inspection-expanded="true"]:not(.is-control-panel-collapsed) .map-place-search {
+    --place-search-top: 222px;
+    --place-search-left: 12px;
+    /* Keep the form stationary while the list scrolls or becomes a confirmation.
+       Leave the center of the uncovered map clear for the address pin. */
+    header { position: absolute; right: 5px; top: 11px; }
+    h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    form { padding-right: 29px; }
+  }
+  #app[data-inspection-expanded="true"]:has(#map-place-search:not([hidden])):not(.is-expanded-catalog-workspace) #control-panel {
+    max-height: 215px;
+  }
+  #app:has(> #catalog-item-inspector:not([hidden])) :is(#map-place-search, #map-find-place) { display: none; }
   #app #control-panel {
     top: calc(var(--command-height) + var(--opener-space, 0px));
     /* Timeline, Restore AskEO and unavailable layers can wrap to another line. */
@@ -7826,11 +8324,93 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     top: auto; max-height: calc(var(--work-height) - var(--map-tools-height, 0px));
   }
   #app #map-inspection[data-detail="true"] { inset: var(--work-top) 0 auto; width: 100%; height: var(--work-height); }
+}
+@media (max-width: 796px) {
+  #app .map-place-search { --place-search-top: 54px; }
+}
+@container map-controls (max-width: 470px) {
+  #app:not([data-inspection-expanded="true"]) .map-place-search { --place-search-top: 54px; }
+}
+/* Browsing temporarily puts tools away. An explicit tool request can bring
+   the dock back beside the search without replacing its results. */
+#app.is-browsing-catalog:not(.is-control-panel-collapsed):has(#workspace-lock-notice[hidden]),
+#app:has(> #catalog-item-inspector:not([hidden])):not(:has(> #map-inspection[data-active-tool="histogram"])),
+#app:has(> #catalog-item-inspector[data-expanded="true"]:not([hidden])) {
+  --right-edge: 0px;
+  --map-bottom-clearance: 0px;
+  --inspection-space: 0px;
+  #map-inspection { display: none; }
+}
+#app:has(> #catalog-item-inspector:not([hidden])) {
+  --details-start: var(--active-workspace-width);
+  --details-width: clamp(320px, 25vw, 398px);
+  --left-edge: calc(var(--details-start) + var(--details-width));
+  --map-controls-left: 0px;
+  &.is-control-panel-collapsed { --details-start: 0px; }
+  &.is-expanded-catalog-workspace:not(.is-control-panel-collapsed) {
+    --catalog-width: clamp(300px, 100vw - var(--layer-column-width) - var(--details-width) - 320px, 354px);
+    --right-edge: 0px;
+    #map-inspection { display: none; }
+  }
+  &:has(> #map-inspection[data-detail="true"]) {
+    --right-edge: 0px;
+    #map-inspection { display: none; }
+  }
+}
+#catalog-item-inspector[data-expanded="true"] { width: calc(100vw - var(--details-start)); }
+#app:has(> #catalog-item-inspector[data-expanded="true"]:not([hidden])) #open-map-tools { display: none; }
+
+/* Prefer the search and its subject over a third column when the map
+   would be narrower than its controls. Keep both lists mounted. */
+@media (min-width: 701px) and (max-width: 1199px) {
+  #app.is-expanded-catalog-workspace:not(.is-control-panel-collapsed):has(> #catalog-item-inspector:not([hidden])) {
+    --catalog-width: clamp(300px, 100vw - 640px, 354px);
+    --active-workspace-width: var(--catalog-width);
+    #control-panel {
+      left: 0; height: var(--work-height); max-height: var(--work-height);
+      grid-template-columns: minmax(0,1fr); border-radius: 0; overflow: clip;
+    }
+    #control-panel :is(.map-layers-header,.map-layers-region,.panel-footer) { display: none; }
+    &.is-expanded-map-layers-workspace #app-header { display: none; }
+    #eomap-catalog-region { grid-area: 3 / 1 / -1 / 2; border-left: 0; width: auto; justify-self: stretch; }
+  }
+  /* Keep layer names available for comparison. Below desktop width the
+     chart shares the details column instead of covering the layer list. */
+  #app[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace,.is-control-panel-collapsed):has(> #catalog-item-inspector:not([hidden],[data-expanded="true"])):has(> #map-inspection[data-active-tool="histogram"]:not([data-detail="true"])) {
+    --right-edge: 0px;
+    --inspection-sheet-height: min(54dvh, 460px);
+    #map-inspection {
+      inset: auto 0 var(--status-height) var(--left-edge);
+      width: auto; height: var(--inspection-sheet-height); border-radius: 0;
+    }
+    @media (min-width: 900px) {
+      --map-frame-bottom: calc(var(--status-height) + var(--inspection-sheet-height));
+    }
+    @media (max-width: 899px) {
+      --map-bottom-clearance: 0px;
+      #map-inspection { left: var(--details-start); }
+      #catalog-item-inspector { bottom: calc(var(--status-height) + var(--inspection-sheet-height)); }
+    }
+  }
+}
+@media (max-width: 899px) {
+  #app:has(> #catalog-item-inspector:not([hidden])) {
+    --details-start: min(var(--active-workspace-width), 44vw);
+    --details-width: calc(100vw - var(--details-start));
+    #control-panel { left: 0; border-radius: 0; }
+    #expand-catalog-details, #open-map-tools { display: none; }
+    &.is-expanded-catalog-workspace:not(.is-control-panel-collapsed) {
+      --catalog-width: 44vw;
+      #control-panel { min-width: 0; }
+    }
+  }
+}
+@media (max-width: 959px) {
   #workbench-commands { padding-inline: 4px; gap: 1px; }
   #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
   #workbench-commands > button { min-width: 32px; padding-inline: 6px; }
 }
-@media (min-width: 701px) and (max-width: 959px) {
+@media (min-width: 701px) and (max-width: 899px) {
   #app[data-inspection-expanded="true"]:not(.is-control-panel-collapsed, .is-expanded-catalog-workspace) {
     --inspection-width: min(406px, calc(100vw - var(--layer-column-width) - 3 * var(--workspace-edge)));
   }
@@ -7868,8 +8448,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #raster-layer-list .raster-layer-row > :is(.map-layer-drag-handle,.layer-eye) { min-height: 0; height: var(--layer-action-height); }
   #raster-layer-list .map-layer-title > .secondary-button { position: absolute; right: 51px; background: var(--surface-2); }
   #raster-layer-list .map-layer-title:not(:hover) > .secondary-button:not(:focus-visible) { opacity: 0; }
-  #raster-layer-list .raster-layer-row.is-hidden:not(.is-current,.is-selected) { background: var(--surface-2); }
-  #raster-layer-list .raster-layer-row:not(.is-current,.is-selected):hover { background: var(--surface-hover); }
+  #raster-layer-list .raster-layer-row.is-hidden:not(.is-current,.is-selected,.is-inspected) { background: var(--surface-2); }
+  #raster-layer-list .raster-layer-row:not(.is-current,.is-selected,.is-inspected):hover { background: var(--surface-hover); }
   #raster-layer-list .map-layer-title { grid-template-columns: minmax(0,1fr) auto auto; }
   #raster-layer-list .raster-layer-name { width: 100%; height: var(--layer-action-height); }
   #raster-layer-list .raster-layer-row.is-hidden .raster-layer-name { color: var(--text-3); }
@@ -7884,22 +8464,165 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #histogram-display:not(:has(button:not([hidden]))) { display: none; }
 #app .histogram-task-header { margin-bottom: 6px; gap: 5px; }
 #app #map-inspection :is(#histogram-result-title, #histogram-placement-title) { font: 600 var(--font-size-ui)/1.3 var(--font-sans); }
-#app #histogram-display { height: 26px; }
-#app #histogram-display button { padding-inline: 3px; }
+#app #histogram-display button { padding-inline: 3px; height: 26px; font-size: var(--font-size-ui); font-weight: 400; }
+#app #map-inspection #map-histogram-panel { padding-top: 0; }
+#histogram-result-header {
+  position: sticky; top: 0; z-index: 7; padding-block: 5px; background: var(--histogram-surface);
+  border-bottom: 1px solid var(--border-2);
+}
+#map-histogram-panel :is(button, input, select, summary) { scroll-margin-block: 45px 12px; }
+@media (pointer: coarse) {
+  #app #histogram-display button, .histogram-dimensions button { min-height: 44px; min-width: 44px; }
+}
 #app #histogram-capacity, #app #histogram-inclusion { margin: 4px 0; font-size: var(--font-size-support); }
+#histogram-placement-page:has(#histogram-hidden-layer:not([hidden])) #histogram-placement-hint { display: none; }
+#histogram-hidden-layer:not([hidden]) {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 216px; gap: 9px; padding: 24px 8px 20px;
+  border-top: 1px solid var(--border-1); text-align: center;
+}
+.histogram-hidden-eye {
+  flex: none; width: 32px; height: 32px; background: var(--text-3);
+  mask: var(--layer-eye-image) center / contain no-repeat;
+}
+#histogram-hidden-title {
+  margin: 0 auto; padding: 1px 4px; max-width: 36ch;
+  font: 600 1.21rem/1.35 var(--font-sans); color: var(--text-1);
+  overflow-wrap: anywhere; text-wrap: balance; border-radius: var(--radius);
+}
+#histogram-hidden-layer p {
+  margin: 5px auto 0; max-width: 34ch; text-wrap: balance;
+  font: 400 var(--font-size-ui)/1.45 var(--font-sans); color: var(--text-2);
+}
+#show-histogram-layer {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  margin-top: 5px; padding: 6px 13px; min-height: 32px;
+  border: 1px solid transparent; border-radius: var(--radius); cursor: pointer;
+  background: var(--brand); color: var(--surface-2); font: 600 var(--font-size-ui)/1.3 var(--font-sans);
+}
+#show-histogram-layer::before {
+  content: ""; width: 17px; height: 17px; background: currentColor;
+  mask: var(--layer-eye-image) center / contain no-repeat;
+}
+#show-histogram-layer:hover { background: var(--brand-hover); }
+#show-histogram-layer:active { background: var(--brand-press); }
+@media (pointer: coarse) {
+  #show-histogram-layer { min-height: 44px; }
+}
 #map-inspection #raster-histogram-list .raster-histogram-summary-name { font: 600 var(--font-size-ui)/1.45 var(--font-sans); }
 #map-inspection #raster-histogram-list .raster-histogram-summary-status { font: 400 var(--font-size-support)/1.4 var(--font-sans); }
+/* Keep the range row in reach on short, narrow screens without growing the sheet. */
+@media (max-width: 480px) and (max-height: 760px) {
+  #app #histogram-result-header { padding-block: 0; margin-bottom: 2px; }
+  #map-inspection #raster-histogram-list .raster-histogram-summary-name { line-height: 1.2; }
+  #map-histogram-panel .raster-histogram-summary { row-gap: 0; }
+  .histogram-value-filter:not([hidden]), .histogram-chart-toolbar { margin: 0; row-gap: 1px; }
+  .raster-histogram-summary .raster-histogram-chart {
+    --histogram-plot-height: 84;
+    margin-block: 2px;
+    max-width: max(224px, 33dvh);
+    justify-self: center;
+  }
+}
 #app #raster-histogram-list [hidden] { display: none; }
 #app #raster-histogram-list > article { min-width: 0; }
 #app #map-inspection :is(#distribution-pair, #paired-distributions, #raster-histogram-list.is-comparing):not([hidden]) {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 5px 0 10px;
 }
-#distribution-pair label { display: flex; align-items: center; gap: 8px; }
+#distribution-pair label { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 #distribution-pair select { min-width: 0; width: 100%; height: 28px; }
 #paired-distributions h3 { margin-block: 6px; font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 #paired-distributions svg { width: 100%; }
-#app #compare-paired { justify-self: end; }
-#raster-bivariate-statistics:has(#compare-paired[aria-pressed="true"]) :is(.paired-histogram-frame,.paired-zoom-actions) { display: none; }
+
+/* A distribution can represent a different copy from the current or selected layers. */
+#app {
+  --histogram-link-ink: #28676c;
+  --histogram-link-tint: #e8f4f3;
+  --histogram-icon-tint: color-mix(in srgb, var(--histogram-link-ink) 11%, var(--histogram-link-tint));
+}
+.histogram-marker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  gap: 2px;
+  height: 19px;
+  min-width: 20px;
+  padding: 0 3px;
+  border-radius: 3px;
+  color: var(--histogram-link-ink);
+}
+#app .histogram-marker svg {
+  display: block; width: 15px; height: 15px; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round;
+}
+.histogram-marker b { font: 700 11px/1 var(--font-sans); }
+.histogram-marker b:empty { display: none; }
+.map-layer-title > .histogram-marker {
+  grid-column: 3;
+  grid-row: 1;
+  min-width: var(--layer-action-height);
+  height: var(--layer-action-height);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.map-layer-title > .histogram-marker:focus-visible { outline-offset: -2px; }
+.map-layer-title > .histogram-marker:hover {
+  background-color: color-mix(in srgb, var(--histogram-link-ink) 22%, var(--histogram-link-tint));
+}
+.map-layer-title > .histogram-marker:active {
+  background-color: var(--histogram-link-ink);
+  color: var(--surface-2);
+}
+.map-layer-title:has(.histogram-marker) .map-layer-role-badge { display: none; }
+@media (pointer: fine) {
+  #raster-layer-list .map-layer-title:has(.histogram-marker) { position: relative; }
+  #raster-layer-list .map-layer-title:has(.histogram-marker) > .secondary-button { grid-column: 1 / 2; right: 0; }
+}
+:is(.raster-histogram-summary-name, #paired-distributions h3) > .histogram-marker { margin-inline-end: 4px; }
+#raster-histogram-list .is-histogram-current .raster-histogram-summary-name {
+  color: var(--brand-press);
+  background-color: var(--surface-selected);
+  box-shadow: -3px 0 var(--surface-selected), -6px 0 var(--brand);
+}
+.is-histogram-match .histogram-marker { background-color: var(--histogram-icon-tint); }
+.is-histogram-match .histogram-hidden-eye,
+.is-histogram-match.is-hidden > .layer-eye { background-color: var(--histogram-link-ink); }
+.is-histogram-match.is-hidden > .layer-eye { mask-size: 20px; }
+#app .is-histogram-match .histogram-marker svg { stroke-width: 2.15; }
+.is-histogram-match:is(.is-hidden, :not(.is-selected)) > .map-layer-title,
+.is-histogram-match #histogram-hidden-title,
+.is-histogram-match:not(.is-histogram-current) .raster-histogram-summary-name,
+#paired-distributions .is-histogram-match h3,
+#map-inspection .is-histogram-match > :is(select, legend),
+#inspected-layer-key.is-histogram-match > span:last-child,
+#raster-histogram.is-histogram-match .raster-histogram-detail-layer { background-color: var(--histogram-link-tint); }
+#map-histogram-panel [data-linked-pulse] {
+  --histogram-halo: color-mix(in srgb, var(--histogram-link-ink) 17%, transparent);
+  outline: 2px solid var(--histogram-link-ink);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 4px var(--histogram-halo);
+}
+[data-linked-pulse="x"] .raster-bivariate-axis-title[data-axis="x"],
+[data-linked-pulse="y"] .raster-bivariate-axis-title[data-axis="y"] {
+  fill: var(--histogram-link-ink);
+  font-weight: 700;
+}
+@keyframes histogram-plot-pulse {
+  0%, 100% { outline-color: transparent; box-shadow: 0 0 0 0 transparent; }
+  9%, 40% { outline-color: var(--histogram-link-ink); box-shadow: 0 0 0 4px var(--histogram-halo); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #map-histogram-panel [data-linked-pulse] { animation: histogram-plot-pulse 1s ease-out both; }
+  :is(.histogram-marker, .map-layer-title:has(.histogram-marker), .raster-histogram-summary-name,
+      .histogram-hidden-eye, #histogram-hidden-title, .is-hidden > .map-layer-title, .is-hidden > .layer-eye,
+      [data-paired-axis] > select, [data-paired-axis] > legend, #paired-distributions h3, #distribution-pair select) {
+    transition: background-color 100ms ease-out, color 100ms ease-out;
+  }
+}
+#map-histogram-panel:has(#compare-paired[data-comparing="true"]) :is(.paired-histogram-frame, #raster-bivariate-limits, #raster-bivariate-zoom) { display: none; }
 #map-inspection[data-detail="true"] :is(#map-histogram-panel,#histogram-placement-page) { width: min(100%, 1120px); margin-inline: auto; }
 #app #map-inspection #layer-style-editor { font-size: var(--font-size-support); }
 #app #map-inspection #layer-style-editor > .layer-style-header { padding: 1px 0; background: transparent; margin-bottom: 0; }

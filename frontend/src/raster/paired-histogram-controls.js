@@ -24,7 +24,9 @@ export class PairedHistogramControls {
         this.status.setAttribute("role", "status");
         this.toggle = doc.createElement("button");
         this.toggle.type = "button";
-        this.toggle.className = "histogram-text-action";
+        this.toggle.className = "histogram-text-action histogram-zoom-toggle";
+        this.toggle.textContent = "Zoom";
+        this.toggle.setAttribute("aria-label", "Zoom controls for both axes");
         this.toggle.setAttribute("aria-controls", sliders.id);
         this.toggle.addEventListener("click", () => this.#showSliders(sliders.hidden));
         this.reset = doc.createElement("button");
@@ -35,11 +37,11 @@ export class PairedHistogramControls {
             for (const nav of [this.x, this.y]) nav.show([nav.low, nav.high]);
             this.#recount();
         });
-        toolbar.replaceChildren(this.toggle, this.reset);
+        toolbar.replaceChildren(this.toggle);
         this.x = this.#createAxis(doc, "x", presentation.xUnit);
         this.y = this.#createAxis(doc, "y", presentation.yUnit);
         sliders.replaceChildren(this.x.root, this.y.root);
-        limits.replaceChildren(this.x.rangeTrigger, this.x.rangePanel, this.y.rangeTrigger, this.y.rangePanel, this.status);
+        limits.replaceChildren(this.x.rangeTrigger, this.x.rangePanel, this.y.rangeTrigger, this.y.rangePanel, this.reset, this.status);
         this.reset.disabled = true;
         this.#showSliders(!sliders.hidden);
     }
@@ -70,7 +72,6 @@ export class PairedHistogramControls {
     #showSliders(visible) {
         this.hosts.sliders.hidden = !visible;
         this.toggle.setAttribute("aria-expanded", String(visible));
-        this.toggle.textContent = visible ? "Hide zoom controls" : "Show zoom controls";
     }
 
     /** Carry a manual axis swap across a change of reference grid.

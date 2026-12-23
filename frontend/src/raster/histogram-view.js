@@ -101,7 +101,10 @@ function drawRasterHistogramChart(
     const focusedMarker = focusedElement?.getAttribute("data-threshold-id");
     const focusedStatistic = focusedElement?.getAttribute("data-statistic-label");
     const { counts, edges, integerBinWidth } = statistics.histogram;
-    const plot = {left: 36, top: 28, width: width - 42, height: HISTOGRAM_PLOT_HEIGHT, bottom: 28 + HISTOGRAM_PLOT_HEIGHT};
+    // A compact panel can shorten the bars without scaling the text or changing the automatic scale.
+    const plotHeight = Number(documentContext.defaultView?.getComputedStyle?.(chart)
+        .getPropertyValue("--histogram-plot-height")) || HISTOGRAM_PLOT_HEIGHT;
+    const plot = {left: 36, top: 28, width: width - 42, height: plotHeight, bottom: 28 + plotHeight};
     const scales = histogramScales(statistics, plot.width, axes);
     const yTicks = [0, 0.5, 1];
     const yLabels = yTicks.map(fraction => formatHistogramTick(scales.yAxis.valueAt(fraction),

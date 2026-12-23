@@ -39,7 +39,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {{collection:string,id:string}|null} item Catalog identity, or null for an owner-supplied layer.
  * @property {Object} [informationItem] Catalog metadata for a locally retained temporal observation.
  * @property {string} datasetKind Owner-reported layer type.
- * @property {{calculations:boolean}} [capabilities] Whether the raster supports statistics and clip downloads.
+ * @property {{calculations:boolean,statistics?:boolean}} [capabilities] Whether the raster supports calculations and statistics.
  * @property {boolean} visible Independent map visibility.
  * @property {number} opacity Whole-layer opacity.
  * @property {number} [effectiveOpacity] Display opacity when the owner locks opacity.
@@ -57,7 +57,10 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {boolean} [canFilter] Owner supports filtering.
  * @property {boolean} [canCalculateFields] Owner supports view-owned numeric fields.
  * @property {boolean} [canEditGeometry] Owner supports editing vertices in this duplicate.
- * @property {boolean} [canInfo] Omit the details action when false.
+ * @property {boolean} [canInfo] Source owner supplies a secondary information action.
+ * @property {string} [valueUnit] Raster value display unit.
+ * @property {{variableLabel:string,time:string,range?:{id:string,label:string}|null}|null} [timeline] Selected observation or calculated range.
+ * @property {Object} [source] Opaque raster source for the current observation or result.
  * @property {boolean} [canAddView] Offer an independent view of the same source.
  * @property {boolean} [addingView] The requested additional view is being prepared.
  * @property {boolean} [downloading] The whole vector layer is being downloaded.
@@ -81,7 +84,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @param {MapLayerStackSnapshot} layer Retained layer presentation.
  * @return {{label:string,icon:string}|null} Source text and decorative icon, if known.
  */
-function describeLayerSource(layer) {
+export function describeLayerSource(layer) {
     if (layer.sourceOrigin === "privatePin") return null;
     if (layer.sourceOrigin === "sharedPin") return {label: "From published map", icon: "map"};
     if (layer.sourceOrigin === "upload") return {label: "From user upload", icon: "file"};
@@ -112,6 +115,12 @@ function requireLayerStackElement(documentContext, selector) {
 }
 
 /**
+ * @typedef {Object} LayerDetailsFocus Where to keep or restore focus for one details request.
+ * @property {()=>HTMLElement|null} opener Find the initiating control even after a row redraw.
+ * @property {boolean} keepFocus Keep focus on the layer name for continued keyboard navigation.
+ */
+
+/**
  * @typedef {Object} MapLayerStackViewHandlers
  * @property {(key: string) => void} onStyle Open one retained layer style editor.
  * @property {(key: string) => void} [onEditFieldDisplay] Open the units and names editor for this layer.
@@ -124,7 +133,7 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {(key: string) => void} [onAddView] Add an independent view of the same source.
  * @property {(key: string) => void} onZoom Fit the map to one retained layer.
  * @property {(key: string) => void} onSourceInfo Open the source owner for a local result or upload.
- * @property {(layer: MapLayerStackSnapshot) => void} onInfo Open information for the displayed view.
+ * @property {(layer: MapLayerStackSnapshot, focus: LayerDetailsFocus) => void} onInfo Show this copy's details from the specified control.
  * @property {(layer: MapLayerStackSnapshot) => void} [onShareLayer] Share this catalog view or drawing with another person's map.
  * @property {(id:string)=>void} [onGroupAction] Open the owner-supplied group action through composition.
  * @property {(key:string)=>MapLayerStackSnapshot[]|null} onCopyStyle Copy a style and return current targets, or null on failure.
@@ -172,10 +181,13 @@ export class MapLayerStackView {
      * document.
      * @param {Object} [options] Layer-list presentation options.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
+     * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
      * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
-    constructor(documentContext = globalThis.document, { allowRemoval = true, onLassoHere, onCurrentLayerChange } = {}) {
+    constructor(documentContext = globalThis.document, {
+        allowRemoval = true, onLassoHere, onCurrentLayerChange, onCloseLayerDetails,
+    } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
@@ -209,6 +221,22 @@ export class MapLayerStackView {
         this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
         /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
         this.layerRows = new Map();
+        /** @type {string|null} Copy whose details or source are visible. */
+        this.inspectedLayerKey = null;
+        this.detailsToggle = /** @type {HTMLButtonElement} */ (requireLayerStackElement(documentContext, "#toggle-layer-details"));
+        /** Toggle the current copy's details without making a removal selection. @return {void} */
+        this.toggleLayerDetails = () => {
+            if (this.inspectedLayerKey !== null) {
+                onCloseLayerDetails?.();
+                return;
+            }
+            const current = this.layers.find(layer => layer.key === this.currentLayerKey);
+            if (!current) return;
+            const listed = !this.layerRows.get(current.key).row.hidden;
+            this.handlers?.onInfo(current, {opener: () => this.detailsToggle, keepFocus: listed});
+            if (listed) this.#focusName(current.key);
+        };
+        this.detailsToggle.addEventListener("click", this.toggleLayerDetails);
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
         this.visitorLabels = new Map();
         this.lasso = {key:null, keys:[], count:0};
@@ -466,6 +494,7 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.detailsToggle.removeEventListener("click", this.toggleLayerDetails);
         this.search?.removeEventListener("input", this.filterRows);
         this.removeSelected?.removeEventListener("click", this.onRemoveSelected);
         this.visibleOnly?.removeEventListener("click", this.toggleVisibleOnly);
@@ -539,6 +568,7 @@ export class MapLayerStackView {
         for (const key of this.details.keys()) {
             if (!retainedKeys.has(key)) this.details.delete(key);
         }
+        this.#syncDetailsToggle();
         this.#renderVisibilityActions(layers);
         this.sort.disabled = layers.length < 2;
         this.sortChoices.disabled = this.sort.disabled;
@@ -795,6 +825,7 @@ export class MapLayerStackView {
         row.dataset.layerIndex = String(index);
         row.classList.toggle("is-hidden", !layer.visible);
         row.classList.toggle("is-current", this.currentLayerKey === layer.key);
+        if (layer.key === this.inspectedLayerKey) this.#markInspected(row);
         row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
         row.classList.toggle(
             "is-dragging",
@@ -864,7 +895,10 @@ export class MapLayerStackView {
             () => this.handlers?.onZoom(layer.key), focusTargets);
         const informationLabel = "Layer details";
         layerActions.append(this.#button(informationLabel, `${informationLabel} for ${accessibleName}`,
-            layer.key, "info", () => this.handlers?.onInfo(layer), focusTargets));
+            layer.key, "info", () => {
+                this.#toggleDetails(layer.key, false);
+                this.handlers?.onInfo(layer, {opener: () => this.details.get(layer.key)?.more ?? null, keepFocus: false});
+            }, focusTargets));
         if (this.handlers?.onShareLayer && (layer.item || layer.sourceOrigin === "catalog" || layer.datasetKind === "annotation")) {
             const share = this.#button("Share layer link", `Share layer link for ${layer.label}`,
                 layer.key, "share", () => this.handlers.onShareLayer(layer), focusTargets);
@@ -1208,7 +1242,7 @@ export class MapLayerStackView {
         name?.scrollIntoView?.({block: "nearest"});
     }
 
-    /** Make a copy current and retain keyboard focus on its name through synchronous redraws.
+    /** Make a copy current, update visible details and keep focus on its name through redraws.
      * @param {MapLayerStackSnapshot} layer Map copy chosen by name or keyboard.
      * @return {void}
      */
@@ -1224,6 +1258,10 @@ export class MapLayerStackView {
             entry.name.setAttribute("aria-current", String(key === layer.key));
             this.layerRows.get(key)?.row.classList.toggle("is-current", key === layer.key);
         }
+        if (this.inspectedLayerKey !== null && this.inspectedLayerKey !== layer.key) {
+            this.handlers?.onInfo(layer, {opener: () => this.details.get(layer.key)?.name ?? null, keepFocus: true});
+        }
+        this.#syncDetailsToggle();
         this.onCurrentLayerChange?.(layer);
         this.#focusName(layer.key);
     }
@@ -1394,6 +1432,42 @@ export class MapLayerStackView {
             status.textContent = label;
         }
         kind.append(" · ", status);
+    }
+
+    /** Reflect a visible layer or source visit, including one opened from another row's menu.
+     * @return {void}
+     */
+    #syncDetailsToggle() {
+        const open = this.inspectedLayerKey !== null;
+        this.detailsToggle.disabled = !open && this.currentLayerKey === null;
+        this.detailsToggle.setAttribute("aria-pressed", String(open));
+        this.detailsToggle.title = open ? "Close layer details" : "Show details for the current layer";
+        if (this.detailsToggle.disabled) {
+            this.detailsToggle.title = this.layers.length ? "Choose a layer name first" : "Add a layer to see its details";
+        }
+    }
+
+    /** Identify the copy being read independently of current and removal markers.
+     * @param {string|null} key Copy key, or null when details leave the workspace.
+     * @return {void}
+     */
+    setInspectedLayer(key) {
+        const previous = this.layerRows.get(this.inspectedLayerKey)?.row;
+        previous?.classList.remove("is-inspected");
+        previous?.removeAttribute("aria-description");
+        this.inspectedLayerKey = key;
+        this.#syncDetailsToggle();
+        const next = this.layerRows.get(key)?.row;
+        if (next) this.#markInspected(next);
+    }
+
+    /** Mark a newly inspected or rebuilt row for visual and screen reader users.
+     * @param {HTMLElement} row Row for the inspected map copy.
+     * @return {void}
+     */
+    #markInspected(row) {
+        row.classList.add("is-inspected");
+        row.setAttribute("aria-description", "Showing layer details");
     }
 
     /** Reflect which layer has an open appearance sheet, including rows rebuilt during edits.
