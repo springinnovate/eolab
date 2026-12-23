@@ -28,15 +28,16 @@
     </svg>
     <section id="map-startup" aria-label="Map startup">
       <p id="map-startup-message" role="status">Loading map settings…</p>
-      <button id="retry-map-startup" class="secondary-button" type="button" hidden>Reload map</button>
+      <button id="retry-map-startup" class="map-reload-button" type="button" hidden>Reload map</button>
     </section>
     <dialog id="application-update" class="saved-map-view-dialog" role="alertdialog" closedby="none"
       aria-labelledby="application-update-heading" aria-describedby="application-update-reason">
       <h2 id="application-update-heading">Reload EOLab to continue</h2>
       <p id="application-update-reason">The server is now running version <bdi></bdi>.<br>
-        This tab is still using the previous version. Reloading discards unsaved changes, including planning tool drafts.</p>
+        This tab is still using the previous version.
+        <span class="reload-warning"><strong>Reloading discards unsaved changes</strong>, including unfinished tool setups and drafts in Planning.</span></p>
       <div class="saved-map-view-dialog-actions">
-        <button type="button">
+        <button class="map-reload-button" type="button">
           <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24">
             <path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/>
           </svg>

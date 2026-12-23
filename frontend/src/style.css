@@ -49,8 +49,21 @@ body,
   overflow: hidden;
 }
 
-#map-startup {
-  padding: 1rem 1.5rem;
+#map-startup:not([hidden]) {
+  display: grid;
+  height: 100%;
+  align-content: safe center;
+  justify-items: center;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+}
+
+#map-startup-message {
+  margin: 0;
+  max-width: 34ch;
+  text-wrap: balance;
 }
 
 #app {
@@ -3878,6 +3891,7 @@ div.chart-tooltip {
 }
 #application-update h2 { font-size: 17px; font-weight: 650; }
 #application-update p { margin: 12px 0 18px; color: var(--text-2); font-size: 1rem; line-height: 1.55; }
+.reload-warning { display: block; margin-top: 12px; color: var(--text-1); }
 #application-update bdi, #application-reloaded bdi {
   display: inline-block;
   max-width: 100%;
@@ -3886,7 +3900,7 @@ div.chart-tooltip {
   font-weight: 600;
 }
 #application-update bdi { font-family: ui-monospace, Consolas, monospace; font-size: var(--font-size-ui); }
-#application-update button {
+.map-reload-button:not([hidden]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3899,14 +3913,14 @@ div.chart-tooltip {
   font-weight: 600;
   cursor: pointer;
 }
-#application-update button:hover { background: var(--brand-hover); }
-#application-update button:active { background: var(--brand-press); }
+.map-reload-button:hover { background: var(--brand-hover); }
+.map-reload-button:active { background: var(--brand-press); }
 @media (max-width: 410px) {
   #application-update { padding: 19px; }
   #application-update button { width: 100%; min-height: 44px; }
 }
 @media (pointer: coarse) {
-  #application-update button { min-height: 44px; }
+  .map-reload-button { min-height: 44px; }
 }
 
 #application-reloaded:popover-open {

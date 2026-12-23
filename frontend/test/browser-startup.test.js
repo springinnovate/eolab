@@ -155,7 +155,10 @@ for (const sharedViewer of [false, true]) {
         assert.equal(calls.length, 1);
         assert.equal(element("#app").hidden, true);
         assert.equal(element("#map-startup").hidden, false);
-        assert.match(element("#map-startup-message").textContent, /couldn.t load the map settings/i);
+        const message = element("#map-startup-message").textContent;
+        assert.match(message, /couldn.t load the map settings/i);
+        assert.doesNotMatch(message, /connection/i, "a 503 does not identify a client connection problem");
+        assert.match(message, /reload the map/i);
         assert.equal(element("#retry-map-startup").hidden, false);
         element("#retry-map-startup").dispatchEvent(new Event("click"));
         assert.deepEqual(calls.slice(1), [{reload: location.href}]);
