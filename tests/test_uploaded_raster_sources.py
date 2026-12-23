@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import hashlib
 from functools import partial
+import os
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -331,6 +332,12 @@ def test_uploaded_raster_uses_normal_publication_and_cleanup(tmp_path: Path) -> 
         """Use real GeoServer REST requests with the external server simulated."""
         record = await store_raster(uploads, path)
         reference = UploadedRasterReference(kind="uploadedRaster", uploadId=record.id)
+        _, original = uploads.get_upload_source(OWNER, record.id, "raster")
+        if os.name == "posix":
+            # An existing upload still has its private staging permissions.
+            original.chmod(0o600)
+            for directory in (original.parent, original.parent.parent):
+                directory.chmod(0o700)
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(upstream)
         ) as client:
@@ -343,10 +350,23 @@ def test_uploaded_raster_uses_normal_publication_and_cleanup(tmp_path: Path) -> 
                 source_access=sources,
                 upload_available=available,
             )
+            with pytest.raises(SourceFileError):
+                await publication.publish(
+                    RasterSourceRequest(source=reference), upload_owner="b" * 64
+                )
+            if os.name == "posix":
+                assert original.parent.stat().st_mode & 0o077 == 0
             result = await publication.publish(
                 RasterSourceRequest(source=reference), upload_owner=OWNER
             )
             assert uploaded_raster_source(result.layer_name) == reference
+            if os.name == "posix":
+                # The unprivileged server needs traversal and the TIFF alone.
+                for directory in (original.parent, original.parent.parent):
+                    assert directory.stat().st_mode & 0o077 == 0o011
+                assert uploads.root.stat().st_mode & 0o111 == 0o111
+                assert original.stat().st_mode & 0o077 == 0o044
+                assert (original.parent / "metadata.json").stat().st_mode & 0o077 == 0
             assert await publication.authorize_layers((result.layer_name,), None, OWNER)
             with pytest.raises(SourceFileError):
                 await publication.authorize_layers((result.layer_name,), None, "b" * 64)

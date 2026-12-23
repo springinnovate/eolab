@@ -27,6 +27,7 @@ required_keys(relation, columns, partial) AS (VALUES
     UNION ALL SELECT 'executor_sessions', ARRAY['scope'], false FROM version_24
     UNION ALL SELECT 'job_inputs', ARRAY['input_id','job_id'], false FROM version_25
     UNION ALL SELECT 'view_leases', ARRAY['subscriber_id'], false FROM processing.schema_version WHERE version=32
+    UNION ALL SELECT 'worker_report', ARRAY['singleton'], false FROM processing.schema_version WHERE version=35
 ), required_hooks(relation, function_name) AS (VALUES
     ('jobs','retain_terminal_metadata'), ('jobs','release_finished_inputs'),
     ('jobs','notify_job_change'), ('jobs','notify_execution_capacity'),
@@ -40,6 +41,13 @@ required_keys(relation, columns, partial) AS (VALUES
 )
 SELECT 'the subscribed_jobs view' AS problem
 WHERE (SELECT relkind FROM pg_class WHERE oid='processing.subscribed_jobs'::regclass)<>'v'
+UNION ALL
+SELECT 'worker report fields' FROM processing.schema_version WHERE version=35 AND EXISTS (
+    SELECT FROM (VALUES ('observed_at','timestamptz'), ('check_in_ages','double precision[]'),
+                        ('memory_bytes','bigint'), ('cpu_cores','double precision')) AS field(col,typ)
+    WHERE NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('processing.worker_report')
+                      AND attname=field.col AND atttypid=field.typ::regtype AND NOT attisdropped)
+)
 UNION ALL
 SELECT 'view lease expiry' FROM processing.schema_version WHERE version=32 AND NOT EXISTS (
     SELECT FROM pg_attribute WHERE attrelid=to_regclass('processing.view_leases')

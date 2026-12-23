@@ -77,7 +77,8 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
     environment = dict(entry.split("=", 1) for entry in services["app"]["environment"])
     assert environment["SCAN_MOUNT_PATH"] == "/scan-source"
     assert "EOLAB_SCAN_MOUNT_PATH" not in environment
-    for setting in (
+    scan_settings = (
+        "SCAN_CHECK_FILE",
         "SCAN_PATHS_WITHIN_MOUNT",
         "SCAN_DISPLAY_PATH_PREFIX",
         "SCAN_WRITER_COUNT",
@@ -88,7 +89,12 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
         "SCAN_RECONCILIATION_SPOOL_MEMORY_BYTES",
         "SCAN_CATALOG_WRITE_TIMEOUT_SECONDS",
         "SCAN_CATALOG_ERROR_DETAIL_LIMIT",
-    ):
+    )
+    assert {name for name in environment if name.startswith("SCAN_")} == {
+        "SCAN_MOUNT_PATH",
+        *scan_settings,
+    }
+    for setting in scan_settings:
         assert re.match(
             rf"\$\{{EOLAB_{setting}(?::[-?]|[-?]|}})", environment[setting]
         ), setting

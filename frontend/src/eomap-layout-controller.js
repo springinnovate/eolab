@@ -517,12 +517,6 @@ export class EomapLayoutController {
             "aria-expanded",
             String(this.operationalStatusIsExpanded)
         );
-        this.operationalToggle.setAttribute(
-            "aria-label",
-            this.operationalStatusIsExpanded
-                ? "Hide Catalog & rendering"
-                : "Catalog & rendering"
-        );
         this.operationalBody.hidden = !this.operationalStatusIsExpanded;
         this.operationalBody.setAttribute(
             "aria-hidden",
