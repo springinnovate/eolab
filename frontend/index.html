@@ -162,11 +162,7 @@
         <output id="map-position" aria-live="off">0.000, 0.000</output>
       </footer>
       <div class="map-frame">
-        <div class="map-zoom" role="group" aria-label="Map zoom">
-        <button type="button" id="workbench-zoom-in" aria-label="Zoom in" title="Zoom in"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg><span></span></button>
-        <button type="button" id="workbench-zoom-out" aria-label="Zoom out" title="Zoom out"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14"/></svg><span></span></button>
-        <button type="button" id="workbench-extent" aria-label="Return to starting extent" title="Return to starting extent"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg><span></span></button>
-        </div>
+        <button type="button" id="map-find-place" class="secondary-button" aria-controls="map-place-search" aria-expanded="false" hidden>Find a place</button>
         <button type="button" data-command="toggle-map-legend" class="workbench-legend" hidden><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h4v4H3zM3 10h4v4H3zM3 16h4v4H3zM11 6h10M11 12h10M11 18h10"/></svg>Legend</button>
         <div
           id="map"
@@ -178,17 +174,16 @@
           <p id="raster-first-sample-hint" role="status" hidden>
             <span class="sample-click-verb">Click</span><span class="sample-tap-verb">Tap</span> the map to center the sampling box.
           </p>
-          <section id="map-place-search" class="map-place-search" popover="manual" aria-labelledby="map-place-search-heading" hidden>
+          <section id="map-place-search" class="map-place-search" aria-labelledby="map-place-search-heading" hidden>
             <header>
               <h2 id="map-place-search-heading">Find a place</h2>
-              <button class="map-panel-collapse" type="button">
-                <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
-                <span>Hide search</span>
+              <button class="map-panel-collapse" type="button" aria-label="Close place search" title="Close place search">
+                <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
               </button>
             </header>
             <form role="search" aria-labelledby="map-place-search-heading">
               <label class="visually-hidden" for="map-place-query">Place name or street address</label>
-              <input id="map-place-query" type="search" placeholder="Country, city, or address" maxlength="200" autocomplete="off">
+              <input id="map-place-query" type="search" placeholder="Country, city or street address" maxlength="200" autocomplete="off">
               <button class="secondary-button" type="submit">Search</button>
             </form>
             <p class="map-place-search-status" role="status" aria-atomic="true"></p>
@@ -985,6 +980,10 @@
               <button id="sampler-pan" class="summary-text-button" type="button" data-task-mode="pan" aria-keyshortcuts="Escape" aria-controls="map">Pan map</button>
             </div>
             <div class="task-list">
+              <button id="toggle-place-search" class="task-row workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 6 6"/></svg>
+                <span><strong>Find a place</strong><small>Search for a location by country, city or street address.</small></span>
+              </button>
               <button id="task-inspect-point" class="task-row workspace-tool-action" type="button" data-task-mode="pixel" aria-keyshortcuts="1">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5 M18 12a6 6 0 1 1-12 0 6 6 0 0 1 12 0"/></svg><span><strong>Inspect point</strong><small id="point-tool-description">Click to read pixel values and find features at that location.</small></span>
               </button>
@@ -1027,7 +1026,6 @@
             </div>
           </section>
         <div class="workspace-tool-actions-group">
-          <button id="toggle-place-search" class="workspace-tool-action" type="button" aria-controls="map-place-search" aria-expanded="false" hidden>Find a place</button>
           <button id="toggle-map-legend" class="workspace-tool-action" type="button" aria-pressed="true">Hide legend</button>
           <button id="open-settings" class="workspace-tool-action" type="button" aria-controls="settings-panel">Settings</button>
         </div>

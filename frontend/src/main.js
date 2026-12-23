@@ -271,16 +271,13 @@ function initializeMap(appGlobalConfiguration) {
     // Leaflet prepends bottom controls. Mount in reverse order so Legend leads the row.
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#ask-restore"));
     addBottomLeftMapButton(L, leafletMap, document.querySelector("#open-map-timeline"));
+    if (appGlobalConfiguration.placeSearch) {
+        addBottomLeftMapButton(L, leafletMap, document.querySelector("#map-find-place"));
+    }
     addMapCoordinateGuide(L, leafletMap);
     addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"));
 
     const mapPositionElement = document.querySelector("#map-position");
-    document.querySelector("#workbench-zoom-in").addEventListener("click", () => leafletMap.zoomIn());
-    document.querySelector("#workbench-zoom-out").addEventListener("click", () => leafletMap.zoomOut());
-    document.querySelector("#workbench-extent").addEventListener("click", () => {
-        const {latitude, longitude, zoom} = appGlobalConfiguration.initialView;
-        leafletMap.visibleView.setView([latitude, longitude], zoom, {animate: false});
-    });
 
     /**
      * Displays a geographic position reported by Leaflet.
@@ -3819,11 +3816,12 @@ async function startApplication() {
     if (appGlobalConfiguration.placeSearch) {
         addMapPlaceSearch(L, leafletMap, {
             panel: document.querySelector("#map-place-search"),
-            toggleButton: document.querySelector("#toggle-place-search"),
+            toggleButton: document.querySelector("#map-find-place"),
+            directoryButton: document.querySelector("#toggle-place-search"),
             apiKey: appGlobalConfiguration.placeSearch.apiKey,
             storage: workspace?.placeSearch ?? new SavedMapViewLocalStorage(null),
             toMapBounds: getSingleWorldMapBounds,
-            onRestoreRequested: () => mapInspection.showToolActions("#toggle-place-search"),
+            onDirectorySelection: () => mapInspection.hidePanel(),
         });
     }
     layoutController.registerPanelActivitySource(document.querySelector("#map-inspection"),

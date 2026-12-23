@@ -1123,7 +1123,6 @@
       if (matchMedia("(max-width: 700px)").matches) {
         const search = document.querySelector("#map-place-search");
         search.hidden = false;
-        search.showPopover();
         const sheet = document.querySelector("#map-inspection").getBoundingClientRect();
         const visibleSearch = search.getBoundingClientRect();
         check(visibleSearch.top >= 0 && visibleSearch.bottom <= sheet.top,
@@ -1132,7 +1131,6 @@
         check(search.getBoundingClientRect().bottom > sheet.top, "Hiding the task sheet left unused space below place search");
         expandRight.click();
         check(search.getBoundingClientRect().bottom <= sheet.top, "Restoring the task sheet covered its rows with place search");
-        search.hidePopover();
         search.hidden = true;
       }
       inspection.showPointInspection();
@@ -1809,6 +1807,7 @@
         initialView: {latitude: 4, longitude: 32, zoom: 5},
         basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
       }, undefined, [sidebar, inspector]);
+      addBottomLeftMapButton(L, map, document.querySelector("#map-find-place"));
       addMapCoordinateGuide(L, map);
       const toggle = document.querySelector(".workbench-legend");
       toggle.hidden = false;
@@ -1821,9 +1820,17 @@
       legend.update([{...layers[6], legend: rainfallLegend}]);
       const place = document.querySelector("#map-place-search");
       addMapPlaceSearch(L, map, {
-        panel: place, toggleButton: document.querySelector("#toggle-place-search"), apiKey: "",
-        storage: {read: () => "shown", write: () => true}, toMapBounds: () => null, onRestoreRequested() {},
+        panel: place, toggleButton: document.querySelector("#map-find-place"), apiKey: "",
+        directoryButton: document.querySelector("#toggle-place-search"),
+        storage: {read: () => "shown", write: () => true}, toMapBounds: () => null, onDirectorySelection() {},
       });
+      const find = document.querySelector("#map-find-place");
+      const coordinates = document.querySelector(".coordinate-guide-toggle").getBoundingClientRect();
+      const button = find.getBoundingClientRect();
+      check(isReachable(find) && button.left >= coordinates.right && button.top === coordinates.top,
+        "Find a place belongs immediately after Coordinates on the same row");
+      check(isReachable(place.querySelector("input")) && isReachable(legend.collapse),
+        "Find a place and the open legend must both be reachable");
       const checkRange = count === 100 ? await startPendingRange(map) : null;
       const extent = map.getBounds().toBBoxString();
       const list = document.querySelector("#catalog-results");
@@ -1861,7 +1868,7 @@
       }
       checkStack(search);
       for (const control of [toggle, legend.collapse, place.querySelector("input"), ...document.querySelectorAll(
-        ".map-zoom button, .coordinate-guide-toggle, .eolab-basemap-control select, #toggle-map-inspection-dock")]) {
+        "#map-find-place, .coordinate-guide-toggle, .eolab-basemap-control select, #toggle-map-inspection-dock")]) {
         check(isReachable(control), `Add data obstructs ${control.id || control.className}`);
       }
       const addToMap = list.querySelector(".catalog-result-add:not([hidden])");
@@ -2227,7 +2234,6 @@
           "The new layer and the focused catalog search must be visible together");
         const place = document.querySelector("#map-place-search");
         place.hidden = false;
-        place.showPopover();
         const searchBounds = place.getBoundingClientRect();
         const sidebarBounds = document.querySelector("#control-panel").getBoundingClientRect();
         check(!searchBounds.width || searchBounds.left >= sidebarBounds.right || searchBounds.top >= sidebarBounds.bottom,
@@ -2263,7 +2269,6 @@
             map.remove();
           }
         }
-        place.hidePopover();
         place.hidden = true;
         closeData.click();
         inspection.destroy();
