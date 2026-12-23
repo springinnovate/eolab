@@ -19,7 +19,11 @@ _UPSERT = """
     VALUES (%s, %s, %s, %s)
     ON CONFLICT (item_id) DO UPDATE SET
         version = excluded.version, size_bytes = excluded.size_bytes,
-        state = excluded.state, next_attempt = now(), failure = NULL
+        state = excluded.state, failure = NULL,
+        next_attempt = CASE WHEN t.version = excluded.version AND t.state = 'pending'
+                            THEN t.next_attempt ELSE now() END,
+        requested_at = CASE WHEN t.version = excluded.version AND excluded.state = 'pending'
+                            THEN t.requested_at END
     WHERE CASE WHEN %s THEN t.version = %s
                ELSE t.version <> excluded.version OR t.state = 'skipped' END
 """
@@ -54,6 +58,34 @@ class MirrorStore:
     root: Path
     conninfo: str = ""
 
+    def prioritize_copy(self, item_id: str, version: str) -> None:
+        """Move a waiting version ahead of ordinary copies without changing its retry time.
+
+        Run after the map response. A queue outage leaves the published layer
+        usable and the worker can still copy the file in its normal turn.
+
+        Args:
+            item_id: Authorized mounted GeoTIFF Catalog item.
+            version: Opaque version key used for the successful publication.
+        """
+        try:
+            with psycopg.connect(
+                self.conninfo, connect_timeout=2, options="-c statement_timeout=2000"
+            ) as db:
+                db.execute(
+                    """UPDATE eolab_local.transfers AS t
+                       SET requested_at = statement_timestamp()
+                       WHERE item_id = %s AND version = %s
+                         AND state IN ('pending', 'failed')
+                         AND EXISTS (SELECT FROM pgstac.items
+                                     WHERE collection = %s AND id = t.item_id)""",
+                    (item_id, version, _COLLECTION),
+                )
+        except psycopg.Error:
+            logging.getLogger(__name__).exception(
+                "Could not prioritize the local GeoTIFF copy."
+            )
+
     async def items_written(self, keys: tuple[tuple[str, str], ...]) -> None:
         """Queue each committed batch without waiting for file transfers.
 
@@ -65,7 +97,7 @@ class MirrorStore:
             await self._record(ids)
 
     async def scan_completed(self) -> None:
-        """Record only a scan that passed source checks and reconciliation."""
+        """Retire requests for removed items after a verified, reconciled scan."""
         await self._record(None)
 
     async def _record(self, ids: list[str] | None) -> None:
@@ -82,7 +114,7 @@ class MirrorStore:
             )
 
     def _write(self, ids: list[str] | None) -> None:
-        """Save the scan completion time or enqueue a batch of admitted versions.
+        """Retire obsolete requests and record scan success, or queue a committed batch.
 
         Args:
             ids: Published GeoTIFF IDs, or None for the final scan notification.
@@ -92,6 +124,14 @@ class MirrorStore:
         """
         with psycopg.connect(self.conninfo, connect_timeout=5) as db:
             if ids is None:
+                db.execute(
+                    """UPDATE eolab_local.transfers AS t
+                       SET requested_at = NULL, state = 'skipped'
+                       WHERE requested_at IS NOT NULL AND state IN ('pending', 'failed')
+                         AND NOT EXISTS (SELECT FROM pgstac.items
+                                         WHERE collection = %s AND id = t.item_id)""",
+                    (_COLLECTION,),
+                )
                 db.execute("UPDATE eolab_local.progress SET last_healthy_scan = now()")
                 return
             rows = db.execute(

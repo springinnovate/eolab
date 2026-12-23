@@ -608,6 +608,7 @@ def create_app(
         lambda request, response: get_processing_session_owner_hash(
             request, response, processing_session_ttl
         ),
+        on_nas_publication=mirror.prioritize_copy if mirror is not None else None,
     )
 
     async def authorize_map_layers(
