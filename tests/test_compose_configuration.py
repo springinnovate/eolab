@@ -64,7 +64,7 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
     """Keep each reader on the same read-only host mount and relative scan paths."""
     services = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))["services"]
     # Processing's source and artifact mounts have their own ownership test.
-    for name in ("app", "geoserver", "jobs"):
+    for name in ("app", "geoserver", "jobs", "local-data-worker"):
         (source_mount,) = [
             mount
             for mount in services[name]["volumes"]
@@ -92,12 +92,31 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
     )
     assert {name for name in environment if name.startswith("SCAN_")} == {
         "SCAN_MOUNT_PATH",
+        "SCAN_HOST_PATH",
         *scan_settings,
     }
     for setting in scan_settings:
         assert re.match(
             rf"\$\{{EOLAB_{setting}(?::[-?]|[-?]|}})", environment[setting]
         ), setting
+
+
+def test_local_data_has_one_writer_and_one_read_only_consumer() -> None:
+    """Keep mirror bytes separate from the source and all other workers."""
+    services = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))["services"]
+    source = "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data"
+    assert {
+        name: volume
+        for name, service in services.items()
+        for volume in service.get("volumes", ())
+        if isinstance(volume, str) and ":/local-data:" in volume
+    } == {"app": f"{source}:ro", "local-data-worker": f"{source}:rw"}
+    for name in ("app", "local-data-worker"):
+        settings = services[name]["environment"]
+        assert "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}" in settings
+        assert "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}" in settings
+        assert "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}" in settings
+        assert "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}" in settings
 
 
 def test_jobs_reads_generated_results_from_the_shared_read_only_volume() -> None:

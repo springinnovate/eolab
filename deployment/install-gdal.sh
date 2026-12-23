@@ -7,7 +7,7 @@ set -eu
 stage=${1:-}
 case "$stage" in
     build) set -- g++ libexpat1 ;;
-    runtime) set -- libexpat1 ;;
+    runtime) set -- libexpat1 rsync ;;
     *) echo "Usage: install-gdal.sh build|runtime" >&2; exit 2 ;;
 esac
 

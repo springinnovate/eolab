@@ -223,6 +223,7 @@ def test_image_context_installs_current_sources_only_when_needed(
             for fixture in (
                 "catalog/migrations/0010_catalog_access_keys.sql",
                 "catalog/migrations/0011_ask_usage.sql",
+                "catalog/migrations/0012_local_data.sql",
                 "tests/fixtures/saved-map-v5.json",
                 "tests/fixtures/drawing-admission.json",
             ):

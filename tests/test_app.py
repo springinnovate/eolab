@@ -1672,3 +1672,61 @@ def test_invalid_scan_check_file_cannot_disable_protection(
     monkeypatch.setenv("SCAN_CHECK_FILE", value)
     with pytest.raises(ValueError, match="SCAN_CHECK_FILE"):
         load_settings(version_file_path)
+
+
+def test_local_data_requires_check_file_and_separate_roots(
+    configured_environment: None,
+    monkeypatch: pytest.MonkeyPatch,
+    version_file_path: Path,
+    tmp_path: Path,
+) -> None:
+    """Reject overlap even when Compose gives the mounts distinct internal paths.
+
+    Args:
+        configured_environment: Valid NAS-only settings.
+        monkeypatch: Supply the storage settings for each deployment.
+        version_file_path: Baked application version.
+        tmp_path: Isolated path prefix for the simulated storage roots.
+    """
+    assert load_settings(version_file_path).local_data_path is None
+    mount = tmp_path / "nas"
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(mount))
+    monkeypatch.setenv("LOCAL_DATA_PATH", str(tmp_path / "mirror"))
+    with pytest.raises(ValueError, match="SCAN_CHECK_FILE"):
+        load_settings(version_file_path)
+    monkeypatch.setenv("SCAN_CHECK_FILE", ".eolab-check")
+    monkeypatch.setenv("SCAN_HOST_PATH", str(mount))
+    for invalid in (mount, mount / "child", mount.parent, "relative", mount / ".." / "data"):
+        monkeypatch.setenv("LOCAL_HOST_PATH", str(invalid))
+        with pytest.raises(ValueError, match="separate absolute paths"):
+            load_settings(version_file_path)
+
+
+def test_local_data_worker_receives_only_validated_storage_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Start the worker through application composition without web credentials.
+
+    Args:
+        monkeypatch: Replace only the long-running loop and deployment settings.
+        tmp_path: Independent NAS and local paths, intentionally unavailable.
+    """
+    from eolab_app.local_data.worker import MirrorWorker
+
+    workers: list[MirrorWorker] = []
+    monkeypatch.setenv("LOCAL_DATA_PATH", "")
+    application_module.run_local_data_worker()
+    monkeypatch.setattr(MirrorWorker, "run", lambda worker: workers.append(worker))
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path / "nas"))
+    monkeypatch.setenv("LOCAL_DATA_PATH", str(tmp_path / "mirror"))
+    monkeypatch.setenv("SCAN_PATHS_WITHIN_MOUNT", '["rasters"]')
+    monkeypatch.setenv("SCAN_CHECK_FILE", "../outside")
+    with pytest.raises(ValueError, match="SCAN_CHECK_FILE"):
+        application_module.run_local_data_worker()
+    monkeypatch.setenv("SCAN_CHECK_FILE", ".eolab-check")
+    application_module.run_local_data_worker()
+    (worker,) = workers
+    assert worker.store.mount == tmp_path / "nas"
+    assert worker.store.root == tmp_path / "mirror"
+    assert worker.directories == (Path("rasters"),)
+    assert worker.check_file == ".eolab-check"
