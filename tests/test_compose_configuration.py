@@ -101,8 +101,8 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
         ), setting
 
 
-def test_local_data_has_one_writer_and_one_read_only_consumer() -> None:
-    """Keep mirror bytes separate from the source and all other workers."""
+def test_local_data_has_one_writer_and_read_only_app_and_geoserver() -> None:
+    """Let only the copy worker write files and share them read-only with map readers."""
     services = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))["services"]
     source = "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data"
     assert {
@@ -110,7 +110,11 @@ def test_local_data_has_one_writer_and_one_read_only_consumer() -> None:
         for name, service in services.items()
         for volume in service.get("volumes", ())
         if isinstance(volume, str) and ":/local-data:" in volume
-    } == {"app": f"{source}:ro", "local-data-worker": f"{source}:rw"}
+    } == {
+        "app": f"{source}:ro",
+        "geoserver": f"{source}:ro",
+        "local-data-worker": f"{source}:rw",
+    }
     for name in ("app", "local-data-worker"):
         settings = services[name]["environment"]
         assert "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}" in settings
