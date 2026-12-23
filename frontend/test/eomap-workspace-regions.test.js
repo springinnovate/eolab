@@ -589,6 +589,9 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
 
 test("Legend leads the map buttons and live credits sit between the actions and basemap", () => {
     const coordinates = COMPOSITION_SOURCE.indexOf("addMapCoordinateGuide(L, leafletMap)");
+    const place = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector("#map-find-place"))');
+    assert.ok(place >= 0 && place < coordinates, "Mount Find a place before Coordinates so it appears on the right");
+    assert.match(requireElementRange("map-find-place").source, />Find a place<\/button>$/);
     const legend = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"))');
     assert.ok(coordinates >= 0 && legend > coordinates,
         "Leaflet prepends each bottom button, so mount Legend after Coordinates");
@@ -694,7 +697,12 @@ test("supporting analysis controls preserve native buttons, clear names and disc
     const timeline = requireElementRange("temporal-scrubber").source;
     assert.match(timeline, /data-timeline="close"[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide timeline<\/span>/s);
     const placeSearch = requireElementRange("map-place-search").source;
-    assert.match(placeSearch, /<button [^>]*map-panel-collapse[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?href="#hide-panel-icon".*?<\/svg>\s*<span>Hide search<\/span>/s);
+    assert.match(placeSearch, /<button [^>]*map-panel-collapse[^>]*aria-label="Close place search"[^>]*>\s*<svg [^>]*aria-hidden="true"/);
+    for (const id of ["map-find-place", "toggle-place-search"]) {
+        const command = requireElementRange(id).source;
+        assert.match(command, /Find a place/);
+        assert.match(command, /aria-controls="map-place-search" aria-expanded="false" hidden/);
+    }
     assert.match(requireElementRange("open-map-tools").source, /aria-expanded="false"/);
     for (const id of ["workspace-tool-actions", "retained-map-tasks", "map-inspection-tabs", "map-inspection-panels"]) {
         assert.equal(countMarkupId(id), 1, `supporting control target ${id} exists once`);

@@ -215,10 +215,15 @@ export class MapInspectionController {
          * @return {void}
          */
         this.onTogglePanel = event => {
-            this.minimized = event.currentTarget === this.collapseButton;
-            if (!this.minimized) this.onToolRequest();
+            if (event.currentTarget === this.collapseButton) {
+                this.hidePanel();
+                this.expandButton.focus();
+                return;
+            }
+            this.minimized = false;
+            this.onToolRequest();
             this.#renderDock();
-            (this.minimized ? this.expandButton : this.collapseButton).focus();
+            this.collapseButton.focus();
         };
         this.onTabClick = (event) => {
             const tool = this.tools.find(({ tab }) => tab === event.currentTarget);
@@ -305,6 +310,16 @@ export class MapInspectionController {
         const open = this.panelTools.filter(tool => !tool.tab.hidden);
         const current = open.find(tool => tool.tab.getAttribute("aria-current") === "page");
         (current?.tab ?? open[0]?.tab ?? this.detailsTab).focus();
+    }
+
+    /**
+     * Hide the task panel without changing the current task or moving focus.
+     * The invoking command chooses where the keyboard should go next.
+     * @return {void}
+     */
+    hidePanel() {
+        this.minimized = true;
+        this.#renderDock();
     }
 
     /**

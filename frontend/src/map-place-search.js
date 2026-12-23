@@ -23,16 +23,17 @@ const OTHER_PLACE_TYPE = { label: "Place", zoom: 14 };
 /**
  * @typedef {Object} PlaceSearchControls
  * @property {HTMLElement} panel Static Find a place section.
- * @property {HTMLButtonElement} toggleButton Show or hide command in the map tools menu.
+ * @property {HTMLButtonElement} toggleButton Find a place button beside Coordinates.
+ * @property {HTMLButtonElement} directoryButton Tool directory command for entering search.
  * @property {string} apiKey Browser-visible MapTiler key.
  * @property {{read:()=>string|null,write:(value:string)=>boolean}} storage Browser-local panel visibility preference.
  * @property {(bbox:unknown)=>number[][]|null} toMapBounds Convert provider bounds for the single-world map.
- * @property {()=>void} onRestoreRequested Reveal the chooser when the panel's own close button is used.
+ * @property {()=>void} onDirectorySelection Dismiss the directory when it launches a search.
  * @property {typeof fetch} [fetcher] Optional request transport.
  */
 
 /**
- * Mount the Find a place panel in Leaflet and enable its map tools command.
+ * Mount one Find a place panel for the map button and the Tools directory.
  * Search text and matches live in the open panel. Only visibility is remembered.
  * Removing the control cancels any request and removes its temporary address pin.
  * @param {typeof import("leaflet")} leaflet Leaflet namespace.
@@ -40,7 +41,9 @@ const OTHER_PLACE_TYPE = { label: "Place", zoom: 14 };
  * @param {PlaceSearchControls} controls Configuration and composition boundaries.
  * @return {import("leaflet").Control} The mounted place search control.
  */
-export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, storage, toMapBounds, onRestoreRequested, fetcher }) {
+export function addMapPlaceSearch(leaflet, map, {
+    panel, toggleButton, directoryButton, apiKey, storage, toMapBounds, onDirectorySelection, fetcher,
+}) {
     const doc = panel.ownerDocument;
     const form = panel.querySelector("form");
     const input = form.querySelector("input");
@@ -78,11 +81,9 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
      * @return {void}
      */
     function renderVisibility(visible) {
-        if (!visible) panel.hidePopover();
         panel.hidden = !visible;
-        if (visible) panel.showPopover();
         toggleButton.setAttribute("aria-expanded", String(visible));
-        toggleButton.textContent = visible ? "Hide place search" : "Find a place";
+        directoryButton.setAttribute("aria-expanded", String(visible));
     }
 
     /**
@@ -175,7 +176,7 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
             const places = await searchMapTilerPlaces(query, apiKey, request.signal, fetcher);
             if (pending === request) showMatches(places);
         } catch {
-            if (pending === request) status.textContent = "Place search is unavailable.";
+            if (pending === request) status.textContent = "Place search is unavailable. Try again.";
         } finally {
             if (pending === request) {
                 pending = null;
@@ -184,19 +185,55 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         }
     }
 
+    /** Close only the search and return focus to its map control. @return {void} */
+    function closeSearch() {
+        setVisibility(false);
+        toggleButton.focus();
+    }
+
+    /**
+     * Move between matches and dismiss results before closing the search.
+     * @param {KeyboardEvent} event Key pressed within the search pane.
+     * @return {void}
+     */
+    function navigateSearch(event) {
+        event.stopPropagation();
+        if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            if (event.repeat) return;
+            if (!results.hidden || pending) {
+                clearSearch();
+                input.focus();
+            } else closeSearch();
+            return;
+        }
+        if (results.hidden || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+        const choices = [input, ...results.querySelectorAll("button")];
+        const index = choices.indexOf(doc.activeElement);
+        if (index < 0) return;
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        choices[(index + step + choices.length) % choices.length].focus();
+    }
+
     form.addEventListener("submit", submitSearch, events);
     input.addEventListener("input", clearSearch, events);
     toggleButton.addEventListener("click", () => setVisibility(panel.hidden), events);
-    closeButton.addEventListener("click", () => {
-        setVisibility(false);
-        onRestoreRequested();
-        toggleButton.focus();
+    // Moving to the search button or its results must not sample the map underneath.
+    toggleButton.addEventListener("mousemove", event => event.stopPropagation(), events);
+    panel.addEventListener("mousemove", event => event.stopPropagation(), events);
+    directoryButton.addEventListener("click", () => {
+        onDirectorySelection();
+        if (panel.hidden) setVisibility(true);
+        else input.focus();
     }, events);
+    closeButton.addEventListener("click", closeSearch, events);
     leaflet.DomEvent.disableClickPropagation(panel);
     leaflet.DomEvent.disableScrollPropagation(panel);
-    panel.addEventListener("keydown", event => event.stopPropagation(), events);
+    panel.addEventListener("keydown", navigateSearch, events);
 
-    const control = leaflet.control({ position: "bottomleft" });
+    const control = leaflet.control({ position: "topleft" });
     /** @return {HTMLElement} The existing place search section to mount in the map. */
     control.onAdd = () => panel;
     /** Cancel search and release the viewport and tool menu when the map unloads. @return {void} */
@@ -205,10 +242,12 @@ export function addMapPlaceSearch(leaflet, map, { panel, toggleButton, apiKey, s
         clearSearch();
         removeAddressPin();
         toggleButton.hidden = true;
+        directoryButton.hidden = true;
     };
     control.addTo(map);
     renderVisibility(storage.read() === "shown");
     toggleButton.hidden = false;
+    directoryButton.hidden = false;
     clearSearch();
     return control;
 }

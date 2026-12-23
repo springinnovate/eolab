@@ -30,6 +30,8 @@ function mountPlaceSearch({ savedVisibility = null, fetcher }) {
     const submit = document.createElement("button");
     const close = document.createElement("button");
     const toggle = document.createElement("button");
+    const directory = document.createElement("button");
+    toggle.textContent = "Find a place";
     const status = document.createElement("p");
     const results = document.createElement("ul");
     close.setAttribute("class", "map-panel-collapse");
@@ -52,9 +54,10 @@ function mountPlaceSearch({ savedVisibility = null, fetcher }) {
         panel, toggleButton: toggle, apiKey: "test&key/#", fetcher,
         storage: { read: () => savedVisibility, write: value => { choices.push(value); return true; } },
         toMapBounds: getSingleWorldMapBounds,
-        onRestoreRequested: () => { calls.restoreMenu = true; },
+        directoryButton: directory,
+        onDirectorySelection: () => { calls.closedDirectory = true; },
     });
-    return { control, panel, form, input, submit, close, toggle, status, results, choices, pins, views, document, calls };
+    return { control, panel, form, input, submit, close, toggle, directory, status, results, choices, pins, views, document, calls };
 }
 
 /**
@@ -131,9 +134,9 @@ test("an address zooms to its point and hiding the panel removes its pin", async
     assert.equal(ui.pins[0].removed, true);
     assert.equal(ui.panel.hidden, true);
     assert.equal(ui.input.value, "");
-    assert.equal(ui.calls.restoreMenu, true);
+    assert.equal(ui.calls.closedDirectory, undefined);
     assert.equal(ui.document.activeElement, ui.toggle);
-    assert.equal(ui.toggle.textContent, "Find a place");
+    assert.equal(ui.directory.getAttribute("aria-expanded"), "false");
     assert.equal(ui.toggle.getAttribute("aria-expanded"), "false");
     assert.deepEqual(ui.choices, ["hidden"]);
 });
@@ -145,14 +148,47 @@ test("the Tools command restores remembered visibility and focuses the search in
     const ui = mountPlaceSearch(options);
     assert.equal(ui.panel.hidden, true);
     assert.equal(ui.toggle.hidden, false);
-    ui.toggle.dispatchEvent(new Event("click"));
+    ui.directory.click();
     assert.equal(ui.panel.hidden, false);
-    assert.equal(ui.toggle.textContent, "Hide place search");
+    assert.equal(ui.calls.closedDirectory, true);
+    assert.equal(ui.toggle.textContent, "Find a place");
+    assert.equal(ui.directory.getAttribute("aria-expanded"), "true");
     assert.equal(ui.toggle.getAttribute("aria-expanded"), "true");
     assert.equal(ui.document.activeElement, ui.input);
     ui.toggle.dispatchEvent(new Event("click"));
     assert.equal(ui.panel.hidden, true);
     assert.deepEqual(ui.choices, ["shown", "hidden"]);
+});
+
+test("Find a place lets users review and dismiss matches before closing search", async () => {
+    const ui = mountPlaceSearch({fetcher: async () => Response.json({features: [paris, address]})});
+    ui.toggle.click();
+    for (const element of [ui.toggle, ui.panel]) {
+        const hover = new Event("mousemove", {bubbles: true});
+        element.dispatchEvent(hover);
+        assert.equal(hover.cancelBubble, true);
+    }
+    typePlace(ui.input, "Paris");
+    await submitPlaceSearch(ui.form);
+    const matches = ui.results.querySelectorAll("button");
+    for (const [key, target] of [
+        ["ArrowUp", matches[1]], ["ArrowDown", ui.input],
+        ["ArrowDown", matches[0]], ["ArrowDown", matches[1]], ["ArrowUp", matches[0]],
+        ["Escape", ui.input], ["Escape", ui.toggle],
+    ]) {
+        const event = Object.assign(new Event("keydown", {cancelable: true}), {key});
+        ui.panel.dispatchEvent(event);
+        assert.equal(event.defaultPrevented, true);
+        assert.equal(ui.document.activeElement, target);
+        if (key === "Escape" && target === ui.input) {
+            assert.equal(ui.panel.hidden, false);
+            assert.equal(ui.input.value, "Paris");
+            assert.equal(ui.results.hidden, true);
+        }
+    }
+    assert.equal(ui.panel.hidden, true);
+    assert.equal(ui.calls.closedDirectory, undefined);
+    assert.equal(ui.views.length, 0);
 });
 
 test("provider errors allow a retry and a country center uses an area-appropriate zoom", async () => {
@@ -195,9 +231,17 @@ test("editing, hiding and removing the panel cancel searches that could update o
     ui.toggle.dispatchEvent(new Event("click"));
     typePlace(ui.input, "New York");
     await submitPlaceSearch(ui.form);
-    ui.control.remove();
+    ui.panel.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"}));
     assert.equal(requests[2].signal.aborted, true);
+    assert.equal(ui.input.value, "New York");
+    assert.equal(ui.document.activeElement, ui.input);
+    assert.equal(ui.submit.disabled, false);
+    assert.equal(ui.panel.hidden, false);
+    await submitPlaceSearch(ui.form);
+    ui.control.remove();
+    assert.equal(requests[3].signal.aborted, true);
     assert.equal(ui.toggle.hidden, true);
+    assert.equal(ui.directory.hidden, true);
     for (const {response} of requests.slice(1)) response.resolve(Response.json({features: [address]}));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(ui.results.hidden, true);
