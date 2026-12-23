@@ -115,7 +115,8 @@ test("submitting shows disambiguated usable places and selecting one fits its bo
         bounds: [[48.81, 2.22], [48.91, 2.47]], options: {padding: [20, 20], maxZoom: 17, animate: false},
     }]);
     assert.equal(ui.status.textContent, `Map zoomed to ${paris.place_name}.`);
-    assert.equal(ui.status.classList.contains("visually-hidden"), true);
+    assert.equal(ui.status.classList.contains("visually-hidden"), false);
+    assert.equal(ui.input.value, "  Paris / Île-de-France  ", "Keep the query editable after choosing a place");
     assert.equal(ui.document.activeElement, ui.input);
     assert.equal(ui.pins.length, 0);
 });
@@ -246,4 +247,30 @@ test("editing, hiding and removing the panel cancel searches that could update o
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(ui.results.hidden, true);
     assert.equal(ui.views.length, 0);
+});
+
+test("the selected address and pin last through edits and clear together on the next submission", async () => {
+    for (const reply of [Response.json({features: []}), new Response("", {status: 503})]) {
+        const next = Promise.withResolvers();
+        const replies = [Response.json({features: [address]}), next.promise];
+        const ui = mountPlaceSearch({savedVisibility: "shown", fetcher: async () => replies.shift()});
+        typePlace(ui.input, "350 Fifth");
+        await submitPlaceSearch(ui.form);
+        ui.results.querySelector("button").click();
+        typePlace(ui.input, "New address");
+        assert.equal(ui.input.value, "New address");
+        assert.equal(ui.pins[0].removed, false);
+        assert.equal(ui.status.classList.contains("visually-hidden"), false);
+        assert.equal(ui.status.textContent, `Map zoomed to ${address.place_name}.`);
+        await submitPlaceSearch(ui.form);
+        assert.equal(ui.pins[0].removed, true, "Remove the old pin before the provider replies");
+        assert.equal(ui.status.textContent, "Searching for places…");
+        next.resolve(reply);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.match(ui.status.textContent, reply.ok ? /No places found/ : /Place search is unavailable/);
+        assert.equal(ui.results.hidden, true);
+        assert.equal(ui.views.length, 1);
+        assert.equal(ui.submit.disabled, false);
+        assert.deepEqual(ui.choices, []);
+    }
 });
