@@ -117,7 +117,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
     /** @type {Set<()=>void>} Open searches to refresh when access changes. */
     const searchUpdates = new Set();
 
-    /** Stop unavailable searches or reload their open results after access returns.
+    /** Retire the conversation on confirmed loss, but let a failed check retry open searches.
      * @param {"unknown"|"disabled"|"denied"|"allowed"} next Outcome of the latest check.
      * @returns {void}
      */
@@ -128,6 +128,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             mapAccess.abort();
             mapAccess = new AbortController();
         }
+        if (next === "disabled" || next === "denied") discardConversation();
         for (const update of searchUpdates) update();
     }
 
@@ -146,6 +147,18 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
     let accessRead = null;
     /** @type {AbortController|null} */
     let pending = null;
+
+    /** Apply a request's access denial even if an earlier status check is still pending.
+     * @returns {void}
+     */
+    function requireAccessKey() {
+        accessRead?.abort();
+        setAccessState("denied");
+        enterKey.hidden = false;
+        retry.hidden = true;
+        status.textContent = "AskEO requires an access key.";
+        updateControls();
+    }
 
     /** Show key management and the question form only with access, and show Cancel during a request.
      * @returns {void}
@@ -212,7 +225,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
      * @param {Extract<AskReference, {kind:"dataset"}>} ref Verified Catalog item.
      * @param {string} actionName Dataset name and, for repeated titles, its citation number.
      * @param {number} answerNumber Answer that recommended the dataset.
-     * @param {AbortSignal} [signal] Stop refreshing this action when the result list closes.
+     * @param {AbortSignal} signal Retire the action on map replacement, access loss or list closure.
      * @returns {void}
      */
     function appendMapAction(row, ref, actionName, answerNumber, signal) {
@@ -250,14 +263,18 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
                 if (action === "add") await addLayer(ref, undefined, mapSignal);
                 else await openReference(ref, map, action);
             } catch (failure) {
-                if (!mapSignal.aborted) error.textContent = failure.message || "Couldn’t open this layer.";
+                if (!signal.aborted) error.textContent = failure.message || "Couldn’t open this layer.";
             } finally {
                 adding = false;
-                updateMapAction();
+                if (!signal.aborted) updateMapAction();
             }
-        });
+        }, {signal});
         datasetUpdates.add(updateMapAction);
-        signal?.addEventListener("abort", () => datasetUpdates.delete(updateMapAction), {once:true});
+        signal.addEventListener("abort", () => {
+            datasetUpdates.delete(updateMapAction);
+            map.hidden = true;
+            error.textContent = "";
+        }, {once:true});
         updateMapAction();
     }
 
@@ -332,10 +349,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
      * @param {string} actionName Distinguishable name for this action.
      * @param {number} answerNumber One-based position in the visible conversation.
      * @param {string} [citation] Display number for a cited source only.
-     * @param {AbortSignal} [signal] Stop updating this row when its results close.
+     * @param {AbortSignal} [signal] Lifetime of the search result or, for citations, the current map.
      * @returns {HTMLDivElement} Reference with current actions and status.
      */
-    function createReferenceRow(ref, actionName, answerNumber, citation, signal) {
+    function createReferenceRow(ref, actionName, answerNumber, citation, signal = searchContext.signal) {
         const row = doc.createElement("div");
         row.className = "ask-reference";
         if (citation) {
@@ -346,16 +363,23 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         const button = doc.createElement("button");
         button.type = "button";
         row.append(button);
+        signal.addEventListener("abort", () => {
+            button.setAttribute("aria-disabled", "true");
+            button.setAttribute("aria-label", actionName);
+            button.title = "";
+            if (ref.kind !== "dataset") button.textContent = ref.title;
+        }, {once:true});
         button.addEventListener("click", async () => {
             button.disabled = true;
             if (referenceError && status.textContent === referenceError) status.textContent = "";
             try { await openReference(ref, button, "open", searchContext.signal); }
             catch (error) {
+                if (signal.aborted) return;
                 referenceError = error.message || "This recommendation is no longer available.";
                 status.textContent = referenceError;
             }
             finally { button.disabled = false; }
-        });
+        }, {signal});
         if (ref.kind === "dataset") {
             row.setAttribute("role", "group");
             row.setAttribute("aria-label", actionName + ", answer " + answerNumber);
@@ -398,7 +422,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             headers:{"Content-Type":"application/json","X-EOLab-Ask":"1"},
             body:JSON.stringify(search),
         });
-        if (response.status === 403 && !signal.aborted) await refreshAccess();
+        if (response.status === 403 && !signal.aborted) requireAccessKey();
         if (!response.ok) throw new Error("Couldn’t load matching datasets.");
         /** @type {CatalogMatch[]} */
         const matches = [];
@@ -536,7 +560,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             user.remove();
             answer.remove();
             navigation.discard();
-            if (error.status === 403) { setAccessState("denied"); enterKey.hidden = false; }
+            if (!turn.signal.aborted && error.status === 403) {
+                requireAccessKey();
+                if (error.message) status.textContent = error.message;
+                return;
+            }
             status.textContent = turn.signal.aborted ? "Question cancelled." :
                 error.status && error.message ? error.message : retryQuestion;
         } finally {
@@ -550,7 +578,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         }
     }
 
-    /** Cancel searches and layer additions on map replacement, keeping earlier answer text.
+    /** Cancel work for a former map and keep completed answers readable without live actions.
      * @returns {void}
      */
     function resetContext() {
@@ -561,6 +589,21 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         searchContext = new AbortController();
         if (history.length) context.textContent = "Map changed. Name the dataset again in your next question.";
         history.length = 0;
+    }
+
+    /** Remove the former conversation, draft and manual copy without cancelling the current access check.
+     * @returns {void}
+     */
+    function discardConversation() {
+        resetContext();
+        pending = null;
+        referenceError = "";
+        copyDialog.close();
+        copyText.value = question.value = context.textContent = progress.textContent = status.textContent = "";
+        navigation.destroy();
+        transcript.replaceChildren();
+        navigation = initializeAskNavigation(doc);
+        navigation.refresh();
     }
 
     question.addEventListener("keydown", event => {
@@ -599,17 +642,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
          */
         clearConversation() {
             accessRead?.abort();
-            resetContext();
+            discardConversation();
             setAccessState("unknown");
-            pending = null;
-            datasetUpdates.clear();
-            referenceError = "";
-            copyDialog.close();
-            copyText.value = question.value = context.textContent = progress.textContent = status.textContent = "";
-            navigation.destroy();
-            transcript.replaceChildren();
-            navigation = initializeAskNavigation(doc);
-            navigation.refresh();
             updateControls();
         },
         /** Stop requests and dismiss manual copying when the map is disposed. @returns {void} */

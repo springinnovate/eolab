@@ -197,6 +197,8 @@ For the [Nairobi runoff comparison](#modeling-platform), the agent recommends Hy
 
 You can also ask who can open a file in **Your uploads** or what a shared map reveals. AskEO sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
 
+If AskEO confirms that you no longer have access, it clears this tab’s conversation and draft. If it cannot check access, choose **Check access again** to continue where you left off.
+
 ## Deploy EOLab
 
 We use [Coolify](https://coolify.io/docs/applications/builds/docker-compose) to run [Docker Compose](docker-compose.yml) and [Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) for DNS. Fill in the brackets and paste this prompt into an AI assistant with access to the repository.
