@@ -182,17 +182,52 @@ export class MapInspectionController {
         this.toggleDetail = () => this.setDetail(this.root.dataset.detail !== "true");
         this.expandView?.addEventListener("click", this.toggleDetail);
         this.findTool = documentContext.querySelector("#find-tool");
-        this.filterCommands = () => {
-            const query = this.findTool.value.trim().toLowerCase();
+        this.dataToolResult = documentContext.querySelector("#open-matching-data-tools");
+        this.searchRevision = 0;
+        const status = documentContext.querySelector("#no-matching-tools");
+        /** Filter commands immediately and show library matches only for the latest search.
+         * @return {Promise<void>} Completes when discovery settles or the directory is cleared.
+         */
+        this.filterCommands = async () => {
+            const revision = ++this.searchRevision;
+            const query = this.findTool.value.trim(), search = query.toLowerCase();
             const actions = this.toolActions.querySelectorAll(".workspace-tool-action, #sampler-pan");
             let matches = 0;
             for (const action of actions) {
-                const match = action.textContent.toLowerCase().includes(query);
+                const match = action.textContent.toLowerCase().includes(search);
                 action.classList.toggle("outside-search", !match);
                 if (match && !action.hidden) matches++;
             }
-            documentContext.querySelector("#no-matching-tools").hidden = matches !== 0;
+            this.dataToolResult.hidden = true;
+            status.hidden = matches !== 0;
+            if (!query || !this.findDataTools) {
+                status.textContent = "No matching tools";
+                return;
+            }
+            status.textContent = "Checking Data tools…";
+            let names;
+            try {
+                names = await this.findDataTools(query);
+            } catch {
+                if (revision !== this.searchRevision) return;
+                status.hidden = false;
+                status.textContent = "Couldn’t check Data tools. Try the search again.";
+                return;
+            }
+            if (revision !== this.searchRevision) return;
+            status.hidden = matches !== 0 || names.length !== 0;
+            status.textContent = "No matching tools";
+            if (names.length) {
+                documentContext.querySelector("#matching-data-tools-name").textContent =
+                    names.length === 1 ? names[0] : names.length + " matching tools";
+                this.dataToolResult.hidden = false;
+            }
         };
+        /** Open the matching library without choosing a setup. @return {void} */
+        this.openMatches = () => {
+            if (!this.dataToolResult.hidden) this.openDataTools(this.findTool.value.trim());
+        };
+        this.dataToolResult.addEventListener("click", this.openMatches);
         this.findTool?.addEventListener("input", this.filterCommands);
         this.activityListeners = new Set();
         this.selectionListeners = new Set();
@@ -320,6 +355,17 @@ export class MapInspectionController {
     hidePanel() {
         this.minimized = true;
         this.#renderDock();
+    }
+
+    /** Connect the directory to the map's available Data tools after setup.
+     * @param {(query:string)=>Promise<string[]>} find Return matching names in library order.
+     * @param {(query:string)=>void} open Show the library filtered to the entered text.
+     * @return {void}
+     */
+    setDataToolSearch(find, open) {
+        this.findDataTools = find;
+        this.openDataTools = open;
+        if (this.findTool.value) this.filterCommands();
     }
 
     /**
@@ -1279,6 +1325,8 @@ export class MapInspectionController {
     /** Release presentation listeners without changing retained analysis state. @return {void} */
     destroy() {
         this.expandView?.removeEventListener("click", this.toggleDetail);
+        this.searchRevision++;
+        this.dataToolResult.removeEventListener("click", this.openMatches);
         this.findTool?.removeEventListener("input", this.filterCommands);
         this.#clearToolAttention();
         this.backButton.removeEventListener("click", this.onBack);

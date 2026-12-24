@@ -255,6 +255,74 @@ test("an empty toolbar can collapse and restore with focus on its visible button
     h.controller.destroy();
 });
 
+test("Find a tool offers first-use Data tools results alongside matching commands and renamed setups", async t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    const input = h.doc.querySelector("#find-tool"), match = h.doc.querySelector("#open-matching-data-tools");
+    const status = h.doc.querySelector("#no-matching-tools"), title = h.doc.querySelector("#matching-data-tools-name");
+    const settings = h.doc.querySelector("#open-settings"), resume = h.doc.querySelector("#resume-model-setup");
+    settings.textContent = "Settings";
+    resume.hidden = true;
+    h.toolActions.querySelectorAll = () => [settings, resume];
+    const opened = [];
+    h.controller.setDataToolSearch(async query => ["calculator", "Raster calculator"].includes(query)
+        ? ["Raster calculator"] : [], query => opened.push(query));
+    for (const query of ["calculator", "Raster calculator"]) {
+        input.value = query;
+        input.dispatchEvent(new Event("input"));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(status.hidden, true);
+        assert.equal(match.hidden, false);
+        assert.equal(title.textContent, "Raster calculator");
+        assert.equal(settings.classList.contains("outside-search"), true);
+        match.click();
+        resume.hidden = false;
+        resume.textContent = "Resume tool setup · Forest changes";
+    }
+    assert.deepEqual(opened, ["calculator", "Raster calculator"]);
+    for (const [query, command] of [["settings", settings], ["forest", resume]]) {
+        input.value = query;
+        await h.controller.filterCommands();
+        assert.equal(command.classList.contains("outside-search"), false);
+        assert.equal(status.hidden, true);
+        assert.equal(match.hidden, true);
+    }
+    assert.deepEqual(h.toolRequests, []);
+});
+
+test("Find a tool ignores superseded results and distinguishes failed discovery from no matches", async t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    const input = h.doc.querySelector("#find-tool"), match = h.doc.querySelector("#open-matching-data-tools");
+    const status = h.doc.querySelector("#no-matching-tools");
+    const pending = Promise.withResolvers();
+    h.controller.setDataToolSearch(async query => {
+        if (query === "earlier") return pending.promise;
+        if (query === "offline") throw new Error("Service unavailable");
+        return query === "raster" ? ["Raster calculator", "Clip a raster"] : [];
+    }, assert.fail);
+    input.value = "earlier";
+    const search = h.controller.filterCommands();
+    assert.doesNotMatch(status.textContent, /No matching tools/);
+    input.value = "nothing installed";
+    await h.controller.filterCommands();
+    pending.resolve(["Late tool"]);
+    await search;
+    assert.equal(status.hidden, false);
+    assert.equal(status.textContent, "No matching tools");
+    assert.equal(match.hidden, true);
+    input.value = "offline";
+    await h.controller.filterCommands();
+    assert.equal(status.hidden, false);
+    assert.match(status.textContent, /Data tools/);
+    input.value = "raster";
+    await h.controller.filterCommands();
+    assert.equal(h.doc.querySelector("#matching-data-tools-name").textContent, "2 matching tools");
+    assert.equal(match.hidden, false);
+    h.controller.showToolActions();
+    assert.equal(match.hidden, true);
+});
+
 test("Choose a tool focuses a command directly without opening a submenu", () => {
     const h = fixture(), action = h.doc.createElement("button");
     h.toolActions.querySelector = () => action;

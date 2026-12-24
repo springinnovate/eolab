@@ -1668,6 +1668,7 @@ async function initializeCatalog(
             createAnalysisAccessControls(document, id, block => unlockCatalogAccess(block), refreshRasterAccess),
         libraryEntry: isSharedViewer ? null : {
             section: document.querySelector("#planning-tools"),
+            name: document.querySelector("#open-planning strong").textContent,
             keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
         },
     });
@@ -1944,6 +1945,7 @@ async function initializeCatalog(
     });
     mapInspection.subscribeActiveTool(tool => models.setActive(tool === "models"));
     models.start();
+    mapInspection.setDataToolSearch(query => models.findToolNames(query), query => modelsView.openLibrarySearch(query));
     mapLayerController.onGroupAction = async id => {
         models.open();
         await models.showRun(id);
@@ -2200,6 +2202,7 @@ async function initializeCatalog(
             histogramAreaPicker.setActive(histogramHeaders.has(activeSamplingTool) && histogramBox);
             updateSamplingControls();
             featureAnalysis?.refresh();
+            mapInspection.filterCommands();
         },
         basemap: basemapControl,
         mapLegend,

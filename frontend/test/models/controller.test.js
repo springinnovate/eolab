@@ -445,6 +445,48 @@ const calculator = {...model, id: "raster-calculator", title: "Raster calculator
     area: {type: "explicit_area", label: "Analysis area"},
 }};
 
+test("Directory search uses available Data tools, opens the filtered library and preserves a renamed setup", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc);
+    let discoveries = 0;
+    const h = fixture({discoverModels: async () => {
+        discoveries++;
+        return [calculator, clipModel, {...model, inputs: {source: {type: "unknown"}}}];
+    }}, view);
+    t.after(() => h.controller.destroy());
+    h.context.rasters = [];
+    const queries = ["calculator", "Raster calculator", "Combine layers with a formula"];
+    assert.deepEqual(await Promise.all(queries.map(query => h.controller.findToolNames(query))),
+        queries.map(() => ["Raster calculator"]));
+    assert.deepEqual(await h.controller.findToolNames("Raster summary"), []);
+    assert.deepEqual(await h.controller.findToolNames("unrelated"), []);
+    assert.equal(discoveries, 1);
+    assert.equal(h.controller.state.draft, null);
+    view.openLibrarySearch("Raster calculator");
+    await h.controller.libraryRead;
+    assert.equal(view.elements.query.value, "Raster calculator");
+    assert.equal(doc.activeElement, view.elements.heading);
+    const results = view.elements["library-items"];
+    assert.deepEqual(results.querySelectorAll("strong").map(title => title.textContent), ["Raster calculator"]);
+    results.querySelector("button").click();
+    h.controller.editDraft({label: "Forest changes"});
+    const draft = h.controller.state.draft;
+    assert.equal(draft.model.id, calculator.id);
+    assert.deepEqual(await h.controller.findToolNames("calculator"), ["Raster calculator"]);
+    assert.deepEqual(await h.controller.findToolNames("Raster clip"), ["Raster clip"]);
+    view.openLibrarySearch("Raster clip");
+    await h.controller.libraryRead;
+    assert.equal(h.controller.state.page, "library");
+    assert.deepEqual(results.querySelectorAll("strong").map(title => title.textContent), ["Raster clip"]);
+    assert.equal(h.controller.state.draft, draft);
+    assert.equal(draft.label, "Forest changes");
+    assert.deepEqual(h.submitted, []);
+    h.controller.setAllowedModelIds([calculator.id]);
+    assert.deepEqual(await h.controller.findToolNames("Raster clip"), []);
+    assert.deepEqual(await h.controller.findToolNames("calculator"), ["Raster calculator"]);
+    h.controller.setAllowedModelIds([]);
+    assert.deepEqual(await h.controller.findToolNames("calculator"), []);
+});
+
 test("Raster calculator assigns search results in choice order and resumes with the live viewport", async t => {
     const doc = new SummaryControlDocument(), view = new ModelsView(doc);
     const h = fixture({discoverModels: async () => [calculator]}, view);
