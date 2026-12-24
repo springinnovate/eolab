@@ -79,7 +79,9 @@ async function readAnswer(response, preview) {
  *     Open the recommendation, add its dataset or reveal its existing layer.
  * @param {()=>void} [options.onFirstQuestion] Give the first accepted question more reading space before the reply starts.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,
+ * captureReference:(button:HTMLButtonElement)=>()=>HTMLButtonElement|null,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}}
+ * Panel lifecycle, dataset return location, map replacement and layer updates.
  */
 export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layerKind, addLayer, openReference, onFirstQuestion, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
@@ -581,6 +583,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         },
         refreshAccess,
         refreshDatasets,
+        captureReference: button => navigation.captureReference(button),
         resetContext,
         /** Clear this tab’s conversation, including any manual copy, after the browser forgets its keys.
          * @returns {void}

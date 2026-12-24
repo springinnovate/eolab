@@ -411,7 +411,8 @@ test("Catalog selection delegates progressive presentation without feature coupl
   assert.match(clearSelection, /catalogPaneControls\.close\(\)/);
   assert.match(selectItem, /catalogPaneControls\.showInspector\(/);
   assert.match(selectItem, /opener = \(\) => catalogState\.selectedButton/);
-  assert.match(selectItem, /inspectDataset\(item, opener, destination, related, true\)/);
+  assert.match(selectItem, /inspectDataset\(item, opener, destination, related, true, onVisibility\)/);
+  assert.doesNotMatch(controllerSource, /askWindow|askPanel/);
   assert.match(mainSource, /mapInspection\.setDetailsTitle\(/);
   assert.doesNotMatch(
     controllerSource,

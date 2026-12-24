@@ -11,7 +11,8 @@
  * @param {()=>void} options.onLaunch Restore the task that opened the directory.
  * @param {(open:boolean)=>void} options.onActiveChange Activate on launch and deactivate on dismissal. Minimized conversations stay active.
  * @param {()=>void} options.returnFocus Focus the nearest visible launcher on dismissal.
- * @returns {{expandForAnswer:()=>void,close:()=>void,destroy:()=>void}} Expand on the first question, dismiss or release the window.
+ * @returns {{expandForAnswer:()=>void,setObstruction:(element:HTMLElement|null)=>void,restore:()=>boolean,
+ * close:()=>void,destroy:()=>void}} Position, restore, dismiss or release the window.
  */
 export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveChange, returnFocus}) {
     const view = doc.defaultView;
@@ -31,6 +32,8 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     const placements = {compact:null, expanded:null};
     /** @type {AskBox} Current visible rectangle. */
     let box;
+    /** @type {HTMLElement|null} Temporary reading surface opened from this window. */
+    let obstruction = null;
 
     /** Fit the selected size between the panels or below the left panel when the gap is too narrow.
      * @returns {AskBox} Starting bounds before viewport constraints.
@@ -49,7 +52,9 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         return {x:Math.round((start + end - width) / 2), y:Math.round((top + bottom - height) / 2), width, height};
     }
 
-    /** Keep the title and resize handles reachable after a move or viewport change. @returns {void} */
+    /** Keep the window reachable and leave room for a related visit without changing the saved placement.
+     * @returns {void}
+     */
     function place() {
         if (!panel.matches(":popover-open")) return;
         const proposed = placements[size] ?? initialBox();
@@ -57,8 +62,16 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         const bottom = view.innerHeight - margin;
         const width = Math.min(right - margin, Math.max(minWidth, proposed.width));
         const height = Math.min(bottom - margin, Math.max(minHeight, proposed.height));
-        const x = Math.min(right - width, Math.max(margin, proposed.x));
+        const preferredX = Math.min(right - width, Math.max(margin, proposed.x));
         const y = Math.min(bottom - height, Math.max(margin, proposed.y));
+        const reading = obstruction?.getBoundingClientRect();
+        const overlaps = reading && preferredX < reading.right && preferredX + width > reading.left &&
+            y < reading.bottom && y + height > reading.top;
+        const x = overlaps ? reading.right + margin : preferredX;
+        if (overlaps && x + width > right) {
+            minimizeWindow(panel.contains(doc.activeElement));
+            return;
+        }
         box = {x, y, width, height};
         Object.assign(panel.style, {left:x+"px", top:y+"px", width:width+"px", height:height+"px"});
     }
@@ -75,18 +88,22 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
 
     /** Show the conversation at its last placement within the current viewport. @returns {void} */
     function showWindow() {
+        obstruction = null;
         restore.hidden = true;
         panel.showPopover();
         launcher.setAttribute("aria-expanded", "true");
         place();
     }
 
-    /** Keep the conversation active and move focus to its restore button on the map. @returns {void} */
-    function minimizeWindow() {
+    /** Keep the conversation active without interrupting a reader already focused elsewhere.
+     * @param {boolean} [focusRestore=true] Move focus to Restore AskEO on manual minimization.
+     * @returns {void}
+     */
+    function minimizeWindow(focusRestore = true) {
         panel.hidePopover();
         launcher.setAttribute("aria-expanded", "false");
         restore.hidden = false;
-        restore.focus({preventScroll:true});
+        if (focusRestore) restore.focus({preventScroll:true});
     }
 
     /** Dismiss the window or its restore button without clearing the conversation. @returns {void} */
@@ -174,9 +191,9 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         (active && !form.hidden ? doc.querySelector("#ask-question") : move).focus({preventScroll:true});
         if (!active) onActiveChange(true);
     }, options);
-    move.addEventListener("dblclick", minimizeWindow, options);
+    move.addEventListener("dblclick", () => minimizeWindow(), options);
     sizeButton.addEventListener("click", toggleSize, options);
-    minimize.addEventListener("click", minimizeWindow, options);
+    minimize.addEventListener("click", () => minimizeWindow(), options);
     restore.addEventListener("click", () => {
         showWindow();
         minimize.focus({preventScroll:true});
@@ -195,6 +212,22 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     observer.observe(leftPanel);
     observer.observe(dock);
     return {
+        /** Leave a temporary reading surface clear while it is visible.
+         * @param {HTMLElement|null} element Surface to avoid, or null to resume the usual placement.
+         * @returns {void}
+         */
+        setObstruction(element) {
+            obstruction = element;
+            if (element) observer.observe(element);
+            place();
+        },
+        /** Show a minimized conversation on Back without reopening an explicitly dismissed window.
+         * @returns {boolean} Whether a reference can receive focus.
+         */
+        restore() {
+            if (!restore.hidden) showWindow();
+            return panel.matches(":popover-open");
+        },
         /** Give the first reply more room on desktop unless the user already placed or sized AskEO. @returns {void} */
         expandForAnswer() {
             if (expandOnSend && view.innerWidth > 700) toggleSize();
