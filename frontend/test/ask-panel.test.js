@@ -65,12 +65,15 @@ async function exerciseConversation(context) {
         workspace: () => workspace,
         unlock: initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
         datasetAction: () => action,
+        addLayer: async (selected, opacity) => {
+            assert.equal(opacity, undefined);
+            mapActions.push([selected, "add"]);
+            action = "reveal";
+            return () => true;
+        },
         openReference: async (selected, button, requested) => {
             if (requested === "open") opened.push(selected);
-            else {
-                mapActions.push([selected, requested]);
-                action = "reveal";
-            }
+            else mapActions.push([selected, requested]);
         },
         request: async (url, options) => {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:hasKey});
@@ -497,6 +500,12 @@ test("expand current matches outside the citations, page through groups and keep
         workspace: () => ({catalog:true,layers:[]}),
         datasetAction: () => action,
         openReference: async (ref, button, operation) => opened.push([ref.id, operation]),
+        addLayer: async (ref, opacity, signal) => {
+            await nextEvent();
+            signal.throwIfAborted();
+            opened.push([ref.id, "add"]);
+            return () => true;
+        },
         request: async (url, options) => {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
             if (url.endsWith("/messages")) return new Response(JSON.stringify({
@@ -603,8 +612,16 @@ test("expand current matches outside the citations, page through groups and keep
     await toggle(scopes[1]);
     assert.equal(scopes[1].querySelector("button").textContent, "Depth (time series · 1)");
     assert.equal(scopes[1].querySelector("small")?.textContent, "Geographic extent · Worldwide");
+    action = "add";
+    panel.refreshDatasets();
+    const layerAlert = map.parentElement.querySelector("p");
+    map.click();
+    assert.equal(map.textContent, "Adding…");
     panel.resetContext();
     assert.equal(answer.querySelector("details"), null);
+    await nextEvent();
+    assert.deepEqual(opened, [["56","open"],["56","add"]], "a late addition must not change the replacement map");
+    assert.equal(layerAlert.textContent, "");
     panel.destroy();
 });
 

@@ -3393,7 +3393,6 @@ async function initializeCatalog(
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
                 const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
-                if (action === "add") return sourceActions.add(item);
                 if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
                 selectCatalogItem(item, null, () => button, "AskEO");
                 return;

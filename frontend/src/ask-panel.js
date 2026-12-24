@@ -75,8 +75,8 @@ async function readAnswer(response, preview) {
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
  * @param {import("./ask-map-layers.js").LayerKind} options.layerKind Identify supported map layers.
  * @param {import("./ask-map-layers.js").AddLayer} options.addLayer Add a fresh Catalog item and return its Undo action.
- * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"add"|"reveal")=>Promise<void>} options.openReference
- *     Open the recommendation, add its dataset or reveal its existing layer.
+ * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"reveal")=>Promise<void>} options.openReference
+ *     Open the recommendation or reveal its existing layer.
  * @param {()=>void} [options.onFirstQuestion] Give the first accepted question more reading space before the reply starts.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
  * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
@@ -205,7 +205,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         if (active) for (const update of datasetUpdates) update();
     }
 
-    /** Keep the map action and any layer error beside the dataset's Catalog link.
+    /** Keep the action beside the Catalog link and bind each addition to the map active at the click.
      * @param {HTMLElement} row Citation or search result containing the dataset name.
      * @param {Extract<AskReference, {kind:"dataset"}>} ref Verified Catalog item.
      * @param {string} actionName Dataset name and, for repeated titles, its citation number.
@@ -240,12 +240,19 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         map.addEventListener("click", async () => {
             const action = map.dataset.action;
             if (action !== "add" && action !== "reveal") return;
+            const mapSignal = searchContext.signal;
             adding = action === "add";
             error.textContent = "";
             updateMapAction();
-            try { await openReference(ref, map, action); }
-            catch (failure) { error.textContent = failure.message || "Couldn’t open this layer."; }
-            finally { adding = false; updateMapAction(); }
+            try {
+                if (action === "add") await addLayer(ref, undefined, mapSignal);
+                else await openReference(ref, map, action);
+            } catch (failure) {
+                if (!mapSignal.aborted) error.textContent = failure.message || "Couldn’t open this layer.";
+            } finally {
+                adding = false;
+                updateMapAction();
+            }
         });
         datasetUpdates.add(updateMapAction);
         signal?.addEventListener("abort", () => datasetUpdates.delete(updateMapAction), {once:true});
