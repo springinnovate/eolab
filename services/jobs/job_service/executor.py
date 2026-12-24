@@ -24,7 +24,8 @@ def child_environment() -> dict[str, str]:
     Windows environment names are case-insensitive (often uppercase in os.environ).
 
     Returns:
-        Windows OS locations, read-only bytecode and bounded native thread settings.
+        Windows OS locations, read-only bytecode, bounded native thread settings
+        and the optional read-only Catalog mount used by native source readers.
         This is credential minimization, not an OS security sandbox.
     """
     environment = {
@@ -33,6 +34,8 @@ def child_environment() -> dict[str, str]:
         if os.name == "nt" and key.upper() in {"SYSTEMROOT", "WINDIR"}
     }
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    if local_data_path := os.environ.get("LOCAL_DATA_PATH"):
+        environment["LOCAL_DATA_PATH"] = local_data_path
     # The child inherits the supervisor's CPU affinity. Keep numerical pools
     # serial within the container's separate process/thread limit.
     environment["OPENBLAS_NUM_THREADS"] = "1"
