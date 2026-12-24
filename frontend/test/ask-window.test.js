@@ -47,18 +47,6 @@ test("AskEO takes the tool slot, keeps drafts on Back and only closes on explici
     size.click();
     assert.equal(size.getAttribute("aria-label"), "Expand AskEO");
 
-    const recommendation = doc.createElement("button");
-    panel.append(recommendation);
-    controls.minimize();
-    controls.minimizeForMap(recommendation);
-    restore.click();
-    assert.equal(doc.activeElement, recommendation);
-    assert.equal(question.value, "How many layers?");
-    controls.minimizeForMap(recommendation);
-    recommendation.remove();
-    restore.click();
-    assert.equal(doc.activeElement, minimize);
-
     const sharing = get("ask-sharing");
     sharing.open = true;
     panel.dispatchEvent(Object.assign(new Event("keydown"), {key:"Escape"}));
@@ -68,10 +56,29 @@ test("AskEO takes the tool slot, keeps drafts on Back and only closes on explici
     assert.equal(doc.activeElement, launcher);
     assert.equal(restore.hidden, true);
     assert.equal(controls.restore(), false);
-    assert.deepEqual(changes, ["hide tools",true,"show tools","hide tools","hide tools","hide tools","hide tools",false]);
+    assert.deepEqual(changes, ["hide tools",true,"show tools","hide tools","hide tools",false]);
     launcher.click();
+    const recommendation = doc.createElement("button");
+    panel.append(recommendation);
+    // Opening the tool can minimize the reader before the recommendation receives confirmation.
     controls.minimize();
     assert.equal(restore.hidden, false);
+    controls.minimizeForMap(recommendation);
+    restore.click();
+    assert.equal(doc.activeElement, recommendation);
+    assert.equal(question.value, "How many layers?");
+    size.click();
+    controls.minimizeForMap(recommendation);
+    assert.equal(panel.matches(":popover-open"), false);
+    assert.equal(restore.hidden, false);
+    launcher.click();
+    assert.equal(doc.activeElement, recommendation);
+    assert.equal(size.dataset.expanded, "true");
+    controls.minimizeForMap(recommendation);
+    recommendation.remove();
+    restore.click();
+    assert.equal(doc.activeElement, minimize);
+    controls.minimize();
     controls.close();
     assert.equal(restore.hidden, true);
     controls.destroy();
