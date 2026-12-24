@@ -22,7 +22,7 @@ import { habitatSetup } from "./habitat-setup.js";
 /** Only notifications owned by editable setup, excluding run/history actions.
  * @typedef {Object} ModelSetupActions
  * @property {(name:string,change:Object)=>void} onInput Update one declared input.
- * @property {(action:string,value?:unknown)=>Promise<void>|void} onSetupAction Dispatch an integration-owned action.
+ * @property {(action:string,value?:unknown,editsSetup?:boolean)=>Promise<void>|void} onSetupAction Dispatch an integration action and flag changes to the user's settings.
  */
 
 /** Model-owned input controls hosted inside the ordinary setup form.
