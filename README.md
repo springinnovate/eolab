@@ -195,7 +195,9 @@ For the [Nairobi runoff comparison](#modeling-platform), the agent recommends Hy
   <a href="docs/images/eolab-ask-nairobi-tools.png"><img src="docs/images/eolab-ask-nairobi-tools.png" width="405" alt="AskEO explains how to interpret the runoff difference and offers buttons to add HydroBASINS or open either runoff tool."></a>
 </p>
 
-You can also ask who can open a file in **Your uploads** or what a shared map reveals. AskEO sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
+You can also ask who can open a file in **Your uploads** or what a shared map reveals. Before sending a question, open **What’s shared with OpenAI** to check the area or selection, visible layer names, recent conversation and available tools. Keep sensitive details out of questions and layer names.
+
+Choose **Expand AskEO** for a wider table or **Minimize AskEO** to work on the map. **Restore AskEO** brings back your draft and conversation. Choose **Back to tools** to switch tasks.
 
 ## Deploy EOLab
 
