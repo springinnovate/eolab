@@ -1722,8 +1722,14 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
     "reorder",
   );
   handle.focus();
+  const pickUp = "Press Space to pick up.";
+  const move = "Use arrow keys to move, Space to drop, or Escape to cancel.";
+  const second = "Reorder Vegetation health index, position 2 of 3. ";
+  const first = "Reorder Vegetation health index, position 1 of 3. ";
+  assert.equal(handle.getAttribute("aria-label"), second + pickUp);
   handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
   assert.equal(handle.getAttribute("aria-pressed"), "true");
+  assert.equal(handle.getAttribute("aria-label"), second + move);
   handle.dispatchEvent(interactionEvent("keydown", { key: "ArrowUp" }));
   assert.deepEqual(layers.map((layer) => layer.key), [
     "vegetation", "temperature", "moisture",
@@ -1731,6 +1737,7 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
   handle = documentContext.activeElement;
   assert.equal(handle.dataset.layerAction, "reorder");
   assert.equal(handle.getAttribute("aria-pressed"), "true");
+  assert.equal(handle.getAttribute("aria-label"), first + move);
 
   handle.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
   assert.deepEqual(layers.map((layer) => layer.key), [
@@ -1741,6 +1748,41 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
   const status = documentContext.querySelector("#raster-layer-stack-status");
   assert.equal(status.textContent, "Vegetation health index reordering cancelled.");
   assert.equal(status.classList.contains("visually-hidden"), true);
+  handle = documentContext.activeElement;
+  assert.equal(handle.getAttribute("aria-label"), second + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+
+  // A pickup and drop in place never rebuild the row.
+  handle.dispatchEvent(interactionEvent("keydown", { key: "Enter" }));
+  assert.equal(handle.getAttribute("aria-label"), second + move);
+  handle.dispatchEvent(interactionEvent("keydown", { key: "Enter" }));
+  assert.equal(handle.getAttribute("aria-label"), second + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+  assert.equal(documentContext.activeElement, handle);
+  assert.deepEqual(received, [["vegetation", 0], ["vegetation", 1]]);
+
+  handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  handle.dispatchEvent(interactionEvent("keydown", { key: "ArrowUp" }));
+  handle = documentContext.activeElement;
+  handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  assert.equal(handle.getAttribute("aria-label"), first + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+  assert.equal(documentContext.activeElement, handle);
+  assert.equal(status.textContent, "Vegetation health index dropped at position 1 of 3.");
+  handle.dispatchEvent(interactionEvent("keydown", { key: "ArrowDown" }));
+  assert.deepEqual(received, [["vegetation", 0], ["vegetation", 1], ["vegetation", 0]]);
+
+  // Picking up a different row releases the previous handle without a move.
+  handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  const other = actionControl(documentContext.querySelector("#raster-layer-list").children[1], "reorder");
+  other.focus();
+  other.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  assert.equal(handle.getAttribute("aria-label"), first + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+  other.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
+  assert.ok(other.getAttribute("aria-label").endsWith(pickUp));
+  assert.equal(other.getAttribute("aria-pressed"), "false");
+  assert.equal(documentContext.activeElement, other);
 });
 
 test("the layer list leaves Escape to its owning workspace", () => {
