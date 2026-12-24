@@ -318,8 +318,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         progress.textContent = "Waiting for an answer…";
     }
 
-    /** Show the dataset's extent when supplied, with the same actions for citations and expanded results.
-     * @param {AskReference} ref Current public target.
+    /** Show a source or result with its actions and distinguish reviewed coverage from outer bounds.
+     * @param {AskReference|CatalogMatch} ref Numbered source or search result with a reviewed coverage field.
      * @param {string} actionName Distinguishable name for this action.
      * @param {number} answerNumber One-based position in the visible conversation.
      * @param {string} [citation] Display number for a cited source only.
@@ -355,11 +355,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             button.title = "View in Catalog";
             button.setAttribute("aria-label", actionName + " — View in Catalog, answer " + answerNumber);
             appendMapAction(row, ref, actionName, answerNumber, signal);
-            if (ref.geographic_extent) {
-                const extent = doc.createElement("small");
-                extent.textContent = "Geographic extent · " + ref.geographic_extent;
-                button.setAttribute("aria-description", extent.textContent);
-                row.append(extent);
+            if (ref.geographic_extent || "scope" in ref) {
+                const coverage = doc.createElement("small");
+                coverage.textContent = ref.geographic_extent ? "Geographic extent · " + ref.geographic_extent
+                    : ref.scope ? "Geographic coverage · " + ref.scope[0].toUpperCase() + ref.scope.slice(1)
+                    : "Unknown coverage";
+                button.setAttribute("aria-description", coverage.textContent);
+                row.append(coverage);
             }
         } else {
             button.className = "ask-tool";
