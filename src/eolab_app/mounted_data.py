@@ -12,6 +12,8 @@ from urllib.parse import unquote, urlsplit
 from eolab_app.raster.source_identity import RasterSourceIdentity
 
 COPY_KEY = "eolab:local-files"
+# Compose mounts an empty volume here when local storage is disabled.
+LOCAL_DATA_MOUNT = Path("/local-data")
 
 
 def file_record(source: Path, members: list[Path]) -> dict[str, Any]:

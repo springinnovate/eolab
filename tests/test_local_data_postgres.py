@@ -1030,7 +1030,6 @@ def test_vector_copy_is_complete_before_use(
         monkeypatch: Observe rsync while the group is still staged.
     """
     from osgeo import ogr
-    from job_service.executor import child_environment
 
     from eolab_app.vector.assessment import VectorAssessmentFinalizer, VectorAssessmentService
     from eolab_app.vector.models import CatalogVectorRequest
@@ -1081,8 +1080,7 @@ def test_vector_copy_is_complete_before_use(
         assert worker.store.status()["transfers"]["ready"]["files"] == 1
 
     mount.rename(mount.with_name("offline"))
-    with patch.dict(os.environ, child_environment(), clear=True):
-        assert MountedVectorResolver.from_environment(mount).resolve(item) == local
+    assert MountedVectorResolver(mount, local_data_path=root).resolve(item) == local
     data = ogr.Open(str(local.source_path))
     assert data.GetLayerByName(local.layer_name).GetFeatureCount() > 0
     assessor = RecordingVectorAssessor(compatible_reader("polygon"))

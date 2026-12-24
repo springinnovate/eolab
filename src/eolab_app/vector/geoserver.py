@@ -12,7 +12,7 @@ from xml.etree import ElementTree
 import httpx2
 
 from eolab_app.catalog.geopackage_overviews import GeoPackageOverview
-from eolab_app.mounted_data import is_dataset_path
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT, is_dataset_path
 from eolab_app.rendering.errors import PublicationFailureCategory
 from eolab_app.rendering.geoserver import (
     GEOSERVER_WORKSPACE_NAME,
@@ -322,7 +322,7 @@ class GeoServerVectorPublisher:
                 owned and previous and previous.suffix.lower() == path.suffix.lower()
                 and (
                     (self._scan_root and previous.is_relative_to(self._scan_root))
-                    or is_dataset_path(previous, self._local_root or Path("/local-data"))
+                    or is_dataset_path(previous, self._local_root or LOCAL_DATA_MOUNT)
                 )
             )
         if (

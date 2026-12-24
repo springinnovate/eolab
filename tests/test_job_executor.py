@@ -22,17 +22,11 @@ def test_restricted_environment_executes_real_runner(
     """
     monkeypatch.setenv("JOBS_CALLERS", '{"private":"credential-must-not-reach-child"}')
     monkeypatch.setenv("DATABASE_PASSWORD", "secret-database-value")
-    monkeypatch.setenv("LOCAL_HOST_PATH", "private-host-directory")
-    monkeypatch.setenv("LOCAL_DATA_PATH", "")
-    assert "LOCAL_DATA_PATH" not in child_environment()
-    monkeypatch.setenv("LOCAL_DATA_PATH", "/local-data")
     monkeypatch.setenv("PYTHONPATH", "untrusted-import-path")
     monkeypatch.setenv("SYSTEMROOT", os.environ.get("SYSTEMROOT", "C:\\Windows"))
     environment = child_environment()
     assert "JOBS_CALLERS" not in environment
     assert "DATABASE_PASSWORD" not in environment
-    assert "LOCAL_HOST_PATH" not in environment
-    assert environment.get("LOCAL_DATA_PATH") == "/local-data"
     assert "PYTHONPATH" not in environment and "PATH" not in environment
     assert set(key.upper() for key in environment) <= {
         "SYSTEMROOT",
@@ -40,7 +34,6 @@ def test_restricted_environment_executes_real_runner(
         "PYTHONDONTWRITEBYTECODE",
         "OPENBLAS_NUM_THREADS",
         "OMP_NUM_THREADS",
-        "LOCAL_DATA_PATH",
     }
     if os.name == "nt":
         assert environment["SYSTEMROOT"] == os.environ["SYSTEMROOT"]

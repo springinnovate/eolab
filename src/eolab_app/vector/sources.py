@@ -9,7 +9,6 @@ from dataclasses import dataclass, replace
 from hashlib import sha256
 from threading import Lock
 from pathlib import Path
-import os
 import re
 from secrets import token_bytes
 from eolab_app.vector.filters import VectorFilter
@@ -104,19 +103,6 @@ class MountedVectorResolver:
         """
         self._scan_mount_path = scan_mount_path
         self._local_data_path = local_data_path
-
-    @classmethod
-    def from_environment(cls, scan_mount_path: Path) -> "MountedVectorResolver":
-        """Read the optional internal local mount for standalone readers.
-
-        Args:
-            scan_mount_path: Read-only source directory in the container.
-
-        Returns:
-            Resolver for the two deployment mounts or the NAS alone.
-        """
-        local = os.environ.get("LOCAL_DATA_PATH")
-        return cls(scan_mount_path, local_data_path=Path(local) if local else None)
 
     def published_copy(self, dataset: LocalDataset) -> Path | None:
         """Check whether the complete vector set is locally readable.

@@ -16,7 +16,7 @@ from eolab_app.raster.errors import (
     RasterPublicationFailureCategory,
     RasterUpstreamError,
 )
-from eolab_app.mounted_data import is_dataset_path
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT, is_dataset_path
 from eolab_app.rendering.geoserver import (
     GEOSERVER_ERROR_EXCERPT_LIMIT,
     GEOSERVER_WORKSPACE_NAME,
@@ -210,7 +210,7 @@ class GeoServerRasterPublisher:
         """
         # The read-only Compose mount remains at this address when disabled.
         # Recognize old store URLs there without enabling reads or cleanup.
-        root = self._local_root or Path("/local-data")
+        root = self._local_root or LOCAL_DATA_MOUNT
         if is_dataset_path(path, root, nested=True):
             return path.suffix.lower() in {".tif", ".tiff"}
         return bool(

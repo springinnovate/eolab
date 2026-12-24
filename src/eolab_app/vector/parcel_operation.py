@@ -10,6 +10,7 @@ from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     SelectionUnavailableError,
 )
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT
 from eolab_app.vector.parcel_models import (
     ParcelIdInput,
     ParcelIdValidation,
@@ -293,7 +294,7 @@ async def _resolve_parcel_source(
     ) as client:
         resolved = await resolve_selection(
             StacVectorCatalog(client, CATALOG_URL),
-            MountedVectorResolver.from_environment(SCAN_MOUNT),
+            MountedVectorResolver(SCAN_MOUNT, local_data_path=LOCAL_DATA_MOUNT),
             selection,
         )
         if spatial_read is not None:

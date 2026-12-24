@@ -18,6 +18,7 @@ from eolab_app.catalog_selection import (
     VectorSelection,
     SelectionUnavailableError,
 )
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT
 from eolab_app.source_files import SourceFileError, resolve_leased_source_path
 
 # Fixed Compose service/mount contracts; job callers cannot redirect source access.
@@ -148,7 +149,7 @@ async def _calculate_outline(inputs: OutlineInput) -> OutlineResult:
         timeout=5, trust_env=False, follow_redirects=False
     ) as client:
         catalog = StacVectorCatalog(client, CATALOG_URL)
-        resolver = MountedVectorResolver.from_environment(SCAN_MOUNT)
+        resolver = MountedVectorResolver(SCAN_MOUNT, local_data_path=LOCAL_DATA_MOUNT)
         if isinstance(inputs.selection, ArtifactVectorSelection):
             from eolab_app.bounded_vector import resolve_vector_file_selection
 
