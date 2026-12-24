@@ -2056,11 +2056,20 @@
       </aside>
       <section id="ask-eolab-page" popover="manual" role="dialog" aria-labelledby="ask-eolab-heading" data-map-panel data-pixel-picker-obstacle>
         <header class="map-tools-header">
-          <button type="button" id="ask-move" aria-label="Move AskEO with the arrow keys" title="Drag to move or use the arrow keys">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path stroke-width="3" d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/></svg>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
-            <span id="ask-eolab-heading">AskEO</span>
+          <button type="button" id="ask-back-tools" aria-label="Back to tools" title="Back to tools">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
           </button>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
+          <h2 id="ask-eolab-heading">AskEO</h2>
+          <div id="ask-answer-nav" role="group" aria-label="Navigate answers" hidden>
+            <button id="ask-prev" type="button" title="Previous answer" aria-label="Previous answer">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+            </button>
+            <span id="ask-index" aria-live="polite"></span>
+            <button id="ask-next" type="button" title="Next answer" aria-label="Next answer">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+          </div>
           <button type="button" id="ask-manage-keys" aria-label="Manage access keys" title="Manage access keys" aria-haspopup="dialog" hidden>
             <svg aria-hidden="true" viewBox="0 0 24 24">
               <path d="m10 2-.6 2.5-2 .9L5.2 4 2.8 8l2 1.8v4.4l-2 1.8 2.4 4 2.2-1.4 2 .9L10 22h4l.6-2.5 2-.9 2.2 1.4 2.4-4-2-1.8V9.8l2-1.8-2.4-4-2.2 1.4-2-.9L14 2z"/>
@@ -2079,17 +2088,11 @@
           </button>
         </header>
         <div id="ask-greeting" hidden>
-          <h2>What would you like to map, measure, or compare?</h2>
-          <p>Ask which datasets cover your study area, how to use the analytical tools in EOLab, or what conclusions the data support.</p>
-        </div>
-        <div id="ask-answer-nav" role="group" aria-label="Navigate answers" hidden>
-          <button id="ask-prev" type="button" title="Previous answer" aria-label="Previous answer">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
-          </button>
-          <span id="ask-index" aria-live="polite"></span>
-          <button id="ask-next" type="button" title="Next answer" aria-label="Next answer">
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
-          </button>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6"/></svg>
+          <h3>What would you like to map, measure, or compare?</h3>
+          <p>Ask about the data available for your area or how to compare layers.</p>
+          <button type="button" data-ask-example>Which layers compare dangerous heat and peak temperature in 2081–2100?</button>
+          <button type="button" data-ask-example>Which river-flood datasets cover 2071–2100?</button>
         </div>
         <div id="ask-transcript" role="log" aria-label="Conversation" tabindex="0" hidden></div>
         <div id="ask-edge-nav" role="group" aria-label="Jump within answer" hidden>
@@ -2109,27 +2112,18 @@
           <button id="ask-unlock" type="button" class="secondary-button" aria-haspopup="dialog" hidden>Enter access key</button>
           <button id="ask-retry" type="button" class="secondary-button" hidden>Check access again</button>
           <form id="ask-form" hidden>
+            <details id="ask-sharing">
+              <summary id="ask-sharing-label">What’s shared with OpenAI<span id="ask-sharing-summary"></span></summary>
+              <div id="ask-sharing-details" tabindex="0"></div>
+            </details>
             <label class="visually-hidden" for="ask-question">Your question</label>
-            <textarea id="ask-question" aria-describedby="ask-context" rows="1" maxlength="4000" placeholder="Enter your question…" required></textarea>
+            <textarea id="ask-question" aria-describedby="ask-context ask-sharing-label" rows="1" maxlength="4000" placeholder="Enter your question…" required></textarea>
             <button id="ask-send" type="submit" class="secondary-button" aria-label="Send question" title="Send question">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
             </button>
             <button id="ask-cancel" type="button" class="secondary-button" hidden>Cancel</button>
           </form>
         </footer>
-        <span data-ask-resize="top" aria-hidden="true"></span>
-        <span data-ask-resize="bottom" aria-hidden="true"></span>
-        <span data-ask-resize="left" aria-hidden="true"></span>
-        <span data-ask-resize="right" aria-hidden="true"></span>
-        <span data-ask-resize="top left" aria-hidden="true"></span>
-        <span data-ask-resize="top right" aria-hidden="true"></span>
-        <span data-ask-resize="bottom left" aria-hidden="true"></span>
-        <button id="ask-resize" type="button" data-ask-resize="bottom right" aria-label="Resize AskEO with the arrow keys" title="Drag any edge or corner to resize, or use the arrow keys">
-          <svg aria-hidden="true" viewBox="0 0 10 10">
-            <path d="M2 9 9 2M6 9 9 6"/>
-            <path stroke="white" stroke-opacity=".6" d="M3 9 10 2M7 9 10 6"/>
-          </svg>
-        </button>
       </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
         <header class="layer-style-header">

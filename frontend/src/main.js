@@ -2608,6 +2608,7 @@ async function initializeCatalog(
             const labels = [...new Set(sample.observations.map(row => row.layerLabel))];
             askSelectionLabel = sample.state === "ready" && labels.length
                 ? `Selected features (${sample.observations.length}) in ${labels.join(", ")}`.slice(0, 500) : null;
+            askPanel?.refreshSharing();
             featureAnalysis?.setSample(sample);
             if (update === "labels") pointInspection.setFeatureSample(sample, {rename: true});
             if (update !== "labels") {
@@ -3361,7 +3362,6 @@ async function initializeCatalog(
     });
     askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
-        onFirstQuestion: () => askWindow.expandForAnswer(),
         workspace: () => {
             const bounds = leafletMap.getBounds();
             const extent = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(value => value.toFixed(2));
@@ -3400,7 +3400,7 @@ async function initializeCatalog(
                     if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
                     selectCatalogItem(item, null,
                         () => button.isConnected && askWindow.restore() ? restoreReading() : null, "AskEO", false,
-                        visible => askWindow.setObstruction(visible ? document.querySelector("#catalog-item-inspector") : null));
+                        visible => visible ? button.setAttribute("aria-current", "true") : button.removeAttribute("aria-current"));
                 });
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
@@ -3425,16 +3425,24 @@ async function initializeCatalog(
     });
     document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
     askWindow = initializeAskWindow(document, {
-        leftPanel: document.querySelector("#control-panel"),
-        dock: document.querySelector("#map-inspection"),
-        onLaunch: () => mapInspection.returnFromDirectory(),
+        onLaunch: () => mapInspection.hidePanel(),
+        onBack: () => mapInspection.showToolActions("#open-ask-eolab"),
         onActiveChange: askPanel.setActive,
         returnFocus: () => {
             const launchers = ["#open-ask-eolab", "#map-tool-chooser", "#open-map-tools"];
             launchers.map(selector => document.querySelector(selector)).find(button => button.getClientRects().length)?.focus();
         },
     });
-    leafletMap.on("unload", () => { askWindow.destroy(); askPanel.destroy(); });
+    const stopWatchingTools = mapInspection.subscribeActiveTool(tool => {
+        if (tool) askWindow.minimize();
+    }, {includeHidden:true});
+    leafletMap.on("moveend resize", askPanel.refreshSharing);
+    leafletMap.once("unload", () => {
+        stopWatchingTools();
+        leafletMap.off("moveend resize", askPanel.refreshSharing);
+        askWindow.destroy();
+        askPanel.destroy();
+    });
 
     /** Reload results, layer access and available dates after a Catalog scan.
      * @return {Promise<void>} Completion after results and retained views refresh.

@@ -50,7 +50,7 @@ function composition(fetchImplementation = null) {
     itemId, entry: { key: "catalog|" + itemId, label: itemId, visible: false }, adapter: vectorMapLayerAdapter,
   }));
   const dependencies = {
-    numericInspectorFields, vectorFilterSummary,
+    numericInspectorFields, vectorFilterSummary, status,
     vectorTargets: new Map(records.map(record => [record.entry.key, {...record.entry, filter: EMPTY_VECTOR_FILTER,
       selection: {...vectorMapLayerAdapter.describeSource(record).selection, filter: EMPTY_VECTOR_FILTER}}])),
     pointInspection: {setFeatureSample(sample) { status.pointSample = sample; }},
@@ -99,7 +99,9 @@ function composition(fetchImplementation = null) {
     appGlobalConfiguration: {wmsUrl: "/wms"},
   };
   const controllers = new Function(...Object.keys(dependencies),
-    `let vectorFeatureInspector, featureAnalysis;\n${source.slice(start, end)}\n` +
+    `let vectorFeatureInspector, featureAnalysis, askSelectionLabel;
+     const askPanel = {refreshSharing: () => { status.sharedSelection = askSelectionLabel; }};
+     ${source.slice(start, end)}\n` +
     "return {inspector: vectorFeatureInspector, profile: vectorFeatureProfile, series: vectorTimeSeries};"
   )(...Object.values(dependencies));
   return {...controllers, records, documentContext, status, mapActions, selectionDirections};
@@ -162,6 +164,7 @@ test("inspection composition delivers distinct observations to both chart consum
     state: "ready", message: "Ready", observations,
   }));
   assert.equal(status.pointSample, undefined, "Changing the selected features preserves the last inspected point");
+  assert.equal(status.sharedSelection, "Selected features (2) in Habitat");
   inspector.onCurrentObservationChange(observations[1], {
     position: 2, total: 2, canPrevious: true, canNext: false,
   });
