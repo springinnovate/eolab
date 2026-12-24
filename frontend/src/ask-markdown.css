@@ -20,9 +20,10 @@
     .ask-markdown sup button { min-width: 24px; min-height: 24px; }
 }
 .ask-markdown .ask-table { overflow-x: auto; margin: 9px 0 12px; }
-.ask-markdown table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.ask-markdown table { border-collapse: collapse; width: 100%; font-size: 13px; overflow-wrap: break-word; }
 .ask-markdown :is(th, td) { text-align: start; vertical-align: top; padding: 6px 8px; border: 1px solid var(--border-2); }
 .ask-markdown th { font-weight: 600; background: var(--surface-3); }
+.ask-markdown td:has(sup) { text-wrap: balance; }
 .ask-markdown blockquote {
     margin: 10px 0; padding-inline-start: 10px; border-inline-start: 3px solid var(--border-1); color: var(--text-2);
 }
