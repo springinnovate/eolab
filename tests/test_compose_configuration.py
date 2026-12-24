@@ -113,9 +113,11 @@ def test_local_data_has_one_writer_and_read_only_app_and_geoserver() -> None:
     } == {
         "app": f"{source}:ro",
         "geoserver": f"{source}:ro",
+        "processing-worker": f"{source}:ro",
+        "jobs": f"{source}:ro",
         "local-data-worker": f"{source}:rw",
     }
-    for name in ("app", "local-data-worker"):
+    for name in ("app", "processing-worker", "local-data-worker"):
         settings = services[name]["environment"]
         assert "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}" in settings
         assert "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}" in settings

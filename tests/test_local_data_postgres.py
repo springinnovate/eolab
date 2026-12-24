@@ -34,11 +34,14 @@ from eolab_app.catalog.geotiff import build_stac_item
 from eolab_app.local_data.store import MirrorStore, catalog_version
 from eolab_app.local_data.worker import MirrorWorker
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.processing.worker import ProcessingWorker
 from eolab_app.raster.catalog_contract import COG_MEDIA_TYPE
 from eolab_app.raster.local_data import LocalGeoTiff
 from eolab_app.raster.sources import MountedRasterResolver
+from eolab_jobs.job_notifications import PostgresJobWakeup
 from raster_fixture_support import write_source
-from raster_source_support import local_request_slots  # noqa: F401
+from raster_source_support import SOURCE, local_request_slots  # noqa: F401
+from test_model_runs_postgres import model_request, post_model_run, submit
 from test_processing_jobs import store  # noqa: F401
 from tests.app_support import GeoServerPublicationMock, mounted_geotiff_item
 from tests.catalog_support import RecordingCatalogDatabase, RecordingCatalogWriter
@@ -458,6 +461,102 @@ def test_scan_to_offline_pixel_and_admin_repair(
 
 
 @pytest.mark.parametrize(
+    "copy_state", ["pending", "stale", "while_queued", "before_startup"]
+)
+def test_processing_uses_the_current_catalog_copy(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    version_file_path: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    copy_state: str,
+) -> None:
+    """Calculate and download real pixels before and after the NAS goes offline.
+
+    Args:
+        mirror: Isolated copier, disposable database and mounted GeoTIFF.
+        version_file_path: Application build identifier.
+        tmp_path: Parent for private Processing outputs.
+        monkeypatch: Configure a single worker and replace the Catalog HTTP server.
+        copy_state: Whether and when a current local copy is available.
+    """
+    copier, db, source = mirror
+    item = _admit(copier, db, source)
+    expected = [[13, 35], [57, 79]]
+    if copy_state == "stale":
+        assert copier.run_once(db)
+        source.rename(tmp_path / "previous.tif")
+        write_source(
+            source,
+            numpy.array([[80, 70], [60, 50]], dtype="uint8"),
+            transform=from_origin(-1, 1, 1, 1),
+        )
+        item = _admit(copier, db, source)
+        expected = [[81, 71], [61, 51]]
+    elif copy_state == "before_startup":
+        assert copier.run_once(db)
+        source.parent.rename(tmp_path / "disconnected")
+    monkeypatch.setenv("PROCESSING_DATA_PATH", str(tmp_path / "outputs"))
+    monkeypatch.setenv("EOLAB_WORKER_COUNT", "1")
+    catalog = httpx2.MockTransport(lambda _: httpx2.Response(200, json=item))
+    app = application.create_app(version_file_path, catalog_transport=catalog)
+    with TestClient(app, base_url="https://testserver") as client:
+
+        async def calculate(
+            worker: ProcessingWorker,
+            wakeup: PostgresJobWakeup,
+            cleanup_lock: asyncio.Lock,
+        ) -> None:
+            """Submit a model after worker recovery and execute one queued run.
+
+            Args:
+                worker: Fully composed Processing worker.
+                wakeup: Unused notification channel for the production loop.
+                cleanup_lock: Unused lock for periodic cleanup.
+            """
+            body = model_request(
+                client,
+                "raster-calculator",
+                inputs={
+                    "area": {
+                        "kind": "selectedArea",
+                        "selectedBounds": {
+                            "west": -1, "south": -1, "east": 1, "north": 1
+                        },
+                    },
+                    "calculation": {
+                        "layers": [
+                            {"alias": "a", "source": SOURCE, "resampling": "nearest"}
+                        ],
+                        "expression": "a + 1",
+                        "grid": {"kind": "match", "alias": "a"},
+                    },
+                },
+            )
+            job = submit(client, body)
+            if copy_state == "while_queued":
+                assert copier.run_once(db)
+                source.parent.rename(tmp_path / "disconnected")
+            assert await worker.run_once()
+            base = f"/api/processing/jobs/{job['jobId']}"
+            ready = client.get(base).json()
+            assert ready["status"] == "ready", ready
+            assert client.get(base + "/invocation").json()["inputs"] == body["inputs"]
+            download = client.get(ready["result"]["url"])
+            assert download.status_code == 200
+            with rasterio.MemoryFile(download.content) as file, file.open() as output:
+                numpy.testing.assert_array_equal(output.read(1), expected)
+
+        async_client = httpx2.AsyncClient
+        monkeypatch.setattr(
+            application.httpx2,
+            "AsyncClient",
+            lambda **kwargs: async_client(transport=catalog, **kwargs),
+        )
+        monkeypatch.setattr(application, "serve_processing", calculate)
+        asyncio.run(application.run_processing_worker())
+
+
+@pytest.mark.parametrize(
     "failure", ["interrupted", "disk-full", "truncated", "offline"]
 )
 def test_transfer_failure_fallback_and_restart(
@@ -798,6 +897,14 @@ def test_http_download_and_analysis_respect_catalog_permissions(
             },
         )
         assert response.status_code == 403
+        body = model_request(
+            client,
+            inputs={
+                "raster": {"collectionId": item["collection"], "itemId": item["id"]},
+                "area": {"kind": "wholeRaster"},
+            },
+        )
+        assert post_model_run(client, body).status_code == 403
 
 
 def test_repair_preserves_a_newer_scan(
