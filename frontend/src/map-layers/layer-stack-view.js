@@ -299,7 +299,7 @@ export class MapLayerStackView {
         this.handlers = null;
         /** @type {{key:string,sourceIndex:number,targetIndex:number,pointerId:number}|null} */
         this.pointerDrag = null;
-        /** @type {{key:string,originIndex:number}|null} */
+        /** @type {{key:string,originIndex:number,setPickedUp:(pickedUp:boolean)=>void}|null} */
         this.keyboardDrag = null;
         /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,preview:HTMLSpanElement|null}>} Presentation-owned legend state and controls. */
         this.legends = new Map();
@@ -827,10 +827,6 @@ export class MapLayerStackView {
         row.classList.toggle("is-current", this.currentLayerKey === layer.key);
         if (layer.key === this.inspectedLayerKey) this.#markInspected(row);
         row.classList.toggle("is-just-added", !this.styleBrush && this.#addition?.key === layer.key);
-        row.classList.toggle(
-            "is-dragging",
-            this.keyboardDrag?.key === layer.key
-        );
         row.setAttribute("aria-label", accessibleName);
         const reorder = this.#buildReorderHandle(
             layer,
@@ -1738,18 +1734,27 @@ export class MapLayerStackView {
         handle.title = "Drag to reorder or press Space, use the arrow keys and press Space to drop.";
         handle.dataset.layerKey = layer.key;
         handle.dataset.layerAction = "reorder";
-        const keyboardPickedUp = this.keyboardDrag?.key === layer.key;
-        handle.setAttribute(
-            "aria-label",
-            `Reorder ${accessibleName}, position ${index + 1} of ` +
-            `${layerCount}. ${keyboardPickedUp
+        /**
+         * Show the keyboard action available at this handle's current position.
+         *
+         * @param {boolean} pickedUp Whether arrow keys move this layer.
+         * @return {void}
+         */
+        const setPickedUp = (pickedUp) => {
+            const instruction = pickedUp
                 ? "Use arrow keys to move, Space to drop, or Escape to cancel."
-                : "Press Space to pick up."}`
-        );
-        handle.setAttribute(
-            "aria-pressed",
-            String(keyboardPickedUp)
-        );
+                : "Press Space to pick up.";
+            handle.setAttribute(
+                "aria-label",
+                `Reorder ${accessibleName}, position ${index + 1} of ${layerCount}. ${instruction}`
+            );
+            handle.setAttribute("aria-pressed", String(pickedUp));
+            row.classList.toggle("is-dragging", pickedUp);
+        };
+        const keyboardPickedUp = this.keyboardDrag?.key === layer.key;
+        // A move replaces the button that must be released on drop or cancel.
+        if (keyboardPickedUp) this.keyboardDrag.setPickedUp = setPickedUp;
+        setPickedUp(keyboardPickedUp);
         handle.setAttribute(
             "aria-keyshortcuts",
             "Space Enter ArrowUp ArrowDown Escape"
@@ -1770,7 +1775,7 @@ export class MapLayerStackView {
             this.#finishPointerDrag(event, true, handle)
         );
         handle.addEventListener("keydown", (event) =>
-            this.#handleReorderKey(event, layer, index, layerCount, row, handle)
+            this.#handleReorderKey(event, layer, index, layerCount, setPickedUp)
         );
         this.#rememberFocusTarget(focusTargets, handle);
         return handle;
@@ -1789,7 +1794,7 @@ export class MapLayerStackView {
     #startPointerDrag(event, key, sourceIndex, row, handle) {
         if (event.button !== 0 || event.isPrimary === false) return;
         event.preventDefault();
-        this.keyboardDrag = null;
+        this.#endKeyboardDrag();
         this.pointerDrag = {
             key,
             sourceIndex,
@@ -1856,33 +1861,39 @@ export class MapLayerStackView {
     }
 
     /**
+     * Release the active keyboard handle without changing the layer order.
+     *
+     * @return {void}
+     */
+    #endKeyboardDrag() {
+        this.keyboardDrag?.setPickedUp(false);
+        this.keyboardDrag = null;
+    }
+
+    /**
      * Apply accessible pickup, move, drop, and cancel keyboard semantics.
      *
      * @param {KeyboardEvent} event Reorder-handle key event.
      * @param {Object} layer Layer presentation snapshot.
      * @param {number} index Current zero-based top-first position.
      * @param {number} layerCount Total retained layer count.
-     * @param {HTMLLIElement} row Owning rendered row.
-     * @param {HTMLButtonElement} handle Keyboard reorder handle.
+     * @param {(pickedUp:boolean)=>void} setPickedUp Update this row and its keyboard instructions.
      * @return {void}
      */
-    #handleReorderKey(event, layer, index, layerCount, row, handle) {
+    #handleReorderKey(event, layer, index, layerCount, setPickedUp) {
         const isToggle = event.key === " " || event.key === "Enter";
         const isActive = this.keyboardDrag?.key === layer.key;
         if (isToggle) {
             event.preventDefault();
+            this.#endKeyboardDrag();
             if (isActive) {
-                this.keyboardDrag = null;
-                row.classList.remove("is-dragging");
-                handle.setAttribute("aria-pressed", "false");
                 this.announceStatus(
                     `${layer.label} dropped at position ${index + 1} of ` +
                     `${layerCount}.`
                 );
             } else {
-                this.keyboardDrag = { key: layer.key, originIndex: index };
-                row.classList.add("is-dragging");
-                handle.setAttribute("aria-pressed", "true");
+                this.keyboardDrag = { key: layer.key, originIndex: index, setPickedUp };
+                setPickedUp(true);
                 this.setStatus(
                     `${layer.label} picked up at position ${index + 1} of ` +
                     `${layerCount}. Use Up and Down arrows, then Space to drop.`
@@ -1909,9 +1920,7 @@ export class MapLayerStackView {
             event.preventDefault();
             event.stopPropagation();
             const originIndex = this.keyboardDrag.originIndex;
-            this.keyboardDrag = null;
-            row.classList.remove("is-dragging");
-            handle.setAttribute("aria-pressed", "false");
+            this.#endKeyboardDrag();
             if (originIndex !== index) {
                 this.handlers?.onReorder(layer.key, originIndex);
             }
