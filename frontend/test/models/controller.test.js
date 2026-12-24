@@ -413,12 +413,17 @@ test("Raster calculator restores each saved raster by its own identity even when
     assert.deepEqual(capture(), calculation);
     assert.equal(h.controller.state.draft.sources.length, 2);
     assert.deepEqual(h.controller.state.draft.sources.map(source => source.label), ["Rainfall (2)", "Rainfall (1)"]);
+    const rows = view.setup.inputs.calculation.rows;
+    assert.equal(rows.get("a").label.textContent, "Rainfall (1)");
+    assert.equal(rows.get("b").label.textContent, "Rainfall (2)");
     assert.match(settings, /a = Rainfall \(1\)/);
     assert.match(settings, /b = Rainfall \(2\)/);
     h.context.rasters = [first, second, {...raster, label: "Rainfall (1)"}];
     h.controller.refreshMapLayers();
     assert.deepEqual(h.controller.state.draft.sources.map(source => source.label),
         ["Rainfall (2)", "Rainfall (3)", "Rainfall (1)"]);
+    assert.equal(rows.get("a").label.textContent, "Rainfall (2)");
+    assert.equal(rows.get("b").label.textContent, "Rainfall (3)");
     assert.deepEqual(capture(), calculation);
     h.context.rasters = [second];
     h.controller.refreshMapLayers();
@@ -446,7 +451,9 @@ test("Raster calculator assigns search results in choice order and resumes with 
     t.after(() => h.controller.destroy());
     const sources = ["june", "july", "august"].map(itemId => ({...raster, itemId,
         label: "Monthly precipitation anomaly for the lower floodplain in 2025 · " + itemId}));
-    h.context.rasters = sources;
+    const reference = {...sources[1], sourceName: sources[1].label, label: "Reference"};
+    const archive = {...reference, label: "Archive", visible: false};
+    h.context.rasters = [sources[0], reference, archive, sources[2]];
     h.context.viewportBounds = {west: -10, south: -5, east: 10, north: 5};
     await h.controller.open();
     h.controller.chooseModel(calculator);
@@ -459,9 +466,29 @@ test("Raster calculator assigns search results in choice order and resumes with 
     const editor = view.setup.inputs.calculation;
     editor.find.click();
     assert.equal(doc.activeElement, editor.search);
-    editor.search.value = "JU";
-    editor.search.dispatchEvent(new Event("input"));
-    const [june, july] = editor.matches.children;
+    /** Filter the live picker and return its result buttons in map order.
+     * @param {string} name Dataset or map layer name to look for.
+     * @return {HTMLButtonElement[]} Current results.
+     */
+    const search = name => {
+        editor.search.value = name;
+        editor.search.dispatchEvent(new Event("input"));
+        return editor.matches.children;
+    };
+    /** Verify that either copy and the dataset identify one July input.
+     * @return {void}
+     */
+    const checkJuly = () => {
+        for (const name of ["july", "Reference", "Archive"]) {
+            const matches = search(name);
+            assert.deepEqual(matches.map(button => button.value), [modelSourceKey(sources[1])], name);
+            assert.ok(previewText(matches[0]).includes(sources[1].label));
+            assert.ok(previewText(matches[0]).includes(name), "Show the matching name for " + name);
+            assert.match(previewText(matches[0]), /2 on map · 1 visible/);
+        }
+    };
+    checkJuly();
+    const [june, july] = search("JU");
     assert.equal(editor.matches.children.length, 2);
     july.click();
     june.click();
@@ -475,6 +502,44 @@ test("Raster calculator assigns search results in choice order and resumes with 
     editor.grid.value = "b";
     editor.grid.dispatchEvent(new Event("change"));
     h.controller.chooseArea("area", "viewport");
+    const row = editor.rows.get("a");
+    row.method.value = "bilinear";
+    row.method.dispatchEvent(new Event("change"));
+    /** Capture the calculation exactly as Run tool would submit it.
+     * @return {Object} Formula, grid and input rasters.
+     * @throws {Error} If the draft is incomplete or no longer eligible.
+     */
+    const capture = () => captureModelSubmission(h.controller.state.draft, "copy-check").inputs.calculation;
+    const before = capture();
+    assert.equal(before.layers[0].resampling, "bilinear");
+    assert.match(row.metadata.textContent, /2 on map · 1 visible/);
+    h.context.rasters = [sources[0], archive, reference, sources[2]];
+    h.controller.refreshMapLayers();
+    assert.equal(row.label.textContent, sources[1].label);
+    assert.equal(row.source.value, modelSourceKey(sources[1]));
+    assert.match(row.metadata.textContent, /2 on map · 1 visible/);
+    assert.equal(row.method.value, "bilinear");
+    assert.deepEqual(capture(), before);
+    editor.find.click();
+    checkJuly();
+    reference.label = "Baseline";
+    reference.visible = false;
+    h.controller.refreshMapLayers();
+    assert.equal(search("Reference").length, 0);
+    assert.equal(search("Baseline")[0].disabled, false);
+    assert.match(row.metadata.textContent, /2 on map · 0 visible/);
+    assert.deepEqual(capture(), before);
+    archive.visible = true;
+    h.controller.refreshMapLayers();
+    assert.match(row.metadata.textContent, /2 on map · 1 visible/);
+    h.context.rasters = [sources[0], archive, sources[2]];
+    h.controller.refreshMapLayers();
+    assert.equal(search("Baseline").length, 0);
+    assert.equal(search("july")[0].value, modelSourceKey(archive));
+    assert.equal(search("Archive")[0].value, modelSourceKey(archive));
+    assert.doesNotMatch(row.metadata.textContent, /2 on map|Hidden on map/);
+    assert.deepEqual(capture(), before);
+    editor.find.click();
     const visit = h.tabContext.setup;
     h.controller.setActive(false);
     h.context.rasters = [sources[2], {...sources[0], label: "June", visible: false}, sources[1]];

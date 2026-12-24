@@ -1889,6 +1889,7 @@ async function initializeCatalog(
             return {
                 rasters: layers.filter(layer => layer.capabilities?.modelInput)
                     .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible,
+                        sourceName: layer.sourceName && layer.sourceName + (layer.nameSuffix ?? ""),
                         ...analysisChoice(layer)})),
                 temporalDatasets: temporalDatasets(layers),
                 vectors: getModelVectorSources(),
