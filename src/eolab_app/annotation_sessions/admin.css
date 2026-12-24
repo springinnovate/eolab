@@ -109,7 +109,7 @@ main { width: 100%; max-width: 76rem; min-width: 0; padding: var(--space); }
 .page-heading { justify-content: space-between; gap: .8rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
 .actions { flex-wrap: wrap; gap: .65rem; }
 #overview-panel h2 { margin: 1.6rem 0 .85rem; }
-.summary, #records, #habitat-admin > section {
+.summary, #records, .storage-summary, #transfers, #habitat-admin > section {
   border-radius: .8rem;
   border: 1px solid var(--line);
   background: var(--paper);
@@ -166,6 +166,86 @@ tbody :is(th, td) { border-top: 1px solid var(--divider); }
 }
 .active { background: var(--good-bg); color: var(--good); }
 .active::before, .inactive::before { content: ""; width: .375rem; height: .375rem; border-radius: 50%; background: currentColor; }
+
+/* Overview and Local storage show the same Catalog and filesystem snapshot. */
+.storage-summary { overflow: hidden; }
+.storage-heading { padding: var(--inset); }
+.storage-heading, .sync-counts, #disk-usage, #scan-summary, #storage-alert, #failures li {
+  display: flex;
+  align-items: center;
+  gap: .5rem .9rem;
+  flex-wrap: wrap;
+}
+.storage-heading small { margin-left: auto; }
+#local-storage a { font-size: .92rem; font-weight: 600; text-decoration: none; }
+#local-storage a:hover, #toggle-failures:hover { text-decoration: underline; }
+#storage-status:not(:empty) { padding: 0 var(--inset) var(--inset); }
+#sync-empty, #disk-unavailable { margin-top: .9rem; }
+.storage-metrics {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: var(--inset);
+  padding: 0 var(--inset) var(--inset);
+  font-size: .91rem;
+  color: var(--muted);
+}
+.storage-metrics > div + div { padding-left: var(--inset); border-left: 1px solid var(--divider); }
+.storage-metrics :is(h3, strong) { color: var(--ink); }
+.storage-quantity { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .45rem; }
+.storage-quantity strong { font-size: 1.55rem; font-weight: 650; letter-spacing: -.035em; }
+#sync-totals, #disk-usage { margin-top: .55rem; }
+#disk-usage { flex-wrap: nowrap; }
+#sync-percent { font-size: 1.9rem; margin-right: .18rem; }
+#sync-progress {
+  display: block;
+  appearance: none;
+  width: 100%;
+  height: .65rem;
+  margin: .45rem 0 .65rem;
+  border: 0;
+  border-radius: 1rem;
+  background: var(--divider);
+  color: var(--primary);
+  overflow: hidden;
+}
+#sync-progress::-webkit-progress-bar { background: var(--divider); }
+#sync-progress::-webkit-progress-value { background: currentColor; border-radius: inherit; }
+#sync-progress::-moz-progress-bar { background: currentColor; border-radius: inherit; }
+.sync-counts, #scan-summary, #storage-alert { justify-content: space-between; }
+#disk-ring {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  flex: none;
+  width: clamp(4.5rem, 7vw, 5.25rem);
+  aspect-ratio: 1;
+  background: radial-gradient(closest-side, var(--paper) 78%, transparent 80%),
+    conic-gradient(var(--primary) var(--used), var(--divider) 0);
+  border-radius: 50%;
+  font-size: .8rem;
+}
+#disk-ring strong { font-size: 1.1rem; }
+#scan-summary, #storage-alert {
+  padding: .85rem var(--inset);
+  font-size: .91rem;
+}
+#scan-summary { background: var(--quiet); border-top: 1px solid var(--divider); color: var(--muted); }
+#last-scan { margin-left: .3rem; color: var(--ink); font-weight: 580; }
+#storage-alert {
+  background: light-dark(#fff6e6, #40301d);
+  color: light-dark(#874a0e, #ffd095);
+  border-top: 1px solid light-dark(#f2dec1, #665036);
+}
+#storage-alert strong { font-weight: 600; flex: 1 1 20rem; }
+#transfers { margin-top: 1.25rem; }
+#transfers :is(th, td) { padding-block: .85rem; }
+#transfers :is(th, td):not(:first-child) { text-align: right; width: 21%; }
+#transfers th small { display: inline; margin-left: .65rem; }
+#toggle-failures { padding: 0; margin-left: .65rem; min-height: auto; border: none; color: var(--link); }
+#failure-row td { background: var(--quiet); }
+#failures { padding: 0; margin: .5rem 0; }
+#failures li { padding-block: .25rem; font-size: .93rem; }
+#failures code { color: var(--muted); }
 
 /* A single modal keeps the selected record and its confirmation together. */
 dialog {
