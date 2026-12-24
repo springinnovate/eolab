@@ -101,6 +101,7 @@ export class MapInspectionController {
         for (const {button} of this.clickResults) button.addEventListener("click", this.onSummaryClick);
         this.collapseButton = documentContext.querySelector("#toggle-map-inspection-dock");
         this.expandButton = documentContext.querySelector("#open-map-tools");
+        this.foldedToolName = documentContext.querySelector("#folded-tool-name");
         this.histogram = documentContext.querySelector("#map-histogram-panel");
         this.filter = documentContext.querySelector("#vector-filter-panel");
         this.annotations = documentContext.querySelector("#annotations-panel");
@@ -1220,9 +1221,8 @@ export class MapInspectionController {
     }
 
     /**
-     * Present the directory or one task page and refresh the retained results listed on home.
-     * Passive results update labels
-     * without moving keyboard focus or changing the chosen foreground tool.
+     * Present the directory or one task page, its folded title and the retained results on home.
+     * Passive results update labels without moving keyboard focus or changing the chosen foreground tool.
      * Feature context follows the displayed inspection, including when it predates the latest click.
      *
      * @return {void}
@@ -1247,6 +1247,8 @@ export class MapInspectionController {
         if (heading && this.panShortcut.parentElement !== heading) heading.append(this.panShortcut);
         const panelLabel = home ? "Choose a tool" : tool?.label || this.taskPages.get(this.activeTool)?.querySelector?.("h2")?.textContent || "Map tools";
         this.root.setAttribute("aria-label", panelLabel);
+        this.foldedToolName.textContent = panelLabel;
+        this.expandButton.title = home ? "Show tools" : `Show tools · ${panelLabel}`;
         this.collapseButton.setAttribute("aria-expanded", String(!this.minimized));
         this.expandButton.setAttribute("aria-expanded", String(!this.minimized));
         const featureResult = this.clickResults.find(entry => entry.name === "feature");
