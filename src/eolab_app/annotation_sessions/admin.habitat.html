@@ -5,12 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Habitat cached inputs · EOLab administration</title>
   <link rel="stylesheet" href="/admin-eolab/admin.css">
+  <script type="module" src="/admin-eolab/admin.js"></script>
   <script type="module" src="/assets/habitat-admin.js"></script>
 </head>
 <body>
+<header class="site-header">
+  <span class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+    <path fill="#1865a6" d="M1 19 15 25 29 19v4l-14 6-14-6Z"/>
+    <path fill="#0a94c2" d="M1 13 15 19 29 13v4l-14 6-14-6Z"/>
+    <path fill="#146baa" d="m1 10 14-6 14 6-14 6Z"/>
+    <path fill="#eb9428" d="M4 9c2.5-6 11-9 17-5l-8 3-4-1Z"/>
+  </svg>EOLab</span>
+  <span class="product">Administration</span>
+  <span id="site"></span>
+  <a class="button" href="/">Open map</a>
+</header>
+<nav aria-label="Administration">
+  <div id="sections">
+    <a href="/admin-eolab#overview">Overview</a>
+    <span>Data and access</span>
+    <a href="/admin-eolab#keys">Catalog access keys</a>
+    <a href="/admin-eolab/habitat">Habitat inputs</a>
+    <span>Sharing</span>
+    <a href="/admin-eolab#maps">Published maps</a>
+    <a href="/admin-eolab#layers">Shared layers</a>
+  </div>
+</nav>
 <main>
-  <h1>Habitat cached inputs</h1>
-  <p><a href="/admin-eolab">Administration</a> · <a href="/">Open map</a></p>
+  <h1>Habitat inputs</h1>
   <p>Check and prepare Google Earth Engine inputs for selected areas without running a Habitat model.</p>
   <div id="habitat-admin"></div>
   <noscript>Enable JavaScript to check and prepare Habitat inputs.</noscript>
