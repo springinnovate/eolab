@@ -334,6 +334,18 @@ export class ModelsController {
             Object.values(model.inputs).every(supportsModelInput));
     }
 
+    /** Find tools offered by this map without navigating or selecting a setup.
+     * @param {string} query Text entered in the tool directory.
+     * @return {Promise<string[]>} Matching library names in display order.
+     * @throws {Error} If discovery failed and the directory cannot determine matches.
+     */
+    async findToolNames(query) {
+        if (this.allowedModelIds?.size === 0) return [];
+        if (!this.installedModels || this.libraryRead || this.state.libraryError) await this.loadLibrary();
+        if (this.state.libraryError) throw new Error(this.state.libraryError);
+        return this.view.findToolNames(this.state.library, query);
+    }
+
     /** Load installed recipes whose inputs this setup form can edit.
      * Other recipes remain available through the API and existing run history.
      * @return {Promise<void>}
