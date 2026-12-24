@@ -1438,11 +1438,27 @@ export function initializeRasterViewer(
         });
     }
 
-    /** Keep each available axis and fill missing positions in map order.
+    /** Return retained axis copies missing from the visible statistics candidates.
+     * A hidden copy keeps its role. Removing it or changing it to categories
+     * still makes that axis available for another continuous raster.
+     * @return {ReturnType<typeof createLayerSession>[]} Hidden raster sessions in X/Y order.
+     */
+    function hiddenComparisonLayers() {
+        if (!followsVisibleLayers || !bivariateMode.active) return [];
+        return [bivariateMode.xKey, bivariateMode.yKey]
+            .map(key => mapLayers.getRecord(key))
+            .filter(record => record && !record.entry.visible && record.adapter === rasterMapLayerAdapter &&
+                record.state.item.capabilities?.statistics !== false && record.state.appearanceMode !== "categorical" &&
+                !bivariateCandidates.includes(record.state))
+            .map(record => record.state);
+    }
+
+    /** Keep selected axes, including hidden copies, and fill missing positions in map order.
      * @return {string[]} Distinct continuous layer keys in X/Y order, or an empty list without a pair.
      */
     function comparisonAxisKeys() {
-        const eligible = bivariateCandidates.filter(layer => layer.appearanceMode !== "categorical").map(layer => layer.key);
+        const eligible = [...bivariateCandidates, ...hiddenComparisonLayers()]
+            .filter(layer => layer.appearanceMode !== "categorical").map(layer => layer.key);
         if (eligible.length < 2) return [];
         const [x, y] = bivariateMode.active ? [bivariateMode.xKey, bivariateMode.yKey] : preferredAxisKeys ?? [];
         const horizontal = eligible.includes(x) ? x : eligible.find(key => key !== y);
@@ -1461,14 +1477,15 @@ export function initializeRasterViewer(
         if (styleEditingEnabled) restoreOrdinaryRasterPresentation([bivariateMode.xKey, bivariateMode.yKey]);
         bivariatePercentiles.clear();
         bivariateMode.enter(keys);
-        if (styleEditingEnabled) onBivariateRenderingChange(keys);
+        if (styleEditingEnabled) onBivariateRenderingChange(getBivariatePairCandidates() ? keys : null);
         applyBivariatePresentation();
         pointSamplesController.synchronize(rasterPointSampleParticipants());
         void requestBivariateStatistics();
     }
 
-    /** Keep a valid comparison through layer changes and start only the needed 1D histograms.
-     * Renames and reordering update the choices without resampling a valid pair.
+    /** Keep the chosen comparison through visibility, name and order changes.
+     * Pause on a hidden axis, retaining the last completed sample and zoom.
+     * Resume an interrupted request only when both copies are visible again.
      * @return {void}
      */
     function syncVisibleLayers() {
@@ -1479,16 +1496,33 @@ export function initializeRasterViewer(
             if (bivariateMode.contains(entry.key) && state.label !== entry.label) pairLabelsChanged = true;
             state.label = entry.label;
         }
+        const wasPaused = bivariateMode.active && getBivariatePairCandidates() === null;
         followsVisibleLayers = true;
         bivariateCandidates = visibleStatisticsRecords().map(record => record.state);
-        let migratedPair = false;
+        let pairChanged = false;
         if (bivariateMode.active) {
             const keys = comparisonAxisKeys();
             if (!keys.length) {
                 leaveBivariateMode(null, false);
             } else if (keys[0] !== bivariateMode.xKey || keys[1] !== bivariateMode.yKey) {
                 changeBivariatePair(keys);
-                migratedPair = true;
+                pairChanged = true;
+            } else if (getBivariatePairCandidates() === null) {
+                if (!wasPaused) {
+                    cancelBivariateStyleUpdate();
+                    pairedStatisticsController.clear();
+                    if (styleEditingEnabled) {
+                        restoreOrdinaryRasterPresentation(keys);
+                        onBivariateRenderingChange(null);
+                    }
+                    pairChanged = true;
+                }
+            } else if (wasPaused) {
+                if (styleEditingEnabled) onBivariateRenderingChange(keys);
+                applyBivariatePresentation();
+                if (!bivariateStatistics) void requestBivariateStatistics();
+                renderRasterSamplingAreaControls();
+                pairChanged = true;
             } else if (pairLabelsChanged) {
                 const presentation = getBivariatePresentation();
                 controlsView.renderBivariateMode?.({active: true, ...presentation});
@@ -1519,7 +1553,7 @@ export function initializeRasterViewer(
         // Keep the ordinary analysis session on the first layer even when neither axis uses it.
         const primaryKey = bivariateCandidates[0]?.key ?? null;
         const primaryIsRetained = mapLayers.getRecord(primaryKey) !== null;
-        if (!migratedPair && signature === visibleHistogramSignature && activeLayerKey === primaryKey &&
+        if (!pairChanged && signature === visibleHistogramSignature && activeLayerKey === primaryKey &&
             (!primaryIsRetained || mapLayers.activeKey === primaryKey)) {
             renderLayerHistogramSummaries();
             pointSamplesController.synchronize(rasterPointSampleParticipants());
@@ -1555,7 +1589,7 @@ export function initializeRasterViewer(
         pointSamplesController.synchronize(rasterPointSampleParticipants());
         renderBivariateAvailability();
         refreshStyle();
-        if (migratedPair) renderLayerStack();
+        if (pairChanged) renderLayerStack();
     }
 
     /**
@@ -1614,7 +1648,10 @@ export function initializeRasterViewer(
      * @return {void}
      */
     function publishHistogramPresentation() {
-        if (pendingVectorSelection) { onHistogramChange(null); return; }
+        if (pendingVectorSelection || (bivariateMode.active && getBivariatePairCandidates() === null)) {
+            onHistogramChange(null);
+            return;
+        }
         const detached = activeDetachedRasterSession();
         const sessions = detached ? [detached] : followsVisibleLayers
             ? visibleRasterRecords().map(record => record.state)
@@ -2050,10 +2087,10 @@ export function initializeRasterViewer(
     }
 
     /**
-     * Return the two catalog candidates currently assigned to X and Y.
+     * Return the two available analysis sources currently assigned to X and Y.
      *
      * @return {{xCandidate:Object,yCandidate:Object}|null} Current pair or
-     * null when mode is inactive or its identities are no longer retained.
+     * null when the comparison is inactive, paused or missing either source.
      */
     function getBivariatePairCandidates() {
         if (!bivariateMode.active) return null;
@@ -2129,15 +2166,25 @@ export function initializeRasterViewer(
      */
     function renderBivariateAvailability(message = null) {
         const keys = comparisonAxisKeys();
-        const choices = bivariateCandidates.map(layer => ({
+        const hidden = hiddenComparisonLayers();
+        const choices = [...bivariateCandidates, ...hidden].map(layer => ({
             key: layer.key, label: layer.label, unit: getRasterBandDisplayUnit(layer.item),
             categorical: layer.appearanceMode === "categorical",
+            hidden: hidden.includes(layer),
         }));
-        const guidance = message ?? (!keys.length
+        let guidance = message ?? (!keys.length
             ? "Show two continuous rasters in Map layers to compare them in 2D."
             : !styleEditingEnabled
                 ? "Choose a raster for each axis. The map keeps its published colors."
                 : "Choose a raster for each axis. The map combines their colors at full opacity and temporarily hides other layers.");
+        if (hidden.length === 2) {
+            guidance = "Both axis layers are hidden. Show them to resume the comparison.";
+        } else if (hidden.length) {
+            const axis = hidden[0].key === bivariateMode.xKey ? "X" : "Y";
+            const action = choices.some(layer => !layer.categorical && !keys.includes(layer.key))
+                ? "Show it or choose another raster" : "Show it";
+            guidance = `${axis} axis layer “${hidden[0].label}” is hidden. ${action} to resume the comparison.`;
+        }
         controlsView.setBivariateAvailability?.(choices, keys, guidance);
     }
 
@@ -2203,9 +2250,10 @@ export function initializeRasterViewer(
      */
     async function requestBivariateStatistics() {
         if (!bivariateMode.active || pendingVectorSelection) return null;
-        const presentation = getBivariatePresentation();
         bivariateStatistics = null;
         controlsView.clearPairedStatistics?.();
+        if (getBivariatePairCandidates() === null) return null;
+        const presentation = getBivariatePresentation();
         return pairedStatisticsController.activate(
             {
                 xItem: presentation.xItem,
@@ -2450,7 +2498,7 @@ export function initializeRasterViewer(
                 };
             }
             const paired = bivariateMode.contains(record.entry.key);
-            const opacityLocked = styleEditingEnabled && paired;
+            const opacityLocked = styleEditingEnabled && paired && getBivariatePairCandidates() !== null;
             if (opacityLocked) {
                 const presentation = getBivariatePresentation();
                 presentationStyle = record.entry.key === bivariateMode.xKey
@@ -2637,7 +2685,7 @@ export function initializeRasterViewer(
          */
         visibilityChanged(record, visible) {
             if (!visible && followsVisibleLayers) cancelLayerHistogramRequest(record.state);
-            if (bivariateMode.contains(record.entry.key)) {
+            if (bivariateMode.contains(record.entry.key) && !followsVisibleLayers) {
                 applyBivariatePresentation();
             }
             if (activeLayerKey !== record.entry.key) {
@@ -3280,7 +3328,7 @@ export function initializeRasterViewer(
         if (bivariateMode.active) {
             const keys = [bivariateMode.xKey, bivariateMode.yKey];
             if (!enabled) restoreOrdinaryRasterPresentation(keys);
-            onBivariateRenderingChange(enabled ? keys : null);
+            onBivariateRenderingChange(enabled && getBivariatePairCandidates() ? keys : null);
             applyBivariatePresentation();
         }
         renderBivariateAvailability();
@@ -3791,12 +3839,13 @@ export function initializeRasterViewer(
         }
         renderRasterSamplingAreaControls();
         renderRasterSampleWindowGuidance("");
-        if (!canUseRasterMapInteractions()) return;
         if (bivariateMode.active) {
-            if (openHistogram) showHistogramWorkspace();
+            // A changed box invalidates the cached sample even while an axis is hidden.
+            if (openHistogram && canUseRasterMapInteractions()) showHistogramWorkspace();
             requestBivariateStatistics();
             return;
         }
+        if (!canUseRasterMapInteractions()) return;
         if (enteringComparison) {
             enterBivariateMode();
             return;
@@ -4450,6 +4499,13 @@ export function initializeRasterViewer(
             preferredAxisKeys = keys;
             renderBivariateAvailability();
         }
+    }
+
+    /** Show only the hidden copies still assigned to the comparison.
+     * @return {void}
+     */
+    function showBivariateLayers() {
+        for (const layer of hiddenComparisonLayers()) mapLayers.setVisible(layer.key, true);
     }
 
     /**
@@ -5537,6 +5593,7 @@ export function initializeRasterViewer(
         onSampleWindowNumberChange: handleSampleWindowNumberChange,
         onBivariateModeChange: handleBivariateModeChange,
         onBivariateAxisChange: handleBivariateAxisChange,
+        onShowBivariateLayers: showBivariateLayers,
         onBivariatePaletteChange: handleBivariatePaletteChange,
         onBivariateSwapAxes: handleBivariateSwapAxes,
         onBivariatePercentileInput: handleBivariatePercentileInput,

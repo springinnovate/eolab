@@ -41,6 +41,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * @property {(mode: string) => void} onBivariateModeChange Changes explicit
  * overlay/bivariate mode.
  * @property {(axis:"x"|"y",key:string) => void} onBivariateAxisChange Choose a layer for one axis, keeping the other axis and sampling area.
+ * @property {()=>void} onShowBivariateLayers Show the hidden map copies assigned to the paused comparison.
  * @property {(paletteName: string) => void} onBivariatePaletteChange Changes
  * the coordinated two-axis palette.
  * @property {() => Promise<Object|null>} onBivariateSwapAxes Return the statistics for the swapped reference grid, or null if unavailable.
