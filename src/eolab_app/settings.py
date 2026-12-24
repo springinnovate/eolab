@@ -73,29 +73,31 @@ def local_data_from_environment() -> Path | None:
 
 @dataclass(frozen=True)
 class LocalDataWorkerSettings:
-    """Provide only the filesystem settings required by the copy worker.
+    """Provide the copy worker's storage locations and optional transfer rate.
 
     Attributes:
         mount: Read-only source root.
         root: Dedicated writable destination.
         directories: Configured directories relative to the source root.
         check_file: Required relative file on the NAS.
+        bandwidth_mib_per_sec: Background copy limit in MiB/s, or None for unlimited.
     """
 
     mount: Path
     root: Path
     directories: tuple[Path, ...]
     check_file: str
+    bandwidth_mib_per_sec: int | None
 
 
 def load_local_data_worker_settings() -> LocalDataWorkerSettings | None:
-    """Load storage settings without requiring application or rendering credentials.
+    """Load storage and bandwidth settings only when local copying is enabled.
 
     Returns:
         The validated worker settings, or None for a NAS-only deployment.
 
     Raises:
-        ValueError: If the mounts, check file or relative folders are unsafe.
+        ValueError: If the mounts, check file, relative folders or copy rate are invalid.
         KeyError: If a required source setting is missing.
     """
     root = local_data_from_environment()
@@ -104,8 +106,23 @@ def load_local_data_worker_settings() -> LocalDataWorkerSettings | None:
     mount = Path(os.environ["SCAN_MOUNT_PATH"])
     directories = scan_directories_from_environment()
     validate_scan_directories(mount, directories, check_filesystem=False)
+    raw_bandwidth = os.environ.get("LOCAL_DATA_BANDWIDTH_MIB_PER_SEC", "")
+    bandwidth_mib_per_sec = None
+    if raw_bandwidth:
+        # rsync stores --bwlimit as a signed 32-bit count of KiB per second.
+        maximum = (2**31 - 1) // 1024
+        message = (
+            "EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC must be empty or a whole "
+            f"number from 1 to {maximum} MiB/s"
+        )
+        try:
+            bandwidth_mib_per_sec = int(raw_bandwidth)
+        except ValueError:
+            raise ValueError(message) from None
+        if not raw_bandwidth.isdecimal() or not 1 <= bandwidth_mib_per_sec <= maximum:
+            raise ValueError(message)
     return LocalDataWorkerSettings(
-        mount, root, directories, os.environ["SCAN_CHECK_FILE"]
+        mount, root, directories, os.environ["SCAN_CHECK_FILE"], bandwidth_mib_per_sec
     )
 
 

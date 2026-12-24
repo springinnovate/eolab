@@ -192,6 +192,7 @@ services:
       - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
       - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
       - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
+      - "LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=${EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC:-}"
     volumes:
       - type: bind
         source: ${EOLAB_SCAN_MOUNT_PATH}

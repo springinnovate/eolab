@@ -1414,7 +1414,7 @@ def create_app(
 
 
 def run_local_data_worker() -> None:
-    """Compose the optional copy worker without starting HTTP or GeoServer.
+    """Start the local copy worker with this deployment's optional bandwidth limit.
 
     Raises:
         ValueError: If storage settings are invalid.
@@ -1426,6 +1426,7 @@ def run_local_data_worker() -> None:
             MirrorStore(settings.mount, settings.root),
             settings.directories,
             settings.check_file,
+            bandwidth_mib_per_sec=settings.bandwidth_mib_per_sec,
         ).run()
 
 

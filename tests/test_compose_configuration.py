@@ -102,7 +102,7 @@ def test_scan_paths_share_one_read_only_deployment_mount() -> None:
 
 
 def test_local_data_has_one_writer_and_read_only_app_and_geoserver() -> None:
-    """Let only the copy worker write files and share them read-only with map readers."""
+    """Give only the copy worker write access and the optional bandwidth limit."""
     services = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))["services"]
     source = "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data"
     assert {
@@ -121,6 +121,19 @@ def test_local_data_has_one_writer_and_read_only_app_and_geoserver() -> None:
         assert "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}" in settings
         assert "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}" in settings
         assert "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}" in settings
+    assert [
+        (name, entry)
+        for name, service in services.items()
+        for entry in service.get("environment", ())
+        if "LOCAL_DATA_BANDWIDTH_MIB_PER_SEC" in entry
+    ] == [
+        (
+            "local-data-worker",
+            "LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=${EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC:-}",
+        )
+    ]
+    example = ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines()
+    assert "EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=" in example
 
 
 def test_jobs_reads_generated_results_from_the_shared_read_only_volume() -> None:
