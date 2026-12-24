@@ -175,6 +175,7 @@ class ProcessingWorkerSettings:
         processing_data_path: Absolute private writable artifact volume.
         vector_upload_data_path: Absolute read-only upload volume containing retained inputs.
         habitat_earth_engine: Optional Habitat-only connection and persistent cache.
+        local_data_path: Optional read-only mount for synchronized GeoTIFFs.
     """
 
     catalog_internal_url: str
@@ -182,6 +183,7 @@ class ProcessingWorkerSettings:
     processing_data_path: Path
     vector_upload_data_path: Path
     habitat_earth_engine: HabitatEarthEngineRuntime | None = None
+    local_data_path: Path | None = None
 
     def __post_init__(self) -> None:
         """Require a catalog URL and absolute source and result-storage paths.
@@ -230,6 +232,7 @@ def load_processing_worker_settings() -> ProcessingWorkerSettings:
             "VECTOR_UPLOAD_DATA_PATH", str(Path("/vector-uploads").absolute())
         )),
         habitat_earth_engine=habitat,
+        local_data_path=local_data_from_environment(),
     )
 
 

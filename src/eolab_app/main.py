@@ -194,6 +194,8 @@ from eolab_app.local_data.worker import MirrorWorker
 from eolab_app.routes.local_data import create_local_data_router
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
+    ProcessingWorkerSettings,
+    Settings,
     load_local_data_worker_settings,
     load_settings,
     load_processing_worker_settings,
@@ -250,6 +252,26 @@ JOBS_EXECUTOR_OPERATIONS: tuple[str, ...] = (
     "vector.parcel-rows.v1",
     "vector.parcel-lookup.v1",
 )
+
+
+def _processing_artifacts(
+    settings: Settings | ProcessingWorkerSettings,
+) -> LocalJobArtifacts:
+    """Keep private Processing results separate from both Catalog input roots.
+
+    Args:
+        settings: Storage configuration for the app or Processing worker.
+
+    Returns:
+        Artifact storage for reading or publishing job results.
+
+    Raises:
+        ValueError: If the results directory overlaps application or input files.
+    """
+    forbidden: tuple[Path, ...] = (Path.cwd(), settings.scan_mount_path)
+    if settings.local_data_path is not None:
+        forbidden += (settings.local_data_path,)
+    return LocalJobArtifacts(settings.processing_data_path, forbidden)
 
 
 def create_app(
@@ -496,14 +518,11 @@ def create_app(
     )
     processing_service = ProcessingService(
         processing_store,
-        LocalJobArtifacts(
-            app_global_configuration.processing_data_path,
-            (Path.cwd(), app_global_configuration.scan_mount_path),
-        ),
+        _processing_artifacts(app_global_configuration),
         subject_grants=subject_grants,
         catalog_lookup=lookup_item,
         changes=processing_events,
-        model_authorizer=nas_authorizer,
+        model_authorizer=raster_source_authorizer,
         uploads=vector_uploads,
         upload_storage=upload_storage,
         pins=pins,
@@ -1450,9 +1469,7 @@ async def run_processing_worker() -> None:
     worker_masks = configured_worker_cpu_masks(limits.worker_count)
     if worker_masks:
         asyncio.get_running_loop().set_default_executor(WorkerThreadPool())
-    artifacts = LocalJobArtifacts(
-        settings.processing_data_path, (Path.cwd(), settings.scan_mount_path)
-    )
+    artifacts = _processing_artifacts(settings)
     artifacts.initialize()
     jobs = PostgresJobStore(limits)
     async with httpx2.AsyncClient(timeout=10) as client, AsyncExitStack() as lifecycle:
@@ -1460,7 +1477,9 @@ async def run_processing_worker() -> None:
         jobs.open()
         authorizer = CatalogRasterSourceAuthorizer(
             StacRasterCatalog(client, settings.catalog_internal_url),
-            MountedRasterResolver(settings.scan_mount_path),
+            MountedRasterResolver(
+                settings.scan_mount_path, local_data_path=settings.local_data_path
+            ),
         )
         areas = VectorSamplingService(
             StacVectorCatalog(client, settings.catalog_internal_url),

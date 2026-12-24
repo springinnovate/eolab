@@ -197,6 +197,8 @@ For the [Nairobi runoff comparison](#modeling-platform), the agent recommends Hy
 
 You can also ask who can open a file in **Your uploads** or what a shared map reveals. AskEO sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
 
+If AskEO confirms that you no longer have access, it clears this tab’s conversation and draft. If it cannot check access, choose **Check access again** to continue where you left off.
+
 ## Deploy EOLab
 
 We use [Coolify](https://coolify.io/docs/applications/builds/docker-compose) to run [Docker Compose](docker-compose.yml) and [Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) for DNS. Fill in the brackets and paste this prompt into an AI assistant with access to the repository.
@@ -233,7 +235,9 @@ With protection enabled, the app can start and search the saved Catalog while sc
 
 **Limit background copies.** Set `EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=50` to limit background copies to 50 MiB/s on average. Short bursts can exceed the limit. Use a whole number from 1 to 2,097,151 or leave it unset or empty for unlimited copying. Only the copy worker reads this setting at startup. When Resilience and Test share a directory, each worker uses its own limit during its turn. Set the same value on both for a consistent limit.
 
-After deployment, the worker checks the saved Catalog and copies one file at a time. New scans queue files as batches are saved. For standalone GeoTIFFs and COGs, GeoServer, analysis and authorized downloads use complete copies of the current version even during an outage. They use the NAS while a copy is missing or incomplete. Open map layers switch on their next uncached request. GeoServer needs read access to both mounts. Scans, Processing and multi-file datasets still require the NAS. Removing an item from the Catalog stops access to its copy. Old copies stay on disk.
+After deployment, the worker checks the saved Catalog and copies one file at a time. New scans queue files as batches are saved. For standalone GeoTIFFs and COGs, GeoServer, analysis, Processing and authorized downloads use complete copies of the current version even during an outage. They use the NAS while a copy is missing or incomplete. Open map layers switch on their next uncached request. GeoServer needs read access to both mounts.
+
+Processing checks for a local copy when you submit a model and again when the worker opens the input. A copy that finishes while a job waits can serve that job. Scans, vector jobs, multi-file datasets and temporal observations still require the NAS. Removing an item from the Catalog stops access to its copy. Old copies stay on disk.
 
 Adding a raster to the map moves its pending copy ahead of ordinary transfers in that deployment. The worker finishes the current file first, then favors the most recently added rasters. After three priority transfers it takes the oldest eligible file so the rest of the Catalog keeps syncing. Repeated additions share one copy and keep the existing retry delay.
 
