@@ -3389,13 +3389,14 @@ async function initializeCatalog(
             });
             return undo;
         },
-        openReference: async (ref, button, action) => {
+        openReference: async (ref, button, action, context) => {
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
-                const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
-                if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-                selectCatalogItem(item, null, () => button, "AskEO");
-                return;
+                const identity = {collection: ref.collection, id: ref.id};
+                return catalogPaneControls.openAfterLookup(context, signal => catalogItemClient.get(identity, signal), item => {
+                    if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
+                    selectCatalogItem(item, null, () => button, "AskEO");
+                });
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
                 await models.openRecipeVersion(ref.id, ref.version);

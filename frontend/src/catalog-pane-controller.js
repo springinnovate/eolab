@@ -21,6 +21,7 @@
  * @param {(title:string|null)=>void} setTitle Publish the retained title to Open views, or null after dismissal.
  * @param {()=>void} showMapPanel Restore the originating list before revealing details and focusing its heading.
  * @returns {{showInspector:(visit:DetailsVisit,related?:boolean)=>AbortSignal,
+ * openAfterLookup:(context:AbortSignal,read:(signal:AbortSignal)=>Promise<Object>,open:(item:Object)=>void)=>Promise<void>,
  * close:(moveFocus?:boolean)=>void, suspend:()=>void, closeCatalogResult:()=>void, refreshAccess:(previous:Object|null)=>Promise<void>|undefined,
  * refreshLayer:(layers:import("./map-layers/layer-stack-view.js").MapLayerStackSnapshot[])=>void}} Inspector lifecycle.
  */
@@ -39,6 +40,8 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
     let parentScroll = 0;
     /** @type {AbortController|null} */
     let request = null;
+    /** @type {AbortController|null} Pending navigation, separate from reads for the displayed visit. */
+    let lookup = null;
 
     /** Update the subject without replacing the workbench controls. @return {void} */
     function updateHeading() {
@@ -99,6 +102,7 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
      * @return {void}
      */
     function close(moveFocus = false) {
+        lookup?.abort();
         if (!current) return;
         const origin = parent ?? current;
         suspend();
@@ -118,6 +122,7 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
      */
     function back() {
         if (!parent) return close(true);
+        lookup?.abort();
         const source = current;
         current = parent;
         parent = null;
@@ -140,12 +145,35 @@ export function initializeCatalogPaneControls(doc, setTitle, showMapPanel) {
     doc.querySelector("#close-open-details").addEventListener("click", () => close());
 
     return {
+        /** Open the chosen dataset only if no newer visit or map has superseded the lookup.
+         * @param {AbortSignal} context Cancel when the originating context ends.
+         * @param {(signal:AbortSignal)=>Promise<Object>} read Retrieve the authoritative Catalog Item.
+         * @param {(item:Object)=>void} open Select the Item and retain the originating control for Back.
+         * @returns {Promise<void>} Completion after opening the dataset or abandoning an obsolete request.
+         * @throws {Error} If the current lookup or selection fails.
+         */
+        async openAfterLookup(context, read, open) {
+            lookup?.abort();
+            const pending = new AbortController();
+            lookup = pending;
+            const signal = AbortSignal.any([context, pending.signal]);
+            let item;
+            try { item = await read(signal); }
+            catch (error) {
+                if (!signal.aborted) throw error;
+                return;
+            } finally {
+                if (lookup === pending) lookup = null;
+            }
+            if (!signal.aborted) open(item);
+        },
         /** Show one copy or dataset. A related source keeps its originating copy mounted in memory.
          * @param {DetailsVisit} visit New subject.
          * @param {boolean} [related=false] Open a dataset from the inspected layer.
          * @returns {AbortSignal} Cancel pending reads on dismissal or replacement.
          */
         showInspector(visit, related = false) {
+            lookup?.abort();
             if (related && current?.layerKey) {
                 parent = current;
                 parentScroll = body.scrollTop;
