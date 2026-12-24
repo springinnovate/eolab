@@ -2907,9 +2907,10 @@ async function initializeCatalog(
      * @param {string} destination Name of the return surface.
      * @param {boolean} related Keep the original layer details behind the source.
      * @param {boolean} catalogActions Offer the selected Item's authorized map actions.
+     * @param {(visible:boolean)=>void} [onVisibility] Coordinate space with the originating window while reading.
      * @returns {void}
      */
-    function inspectDataset(item, opener, destination, related, catalogActions) {
+    function inspectDataset(item, opener, destination, related, catalogActions, onVisibility) {
         const presentation = sourceActions.describe(item);
         let current = item;
         let revision = 0;
@@ -2926,7 +2927,7 @@ async function initializeCatalog(
         const signal = catalogPaneControls.showInspector({
             title: presentation.filename,
             context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
-            content, destination, opener, catalogActions, refreshAccess,
+            content, destination, opener, catalogActions, refreshAccess, onVisibility,
             fromCatalog: catalogActions && catalogState.selectedFromResult,
         }, related);
         // A retained map copy can predate the last change to this browser's keys.
@@ -2975,9 +2976,10 @@ async function initializeCatalog(
      * Defaults to the matching Catalog result after any search refresh.
      * @param {string} [destination] Name the surface that will regain focus on Back.
      * @param {boolean} [related=false] Keep the parent layer while following a provenance link.
+     * @param {(visible:boolean)=>void} [onVisibility] Notify the originating window when this visit appears or hides.
      * @return {void}
      */
-    function selectCatalogItem(item, requestedButton = null, opener = () => catalogState.selectedButton, destination = "Catalog", related = false) {
+    function selectCatalogItem(item, requestedButton = null, opener = () => catalogState.selectedButton, destination = "Catalog", related = false, onVisibility) {
         catalogMapActions.applyAssessment(item);
         const itemButton = requestedButton ??
             catalogState.resultViews.get(getCatalogItemKey(item))?.detailsButton ?? null;
@@ -3000,7 +3002,7 @@ async function initializeCatalog(
             rasterVisualization.activateAnalysis(item);
         }
         updateCatalogMapAction(item);
-        inspectDataset(item, opener, destination, related, true);
+        inspectDataset(item, opener, destination, related, true, onVisibility);
     }
 
     /** Open Map layers at a retained Catalog view without changing its visibility.
@@ -3392,10 +3394,13 @@ async function initializeCatalog(
         openReference: async (ref, button, action, context) => {
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
+                const restoreReading = askPanel.captureReference(button);
                 const identity = {collection: ref.collection, id: ref.id};
                 return catalogPaneControls.openAfterLookup(context, signal => catalogItemClient.get(identity, signal), item => {
                     if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-                    selectCatalogItem(item, null, () => button, "AskEO");
+                    selectCatalogItem(item, null,
+                        () => button.isConnected && askWindow.restore() ? restoreReading() : null, "AskEO", false,
+                        visible => askWindow.setObstruction(visible ? document.querySelector("#catalog-item-inspector") : null));
                 });
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {

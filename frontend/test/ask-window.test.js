@@ -4,6 +4,7 @@ import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
 import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeAskWindow} from "../src/ask-window.js";
+import {initializeCatalogPaneControls} from "../src/catalog-pane-controller.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 import {createFakeResizeObservers} from "../test-support/raster/fakes.js";
 
@@ -129,6 +130,59 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     launcher.click();
     assert.equal(panel.matches(":popover-open"),false);
     assert.equal(instances[0].disconnected,true);
+});
+
+test("a cited dataset has room to read and Back restores the same control after either kind of minimization", () => {
+    const doc = new FakeRasterControlDocument();
+    const {ResizeObserver} = createFakeResizeObservers();
+    const view = Object.assign(new EventTarget(), {innerWidth:960, innerHeight:600, ResizeObserver});
+    doc.defaultView = view;
+    const get = id => doc.querySelector("#" + id);
+    const panel = get("ask-eolab-page"), inspector = get("catalog-item-inspector");
+    const leftPanel = get("control-panel"), dock = get("map-inspection");
+    leftPanel.getBoundingClientRect = () => ({right:310, width:310, bottom:530});
+    dock.getBoundingClientRect = () => ({width:0});
+    inspector.hidden = get("ask-restore").hidden = true;
+    inspector.getBoundingClientRect = () => ({left:310, right:630, top:45, bottom:560});
+    const citation = doc.createElement("button");
+    citation.isConnected = true;
+    panel.append(citation);
+    const controls = initializeAskWindow(doc, {leftPanel, dock,
+        onLaunch:() => {}, onActiveChange:() => {}, returnFocus:() => {}});
+    const details = initializeCatalogPaneControls(doc, () => {}, () => {});
+    get("open-ask-eolab").click();
+    controls.expandForAnswer();
+    for (const width of [960, 1024, 1366, 1920]) {
+        view.innerWidth = width;
+        view.dispatchEvent(new Event("resize"));
+        const original = panel.style.left;
+        details.showInspector({
+            title:"Rainfall", context:"Dataset details", content:doc.createElement("div"), destination:"AskEO",
+            opener:() => controls.restore() ? citation : null,
+            onVisibility:visible => controls.setObstruction(visible ? inspector : null),
+        });
+        assert.equal(doc.activeElement, get("catalog-inspector-heading"));
+        assert.equal(panel.matches(":popover-open"), width >= 1366);
+        if (width >= 1366) {
+            assert.ok(parseInt(panel.style.left) >= 630);
+            if (width === 1366) get("ask-minimize").click();
+            if (width === 1920) {
+                view.innerWidth = 1024;
+                view.dispatchEvent(new Event("resize"));
+                assert.equal(panel.matches(":popover-open"), false);
+                assert.equal(doc.activeElement, get("catalog-inspector-heading"));
+                view.innerWidth = width;
+            }
+        }
+        get("catalog-details-back").click();
+        assert.equal(panel.matches(":popover-open"), true);
+        assert.equal(get("ask-restore").hidden, true);
+        assert.equal(doc.activeElement, citation);
+        assert.equal(panel.style.left, original);
+    }
+    controls.close();
+    assert.equal(controls.restore(), false);
+    controls.destroy();
 });
 
 test("the first accepted question expands within the map gap and later questions keep the chosen size", async () => {
