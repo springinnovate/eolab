@@ -160,7 +160,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         updateControls();
     }
 
-    /** Show key management and the question form only with access, and show Cancel during a request.
+    /** Keep Cancel reachable during a pending request. Only allow key management and new questions with access.
      * @returns {void}
      */
     function updateControls() {
@@ -168,7 +168,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         const authorized = accessState === "allowed";
         greeting.hidden = !authorized || !empty;
         transcript.hidden = answerNav.hidden = empty;
-        form.hidden = !authorized;
+        form.hidden = !authorized && !pending;
         manageKeys.hidden = !authorized;
         send.hidden = send.disabled = Boolean(pending);
         question.readOnly = Boolean(pending);
@@ -178,6 +178,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
     }
 
     /** Refresh key entry and the question form when AskEO opens or this browser's keys change.
+     * Retire a failed check's message on recovery, even while a question is still running.
      * @returns {Promise<AskAccess|null>} The server's decision, or null for an inactive panel, superseded check or failed request.
      */
     async function refreshAccess() {
@@ -191,10 +192,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             const access = await response.json();
             if (read.signal.aborted) return null;
             const authorized = access.enabled && access.authorized;
+            const recovering = accessState === "unknown";
             setAccessState(!access.enabled ? "disabled" : authorized ? "allowed" : "denied");
             enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
-            if (!pending) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
+            if (!pending || recovering) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
                 authorized ? "" : "AskEO requires an access key.";
             return access;
         } catch (error) {
@@ -487,6 +489,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
     /** Stream a reply and offer or apply its verified datasets only after completion.
      * Keep only the last six completed exchanges for follow-ups.
      * Restore the original draft for retry if the question fails or is cancelled.
+     * Keep the access recovery message until a failed check succeeds or returns a denial.
      * @param {SubmitEvent} event Native form submission.
      * @returns {Promise<void>}
      */
@@ -564,7 +567,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             });
             if (history.length > maxHistoryMessages) history.splice(0, 2);
             context.textContent = "";
-            status.textContent = "";
+            if (accessState === "allowed") status.textContent = "";
             navigation.finish();
         } catch (error) {
             if (pending !== turn) return;
@@ -577,7 +580,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
                 if (error.message) status.textContent = error.message;
                 return;
             }
-            status.textContent = turn.signal.aborted ? "Question cancelled." :
+            if (accessState === "allowed") status.textContent = turn.signal.aborted ? "Question cancelled." :
                 error.status && error.message ? error.message : retryQuestion;
         } finally {
             if (pending === turn) {

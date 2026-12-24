@@ -469,6 +469,59 @@ test("a failed check keeps the draft and open matches until confirmed access los
     assert.equal(get("ask-transcript").children.length, 0);
 });
 
+for (const outcome of ["retry", "cancel", "answer", "failure"]) {
+    test(`a failed access check keeps Cancel available and recovery guidance current through ${outcome}`, async context => {
+        const doc = new FakeRasterControlDocument();
+        const get = id => doc.querySelector("#ask-" + id);
+        const reply = Promise.withResolvers();
+        let checkFails = false;
+        const panel = initializeAskPanel(doc, {
+            workspace: () => ({catalog:true,layers:[]}),
+            request: async (url, {signal}) => {
+                if (url.endsWith("/status")) return checkFails
+                    ? new Response(null, {status:503}) : Response.json({enabled:true,authorized:true});
+                signal.addEventListener("abort", () => reply.reject(signal.reason), {once:true});
+                return reply.promise;
+            },
+        });
+        context.after(() => panel.destroy());
+        panel.setActive(true);
+        await nextEvent();
+        get("question").value = "Where did it rain?";
+        get("form").dispatchEvent(new Event("submit", {cancelable:true}));
+        checkFails = true;
+        await panel.refreshAccess();
+        assert.equal(get("form").hidden, false, "Cancel is inside the form");
+        assert.equal(get("cancel").hidden, false);
+        assert.equal(get("question").readOnly, true);
+        assert.equal(get("send").disabled, true);
+        assert.equal(get("manage-keys").hidden, true);
+        assert.equal(get("retry").hidden, false);
+        if (outcome === "retry") {
+            checkFails = false;
+            get("retry").click();
+            await nextEvent();
+            assert.equal(get("status").textContent, "");
+            assert.equal(get("retry").hidden, true);
+            assert.equal(get("form").getAttribute("aria-busy"), "true");
+        }
+        if (outcome === "cancel") get("cancel").click();
+        else reply.resolve(outcome === "failure" ? new Response(null, {status:503})
+            : new Response('{"type":"done","answer":"Near the coast.","references":[]}\n'));
+        await nextEvent();
+        assert.equal(get("form").getAttribute("aria-busy"), "false");
+        assert.equal(get("form").hidden, checkFails);
+        if (checkFails) {
+            assert.match(get("status").textContent, /check AskEO access/);
+            checkFails = false;
+            get("retry").click();
+            await nextEvent();
+        }
+        assert.equal(get("form").hidden, false);
+        assert.equal(get("question").value, ["cancel", "failure"].includes(outcome) ? "Where did it rain?" : "");
+    });
+}
+
 test("denial interrupts an in-flight question even if a late reply arrives after regrant", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
