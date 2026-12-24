@@ -82,11 +82,14 @@ class MirrorWorker:
         store: Local destination and this deployment's independent work queue.
         directories: Configured scan directories relative to the NAS mount.
         check_file: Required read-only check path on the same mount.
+        bandwidth_mib_per_sec: Limit for this worker's rsync transfers in MiB/s.
+            None leaves copies unlimited.
     """
 
     store: MirrorStore
     directories: tuple[Path, ...]
     check_file: str
+    bandwidth_mib_per_sec: int | None = None
 
     def run(self) -> None:
         """Process transfers until shutdown or loss of the database session.
@@ -272,7 +275,7 @@ class MirrorWorker:
     def _copy(
         self, db: psycopg.Connection, item_id: str, version: LocalGeoTiff
     ) -> None:
-        """Admit the source, stage bytes privately, then publish the current version.
+        """Stage the admitted file at this worker's rate and publish it if still current.
 
         Args:
             db: Session owning the transfer queue.
@@ -317,10 +320,11 @@ class MirrorWorker:
         with stage.open("xb"):
             pass
         try:
-            subprocess.run(
-                ["rsync", "--inplace", "--ignore-times", "--", str(source), str(stage)],
-                check=True,
-            )
+            command = ["rsync", "--inplace", "--ignore-times"]
+            if self.bandwidth_mib_per_sec is not None:
+                command.append(f"--bwlimit={self.bandwidth_mib_per_sec * 1024}")
+            command.extend(["--", str(source), str(stage)])
+            subprocess.run(command, check=True)
             if stage.stat().st_size != version.identity.size_bytes:
                 raise OSError("Incomplete transfer")
             with db.transaction():

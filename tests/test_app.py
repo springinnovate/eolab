@@ -1705,7 +1705,7 @@ def test_local_data_requires_check_file_and_separate_roots(
 def test_local_data_worker_receives_only_validated_storage_settings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Start the worker through application composition without web credentials.
+    """Pass the optional rate only to an enabled copy worker at startup.
 
     Args:
         monkeypatch: Replace only the long-running loop and deployment settings.
@@ -1714,9 +1714,13 @@ def test_local_data_worker_receives_only_validated_storage_settings(
     from eolab_app.local_data.worker import MirrorWorker
 
     workers: list[MirrorWorker] = []
-    monkeypatch.setenv("LOCAL_DATA_PATH", "")
-    application_module.run_local_data_worker()
     monkeypatch.setattr(MirrorWorker, "run", lambda worker: workers.append(worker))
+    rate = "LOCAL_DATA_BANDWIDTH_MIB_PER_SEC"
+    monkeypatch.setenv("LOCAL_DATA_PATH", "")
+    monkeypatch.setenv(rate, "invalid")
+    application_module.run_local_data_worker()
+    assert not workers
+    monkeypatch.delenv(rate)
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path / "nas"))
     monkeypatch.setenv("LOCAL_DATA_PATH", str(tmp_path / "mirror"))
     monkeypatch.setenv("SCAN_PATHS_WITHIN_MOUNT", '["rasters"]')
@@ -1730,3 +1734,16 @@ def test_local_data_worker_receives_only_validated_storage_settings(
     assert worker.store.root == tmp_path / "mirror"
     assert worker.directories == (Path("rasters"),)
     assert worker.check_file == ".eolab-check"
+    assert worker.bandwidth_mib_per_sec is None
+
+    for raw, expected in (("", None), ("1", 1), ("50", 50), ("2097151", 2_097_151)):
+        workers.clear()
+        monkeypatch.setenv(rate, raw)
+        application_module.run_local_data_worker()
+        (worker,) = workers
+        assert worker.bandwidth_mib_per_sec == expected
+
+    for invalid in ("0", "-1", "1.5", "5_0", "50M", "50 --delete", "2097152"):
+        monkeypatch.setenv(rate, invalid)
+        with pytest.raises(ValueError, match="EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC"):
+            application_module.run_local_data_worker()

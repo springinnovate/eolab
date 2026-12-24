@@ -6,6 +6,7 @@ import os
 import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from multiprocessing import get_context
 from pathlib import Path
 from threading import Event
@@ -643,7 +644,7 @@ def test_independent_deployments_share_one_transfer(
     monkeypatch: pytest.MonkeyPatch,
     interrupt: bool,
 ) -> None:
-    """Race an ordinary copy and a prioritized peer for the same version.
+    """Let a prioritized peer reuse a limited copy or take over at its own rate.
 
     Args:
         mirror: First worker, database and source.
@@ -653,6 +654,7 @@ def test_independent_deployments_share_one_transfer(
     """
     first, db, source = mirror
     second, other = second_deployment
+    first = replace(first, bandwidth_mib_per_sec=50)
     item = _admit(first, db, source)
     _commit(other, item)
     second.store.resync(other)
@@ -674,8 +676,18 @@ def test_independent_deployments_share_one_transfer(
     run = subprocess.run
 
     def pause_first(command: list[str], *, check: bool) -> None:
-        """Expose an incomplete transfer while another deployment asks for it."""
+        """Check the active writer's command and pause its first transfer.
+
+        Args:
+            command: Actual rsync arguments, including private staging.
+            check: Whether a failed command must raise a transfer error.
+        """
         stage = Path(command[-1])
+        limit = [] if stages else ["--bwlimit=51200"]
+        assert check
+        assert command == [
+            "rsync", "--inplace", "--ignore-times", *limit, "--", str(source), str(stage)
+        ]
         stages.append(stage)
         if len(stages) == 1:
             stage.write_bytes(b"partial")
