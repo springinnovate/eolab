@@ -218,6 +218,10 @@ services:
     environment:
       - "CATALOG_INTERNAL_URL=http://stac-api:8080"
       - "SCAN_MOUNT_PATH=/scan-source"
+      - "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}"
+      - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
+      - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
+      - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
       - "PROCESSING_DATA_PATH=/processing-data"
       - "VECTOR_UPLOAD_DATA_PATH=/vector-uploads"
       - "HABITAT_EARTH_ENGINE_PROJECT=${EOLAB_HABITAT_EARTH_ENGINE_PROJECT-}"
@@ -237,6 +241,7 @@ services:
       - processing-data:/processing-data
       - vector-uploads:/vector-uploads:ro
       - habitat-credentials:/run/habitat-credentials:ro
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       - type: bind
         source: ${EOLAB_SCAN_MOUNT_PATH}
         target: /scan-source
@@ -284,6 +289,7 @@ services:
     volumes:
       - processing-data:/processing-data:ro
       - vector-uploads:/vector-uploads:ro
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       - type: bind
         source: ${EOLAB_SCAN_MOUNT_PATH}
         target: /scan-source

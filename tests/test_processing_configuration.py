@@ -1,11 +1,12 @@
 """Shared app/worker concurrency and retention configuration for Processing."""
 
+import asyncio
 from pathlib import Path
 from fastapi.testclient import TestClient
 import pytest
 import yaml
 
-from eolab_app.main import create_app
+from eolab_app.main import create_app, run_processing_worker
 from eolab_app.processing.aggregate_models import RasterAggregateLimits
 from eolab_app.processing.clip_models import RasterClipLimits
 from eolab_app.settings import load_processing_limits
@@ -28,6 +29,32 @@ def isolated_processing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         *RETENTION_OVERRIDES, "EOLAB_WORKER_COUNT", "PROCESSING_WORKER_COUNT"
     ):
         monkeypatch.delenv(name, raising=False)
+
+
+def test_processing_artifacts_cannot_overlap_local_copies(
+    configured_environment: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    version_file_path: Path,
+) -> None:
+    """Reject a writable results directory inside the read-only input store.
+
+    Args:
+        configured_environment: Default application deployment settings.
+        monkeypatch: Point both processes at the same unsafe configuration.
+        tmp_path: Isolated roots for all test volumes.
+        version_file_path: Build identifier required at application startup.
+    """
+    root = tmp_path / "local"
+    monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path / "nas"))
+    monkeypatch.setenv("SCAN_CHECK_FILE", ".eolab-check")
+    monkeypatch.setenv("LOCAL_DATA_PATH", str(root))
+    monkeypatch.setenv("PROCESSING_DATA_PATH", str(root / "outputs"))
+    with pytest.raises(ValueError, match="Processing storage must be separate"):
+        create_app(version_file_path)
+    with pytest.raises(ValueError, match="Processing storage must be separate"):
+        asyncio.run(run_processing_worker())
+    assert not root.exists()
 
 
 def test_defaults_and_all_environment_overrides(
