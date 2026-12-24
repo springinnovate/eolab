@@ -78,6 +78,7 @@ _CLIMATE_RISKS = (
 )
 _RELATED = {
     "disaster risk": (*_CLIMATE_RISKS, "earthquake", "volcano", "landslide"),
+    "heat": ("wet bulb", "hottest day"),
     "food security": (
         "crop",
         "irrigation",
@@ -221,8 +222,10 @@ class CatalogConceptIndex:
 
         Returns:
             Distinct positive matches, strongest first with ties broken by
-            Catalog identity. Related topics and companion keywords carry half
-            the query weight of a directly requested concept.
+            Catalog identity. A recognized topic or one of its defined related
+            concepts must match. For queries outside the vocabulary, any word
+            or companion may match. Related concepts and companion keywords
+            carry half the weight of a directly requested concept.
         """
         best: dict[tuple[str, str], float] = {}
         for query in queries:
@@ -233,17 +236,22 @@ class CatalogConceptIndex:
                 direct.add("disaster risk")
             else:
                 direct.discard("risk")
-            related = set()
+            topics = direct.intersection(_ALIASES)
             for term in direct:
-                related.update(_RELATED.get(term, ()))
+                topics.update(_RELATED.get(term, ()))
+            weights = dict.fromkeys(topics, 0.5)
             for companions in self._companions.get(query.casefold().strip(), ()):
-                related.update(companions)
-            weights = dict.fromkeys(related, 0.5)
+                for term in companions:
+                    weights[term] = 0.5
             weights.update(dict.fromkeys(direct, 1.0))
             length = sqrt(sum(weight * weight for weight in weights.values()))
             scores: dict[tuple[str, str], float] = defaultdict(float)
-            for term in sorted(weights):
+            # Score topics first so shared keywords like CMIP6 or modifiers
+            # like "river" in "river flood" cannot add unrelated records.
+            for term in sorted(weights, key=lambda word: (word not in topics, word)):
                 for identity, weight in self._postings.get(term, {}).items():
+                    if topics and term not in topics and identity not in scores:
+                        continue
                     if identity not in exclude and (
                         collection is None or identity[0] == collection
                     ):
