@@ -18,26 +18,111 @@ function browserAccess(groups, ask) {
     return {groups, ask_enabled:ask, keys};
 }
 
-test("AskEO opens with guidance and separate controls for sending and resizing", async () => {
+test("AskEO presents examples and a sharing disclosure before Send, with a route back to tools", async () => {
     const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
     const launcher = markup.match(/<button id="open-ask-eolab"[\s\S]*?<\/button>/)?.[0];
     assert.match(launcher, /<strong>AskEO<\/strong>/);
-    assert.match(markup, /id="ask-eolab-heading">AskEO<\/span>/);
-    const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-move"[\s\S]*?<\/header>/)?.[0];
-    assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-minimize"/);
+    const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-back-tools"[\s\S]*?<\/header>/)?.[0];
+    assert.match(header, /<h2 id="ask-eolab-heading"[^>]*>AskEO<\/h2>/);
+    assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-size"[\s\S]*id="ask-minimize"/);
     assert.match(markup, /id="ask-unlock"[^>]*>Enter access key<\/button>/);
     const jumps = markup.match(/id="ask-edge-nav"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.match(jumps, /id="ask-start"[\s\S]*>Jump to start of answer<\/span>/);
     assert.match(jumps, /id="ask-end"[\s\S]*>Jump to end of answer<\/span>/);
     assert.match(markup, /id="catalog-key-title">AskEO access<\/h2>/);
     const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
-    assert.ok(greeting?.trim());
-    assert.doesNotMatch(greeting, /<button\b/);
+    assert.match(greeting, /<h3[^>]*>What would you like to map, measure, or compare\?<\/h3>/);
+    assert.equal(greeting.match(/<button[^>]*data-ask-example[^>]*>/g).length, 2);
+    const form = markup.match(/<form id="ask-form"[\s\S]*?<\/form>/)?.[0];
+    assert.match(form, /<details id="ask-sharing"[\s\S]*?What’s shared with OpenAI[\s\S]*?id="ask-sharing-summary"[\s\S]*?id="ask-sharing-details"/);
     const send = markup.match(/<button id="ask-send"[\s\S]*?<\/button>/)?.[0];
     assert.match(send, /type="submit"/);
     assert.match(send, /aria-label="Send question"/);
     assert.match(send, /<svg aria-hidden="true"/);
-    assert.match(markup, /<button id="ask-resize" type="button"[^>]*aria-label="Resize AskEO with the arrow keys"/);
+});
+
+/** Collect the rendered paragraphs and layer names from the fake document.
+ * @param {import("../test-support/raster/fake-controls-document.js").FakeRasterControlElement} node Disclosure or child.
+ * @returns {string} Text in reading order, including labels.
+ */
+function sharingText(node) {
+    return [node.textContent, ...node.children.map(sharingText)].join(" ");
+}
+
+test("examples only fill the draft and the sharing preview follows the exact submitted map", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const example = get("heat-example"), second = get("flood-example");
+    for (const button of [example, second]) button.setAttribute("data-ask-example", "");
+    example.textContent = "What can I compare?";
+    second.textContent = "Which flood datasets cover this area?";
+    const question = get("ask-question"), sharing = get("ask-sharing");
+    const summary = get("ask-sharing-summary"), details = get("ask-sharing-details");
+    const sent = [], reply = Promise.withResolvers();
+    let current = {layers:["Heat <b>index</b>", "Clouds"], area:"Visible map area (west, south, east, north) 5, 0, 10, 8",
+        catalog:true, histogram:true, inspect_point:false, run_models:true, model_ids:[]};
+    let authorized = true;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => current,
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized});
+            sent.push(JSON.parse(options.body));
+            return reply.promise;
+        },
+    });
+    context.after(() => panel.destroy());
+    get("ask-back-tools").focus();
+    panel.setActive(true);
+    await nextEvent();
+    assert.equal(doc.activeElement, question);
+    question.value = "My draft";
+    question.dispatchEvent(new Event("input"));
+    assert.ok(example.hidden && second.hidden);
+    second.click();
+    assert.equal(question.value, "My draft");
+    question.value = "";
+    question.dispatchEvent(new Event("input"));
+    assert.ok(!example.hidden && !second.hidden);
+    example.click();
+    assert.equal(question.value, example.textContent);
+    assert.ok(example.hidden && second.hidden);
+    assert.equal(doc.activeElement, question);
+    assert.deepEqual(sent, []);
+    assert.match(summary.textContent, /2 layers/);
+    await toggle(sharing);
+    assert.match(sharingText(details), /OpenAI/);
+    assert.ok(sharingText(details).includes(current.area));
+    assert.deepEqual(details.querySelectorAll("li").map(item => item.textContent), current.layers);
+    assert.equal(details.querySelector("b"), null);
+    assert.match(sharingText(details), /Catalog.*Raster histogram/);
+    assert.doesNotMatch(sharingText(details), /Inspect point|Data tools/);
+    current = {...current,area:"Visible map area (west, south, east, north) 10, 2, 15, 10"};
+    panel.refreshSharing();
+    assert.ok(sharingText(details).includes(current.area));
+    current = {...current,layers:["Parks"],area:"Selected features (2) in Parks",catalog:false,
+        histogram:false,inspect_point:true,model_ids:null};
+    panel.refreshDatasets();
+    assert.ok(sharingText(details).includes(current.area));
+    assert.match(sharingText(details), /Inspect point.*Data tools/);
+    assert.doesNotMatch(sharingText(details), /Visible map area|Clouds|Raster histogram|Catalog/);
+    assert.match(summary.textContent, /1 layer\b/);
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    assert.deepEqual(sent, [{question:example.textContent, workspace:current, history:[]}]);
+    current = {...current,area:"Visible map area (west, south, east, north) 8, 1, 13, 9",layers:[]};
+    panel.refreshSharing();
+    await toggle(sharing);
+    await toggle(sharing);
+    assert.ok(sharingText(details).includes(sent[0].workspace.area));
+    assert.doesNotMatch(sharingText(details), /Visible map area/);
+    reply.resolve(new Response('{"type":"done","answer":"Use Parks.","references":[]}\n'));
+    await nextEvent();
+    assert.ok(sharingText(details).includes(current.area));
+    assert.match(sharingText(details), /2 recent messages/);
+    assert.doesNotMatch(sharingText(details), /Parks/);
+    authorized = false;
+    await panel.refreshAccess();
+    assert.equal(summary.textContent, "");
+    assert.equal(details.children.length, 0);
 });
 
 /** Exercise the key form, answer copying and map actions against deterministic same-origin replies.
@@ -307,7 +392,7 @@ test("a disabled site or failed access check offers neither key entry nor manage
         new Response(null,{status:503}),
         Response.json({enabled:false,authorized:false}),
     ];
-    const panel = initializeAskPanel(doc, {request:async () => responses.shift()});
+    const panel = initializeAskPanel(doc, {workspace:() => ({layers:[]}), request:async () => responses.shift()});
     context.after(() => panel.destroy());
     panel.setActive(true);
     await nextEvent();
@@ -440,6 +525,10 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
         await nextEvent();
     }
     for (let i = 1; i <= 7; i++) await send("Question " + i);
+    await toggle(get("ask-sharing"));
+    const disclosure = get("ask-sharing-details");
+    assert.match(sharingText(disclosure), /12 recent messages/);
+    assert.match(sharingText(disclosure), /Catalog search filters/);
     const earlier = get("ask-transcript").children[1];
     const results = earlier.querySelector("details");
     await toggle(results);
@@ -468,6 +557,8 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     finish();
     await nextEvent();
     assert.equal(get("ask-transcript").children.length, 14);
+    assert.match(sharingText(disclosure), /No previous messages/);
+    assert.doesNotMatch(sharingText(disclosure), /Catalog search filters/);
     assert.match(get("ask-context").textContent, /map changed.*name the dataset again/i);
     panel.setActive(false);
     panel.setActive(true);
@@ -742,6 +833,8 @@ test("same-title datasets keep their answer numbers on each accessible action", 
 test("Ask keeps a question ready to retry after gateway, network and invalid stream replies", async () => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
+    const example = get("flood-example");
+    example.setAttribute("data-ask-example", "");
     let reply;
     const panel = initializeAskPanel(doc, {
         workspace: () => ({layers:[]}),
@@ -764,6 +857,7 @@ test("Ask keeps a question ready to retry after gateway, network and invalid str
         assert.match(message, /try (sending .*|)again/i);
         assert.doesNotMatch(message, /JSON|fetch|token|html/i);
         assert.equal(get("ask-question").value, "Where is the river?");
+        assert.equal(example.hidden, true);
         assert.equal(get("ask-send").disabled, false);
         assert.equal(get("ask-transcript").children.length, 0);
     }
@@ -857,7 +951,7 @@ test("a blocked clipboard offers the selected answer and never restores a forgot
     const get = id => doc.querySelector("#" + id);
     const late = Promise.withResolvers();
     const panel = initializeAskPanel(doc, {
-        workspace: () => ({}),
+        workspace: () => ({layers:[]}),
         request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
             new Response(JSON.stringify({type:"done",answer:"**Storm** rainfall [1]",references:[
                 {kind:"browser", id:"point", title:"Inspect point"},
@@ -903,7 +997,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     const panel = initializeAskPanel(doc, {
         unlock:initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
         datasetAction:() => null,
-        workspace:() => ({}), openReference:async () => {},
+        workspace:() => ({layers:[]}), openReference:async () => {},
     });
     panel.setActive(true);
     await nextEvent();
@@ -1022,7 +1116,7 @@ test("forgetting keys clears this tab's Ask turns only after success, including 
         if (forgotten) panel.clearConversation();
         return panel.refreshAccess();
     });
-    const panel = initializeAskPanel(doc, {workspace: () => ({}), unlock:open});
+    const panel = initializeAskPanel(doc, {workspace: () => ({layers:[]}), unlock:open});
     context.after(() => panel.destroy());
     panel.setActive(true);
     await nextEvent();

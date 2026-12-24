@@ -65,7 +65,7 @@ async function readAnswer(response, preview) {
     }
 }
 
-/** Bind a private, in-memory conversation to the floating AskEO window.
+/** Bind an in-memory conversation and sharing preview to the AskEO reader.
  * Completed answers can be copied with their references. If clipboard access fails,
  * offer the same text for manual copying while the conversation is still open.
  * @param {Document} doc Map document containing the Ask page.
@@ -77,11 +77,10 @@ async function readAnswer(response, preview) {
  * @param {import("./ask-map-layers.js").AddLayer} options.addLayer Add a fresh Catalog item and return its Undo action.
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"reveal")=>Promise<void>} options.openReference
  *     Open the recommendation or reveal its existing layer.
- * @param {()=>void} [options.onFirstQuestion] Give the first accepted question more reading space before the reply starts.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement and layer updates.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,refreshSharing:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement, context and layer updates.
  */
-export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layerKind, addLayer, openReference, onFirstQuestion, request = globalThis.fetch}) {
+export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layerKind, addLayer, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
     const question = doc.querySelector("#ask-question");
     const send = doc.querySelector("#ask-send");
@@ -97,6 +96,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
     let referenceError = "";
     const transcript = doc.querySelector("#ask-transcript");
     const greeting = doc.querySelector("#ask-greeting");
+    const examples = doc.querySelectorAll("[data-ask-example]");
+    const sharing = doc.querySelector("#ask-sharing");
+    const sharingSummary = doc.querySelector("#ask-sharing-summary");
+    const sharingDetails = doc.querySelector("#ask-sharing-details");
     const answerNav = doc.querySelector("#ask-answer-nav");
     let navigation = initializeAskNavigation(doc);
     const listeners = new AbortController();
@@ -142,8 +145,15 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
 
     /** @type {AbortController|null} */
     let accessRead = null;
-    /** @type {AbortController|null} */
+    /** @type {{turn:AbortController,workspace:AskWorkspace}|null} The map snapshot sent with the current question. */
     let pending = null;
+
+    /** Offer example questions only while the greeting has an empty draft.
+     * @returns {void}
+     */
+    function updateExamples() {
+        for (const example of examples) example.hidden = question.value !== "";
+    }
 
     /** Show key management and the question form only with access, and show Cancel during a request.
      * @returns {void}
@@ -160,6 +170,74 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         cancel.hidden = !pending;
         transcript.setAttribute("aria-busy", String(Boolean(pending)));
         form.setAttribute("aria-busy", String(Boolean(pending)));
+        updateExamples();
+        refreshSharing();
+    }
+
+    /** Describe the next question's map context, keeping the submitted snapshot while waiting for its answer.
+     * @returns {void}
+     */
+    function refreshSharing() {
+        if (accessState !== "allowed") {
+            sharingSummary.textContent = "";
+            sharingDetails.replaceChildren();
+            return;
+        }
+        if (!active) return;
+        const submitted = pending && !pending.turn.signal.aborted;
+        const map = submitted ? pending.workspace : workspace();
+        const count = map.layers.length;
+        const scope = count ? count + (count === 1 ? " layer" : " layers") : "Map context";
+        sharingSummary.textContent = " · " + scope + (history.length ? " and history" : "");
+        if (!sharing.open) {
+            sharingDetails.replaceChildren();
+            return;
+        }
+
+        const introduction = doc.createElement("p");
+        introduction.textContent = submitted ? "This is the context for the question you just sent."
+            : "AskEO sends your question to OpenAI with this information.";
+        sharingDetails.replaceChildren(introduction);
+
+        /** Append a labeled line, preserving literal names and map coordinates.
+         * @param {string} label Kind of information shared.
+         * @param {string} value Details for this question.
+         * @returns {void}
+         */
+        function appendSharingDetail(label, value) {
+            const line = doc.createElement("p");
+            const title = doc.createElement("strong");
+            title.textContent = label;
+            line.append(title, " · " + value);
+            sharingDetails.append(line);
+        }
+
+        if (map.area) appendSharingDetail("Area or selection", map.area);
+        appendSharingDetail("Visible layers", count ? "Up to 30 names in map order, 200 characters each" : "None");
+        if (count) {
+            const list = doc.createElement("ul");
+            for (const name of map.layers) {
+                const item = doc.createElement("li");
+                item.textContent = name;
+                list.append(item);
+            }
+            sharingDetails.append(list);
+        }
+        const conversation = history.length
+            ? "Up to " + history.length + " recent messages. Older messages may be left out."
+            : "No previous messages.";
+        const filters = map.catalog && history.some(message => message.searches?.length)
+            ? " The latest AskEO Catalog search filters may also be shared." : "";
+        appendSharingDetail("Conversation", conversation + filters);
+        const tools = [];
+        if (map.catalog) tools.push("Catalog search");
+        if (map.inspect_point) tools.push("Inspect point");
+        if (map.histogram) tools.push("Raster histogram");
+        if (map.run_models && map.model_ids?.length !== 0) tools.push("permitted Data tools");
+        appendSharingDetail("Available map tools", tools.join(", ") || "None");
+        const note = doc.createElement("p");
+        note.textContent = "OpenAI can also receive lookup results. Keep sensitive details out of questions and layer names.";
+        sharingDetails.append(note);
     }
 
     /** Refresh key entry and the question form when AskEO opens or this browser's keys change.
@@ -192,7 +270,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         } finally {
             if (accessRead === read && !read.signal.aborted) {
                 updateControls();
-                if (doc.activeElement === doc.querySelector("#ask-move")) {
+                if (doc.activeElement === doc.querySelector("#ask-back-tools")) {
                     const target = accessState === "allowed" ? question : enterKey.hidden ? retry : enterKey;
                     if (!target.hidden) target.focus({preventScroll:true});
                 }
@@ -200,9 +278,11 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         }
     }
 
-    /** Keep the map commands current while the conversation is visible. @returns {void} */
+    /** Keep map commands and sharing details current while the conversation is visible. @returns {void} */
     function refreshDatasets() {
-        if (active) for (const update of datasetUpdates) update();
+        if (!active) return;
+        for (const update of datasetUpdates) update();
+        refreshSharing();
     }
 
     /** Keep the action beside the Catalog link and bind each addition to the map active at the click.
@@ -286,6 +366,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         const button = doc.createElement("button");
         button.type = "button";
         button.className = "ask-copy";
+        button.textContent = "Copy";
         button.title = "Copy answer";
         button.setAttribute("aria-label", "Copy answer " + answerNumber);
         const feedback = doc.createElement("span");
@@ -458,8 +539,8 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         const text = draft.trim();
         if (accessState !== "allowed" || pending || !text) return;
         const turn = new AbortController();
-        pending = turn;
-        if (!transcript.children.length) onFirstQuestion?.();
+        const requestWorkspace = workspace();
+        pending = {turn, workspace:requestWorkspace};
         const prompt = doc.createElement("p");
         prompt.textContent = text;
         const content = doc.createElement("div");
@@ -478,7 +559,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             const response = await request("/api/ask/messages", {
                 method:"POST", cache:"no-store", signal:turn.signal,
                 headers:{"Content-Type":"application/json","X-EOLab-Ask":"1"},
-                body:JSON.stringify({question:text,history,workspace:workspace()}),
+                body:JSON.stringify({question:text,history,workspace:requestWorkspace}),
             });
             if (!response.ok) {
                 const error = await response.json().catch(() => null);
@@ -527,7 +608,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             status.textContent = "";
             navigation.finish();
         } catch (error) {
-            if (pending !== turn) return;
+            if (pending?.turn !== turn) return;
             question.value = draft;
             user.remove();
             answer.remove();
@@ -536,7 +617,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             status.textContent = turn.signal.aborted ? "Question cancelled." :
                 error.status && error.message ? error.message : retryQuestion;
         } finally {
-            if (pending === turn) {
+            if (pending?.turn === turn) {
                 const stopped = doc.activeElement === cancel;
                 pending = null;
                 progress.textContent = "";
@@ -550,15 +631,26 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
      * @returns {void}
      */
     function resetContext() {
-        pending?.abort();
+        pending?.turn.abort();
         searchContext.abort();
         recommendations = [];
         searchUpdates.clear();
         searchContext = new AbortController();
         if (history.length) context.textContent = "Map changed. Name the dataset again in your next question.";
         history.length = 0;
+        refreshSharing();
     }
 
+    sharing.addEventListener("toggle", refreshSharing, options);
+    question.addEventListener("input", updateExamples, options);
+    for (const example of examples) {
+        example.addEventListener("click", () => {
+            if (accessState !== "allowed" || pending || question.value) return;
+            question.value = example.textContent.trim();
+            question.dispatchEvent(new Event("input", {bubbles:true}));
+            question.focus({preventScroll:true});
+        }, options);
+    }
     question.addEventListener("keydown", event => {
         if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
@@ -566,7 +658,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         }
     }, options);
     form.addEventListener("submit", submit, options);
-    cancel.addEventListener("click", () => pending?.abort(), options);
+    cancel.addEventListener("click", () => pending?.turn.abort(), options);
     for (const button of [enterKey, manageKeys]) {
         button.addEventListener("click", () => void unlock(() => question.focus({preventScroll:true})), options);
     }
@@ -588,6 +680,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         },
         refreshAccess,
         refreshDatasets,
+        refreshSharing,
         resetContext,
         /** Clear this tab’s conversation, including any manual copy, after the browser forgets its keys.
          * @returns {void}
