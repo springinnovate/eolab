@@ -143,7 +143,8 @@ def rendered_upload(
     reader = FixtureFieldReader()
     forwarded: list[httpx2.Request] = []
     monkeypatch.setattr(
-        application_module, "GeoServerVectorPublisher", lambda *_: publisher
+        application_module, "GeoServerVectorPublisher",
+        lambda client, url, *, scan_root, local_root: publisher,
     )
     monkeypatch.setattr(application_module, "OgrVectorFieldReader", lambda: reader)
 
