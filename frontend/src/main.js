@@ -2608,6 +2608,7 @@ async function initializeCatalog(
             const labels = [...new Set(sample.observations.map(row => row.layerLabel))];
             askSelectionLabel = sample.state === "ready" && labels.length
                 ? `Selected features (${sample.observations.length}) in ${labels.join(", ")}`.slice(0, 500) : null;
+            askPanel?.refreshSharing();
             featureAnalysis?.setSample(sample);
             if (update === "labels") pointInspection.setFeatureSample(sample, {rename: true});
             if (update !== "labels") {
@@ -2907,9 +2908,10 @@ async function initializeCatalog(
      * @param {string} destination Name of the return surface.
      * @param {boolean} related Keep the original layer details behind the source.
      * @param {boolean} catalogActions Offer the selected Item's authorized map actions.
+     * @param {(visible:boolean)=>void} [onVisibility] Coordinate space with the originating window while reading.
      * @returns {void}
      */
-    function inspectDataset(item, opener, destination, related, catalogActions) {
+    function inspectDataset(item, opener, destination, related, catalogActions, onVisibility) {
         const presentation = sourceActions.describe(item);
         let current = item;
         let revision = 0;
@@ -2926,7 +2928,7 @@ async function initializeCatalog(
         const signal = catalogPaneControls.showInspector({
             title: presentation.filename,
             context: ["Dataset details", presentation.datasetType, presentation.context].filter(Boolean).join(" · "),
-            content, destination, opener, catalogActions, refreshAccess,
+            content, destination, opener, catalogActions, refreshAccess, onVisibility,
             fromCatalog: catalogActions && catalogState.selectedFromResult,
         }, related);
         // A retained map copy can predate the last change to this browser's keys.
@@ -2975,9 +2977,10 @@ async function initializeCatalog(
      * Defaults to the matching Catalog result after any search refresh.
      * @param {string} [destination] Name the surface that will regain focus on Back.
      * @param {boolean} [related=false] Keep the parent layer while following a provenance link.
+     * @param {(visible:boolean)=>void} [onVisibility] Notify the originating window when this visit appears or hides.
      * @return {void}
      */
-    function selectCatalogItem(item, requestedButton = null, opener = () => catalogState.selectedButton, destination = "Catalog", related = false) {
+    function selectCatalogItem(item, requestedButton = null, opener = () => catalogState.selectedButton, destination = "Catalog", related = false, onVisibility) {
         catalogMapActions.applyAssessment(item);
         const itemButton = requestedButton ??
             catalogState.resultViews.get(getCatalogItemKey(item))?.detailsButton ?? null;
@@ -3000,7 +3003,7 @@ async function initializeCatalog(
             rasterVisualization.activateAnalysis(item);
         }
         updateCatalogMapAction(item);
-        inspectDataset(item, opener, destination, related, true);
+        inspectDataset(item, opener, destination, related, true, onVisibility);
     }
 
     /** Open Map layers at a retained Catalog view without changing its visibility.
@@ -3359,7 +3362,6 @@ async function initializeCatalog(
     });
     askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
-        onFirstQuestion: () => askWindow.expandForAnswer(),
         workspace: () => {
             const bounds = leafletMap.getBounds();
             const extent = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].map(value => value.toFixed(2));
@@ -3395,7 +3397,9 @@ async function initializeCatalog(
                 const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
                 if (action === "add") return sourceActions.add(item);
                 if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-                selectCatalogItem(item, null, () => button, "AskEO");
+                selectCatalogItem(item, null,
+                    () => button.isConnected && askWindow.restore() ? button : null, "AskEO", false,
+                    visible => visible ? button.setAttribute("aria-current", "true") : button.removeAttribute("aria-current"));
                 return;
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
@@ -3420,16 +3424,24 @@ async function initializeCatalog(
     });
     document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
     askWindow = initializeAskWindow(document, {
-        leftPanel: document.querySelector("#control-panel"),
-        dock: document.querySelector("#map-inspection"),
-        onLaunch: () => mapInspection.returnFromDirectory(),
+        onLaunch: () => mapInspection.hidePanel(),
+        onBack: () => mapInspection.showToolActions("#open-ask-eolab"),
         onActiveChange: askPanel.setActive,
         returnFocus: () => {
             const launchers = ["#open-ask-eolab", "#map-tool-chooser", "#open-map-tools"];
             launchers.map(selector => document.querySelector(selector)).find(button => button.getClientRects().length)?.focus();
         },
     });
-    leafletMap.on("unload", () => { askWindow.destroy(); askPanel.destroy(); });
+    const stopWatchingTools = mapInspection.subscribeActiveTool(tool => {
+        if (tool) askWindow.minimize();
+    }, {includeHidden:true});
+    leafletMap.on("moveend resize", askPanel.refreshSharing);
+    leafletMap.once("unload", () => {
+        stopWatchingTools();
+        leafletMap.off("moveend resize", askPanel.refreshSharing);
+        askWindow.destroy();
+        askPanel.destroy();
+    });
 
     /** Reload results, layer access and available dates after a Catalog scan.
      * @return {Promise<void>} Completion after results and retained views refresh.
