@@ -81,12 +81,16 @@
 }
 #ask-transcript {
     --ask-heading-height: 30px; scroll-padding-top: var(--ask-heading-height);
+    /* Back measures the citation immediately. Even the short reduced-motion
+       transition would measure the previous width's padding for one frame. */
+    transition-property: none;
     min-height: 0; flex: 1; padding: 0 16px; overscroll-behavior: contain; overflow: auto;
     overflow-anchor: none; scrollbar-width: thin; scrollbar-color: var(--border-1) transparent;
     font-size: 14px; outline-offset: -2px;
 }
 #ask-transcript section { padding: 4px 0 14px; }
 #ask-transcript .ask-prompt {
+    transition-property: none;
     margin: 14px 0 4px; padding: 10px 12px; font-size: 14px; background: #eff6fa; border-radius: 6px;
 }
 .ask-prompt :is(div, h3, p) { display: inline; }
