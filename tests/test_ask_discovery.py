@@ -638,7 +638,7 @@ def test_catalog_inventory_filters_and_groups() -> None:
         "id": "same",
         "bbox": [-180, -90, 180, 90],
         "properties": {
-            "title": "Flood",
+            "title": "Flood, SSP2-4.5",
             "datetime": "2020-05-04T00:00:00Z",
             "eolab:time_basis": "observation",
             "eolab:metadata": {
@@ -777,6 +777,7 @@ def test_catalog_inventory_filters_and_groups() -> None:
             assert roles["multiple_groups"] == 1
             scenarios = await search(SearchDatasets(group_by="scenario"))
             assert scenarios["groups"] == {"historical": 1, "ssp3-7.0": 1}
+            assert scenarios["unclassified"] == 3
             measures = await search(SearchDatasets(group_by="measurement"))
             assert measures["groups"] == {
                 "Flooded fraction": 1,
