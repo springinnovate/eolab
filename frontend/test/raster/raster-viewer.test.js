@@ -598,11 +598,13 @@ function createManualClock() {
 
 test("filters change one distribution and its zoom and only match colors to the latest result", async () => {
     const clock = createManualClock(), requests = [];
-    const h = visibleLayerFixture(async (item, area, signal, _fetch, _codes, range, filter) => {
+    const h = visibleLayerFixture(async (item, area, signal, _fetch, _codes, range, filter, pattern) => {
         const sample = createLayerStatistics(item, area);
         if (!filter) return sample;
-        const request = {...createDeferred(), area, signal, range, filter};
+        const request = {...createDeferred(), area, signal, range, filter, pattern};
         requests.push(request);
+        if (pattern) return {...sample, validSampleCount:3, spatialPattern:new Uint8Array([1]),
+            windowHistogram:{edges:[0.5,10.5], counts:[1], integerBinWidth:10}};
         if (range) return {windowHistogram: {edges: range, counts: [1]}};
         return request.promise;
     }, {clock});
@@ -641,6 +643,14 @@ test("filters change one distribution and its zoom and only match colors to the 
         await actions.onLoadHistogramRange(filtered, [1, 10], new AbortController().signal);
         assert.deepEqual(requests.at(-1).filter, current.filter);
         assert.deepEqual(requests.at(-1).area, current.area);
+        assert.ok(requests.every(request => !request.pattern));
+        const bins = {edges:[0.5,10.5], counts:[1], integerBinWidth:10};
+        const signal = new AbortController().signal;
+        assert.deepEqual(await actions.onLoadHistogramPattern(filtered, bins, signal), new Uint8Array([1]));
+        assert.deepEqual(requests.at(-1).range, [1,10]);
+        assert.deepEqual(requests.at(-1).filter, current.filter);
+        assert.deepEqual(requests.at(-1).area, current.area);
+        await assert.rejects(actions.onLoadHistogramPattern(filtered, {...bins, counts:[2]}, signal), /sample changed/);
         const matched = {...first.state.rasterStyle};
         for (const cutoff of ["", "1e", String(base.sampleMaximum + 1)]) {
             actions.onHistogramFilter(key, {mode: "below", cutoff});
@@ -650,7 +660,8 @@ test("filters change one distribution and its zoom and only match colors to the 
             assert.equal(unavailable.canRescale, false);
             assert.deepEqual(first.state.rasterStyle, matched);
         }
-        assert.equal(requests.length, 3);
+        assert.equal(requests.filter(request => !request.pattern).length, 3);
+        assert.equal(requests.filter(request => request.pattern).length, 2);
         actions.onHistogramPercentiles(key, {...settings, rescale: false});
         actions.onHistogramFilter(key, {mode: "all", cutoff: ""});
         clock.flush();

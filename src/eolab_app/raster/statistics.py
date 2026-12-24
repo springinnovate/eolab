@@ -1,8 +1,10 @@
 """Bounded raster sampling and distribution algorithms."""
 
-from eolab_app.bounded_vector import PolygonRasterizer, pixels_inside_area
+import base64
+from dataclasses import dataclass
+import gzip
 import math
-from typing import Literal
+from typing import Literal, cast
 
 import numpy
 from numpy.typing import NDArray
@@ -11,6 +13,8 @@ import rasterio
 from rasterio.enums import Resampling
 from rasterio.warp import transform
 from rasterio.windows import Window, transform as window_transform
+
+from eolab_app.bounded_vector import PolygonRasterizer, pixels_inside_area
 
 from eolab_app.raster.bounded_window import (
     selected_raster_area_for_wgs84_polygons,
@@ -38,6 +42,7 @@ from eolab_app.raster.models import (
     RasterPreviewValue,
     RasterHistogram,
     RasterPercentiles,
+    RasterSpatialPattern,
     RasterStatistics,
     RasterValueRange,
     SelectedRasterArea,
@@ -459,10 +464,58 @@ def read_sampling_box_preview(
         return preview
 
 
+@dataclass(frozen=True)
+class SpatialPatternRequest:
+    """Bind a grid read to the numeric choices that determine its bin numbers.
+
+    Attributes:
+        selection: Value filter applied before calculating the distribution.
+        limits: Inclusive zoom bounds, or None to display the whole distribution.
+    """
+
+    selection: HistogramFilter | None = None
+    limits: tuple[float, float] | None = None
+
+
+def _encode_spatial_pattern(
+    sample: numpy.ma.MaskedArray, result: RasterStatistics, exclude_zero: bool
+) -> RasterSpatialPattern:
+    """Assign the final histogram bins in the original masked sample order.
+
+    Args:
+        sample: Unsorted bounded read with source and area exclusions.
+        result: Filtered statistics and optional zoom counts for this read.
+        exclude_zero: Whether the filter excludes zero inside the valid range.
+
+    Returns:
+        Base64 grid with gzip compression only when it reduces transfer size.
+    """
+    edges = (result.window_histogram or result.histogram).edges
+    values = numpy.asarray(sample.data, dtype=numpy.float64)
+    # Cutoffs are inclusive. The filtered extrema exclude either discarded tail,
+    # even if an integer group or a zoom window extends past that cutoff.
+    included = ~numpy.ma.getmaskarray(sample)
+    included &= values >= max(edges[0], result.sample_minimum)
+    included &= values <= min(edges[-1], result.sample_maximum)
+    if exclude_zero:
+        included &= values != 0
+    codes = numpy.zeros(sample.shape, dtype=numpy.uint8)
+    codes[included] = numpy.searchsorted(edges[1:-1], values[included], side="right") + 1
+    raw = codes.tobytes()
+    compressed = gzip.compress(raw, compresslevel=6, mtime=0)
+    use_gzip = len(compressed) < len(raw)
+    return RasterSpatialPattern(
+        encoding="gzip" if use_gzip else "raw",
+        data=base64.b64encode(compressed if use_gzip else raw).decode("ascii"),
+    )
+
+
 def read_raster_statistics(
     source: RasterData,
     sampling_area: RasterSamplingArea,
     cancellation_requested: RasterReadCancellationCheck | None = None,
+    *,
+    spatial_pattern: SpatialPatternRequest | None = None,
 ) -> RasterStatistics:
     """Calculate band-one distributions using a complete window or a sample grid.
 
@@ -478,6 +531,7 @@ def read_raster_statistics(
         source: Authorized raster file or selected temporal observation.
         sampling_area: Whole-raster, rectangle, geodesic box or authorized polygon selection.
         cancellation_requested: Optional thread-safe check that returns true when the read is cancelled.
+        spatial_pattern: Include a cell grid for this filter and zoom only when requested.
 
     Returns:
         Finite sample distribution and a suggested display range.
@@ -573,13 +627,22 @@ def read_raster_statistics(
         require_active_raster_read(cancellation_requested)
 
         integer_values = numpy.issubdtype(numpy.dtype(dataset.dtypes[0]), numpy.integer)
-    return summarize_raster_sample(
+    distribution = summarize_raster_sample(
         sample,
         source_window,
         sampling_area,
         sampling_method,
         integer_values=integer_values,
     )
+    if spatial_pattern is None:
+        return distribution
+    require_active_raster_read(cancellation_requested)
+    continuous = cast(ContinuousRasterStatistics, distribution)
+    result = continuous.select_histogram(spatial_pattern.selection, spatial_pattern.limits)
+    pattern = _encode_spatial_pattern(sample, result, spatial_pattern.selection == "nonzero")
+    # Cache the public fields only. Sorted values are useful for ordinary zoom
+    # requests, but a pattern belongs to exactly one filter and bin definition.
+    return RasterStatistics.model_construct(**dict(result, spatial_pattern=pattern))
 
 
 def _count_histogram_bins(
@@ -635,6 +698,24 @@ class ContinuousRasterStatistics(RasterStatistics):
 
     # Immutable bytes compare by value across native reader processes.
     _sorted_float64_bytes: bytes = PrivateAttr()
+
+    def select_histogram(
+        self, selection: HistogramFilter | None, limits: tuple[float, float] | None
+    ) -> RasterStatistics:
+        """Apply the value filter before recounting any requested display window.
+
+        Args:
+            selection: Which original values to exclude, if any.
+            limits: Inclusive zoom bounds or None for the full histogram.
+
+        Returns:
+            Statistics whose valid count covers the entire filtered sample.
+
+        Raises:
+            ValueError: If the filter matches nothing or the limits are invalid.
+        """
+        result = self if selection is None else self.with_histogram_filter(selection)
+        return result if limits is None else result.with_histogram_window(limits)
 
     def with_histogram_filter(self, selection: HistogramFilter) -> "ContinuousRasterStatistics":
         """Recompute the distribution for matching pixels on the original grid.

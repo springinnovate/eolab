@@ -1,6 +1,8 @@
 """Test rendering-independent raster statistics and service contracts."""
 
 import asyncio
+import base64
+import gzip
 import math
 from pathlib import Path
 
@@ -36,6 +38,7 @@ from eolab_app.raster.paired_statistics import read_raster_paired_statistics
 from eolab_app.raster.pixel import read_raster_pixel
 from eolab_app.raster.pixel_service import RasterPixelService
 from eolab_app.raster.statistics import (
+    SpatialPatternRequest,
     NoRasterBoundsOverlapError,
     NoValidRasterSamplesError,
     read_raster_statistics,
@@ -936,6 +939,55 @@ def test_histogram_filters_use_the_original_valid_sample(
     assert authorizer.authorization_count == 7
 
 
+def test_spatial_pattern_keeps_cell_order_across_filters_and_zoom(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Match bin locations to original pixels and isolate the optional cache entry.
+
+    Args:
+        monkeypatch: Install a signed numeric band with NoData and a valid zero.
+    """
+    values = numpy.array([[4, 0, 2, 99], [-1, 1, 3, 2]], dtype=numpy.float64)
+    dataset = _NativeStatisticsDataset(
+        values, Path("raster.tif"), block_shape=values.shape, nodata=99
+    )
+    monkeypatch.setattr("eolab_app.raster.reader.GeoTiffReader", lambda _: dataset)
+    authorizer = _SourceAuthorizer()
+    service = RasterStatisticsService(RasterSourceAccess(authorizer), LocalReadSlots(1), 8)
+    identity = {"collectionId": "eolab-mounted-geotiffs", "itemId": ITEM_ID}
+
+    async def inspect() -> None:
+        """Compare each returned location and the plotted counts for this request."""
+        ordinary = CatalogRasterStatisticsRequest.model_validate(identity)
+        full = await service.get(ordinary)
+        assert "spatialPattern" not in full.model_dump(by_alias=True)
+        for options, expected, total in (
+            ({}, [64, 13, 39, 0, 1, 26, 52, 39], 7),
+            ({"histogramRange": [0, 4]}, [64, 1, 33, 0, 0, 17, 49, 33], 7),
+            ({"histogramRange": [0, 4], "histogramFilter": "nonzero"},
+             [64, 0, 33, 0, 0, 17, 49, 33], 6),
+            ({"histogramRange": [0, 4], "histogramFilter": {"direction": "above", "value": 2}},
+             [0, 1, 33, 0, 0, 17, 0, 33], 5),
+        ):
+            request = CatalogRasterStatisticsRequest.model_validate(
+                {**identity, **options, "includeSpatialPattern": True}
+            )
+            result, duplicate = await asyncio.gather(service.get(request), service.get(request))
+            assert result == duplicate
+            payload = result.model_dump(by_alias=True)["spatialPattern"]
+            assert payload["encoding"] == "raw"
+            codes = list(base64.b64decode(payload["data"]))
+            assert codes == expected
+            assert result.valid_sample_count == total
+            bins = result.window_histogram or result.histogram
+            assert numpy.bincount(codes, minlength=65)[1:].tolist() == bins.counts
+        assert await service.get(ordinary) == full
+
+    asyncio.run(inspect())
+    assert len(dataset.read_windows) == 5
+    assert authorizer.authorization_count == 10
+
+
 def test_histogram_window_separates_values_in_one_original_bin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1475,7 +1527,14 @@ def test_catalog_selection_sample_grid_masks_a_large_interior_hole(
     )
 
     statistics = read_raster_statistics(source_path, area)
-
+    patterned = read_raster_statistics(source_path, area, spatial_pattern=SpatialPatternRequest())
+    assert statistics.histogram == patterned.histogram
+    pattern = patterned.spatial_pattern
+    assert pattern.encoding == "gzip"
+    cells = numpy.frombuffer(gzip.decompress(base64.b64decode(pattern.data)), dtype=numpy.uint8)
+    grid = cells.reshape(statistics.sample_height, statistics.sample_width)
+    assert grid[grid.shape[0] // 2, grid.shape[1] // 2] == 0
+    assert numpy.bincount(cells, minlength=65)[1:].tolist() == statistics.histogram.counts
     assert rectangle.sampling_method == statistics.sampling_method == "sampleGrid"
     assert rectangle.sample_maximum == 997
     assert statistics.sample_minimum == statistics.sample_maximum == 7

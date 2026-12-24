@@ -1,5 +1,7 @@
 """Exercise raster histogram counts across integer ranges and float64 limits."""
 
+import base64
+import gzip
 from pathlib import Path
 
 import numpy
@@ -8,7 +10,7 @@ from rasterio.transform import from_origin
 
 from eolab_app.raster.models import PairedHistogramWindow
 from eolab_app.raster.paired_statistics import read_raster_paired_statistics
-from eolab_app.raster.statistics import read_raster_statistics
+from eolab_app.raster.statistics import SpatialPatternRequest, read_raster_statistics
 from eolab_app.sampling_area import WholeRasterSamplingArea
 from raster_fixture_support import write_source
 
@@ -151,6 +153,14 @@ def test_integer_histogram_counts_whole_values(
     assert zoomed.window_histogram.counts == [values.count(value)]
     assert zoomed.window_histogram.edges == [value - 0.5, value + 0.5]
     assert zoomed.valid_sample_count == len(values)
+    located = read_raster_statistics(
+        source, WholeRasterSamplingArea(), spatial_pattern=SpatialPatternRequest()
+    )
+    pattern = located.spatial_pattern
+    codes = base64.b64decode(pattern.data)
+    if pattern.encoding == "gzip":
+        codes = gzip.decompress(codes)
+    assert list(codes) == [1 + (value - min(values)) // width for value in values]
 
 
 @pytest.mark.parametrize("values", SAMPLE_VALUES)
