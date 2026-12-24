@@ -2523,6 +2523,15 @@
     </div>
     <section class="heat-mode-bar" aria-label="Heat map mode below the map" hidden></section>
 
+    <dialog id="models-replace-dialog" class="models-clear-dialog" aria-labelledby="models-replace-title" aria-describedby="models-replace-warning">
+      <h2 id="models-replace-title">Discard this tool setup?</h2>
+      <p id="models-replace-warning"></p>
+      <div class="models-actions">
+        <button id="models-keep-setup" class="secondary-button" type="button" autofocus>Keep setup</button>
+        <button id="models-discard-setup" class="models-action models-delete-confirm" type="button">Discard and open</button>
+      </div>
+    </dialog>
+
     <dialog id="models-clear-dialog" class="models-clear-dialog" aria-labelledby="models-clear-title" aria-describedby="models-clear-warning models-clear-progress">
       <h2 id="models-clear-title">Delete my finished runs?</h2>
       <p id="models-clear-warning">This permanently deletes this browser session’s finished runs and their result files, including outputs shown on the map. Active runs continue. Keep this tab open until deletion finishes.</p>

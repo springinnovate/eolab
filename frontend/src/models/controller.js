@@ -47,6 +47,15 @@ export class ModelsController {
      */
     #runActions = new Map();
 
+    /** @type {boolean} User edits since the last new setup or accepted run. */
+    #setupEdited = false;
+    /** @type {number} Latest setup choice or edit, including while discovery is pending. */
+    #setupRequest = 0;
+    /** @type {import("./vector-input.js").VectorInputSource|null} Original map binding, if explicitly supplied. */
+    #setupSelection = null;
+    /** @type {{target:string,model:Object,revision:number,open:()=>void}|null} Replacement awaiting a decision. */
+    #replacement = null;
+
     /** Connect the Models view to API transport and composed catalog inputs.
      * @param {Object} dependencies Component dependencies.
      * @param {Object} dependencies.api Processing API client.
@@ -113,19 +122,22 @@ export class ModelsController {
         this.tracked = new Set(); this.destroyed = false;
         this.unsubscribe = jobs.subscribe(() => this.observeJobs());
         view.bind({onOpen: () => this.open(), onClose: () => {
+            this.#setupRequest += 1;
             this.state.setupOpen = false;
             if (this.state.page === "setup") onClose();
             this.render();
         }, onPage: page => this.navigate(page),
             onQuery: query => { this.state.query = query; this.render(); }, onChoose: model => this.#openSetup(model),
+            onSetupDecision: discard => this.#decideReplacement(discard),
             onEdit: change => this.editDraft(change), onInput: (name, change) => this.editInput(name, change),
-            onSetupAction: (action, value) => {
+            onSetupAction: (action, value, editsSetup = false) => {
                 if (!this.state.draft || this.state.submitting) return;
+                if (editsSetup) this.#markSetupEdited();
                 this.state.error = ""; return this.setupSession?.action(action, value);
             },
             onArea: (name, mode) => this.chooseArea(name, mode),
-            onTemporalDataset: key => void this.chooseTemporalDataset(key),
-            onTemporalVariable: variable => void this.chooseTemporalVariable(variable),
+            onTemporalDataset: key => { this.#markSetupEdited(); void this.chooseTemporalDataset(key); },
+            onTemporalVariable: variable => { this.#markSetupEdited(); void this.chooseTemporalVariable(variable); },
             onTemporalMonth: month => void this.loadTemporalDates(month),
             onRetryTemporalDataset: () => void this.loadTemporalDates(undefined, true),
             onUseTemporalMonth: () => this.useTemporalMonth(),
@@ -139,7 +151,10 @@ export class ModelsController {
             onKeepRuns: () => {
                 if (!this.state.clearRunsConfirmation?.deleting) { this.state.clearRunsConfirmation = null; this.render(); }
             },
-            onCancel: () => void this.cancelRun(), onDuplicate: () => void this.duplicateRun(), onYaml: () => void this.showYaml(),
+            onCancel: () => void this.cancelRun(), onDuplicate: () => {
+                const model = this.state.invocation?.model;
+                if (model) this.#requestReplacement(model, `a copy of “${this.state.invocation.label}”`, () => void this.duplicateRun());
+            }, onYaml: () => void this.showYaml(),
             onRename: label => this.renameRun(label),
             onRenew: () => void this.renewRun(), onDelete: () => this.requestRunDeletion(), onConfirmDelete: () => void this.deleteRun(),
             onUndoDelete: id => void this.resolveDeletion(id, true), onDismissDelete: id => void this.resolveDeletion(id, false),
@@ -277,11 +292,12 @@ export class ModelsController {
         const selection = structuredClone(source);
         this.navigate("library", selection);
         this.state.query = "";
+        const request = ++this.#setupRequest;
         await this.open();
-        if (this.librarySelection !== selection || this.state.page !== "library") return;
+        if (this.librarySelection !== selection || this.state.page !== "library" || request !== this.#setupRequest) return;
         if (recipeId) {
             const model = this.state.library.find(item => item.id === recipeId && this.selectionInput(item, selection));
-            if (model) this.chooseModel(model);
+            if (model) this.#openSetup(model);
             else this.state.error = "This data tool is unavailable on this map.";
         }
         this.render();
@@ -298,18 +314,17 @@ export class ModelsController {
     /** Open the selected installed version's normal editable setup from a recommendation.
      * @param {string} id Installed recipe identifier.
      * @param {string} version Exact version recommended to the visitor.
-     * @return {Promise<void>} Completes after the available recipe opens in Data tools.
+     * @return {Promise<void>} Completes after opening, asking before replacement or yielding to a later choice.
      * @throws {Error} If discovery failed or this map no longer offers the version.
      */
     async openRecipeVersion(id, version) {
+        const request = ++this.#setupRequest, revision = this.revision;
         await this.loadLibrary();
+        if (this.destroyed || request !== this.#setupRequest) return;
         if (this.state.libraryError) throw new Error(this.state.libraryError);
         const recipe = this.state.library.find(item => item.id === id && item.version === version);
         if (!recipe) throw new Error("This version of the data tool is unavailable on this map.");
-        this.librarySelection = null;
-        this.#openSetup(recipe);
-        this.onOpen();
-        this.view.focusPage();
+        if (revision === this.revision) this.#openSetup(recipe, true);
     }
 
     /** Change visibility and refresh a map-linked setup without changing server work.
@@ -317,6 +332,7 @@ export class ModelsController {
      * @return {void}
      */
     setActive(active) {
+        if (this.state.active && !active) this.#setupRequest += 1;
         this.state.active = active;
         if (!active) this.closeVectorFilter();
         if (active) { this.refreshMapLayers(); this.refreshMapArea(); }
@@ -373,6 +389,9 @@ export class ModelsController {
      * @return {void}
      */
     #discardSetup() {
+        this.#setupEdited = false;
+        this.#setupSelection = null;
+        this.#replacement = null;
         this.setupSession?.dispose();
         this.setupSession = null;
         this.closeVectorFilter();
@@ -383,17 +402,63 @@ export class ModelsController {
         this.state.setupOpen = false;
     }
 
-    /** Resume the same open recipe unless the caller supplied a new feature selection.
-     * @param {Object} model Installed recipe chosen by the user.
+    /** Protect user input against both a pending recommendation and future replacements.
      * @return {void}
      */
-    #openSetup(model) {
+    #markSetupEdited() {
+        this.#setupEdited = true;
+        this.#setupRequest += 1;
+        this.#replacement = null;
+    }
+
+    /** Ask before replacing edited inputs, leaving their session intact until the user agrees.
+     * @param {Object} model Exact installed recipe requested for the new setup.
+     * @param {string} target Destination shown alongside the current run name.
+     * @param {()=>void} open Open the new setup without submitting it.
+     * @return {void}
+     */
+    #requestReplacement(model, target, open) {
+        this.#setupRequest += 1;
+        if (!this.#setupEdited) return open();
+        this.#replacement = {target, model, revision: this.revision, open};
+        this.render();
+    }
+
+    /** Close the prompt before moving focus to an explicitly approved replacement.
+     * @param {boolean} discard Whether the user chose to discard their setup.
+     * @return {void}
+     */
+    #decideReplacement(discard) {
+        const replacement = this.#replacement;
+        this.#replacement = null;
+        this.render();
+        if (discard && replacement) replacement.open();
+    }
+
+    /** Resume the same recipe unless the caller supplied a different feature selection.
+     * @param {Object} model Installed recipe chosen by the user.
+     * @param {boolean} [recommended=false] Open Data tools after following a recommendation from outside the library.
+     * @return {void}
+     */
+    #openSetup(model, recommended = false) {
         const draft = this.state.draft;
-        if (!this.librarySelection && this.state.setupOpen &&
-            draft.model.id === model.id && draft.model.version === model.version) {
+        const source = recommended ? null : this.librarySelection;
+        const sameBinding = !source || source.key === this.#setupSelection?.key &&
+            JSON.stringify(source.selection) === JSON.stringify(this.#setupSelection.selection);
+        if (sameBinding && (this.state.setupOpen || this.#setupEdited) &&
+            draft.model.id === model.id && draft.model.version === model.version &&
+            draft.model.definitionSha256 === model.definitionSha256) {
             this.navigate("setup");
+            if (recommended) this.onOpen();
             this.view.focusPage();
-        } else this.chooseModel(model);
+            return;
+        }
+        const target = `${model.title} ${model.version}` + (source ? ` for ${source.label}` : "");
+        this.#requestReplacement(model, target, () => {
+            this.librarySelection = source;
+            this.chooseModel(model);
+            if (recommended) { this.onOpen(); this.view.focusPage(); }
+        });
     }
 
     /** Create a draft with independent manual areas and load model-specific Catalog choices.
@@ -406,6 +471,7 @@ export class ModelsController {
         this.#discardSetup();
         const context = this.inputContext();
         const source = this.librarySelection;
+        this.#setupSelection = source;
         const input = source && this.selectionInput(model, source);
         const handler = input && getModelInputHandler(input[1]);
         this.state.draft = createModelDraft(model, context, this.newId(), this.getSetupIntegration(model));
@@ -459,6 +525,7 @@ export class ModelsController {
      */
     editInput(name, change) {
         if (!this.state.draft || this.state.submitting) return;
+        this.#markSetupEdited();
         const input = this.state.draft.inputs[name];
         if ("raster" in change) input.copiedFromRun = false;
         Object.assign(input, change);
@@ -484,6 +551,7 @@ export class ModelsController {
      */
     editDraft(change) {
         if (!this.state.draft || this.state.submitting) return;
+        this.#markSetupEdited();
         Object.assign(this.state.draft, change);
         if (change.reduction?.reducer === "precipitation_total") {
             const temporal = this.state.draft.temporal;
@@ -595,6 +663,7 @@ export class ModelsController {
      */
     chooseArea(name, mode) {
         const draft = this.state.draft; if (!draft || this.state.submitting) return;
+        this.#markSetupEdited();
         const input = draft.inputs[name];
         if (input.filterEditing) this.closeVectorFilter();
         this.vectorSelectionRequests.get(name)?.abort(); this.vectorSelectionRequests.delete(name); input.selecting = false;
@@ -739,6 +808,7 @@ export class ModelsController {
                 filter: structuredClone(input.area?.selection?.filter ?? source.filter), isCurrent: () => isCurrent() && this.state.active,
                 apply: candidate => {
                     if (!isCurrent()) throw new Error("This tool setup changed. Open its filter again.");
+                    this.#markSetupEdited();
                     return this.selectVectorFeatures(name, key, candidate);
                 },
                 complete: () => { if (isCurrent()) { input.filterEditing = false; this.render(); } },
@@ -891,7 +961,10 @@ export class ModelsController {
             this.state.submissionWait = null;
             this.discardVectorInputs(attachmentIds);
             this.#finishRecovery(recoveryKey);
-            if (!retry && this.state.draft === draft) this.state.setupOpen = false;
+            if (!retry && this.state.draft === draft) {
+                this.state.setupOpen = false;
+                this.#setupEdited = false;
+            }
             this.rememberRun(job); this.jobs.accept(job);
             if (revision === this.revision) await this.showRun(job.jobId);
         } catch (error) {
@@ -1505,6 +1578,9 @@ export class ModelsController {
      */
     render() {
         if (this.destroyed) return;
+        if (this.#replacement && (this.#replacement.revision !== this.revision || !this.#canSetUp(this.#replacement.model))) {
+            this.#replacement = null;
+        }
         if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
         const {draft, setupOpen} = this.state;
@@ -1518,6 +1594,7 @@ export class ModelsController {
         const missingSetup = Boolean(savedModel && !this.#findSetupVersion(savedModel));
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,
+            replacementTarget: this.#replacement?.target,
             library: this.librarySelection ? this.state.library.filter(model => this.selectionInput(model, this.librarySelection)) : this.state.library,
             selectionLabel: this.librarySelection?.label,
             actionBusy: Boolean(action?.pending), renamingRun: action?.pending === "rename" ? this.state.selectedRun : null,

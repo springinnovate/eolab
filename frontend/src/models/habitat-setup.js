@@ -531,7 +531,7 @@ function renderRasterInput(ui, controls, definition, value, state) {
 /** Build Habitat setup with reference sites and its optional output mask in the main form.
  * Reuse ordinary source controls and Habitat's own per-raster resampling controls.
  * @param {import("./model-setup.js").ModelSetupUi} ui Element, formatting and ordinary input builders supplied by the host view.
- * @param {{onInput:(name:string,change:Object)=>void,onSetupAction:(action:string,value?:unknown)=>void}} handlers Generic input edits and integration actions.
+ * @param {{onInput:(name:string,change:Object)=>void,onSetupAction:(action:string,value?:unknown,editsSetup?:boolean)=>void}} handlers Generic input edits and integration actions.
  * @param {string} name Recipe input name.
  * @param {Object} definition Declared input type and label.
  * @param {Object} draft Current Habitat draft.
@@ -571,7 +571,7 @@ function buildInput(ui, handlers, name, definition, draft) {
     if (definition.type !== "summary_area") return null;
     const controls = ui.buildSpatialInput(name, definition);
     controls.preparationSelection = new HabitatPreparationSelectionView({...ui, captureSelection: captureHabitatPreparationSelection}, {
-        onHabitatPreparationSelection: selection => handlers.onSetupAction("select-preparation", selection),
+        onHabitatPreparationSelection: selection => handlers.onSetupAction("select-preparation", selection, true),
         onAddToMap: () => handlers.onSetupAction("add-area-to-map"),
     }, name, definition.label);
     ui.append(controls.preparationSelection.root);

@@ -167,7 +167,8 @@ export class ModelsView {
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
         this.elements = Object.fromEntries(["page", "heading", "back", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
             "panel", "library-items", "library-count", "library-status", "show-all-tools", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
-            "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions"]
+            "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions",
+            "replace-dialog", "replace-warning", "keep-setup", "discard-setup"]
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
         this.resumeLabel = documentContext.querySelector("#resume-model-label");
         this.selectionSource = documentContext.querySelector("#models-selected-source");
@@ -214,6 +215,9 @@ export class ModelsView {
             [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
             [this.elements["keep-runs"], "click", handlers.onKeepRuns],
             [this.elements["clear-dialog"], "cancel", event => { event.preventDefault(); handlers.onKeepRuns(); }],
+            [this.elements["replace-dialog"], "cancel", event => { event.preventDefault(); handlers.onSetupDecision(false); }],
+            [this.elements["keep-setup"], "click", () => handlers.onSetupDecision(false)],
+            [this.elements["discard-setup"], "click", () => handlers.onSetupDecision(true)],
             [this.elements.more, "click", handlers.onMore], [this.elements.recover, "click", handlers.onRetry],
             [this.elements.back, "click", () => {
                 handlers.onPage(this.state.page === "setup" ? "library" : "runs");
@@ -1033,6 +1037,7 @@ export class ModelsView {
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);
         if (state.active && state.page === "runs") this.renderRunHistory(state);
         this.renderClearRunsDialog(state);
+        this.renderSetupDecision(state);
         this.elements.yaml.hidden = !state.yaml; this.elements.yaml.textContent = state.yaml ?? "";
     }
 
@@ -1101,6 +1106,25 @@ export class ModelsView {
         this.elements["clear-runs"].disabled = Boolean(state.historyLoading || (!state.nextCursor && !state.runs.some(job => !ACTIVE_JOB_STATES.has(job.status))));
     }
 
+    /** Explain what would be discarded and focus the safe choice, even when opened from outside Data tools.
+     * @param {{replacementTarget?:string,draft:Object|null}} state Proposed destination and retained inputs.
+     * @return {void}
+     */
+    renderSetupDecision({replacementTarget, draft}) {
+        const dialog = this.elements["replace-dialog"];
+        if (!replacementTarget) {
+            if (dialog.open) dialog.close();
+            return;
+        }
+        const name = draft.label.trim() || draft.model.title;
+        this.elements["replace-warning"].textContent =
+            `Opening ${replacementTarget} will discard the inputs and run name for “${name}”.`;
+        if (!dialog.open) {
+            dialog.showModal();
+            this.elements["keep-setup"].focus();
+        }
+    }
+
     /** Show the finished-run count, confirmation choices and any incomplete deletions.
      * @param {{active:boolean,page:string,clearRunsConfirmation:import("./controller.js").FinishedRunDeletion|null}} state Current page and deletion request.
      * @return {void}
@@ -1140,6 +1164,7 @@ export class ModelsView {
     destroy() {
         clearInterval(this.waitTimer);
         if (this.elements["clear-dialog"].open) this.elements["clear-dialog"].close();
+        if (this.elements["replace-dialog"].open) this.elements["replace-dialog"].close();
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
         for (const [node, event, callback] of this.listeners) node.removeEventListener(event, callback);
     }
