@@ -322,18 +322,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
      * @param {AskReference} ref Current public target.
      * @param {string} actionName Distinguishable name for this action.
      * @param {number} answerNumber One-based position in the visible conversation.
-     * @param {string} [citation] Display number for a cited source only.
+     * @param {HTMLElement} [citation] Citation number and optional dataset checkbox.
      * @param {AbortSignal} [signal] Stop updating this row when its results close.
      * @returns {HTMLDivElement} Reference with current actions and status.
      */
     function createReferenceRow(ref, actionName, answerNumber, citation, signal) {
         const row = doc.createElement("div");
         row.className = "ask-reference";
-        if (citation) {
-            const number = doc.createElement("span");
-            number.textContent = citation;
-            row.append(number);
-        }
+        if (citation) row.append(citation);
         const button = doc.createElement("button");
         button.type = "button";
         row.append(button);
@@ -408,9 +404,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
      * @param {HTMLElement} content Markdown body above the numbered rows.
      * @param {AskReply} reply Final text and verified references in citation order.
      * @param {number} answerNumber One-based position in the visible conversation.
+     * @param {Map<DatasetReference,HTMLInputElement>|null} choices Record each checkbox for a manual dataset batch.
      * @returns {{datasets:ShownDataset[],lists:ReturnType<typeof createAnswerDatasetLists>}} Up to eight follow-up hints and the lists for this answer.
      */
-    function renderCompletedAnswer(section, content, reply, answerNumber) {
+    function renderCompletedAnswer(section, content, reply, answerNumber, choices) {
         /** @type {ShownDataset[]} */
         const datasets = [];
         const citations = reply.references.map((ref, index, references) => {
@@ -418,7 +415,20 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             const sameTitle = ref.kind === "dataset" && references.some((other, position) =>
                 position !== index && other.kind === "dataset" && other.title === ref.title);
             const actionName = sameTitle ? ref.title + " " + citation : ref.title;
-            const row = createReferenceRow(ref, actionName, answerNumber, citation);
+            const number = doc.createElement("span");
+            number.textContent = citation;
+            if (choices && ref.kind === "dataset") {
+                const label = doc.createElement("label");
+                const choice = doc.createElement("input");
+                choice.type = "checkbox";
+                choice.checked = true;
+                choice.setAttribute("aria-label", "Select " + actionName + " to add to the map, answer " + answerNumber);
+                label.append(choice);
+                number.append(label);
+                choices.set(ref, choice);
+                searchContext.signal.addEventListener("abort", () => label.remove(), {once:true});
+            }
+            const row = createReferenceRow(ref, actionName, answerNumber, number);
             section.append(row);
             if (ref.kind === "dataset" && datasets.length < maxDatasetsPerAnswer) {
                 datasets.push({collection:ref.collection,id:ref.id,position:index + 1});
@@ -488,12 +498,14 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
                 navigation.update();
             });
             turn.signal.throwIfAborted();
-            const {datasets, lists} = renderCompletedAnswer(answer, content, reply, answerNumber);
-            recommendations = reply.map_layers === "previous" ? recommendations
+            const proposedDatasets = reply.map_layers === "previous" ? recommendations
                 : reply.map_layers ?? reply.references.filter(ref => ref.kind === "dataset");
-            if (reply.map_layers || recommendations.length > 1) {
+            const choices = !reply.map_layers && proposedDatasets.length > 1 ? new Map() : null;
+            const {datasets, lists} = renderCompletedAnswer(answer, content, reply, answerNumber, choices);
+            recommendations = proposedDatasets;
+            if (reply.map_layers || choices) {
                 appendMapBatch(answer, recommendations, {
-                    answerNumber, automatic: Boolean(reply.map_layers), layerKind, addLayer, datasetAction,
+                    answerNumber, choices, automatic: Boolean(reply.map_layers), layerKind, addLayer, datasetAction,
                     context: searchContext.signal, unavailable: searchUnavailable,
                     hasVisibleLayers: () => workspace().layers.length > 0,
                     access: () => mapAccess.signal, resize: navigation.resizeAnswer,

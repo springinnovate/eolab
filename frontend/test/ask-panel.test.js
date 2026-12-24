@@ -226,6 +226,9 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
     const action = batch.querySelector("button");
     assert.equal(action.textContent, "Add all to map");
     assert.match(action.getAttribute("aria-label"), /6 layers from answer 1/);
+    const choices = answer.querySelectorAll("input");
+    assert.equal(choices.length, 6, "Only the cited datasets belong to this batch");
+    assert.ok(choices.every(input => input.checked && input.type === "checkbox"));
     assert.deepEqual(added, []);
     action.click();
     action.click();
@@ -235,11 +238,28 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
     assert.equal(batch.querySelector("span").textContent, "3 added · 1 already on map · 2 unavailable");
     assert.ok(batch.querySelectorAll("li").some(row => row.textContent === "protected — Enter an access key."));
     assert.equal(action.textContent, "Undo");
+    assert.ok(choices.every(input => input.disabled));
     action.click();
     assert.deepEqual(removed, ["sites", "rain", "height"]);
     assert.equal(action.textContent, "Add all to map");
+    assert.ok(choices.every(input => !input.disabled));
+    for (const input of choices) input.checked = false;
+    choices[0].dispatchEvent(new Event("change"));
+    assert.equal(action.disabled, true);
+    for (const index of [1, 2, 4]) choices[index].checked = true;
+    choices[1].dispatchEvent(new Event("change"));
+    assert.equal(action.textContent, "Add selected to map");
+    added.length = removed.length = 0;
+    action.click();
+    await nextEvent();
+    assert.deepEqual(added, [["rain", 1]]);
+    assert.equal(batch.querySelector("span").textContent, "1 added · 1 already on map · 1 unavailable");
+    assert.equal(batch.querySelectorAll("li").length, 3);
+    action.click();
+    assert.deepEqual(removed, ["rain"]);
     for (const changed of [false, true]) {
         if (changed) panel.resetContext();
+        if (changed) assert.equal(answer.querySelectorAll("input").length, 0);
         visible.push("Existing layer");
         added.length = 0;
         get("ask-question").value = "Add those layers.";
@@ -247,6 +267,57 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
         await nextEvent();
         assert.deepEqual(added, changed ? [] : [["height", 0.5], ["rain", 1/3], ["sites", 0.8]]);
     }
+});
+
+test("choosing two of three citations keeps duplicate titles distinct and Stop leaves only new copies to undo", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const references = ["may", "june", "july"].map(id => ({kind:"dataset",collection:"rain",id,title:"Rainfall"}));
+    const added = [], removed = [];
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"Compare [1] with [3]. See also [2].",references}) + "\n"),
+        layerKind: () => "raster", datasetAction: () => "add",
+        addLayer: async (ref, opacity, signal) => {
+            added.push([ref.id, opacity]);
+            if (ref.id === "may") await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+            signal.throwIfAborted();
+            return () => { removed.push(ref.id); return true; };
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which months should I compare?";
+    get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    const answer = get("ask-transcript").children[1];
+    const batch = answer.children.find(child => child.className === "ask-map-batch");
+    const [action, stop] = batch.querySelectorAll("button");
+    const choices = answer.querySelectorAll("input");
+    assert.deepEqual(choices.map(input => input.getAttribute("aria-label")),
+        [1, 2, 3].map(number => "Select Rainfall [" + number + "] to add to the map, answer 1"));
+    choices[1].checked = false;
+    choices[1].dispatchEvent(new Event("change"));
+    assert.equal(action.textContent, "Add selected to map");
+    assert.equal(batch.querySelector("span").textContent, "2 of 3 datasets selected");
+    action.focus();
+    action.click();
+    await nextEvent();
+    assert.equal(doc.activeElement, stop);
+    assert.equal(batch.querySelector("span").textContent, "Adding layer 2 of 2…");
+    assert.ok(choices.every(input => input.disabled));
+    assert.deepEqual(added, [["july", 1], ["may", 0.5]]);
+    stop.click();
+    await nextEvent();
+    assert.equal(batch.querySelector("span").textContent, "Stopped. 1 added");
+    assert.equal(doc.activeElement, action);
+    assert.equal(action.textContent, "Undo");
+    action.click();
+    assert.deepEqual(removed, ["july"]);
+    assert.equal(action.textContent, "Add selected to map");
+    assert.deepEqual(choices.map(input => input.checked), [true, false, true]);
 });
 
 test("only the completed proposal runs, stopping during a lookup or when the map changes", async context => {
@@ -281,6 +352,7 @@ test("only the completed proposal runs, stopping during a lookup or when the map
         const answer = get("ask-transcript").children.at(-1);
         const batch = answer.children.find(child => child.className === "ask-map-batch");
         const [action, stop] = batch.querySelectorAll("button");
+        assert.equal(answer.querySelectorAll("input").length, 0);
         assert.equal(stop.textContent, "Stop adding");
         assert.equal(stop.hidden, false);
         if (changeMap) panel.resetContext();

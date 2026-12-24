@@ -9,6 +9,7 @@
  * @param {Dataset[]} datasets Verified datasets in priority order.
  * @param {Object} options Actions and lifetime of this answer.
  * @param {number} options.answerNumber Visible position of the answer.
+ * @param {Map<Dataset,HTMLInputElement>|null} options.choices Checkboxes for a manual batch, keyed by the cited dataset.
  * @param {boolean} options.automatic Whether this turn requested map changes.
  * @param {LayerKind} options.layerKind Identify each layer's drawing type.
  * @param {AddLayer} options.addLayer Publish through the ordinary Catalog command.
@@ -21,7 +22,7 @@
  * @returns {void}
  */
 export function appendMapBatch(answer, datasets, {
-    answerNumber, automatic, layerKind, addLayer, datasetAction, context, unavailable, access, hasVisibleLayers, resize,
+    answerNumber, choices, automatic, layerKind, addLayer, datasetAction, context, unavailable, access, hasVisibleLayers, resize,
 }) {
     const doc = answer.ownerDocument;
     const group = doc.createElement("div");
@@ -49,13 +50,26 @@ export function appendMapBatch(answer, datasets, {
     /** @type {AbortController|null} */
     let pending = null;
 
-    /** Set the available command without replacing the focused button.
+    /** Read the current choices in answer order. Automatic requests use their exact supplied list.
+     * @returns {Dataset[]} Datasets to consider for the next addition.
+     */
+    function selectedDatasets() {
+        return choices ? datasets.filter(dataset => choices.get(dataset).checked) : datasets;
+    }
+
+    /** Show the next command and selection count without replacing the focused button.
+     * @param {string} [outcome] Result of the last addition or Undo.
      * @returns {void}
      */
-    function updateAction() {
-        const label = removals.length ? "Undo" : datasets.length === 1 ? "Add to map" : "Add all to map";
-        const count = removals.length || datasets.length;
+    function updateAction(outcome = "") {
+        const count = removals.length || selectedDatasets().length;
+        const label = removals.length ? "Undo" : datasets.length === 1 ? "Add to map"
+            : count === datasets.length ? "Add all to map" : "Add selected to map";
+        if (choices) for (const input of choices.values()) input.disabled = removals.length > 0;
+        const scope = choices && !removals.length ? count + " of " + datasets.length + " datasets selected" : "";
+        status.textContent = [scope, outcome].filter(Boolean).join(" · ");
         action.textContent = label;
+        action.disabled = count === 0;
         action.setAttribute("aria-label", label + " — " + count +
             (count === 1 ? " layer" : " layers") + " from answer " + answerNumber);
         action.hidden = false;
@@ -70,18 +84,20 @@ export function appendMapBatch(answer, datasets, {
         if (pending || context.aborted) return;
         const reason = unavailable();
         if (reason) {
-            status.textContent = reason;
+            updateAction(reason);
             return;
         }
+        const selected = selectedDatasets();
         pending = new AbortController();
         const signal = AbortSignal.any([context, access(), pending.signal]);
         const focused = doc.activeElement === action;
         action.hidden = true;
+        if (choices) for (const input of choices.values()) input.disabled = true;
         stop.hidden = false;
         if (focused) stop.focus({preventScroll:true});
         details.hidden = true;
         const list = doc.createElement("ul");
-        const ordered = datasets.slice().reverse().sort((a, b) =>
+        const ordered = selected.slice().reverse().sort((a, b) =>
             Number(layerKind(a) === "vector") - Number(layerKind(b) === "vector"));
         let existing = 0, failed = 0;
         let backgrounds = hasVisibleLayers() ? 1 : 0;
@@ -131,24 +147,28 @@ export function appendMapBatch(answer, datasets, {
         const counts = [removals.length + " added"];
         if (existing) counts.push(existing + " already on map");
         if (failed) counts.push(failed + " unavailable");
-        status.textContent = (signal.aborted ? "Stopped. " : "") + counts.join(" · ");
         const returnFocus = doc.activeElement === stop;
         pending = null;
-        updateAction();
+        updateAction((signal.aborted ? "Stopped. " : "") + counts.join(" · "));
         if (returnFocus) action.focus({preventScroll:true});
         resize();
     }
 
+    if (choices) {
+        for (const input of choices.values()) input.addEventListener("change", () => {
+            details.hidden = true;
+            updateAction();
+            resize();
+        }, {signal:context});
+    }
     stop.addEventListener("click", () => pending?.abort(), {signal:context});
     action.addEventListener("click", () => {
         if (!removals.length) return void add();
         const removed = removals.splice(0).reverse().filter(remove => remove()).length;
-        status.textContent = removed + (removed === 1 ? " layer removed." : " layers removed.");
         details.hidden = true;
-        updateAction();
+        updateAction(removed + (removed === 1 ? " layer removed." : " layers removed."));
         resize();
     }, {signal:context});
     updateAction();
     if (automatic) void add();
-    else status.textContent = datasets.length + " datasets in this answer";
 }
