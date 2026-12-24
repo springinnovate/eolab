@@ -23,6 +23,7 @@
   <div id="sections">
     <a href="/admin-eolab#overview">Overview</a>
     <span>Data and access</span>
+    <a href="/admin-eolab#storage">Local storage</a>
     <a href="/admin-eolab#keys">Catalog access keys</a>
     <a href="/admin-eolab/habitat">Habitat inputs</a>
     <span>Sharing</span>
@@ -39,6 +40,66 @@
     </div>
   </header>
   <noscript>Enable JavaScript to manage this site.</noscript>
+  <section id="local-storage" aria-labelledby="storage-title" hidden>
+    <div class="storage-summary">
+      <header class="storage-heading">
+        <h2 id="storage-title">Local storage</h2>
+        <span id="sync-state" role="status" aria-label="Catalog sync"></span>
+        <small id="storage-updated"></small>
+        <a id="view-storage" href="#storage">View storage <span aria-hidden="true">→</span></a>
+      </header>
+      <p id="storage-status" role="status"></p>
+      <div id="storage-data" hidden>
+        <div class="storage-metrics">
+          <div>
+            <h3>Catalog sync</h3>
+            <div id="sync-totals">
+              <div class="storage-quantity"><strong id="sync-percent"></strong> <span id="sync-bytes"></span></div>
+              <progress id="sync-progress" aria-label="Eligible Catalog data ready locally"></progress>
+              <div class="sync-counts"><span id="sync-files"></span><span id="sync-remaining"></span></div>
+            </div>
+            <p id="sync-empty" hidden></p>
+          </div>
+          <div>
+            <h3>Disk space</h3>
+            <div id="disk-usage">
+              <div id="disk-ring" aria-hidden="true"><strong id="disk-percent"></strong>used</div>
+              <div>
+                <div class="storage-quantity"><strong id="disk-free"></strong> free</div>
+                <div id="disk-used"></div>
+                <small>Includes all files on this disk.</small>
+              </div>
+            </div>
+            <p id="disk-unavailable" hidden>Couldn’t read disk space.</p>
+          </div>
+        </div>
+        <div id="scan-summary">
+          <span>Last successful scan <strong id="last-scan"></strong></span>
+          <span id="resync"></span>
+        </div>
+        <div id="storage-alert" hidden>
+          <strong id="storage-warning" role="status"></strong>
+          <a id="review-failures" href="#storage">Review failures <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </div>
+    <table id="transfers" aria-label="Catalog transfers by file status" hidden>
+      <thead><tr><th scope="col">Transfer status</th><th scope="col">Files</th><th scope="col">Total size</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Ready locally</th><td id="ready-files"></td><td id="ready-bytes"></td></tr>
+        <tr><th scope="row">Copying <small>Full file size</small></th><td id="copying-files"></td><td id="copying-bytes"></td></tr>
+        <tr><th scope="row">Waiting</th><td id="pending-files"></td><td id="pending-bytes"></td></tr>
+        <tr><th scope="row">Failed <button id="toggle-failures" type="button" aria-controls="failure-row" aria-expanded="false" hidden>Show details</button></th>
+          <td id="failed-files"></td><td id="failed-bytes"></td></tr>
+        <tr id="failure-row" hidden><td colspan="3">
+          <h3>Recent failures</h3>
+          <ul id="failures"></ul>
+          <small>EOLab retries failed copies after five minutes.</small>
+        </td></tr>
+        <tr><th scope="row">Skipped <small>Excluded from sync totals</small></th><td id="skipped-files"></td><td id="skipped-bytes"></td></tr>
+      </tbody>
+    </table>
+  </section>
   <section id="overview-panel" aria-label="Site overview">
     <h2>Access and sharing</h2>
     <div class="summary">

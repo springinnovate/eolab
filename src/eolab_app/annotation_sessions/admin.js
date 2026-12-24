@@ -65,6 +65,7 @@ function addIcon(parent, path) {
 
 const icons = {
   overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  storage: 'M3 13 6 4h12l3 9v6H3zM3 13h18M6.5 16h.2M10 16h.2',
   keys: 'M9.5 12.5a6.6 6.6 0 1 1 3 3L10 18H7v3H3v-4ZM16 8h.2',
   habitat: 'M6 18C1 13 4 6 9 5c5-1 9 0 12-3 1 10-1 18-10 18-2 0-4-1-5-2ZM3 22c3-7 7-9 12-13',
   maps: 'm2 5 6.5-2.5 7 2.5L22 2.5V19l-6.5 2.5-7-2.5L2 21.5Zm6.5-2.5V19m7-14v16.5',
@@ -72,19 +73,20 @@ const icons = {
 };
 const links = control('sections').querySelectorAll('a');
 const habitatPage = location.pathname === '/admin-eolab/habitat';
-/** @type {Inventory|'overview'} */
+/** @type {Inventory|'overview'|'storage'} */
 let current = 'overview';
 /** @type {Record<Inventory,SectionState>} */
 const states = {keys: {loading: false}, maps: {loading: false}, layers: {loading: false}};
 /** @type {Inventory[]} */
 const inventories = ['keys', 'maps', 'layers'];
 
-/** Highlight the current section and display its existing records without reloading.
+/** Show the selected section, reuse its records and track whether storage is visible.
  * @param {boolean} [focusHeading] Move focus after navigating within this page.
  * @returns {void}
  */
 function showSection(focusHeading = false) {
-  current = inventories.find(name => '#' + name === location.hash) ?? 'overview';
+  current = location.hash === '#storage' ? 'storage'
+    : inventories.find(name => '#' + name === location.hash) ?? 'overview';
   for (const link of links) {
     const selected = habitatPage ? !link.hash : link.hash === '#' + current;
     if (selected) {
@@ -95,24 +97,29 @@ function showSection(focusHeading = false) {
   }
   if (habitatPage) return;
   const overview = current === 'overview';
+  const storage = current === 'storage';
   const heading = control('page-title');
-  heading.textContent = overview ? 'Overview' : sections[current].title;
+  heading.textContent = overview ? 'Overview' : storage ? 'Local storage' : sections[current].title;
   document.title = heading.textContent + ' · EOLab administration';
-  control('inventory').hidden = overview;
+  control('inventory').hidden = overview || storage;
+  control('local-storage').hidden = !overview && !storage;
   control('overview-panel').hidden = !overview;
   control('issue-key').hidden = current !== 'keys';
   control('refresh').setAttribute('aria-label', 'Refresh ' + heading.textContent);
-  if (!overview) {
+  if (overview || storage) {
+    updateStorageView();
+  } else {
     const section = sections[current];
     control('description').textContent = section.description;
     control('item-label').textContent = section.first;
     control('detail-label').textContent = section.second;
   }
+  updateStoragePolling();
   render();
   if (focusHeading) heading.focus();
 }
 
-/** Connect the two admin entries without starting the map or loading other lists on Habitat.
+/** Bind navigation, visible storage updates and record actions. Habitat loads only navigation here.
  * @returns {void}
  */
 function start() {
@@ -129,9 +136,17 @@ function start() {
   }
   addIcon(control('refresh'), 'M21 10a9.1 9.1 0 0 0-15.5-4.5L3 8m0-5v5h5M3 14a9.1 9.1 0 0 0 15.5 4.5L21 16m0 5v-5h-5');
   window.addEventListener('hashchange', () => showSection(true));
+  document.addEventListener('visibilitychange', updateStoragePolling);
+  window.addEventListener('pagehide', pauseStorage);
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) updateStoragePolling();
+  });
+  control('toggle-failures').addEventListener('click', () => showFailures(control('failure-row').hidden));
+  control('review-failures').addEventListener('click', () => showFailures(true));
   control('refresh').addEventListener('click', () => {
+    if (current === 'storage' || current === 'overview') refreshStorage();
     if (current === 'overview') inventories.forEach(name => refresh(name));
-    else refresh(current);
+    else if (current !== 'storage') refresh(current);
   });
   control('issue-key').addEventListener('click', openKeyForm);
   bindDialog();
@@ -258,10 +273,14 @@ function recordRow(entry, disabled) {
   return row;
 }
 
-/** Display the selected list or overview from the same independently refreshed snapshots.
+/** Display the current admin section and keep Refresh tied to its own requests.
  * @returns {void}
  */
 function render() {
+  if (current === 'storage') {
+    control('refresh').disabled = !!storageRead;
+    return;
+  }
   if (current === 'overview') {
     let loading = false;
     const unavailable = [];
@@ -312,6 +331,230 @@ async function refresh(name, message = '') {
   } finally {
     state.loading = false;
     if (current === 'overview' || current === name) render();
+  }
+}
+
+/** @typedef {{files:number, bytes:number}} TransferTotal */
+/** @typedef {{total:number, used:number, free:number}} DiskBytes */
+/**
+ * @typedef {object} StorageStatus
+ * @property {Partial<Record<'ready'|'pending'|'copying'|'failed'|'skipped',TransferTotal>>} transfers Current Catalog totals. Empty states are omitted.
+ * @property {DiskBytes|null} disk_bytes Whole filesystem, including other deployments.
+ * @property {string|null} last_healthy_scan Time the last successful Catalog scan ended.
+ * @property {boolean} resync_requested Whether the worker still needs to pick up a resync.
+ * @property {{item_id:string, reason:string}[]} failures Recent Catalog IDs and path-free worker messages.
+ */
+
+/** Format a whole-file or filesystem size using decimal units.
+ * @param {number} bytes Byte count from the storage snapshot.
+ * @returns {string} Localized size with units.
+ */
+function storageSize(bytes) {
+  const units = ['B', 'kB', 'MB', 'GB', 'TB', 'PB', 'EB'];
+  let unit = 0;
+  while (bytes >= 1000 && unit < units.length - 1) {
+    bytes /= 1000;
+    unit++;
+  }
+  return bytes.toLocaleString(undefined, {maximumFractionDigits: 2}) + ' ' + units[unit];
+}
+
+/** Show disk usage separately from this deployment's eligible Catalog files.
+ * @param {DiskBytes|null} disk Filesystem statistics, or null when the disk could not be read.
+ * @returns {void}
+ */
+function showDiskUsage(disk) {
+  control('disk-usage').hidden = !disk;
+  control('disk-unavailable').hidden = !!disk;
+  if (!disk) return;
+  const used = disk.total ? disk.used / disk.total : 0;
+  control('disk-ring').style.setProperty('--used', used * 100 + '%');
+  control('disk-percent').textContent = Math.round(used * 100) + '%';
+  control('disk-free').textContent = storageSize(disk.free);
+  control('disk-used').textContent = storageSize(disk.used) + ' of ' + storageSize(disk.total) + ' used';
+}
+
+/** Expand or collapse the path-free list in the Failed row.
+ * @param {boolean} expanded Whether to show the most recent failed transfers.
+ * @returns {void}
+ */
+function showFailures(expanded) {
+  control('failure-row').hidden = !expanded;
+  const toggle = control('toggle-failures');
+  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle.textContent = expanded ? 'Hide details' : 'Show details';
+  toggle.setAttribute('aria-label', toggle.textContent + ' for failed transfers');
+}
+
+/** Keep the Overview summary and Local storage breakdown on the same snapshot.
+ * @returns {void}
+ */
+function updateStorageView() {
+  const overview = current === 'overview';
+  control('storage-title').textContent = overview ? 'Local storage' : 'Sync progress';
+  control('view-storage').hidden = !overview;
+  control('review-failures').hidden = !overview || control('toggle-failures').hidden;
+  control('scan-summary').hidden = overview;
+  control('transfers').hidden = overview || control('storage-data').hidden;
+}
+
+/** Fill the transfer table and count only finished files toward eligible Catalog bytes.
+ * @param {StorageStatus['transfers']} transfers Current file counts and whole-file sizes.
+ * @param {string|null} scan Last successful scan, if recorded.
+ * @returns {void}
+ */
+function showTransfers(transfers, scan) {
+  let files = 0;
+  let bytes = 0;
+  for (const state of ['ready', 'copying', 'pending', 'failed', 'skipped']) {
+    const total = transfers[state] ?? {files: 0, bytes: 0};
+    control(state + '-files').textContent = total.files.toLocaleString();
+    control(state + '-bytes').textContent = storageSize(total.bytes);
+    if (state !== 'skipped') {
+      files += total.files;
+      bytes += total.bytes;
+    }
+  }
+  const ready = transfers.ready ?? {files: 0, bytes: 0};
+  const failed = transfers.failed?.files ?? 0;
+  const complete = files > 0 && ready.files === files;
+  const badge = control('sync-state');
+  const label = transfers.copying?.files ? 'Copying' : failed ? 'Needs attention'
+    : complete ? 'Complete' : files ? 'Waiting' : '';
+  if (badge.textContent !== label) badge.textContent = label;
+  badge.className = complete ? 'active' : 'inactive';
+  badge.hidden = !files;
+  control('sync-totals').hidden = !files;
+  control('sync-empty').hidden = !!files;
+  control('sync-empty').textContent = scan || transfers.skipped
+    ? 'No eligible files in this Catalog.' : 'No files queued. Waiting for a successful Catalog scan.';
+  if (files) {
+    const progress = /** @type {HTMLProgressElement} */ (control('sync-progress'));
+    progress.max = bytes || files;
+    progress.value = bytes ? ready.bytes : ready.files;
+    const percent = complete ? 100 : Math.min(99, Math.round(progress.value / progress.max * 100));
+    const sizes = storageSize(ready.bytes) + ' of ' + storageSize(bytes) + ' ready';
+    const counts = ready.files.toLocaleString() + ' of ' + amount(files, 'file') + ' ready';
+    progress.setAttribute('aria-valuetext', sizes + ', ' + counts);
+    control('sync-percent').textContent = percent + '%';
+    control('sync-bytes').textContent = sizes;
+    control('sync-files').textContent = counts;
+    control('sync-remaining').textContent = storageSize(bytes - ready.bytes) + ' remaining';
+  }
+}
+
+/** Show this site's queue alongside its last scan, recent failures and shared disk usage.
+ * @param {StorageStatus} status Current deployment's protected snapshot.
+ * @returns {void}
+ */
+function showStorage(status) {
+  const {transfers, disk_bytes: disk, failures, last_healthy_scan: scan} = status;
+  showTransfers(transfers, scan);
+  showDiskUsage(disk);
+  control('last-scan').textContent = scan
+    ? new Date(scan).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'None recorded';
+  control('resync').textContent = status.resync_requested ? 'Resync queued' : 'No resync queued';
+
+  const failed = transfers.failed?.files ?? 0;
+  const warnings = [];
+  if (disk?.free === 0) warnings.push('The disk is full. Free up space for local copies.');
+  if (failed) warnings.push(amount(failed, 'file') + ' failed to copy.');
+  if (failures.some(failure => failure.reason === 'Scan source unavailable')) {
+    warnings.push('EOLab couldn’t reach the NAS during a copy. Check the NAS mount and scan check file.');
+  }
+  control('storage-alert').hidden = !warnings.length;
+  const warning = control('storage-warning');
+  const notice = warnings.join(' ');
+  if (warning.textContent !== notice) warning.textContent = notice;
+  control('failures').replaceChildren(...failures.map(({item_id, reason}) => {
+    const row = element('li');
+    row.append(element('code', item_id), element('span', reason));
+    return row;
+  }));
+  control('toggle-failures').hidden = !failures.length;
+  showFailures(failures.length > 0 && !control('failure-row').hidden);
+  control('storage-data').hidden = false;
+  control('storage-updated').textContent = 'Updated ' + new Date().toISOString().slice(11, 19) + ' UTC';
+}
+
+/** @type {number|undefined} */
+let storageTimer;
+/** @type {AbortController|null} */
+let storageRead = null;
+
+/** Pause status sampling when the page or both storage views are hidden.
+ * @returns {void}
+ */
+function pauseStorage() {
+  clearTimeout(storageTimer);
+  storageTimer = undefined;
+  storageRead?.abort();
+  storageRead = null;
+}
+
+/** Share one request and one refresh timer between Overview and Local storage.
+ * @returns {void}
+ */
+function updateStoragePolling() {
+  if (document.hidden || control('local-storage').hidden) pauseStorage();
+  else if (storageTimer === undefined) refreshStorage();
+}
+
+/** Read the optional protected status route. Only retry after the previous read finishes.
+ * @returns {Promise<void>} Settles after displaying the snapshot or a safe error message.
+ */
+async function refreshStorage() {
+  if (storageRead) return;
+  clearTimeout(storageTimer);
+  const read = new AbortController();
+  storageRead = read;
+  const message = control('storage-status');
+  const data = control('storage-data');
+  if (storageTimer === undefined) {
+    control('sync-state').hidden = true;
+    message.textContent = data.hidden ? 'Checking local storage…' : 'Updating the last storage reading…';
+  }
+  control('local-storage').setAttribute('aria-busy', 'true');
+  if (current === 'storage') control('refresh').disabled = true;
+  let retry = true;
+  try {
+    const response = await fetch('/api/admin/local-data', {
+      method: 'GET', credentials: 'same-origin', cache: 'no-store',
+      signal: AbortSignal.any([read.signal, AbortSignal.timeout(15000)]),
+    });
+    if (read.signal.aborted) return;
+    if ([401, 403, 404].includes(response.status)) {
+      // The app only registers the status route when local storage is configured.
+      const disabled = response.status === 404;
+      retry = false;
+      data.hidden = true;
+      control('sync-state').hidden = true;
+      control('storage-updated').textContent = '';
+      message.classList.toggle('warning', !disabled);
+      message.textContent = disabled ? 'Local storage is off. This site reads Catalog files from the NAS.'
+        : 'Sign in as an administrator and choose Refresh to view local storage.';
+      return;
+    }
+    if (!response.ok) throw new Error();
+    const status = await response.json();
+    if (read.signal.aborted) return;
+    showStorage(status);
+    message.classList.remove('warning');
+    message.textContent = '';
+  } catch {
+    if (read.signal.aborted) return;
+    control('sync-state').hidden = true;
+    message.classList.add('warning');
+    message.textContent = 'Couldn’t refresh local storage. ' +
+      (data.hidden ? '' : 'Figures may be out of date. ') + 'Choose Refresh to try again.';
+  } finally {
+    if (!read.signal.aborted) {
+      storageRead = null;
+      control('local-storage').setAttribute('aria-busy', 'false');
+      if (current === 'storage') control('refresh').disabled = false;
+      updateStorageView();
+      if (retry) storageTimer = setTimeout(refreshStorage, 30000);
+    }
   }
 }
 

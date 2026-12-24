@@ -10,14 +10,17 @@ const script = readFileSync(new URL("admin.js", assets), "utf8");
 const maps = "/api/admin/saved-maps";
 const keys = "/api/admin/catalog-keys";
 const layers = "/api/admin/shared-layers";
+const storage = "/api/admin/local-data";
 const date = "2026-01-02T00:00:00Z";
+const empty = {last_healthy_scan: null, resync_requested: false, disk_bytes: null, transfers: {}, failures: []};
 
 /** Run the protected page entry against its markup and site-local API responses.
  * @param {string} path Initial administration URL including the selected section.
  * @param {(path:string, options:RequestInit)=>Response|Promise<Response>} respond Simulated server.
  * @returns {Promise<{document: SummaryControlDocument, navigate: (hash:string)=>void,
  *   get: (id:string)=>import("../test-support/raster/fake-controls-document.js").FakeRasterControlElement,
- *   calls: Array<RequestInit & {url:string}>}>} Visible controls, navigation and outgoing requests.
+ *   timers: Map<number, {callback:()=>Promise<void>, delay:number}>,
+ *   calls: Array<RequestInit & {url:string}>}>} Visible controls, navigation, scheduled refreshes and requests.
  */
 async function page(path, respond) {
     const location = new URL(path, "https://example.test");
@@ -41,6 +44,7 @@ async function page(path, respond) {
         }
     }
     if (!habitat) {
+        for (const id of ["storage-data", "failure-row", "toggle-failures"]) get(id).hidden = true;
         document.getElementById = id => get("rows").querySelectorAll("button").find(button => button.id === id);
         for (const form of ["catalog-key-issue", "map-password"]) get(form).reset = () => {};
         Object.defineProperty(get("key-group"), "firstElementChild", {get: () => get("key-group").children[0]});
@@ -62,14 +66,27 @@ async function page(path, respond) {
         calls.push({url, ...options});
         return respond(url, options);
     };
-    runInNewContext(script, {window, document, location, fetch, URL});
+    const timers = new Map();
+    let timer = 0;
+    /** Capture a scheduled status read so a test can run it without a real delay.
+     * @param {()=>Promise<void>} callback Scheduled read.
+     * @param {number} delay Milliseconds until the next read.
+     * @returns {number} Timer identifier.
+     */
+    const schedule = (callback, delay) => {
+        timers.set(++timer, {callback, delay});
+        return timer;
+    };
+    runInNewContext(script, {window, document, location, fetch, URL, AbortController, AbortSignal,
+        setTimeout: schedule, clearTimeout: id => timers.delete(id)});
     await setImmediate();
-    return {get, document, navigate, calls};
+    return {get, document, navigate, calls, timers};
 }
 
 test("overview distinguishes unavailable, empty, deleted and active records and preserves a stale list", async () => {
     let unavailable = true;
     const h = await page("/admin-eolab", url => {
+        if (url === storage) return Response.json(empty);
         if (url === maps) return unavailable ? Response.json({detail: "Maps offline"}, {status: 503}) : Response.json([
             {slug: "first", title: "Water", passwordProtected: true},
             {slug: "second", title: "Water", passwordProtected: true, deletedAt: date},
@@ -81,7 +98,7 @@ test("overview distinguishes unavailable, empty, deleted and active records and 
         return Response.json([]);
     });
     const {get, navigate, calls} = h;
-    assert.deepEqual(calls.map(c => c.url).sort(), [keys, maps, layers]);
+    assert.deepEqual(calls.map(c => c.url).sort(), [keys, storage, maps, layers]);
     assert.equal(get("keys-count").textContent, "0 active");
     assert.equal(get("maps-count").textContent, "Unavailable");
     assert.equal(get("layers-count").textContent, "1 active");
@@ -93,7 +110,7 @@ test("overview distinguishes unavailable, empty, deleted and active records and 
     unavailable = false;
     get("refresh").click();
     await setImmediate();
-    assert.equal(calls.length, 4);
+    assert.equal(calls.length, 5);
     assert.equal(calls.at(-1).url, maps);
     const rows = get("rows").children;
     assert.deepEqual(rows.map(row => row.querySelector("small").textContent), ["/maps/first", "/maps/second"]);
@@ -177,6 +194,167 @@ test("the direct Habitat entry offers the same navigation without requesting unr
     const {get, calls} = await page("/admin-eolab/habitat", () => Response.json([]));
     assert.deepEqual(calls, []);
     const links = get("sections").querySelectorAll("a");
-    assert.deepEqual(links.map(link => link.hash), ["#overview", "#keys", "", "#maps", "#layers"]);
+    assert.deepEqual(links.map(link => link.hash), ["#overview", "#storage", "#keys", "", "#maps", "#layers"]);
     assert.equal(links.find(link => link.getAttribute("aria-current") === "page").textContent, "Habitat inputs");
+});
+
+test("a completed scan can still have whole files copying, waiting, failed or skipped", async () => {
+    const item = "geotiff-0123456789abcdef01234567";
+    const gb = 1e9;
+    const status = {
+        last_healthy_scan: date, resync_requested: true,
+        disk_bytes: {total: 1000 * gb, used: 612 * gb, free: 388 * gb},
+        transfers: {
+            ready: {files: 12, bytes: 340 * gb}, copying: {files: 1, bytes: 120 * gb},
+            pending: {files: 3, bytes: 34 * gb}, failed: {files: 1, bytes: 6 * gb},
+            skipped: {files: 8, bytes: 4 * gb},
+        },
+        failures: [{item_id: item, reason: "Scan source unavailable"}],
+    };
+    const {get, navigate, calls} = await page("/admin-eolab", url => Response.json(url === storage ? status : []));
+    assert.equal(get("sync-state").textContent, "Copying");
+    assert.equal(get("sync-percent").textContent, "68%");
+    assert.equal(get("sync-bytes").textContent, "340 GB of 500 GB ready");
+    assert.equal(get("sync-files").textContent, "12 of 17 files ready");
+    assert.equal(get("sync-remaining").textContent, "160 GB remaining");
+    assert.equal(get("sync-progress").value, 340 * gb);
+    assert.equal(get("sync-progress").max, 500 * gb);
+    assert.equal(get("disk-free").textContent, "388 GB");
+    assert.equal(get("disk-used").textContent, "612 GB of 1 TB used");
+    assert.match(get("storage-warning").textContent, /Check the NAS mount and scan check file/);
+    assert.equal(get("transfers").hidden, true);
+    get("review-failures").click();
+    navigate("#storage");
+    assert.equal(get("page-title").textContent, "Local storage");
+    assert.equal(get("transfers").hidden, false);
+    assert.equal(get("last-scan").textContent, "2026-01-02 00:00 UTC");
+    assert.equal(get("resync").textContent, "Resync queued");
+    for (const [state, {files, bytes}] of Object.entries(status.transfers)) {
+        assert.equal(get(state + "-files").textContent, String(files));
+        assert.equal(get(state + "-bytes").textContent, bytes / gb + " GB");
+    }
+    assert.equal(get("failure-row").hidden, false);
+    assert.equal(get("toggle-failures").getAttribute("aria-expanded"), "true");
+    assert.deepEqual(get("failures").children[0].children.map(node => node.textContent), [item, "Scan source unavailable"]);
+    assert.equal(calls.filter(c => c.url === storage).length, 1);
+
+    status.transfers = {ready: {files: 17, bytes: 500 * gb}};
+    status.resync_requested = false;
+    status.failures = [];
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("sync-state").textContent, "Complete");
+    assert.equal(get("sync-percent").textContent, "100%");
+    assert.equal(get("resync").textContent, "No resync queued");
+    assert.equal(get("storage-alert").hidden, true);
+    assert.equal(get("failure-row").hidden, true);
+    assert.equal(get("failures").children.length, 0);
+    assert.equal(calls.length, 5);
+    assert.equal(calls.at(-1).url, storage);
+    assert.equal(calls.at(-1).method, "GET");
+    assert.equal(calls.at(-1).cache, "no-store");
+    assert.equal(calls.at(-1).credentials, "same-origin");
+});
+
+test("empty, skipped-only and nearly complete queues distinguish a missing reading from a full disk", async () => {
+    let status = empty;
+    const {get} = await page("/admin-eolab#storage", url => Response.json(url === storage ? status : []));
+    assert.equal(get("sync-state").hidden, true);
+    assert.equal(get("sync-totals").hidden, true);
+    assert.match(get("sync-empty").textContent, /Waiting for a successful Catalog scan/);
+    assert.equal(get("last-scan").textContent, "None recorded");
+    assert.equal(get("disk-unavailable").hidden, false);
+    assert.equal(get("storage-alert").hidden, true);
+
+    status = {...empty, last_healthy_scan: date, transfers: {skipped: {files: 1, bytes: 20}}};
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("sync-state").hidden, true);
+    assert.equal(get("sync-totals").hidden, true);
+    assert.match(get("sync-empty").textContent, /No eligible files/);
+    assert.equal(get("skipped-bytes").textContent, "20 B");
+
+    status = {...empty, disk_bytes: {total: 6000, used: 6000, free: 0},
+        transfers: {ready: {files: 2, bytes: 999}, pending: {files: 1, bytes: 1}}};
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("sync-state").textContent, "Waiting");
+    assert.equal(get("sync-percent").textContent, "99%");
+    assert.equal(get("sync-remaining").textContent, "1 B remaining");
+    assert.equal(get("disk-free").textContent, "0 B");
+    assert.match(get("storage-warning").textContent, /disk is full/);
+});
+
+test("storage errors hide success, label retained figures, and keep private HTTP errors out of the page", async () => {
+    let code = 503;
+    const {get, timers} = await page("/admin-eolab#storage", url => {
+        if (url !== storage) return Response.json([]);
+        return code === 200 ? Response.json({...empty, transfers: {ready: {files: 1, bytes: 100}}})
+            : Response.json({detail: "private failure details"}, {status: code});
+    });
+    assert.equal(get("storage-data").hidden, true);
+    assert.match(get("storage-status").textContent, /Choose Refresh/);
+    for (const status of [200, 503, 401, 404]) {
+        code = status;
+        get("refresh").click();
+        await setImmediate();
+        assert.doesNotMatch(get("storage-status").textContent, /private/);
+        if (code === 200) {
+            assert.equal(get("sync-state").hidden, false);
+            assert.equal(get("storage-status").textContent, "");
+        } else if (code === 503) {
+            assert.equal(get("sync-state").hidden, true);
+            assert.equal(get("transfers").hidden, false);
+            assert.equal(get("ready-bytes").textContent, "100 B");
+            assert.match(get("storage-status").textContent, /out of date/);
+            assert.equal(timers.size, 1);
+        } else {
+            assert.equal(get("storage-data").hidden, true);
+            assert.equal(get("transfers").hidden, true);
+            assert.match(get("storage-status").textContent, code === 401 ? /administrator/ : /storage is off/);
+            assert.equal(timers.size, 0);
+        }
+    }
+});
+
+test("only visible storage views poll, without overlapping manual reads or rendering late results", async () => {
+    const slow = Promise.withResolvers();
+    let reads = 0;
+    const {get, document, navigate, calls, timers} = await page("/admin-eolab#layers", url => {
+        if (url !== storage) return Response.json([]);
+        return ++reads === 2 ? slow.promise : Response.json(empty);
+    });
+    assert.equal(reads, 0);
+    navigate("#overview");
+    await setImmediate();
+    assert.equal(timers.size, 1);
+    const [timer] = timers.values();
+    assert.equal(timer.delay, 30000);
+    const pending = timer.callback();
+    get("refresh").click();
+    navigate("#storage");
+    assert.equal(get("refresh").disabled, true);
+    assert.equal(reads, 2);
+    assert.equal(timers.size, 0);
+    const request = calls.filter(c => c.url === storage).at(-1);
+    document.hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(request.signal.aborted, true);
+    navigate("#overview");
+    assert.equal(reads, 2);
+    document.hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await setImmediate();
+    assert.equal(reads, 3);
+    slow.resolve(Response.json({...empty, resync_requested: true}));
+    await pending;
+    assert.equal(get("resync").textContent, "No resync queued");
+    assert.equal(timers.size, 1);
+    navigate("#maps");
+    assert.equal(timers.size, 0);
+    navigate("#storage");
+    await setImmediate();
+    assert.equal(reads, 4);
+    document.defaultView.dispatchEvent(new Event("pagehide"));
+    assert.equal(timers.size, 0);
 });
