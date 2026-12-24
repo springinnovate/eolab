@@ -176,6 +176,24 @@ export class MapInteractionTools {
         return true;
     }
 
+    /** Focus the map and announce the next gesture after an inspection opened from another window.
+     * The histogram can retain a sampling box or let the user review polygons while the pointer pans.
+     * @param {"pixel"|"box"} requested Inspection that opened, independent of the pointer it selected.
+     * @param {boolean} hasBox Whether the histogram reopened a sampled box.
+     * @return {void}
+     */
+    focusInspection(requested, hasBox) {
+        if (requested === 'pixel') {
+            this.modeStatus.textContent = 'Inspect point · Click the map to inspect a location.';
+        } else if (this.mode === 'pan') {
+            this.modeStatus.textContent = 'Raster histogram · Review the polygon area in the panel. Drag to move the map.';
+        } else {
+            const action = hasBox ? 'move' : 'place';
+            this.modeStatus.textContent = `Raster histogram · Click the map to ${action} the sampling box. Alt + scroll to resize.`;
+        }
+        this.container.focus({preventScroll:true});
+    }
+
     /** Apply effective choices and return to Pan if the current mode is no longer available.
      * @param {Readonly<MapToolAvailability>} availability Resolved inspection choices for this viewer.
      * @return {void}

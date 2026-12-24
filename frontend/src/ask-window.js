@@ -12,7 +12,7 @@
  * @param {(open:boolean)=>void} options.onActiveChange Activate on launch and deactivate on dismissal. Minimized conversations stay active.
  * @param {()=>void} options.returnFocus Focus the nearest visible launcher on dismissal.
  * @returns {{expandForAnswer:()=>void,setObstruction:(element:HTMLElement|null)=>void,restore:()=>boolean,
- * close:()=>void,destroy:()=>void}} Position, restore, dismiss or release the window.
+ * minimizeForMap:(button:HTMLButtonElement)=>void,close:()=>void,destroy:()=>void}} Position, minimize for map tools, restore, dismiss or release the window.
  */
 export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveChange, returnFocus}) {
     const view = doc.defaultView;
@@ -28,6 +28,8 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     /** @type {"compact"|"expanded"} */
     let size = "compact";
     let expandOnSend = true;
+    /** @type {HTMLButtonElement|null} Recommendation to refocus when returning from a map inspection. */
+    let mapRecommendation = null;
     /** @type {Record<"compact"|"expanded", AskBox|null>} User placement for each size, or null to follow the map panels. */
     const placements = {compact:null, expanded:null};
     /** @type {AskBox} Current visible rectangle. */
@@ -86,13 +88,18 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         place();
     }
 
-    /** Show the conversation at its last placement within the current viewport. @returns {void} */
+    /** Show the conversation at its last placement within the current viewport.
+     * @returns {HTMLButtonElement|null} The original map recommendation when it is still in the conversation.
+     */
     function showWindow() {
         obstruction = null;
         restore.hidden = true;
         panel.showPopover();
         launcher.setAttribute("aria-expanded", "true");
         place();
+        const origin = mapRecommendation;
+        mapRecommendation = null;
+        return origin && panel.contains(origin) ? origin : null;
     }
 
     /** Keep the conversation active without interrupting a reader already focused elsewhere.
@@ -109,6 +116,7 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     /** Dismiss the window or its restore button without clearing the conversation. @returns {void} */
     function close() {
         if (restore.hidden && !panel.matches(":popover-open")) return;
+        mapRecommendation = null;
         const hadFocus = panel.contains(doc.activeElement) || doc.activeElement === restore;
         restore.hidden = true;
         panel.hidePopover();
@@ -186,17 +194,16 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
     launcher.addEventListener("click", () => {
         onLaunch();
         const active = !restore.hidden || panel.matches(":popover-open");
-        showWindow();
+        const origin = showWindow();
         const form = doc.querySelector("#ask-form");
-        (active && !form.hidden ? doc.querySelector("#ask-question") : move).focus({preventScroll:true});
+        (origin ?? (active && !form.hidden ? doc.querySelector("#ask-question") : move)).focus({preventScroll:true});
         if (!active) onActiveChange(true);
     }, options);
     move.addEventListener("dblclick", () => minimizeWindow(), options);
     sizeButton.addEventListener("click", toggleSize, options);
     minimize.addEventListener("click", () => minimizeWindow(), options);
     restore.addEventListener("click", () => {
-        showWindow();
-        minimize.focus({preventScroll:true});
+        (showWindow() ?? minimize).focus({preventScroll:true});
     }, options);
     doc.querySelector("#ask-close").addEventListener("click", close, options);
     for (const target of [panel, restore]) {
@@ -227,6 +234,14 @@ export function initializeAskWindow(doc, {leftPanel, dock, onLaunch, onActiveCha
         restore() {
             if (!restore.hidden) showWindow();
             return panel.matches(":popover-open");
+        },
+        /** Yield to a successful map inspection and retain the originating answer for Restore AskEO.
+         * @param {HTMLButtonElement} button Recommendation that opened the tool.
+         * @returns {void}
+         */
+        minimizeForMap(button) {
+            mapRecommendation = button;
+            minimizeWindow(false);
         },
         /** Give the first reply more room on desktop unless the user already placed or sized AskEO. @returns {void} */
         expandForAnswer() {

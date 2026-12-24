@@ -3408,7 +3408,14 @@ async function initializeCatalog(
                 return;
             }
             const mode = ref.kind === "browser" && {point:"pixel","histogram-placement":"box"}[ref.id];
-            if (mode && mapInteractionTools.requestMode(mode)) return;
+            if (mode && mapInteractionTools.requestMode(mode)) {
+                const active = mapInspection.activeTool;
+                if (mode === "pixel" ? active === "point" : histogramHeaders.has(active)) {
+                    askWindow.minimizeForMap(button);
+                    mapInteractionTools.focusInspection(mode, active === "histogram" && !histogramAreaPicker.usesPolygons);
+                    return;
+                }
+            }
             if (mode && mapLayerEditing) {
                 const editingTarget = drawingEditing ? "the drawing" : "the layer";
                 throw new Error(`Finish editing ${editingTarget} before opening ${ref.title}.`);
