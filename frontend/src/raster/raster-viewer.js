@@ -58,6 +58,7 @@ import { rasterStatisticsMatchCategories } from "./categorical-statistics.js";
 import { RasterStatisticsController } from "./statistics-controller.js";
 import { requestRasterStatistics } from "./statistics-request.js";
 import { formatHistogramMagnitude } from "./histogram-axes.js";
+import { histogramValueRange } from "./histogram-bins.js";
 import {
     estimateRasterPairedHistogramPercentile,
     normalizeRasterPairedSamplingArea,
@@ -5552,6 +5553,27 @@ export function initializeRasterViewer(
             const result = await requestRasterStatistics(
                 () => loadStatistics(item, area, signal, undefined, null, range, filter), signal, clock);
             return result.windowHistogram;
+        },
+        /** Read the positions of the same authorized sample, filter and visible bins.
+         * @param {Object} statistics Active single-raster result.
+         * @param {import("./histogram-bins.js").HistogramBins} bins Full or zoomed distribution.
+         * @param {AbortSignal} signal Cancel when the chart, bins or option change.
+         * @return {Promise<Uint8Array>} One bin number per cell, including excluded cells.
+         * @throws {Error} When the read fails or no longer describes the displayed result.
+         */
+        async onLoadHistogramPattern(statistics, bins, signal) {
+            const {item, area, filter} = histogramSampleRequests.get(statistics);
+            const range = bins === statistics.histogram ? null : histogramValueRange(bins);
+            const result = await requestRasterStatistics(
+                () => loadStatistics(item, area, signal, undefined, null, range, filter, true), signal, clock);
+            const returned = range ? result.windowHistogram : result.histogram;
+            if (result.sampleWidth !== statistics.sampleWidth || result.sampleHeight !== statistics.sampleHeight ||
+                result.validSampleCount !== statistics.validSampleCount || returned.counts.length !== bins.counts.length ||
+                returned.edges.some((edge, index) => edge !== bins.edges[index]) ||
+                returned.counts.some((count, index) => count !== bins.counts[index])) {
+                throw new Error("The sample changed. Choose the area again.");
+            }
+            return result.spatialPattern;
         },
         /** Count a display window on the original ordered pair without replacing its color statistics.
          * @param {Object} statistics Full paired distribution retained by the plot.
