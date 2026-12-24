@@ -293,7 +293,7 @@ async def _resolve_parcel_source(
     ) as client:
         resolved = await resolve_selection(
             StacVectorCatalog(client, CATALOG_URL),
-            MountedVectorResolver(SCAN_MOUNT),
+            MountedVectorResolver.from_environment(SCAN_MOUNT),
             selection,
         )
         if spatial_read is not None:

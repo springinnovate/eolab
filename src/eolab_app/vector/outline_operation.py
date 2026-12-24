@@ -148,7 +148,7 @@ async def _calculate_outline(inputs: OutlineInput) -> OutlineResult:
         timeout=5, trust_env=False, follow_redirects=False
     ) as client:
         catalog = StacVectorCatalog(client, CATALOG_URL)
-        resolver = MountedVectorResolver(SCAN_MOUNT)
+        resolver = MountedVectorResolver.from_environment(SCAN_MOUNT)
         if isinstance(inputs.selection, ArtifactVectorSelection):
             from eolab_app.bounded_vector import resolve_vector_file_selection
 

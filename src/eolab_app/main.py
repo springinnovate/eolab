@@ -80,6 +80,7 @@ from eolab_app.routes.catalog_permissions import (
 from eolab_app.routes.shared_map_access import SharedMapAccess
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
+from eolab_app.catalog.copy_files import CatalogCopyFiles
 from eolab_app.catalog.raster_pins import PRIVATE_PIN_LIFETIME_SECONDS, RasterPinCatalog
 from eolab_app.routes.raster_pins import create_raster_pin_router
 from eolab_app.catalog.reconciliation import MissingItemReconciler
@@ -219,7 +220,8 @@ from eolab_app.vector.sources import (
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.filters import CatalogVectorFilterRequest
 from eolab_app.vector.selection_source import resolve_selection
-from eolab_app.vector.errors import VectorConflictError
+from eolab_app.vector.errors import VectorConflictError, VectorFeatureError
+from eolab_app.routes.vector_http import vector_http_exception
 from eolab_app.vector.outline_jobs import OutlineJobs
 from eolab_app.vector.selection_jobs import SelectionJobs, compare_selection_job
 from eolab_app.vector.field_statistics_jobs import LayerStatisticsJobs
@@ -367,10 +369,6 @@ def create_app(
         app_global_configuration.catalog_internal_url,
         access_rules,
     )
-    nas_resolver = MountedRasterResolver(
-        app_global_configuration.scan_mount_path
-    )
-    nas_authorizer = CatalogRasterSourceAuthorizer(raster_catalog, nas_resolver)
     mounted_rasters = MountedRasterResolver(
         app_global_configuration.scan_mount_path, local_data_path=local_data_path
     )
@@ -382,7 +380,7 @@ def create_app(
         catalog_client, app_global_configuration.catalog_internal_url, access_rules
     )
     vector_source_resolver = MountedVectorResolver(
-        app_global_configuration.scan_mount_path
+        app_global_configuration.scan_mount_path, local_data_path=local_data_path
     )
     feature_jobs = partial(
         JobsClient,
@@ -616,7 +614,7 @@ def create_app(
         published_rasters,
         request_slots,
         source_access=RasterSourceAccess(
-            nas_authorizer, source_files, uploads=upload_storage, pins=pins
+            raster_source_authorizer, source_files, uploads=upload_storage, pins=pins
         ),
         source_available=processing_service.model_artifact_is_available,
         upload_available=partial(upload_is_available, kind="raster"),
@@ -725,7 +723,10 @@ def create_app(
                     await vector_publication.authorize_artifact_layers(layer_names, owner)
                     or private
                 )
-            request.state.raster_revision = raster_publication.map_revision(layer_names)
+            request.state.raster_revision = (
+                raster_publication.map_revision(layer_names)
+                + vector_publication.map_revision(layer_names)
+            )
             return private
         except (DrawingError, ProcessingError) as error:
             raise HTTPException(error.status, str(error), headers={"Cache-Control": "private, no-store"}) from error
@@ -768,6 +769,10 @@ def create_app(
                     await stack.enter_async_context(
                         raster_publication.use_layers(layer_names)
                     )
+                    if mirror is not None:
+                        await stack.enter_async_context(
+                            vector_publication.use_mounted_layers(layer_names)
+                        )
                 inputs = [published_vectors.private_inputs(name) for name in layer_names]
                 uploads = {identifier for source in inputs for identifier in source.uploads}
                 if uploads:
@@ -782,6 +787,10 @@ def create_app(
                 yield
         except RasterFeatureError as error:
             raise raster_http_exception(error) from error
+        except VectorFeatureError as error:
+            raise vector_http_exception(error) from error
+        except PublishedLayerChangedError as error:
+            raise HTTPException(409, str(error)) from error
         except SourceFileError as error:
             raise HTTPException(
                 error.status, str(error), headers={"Cache-Control": "private, no-store"}
@@ -870,9 +879,6 @@ def create_app(
                     "Retained upload cleanup will retry."
                 )
 
-    vector_source_resolver = MountedVectorResolver(
-        app_global_configuration.scan_mount_path
-    )
     vector_reader_assessor = GeoServerVectorReaderAssessor(
         geoserver_rest_client,
         app_global_configuration.geoserver_internal_url,
@@ -885,6 +891,8 @@ def create_app(
     vector_publisher = GeoServerVectorPublisher(
         geoserver_rest_client,
         app_global_configuration.geoserver_internal_url,
+        scan_root=app_global_configuration.scan_mount_path,
+        local_root=local_data_path,
     )
     vector_field_reader = OgrVectorFieldReader()
     vector_publication = VectorPublicationService(
@@ -1070,7 +1078,7 @@ def create_app(
         return await asyncio.to_thread(
             resolve_catalog_attachment, asset, app_global_configuration.scan_mount_path,
             guarded_download=guarded,
-            local_data_path=local_data_path if asset_key == "data" else None,
+            local_data_path=local_data_path,
         )
 
     async def get_field_values(query: CatalogVectorFieldValueQuery) -> VectorFieldValuePage | None:
@@ -1259,6 +1267,7 @@ def create_app(
         """
         if mirror is not None:
             await raster_publication.invalidate_mounted_items(item_keys)
+            await vector_publication.invalidate_mounted_items(item_keys)
             await mirror.items_written(item_keys)
         await raster_statistics_service.invalidate_temporal_items(item_keys)
         await raster_publication.invalidate_temporal_items(item_keys)
@@ -1285,6 +1294,7 @@ def create_app(
         app_global_configuration.scan_batch_size,
         item_finalizer=CompositeDatasetItemFinalizer((
             vector_assessment_finalizer,
+            *((CatalogCopyFiles(mirror.mount),) if mirror is not None else ()),
         )),
         items_updated=catalog_items_updated,
         scan_completed=mirror.scan_completed if mirror is not None else None,
@@ -1483,7 +1493,9 @@ async def run_processing_worker() -> None:
         )
         areas = VectorSamplingService(
             StacVectorCatalog(client, settings.catalog_internal_url),
-            MountedVectorResolver(settings.scan_mount_path),
+            MountedVectorResolver(
+                settings.scan_mount_path, local_data_path=settings.local_data_path
+            ),
         )
         uploads = VectorUploadStore(settings.vector_upload_data_path, max_bytes=None)
         task = asyncio.current_task()

@@ -26,6 +26,7 @@ from eolab_app.raster.geographic_bounds import (
     transform_bounds_to_wgs84,
 )
 from eolab_app.raster.geotiff_crs import GeoTiffReader
+from eolab_app.mounted_data import COPY_KEY, file_record
 
 
 STAC_RASTER_DATA_TYPES = {
@@ -172,6 +173,14 @@ def build_stac_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
                 RasterSourceIdentity.from_status(file_status).to_catalog()
             )
         }
+        dependencies = [Path(name).absolute() for name in dataset.files]
+        copy_metadata = {}
+        if len(dependencies) > 1:
+            try:
+                copy_metadata[COPY_KEY] = file_record(geotiff_path.resolve(), dependencies)
+            except (OSError, ValueError):
+                # Sources with non-local dependencies remain NAS-only.
+                pass
         media_type = (
             COG_MEDIA_TYPE
             if dataset.tags(ns="IMAGE_STRUCTURE").get("LAYOUT") == "COG"
@@ -203,6 +212,7 @@ def build_stac_item(source_root: Path, geotiff_path: Path) -> dict[str, Any]:
                 "file:size": file_status.st_size,
                 "raster:bands": raster_bands,
                 RASTER_ASSET_METADATA_KEY: source_metadata,
+                **copy_metadata,
             }
         },
     }

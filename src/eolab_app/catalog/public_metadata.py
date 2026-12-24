@@ -89,6 +89,8 @@ def copy_public_catalog_metadata(value: JsonValue) -> JsonValue:
             if key
             not in {
                 "eolab:temporal-source",
+                "eolab:observation-catalog",
+                "eolab:local-files",
                 "eolab:vector-field-values",
                 "eolab:asset-source",
                 "eolab:descriptor-source",

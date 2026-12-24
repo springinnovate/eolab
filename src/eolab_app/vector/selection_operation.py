@@ -274,7 +274,7 @@ async def _open_job_selection(client: "httpx2.AsyncClient", inputs: SelectionMea
         resolved = resolve_vector_file_selection(path, inputs.selection)
     else:
         resolved = await resolve_selection(
-            StacVectorCatalog(client, CATALOG_URL), MountedVectorResolver(SCAN_MOUNT), inputs.selection,
+            StacVectorCatalog(client, CATALOG_URL), MountedVectorResolver.from_environment(SCAN_MOUNT), inputs.selection,
             VectorUploadStore(UPLOAD_MOUNT, max_bytes=None), inputs.uploadOwner,
         )
     if resolved.selection != inputs.selection:

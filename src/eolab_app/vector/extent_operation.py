@@ -202,7 +202,7 @@ async def _measure_selected_extent(
             )
         resolved = await resolve_selection(
             StacVectorCatalog(client, CATALOG_URL),
-            MountedVectorResolver(SCAN_MOUNT),
+            MountedVectorResolver.from_environment(SCAN_MOUNT),
             inputs.selection,
             VectorUploadStore(UPLOAD_MOUNT, max_bytes=None),
             inputs.uploadOwner,

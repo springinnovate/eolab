@@ -43,16 +43,22 @@ def test_only_missing_unowned_mounted_layers_are_removed(
     paths = {live: existing, outside: tmp_path / ("other" + extension)}
     raster = prefix == "geotiff"
     local = tmp_path / "mirror"
+    local.mkdir()
     removable = [stale]
+    lost, staging, wrong_shard = (prefix + "-" + digit * 24 for digit in "123")
+    names.extend((lost, staging, wrong_shard))
+    removable.append(lost)
     if raster:
-        local.mkdir()
-        lost, staging, wrong_shard = ("geotiff-" + digit * 24 for digit in "123")
-        names.extend((lost, staging, wrong_shard))
         filename = "a" * 64 + ".tif"
         paths[lost] = local / "geotiffs" / "aa" / filename
         paths[staging] = local / "staging" / filename
         paths[wrong_shard] = local / "geotiffs" / "bb" / filename
-        removable.append(lost)
+    else:
+        version = "a" * 64
+        filename = "gone" + extension
+        paths[lost] = local / "datasets" / "aa" / version / filename
+        paths[staging] = local / "datasets" / ".staging" / version / filename
+        paths[wrong_shard] = local / "datasets" / "bb" / version / filename
     store = "coverageStore" if raster else "dataStore"
     resource = "coverage" if raster else "featureType"
     parent = "/geoserver/rest/workspaces/eolab/" + store.lower() + "s"
@@ -126,7 +132,8 @@ def test_only_missing_unowned_mounted_layers_are_removed(
                     catalog_item=("collection", registered),
                 )
                 service = VectorPublicationService(
-                    Mock(), Mock(), GeoServerVectorPublisher(client, url), vectors, count_slots=Mock()
+                    Mock(), Mock(), GeoServerVectorPublisher(client, url, local_root=local),
+                    vectors, count_slots=Mock()
                 )
             await service.cleanup_mounted({current}, mount)
 

@@ -177,7 +177,7 @@ async def _calculate_vector_fields(
     ) as client:
         if isinstance(source, CatalogVectorRequest):
             item = await StacVectorCatalog(client, CATALOG_URL).get_item(source)
-            resolved = MountedVectorResolver(SCAN_MOUNT).resolve(item)
+            resolved = MountedVectorResolver.from_environment(SCAN_MOUNT).resolve(item)
             if resolved.source_path is None or resolved.source_format not in {
                 "geopackage",
                 "shapefile",

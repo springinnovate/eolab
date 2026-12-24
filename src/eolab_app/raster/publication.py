@@ -13,6 +13,7 @@ from weakref import WeakValueDictionary
 
 from eolab_app.raster.geoserver import GEOSERVER_WORKSPACE_NAME
 from eolab_app.raster.local_data import LocalGeoTiff
+from eolab_app.mounted_data import LocalDataset
 from eolab_app.raster.models import (
     CatalogRasterRequest,
     PublishedRaster,
@@ -112,7 +113,7 @@ class _MountedPublication:
     """
 
     request: CatalogRasterRequest
-    version: LocalGeoTiff | None
+    version: LocalGeoTiff | LocalDataset | None
     path: Path | None
     revision: int = 0
     refresh: bool = False
@@ -125,11 +126,17 @@ class _TemporalPublication:
 
     Attributes:
         published: Stable browser-facing layer identity and bounds.
+        version: Admitted archive, when mirrored.
+        member: Authorized observation path relative to the archive directory.
+        path: Last confirmed reader path, or None after a failed switch.
         users: Active upstream renders that still require its GeoServer layer.
         revoked: Whether an explicit refresh withdrew this layer's identity.
     """
 
     published: PublishedRaster
+    version: LocalDataset | None = None
+    member: Path | None = None
+    path: Path | None = None
     users: int = 0
     revoked: bool = False
 
@@ -167,6 +174,7 @@ class RasterPublicationService:
         self._raster_registry = raster_registry
         self._slots = slots
         self._publish_lock = asyncio.Lock()
+        self._temporal_guard = asyncio.Condition(self._publish_lock)
         self._mounted_guards: WeakValueDictionary[str, asyncio.Condition] = (
             WeakValueDictionary()
         )
@@ -408,14 +416,26 @@ class RasterPublicationService:
                     if self._observation_reads.get(selection) is not read_lock:
                         continue
                     resource_name = f"slice_{uuid4().hex}"
+                    version = self._source_resolver.temporal_copy(item)
+                    member = None
+                    options = {}
+                    if version is not None:
+                        base = version.source.parent
+                        if not observation.path.is_relative_to(base):
+                            descriptor = self._source_resolver.published_copy(version)
+                            if descriptor is None:
+                                continue
+                            base = descriptor.parent
+                        member = observation.path.relative_to(base)
+                        options["source_version"] = version.key
                     await self._publisher.publish(
-                        resource_name, observation.path, advertised=False
+                        resource_name, observation.path, advertised=False, **options
                     )
                     published = PublishedRaster(
                         layerName=f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}",
                         bbox=tuple(item["bbox"]),
                     )
-                    record = _TemporalPublication(published)
+                    record = _TemporalPublication(published, version, member, observation.path)
                     self._observations[selection] = record
                     self._temporal_layers[published.layer_name] = record
                     self._raster_registry.authorize(published.layer_name, (selection.collection_id, selection.item_id))
@@ -468,17 +488,32 @@ class RasterPublicationService:
         """
         records: list[_TemporalPublication] = []
         try:
-            async with self._publish_lock:
-                selected: list[_TemporalPublication] = []
-                for name in temporal_names:
-                    record = self._temporal_layers.get(name)
-                    if record is None or record.revoked:
-                        raise RasterRequestError(
-                            "This temporal map layer is no longer available. Refresh its dates."
+            for name in sorted(set(temporal_names)):
+                async with self._temporal_guard:
+                    while True:
+                        record = self._temporal_layers.get(name)
+                        if record is None or record.revoked:
+                            raise RasterRequestError(
+                                "This temporal map layer is no longer available. Refresh its dates."
+                            )
+                        if record.version is None or record.member is None:
+                            break
+                        target = await asyncio.to_thread(
+                            self._source_resolver.observation_path, record.version, record.member
                         )
-                    selected.append(record)
-                records = selected
-                for record in records:
+                        if target == record.path:
+                            break
+                        if record.users:
+                            await self._temporal_guard.wait()
+                            continue
+                        record.path = None
+                        await self._publisher.publish(
+                            name.split(":", 1)[1], target, advertised=False,
+                            source_version=record.version.key,
+                        )
+                        record.path = target
+                        break
+                    records.append(record)
                     record.users += 1
             yield
         finally:
@@ -486,6 +521,7 @@ class RasterPublicationService:
                 async with self._publish_lock:
                     for record in records:
                         record.users -= 1
+                    self._temporal_guard.notify_all()
                     try:
                         await self._cleanup_temporal_publications(
                             tuple(

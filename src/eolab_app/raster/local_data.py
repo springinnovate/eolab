@@ -71,6 +71,11 @@ class LocalGeoTiff:
         address = json.dumps([href, identity.to_catalog()]).encode()
         return cls(source, identity, hashlib.sha256(address).hexdigest())
 
+    @property
+    def size_bytes(self) -> int:
+        """Return the scanner's file length for transfer progress."""
+        return self.identity.size_bytes
+
     def destination(self, root: Path) -> Path:
         """Map the version to a directory shard in the local store.
 

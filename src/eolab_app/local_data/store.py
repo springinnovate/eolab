@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import shutil
+import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -10,15 +11,20 @@ from typing import Any
 import psycopg
 
 from eolab_app.catalog.asset_access import get_asset_source_href
+from eolab_app.local_data.datasets import CopyTotals, observation_paths
+from eolab_app.mounted_data import COPY_KEY, LocalDataset
 from eolab_app.raster.catalog_contract import MOUNTED_GEOTIFF_COLLECTION_ID
 from eolab_app.raster.local_data import LocalGeoTiff
 
 _COLLECTION = MOUNTED_GEOTIFF_COLLECTION_ID
 _UPSERT = """
-    INSERT INTO eolab_local.transfers AS t (item_id, version, size_bytes, state)
-    VALUES (%s, %s, %s, %s)
-    ON CONFLICT (item_id) DO UPDATE SET
-        version = excluded.version, size_bytes = excluded.size_bytes,
+    INSERT INTO eolab_local.transfers AS t
+        (collection, item_id, asset_key, version, size_bytes, file_count, state)
+    VALUES (%s, %s, %s, %s, %s, %s, %s)
+    ON CONFLICT (collection, item_id, asset_key) DO UPDATE SET
+        version = excluded.version,
+        size_bytes = excluded.size_bytes,
+        file_count = excluded.file_count,
         state = excluded.state, failure = NULL,
         next_attempt = CASE WHEN t.version = excluded.version AND t.state = 'pending'
                             THEN t.next_attempt ELSE now() END,
@@ -29,7 +35,7 @@ _UPSERT = """
 """
 
 
-def catalog_version(mount: Path, asset: object) -> LocalGeoTiff | None:
+def catalog_version(mount: Path, asset: object) -> LocalGeoTiff | LocalDataset | None:
     """Read a stored data asset using the same private address as readers.
 
     Args:
@@ -40,8 +46,40 @@ def catalog_version(mount: Path, asset: object) -> LocalGeoTiff | None:
         The version eligible for copying, or None for unsupported assets.
     """
     if isinstance(asset, dict) and (href := get_asset_source_href(asset)):
+        if COPY_KEY in asset:
+            return LocalDataset.from_asset(mount, asset, href)
         return LocalGeoTiff.from_asset(mount, asset, href)
     return None
+
+
+def complete_copy(version: LocalGeoTiff | LocalDataset, root: Path) -> CopyTotals | None:
+    """Check the published set during background repair and peer reuse.
+
+    Args:
+        version: Admitted set to check.
+        root: Local storage directory.
+
+    Returns:
+        File and byte totals or None when a member needs repair. The worker
+        checks the entire temporal index here, outside interactive reads.
+    """
+    if version.published(root) is None:
+        return None
+    size = version.size_bytes
+    count = len(version.files) if isinstance(version, LocalDataset) else 1
+    if isinstance(version, LocalDataset) and version.temporal:
+        directory = version.directory(root)
+        try:
+            (index,) = (p for p, _ in version.files if p.name != version.source.name)
+            for name in observation_paths(directory / index):
+                path = directory / name
+                if not path.is_file() or path.resolve(strict=True) != path:
+                    return None
+                size += path.stat().st_size
+                count += 1
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
+            return None
+    return CopyTotals(count, size)
 
 
 @dataclass(frozen=True)
@@ -75,11 +113,12 @@ class MirrorStore:
                 db.execute(
                     """UPDATE eolab_local.transfers AS t
                        SET requested_at = statement_timestamp()
-                       WHERE item_id = %s AND version = %s
+                       WHERE t.collection = %s AND t.asset_key = 'data'
+                         AND item_id = %s AND version = %s
                          AND state IN ('pending', 'failed')
                          AND EXISTS (SELECT FROM pgstac.items
                                      WHERE collection = %s AND id = t.item_id)""",
-                    (item_id, version, _COLLECTION),
+                    (_COLLECTION, item_id, version, _COLLECTION),
                 )
         except psycopg.Error:
             logging.getLogger(__name__).exception(
@@ -92,15 +131,14 @@ class MirrorStore:
         Args:
             keys: Catalog identities published by the scanner.
         """
-        ids = [item for collection, item in keys if collection == _COLLECTION]
-        if ids:
-            await self._record(ids)
+        if keys:
+            await self._record(keys)
 
     async def scan_completed(self) -> None:
         """Retire requests for removed items after a verified, reconciled scan."""
         await self._record(None)
 
-    async def _record(self, ids: list[str] | None) -> None:
+    async def _record(self, ids: tuple[tuple[str, str], ...] | None) -> None:
         """Keep an auxiliary queue failure from failing a successful Catalog write.
 
         Args:
@@ -113,11 +151,11 @@ class MirrorStore:
                 "Local copy progress is unavailable. Resync to recover missed items."
             )
 
-    def _write(self, ids: list[str] | None) -> None:
+    def _write(self, ids: tuple[tuple[str, str], ...] | None) -> None:
         """Retire obsolete requests and record scan success, or queue a committed batch.
 
         Args:
-            ids: Published GeoTIFF IDs, or None for the final scan notification.
+            ids: Published collection and item pairs, or None at the end of a scan.
 
         Raises:
             psycopg.Error: If progress cannot be persisted.
@@ -129,22 +167,23 @@ class MirrorStore:
                        SET requested_at = NULL, state = 'skipped'
                        WHERE requested_at IS NOT NULL AND state IN ('pending', 'failed')
                          AND NOT EXISTS (SELECT FROM pgstac.items
-                                         WHERE collection = %s AND id = t.item_id)""",
-                    (_COLLECTION,),
+                                         WHERE collection = t.collection AND id = t.item_id)"""
                 )
                 db.execute("UPDATE eolab_local.progress SET last_healthy_scan = now()")
                 return
+            collections, items = zip(*ids)
             rows = db.execute(
-                """SELECT id, content->'assets'->'data', NULL FROM pgstac.items
-                   WHERE collection = %s AND id = ANY(%s)""",
-                (_COLLECTION, ids),
+                """SELECT i.collection, i.id, i.content->'assets', NULL
+                   FROM pgstac.items i JOIN unnest(%s::text[], %s::text[]) AS keys(c, k)
+                   ON i.collection = keys.c AND i.id = keys.k""",
+                (list(collections), list(items)),
             )
             self._enqueue(db, rows.fetchall(), repair=False)
 
     def _enqueue(
         self,
         db: psycopg.Connection,
-        rows: list[tuple[str, object, str | None]],
+        rows: list[tuple[str, str, dict[str, Any], dict[str, str] | None]],
         *,
         repair: bool,
     ) -> None:
@@ -156,18 +195,26 @@ class MirrorStore:
             repair: Recover state from local files during worker resync.
         """
         changes = []
-        for item_id, asset, queued_version in rows:
-            version = catalog_version(self.mount, asset)
-            if version is not None:
-                ready = repair and version.published(self.root) is not None
+        for collection, item_id, assets, queued in rows:
+            for key, asset in assets.items():
+                if not isinstance(asset, dict):
+                    continue
+                if COPY_KEY not in asset and (collection != _COLLECTION or key != "data"):
+                    continue
+                version = catalog_version(self.mount, asset)
+                if version is None or version.source.as_uri() != get_asset_source_href(asset):
+                    continue
+                ready = complete_copy(version, self.root) if repair else None
+                known_files = len(version.files) if isinstance(version, LocalDataset) else 1
                 changes.append(
                     (
-                        item_id,
+                        collection, item_id, key,
                         version.key,
-                        version.identity.size_bytes,
+                        ready.size_bytes if ready else version.size_bytes,
+                        ready.files if ready else known_files,
                         "ready" if ready else "pending",
                         repair,
-                        queued_version,
+                        (queued or {}).get(key),
                     )
                 )
         with db.cursor() as cursor:
@@ -180,20 +227,24 @@ class MirrorStore:
             db: Autocommit connection holding the worker's exclusive session lock.
         """
         db.execute("UPDATE eolab_local.progress SET resync_requested = false")
-        after = ""
+        after = ("", "")
         while True:
             # Compare against the observed queue version at write time. A scan
             # can supersede this snapshot while the worker checks local files.
             rows = db.execute(
-                """SELECT id, content->'assets'->'data', t.version
-                   FROM pgstac.items LEFT JOIN eolab_local.transfers t ON t.item_id = id
-                   WHERE collection = %s AND id > %s ORDER BY id LIMIT 250""",
-                (_COLLECTION, after),
+                """SELECT i.collection, i.id, i.content->'assets',
+                       (SELECT jsonb_object_agg(t.asset_key, t.version)
+                        FROM eolab_local.transfers t
+                        WHERE t.collection = i.collection AND t.item_id = i.id)
+                   FROM pgstac.items i
+                   WHERE (i.collection, i.id) > (%s, %s)
+                   ORDER BY i.collection, i.id LIMIT 250""",
+                after,
             ).fetchall()
             if not rows:
                 break
             self._enqueue(db, rows, repair=True)
-            after = rows[-1][0]
+            after = rows[-1][:2]
 
     def request_resync(self) -> None:
         """Coalesce administrator requests until the worker takes the next one."""
@@ -215,16 +266,20 @@ class MirrorStore:
                 "SELECT last_healthy_scan, resync_requested FROM eolab_local.progress"
             ).fetchone()
             counts = db.execute(
-                """SELECT state, count(*), sum(size_bytes)::bigint
-                   FROM eolab_local.transfers JOIN pgstac.items
-                     ON collection = %s AND id = item_id GROUP BY state""",
-                (_COLLECTION,),
+                """SELECT state, sum(file_count)::bigint, sum(size_bytes)::bigint FROM (
+                       SELECT DISTINCT ON (t.version) t.state, t.file_count, t.size_bytes
+                       FROM eolab_local.transfers t JOIN pgstac.items i
+                         ON i.collection = t.collection AND i.id = t.item_id
+                       WHERE i.content->'assets' ? t.asset_key
+                       ORDER BY t.version, (t.state = 'ready') DESC,
+                           (t.state = 'copying') DESC, t.state
+                   ) AS copies GROUP BY state"""
             ).fetchall()
             failures = db.execute(
-                """SELECT item_id, failure FROM eolab_local.transfers JOIN pgstac.items
-                     ON collection = %s AND id = item_id
-                   WHERE state = 'failed' ORDER BY next_attempt DESC LIMIT 20""",
-                (_COLLECTION,),
+                """SELECT t.item_id, t.failure FROM eolab_local.transfers t
+                   JOIN pgstac.items i ON i.collection = t.collection AND i.id = t.item_id
+                   WHERE state = 'failed' AND i.content->'assets' ? t.asset_key
+                   ORDER BY next_attempt DESC LIMIT 20"""
             ).fetchall()
         try:
             disk = shutil.disk_usage(self.root)._asdict()

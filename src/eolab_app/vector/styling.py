@@ -406,7 +406,7 @@ class VectorStyleService:
                 "Style unavailable: add the current vector layer to the map "
                 "before styling it."
             ) from error
-        if source != authorization.source:
+        if not source.same_binding(authorization.source):
             raise VectorConflictError(
                 "Style unavailable: the authoritative vector source no "
                 "longer matches the published layer."

@@ -6,6 +6,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from eolab_app.raster.local_data import LocalGeoTiff
+from eolab_app.mounted_data import COPY_KEY, LocalDataset, mounted_path
 
 ASSET_SOURCE_KEY = "eolab:asset-source"
 
@@ -81,7 +82,7 @@ def resolve_catalog_attachment(
             Only Assets explicitly published with catalog access are admitted.
         scan_mount: Configured read-only root containing the source files.
         guarded_download: The calling catalog boundary authorized this guarded asset.
-        local_data_path: Optional read-only mirror for a primary data asset.
+        local_data_path: Optional read-only mirror for complete admitted file sets.
 
     Returns:
         The canonical original file, without reading or hashing its payload.
@@ -106,7 +107,16 @@ def resolve_catalog_attachment(
     href = get_asset_source_href(asset)
     if href is None:
         raise CatalogAttachmentNotFound("This catalog Asset has no valid local file.")
-    if local_data_path is not None:
+    if local_data_path is not None and COPY_KEY in asset:
+        dataset = LocalDataset.from_asset(scan_mount, asset, href)
+        if dataset and (published := dataset.published(local_data_path)):
+            source = mounted_path(scan_mount, href)
+            if source is not None and any(
+                dataset.source.parent / name == source for name, _ in dataset.files
+            ):
+                relative = source.relative_to(dataset.source.parent)
+                return CatalogAttachment(published.parent / relative, source.name)
+    elif local_data_path is not None:
         version = LocalGeoTiff.from_asset(scan_mount, asset, href)
         if version and (local := version.published(local_data_path)):
             return CatalogAttachment(path=local, filename=version.source.name)

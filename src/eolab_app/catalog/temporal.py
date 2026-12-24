@@ -595,6 +595,7 @@ def build_temporal_items(
                     "href": (archive.root / candidate.path.name).as_uri(),
                     "type": "application/yaml",
                     "roles": ["metadata"],
+                    "eolab:observation-catalog": archive.description.source.catalog,
                 }
             },
         },
