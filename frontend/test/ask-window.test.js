@@ -102,6 +102,18 @@ test("Ask floats beside tools, keeps its position and leaves the map panels open
     assert.equal(panel.style.top,"6px");
     assert.equal(panel.style.width,"422px");
     assert.equal(panel.style.height,"454px");
+    const recommendation = doc.createElement("button");
+    panel.append(recommendation);
+    controls.minimizeForMap(recommendation);
+    assert.equal(panel.matches(":popover-open"), false);
+    assert.equal(restore.hidden, false);
+    restore.click();
+    assert.equal(doc.activeElement, recommendation);
+    assert.equal(get("ask-question").value, "Where did it rain?");
+    controls.minimizeForMap(recommendation);
+    recommendation.remove();
+    restore.click();
+    assert.equal(doc.activeElement, get("ask-minimize"));
     view.innerWidth = 320;
     view.innerHeight = 370;
     view.dispatchEvent(new Event("resize"));
