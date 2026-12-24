@@ -8,97 +8,156 @@
   <script type="module" src="/admin-eolab/admin.js"></script>
 </head>
 <body>
+<header class="site-header">
+  <span class="brand"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
+    <path fill="#1865a6" d="M1 19 15 25 29 19v4l-14 6-14-6Z"/>
+    <path fill="#0a94c2" d="M1 13 15 19 29 13v4l-14 6-14-6Z"/>
+    <path fill="#146baa" d="m1 10 14-6 14 6-14 6Z"/>
+    <path fill="#eb9428" d="M4 9c2.5-6 11-9 17-5l-8 3-4-1Z"/>
+  </svg>EOLab</span>
+  <span class="product">Administration</span>
+  <span id="site"></span>
+  <a class="button" href="/">Open map</a>
+</header>
+<nav aria-label="Administration">
+  <div id="sections">
+    <a href="/admin-eolab#overview">Overview</a>
+    <span>Data and access</span>
+    <a href="/admin-eolab#storage">Local storage</a>
+    <a href="/admin-eolab#keys">Catalog access keys</a>
+    <a href="/admin-eolab/habitat">Habitat inputs</a>
+    <span>Sharing</span>
+    <a href="/admin-eolab#maps">Published maps</a>
+    <a href="/admin-eolab#layers">Shared layers</a>
+  </div>
+</nav>
 <main>
-  <h1>EOLab administration</h1>
-  <p><a href="/">Open map</a></p>
-  <section aria-labelledby="catalog-keys-title">
-    <h2 id="catalog-keys-title">Catalog access keys</h2>
-    <form id="catalog-key-issue">
-      <label>Folder group <select id="key-group"></select></label>
-      <label><input type="checkbox" id="key-ask"> Allow AskEO</label>
-      <label>Recipient <input id="key-recipient" maxlength="180" required></label>
-      <label>Expires (optional, local time) <input type="datetime-local" id="key-expiry"></label>
-      <button type="submit">Issue key</button>
-    </form>
-    <button type="button" id="refresh-keys">Refresh keys</button>
-    <p id="keys-status" role="status"></p>
-    <ul id="catalog-keys"></ul>
-    <dialog id="issued-key-dialog" aria-labelledby="issued-key-title">
-      <h3 id="issued-key-title">Catalog access key</h3>
-      <p>Copy this key now and send it privately to the recipient. It is shown once.</p>
-      <label>Access key <textarea id="issued-key" rows="6" cols="48" readonly></textarea></label>
-      <button type="button" id="copy-issued-key">Copy key</button>
-      <form method="dialog"><button type="submit">Done</button></form>
-    </dialog>
+  <header class="page-heading">
+    <h1 id="page-title" tabindex="-1">Overview</h1>
+    <div class="actions">
+      <button id="refresh" type="button">Refresh</button>
+      <button id="issue-key" type="button" class="primary" hidden>Issue key</button>
+    </div>
+  </header>
+  <noscript>Enable JavaScript to manage this site.</noscript>
+  <section id="local-storage" aria-labelledby="storage-title" hidden>
+    <div class="storage-summary">
+      <header class="storage-heading">
+        <h2 id="storage-title">Local storage</h2>
+        <span id="sync-state" role="status" aria-label="Catalog sync"></span>
+        <small id="storage-updated"></small>
+        <a id="view-storage" href="#storage">View storage <span aria-hidden="true">→</span></a>
+      </header>
+      <p id="storage-status" role="status"></p>
+      <div id="storage-data" hidden>
+        <div class="storage-metrics">
+          <div>
+            <h3>Catalog sync</h3>
+            <div id="sync-totals">
+              <div class="storage-quantity"><strong id="sync-percent"></strong> <span id="sync-bytes"></span></div>
+              <progress id="sync-progress" aria-label="Eligible Catalog data ready locally"></progress>
+              <div class="sync-counts"><span id="sync-files"></span><span id="sync-remaining"></span></div>
+            </div>
+            <p id="sync-empty" hidden></p>
+          </div>
+          <div>
+            <h3>Disk space</h3>
+            <div id="disk-usage">
+              <div id="disk-ring" aria-hidden="true"><strong id="disk-percent"></strong>used</div>
+              <div>
+                <div class="storage-quantity"><strong id="disk-free"></strong> free</div>
+                <div id="disk-used"></div>
+                <small>Includes all files on this disk.</small>
+              </div>
+            </div>
+            <p id="disk-unavailable" hidden>Couldn’t read disk space.</p>
+          </div>
+        </div>
+        <div id="scan-summary">
+          <span>Last successful scan <strong id="last-scan"></strong></span>
+          <span id="resync"></span>
+        </div>
+        <div id="storage-alert" hidden>
+          <strong id="storage-warning" role="status"></strong>
+          <a id="review-failures" href="#storage">Review failures <span aria-hidden="true">→</span></a>
+        </div>
+      </div>
+    </div>
+    <table id="transfers" aria-label="Catalog transfers by file status" hidden>
+      <thead><tr><th scope="col">Transfer status</th><th scope="col">Files</th><th scope="col">Total size</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Ready locally</th><td id="ready-files"></td><td id="ready-bytes"></td></tr>
+        <tr><th scope="row">Copying <small>Full file size</small></th><td id="copying-files"></td><td id="copying-bytes"></td></tr>
+        <tr><th scope="row">Waiting</th><td id="pending-files"></td><td id="pending-bytes"></td></tr>
+        <tr><th scope="row">Failed <button id="toggle-failures" type="button" aria-controls="failure-row" aria-expanded="false" hidden>Show details</button></th>
+          <td id="failed-files"></td><td id="failed-bytes"></td></tr>
+        <tr id="failure-row" hidden><td colspan="3">
+          <h3>Recent failures</h3>
+          <ul id="failures"></ul>
+          <small>EOLab retries failed copies after five minutes.</small>
+        </td></tr>
+        <tr><th scope="row">Skipped <small>Excluded from sync totals</small></th><td id="skipped-files"></td><td id="skipped-bytes"></td></tr>
+      </tbody>
+    </table>
   </section>
-  <h2>Habitat inputs</h2>
-  <p><a href="/admin-eolab/habitat">Manage cached inputs</a> to check and prepare
-    Earth Engine inputs for named Catalog areas and assessment years.</p>
-  <h2>Published maps</h2>
-  <p>Deleting a map disables its link and keeps its shared layers.
-    Deleted maps can be restored at any time. They keep their URLs and count toward capacity.</p>
-  <button id="refresh-maps" type="button">Refresh maps</button>
-  <p id="maps-status" role="status" aria-live="polite">Loading published maps…</p>
-  <div class="table-scroll">
-    <table>
-      <caption>Published maps with fixed URLs</caption>
-      <thead><tr><th scope="col">Map</th><th scope="col">URL</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-      <tbody id="maps"></tbody>
-    </table>
-  </div>
-  <h2>Shared layers</h2>
-  <p>Deleting a layer stops access. Restore brings back its polygons, contributors and
-    join code. Deleted layers count toward capacity and can be restored at any time.
-    Local copies are unchanged.</p>
-  <button id="refresh" type="button">Refresh list</button>
-  <p id="status" role="status" aria-live="polite">Loading shared layers…</p>
-  <div class="table-scroll">
-    <table>
-      <caption>Active and deleted shared layers</caption>
-      <thead><tr><th scope="col">Layer</th><th scope="col">Contributors</th>
-        <th scope="col">Polygons</th><th scope="col">Join code</th>
+  <section id="overview-panel" aria-label="Site overview">
+    <h2>Access and sharing</h2>
+    <div class="summary">
+      <a href="#keys"><span>Catalog access keys<small id="keys-detail"></small></span><strong id="keys-count"></strong></a>
+      <a href="#maps"><span>Published maps<small id="maps-detail"></small></span><strong id="maps-count"></strong></a>
+      <a href="#layers"><span>Shared layers<small id="layers-detail"></small></span><strong id="layers-count"></strong></a>
+    </div>
+    <h2>Habitat inputs</h2>
+    <div class="summary">
+      <a href="/admin-eolab/habitat"><span>Manage cached inputs<small>Check and prepare Google Earth Engine inputs for selected areas and years.</small></span></a>
+    </div>
+    <p id="overview-status" role="status"></p>
+  </section>
+  <section id="inventory" aria-labelledby="page-title" hidden>
+    <p id="description"></p>
+    <p id="list-status" role="status"></p>
+    <table id="records" aria-labelledby="page-title" hidden>
+      <thead><tr><th id="item-label" scope="col"></th><th id="detail-label" scope="col"></th>
         <th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
-      <tbody id="layers"></tbody>
+      <tbody id="rows"></tbody>
     </table>
-  </div>
+  </section>
 </main>
-<dialog id="confirm-delete" aria-labelledby="confirm-title" aria-describedby="confirm-description">
-  <h2 id="confirm-title">Delete shared layer?</h2>
-  <p id="confirm-description"></p>
-  <p>You can restore it here. Local copies are unchanged.</p>
-  <button id="cancel-delete" type="button" autofocus>Cancel</button>
-  <button id="accept-delete" type="button" class="delete">Delete layer</button>
-</dialog>
-<dialog id="map-password-dialog" aria-labelledby="map-password-title" aria-describedby="map-password-path map-password-warning">
-  <h2 id="map-password-title">Reset map password</h2>
-  <small id="map-password-path"></small>
-  <p id="map-password-warning">The current password will stop working. Visitors will need to enter the new password, even if they already have the map open.</p>
-  <form method="dialog">
-    <fieldset>
-      <label for="new-map-password">New map password</label>
-      <small id="map-password-help">Use at least 8 characters. You can’t view the password after you save it.</small>
-      <div>
-        <input id="new-map-password" type="password" required minlength="8" maxlength="256" autocomplete="new-password"
-               spellcheck="false" autocapitalize="off" aria-describedby="map-password-help" autofocus>
-        <button id="toggle-map-password" type="button" aria-controls="new-map-password">Show password</button>
-      </div>
-      <p id="map-password-status" role="status"></p>
-      <div>
-        <button id="cancel-map-password" type="button">Cancel</button>
-        <button type="submit">Reset password</button>
-      </div>
+<dialog id="management" aria-labelledby="dialog-title" aria-describedby="dialog-description">
+  <h2 id="dialog-title"></h2>
+  <p id="dialog-description"></p>
+  <div id="record-actions"></div>
+  <form id="catalog-key-issue" method="dialog" hidden>
+    <fieldset id="key-fields">
+      <label>Recipient <input id="key-recipient" maxlength="180" required></label>
+      <label>Folder group <select id="key-group"></select></label>
+      <label class="check"><input type="checkbox" id="key-ask"> Allow AskEO</label>
+      <label>Expires (optional, local time) <input type="datetime-local" id="key-expiry"></label>
+      <button type="submit" class="primary">Issue key</button>
     </fieldset>
   </form>
-</dialog>
-<dialog id="map-edit-link-dialog" aria-labelledby="map-edit-link-title" aria-describedby="map-edit-link-help">
-  <h2 id="map-edit-link-title">Private edit link</h2>
-  <p id="map-edit-link-help">Give this link to the publisher privately. Anyone with it can edit or delete this map.</p>
-  <label>Private edit link<input id="map-edit-link-value" readonly spellcheck="false" autofocus></label>
-  <p id="map-edit-link-status" role="status"></p>
-  <form method="dialog">
-    <button id="copy-map-edit-link" type="button">Copy private edit link</button>
-    <button type="submit">Done</button>
+  <form id="map-password" method="dialog" hidden>
+    <fieldset id="password-fields">
+      <label for="new-map-password">New map password</label>
+      <small id="map-password-help">Use at least 8 characters. You can’t view the password after you save it.</small>
+      <div class="actions">
+        <input id="new-map-password" type="password" required minlength="8" maxlength="256" autocomplete="new-password"
+               spellcheck="false" autocapitalize="off" aria-describedby="map-password-help">
+        <button id="toggle-map-password" type="button" aria-controls="new-map-password">Show password</button>
+      </div>
+      <button type="submit" class="primary">Reset map password</button>
+    </fieldset>
   </form>
+  <div id="credential" hidden>
+    <label id="credential-name" for="credential-value"></label>
+    <textarea id="credential-value" readonly spellcheck="false"></textarea>
+    <button type="button" id="copy-value">Copy</button>
+  </div>
+  <p id="dialog-status" role="status"></p>
+  <div class="actions dialog-footer">
+    <button type="button" id="dismiss">Close</button>
+    <button type="button" id="confirm" hidden></button>
+  </div>
 </dialog>
 </body>
 </html>

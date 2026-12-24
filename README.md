@@ -197,6 +197,8 @@ For the [Nairobi runoff comparison](#modeling-platform), the agent recommends Hy
 
 You can also ask who can open a file in **Your uploads** or what a shared map reveals. AskEO sends OpenAI your question, recent messages and map context, including visible layer names. Keep sensitive details out of questions and layer names.
 
+If AskEO confirms that you no longer have access, it clears this tab’s conversation and draft. If it cannot check access, choose **Check access again** to continue where you left off.
+
 ## Deploy EOLab
 
 We use [Coolify](https://coolify.io/docs/applications/builds/docker-compose) to run [Docker Compose](docker-compose.yml) and [Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) for DNS. Fill in the brackets and paste this prompt into an AI assistant with access to the repository.
@@ -235,7 +237,7 @@ After deployment, the worker checks the saved Catalog and copies one file at a t
 
 Adding a raster to the map moves its pending copy ahead of ordinary transfers in that deployment. The worker finishes the current file first, then favors the most recently added rasters. After three priority transfers it takes the oldest eligible file so the rest of the Catalog keeps syncing. Repeated additions share one copy and keep the existing retry delay.
 
-With [administration enabled](.env.example), sign in as `admin` using HTTP Basic authentication. Read `GET /api/admin/local-data` for file and byte counts, disk space, recent failures and the last healthy scan. Failed copies retry after five minutes. To repair missing files or retry sooner, send `POST /api/admin/local-data/resync` on the same site with the header `X-EOLab-Admin: 1`. A 202 response queues the request. Resync reuses the saved Catalog. If the NAS contents changed, use **Scan folders** first.
+With [administration enabled](.env.example), sign in as `admin` using HTTP Basic authentication. Choose **Local storage** in `/admin-eolab` or read `GET /api/admin/local-data` to check copy progress, disk space, recent failures and the last successful scan. Sync progress counts only completed copies for this Catalog. Disk usage includes all files on the same filesystem. Failed copies retry after five minutes. To repair missing files or retry sooner, send `POST /api/admin/local-data/resync` on the same site with the header `X-EOLab-Admin: 1`. A 202 response queues the request. Resync reuses the saved Catalog. If the NAS contents changed, use **Scan folders** first.
 
 To limit AskEO spending, set `EOLAB_ASK_CALLS_PER_QUESTION` in the [deployment environment](.env.example) and redeploy the app. Each request to OpenAI counts, including the final answer. A limit of 25 allows up to 24 tool calls. The access key’s minute and daily limits and the site’s daily limit still apply, so a question can stop sooner.
 

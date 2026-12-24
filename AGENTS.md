@@ -332,6 +332,10 @@ from unrelated cleanup.
 
 ## CSS and browser presentation
 
+EOLab targets desktop browsers. Check narrower desktop windows and browser
+zoom when reviewing layout. Skip phone layouts, mobile navigation and
+touch-specific controls unless the user explicitly requests them.
+
 Audit CSS for:
 
 - duplicate selectors and declarations;
@@ -463,8 +467,8 @@ that affects the result. Use help for details that change a decision. Give
 the cause of an error and a useful next step when known.
 
 Review the wording in the rendered UI with its surrounding controls and
-accessible names, including on narrow screens. Keep changes focused on the
-requested workflow.
+accessible names, including in narrower desktop windows. Keep changes
+focused on the requested workflow.
 
 ## Check that the app gives users the right result
 
