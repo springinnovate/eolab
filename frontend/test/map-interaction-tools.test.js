@@ -32,10 +32,11 @@ class Control extends EventTarget {
 /** Build independent map, controls and source choices around the real tool component.
  * @param {Function} [selectFeatures] Source API supplied by composition.
  * @param {import('../src/map-interaction-tools.js').MapToolAvailability} [availability] Effective visitor choices.
+ * @param {(mode:import('../src/map-interaction-tools.js').MapMode)=>void|false} [onModeRequested] Let a tool select its own pointer.
  * @return {Object} Tool and observable map/control boundaries.
  */
 function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254740993'],geometry:{type:'FeatureCollection',features:[]}}),
-    availability=resolveVisitorControls()) {
+    availability=resolveVisitorControls(), onModeRequested) {
     const select=new Control(),status=new Control(),clear=new Control(),lassoPage=new Control(),container=new Control();
     const modeStatus=new Control(),resume=new Control(),filterContext=new Control();
     const modeButtons = [];
@@ -79,7 +80,7 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
     const tools=new MapInteractionTools({documentContext:document,map,leaflet,getTargets:()=>targets,
         availability,onActionsChange:active=>actions.push(active),onClearSelection:()=>{},
         layerKey:()=>null,onLassoTarget(){},navigateSelection(){},showLayer(){},inspectFeature(){},
-        onModeRequested:mode=>{ inspectionRequests.push(mode); },
+        onModeRequested:mode=>{ inspectionRequests.push(mode); return onModeRequested?.(mode); },
         selectFeatures:async(target,area,signal,operation)=>{
             const result=await selectFeatures(target.selection,area,signal,operation);
             if (!signal.aborted) tools.setSelectionDisplay({key:target.key,polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
@@ -129,6 +130,32 @@ test('sampler keys request the same tasks as their buttons and Escape gives the 
     assert.equal(h.document.activeElement, h.container);
     h.tools.dispose();
     assert.equal(pressKey(h.document, '1').defaultPrevented, false);
+});
+
+test('inspection focus explains the active gesture without changing the chosen area or pointer', () => {
+    for (const [requested, pointer, hasBox, label, gesture] of [
+        ['pixel', 'pixel', false, 'Inspect point', /[Cc]lick the map/],
+        ['box', 'box', false, 'Raster histogram', /place the sampling box/],
+        ['box', 'box', true, 'Raster histogram', /move the sampling box/],
+        ['box', 'pan', false, 'Raster histogram', /polygon/],
+    ]) {
+        const h = fixture(undefined, undefined, mode => {
+            if (mode === 'box') {
+                h.tools.restoreMode(pointer);
+                return false;
+            }
+        });
+        assert.equal(h.tools.requestMode(requested), true);
+        const changes = h.actions.length;
+        h.tools.focusInspection(requested, hasBox);
+        assert.equal(h.document.activeElement, h.container);
+        assert.equal(h.modeStatus.textContent.startsWith(label), true);
+        assert.match(h.modeStatus.textContent, gesture);
+        if (pointer === 'pan') assert.doesNotMatch(h.modeStatus.textContent, /[Cc]lick|sampling box/);
+        assert.equal(h.tools.mode, pointer);
+        assert.equal(h.actions.length, changes);
+        h.tools.dispose();
+    }
 });
 
 test('sampler keys leave typing, menus, modified keys, repeats and drawing edits alone', () => {
