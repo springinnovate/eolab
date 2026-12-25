@@ -166,7 +166,8 @@
     min-height: 34px; padding: 5px 10px; border: 1px solid var(--border-2); border-radius: var(--radius);
     color: var(--brand-hover); background: var(--surface-selected); cursor: pointer; font: 600 13px var(--font-sans);
 }
-.ask-map-batch button:hover { background: var(--surface-hover); }
+.ask-map-batch button:hover:enabled { background: var(--surface-hover); }
+.ask-map-batch button:disabled { background: var(--surface-1); color: var(--text-3); cursor: default; }
 .ask-map-batch details { width: 100%; }
 .ask-map-batch summary { color: var(--brand-hover); cursor: pointer; }
 .ask-map-batch ul { padding-inline-start: 20px; margin-block: 6px; }
@@ -195,6 +196,10 @@
     padding-inline-end: 3px; color: var(--text-3); font-size: 12px;
     font-variant-numeric: tabular-nums;
 }
+.ask-reference > span:has(label) { display: flex; align-items: center; }
+.ask-reference label { display: grid; place-items: center; width: 28px; min-height: 28px; }
+.ask-reference label:has(:enabled) { cursor: pointer; }
+.ask-reference input { margin: 0; accent-color: var(--brand); cursor: inherit; }
 .ask-reference small {
     grid-column: -3 / -1; color: var(--text-2); font-size: var(--font-size-support);
     margin-bottom: 5px; overflow-wrap: anywhere;
@@ -285,7 +290,7 @@
     #ask-eolab-page #ask-edge-nav button { padding-inline: 4px; gap: 3px; }
 }
 @media (pointer: coarse) {
-    .ask-copy, #ask-copy-dialog button, .ask-map-batch button { min-width: 44px; min-height: 44px; }
+    .ask-copy, #ask-copy-dialog button, .ask-map-batch button, .ask-reference label { min-width: 44px; min-height: 44px; }
     #ask-transcript { --ask-heading-height: 44px; }
     .ask-results summary, .ask-results-more, .ask-reference button, #ask-eolab-page header button, #ask-answer-nav button,
     #ask-edge-nav, #ask-form button { min-height: 44px; }
