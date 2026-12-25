@@ -3400,7 +3400,6 @@ async function initializeCatalog(
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
                 const identity = {collection: ref.collection, id: ref.id};
-                if (action === "add") return sourceActions.add(await catalogItemClient.get(identity));
                 return catalogPaneControls.openAfterLookup(context, signal => catalogItemClient.get(identity, signal), item => {
                     if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
                     selectCatalogItem(item, null,

@@ -2,7 +2,9 @@
 
 /** @typedef {Extract<import("./ask-results.js").AskReference,{kind:"dataset"}>} Dataset */
 /** @typedef {(dataset:Dataset)=>"raster"|"vector"|undefined} LayerKind Supported drawing type. */
-/** @typedef {(dataset:Dataset,opacity:number,signal:AbortSignal)=>Promise<(()=>boolean)|null>} AddLayer Add one visible layer, returning a command that removes only that view, or null if nothing was added. */
+/** @typedef {(dataset:Dataset,opacity:number|undefined,signal:AbortSignal)=>Promise<(()=>boolean)|null>} AddLayer
+ * Add a layer at the requested opacity or its default when undefined. Return Undo for that view or null if nothing was added.
+ */
 
 /** Attach a single map action to the answer and run it once for an explicit request.
  * @param {HTMLElement} answer Completed answer containing the recommendations.
