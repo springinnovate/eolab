@@ -716,11 +716,32 @@
       const presentation = {active: true, paletteName: "orangeBlue", xItem: {}, yItem: {},
         xLabel: layers[0].label, yLabel: layers[1].label, xStyle: DEFAULT_RASTER_STYLE, yStyle: DEFAULT_RASTER_STYLE};
       pair.renderMode(presentation);
-      pair.renderStatistics({pairedSampleCount: 4, xMinimum: 0, xMaximum: 2, yMinimum: 0, yMaximum: 2,
-        histogram: {xEdges: [0, 1, 2], yEdges: [0, 1, 2], counts: [[1, 2], [1, 0]],
-          xMarginalCounts: [2, 2], yMarginalCounts: [3, 1]}}, presentation);
+      pair.renderStatistics({pairedSampleCount: 4, sampledCellCount: 5, xMinimum: 0, xMaximum: 3, yMinimum: 0, yMaximum: 3,
+        histogram: {xEdges: [0, 1, 2, 3], yEdges: [0, 1, 2, 3], counts: [[1, 2, 0], [1, 0, 0], [0, 0, 0]],
+          xMarginalCounts: [2, 2, 0], yMarginalCounts: [3, 1, 0]}}, presentation);
       await settleLayout();
       const plot = document.querySelector(".paired-histogram-frame");
+      const neighbors = document.getElementById("paired-neighbors");
+      const share = document.getElementById("paired-share");
+      const shortcut = document.getElementById("expand-nearby-bins");
+      check(shortcut.offsetWidth && !neighbors.offsetWidth && share.textContent === "50.00% of sample",
+        "Keep the grid and the selected count in the sidebar");
+      dock.setDetail(true);
+      await settleLayout();
+      check(!shortcut.offsetWidth && neighbors.offsetWidth && neighbors.children.length === 9,
+        "Show the neighborhood only in expanded inspection");
+      check(neighbors.closest(".paired-bin-layout").scrollWidth <= neighbors.closest(".paired-bin-layout").clientWidth + 1,
+        "Keep the grid and comparison within the available width");
+      neighbors.children[3].click();
+      check(share.textContent === "25.00% of sample" && document.activeElement === neighbors.children[3],
+        "Selecting an adjacent bin must keep the full denominator and focus that bin");
+      document.getElementById("paired-key-tab").click();
+      check(!neighbors.offsetWidth && document.querySelector("#paired-key svg").getBoundingClientRect().width > 100,
+        "The expanded key must replace the neighbors without clearing the selected pair");
+      dock.setDetail(false);
+      await settleLayout();
+      check(shortcut.offsetWidth && share.textContent === "25.00% of sample" && !neighbors.offsetWidth,
+        "Returning to the map must keep the selected bin");
       plot.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
       check(linked(rows[0]) && linked(rows[1]) && !marker(rows[2]), "The paired plot must identify both axes");
       pair.xRaster.dispatchEvent(new PointerEvent("pointerover", {bubbles: true}));
