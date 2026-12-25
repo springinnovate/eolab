@@ -21,6 +21,7 @@ from eolab_app.raster.temporal_source import (
 
 from eolab_app.raster.catalog_contract import GEOTIFF_MEDIA_TYPES
 from eolab_app.raster.local_data import LocalGeoTiff
+from eolab_app.mounted_data import COPY_KEY, LocalDataset
 from eolab_app.raster.errors import (
     RasterAssetError,
     RasterConflictError,
@@ -64,7 +65,7 @@ class MountedRasterResolver:
         """
         return self.resolve_with_version(item)[0]
 
-    def published_copy(self, version: LocalGeoTiff) -> Path | None:
+    def published_copy(self, version: LocalGeoTiff | LocalDataset) -> Path | None:
         """Find a completed copy without touching the source mount.
 
         Args:
@@ -79,7 +80,7 @@ class MountedRasterResolver:
 
     def resolve_with_version(
         self, item: dict[str, Any]
-    ) -> tuple[Path, LocalGeoTiff | None]:
+    ) -> tuple[Path, LocalGeoTiff | LocalDataset | None]:
         """Select a readable GeoTIFF and identify the copy a long-lived reader can follow.
 
         Args:
@@ -108,9 +109,17 @@ class MountedRasterResolver:
 
         version = None
         if self._local_data_path is not None:
-            version = LocalGeoTiff.from_asset(
+            primary = LocalGeoTiff.from_asset(
                 self._scan_mount_path, data_asset, source_href
             )
+            if primary and COPY_KEY in data_asset:
+                group = LocalDataset.from_asset(
+                    self._scan_mount_path, data_asset, source_href
+                )
+                if group and not group.temporal and group.source == primary.source:
+                    version = group
+            else:
+                version = primary
             if version and (path := self.published_copy(version)):
                 return path, version
 
@@ -149,6 +158,68 @@ class MountedRasterResolver:
             )
         return source_path, version
 
+    def temporal_copy(self, item: dict[str, Any]) -> LocalDataset | None:
+        """Identify the current observation archive without reading the NAS.
+
+        Args:
+            item: Authorized temporal Catalog Item.
+
+        Returns:
+            The admitted version when local storage is enabled.
+        """
+        if self._local_data_path is None:
+            return None
+        asset = item["assets"]["eolab:temporal-source"]
+        version = LocalDataset.from_asset(self._scan_mount_path, asset, asset["href"])
+        if version and version.temporal and version.source.as_uri() == asset["href"]:
+            return version
+        return None
+
+    def observation_path(self, version: LocalDataset, member: Path) -> Path:
+        """Follow an admitted observation across mounts without changing its label.
+
+        Args:
+            version: Current temporal publication.
+            member: Relative member already authorized by the archive index.
+
+        Returns:
+            Readable local path or the corresponding confined NAS path.
+
+        Raises:
+            RasterConflictError: Neither copy of the selected file is available.
+        """
+        descriptor = self.published_copy(version)
+        if descriptor:
+            path = descriptor.parent / member
+            try:
+                if path.is_file() and path.resolve(strict=True) == path:
+                    return path
+            except (OSError, RuntimeError):
+                pass
+        original = version.source.parent / member
+        try:
+            if original.is_file() and original.resolve(strict=True) == original:
+                return original
+        except (OSError, RuntimeError):
+            pass
+        raise RasterConflictError("The selected observation is unavailable.")
+
+    def _local_archive(self, item: dict[str, Any]) -> tuple[dict[str, Any], Path] | None:
+        """Select the private copy of the descriptor and observation index together.
+
+        Args:
+            item: Authorized temporal Catalog Item.
+
+        Returns:
+            Reader-only Item and archive mount or None while the set is incomplete.
+        """
+        version = self.temporal_copy(item)
+        if version is None or not (local := self.published_copy(version)):
+            return None
+        key = "eolab:temporal-source"
+        descriptor = {**item["assets"][key], "href": local.as_uri()}
+        return {**item, "assets": {**item["assets"], key: descriptor}}, local.parent
+
     def get_observations(
         self,
         item: dict[str, Any],
@@ -166,6 +237,14 @@ class MountedRasterResolver:
         Raises:
             RasterFeatureError: If the selection or archive cannot be read.
         """
+        if archive := self._local_archive(item):
+            local_item, root = archive
+            try:
+                return get_temporal_observations(
+                    local_item, selection, root, require_regular_files=True
+                )
+            except (RasterConflictError, RasterAssetError, OSError, RuntimeError):
+                pass
         return get_temporal_observations(item, selection, self._scan_mount_path)
 
     def get_time_choices(
@@ -183,6 +262,12 @@ class MountedRasterResolver:
         Raises:
             RasterFeatureError: If the variable or source metadata is unavailable.
         """
+        if archive := self._local_archive(item):
+            local_item, root = archive
+            try:
+                return get_temporal_time_choices(local_item, query, root)
+            except (RasterConflictError, RasterAssetError, OSError, RuntimeError):
+                pass
         return get_temporal_time_choices(item, query, self._scan_mount_path)
 
 

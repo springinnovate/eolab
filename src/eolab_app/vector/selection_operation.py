@@ -24,6 +24,7 @@ from eolab_app.catalog_selection import (
     VectorSelection,
     SelectionUnavailableError,
 )
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT
 from eolab_app.source_files import SourceFileError, resolve_leased_source_path
 from eolab_app.vector.field_statistics import (
     VectorFieldStatistics,
@@ -274,7 +275,9 @@ async def _open_job_selection(client: "httpx2.AsyncClient", inputs: SelectionMea
         resolved = resolve_vector_file_selection(path, inputs.selection)
     else:
         resolved = await resolve_selection(
-            StacVectorCatalog(client, CATALOG_URL), MountedVectorResolver(SCAN_MOUNT), inputs.selection,
+            StacVectorCatalog(client, CATALOG_URL),
+            MountedVectorResolver(SCAN_MOUNT, local_data_path=LOCAL_DATA_MOUNT),
+            inputs.selection,
             VectorUploadStore(UPLOAD_MOUNT, max_bytes=None), inputs.uploadOwner,
         )
     if resolved.selection != inputs.selection:

@@ -12,12 +12,14 @@ from xml.etree import ElementTree
 import httpx2
 
 from eolab_app.catalog.geopackage_overviews import GeoPackageOverview
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT, is_dataset_path
 from eolab_app.rendering.errors import PublicationFailureCategory
 from eolab_app.rendering.geoserver import (
     GEOSERVER_WORKSPACE_NAME,
     GeoServerPublicationGateway,
     geoserver_layer_path,
     mounted_file_is_missing,
+    mounted_file_path,
 )
 from eolab_app.rendering.geowebcache import GeoWebCacheLayerConfigurator
 from eolab_app.vector.errors import VectorPublicationError, VectorUpstreamError
@@ -119,6 +121,7 @@ class GeoServerVectorPublicationState:
         datastore_exists: Whether the stable vector datastore exists.
         feature_type_exists: Whether the exact configured feature type exists.
         layer_exists: Whether the workspace WMS layer exists.
+        store: Private connection metadata for reconciling an existing mounted layer.
     """
 
     workspace_exists: bool
@@ -126,6 +129,7 @@ class GeoServerVectorPublicationState:
     datastore_exists: bool
     feature_type_exists: bool
     layer_exists: bool
+    store: dict[str, Any] | None = None
 
 
 class GeoServerVectorPublisher:
@@ -143,13 +147,20 @@ class GeoServerVectorPublisher:
         self,
         geoserver_client: httpx2.AsyncClient,
         geoserver_internal_url: str,
+        *,
+        scan_root: Path | None = None,
+        local_root: Path | None = None,
     ) -> None:
         """Create a vector publisher over the shared strict REST gateway.
 
         Args:
             geoserver_client: Authenticated GeoServer REST client.
             geoserver_internal_url: Internal GeoServer base URL.
+            scan_root: Read-only Catalog source mount.
+            local_root: Optional root of complete local copies.
         """
+        self._scan_root = scan_root
+        self._local_root = local_root
         self._gateway = GeoServerPublicationGateway(
             geoserver_client,
             geoserver_internal_url,
@@ -169,6 +180,7 @@ class GeoServerVectorPublisher:
         *,
         advertised: bool = True,
         display_levels: tuple[GeoPackageOverview, ...] = (),
+        source_version: str | None = None,
     ) -> str:
         """Create or reuse a GeoServer vector layer and apply its default style.
 
@@ -179,6 +191,7 @@ class GeoServerVectorPublisher:
             layer_name: Exact native layer selected by the catalog Item.
             geometry_kind: Point, line, or polygon style family.
             advertised: Whether public capabilities may list the result layer.
+            source_version: Catalog version shared by both mounted copies.
             display_levels: Admitted display tables in this GeoPackage. An
                 unadvertised original layer remains available for exact queries.
 
@@ -200,6 +213,7 @@ class GeoServerVectorPublisher:
                 layer_name,
                 geometry_kind,
                 advertised=False,
+                source_version=source_version,
             )
         style_name = GEOSERVER_VECTOR_STYLE_NAMES[geometry_kind]
         state = await self._inspect_vector_state(resource_name, style_name)
@@ -211,6 +225,17 @@ class GeoServerVectorPublisher:
             )
             state = await self._inspect_vector_state(resource_name, style_name)
             self._require_vector_prerequisites(state, style_name)
+        store = state.store or {}
+        if self._is_complete_vector(state) and (
+            source_version is not None
+            or str(store.get("description")).startswith("EOLab vector ")
+        ):
+            await self._require_native_layer_identity(resource_name, layer_name)
+            if await self._replace_mounted_store(
+                resource_name, source_format, source_path, source_version, display_levels, store
+            ):
+                state = await self._inspect_vector_state(resource_name, style_name)
+                self._require_vector_prerequisites(state, style_name)
         if self._is_clean_vector(state):
             await self._create_vector_publication(
                 resource_name,
@@ -219,6 +244,7 @@ class GeoServerVectorPublisher:
                 layer_name,
                 style_name,
                 display_levels,
+                source_version,
             )
         elif not self._is_complete_vector(state):
             raise self._vector_state_error(
@@ -245,6 +271,79 @@ class GeoServerVectorPublisher:
             allow_style_environment=False,
         )
         return style_name
+
+    async def _replace_mounted_store(
+        self,
+        name: str,
+        source_format: VectorFormat,
+        path: Path,
+        version: str | None,
+        levels: tuple[GeoPackageOverview, ...],
+        store: dict[str, Any],
+    ) -> bool:
+        """Switch an owned reader or retire its tiles on a new admission.
+
+        Args:
+            name: Scanner-owned datastore and feature type.
+            source_format: Admitted vector format.
+            path: Confined selected source file.
+            version: File set identity or None when returning to NAS-only operation.
+            levels: Display levels served through a separate original store.
+            store: Current GeoServer datastore read while inspecting the layer.
+
+        Returns:
+            True when a changed source needs fresh feature metadata and bounds.
+
+        Raises:
+            VectorPublicationError: Store ownership is ambiguous or the update failed.
+        """
+        endpoint = self._datastore_url(name)
+        entries = store.get("connectionParameters", {}).get("entry", [])
+        params = {entry.get("@key"): entry.get("$") for entry in entries}
+        expected = self._datastore_document(
+            name, source_format, path, display_levels=levels, source_version=version
+        )
+        if levels:
+            owned = params.get("GeneralizationInfosProviderParam") == (
+                f"eolab-vector-overviews/{name}.xml"
+            )
+            previous = path  # The original datastore owns the file.
+        else:
+            if source_format == "geopackage":
+                previous = mounted_file_path(params.get("database"))
+                owned = (
+                    params.get("dbtype") == "geopkg"
+                    and params.get("immutable") == params.get("read_only") == "true"
+                )
+            else:
+                previous = mounted_file_path(params.get("url"))
+                owned = params.get("create spatial index") == "false"
+            owned = bool(
+                owned and previous and previous.suffix.lower() == path.suffix.lower()
+                and (
+                    (self._scan_root and previous.is_relative_to(self._scan_root))
+                    or is_dataset_path(previous, self._local_root or LOCAL_DATA_MOUNT)
+                )
+            )
+        if (
+            not owned or store.get("name") != name or len(params) != len(entries)
+            or not re.fullmatch(r"(?:geopackage|shapefile)-[a-f0-9]{24}(?:_original)?", name)
+            or not await self._gateway.owns_single_resource(
+                endpoint + "/featuretypes.json?list=configured", "featureType", name
+            )
+        ):
+            raise VectorPublicationError(
+                "configuration", "Ask an administrator to check this layer’s GeoServer store."
+            )
+        if version is None or store.get("description") != expected["dataStore"]["description"]:
+            await self.remove(name)
+            return True
+        if previous != path:
+            await self._gateway.request(
+                "switch mounted vector source", "PUT", endpoint + ".json",
+                accepted_statuses=frozenset({200}), json=expected,
+            )
+        return False
 
     async def _store_names(self) -> tuple[str, ...]:
         """List workspace vector data stores without opening their sources.
@@ -310,11 +409,11 @@ class GeoServerVectorPublisher:
                 r"(?:geopackage|shapefile)-[a-f0-9]{24}", name
             ):
                 continue
-            path = self._datastore_url(name)
+            endpoint = self._datastore_url(name)
             response = await self._gateway.request(
                 "inspect unowned vector data store",
                 "GET",
-                path + ".json",
+                endpoint + ".json",
                 accepted_statuses=frozenset({200, 404}),
             )
             if response.status_code == 404:
@@ -338,12 +437,16 @@ class GeoServerVectorPublisher:
                 if params.get("create spatial index") != "false":
                     continue
                 location, suffix = params.get("url"), ".shp"
+            path = mounted_file_path(location)
+            root = scan_root
+            if path and self._local_root and is_dataset_path(path, self._local_root):
+                root = self._local_root
             if not await asyncio.to_thread(
-                mounted_file_is_missing, location, scan_root, (suffix,)
+                mounted_file_is_missing, location, root, (suffix,)
             ):
                 continue
             if await self._gateway.owns_single_resource(
-                path + "/featuretypes.json?list=configured", "featureType", name
+                endpoint + "/featuretypes.json?list=configured", "featureType", name
             ):
                 missing.append(name)
         return tuple(missing)
@@ -360,7 +463,7 @@ class GeoServerVectorPublisher:
         """
         if not re.fullmatch(
             r"vector_result_[a-f0-9]{32}_[a-f0-9]{32}|upload_[a-f0-9]{32}"
-            r"|(?:geopackage|shapefile)-[a-f0-9]{24}",
+            r"|(?:geopackage|shapefile)-[a-f0-9]{24}(?:_original)?",
             resource_name,
         ):
             raise ValueError("Only managed vector publications may expire")
@@ -495,10 +598,22 @@ class GeoServerVectorPublisher:
                 f"{style_name}.sld?quietOnNotFound=true"
             ),
         )
-        datastore_exists = await self._gateway.resource_exists(
-            "inspect vector datastore",
+        datastore = await self._gateway.request(
+            "inspect vector datastore", "GET",
             f"{self._datastore_url(resource_name)}.json?quietOnNotFound=true",
+            accepted_statuses=frozenset({200, 404}),
         )
+        datastore_exists = datastore.status_code == 200
+        store = None
+        if datastore_exists and datastore.content:
+            try:
+                store = datastore.json()["dataStore"]
+                if not isinstance(store, dict):
+                    raise ValueError
+            except (ValueError, KeyError, TypeError) as error:
+                raise VectorPublicationError(
+                    "configuration", "GeoServer returned invalid vector store information."
+                ) from error
         feature_type_exists = await self._gateway.resource_exists(
             "inspect vector feature type",
             f"{self._feature_type_url(resource_name)}.json?quietOnNotFound=true",
@@ -513,6 +628,7 @@ class GeoServerVectorPublisher:
             datastore_exists,
             feature_type_exists,
             layer_exists,
+            store,
         )
 
     async def _create_vector_publication(
@@ -523,6 +639,7 @@ class GeoServerVectorPublisher:
         layer_name: str,
         style_name: str,
         display_levels: tuple[GeoPackageOverview, ...] = (),
+        source_version: str | None = None,
     ) -> None:
         """Create a clean datastore and exact configured feature type.
 
@@ -533,6 +650,7 @@ class GeoServerVectorPublisher:
             layer_name: Exact native layer name.
             style_name: Initialized geometry-specific default style.
             display_levels: Validated display tables, or none for an exact source.
+            source_version: Private version for reconciling mounted copies.
 
         Raises:
             VectorPublicationError: If creation or verification fails.
@@ -559,6 +677,7 @@ class GeoServerVectorPublisher:
                     source_format,
                     source_path,
                     display_levels=display_levels,
+                    source_version=source_version,
                 ),
                 headers={"Accept": "application/json"},
             )
@@ -783,6 +902,7 @@ class GeoServerVectorPublisher:
         source_path: Path,
         *,
         display_levels: tuple[GeoPackageOverview, ...] = (),
+        source_version: str | None = None,
     ) -> dict[str, Any]:
         """Build one read-only GeoServer datastore request document.
 
@@ -791,6 +911,7 @@ class GeoServerVectorPublisher:
             source_format: Supported mounted source format.
             source_path: Canonical mounted source file.
             display_levels: Admitted overview tables, or none for a raw datastore.
+            source_version: Optional admitted version to persist on the datastore.
 
         Returns:
             GeoServer REST JSON preserving format-specific parameters.
@@ -823,6 +944,7 @@ class GeoServerVectorPublisher:
         return {
             "dataStore": {
                 "name": resource_name,
+                **({"description": f"EOLab vector {source_version}"} if source_version else {}),
                 "enabled": True,
                 "connectionParameters": {
                     "entry": [

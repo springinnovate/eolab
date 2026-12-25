@@ -21,6 +21,8 @@ from shapely.geometry import Polygon, box, mapping, shape
 from eolab_app.catalog.geopackage import build_stac_items
 from eolab_jobs_protocol.catalog import WorkerAction
 from eolab_app.catalog_selection import CatalogSelection
+from eolab_app.catalog.copy_files import CatalogCopyFiles
+from eolab_app.mounted_data import LocalDataset
 from eolab_app.vector.catalog import StacVectorCatalog
 from eolab_app.vector.filters import CatalogVectorFilterRequest, VectorFilter
 from eolab_app.vector.geometry import build_outline
@@ -156,6 +158,7 @@ def serve_outline_case(
         for index, geometry in enumerate(geometries, 1):
             dataset.write({"geometry": geometry, "properties": {"selected": index}})
     item = build_stac_items(tmp_path, path)[0]
+    asyncio.run(CatalogCopyFiles(tmp_path).finalize(item))
 
     class CatalogHandler(BaseHTTPRequestHandler):
         """Serve only the exact fixture Item URL."""
@@ -205,7 +208,7 @@ def serve_outline_case(
 
 
 @pytest.mark.parametrize(
-    "case", ["valid", "wrong-layer", "locations", "missing-download"]
+    "case", ["valid", "offline", "wrong-layer", "locations", "missing-download"]
 )
 def test_registered_native_outline_preserves_algorithm_result(
     outline_case: tuple[CatalogSelection, dict[str, Any], str],
@@ -220,7 +223,7 @@ def test_registered_native_outline_preserves_algorithm_result(
     Args:
         outline_case: Real source, authorized descriptor and algorithm output.
         tmp_path: Source mount supplied to the native child.
-        case: Full outline, conflicting identity, location-only representation or missing download grant.
+        case: Original or mirrored outline, conflicting identity, locations or missing grant.
     """
     selection, expected, url = outline_case
     descriptor = selection.model_dump(mode="json", by_alias=True)
@@ -237,10 +240,21 @@ def test_registered_native_outline_preserves_algorithm_result(
         uses = fixture_layer_permissions(selection, "view")
     if case == "wrong-layer":
         descriptor["layerName"] = "other"
+    local = tmp_path / "mirror"
+    if case == "offline":
+        item = httpx2.get(
+            f"{url}/collections/{selection.collection_id}/items/{selection.item_id}"
+        ).json()
+        asset = item["assets"][selection.assetKey]
+        version = LocalDataset.from_asset(tmp_path, asset, asset["href"])
+        destination = version.directory(local)
+        destination.mkdir(parents=True)
+        version.source.rename(destination / version.source.name)
     command = (
         "from pathlib import Path; "
         "from eolab_app.vector import outline_operation as op; "
         f"op.CATALOG_URL={url!r}; op.SCAN_MOUNT=Path({str(tmp_path)!r}); "
+        f"op.LOCAL_DATA_MOUNT=Path({str(local)!r}); "
         "from job_service.runner import main; main()"
     )
     result = subprocess.run(

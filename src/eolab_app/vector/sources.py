@@ -19,6 +19,7 @@ from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from eolab_app.catalog.asset_access import get_asset_source_href
+from eolab_app.mounted_data import LocalDataset, mounted_path
 
 from eolab_app.catalog.filegeodatabase import FILE_GEODATABASE_MEDIA_TYPE
 from eolab_app.catalog.geojson import GEOJSON_MEDIA_TYPE
@@ -91,13 +92,30 @@ _FORMAT_ASSET_CONTRACTS: dict[VectorFormat, tuple[str, str]] = {
 class MountedVectorResolver:
     """Resolve scanner-owned vector Assets without guessing a container layer."""
 
-    def __init__(self, scan_mount_path: Path) -> None:
-        """Create a resolver confined to the shared read-only mount.
+    def __init__(
+        self, scan_mount_path: Path, *, local_data_path: Path | None = None
+    ) -> None:
+        """Create a resolver confined to the shared read-only mounts.
 
         Args:
             scan_mount_path: Root shared by scanner, application, and GeoServer.
+            local_data_path: Optional managed directory of complete local copies.
         """
         self._scan_mount_path = scan_mount_path
+        self._local_data_path = local_data_path
+
+    def published_copy(self, dataset: LocalDataset) -> Path | None:
+        """Check whether the complete vector set is locally readable.
+
+        Args:
+            dataset: Authorized version from the private Catalog.
+
+        Returns:
+            Local primary path or None when NAS access is needed.
+        """
+        if self._local_data_path is None:
+            return None
+        return dataset.published(self._local_data_path)
 
     def resolve(self, item: dict[str, Any]) -> ResolvedVectorSource:
         """Resolve one authoritative vector Item to its explicit source identity.
@@ -149,11 +167,17 @@ class MountedVectorResolver:
             raise VectorAssetError(
                 "The remote vector source contract points to a mounted Asset"
             )
-        source_path = self._resolve_mounted_uri(source_href)
+        dataset = LocalDataset.from_asset(self._scan_mount_path, asset, source_href)
+        if dataset and dataset.source.as_uri() != source_href:
+            dataset = None
+        local = self.published_copy(dataset) if dataset else None
+        source_path = local or self._resolve_mounted_uri(source_href)
         self._validate_source_path(source_format, source_path)
         component_paths: tuple[Path, ...] = ()
         if source_format == "shapefile":
-            component_paths = self._resolve_shapefile_components(item, source_path)
+            component_paths = self._resolve_shapefile_components(
+                item, source_path, dataset if local else None
+            )
         return ResolvedVectorSource(
             source_kind="mounted",
             source_format=source_format,
@@ -161,6 +185,7 @@ class MountedVectorResolver:
             asset_key=asset_key,
             layer_name=layer_name,
             component_paths=component_paths,
+            dataset=dataset,
         )
 
     def apply_contract(
@@ -306,12 +331,14 @@ class MountedVectorResolver:
         self,
         item: dict[str, Any],
         shapefile_path: Path,
+        dataset: LocalDataset | None,
     ) -> tuple[Path, ...]:
         """Resolve every recorded Shapefile component without globbing.
 
         Args:
             item: Authoritative Shapefile Item.
             shapefile_path: Canonical primary `.shp` path.
+            dataset: Entire admitted group when reading the published local files.
 
         Returns:
             Deterministically ordered canonical component paths.
@@ -338,7 +365,15 @@ class MountedVectorResolver:
                 or not isinstance(source_href, str)
             ):
                 raise VectorAssetError("A Shapefile component Asset is invalid")
-            path = self._resolve_mounted_uri(source_href)
+            if dataset is None:
+                path = self._resolve_mounted_uri(source_href)
+            else:
+                original = mounted_path(self._scan_mount_path, source_href)
+                if original is None or not any(
+                    dataset.source.parent / name == original for name, _ in dataset.files
+                ):
+                    raise VectorAssetError("The component is outside the Shapefile")
+                path = shapefile_path.parent / original.name
             if (
                 not path.is_file()
                 or path.parent != shapefile_path.parent
@@ -469,9 +504,10 @@ class PublishedVectorRegistry:
         previous = self._sources.get(layer_name)
         if (
             previous is not None
-            and previous.source == source
+            and previous.source.same_binding(source)
             and previous.inspection_layer_name == inspection_layer_name
         ):
+            self._sources[layer_name] = replace(previous, source=source)
             return
         self._sources[layer_name] = PublishedVectorAuthorization(
             source,
@@ -504,7 +540,7 @@ class PublishedVectorRegistry:
                 style was being prepared.
         """
         authorization = self.require_current(layer_name)
-        if authorization.source != source:
+        if not authorization.source.same_binding(source):
             raise PublishedLayerChangedError("The vector source binding changed")
         if geometry_name is not None:
             authorization = replace(authorization, geometry_name=geometry_name)
@@ -582,7 +618,7 @@ class PublishedVectorRegistry:
                 self._filters.move_to_end(layer_name)
             base_name, source, candidate, calculated_fields, spatial_ranges = view
             authorization = self.require_current(base_name)
-            if authorization.source != source:
+            if not authorization.source.same_binding(source):
                 raise PublishedLayerChangedError("The filtered layer binding changed; reapply the filter")
             return replace(
                 authorization,
