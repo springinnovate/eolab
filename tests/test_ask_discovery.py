@@ -638,7 +638,7 @@ def test_catalog_inventory_filters_and_groups() -> None:
         "id": "same",
         "bbox": [-180, -90, 180, 90],
         "properties": {
-            "title": "Flood",
+            "title": "Flood, SSP2-4.5",
             "datetime": "2020-05-04T00:00:00Z",
             "eolab:time_basis": "observation",
             "eolab:metadata": {
@@ -777,6 +777,7 @@ def test_catalog_inventory_filters_and_groups() -> None:
             assert roles["multiple_groups"] == 1
             scenarios = await search(SearchDatasets(group_by="scenario"))
             assert scenarios["groups"] == {"historical": 1, "ssp3-7.0": 1}
+            assert scenarios["unclassified"] == 3
             measures = await search(SearchDatasets(group_by="measurement"))
             assert measures["groups"] == {
                 "Flooded fraction": 1,
@@ -1211,7 +1212,7 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
 
 
 def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
-    """Check the example against measured depths, including a missing cell.
+    """Check comparison instructions and filter examples against measured depths.
 
     Args:
         tmp_path: Disposable depth raster in metres.
@@ -1250,11 +1251,17 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
                 details = await discovery.tool(DescribeReference(reference=key))
                 guidance = details["guidance"]
                 assert "Sampling box" in guidance and "Selected polygons" in guidance
+                assert "1D" in guidance and "Compare side by side" in guidance
+                assert "same sampling box" in guidance
+                assert "X · Left" in guidance and "Y · Right" in guidance
+                assert "Back to histogram" in guidance
+                assert "2D" in guidance and "paired values" in guidance
                 assert "Set range" in guidance and "NoData" in guidance
-                assert "Ignore below" in guidance and "Ignore above" in guidance
+                assert "Under Values" in guidance
+                assert "At least" in guidance and "At most" in guidance
                 assert "0, 0, 2, 6 m" in guidance
-                assert f"All values, the mean is {sample.sample_mean:g} m" in guidance
-                assert f"Ignore zeros, the mean is {wet.sample_mean:g} m" in guidance
+                assert f"All, the mean is {sample.sample_mean:g} m" in guidance
+                assert f"Nonzero, the mean is {wet.sample_mean:g} m" in guidance
                 assert ("Raster calculator" in guidance) is enabled
                 reply = discovery.cited_answer(AskAnswer(answer=f"Try [[{key}]]."))
                 assert [ref.id for ref in reply.references] == ["histogram-placement"]

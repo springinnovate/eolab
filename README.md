@@ -199,6 +199,8 @@ You can also ask who can open a file in **Your uploads** or what a shared map re
 
 Choose **Expand AskEO** for a wider table or **Minimize AskEO** to work on the map. **Restore AskEO** brings back your draft and conversation. Choose **Back to tools** to switch tasks.
 
+If AskEO confirms that you no longer have access, it clears this tab’s conversation and draft. If it cannot check access, choose **Check access again** to continue where you left off.
+
 ## Deploy EOLab
 
 We use [Coolify](https://coolify.io/docs/applications/builds/docker-compose) to run [Docker Compose](docker-compose.yml) and [Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) for DNS. Fill in the brackets and paste this prompt into an AI assistant with access to the repository.

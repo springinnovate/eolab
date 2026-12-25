@@ -7,7 +7,7 @@
  * @param {()=>void} options.onBack Reveal the tool directory and focus its AskEO command.
  * @param {(active:boolean)=>void} options.onActiveChange Start or stop the conversation's access checks.
  * @param {()=>void} options.returnFocus Focus an available launcher after closing AskEO.
- * @returns {{minimize:()=>void,restore:()=>boolean,close:()=>void,destroy:()=>void}} Reader lifecycle for tool changes, source visits and map shutdown.
+ * @returns {{minimize:()=>void,minimizeForMap:(button:HTMLButtonElement)=>void,restore:()=>boolean,close:()=>void,destroy:()=>void}} Reader lifecycle for tool changes, source visits and map shutdown.
  */
 export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, returnFocus}) {
     const panel = doc.querySelector("#ask-eolab-page");
@@ -19,6 +19,8 @@ export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, retu
     const sharing = doc.querySelector("#ask-sharing");
     const listeners = new AbortController();
     const options = {signal:listeners.signal};
+    /** @type {HTMLButtonElement|null} */
+    let mapRecommendation = null;
 
     /** Switch between standard and wide reading without moving focus. @returns {void} */
     function toggleSize() {
@@ -28,12 +30,17 @@ export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, retu
         sizeButton.setAttribute("aria-label", sizeButton.title);
     }
 
-    /** Replace the active tool with the reader. Leave focus to the initiating command. @returns {void} */
+    /** Replace the active tool with the reader. Leave focus to the initiating command.
+     * @returns {HTMLButtonElement|null} Originating recommendation if it still belongs to this answer.
+     */
     function show() {
         onLaunch();
         restoreButton.hidden = true;
         panel.showPopover();
         launcher.setAttribute("aria-expanded", "true");
+        const origin = mapRecommendation;
+        mapRecommendation = null;
+        return origin && panel.contains(origin) ? origin : null;
     }
 
     /** Yield the right side to a tool without moving focus or cancelling an answer. @returns {void} */
@@ -55,6 +62,7 @@ export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, retu
     /** Dismiss the reader and its restore button without discarding the conversation. @returns {void} */
     function close() {
         if (restoreButton.hidden && !panel.matches(":popover-open")) return;
+        mapRecommendation = null;
         const hadFocus = panel.contains(doc.activeElement) || doc.activeElement === restoreButton;
         minimize();
         restoreButton.hidden = true;
@@ -64,9 +72,9 @@ export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, retu
 
     launcher.addEventListener("click", () => {
         const active = !restoreButton.hidden || panel.matches(":popover-open");
-        show();
+        const origin = show();
         const form = doc.querySelector("#ask-form");
-        (active && !form.hidden ? doc.querySelector("#ask-question") : back).focus({preventScroll:true});
+        (origin ?? (active && !form.hidden ? doc.querySelector("#ask-question") : back)).focus({preventScroll:true});
         if (!active) onActiveChange(true);
     }, options);
     back.addEventListener("click", () => {
@@ -79,8 +87,7 @@ export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, retu
         restoreButton.focus({preventScroll:true});
     }, options);
     restoreButton.addEventListener("click", () => {
-        show();
-        minimizeButton.focus({preventScroll:true});
+        (show() ?? minimizeButton).focus({preventScroll:true});
     }, options);
     doc.querySelector("#ask-close").addEventListener("click", close, options);
     for (const target of [panel, restoreButton]) {
@@ -95,6 +102,14 @@ export function initializeAskWindow(doc, {onLaunch, onBack, onActiveChange, retu
     }
     return {
         minimize, restore, close,
+        /** Return to the clicked recommendation after an explicit handoff to a map tool.
+         * @param {HTMLButtonElement} button Recommendation that opened the tool.
+         * @returns {void}
+         */
+        minimizeForMap(button) {
+            mapRecommendation = button;
+            minimize();
+        },
         /** Remove launch and keyboard handlers when the map unloads. @returns {void} */
         destroy() {
             close();

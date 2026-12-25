@@ -1959,8 +1959,14 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
     "reorder",
   );
   handle.focus();
+  const pickUp = "Press Space to pick up.";
+  const move = "Use arrow keys to move, Space to drop, or Escape to cancel.";
+  const second = "Reorder Vegetation health index, position 2 of 3. ";
+  const first = "Reorder Vegetation health index, position 1 of 3. ";
+  assert.equal(handle.getAttribute("aria-label"), second + pickUp);
   handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
   assert.equal(handle.getAttribute("aria-pressed"), "true");
+  assert.equal(handle.getAttribute("aria-label"), second + move);
   handle.dispatchEvent(interactionEvent("keydown", { key: "ArrowUp" }));
   assert.deepEqual(layers.map((layer) => layer.key), [
     "vegetation", "temperature", "moisture",
@@ -1968,6 +1974,7 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
   handle = documentContext.activeElement;
   assert.equal(handle.dataset.layerAction, "reorder");
   assert.equal(handle.getAttribute("aria-pressed"), "true");
+  assert.equal(handle.getAttribute("aria-label"), first + move);
 
   handle.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
   assert.deepEqual(layers.map((layer) => layer.key), [
@@ -1978,6 +1985,41 @@ test("keyboard reorder moves through the owner and Escape restores the origin", 
   const status = documentContext.querySelector("#raster-layer-stack-status");
   assert.equal(status.textContent, "Vegetation health index reordering cancelled.");
   assert.equal(status.classList.contains("visually-hidden"), true);
+  handle = documentContext.activeElement;
+  assert.equal(handle.getAttribute("aria-label"), second + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+
+  // A pickup and drop in place never rebuild the row.
+  handle.dispatchEvent(interactionEvent("keydown", { key: "Enter" }));
+  assert.equal(handle.getAttribute("aria-label"), second + move);
+  handle.dispatchEvent(interactionEvent("keydown", { key: "Enter" }));
+  assert.equal(handle.getAttribute("aria-label"), second + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+  assert.equal(documentContext.activeElement, handle);
+  assert.deepEqual(received, [["vegetation", 0], ["vegetation", 1]]);
+
+  handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  handle.dispatchEvent(interactionEvent("keydown", { key: "ArrowUp" }));
+  handle = documentContext.activeElement;
+  handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  assert.equal(handle.getAttribute("aria-label"), first + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+  assert.equal(documentContext.activeElement, handle);
+  assert.equal(status.textContent, "Vegetation health index dropped at position 1 of 3.");
+  handle.dispatchEvent(interactionEvent("keydown", { key: "ArrowDown" }));
+  assert.deepEqual(received, [["vegetation", 0], ["vegetation", 1], ["vegetation", 0]]);
+
+  // Picking up a different row releases the previous handle without a move.
+  handle.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  const other = actionControl(documentContext.querySelector("#raster-layer-list").children[1], "reorder");
+  other.focus();
+  other.dispatchEvent(interactionEvent("keydown", { key: " " }));
+  assert.equal(handle.getAttribute("aria-label"), first + pickUp);
+  assert.equal(handle.getAttribute("aria-pressed"), "false");
+  other.dispatchEvent(interactionEvent("keydown", { key: "Escape" }));
+  assert.ok(other.getAttribute("aria-label").endsWith(pickUp));
+  assert.equal(other.getAttribute("aria-pressed"), "false");
+  assert.equal(documentContext.activeElement, other);
 });
 
 test("the layer list leaves Escape to its owning workspace", () => {
@@ -2348,7 +2390,21 @@ test("revealing one same-named temporal view focuses its retained row without ch
   const original = {...LAYERS[0], label: "Rainfall"}, copy = {...original, key: "rain-copy-2020", visible: false};
   view.render([original, copy], original.key);
   const [first, second] = view.list.children;
+  const search = doc.querySelector("#find-map-layer");
+  const visibleOnly = doc.querySelector("#visible-layers-only");
+  actionControl(first, "name").dispatchEvent(new Event("click"));
+  actionControl(second, "name").dispatchEvent(interactionEvent("click", {ctrlKey: true}));
+  assert.equal(actionControl(second, "name").getAttribute("aria-pressed"), "true");
+  search.value = " RAIN ";
+  search.dispatchEvent(new Event("input"));
+  visibleOnly.dispatchEvent(new Event("click"));
+  assert.equal(second.hidden, true);
   view.revealLayer(copy.key);
+  assert.equal(second.hidden, false);
+  assert.equal(search.value, " RAIN ");
+  assert.equal(visibleOnly.getAttribute("aria-pressed"), "false");
+  assert.equal(actionControl(first, "name").getAttribute("aria-pressed"), "true");
+  assert.equal(actionControl(second, "name").getAttribute("aria-pressed"), "false");
   assert.ok(doc.activeElement === actionControl(second, "reorder"));
   assert.deepEqual(doc.activeElement.lastFocusOptions, {preventScroll: true});
   assert.deepEqual(second.scrollOptions, {block: "nearest"});
@@ -2356,12 +2412,31 @@ test("revealing one same-named temporal view focuses its retained row without ch
   assert.deepEqual(view.list.children.map(row => row.dataset.layerKey), [original.key, copy.key]);
   assert.equal(actionControl(second, "visibility").checked, false);
   assert.equal(actionControl(second, "details").getAttribute("aria-expanded"), "false");
+  search.value = "Snow";
+  search.dispatchEvent(new Event("input"));
+  visibleOnly.dispatchEvent(new Event("click"));
   view.revealLayer(original.key, true);
+  assert.equal(search.value, "");
+  assert.equal(visibleOnly.getAttribute("aria-pressed"), "true");
+  assert.equal(first.hidden, false);
+  assert.equal(second.hidden, true);
   assert.ok(doc.activeElement === actionControl(first, "reorder"));
   assert.equal(actionControl(first, "details").getAttribute("aria-expanded"), "true");
+  search.value = "Snow";
+  search.dispatchEvent(new Event("input"));
+  view.revealLayer(copy.key);
+  assert.equal(search.value, "");
+  assert.equal(visibleOnly.getAttribute("aria-pressed"), "false");
+  assert.equal(second.hidden, false);
+  assert.ok(doc.activeElement === actionControl(second, "reorder"));
   view.render([original], original.key);
+  search.value = "Snow";
+  search.dispatchEvent(new Event("input"));
+  visibleOnly.dispatchEvent(new Event("click"));
   const survivingFocus = doc.activeElement;
   view.revealLayer(copy.key);
+  assert.equal(search.value, "Snow");
+  assert.equal(visibleOnly.getAttribute("aria-pressed"), "true");
   assert.ok(doc.activeElement === survivingFocus);
 });
 

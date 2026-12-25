@@ -314,6 +314,9 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
     const action = batch.querySelector("button");
     assert.equal(action.textContent, "Add all to map");
     assert.match(action.getAttribute("aria-label"), /6 layers from answer 1/);
+    const choices = answer.querySelectorAll("input");
+    assert.equal(choices.length, 6, "Only the cited datasets belong to this batch");
+    assert.ok(choices.every(input => input.checked && input.type === "checkbox"));
     assert.deepEqual(added, []);
     action.click();
     action.click();
@@ -323,11 +326,28 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
     assert.equal(batch.querySelector("span").textContent, "3 added · 1 already on map · 2 unavailable");
     assert.ok(batch.querySelectorAll("li").some(row => row.textContent === "protected — Enter an access key."));
     assert.equal(action.textContent, "Undo");
+    assert.ok(choices.every(input => input.disabled));
     action.click();
     assert.deepEqual(removed, ["sites", "rain", "height"]);
     assert.equal(action.textContent, "Add all to map");
+    assert.ok(choices.every(input => !input.disabled));
+    for (const input of choices) input.checked = false;
+    choices[0].dispatchEvent(new Event("change"));
+    assert.equal(action.disabled, true);
+    for (const index of [1, 2, 4]) choices[index].checked = true;
+    choices[1].dispatchEvent(new Event("change"));
+    assert.equal(action.textContent, "Add selected to map");
+    added.length = removed.length = 0;
+    action.click();
+    await nextEvent();
+    assert.deepEqual(added, [["rain", 1]]);
+    assert.equal(batch.querySelector("span").textContent, "1 added · 1 already on map · 1 unavailable");
+    assert.equal(batch.querySelectorAll("li").length, 3);
+    action.click();
+    assert.deepEqual(removed, ["rain"]);
     for (const changed of [false, true]) {
         if (changed) panel.resetContext();
+        if (changed) assert.equal(answer.querySelectorAll("input").length, 0);
         visible.push("Existing layer");
         added.length = 0;
         get("ask-question").value = "Add those layers.";
@@ -335,6 +355,57 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
         await nextEvent();
         assert.deepEqual(added, changed ? [] : [["height", 0.5], ["rain", 1/3], ["sites", 0.8]]);
     }
+});
+
+test("choosing two of three citations keeps duplicate titles distinct and Stop leaves only new copies to undo", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const references = ["may", "june", "july"].map(id => ({kind:"dataset",collection:"rain",id,title:"Rainfall"}));
+    const added = [], removed = [];
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"Compare [1] with [3]. See also [2].",references}) + "\n"),
+        layerKind: () => "raster", datasetAction: () => "add",
+        addLayer: async (ref, opacity, signal) => {
+            added.push([ref.id, opacity]);
+            if (ref.id === "may") await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+            signal.throwIfAborted();
+            return () => { removed.push(ref.id); return true; };
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which months should I compare?";
+    get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    const answer = get("ask-transcript").children[1];
+    const batch = answer.children.find(child => child.className === "ask-map-batch");
+    const [action, stop] = batch.querySelectorAll("button");
+    const choices = answer.querySelectorAll("input");
+    assert.deepEqual(choices.map(input => input.getAttribute("aria-label")),
+        [1, 2, 3].map(number => "Select Rainfall [" + number + "] to add to the map, answer 1"));
+    choices[1].checked = false;
+    choices[1].dispatchEvent(new Event("change"));
+    assert.equal(action.textContent, "Add selected to map");
+    assert.equal(batch.querySelector("span").textContent, "2 of 3 datasets selected");
+    action.focus();
+    action.click();
+    await nextEvent();
+    assert.equal(doc.activeElement, stop);
+    assert.equal(batch.querySelector("span").textContent, "Adding layer 2 of 2…");
+    assert.ok(choices.every(input => input.disabled));
+    assert.deepEqual(added, [["july", 1], ["may", 0.5]]);
+    stop.click();
+    await nextEvent();
+    assert.equal(batch.querySelector("span").textContent, "Stopped. 1 added");
+    assert.equal(doc.activeElement, action);
+    assert.equal(action.textContent, "Undo");
+    action.click();
+    assert.deepEqual(removed, ["july"]);
+    assert.equal(action.textContent, "Add selected to map");
+    assert.deepEqual(choices.map(input => input.checked), [true, false, true]);
 });
 
 test("only the completed proposal runs, stopping during a lookup or when the map changes", async context => {
@@ -369,6 +440,7 @@ test("only the completed proposal runs, stopping during a lookup or when the map
         const answer = get("ask-transcript").children.at(-1);
         const batch = answer.children.find(child => child.className === "ask-map-batch");
         const [action, stop] = batch.querySelectorAll("button");
+        assert.equal(answer.querySelectorAll("input").length, 0);
         assert.equal(stop.textContent, "Stop adding");
         assert.equal(stop.hidden, false);
         if (changeMap) panel.resetContext();
@@ -409,18 +481,22 @@ test("a disabled site or failed access check offers neither key entry nor manage
     assert.equal(get("ask-retry").hidden, true);
 });
 
-test("open matches follow access checks without asking for a key after a failed check", async context => {
+test("a failed check keeps the draft and open matches until confirmed access loss", async context => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
     const allowed = {enabled:true,authorized:true};
     let access = allowed, requests = 0;
+    const submissions = [];
     const panel = initializeAskPanel(doc, {
         workspace: () => ({catalog:true,layers:[]}),
-        request: async url => {
+        request: async (url, options) => {
             if (url.endsWith("/status")) return access ? Response.json(access) : new Response(null,{status:503});
-            if (url.endsWith("/messages")) return new Response(JSON.stringify({
-                type:"done",answer:"Rain",references:[],searches:[{query:"rain"}],
-            }) + "\n");
+            if (url.endsWith("/messages")) {
+                submissions.push(JSON.parse(options.body));
+                return new Response(JSON.stringify({
+                    type:"done",answer:"Rain",references:[],searches:[{query:"rain"}],
+                }) + "\n");
+            }
             assert.equal(url, "/api/ask/results");
             requests++;
             if (!access?.authorized) return new Response(null,{status:403});
@@ -433,6 +509,7 @@ test("open matches follow access checks without asking for a key after a failed 
     get("ask-question").value = "Find rain";
     get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
     await nextEvent();
+    get("ask-question").value = "Which years?";
     panel.setActive(false);
     access = null;
     panel.setActive(true);
@@ -445,19 +522,12 @@ test("open matches follow access checks without asking for a key after a failed 
     assert.equal(results.querySelectorAll("button").length, 0);
     assert.equal(get("ask-retry").hidden, false);
     assert.equal(get("ask-unlock").hidden, true);
-    access = {enabled:false,authorized:false};
-    get("ask-retry").click();
-    await nextEvent();
-    assert.match(results.querySelector("p").textContent, /not enabled/);
-    assert.equal(get("ask-retry").hidden, true);
-    access = {enabled:true,authorized:false};
-    await panel.refreshAccess();
-    assert.match(results.querySelector("p").textContent, /Enter access key/);
-    assert.equal(get("ask-unlock").hidden, false);
     assert.equal(requests, 0);
     access = allowed;
-    await panel.refreshAccess();
+    get("ask-retry").click();
     await nextEvent();
+    assert.equal(get("ask-retry").hidden, true);
+    assert.equal(get("ask-question").value, "Which years?");
     assert.equal(requests, 1);
     assert.match(results.querySelector("p").textContent, /No exact matches/);
     await panel.refreshAccess();
@@ -469,11 +539,112 @@ test("open matches follow access checks without asking for a key after a failed 
     results.dispatchEvent(new Event("toggle"));
     await nextEvent();
     assert.equal(requests, 2);
-    assert.match(results.querySelector("p").textContent, /Enter access key/);
     assert.equal(get("ask-unlock").hidden, false);
-    access = null;
+    access = allowed;
     await panel.refreshAccess();
-    assert.match(results.querySelector("p").textContent, /Check access again/);
+    get("ask-question").value = "Find land cover";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.deepEqual(submissions.at(-1).history, []);
+    assert.equal(requests, 2, "a new grant must not replay a former search");
+    assert.equal(get("ask-transcript").children.length, 2);
+    access = {enabled:false,authorized:false};
+    await panel.refreshAccess();
+    assert.match(get("ask-status").textContent, /not enabled/);
+    assert.equal(get("ask-transcript").children.length, 0);
+});
+
+for (const outcome of ["retry", "cancel", "answer", "failure"]) {
+    test(`a failed access check keeps Cancel available and recovery guidance current through ${outcome}`, async context => {
+        const doc = new FakeRasterControlDocument();
+        const get = id => doc.querySelector("#ask-" + id);
+        const reply = Promise.withResolvers();
+        let checkFails = false;
+        const panel = initializeAskPanel(doc, {
+            workspace: () => ({catalog:true,layers:[]}),
+            request: async (url, {signal}) => {
+                if (url.endsWith("/status")) return checkFails
+                    ? new Response(null, {status:503}) : Response.json({enabled:true,authorized:true});
+                signal.addEventListener("abort", () => reply.reject(signal.reason), {once:true});
+                return reply.promise;
+            },
+        });
+        context.after(() => panel.destroy());
+        panel.setActive(true);
+        await nextEvent();
+        get("question").value = "Where did it rain?";
+        get("form").dispatchEvent(new Event("submit", {cancelable:true}));
+        checkFails = true;
+        await panel.refreshAccess();
+        assert.equal(get("form").hidden, false, "Cancel is inside the form");
+        assert.equal(get("cancel").hidden, false);
+        assert.equal(get("question").readOnly, true);
+        assert.equal(get("send").disabled, true);
+        assert.equal(get("manage-keys").hidden, true);
+        assert.equal(get("retry").hidden, false);
+        if (outcome === "retry") {
+            checkFails = false;
+            get("retry").click();
+            await nextEvent();
+            assert.equal(get("status").textContent, "");
+            assert.equal(get("retry").hidden, true);
+            assert.equal(get("form").getAttribute("aria-busy"), "true");
+        }
+        if (outcome === "cancel") get("cancel").click();
+        else reply.resolve(outcome === "failure" ? new Response(null, {status:503})
+            : new Response('{"type":"done","answer":"Near the coast.","references":[]}\n'));
+        await nextEvent();
+        assert.equal(get("form").getAttribute("aria-busy"), "false");
+        assert.equal(get("form").hidden, checkFails);
+        if (checkFails) {
+            assert.match(get("status").textContent, /check AskEO access/);
+            checkFails = false;
+            get("retry").click();
+            await nextEvent();
+        }
+        assert.equal(get("form").hidden, false);
+        assert.equal(get("question").value, ["cancel", "failure"].includes(outcome) ? "Where did it rain?" : "");
+    });
+}
+
+test("denial interrupts an in-flight question even if a late reply arrives after regrant", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const submissions = [];
+    const late = Promise.withResolvers();
+    let authorized = true;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized});
+            submissions.push({signal:options.signal, ...JSON.parse(options.body)});
+            if (submissions.length === 2) await late.promise;
+            return new Response('{"type":"done","answer":"Rain","references":[]}\n');
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    for (const text of ["Find rainfall", "Where?"]) {
+        get("ask-question").value = text;
+        get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+        await nextEvent();
+    }
+    assert.equal(submissions[1].history.length, 2);
+    authorized = false;
+    await panel.refreshAccess();
+    assert.ok(submissions[1].signal.aborted);
+    assert.equal(get("ask-unlock").hidden, false);
+    assert.equal(get("ask-cancel").hidden, true);
+    authorized = true;
+    await panel.refreshAccess();
+    get("ask-question").value = "Find wind";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    late.resolve();
+    await nextEvent();
+    assert.deepEqual(submissions[2].history, []);
+    assert.equal(get("ask-transcript").children.length, 2);
+    assert.equal(get("ask-transcript").querySelector("p").textContent, "Find wind");
 });
 
 /** Dispatch the toggle sent by the browser when a summary is activated.
@@ -556,6 +727,10 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     panel.resetContext();
     finish();
     await nextEvent();
+    assert.equal(earlier.children[2].querySelector("button").getAttribute("aria-disabled"), "true");
+    assert.equal(earlier.children[2].querySelector("button").getAttribute("aria-label"), "Inspect a point");
+    assert.equal(earlier.children[3].querySelector("button").getAttribute("aria-disabled"), "true");
+    assert.equal(earlier.children[3].querySelectorAll("button")[1].hidden, true);
     assert.equal(get("ask-transcript").children.length, 14);
     assert.match(sharingText(disclosure), /No previous messages/);
     assert.doesNotMatch(sharingText(disclosure), /Catalog search filters/);
@@ -642,7 +817,9 @@ test("expand current matches outside the citations, page through groups and keep
     const flood = groups[labels.indexOf("Flood (57)")];
     await toggle(flood);
     assert.equal(flood.querySelectorAll("button").length, 51);
-    assert.deepEqual(flood.querySelectorAll("small").map(node => node.textContent), ["Geographic extent · Worldwide"]);
+    const coverageLabels = flood.querySelectorAll("small").map(node => node.textContent);
+    assert.deepEqual(coverageLabels.filter(label => label !== "Geographic coverage · Global"), ["Geographic extent · Worldwide"]);
+    assert.equal(coverageLabels.length, 25);
     assert.equal(flood.querySelector("button").textContent, "Depth (time series · 0)");
     const rain = flood.querySelectorAll("button").slice(4, 10);
     assert.equal(rain[0].textContent, "Rain (2020-05-04 00:00:00 UTC)");
@@ -652,6 +829,7 @@ test("expand current matches outside the citations, page through groups and keep
     const other = groups[labels.indexOf("Unknown coverage (1)")];
     await toggle(other);
     assert.equal(other.querySelector("button").textContent, "<b>Unlabeled</b>");
+    assert.equal(other.querySelector("button").getAttribute("aria-description"), "Unknown coverage");
     assert.equal(other.querySelector("b"), null);
     flood.querySelectorAll("button").at(-1).click();
     flood.querySelectorAll("button").at(-1).click();
@@ -714,6 +892,54 @@ test("expand current matches outside the citations, page through groups and keep
     assert.deepEqual(opened, [["56","open"],["56","add"]], "a late addition must not change the replacement map");
     assert.equal(layerAlert.textContent, "");
     panel.destroy();
+});
+
+test("direct matches stay above a short, pageable list of related suggestions", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const direct = {kind:"dataset",collection:"heat",id:"days",title:"Heat days",dataset_kind:"raster",scope:"near-global",groups:[]};
+    const suggestions = Array.from({length:32}, (_, i) => ({
+        ...direct, id:String(i), title:"Forecast " + (i + 1), related:true,
+    }));
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        datasetAction: () => "add",
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            if (url.endsWith("/messages")) return new Response(JSON.stringify({
+                type:"done",answer:"Heat",references:[],searches:[{query:"heat",semantic:true},{query:"forecast",semantic:true}],
+            }) + "\n");
+            const matches = JSON.parse(options.body).query === "heat" ? [direct, ...suggestions] : suggestions;
+            return new Response(JSON.stringify({type:"matches",matches}) + '\n{"type":"done"}\n');
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Find heat";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const [heat, forecast] = get("ask-transcript").querySelectorAll("details");
+    await toggle(heat);
+    const related = heat.querySelector("details");
+    assert.equal(related.querySelector("summary").textContent, "Related suggestions (32)");
+    assert.equal(related.querySelector("button"), null);
+    await toggle(related);
+    assert.equal(heat.querySelector("button").textContent, "Heat days");
+    assert.equal(heat.querySelector("button").getAttribute("aria-description"), "Geographic coverage · Near-global");
+    const more = related.querySelectorAll("button").at(-1);
+    assert.equal(more.textContent, "Show more datasets (5 of 32 shown)");
+    more.click();
+    assert.equal(doc.activeElement.textContent, "Forecast 6");
+    assert.equal(more.textContent, "Show more datasets (30 of 32 shown)");
+    more.click();
+    assert.equal(doc.activeElement.textContent, "Forecast 31");
+    assert.equal(related.querySelectorAll("button").at(-2).textContent, "Forecast 32");
+    await toggle(heat);
+    await toggle(forecast);
+    assert.match(forecast.querySelector("p").textContent, /No exact matches/);
+    await toggle(forecast.querySelector("details"));
+    assert.equal(forecast.querySelector("button").textContent, "Forecast 1");
 });
 
 test("overlapping AskEO searches share rows only within the same answer", async context => {
@@ -941,8 +1167,14 @@ test("show formatted text before the final reply and keep interrupted turns out 
     assert.equal(get("ask-unlock").hidden,false);
     assert.equal(get("ask-manage-keys").hidden,true);
     assert.equal(ask.hidden,true);
-    assert.equal(get("ask-index").textContent,"Answer 1 of 1");
-    assert.equal(transcript.children.length,2);
+    assert.equal(transcript.children.length,0);
+    await panel.refreshAccess();
+    get("ask-question").value = "Another topic";
+    ask.dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    assert.deepEqual(submissions.at(-1).history, []);
+    writer.close();
+    await nextEvent();
     panel.destroy();
 });
 
