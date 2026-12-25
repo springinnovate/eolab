@@ -1,4 +1,10 @@
-"""Keep a local publication in place from path selection through the last read."""
+"""Shared locks that protect local dataset versions during reads.
+
+A request or calculation may open several files from the same version at
+different times. Within a ``local_reads`` scope, selecting a managed copy
+acquires a shared lock on its receipt directory. Cleanup needs an exclusive
+lock on that directory, so the files remain available until the scope ends.
+"""
 
 import os
 from collections.abc import Iterator

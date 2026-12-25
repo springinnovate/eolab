@@ -1,4 +1,11 @@
-"""Review a verified scan before retiring Catalog rows or scheduling local removals."""
+"""Removal policy for missing and replaced Catalog items on mirrored sites.
+
+The cleanup report ties each proposal to a specific source, scan folders,
+Catalog items and local copies. Automatic cleanup requires matching scans
+across the waiting period, a check for published layers and administrator
+approval for large proposals. One transaction removes the approved Catalog
+items and queues their local copies for the worker.
+"""
 
 import asyncio
 import hashlib

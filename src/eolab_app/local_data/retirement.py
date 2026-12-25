@@ -1,4 +1,10 @@
-"""Execute committed retirements separately from the rsync transfer path."""
+"""Deferred cleanup of local copies after their Catalog items are removed.
+
+The copy worker rechecks the NAS and Catalog before releasing a claim.
+A returning source cancels the removal. An active reader or an unavailable
+NAS leaves it queued for retry, even across worker restarts. The cleanup
+history records the outcome.
+"""
 
 from pathlib import Path
 

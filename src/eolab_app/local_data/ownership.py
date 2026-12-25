@@ -1,4 +1,10 @@
-"""Record the copier's own files and release shared versions under the writer lock."""
+"""Ownership records for local copies shared by independent EOLab deployments.
+
+Each deployment records a claim on the versions it needs. A receipt identifies
+the files the copier published for each version. Together these records tell
+cleanup how much space it can recover and which files it can safely remove
+when the last deployment releases its claim.
+"""
 
 import errno
 import hashlib
