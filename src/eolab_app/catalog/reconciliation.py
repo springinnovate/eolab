@@ -94,7 +94,7 @@ class MissingItemReconciler:
         Args:
             status: Mutable reconciliation progress owned by the active scan.
             protected_paths: Failed descriptor/directory paths whose records remain.
-            source_paths: Current scan directories. Records outside them remain.
+            source_paths: Current folders for descriptors and reviewed removals.
             verify_source: Optional share check immediately before deletion.
 
         Returns:
@@ -102,6 +102,7 @@ class MissingItemReconciler:
             failure is captured in ``status`` and returns zero.
         """
         status.state = "checking"
+        restrict_assets = self.review is not None
         try:
             mount_signature = await asyncio.to_thread(
                 source_signature,
@@ -128,6 +129,7 @@ class MissingItemReconciler:
                                     self.source_root,
                                     protected_paths,
                                     source_paths,
+                                    restrict_assets,
                                 )
                                 for item in item_group
                             )
@@ -180,6 +182,7 @@ def catalog_item_is_missing(
     source_root: Path,
     protected_paths: tuple[Path, ...] = (),
     source_paths: tuple[Path, ...] = (),
+    restrict_assets: bool = False,
 ) -> bool:
     """Check whether any required Asset is absent from the mounted source.
 
@@ -188,6 +191,8 @@ def catalog_item_is_missing(
         source_root: Root of the mounted source tree.
         protected_paths: Failed descriptor/directory paths retained this scan.
         source_paths: Current scan directories; no scope restriction when empty.
+        restrict_assets: Apply the folder boundaries to all mounted files for
+            reviewed removal. Ordinary scans apply them only to descriptors.
 
     Returns:
         Whether at least one required source Asset is missing.
@@ -238,16 +243,17 @@ def catalog_item_is_missing(
         candidate = resolved_source_root / relative_path
         if relative_path.is_absolute() or ".." in relative_path.parts:
             raise ValueError("Invalid mounted source path")
-        if any(candidate.is_relative_to(path.resolve()) for path in protected_paths):
-            return False
-        if source_paths and not any(
-            candidate.is_relative_to(path.resolve()) for path in source_paths
-        ):
-            return False
+        if restrict_assets:
+            if any(candidate.is_relative_to(path.resolve()) for path in protected_paths):
+                return False
+            if source_paths and not any(
+                candidate.is_relative_to(path.resolve()) for path in source_paths
+            ):
+                return False
         try:
             source_path = (source_root / relative_path).resolve(strict=True)
         except FileNotFoundError:
-            if candidate.resolve() != candidate:
+            if restrict_assets and candidate.resolve() != candidate:
                 raise OSError("A missing source passes through a symbolic link")
             is_missing = True
             continue

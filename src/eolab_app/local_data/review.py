@@ -144,6 +144,7 @@ class CleanupReview:
         if missing and not catalog_item_is_missing(
             catalog_item_source(*key, assets), mount,
             source_paths=tuple(mount / folder for folder in self.directories),
+            restrict_assets=True,
         ):
             raise OSError("A Catalog source returned. Scan folders again.")
         copies = []

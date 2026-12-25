@@ -326,6 +326,7 @@ class ScanManager:
                         source,
                         self.source_root,
                         source_paths=self.source_paths,
+                        restrict_assets=self.removal_plan is not None,
                     ):
                         # The upsert replaces the old location without a delete gap.
                         continue
