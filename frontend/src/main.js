@@ -3399,11 +3399,12 @@ async function initializeCatalog(
         openReference: async (ref, button, action, context) => {
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
+                const restoreReading = askPanel.captureReference(button);
                 const identity = {collection: ref.collection, id: ref.id};
                 return catalogPaneControls.openAfterLookup(context, signal => catalogItemClient.get(identity, signal), item => {
                     if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
                     selectCatalogItem(item, null,
-                        () => button.isConnected && askWindow.restore() ? button : null, "AskEO", false,
+                        () => button.isConnected && askWindow.restore() ? restoreReading() : null, "AskEO", false,
                         visible => visible ? button.setAttribute("aria-current", "true") : button.removeAttribute("aria-current"));
                 });
             }

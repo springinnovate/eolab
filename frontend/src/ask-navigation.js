@@ -6,7 +6,8 @@
  * Readers can follow the live answer at its end and pause by scrolling up.
  * @param {Document} doc Map document with the Ask transcript and navigation controls.
  * @returns {{begin:(answer:HTMLElement)=>number, update:()=>void, resizeAnswer:()=>void, finish:()=>void, discard:()=>void,
- *   jumpToReference:(answerNumber:number,row:HTMLElement)=>void, refresh:()=>void, destroy:()=>void}}
+ *   jumpToReference:(answerNumber:number,row:HTMLElement)=>void, captureReference:(button:HTMLButtonElement)=>()=>HTMLButtonElement|null,
+ *   refresh:()=>void, destroy:()=>void}}
  *   Hooks for the panel's reply, footnotes and window lifecycle.
  */
 export function initializeAskNavigation(doc) {
@@ -157,6 +158,23 @@ export function initializeAskNavigation(doc) {
             return answers.length;
         },
         update,
+        /** Remember the reference's position in its answer before leaving the conversation.
+         * @param {HTMLButtonElement} button Citation or expanded result opening a dataset.
+         * @returns {()=>HTMLButtonElement|null} Restore the reading position once visible and return the original focus target if retained.
+         */
+        captureReference(button) {
+            const answer = answers.findIndex(section => section.contains(button));
+            const offset = button.getBoundingClientRect().top - transcript.getBoundingClientRect().top;
+            return () => {
+                if (!transcript.contains(button)) return null;
+                current = answer;
+                position = "reading";
+                readingTop = answers[current].getBoundingClientRect().top - button.getBoundingClientRect().top + offset;
+                refresh();
+                button.scrollIntoView({block:"nearest", container:"nearest"});
+                return button;
+            };
+        },
         /** Keep the cited answer selected even when several replies share the viewport.
          * @param {number} answerNumber One-based number returned by begin.
          * @param {HTMLElement} row Verified reference below this answer.

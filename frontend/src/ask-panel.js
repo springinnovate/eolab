@@ -78,7 +78,9 @@ async function readAnswer(response, preview) {
  * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"reveal",context?:AbortSignal)=>Promise<void>} options.openReference
  *     Open the recommendation in the current map context or reveal its existing layer.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
- * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,refreshSharing:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement, context and layer updates.
+ * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,refreshSharing:()=>void,
+ * captureReference:(button:HTMLButtonElement)=>()=>HTMLButtonElement|null,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}}
+ * Panel lifecycle, dataset return location, map replacement, context and layer updates.
  */
 export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layerKind, addLayer, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
@@ -681,6 +683,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         refreshAccess,
         refreshDatasets,
         refreshSharing,
+        captureReference: button => navigation.captureReference(button),
         resetContext,
         /** Clear this tab’s conversation, including any manual copy, after the browser forgets its keys.
          * @returns {void}
