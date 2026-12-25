@@ -1590,7 +1590,10 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                 assert "describe_tool" in inputs[1]["content"]
                 assert "0, 0, 2, 6" in inputs[1]["content"]
             else:
-                assert "0, 0, 2, 6" in json.loads(inputs[-1]["output"])["guidance"]
+                guidance = json.loads(inputs[-1]["output"])["guidance"]
+                assert "0, 0, 2, 6" in guidance
+                assert "Compare side by side" in guidance
+                assert "Under Values" in guidance
             response = httpx2.Response(200, content=provider_stream())
             responses.append(response)
             return response
