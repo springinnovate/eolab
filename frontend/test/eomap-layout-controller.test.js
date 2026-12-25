@@ -410,7 +410,7 @@ test("shared viewer omits catalog and status while retaining layer and sidebar c
     assert.equal(fixture.renderingRegion.hidden, false);
     layout.setControlPanelCollapsed(true);
     assert.equal(fixture.openPanel.hidden, false);
-    assert.equal(fixture.openPanel.textContent, "Show map panel");
+    assert.equal(fixture.openPanel.getAttribute("aria-label"), "Show map panel");
     assert.equal(fixture.collapsePanel.getAttribute("aria-label"), "Hide panel");
     layout.setControlPanelCollapsed(false);
     assert.equal(fixture.renderingRegion.hidden, false);
@@ -507,7 +507,7 @@ test("changing map options keeps an available destination and moves focus out of
     assert.equal(fixture.panel.inert, false);
     assert.equal(fixture.catalogRegion.hidden, false);
     assert.equal(fixture.renderingRegion.hidden, true);
-    assert.equal(fixture.openPanel.textContent, "Show map panel");
+    assert.equal(fixture.openPanel.getAttribute("aria-label"), "Show map panel");
     fixture.catalogTab.focus();
     layout.setWorkspaceOptions({ allowAddData: true, allowMapContents: true });
     assert.equal(fixture.renderingRegion.hidden, false, "enabling layers shows both columns");

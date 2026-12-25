@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {gzipSync} from "node:zlib";
 
 import {
   publishRasterSource,
@@ -375,6 +376,30 @@ test("pixel analysis preserves catalog-source failures", async () => {
   });
 });
 
+
+test("spatial grids decode to the displayed bins, preserving masks and rejecting mismatched grids", async () => {
+  const area = {kind:"selectedArea", selectedBounds:SELECTED_BOUNDS};
+  const sample = SELECTED_RASTER_STATISTICS;
+  const ids = Uint8Array.from({length:sample.sampledPixelCount}, (_,i) => i ? 1 + (i-1)%64 : 0);
+  const read = (data, encoding, windowHistogram) => loadRasterStatistics(
+    MOUNTED_GEOTIFF_ITEM, area, undefined, async (_url, options) => {
+      assert.equal(JSON.parse(options.body).includeSpatialPattern, true);
+      return Response.json({...sample, windowHistogram, spatialPattern:{
+        encoding, data:Buffer.from(data).toString("base64"),
+      }});
+    }, null, windowHistogram ? [-10,30] : null, null, true);
+  assert.deepEqual((await read(ids, "raw")).spatialPattern, ids);
+  assert.deepEqual((await read(gzipSync(ids), "gzip")).spatialPattern, ids);
+  const window = {...sample.histogram, counts:sample.histogram.counts.map((n,i) => i ? n : 0)};
+  const subset = ids.map(id => id === 1 ? 0 : id);
+  assert.deepEqual((await read(subset, "raw", window)).spatialPattern, subset);
+  await assert.rejects(read(ids, "raw", window), /spatial pattern/);
+  for (const [bytes, encoding] of [[ids, "wrong"], [ids.slice(1), "raw"],
+      [gzipSync(ids.slice(1)), "gzip"], [gzipSync(new Uint8Array(50000)), "gzip"],
+      [ids.with(0,65), "raw"], [ids.with(0,1), "raw"]]) {
+    await assert.rejects(read(bytes, encoding), /spatial pattern/);
+  }
+});
 
 test("range recounts preserve selected area identity and validate counts and exact endpoints", async () => {
   const area = {kind: "selectedArea", selectedBounds: SELECTED_BOUNDS};

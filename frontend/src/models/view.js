@@ -155,7 +155,7 @@ export class ModelsView {
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
      * @param {import("../provenance.js").SourceDatasetActions} [dependencies.sourceActions] Open and add the original datasets.
      * @param {(id:string)=>{element:HTMLElement,update:(sources:Map<string,Object>)=>void}} [dependencies.analysisControls] Optional permission controls for raster inputs.
-     * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
+     * @param {{section:HTMLDetailsElement,name:string,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
     constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions, analysisControls} = {}) {
@@ -199,11 +199,7 @@ export class ModelsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        this.listeners = [...["library", "runs", "setup"].map((page, index) => [this.openers[index], "click", () => {
-            handlers.onPage(page);
-            handlers.onOpen();
-            this.focusPage(page);
-        }]),
+        this.listeners = [...["library", "runs", "setup"].map((page, index) => [this.openers[index], "click", () => this.#openPage(page)]),
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
             [this.elements["show-all-tools"], "click", () => {
                 this.elements.query.value = "";
@@ -220,6 +216,26 @@ export class ModelsView {
                 this.focusPage();
             }]];
         for (const [node, event, callback] of this.listeners) node.addEventListener(event, callback);
+    }
+
+    /** Navigate from the tool directory and focus the destination heading.
+     * @param {"library"|"setup"|"runs"} page Destination of the chosen command.
+     * @return {void}
+     */
+    #openPage(page) {
+        this.handlers.onPage(page);
+        this.handlers.onOpen();
+        this.focusPage(page);
+    }
+
+    /** Open the regular library with the directory's current search text.
+     * @param {string} query Text to show in the library search field.
+     * @return {void}
+     */
+    openLibrarySearch(query) {
+        this.elements.query.value = query;
+        this.handlers.onQuery(query);
+        this.#openPage("library");
     }
 
     /** Focus a visible page destination: the setup, run, library or history heading.
@@ -927,6 +943,19 @@ export class ModelsView {
             notice.root.setAttribute("aria-busy", String(Boolean(deletion.busy)));
             notice.undo.disabled = deletion.busy; notice.dismiss.disabled = deletion.busy;
         }
+    }
+
+    /** List matching library choices for the tool directory without changing the visible search.
+     * @param {Object[]} library Recipes offered on this map.
+     * @param {string} query Directory search text.
+     * @return {string[]} Names in library order, including any workspace tool.
+     */
+    findToolNames(library, query) {
+        const search = query.trim().toLowerCase();
+        const groups = groupToolChoices(library, search);
+        const names = [...groups.values()].flat().map(({model, guide}) => guide?.name ?? model.title);
+        if (this.libraryEntry?.keywords.includes(search)) names.push(this.libraryEntry.name);
+        return names;
     }
 
     /** Show matching tools in library order. Keep the user's collapsed topics outside

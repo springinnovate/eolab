@@ -29,6 +29,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * onHistogramPercentiles Updates percentile inspection and optional rescaling for one view.
  * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onHistogramFilter"]} onHistogramFilter Choose the values used by one histogram.
  * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onLoadHistogramRange"]} onLoadHistogramRange Recount the displayed raster and area.
+ * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onLoadHistogramPattern"]} onLoadHistogramPattern Locate the displayed histogram bins.
  * @property {() => void} onRetryStatistics Retries raster statistics.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster selected from the histogram summaries.
@@ -41,6 +42,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * @property {(mode: string) => void} onBivariateModeChange Changes explicit
  * overlay/bivariate mode.
  * @property {(axis:"x"|"y",key:string) => void} onBivariateAxisChange Choose a layer for one axis, keeping the other axis and sampling area.
+ * @property {()=>void} onShowBivariateLayers Show the hidden map copies assigned to the paused comparison.
  * @property {(paletteName: string) => void} onBivariatePaletteChange Changes
  * the coordinated two-axis palette.
  * @property {() => Promise<Object|null>} onBivariateSwapAxes Return the statistics for the swapped reference grid, or null if unavailable.
@@ -107,6 +109,14 @@ export class RasterControlsView {
      */
     inspectHistogram(layer) {
         this.#histogramView.inspectHistogram(layer);
+    }
+
+    /** Pause optional grid reads when the workbench hides the histogram.
+     * @param {boolean} active Whether the inspector is showing histogram results.
+     * @return {void}
+     */
+    setHistogramActive(active) {
+        this.#histogramView.setActive(active);
     }
 
     /**

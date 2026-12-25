@@ -119,6 +119,46 @@ export async function sampleRasterPixel(
 }
 
 /**
+ * Decode one row-major cell per sample and verify membership against the plotted counts.
+ * @param {Object} statistics Validated grid dimensions and histogram from the server.
+ * @return {Promise<Uint8Array>} Zero for excluded cells and one-based bin numbers elsewhere.
+ * @throws {Error} If the payload cannot represent this bounded distribution.
+ */
+async function decodeSpatialPattern(statistics) {
+    const {data, encoding} = statistics.spatialPattern ?? {};
+    const size = statistics.sampleWidth * statistics.sampleHeight;
+    const invalid = new Error("The spatial pattern does not match this histogram.");
+    if (typeof data !== "string" || data.length > 4 * Math.ceil(size / 3) ||
+        (encoding !== "raw" && encoding !== "gzip")) throw invalid;
+    const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+    let cells = bytes;
+    if (encoding === "gzip") {
+        cells = new Uint8Array(size);
+        const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+        let offset = 0;
+        while (true) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            if (offset + value.length > size) {
+                await reader.cancel();
+                throw invalid;
+            }
+            cells.set(value, offset);
+            offset += value.length;
+        }
+        if (offset !== size) throw invalid;
+    } else if (bytes.length !== size) throw invalid;
+    const {counts} = statistics.windowHistogram ?? statistics.histogram;
+    const observed = new Uint32Array(counts.length + 1);
+    for (const id of cells) {
+        if (id > counts.length) throw invalid;
+        observed[id]++;
+    }
+    if (counts.some((count, index) => count !== observed[index + 1])) throw invalid;
+    return cells;
+}
+
+/**
  * Load bounded band-1 statistics for one original raster and sampling area.
  *
  * @param {Object} item Catalog Item or original-source descriptor.
@@ -129,7 +169,8 @@ export async function sampleRasterPixel(
  * @param {number[]|null} [categoryValues=null] Optional exact category codes.
  * @param {[number,number]|null} [histogramRange=null] Inclusive value limits for a histogram of the same sample.
  * @param {"nonzero"|{direction:"below"|"above",value:number}|null} [histogramFilter=null] Exclude zero or values strictly beyond a cutoff before computing the distribution.
- * @return {Promise<Object>} Validated statistics for the included pixels and any window or category distribution.
+ * @param {boolean} [includeSpatialPattern=false] Request bin membership for one inspected continuous chart.
+ * @return {Promise<Object>} Validated statistics with optional window, category distribution or decoded spatialPattern bytes.
  * @throws {Error} If the area or response violates the analysis contract.
  */
 export async function loadRasterStatistics(
@@ -139,7 +180,8 @@ export async function loadRasterStatistics(
     fetchImplementation = globalThis.fetch,
     categoryValues = null,
     histogramRange = null,
-    histogramFilter = null
+    histogramFilter = null,
+    includeSpatialPattern = false
 ) {
     const normalizedArea = normalizeRasterSamplingArea(samplingArea);
     const codes = categoryValues === null ? null : normalizeCategoryValues(categoryValues);
@@ -157,6 +199,7 @@ export async function loadRasterStatistics(
     if (codes !== null) requestDocument.categoryValues = codes;
     if (histogramRange !== null) requestDocument.histogramRange = histogramRange;
     if (histogramFilter !== null) requestDocument.histogramFilter = histogramFilter;
+    if (includeSpatialPattern) requestDocument.includeSpatialPattern = true;
     const response = await requestRasterStatistics(item, requestDocument, signal, fetchImplementation);
     const statistics = validateRasterStatisticsForSelection(await response.json(), normalizedArea);
     if (!rasterStatisticsMatchCategories(statistics, codes)) {
@@ -175,6 +218,7 @@ export async function loadRasterStatistics(
             throw new Error("The histogram returned invalid bins for this value range.");
         }
     }
+    if (includeSpatialPattern) return {...statistics, spatialPattern: await decodeSpatialPattern(statistics)};
     return statistics;
 }
 

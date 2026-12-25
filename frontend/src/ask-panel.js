@@ -75,8 +75,8 @@ async function readAnswer(response, preview) {
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
  * @param {import("./ask-map-layers.js").LayerKind} options.layerKind Identify supported map layers.
  * @param {import("./ask-map-layers.js").AddLayer} options.addLayer Add a fresh Catalog item and return its Undo action.
- * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"reveal")=>Promise<void>} options.openReference
- *     Open the recommendation or reveal its existing layer.
+ * @param {(ref:AskReference,button:HTMLButtonElement,action:"open"|"reveal",context?:AbortSignal)=>Promise<void>} options.openReference
+ *     Open the recommendation in the current map context or reveal its existing layer.
  * @param {typeof fetch} [options.request] Same-origin HTTP transport.
  * @returns {{setActive:(active:boolean)=>void,refreshAccess:()=>Promise<AskAccess|null>,refreshDatasets:()=>void,refreshSharing:()=>void,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}} Panel lifecycle, map replacement, context and layer updates.
  */
@@ -428,7 +428,7 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         button.addEventListener("click", async () => {
             button.disabled = true;
             if (referenceError && status.textContent === referenceError) status.textContent = "";
-            try { await openReference(ref, button, "open"); }
+            try { await openReference(ref, button, "open", searchContext.signal); }
             catch (error) {
                 referenceError = error.message || "This recommendation is no longer available.";
                 status.textContent = referenceError;

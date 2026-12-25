@@ -249,6 +249,7 @@ class FakeLayerStackDocument extends EventTarget {
       ["#raster-layer-list", new FakeLayerStackElement("ol", this)],
       ["#raster-layer-stack-status", new FakeLayerStackElement("p", this)],
       ["#map-layer-counts", new FakeLayerStackElement("span", this)],
+      ["#folded-layer-count", new FakeLayerStackElement("span", this)],
       ["#toggle-layer-details", new FakeLayerStackElement("button", this)],
       ["#toggle-catalog-workspace", new FakeLayerStackElement("button", this)],
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
@@ -1236,6 +1237,7 @@ test("heading counts retained layers through mixed, hidden, single-type, and emp
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
   const counts = doc.querySelector("#map-layer-counts");
+  const folded = doc.querySelector("#folded-layer-count");
   const vector = { ...LAYERS[0], datasetKind: "vector", key: "boundaries" };
   const otherVector = { ...vector, key: "points", visible: false };
 
@@ -1245,6 +1247,7 @@ test("heading counts retained layers through mixed, hidden, single-type, and emp
   assert.equal(counts.textContent, "5");
   view.render([otherVector, vector, ...LAYERS].map(layer => ({ ...layer, visible: false })), null);
   assert.equal(counts.textContent, "5");
+  assert.equal(folded.textContent, "5");
   view.render([LAYERS[0], vector], null);
   assert.equal(counts.textContent, "2");
   view.render([vector, otherVector], null);
@@ -1254,6 +1257,7 @@ test("heading counts retained layers through mixed, hidden, single-type, and emp
   assert.equal(counts.title, "1 map layer");
   view.render([], null);
   assert.equal(counts.textContent, "0");
+  assert.equal(folded.textContent, "0");
 });
 
 test("rows retain identity, map, style, clipboard, and removal actions", () => {
