@@ -74,6 +74,7 @@ from eolab_app.raster.read_cancellation import (
 )
 from eolab_app.raster.statistics import (
     ContinuousRasterStatistics,
+    SpatialPatternRequest,
     BOX_PREVIEW_ALGORITHM,
     BOX_PREVIEW_MAX_OVERVIEW_DIMENSION,
     read_sampling_box_preview,
@@ -151,6 +152,35 @@ _StatisticsReader = Callable[
 ]
 
 
+class _ContinuousStatisticsReader(Protocol):
+    """Read numeric statistics and optionally assign display bins to sampled cells."""
+
+    def __call__(
+        self,
+        source: RasterData,
+        sampling_area: RasterSamplingArea,
+        cancellation_requested: RasterReadCancellationCheck,
+        *,
+        spatial_pattern: SpatialPatternRequest | None = None,
+    ) -> RasterStatistics:
+        """Return a bounded distribution, preserving positions only for grid requests.
+
+        Args:
+            source: Authorized raster or temporal observation.
+            sampling_area: Area admitted by the statistics service.
+            cancellation_requested: Check whether the last waiter left.
+            spatial_pattern: Include cell positions for these display bins if supplied.
+
+        Returns:
+            Continuous statistics with the requested sampling provenance.
+
+        Raises:
+            ValueError: If a requested filter or range cannot form a histogram.
+            RasterReadCancelled: If the in-flight read is cancelled.
+        """
+        ...
+
+
 class _CategoricalStatisticsReader(Protocol):
     """A callable that reads raster statistics and estimates areas for category codes."""
 
@@ -212,10 +242,7 @@ class RasterStatisticsService:
         read_slots: RequestSlots,
         cache_entries: int,
         catalog_selection_reader: CatalogSelectionReader | None = None,
-        statistics_reader: Callable[
-            [RasterData, RasterSamplingArea, RasterReadCancellationCheck],
-            RasterStatistics,
-        ] = read_raster_statistics,
+        statistics_reader: _ContinuousStatisticsReader = read_raster_statistics,
         paired_statistics_reader: Callable[
             [
                 RasterData,
@@ -349,16 +376,16 @@ class RasterStatisticsService:
                 self._open_sampling_area(request, owner, upload_owner)
             )
             result = await self._get_authorized_statistics(request, source, sampling_area)
-            if request.histogram_range is None and request.histogram_filter is None:
+            if request.include_spatial_pattern or (
+                request.histogram_range is None and request.histogram_filter is None
+            ):
                 return result
             # Apply both operations to the authorized sample without changing the cache.
             distribution = cast(ContinuousRasterStatistics, result)
             try:
-                if request.histogram_filter is not None:
-                    distribution = distribution.with_histogram_filter(request.histogram_filter)
-                if request.histogram_range is not None:
-                    return distribution.with_histogram_window(request.histogram_range)
-                return distribution
+                return distribution.select_histogram(
+                    request.histogram_filter, request.histogram_range
+                )
             except ValueError as error:
                 raise RasterConflictError(str(error)) from error
 
@@ -394,7 +421,11 @@ class RasterStatisticsService:
         algorithm = RASTER_STATISTICS_ALGORITHM
         parameters: tuple[object, ...] = raster_statistics_policy_parameters()
         reader = self._statistics_reader
-        if request.preview_statistics is not None:
+        if request.include_spatial_pattern:
+            pattern = SpatialPatternRequest(request.histogram_filter, request.histogram_range)
+            parameters = (*parameters, pattern)
+            reader = partial(self._statistics_reader, spatial_pattern=pattern)
+        elif request.preview_statistics is not None:
             algorithm = BOX_PREVIEW_ALGORITHM
             parameters = (*parameters, BOX_PREVIEW_MAX_OVERVIEW_DIMENSION, *request.preview_statistics)
             # The request model admits preview statistics only for a sampling box.

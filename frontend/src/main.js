@@ -1135,6 +1135,7 @@ async function initializeCatalog(
     };
     mapInspection.subscribeActiveTool(tool => {
         activeSamplingTool = tool;
+        rasterControls.setHistogramActive(tool === "histogram");
         histogramAreaPicker.setActive(histogramHeaders.has(tool) && visitorAvailability.histogramBox);
         updateSamplingControls();
     });

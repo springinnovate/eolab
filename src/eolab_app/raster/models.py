@@ -207,6 +207,8 @@ class RasterStatisticsArea(BaseModel):
             sample. Equal limits select a single value on an integer band.
         histogram_filter: Exclude exactly zero or values on one side of a
             cutoff before calculating continuous statistics and window counts.
+        include_spatial_pattern: Return a bin number for each sampled cell of
+            this continuous distribution, using the requested filter and window.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -232,6 +234,9 @@ class RasterStatisticsArea(BaseModel):
         default=None, alias="histogramRange"
     )
     histogram_filter: HistogramFilter | None = Field(default=None, alias="histogramFilter")
+    include_spatial_pattern: bool = Field(
+        default=False, strict=True, alias="includeSpatialPattern"
+    )
 
     @model_validator(mode="after")
     def require_strict_sampling_area_union(
@@ -266,10 +271,12 @@ class RasterStatisticsArea(BaseModel):
                 raise ValueError("A preview requires samplingBox and previewStatistics without categoryValues")
         elif self.preview_statistics is not None:
             raise ValueError("previewStatistics requires a preview request")
-        if (self.histogram_filter is not None or self.histogram_range is not None) and (
-            self.measure != "distribution" or self.category_values is not None
-        ):
-            raise ValueError("Histogram filters and zoom require a continuous distribution")
+        if (
+            self.histogram_filter is not None
+            or self.histogram_range is not None
+            or self.include_spatial_pattern
+        ) and (self.measure != "distribution" or self.category_values is not None):
+            raise ValueError("Histogram filters, zoom and spatial patterns require a continuous distribution")
         if self.histogram_range is not None:
             if self.histogram_range[0] > self.histogram_range[1]:
                 raise ValueError("Histogram minimum cannot exceed maximum")
@@ -709,6 +716,20 @@ class RasterCategoricalDistribution(BaseModel):
         return self
 
 
+class RasterSpatialPattern(BaseModel):
+    """Identify the displayed histogram bin at each sampled pixel.
+
+    Attributes:
+        encoding: Whether to decompress the decoded bytes with gzip.
+        data: Base64 of one unsigned byte per cell, left to right by row.
+            Zero excludes a cell. Codes 1 through 64 identify successive
+            bins of windowHistogram when zoomed, otherwise histogram.
+    """
+
+    encoding: Literal["raw", "gzip"]
+    data: str
+
+
 class RasterStatistics(BaseModel):
     """Bounded raster distribution with explicit area and sampling provenance.
 
@@ -739,6 +760,7 @@ class RasterStatistics(BaseModel):
             Percentages use valid_sample_count for both distributions.
         suggested_range: Strict range suggested for downstream color controls.
         categorical_distribution: Optional bounded numeric category-area estimate.
+        spatial_pattern: Optional bin grid of sample_width by sample_height cells.
     """
 
     band: Literal[1] = 1
@@ -776,6 +798,9 @@ class RasterStatistics(BaseModel):
         default=None, alias="windowHistogram", exclude_if=_exclude_none_from_response
     )
     suggested_range: RasterValueRange = Field(alias="suggestedRange")
+    spatial_pattern: RasterSpatialPattern | None = Field(
+        default=None, alias="spatialPattern", exclude_if=_exclude_none_from_response
+    )
     categorical_distribution: RasterCategoricalDistribution | None = Field(
         default=None,
         alias="categoricalDistribution",

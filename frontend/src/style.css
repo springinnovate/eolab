@@ -8574,6 +8574,55 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 }
 #app #raster-histogram-list [hidden] { display: none; }
 #app #raster-histogram-list > article { min-width: 0; }
+.histogram-pattern-toggle {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 26px; justify-self: start;
+  color: var(--text-1); font: 400 var(--font-size-ui)/18px var(--font-sans); cursor: pointer;
+}
+.histogram-pattern-toggle input { flex: none; margin: 0; accent-color: var(--brand); cursor: pointer; }
+.histogram-pattern-toggle:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 1px; }
+.raster-histogram-summary { --pattern-highlight: #cf005f; }
+.raster-histogram-chart.has-spatial-pattern { cursor: crosshair; touch-action: pan-y; user-select: none; }
+.raster-histogram-chart.has-spatial-pattern .raster-histogram-bar { cursor: crosshair; stroke: none; }
+.raster-histogram-chart.has-spatial-pattern .raster-histogram-bar:focus-visible { outline: 2px solid var(--text-1); }
+.raster-histogram-chart.has-spatial-pattern .is-pattern-match { opacity: 1; }
+.histogram-pattern-band {
+  fill: var(--pattern-highlight); fill-opacity: .09; stroke: var(--pattern-highlight); pointer-events: none;
+}
+.has-spatial-pattern:has(.raster-histogram-bar.is-hovered) .chart-tooltip { display: none; }
+.histogram-pattern {
+  display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 12px; align-items: start;
+  padding-block: 7px; border-block: 1px solid var(--border-1);
+  font: 400 var(--font-size-support)/1.42 var(--font-sans); color: var(--text-2); font-variant-numeric: tabular-nums;
+}
+.histogram-pattern canvas {
+  --sample-height: 210px;
+  inline-size: min(100%, var(--sample-height) * var(--sample-aspect)); justify-self: start;
+  image-rendering: pixelated;
+  border: 1px solid var(--border-1);
+  background: repeating-linear-gradient(135deg, var(--surface-1) 0 3px, var(--border-1) 3px 5px);
+}
+.histogram-pattern div { display: grid; gap: 4px; justify-items: start; overflow-wrap: anywhere; }
+.histogram-pattern canvas[hidden] + div { grid-column: 1 / -1; }
+.histogram-pattern strong { color: var(--text-1); font-size: var(--font-size-ui); font-weight: 600; }
+.histogram-pattern.has-highlight strong:nth-of-type(2)::before {
+  content: ""; display: inline-block; width: 10px; height: 10px; background: var(--pattern-highlight); margin-right: 5px;
+}
+.histogram-pattern .histogram-text-action { padding-inline: 0; }
+@container histogram-panel (min-width: 620px) {
+  #raster-histogram-list article:has(.histogram-pattern:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-content: start;
+    & > :not(.histogram-pattern,.raster-histogram-summary-name,.histogram-statistics-menu) { grid-column: 1 / 3; }
+    & > .histogram-pattern { grid-column: 3; grid-row: 1 / span 10; display: block; margin-inline-start: 12px; border: 0; }
+    & .histogram-pattern canvas { --sample-height: min(52dvh, 460px); }
+    & .histogram-pattern div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; }
+  }
+}
+@media (pointer: coarse) {
+  .histogram-pattern-toggle, .histogram-pattern button { min-height: 44px; }
+}
+@media (max-width: 700px) {
+  #app[data-inspection-expanded="true"]:has(.histogram-pattern:not([hidden])) { --inspection-sheet-height: min(73dvh, 670px); }
+}
 #app #map-inspection :is(#distribution-pair, #paired-distributions, #raster-histogram-list.is-comparing):not([hidden]) {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 5px 0 10px;
 }

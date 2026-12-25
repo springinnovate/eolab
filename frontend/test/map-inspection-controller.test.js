@@ -1564,6 +1564,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     const composition = main.slice(main.indexOf("    let activeSamplingTool ="),
         main.indexOf("    const calculationRequests ="));
     const modes = [], selectedAreas = [];
+    let histogramActive;
     let boxVisible = true;
     const viewer = {
         useHistogramBox: () => true,
@@ -1574,7 +1575,8 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
         "leafletMap", "visitorAvailability", "mapInteractionTools", "rasterVisualization", "latestHistogramPresentation",
         "readLocalVectorInput", "releasePolygonSamplingArea", "annotations", "processingApi",
         `${composition}\nreturn [presentSamplingContext, histogramAreaPicker];`)(h.doc,
-        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller,
+        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox),
+            setHistogramActive: active => { histogramActive = active; }}, h.controller,
         HistogramAreaPicker, {on() {}}, {histogramBox: true}, {restoreMode: mode => modes.push(mode)}, viewer, {},
         readLocalVectorInput, () => {}, {exportVectorLayer: () => ({features: [
             {id: "east", geometry: {type: "Polygon", coordinates: [[[4, 0], [5, 0], [5, 1], [4, 0]]]}},
@@ -1583,11 +1585,13 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     view.setSampleWindowSize(200, 14000);
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
     h.controller.inspectAreaHistogram(false);
+    assert.equal(histogramActive, false);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-placement-controls"));
     assert.equal(view.mapBoxControls.hidden, false);
     assert.equal(view.isSamplingBoxSelected(), false, "opening placement does not commit an area");
     view.setSamplingAreaMode("selectedArea", "Sampling box");
     h.controller.showHistogram(1);
+    assert.equal(histogramActive, true);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
     assert.equal(boxVisible, true);
     h.mapToolsButton.click();
@@ -1598,8 +1602,10 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     assert.equal(boxVisible, true);
     h.minimizeButton.click();
     assert.equal(boxVisible, false);
+    assert.equal(histogramActive, false);
     h.expandButton.click();
     assert.equal(boxVisible, true);
+    assert.equal(histogramActive, true);
     presentContext("raster-series", {source: "Temperature", scope: "Reference polygons", usesSamplingBox: false});
     h.controller.showRasterSeries();
     assert.equal(editor.parentElement, h.doc.querySelector("#raster-series-box-controls"));
@@ -1621,6 +1627,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     const selection = {itemId: "counties", filter: {featureIds: ["3", "11"]}};
     picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => selection}]);
     await picker.openPolygons("counties");
+    assert.equal(histogramActive, true, "a polygon histogram stays active with no sampling box");
     assert.equal(modes.at(-1), "pan");
     assert.equal(boxVisible, false);
     assert.deepEqual(selectedAreas, [{selection, label: "Counties · 2 polygons combined"}]);

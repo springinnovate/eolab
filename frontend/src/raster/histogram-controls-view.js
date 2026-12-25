@@ -14,12 +14,14 @@ import { createCategoricalRasterHistogram } from "./categorical-histogram-view.j
 import { ContinuousHistogramControls } from "./continuous-histogram-controls.js";
 import { histogramOverviewEdges } from "./histogram-bins.js";
 import { HistogramStatisticsMenu } from "./histogram-statistics-menu.js";
+import { HistogramSpatialPattern } from "./histogram-spatial-pattern.js";
 import { RasterPercentileControlsView } from "./percentile-controls-view.js";
 import { requireRasterControl } from "./required-control.js";
 
 /**
  * @typedef {Object} RasterHistogramHandlers
  * @property {() => void} onRetryStatistics Retries raster statistics.
+ * @property {import("./histogram-spatial-pattern.js").LoadPattern} onLoadHistogramPattern Locate cells of the displayed distribution.
  * @property {(statistics:Object,range:number[],signal:AbortSignal)=>Promise<import("./continuous-histogram-controls.js").HistogramBins>} onLoadHistogramRange Recount the same source and area within numeric limits.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster whose histogram summary was selected.
@@ -58,6 +60,7 @@ import { requireRasterControl } from "./required-control.js";
  * @property {HTMLElement} root Article owning the chart and actions.
  * @property {HTMLButtonElement|null} button Optional detailed-histogram selection button.
  * @property {SVGSVGElement|null} chart Continuous chart with a resize observer.
+ * @property {HistogramSpatialPattern|null} pattern Optional inspection for a continuous single chart.
  * @property {Object|null} statistics Current distribution shown on the chart.
  * @property {HTMLDivElement|null} toolbar Bar scale and bin width for this distribution.
  * @property {ContinuousHistogramControls|null} axisControls Continuous chart’s bar-height scale and zoom range.
@@ -137,6 +140,8 @@ export class RasterHistogramControlsView {
         });
         this.styleEditingEnabled = true;
         this.axisStates = new Map();
+        this.patternEnabled = false;
+        this.active = true;
         this.categoryExpansions = new Map();
         this.detailAxisControls = null;
         this.detailStatisticsMenu = null;
@@ -167,6 +172,16 @@ export class RasterHistogramControlsView {
         this.inspectedKey = layer?.key;
         this.inspectedLabel = layer?.label;
         this.inspectedHidden = hidden;
+        this.#displayCards();
+    }
+
+    /** Stop requesting optional positions while the histogram is in the background.
+     * @param {boolean} active Whether the histogram is the visible tool.
+     * @return {void}
+     */
+    setActive(active) {
+        if (active === this.active) return;
+        this.active = active;
         this.#displayCards();
     }
 
@@ -232,6 +247,8 @@ export class RasterHistogramControlsView {
                 if (data.histogramAxis !== axis) data.histogramAxis = axis;
             } else delete data.histogramAxis;
             if (wasHidden && !card.root.hidden) card.redraw?.();
+            card.pattern?.setVisible(single && shown && (keys.length === 1 || key === this.inspectedKey),
+                this.patternEnabled, this.active);
         }
     }
 
@@ -648,7 +665,7 @@ export class RasterHistogramControlsView {
         container.setAttribute("tabindex", "-1");
         const card = { key: summary.key, label: summary.label, signature, root: container,
             button: null, chart: null, axisControls: null, statisticsMenu: null, percentileControls: null, listeners: [],
-            style: summary.style, redraw: null, statistics: null, toolbar: null };
+            style: summary.style, redraw: null, statistics: null, toolbar: null, pattern: null };
         const content = summary.automatic
             ? container
             : this.documentContext.createElement("button");
@@ -729,6 +746,8 @@ export class RasterHistogramControlsView {
      * @return {void}
      */
     #renderSummaryDistribution(card, summary) {
+        card.pattern?.dispose();
+        card.pattern = null;
         if (!summary.statistics && card.toolbar) {
             card.percentileControls.replacePlotWithStatus(card.toolbar, card.axisControls.navigator.root);
         }
@@ -747,9 +766,14 @@ export class RasterHistogramControlsView {
         }
         const chart = this.documentContext.createElementNS("http://www.w3.org/2000/svg", "svg");
         chart.classList.add("raster-histogram-chart");
+        if (this.handlers?.onLoadHistogramPattern) {
+            card.pattern = new HistogramSpatialPattern(this.documentContext, chart,
+                summary.statistics, summary.label, summary.valueUnit ?? "",
+                this.handlers.onLoadHistogramPattern, enabled => { this.patternEnabled = enabled; });
+        }
         const {controls, redraw, statisticsMenu} = this.#createAxisControls(
             summary.key, chart, summary.statistics, () => card.style, summary.valueUnit,
-            () => card.percentileControls?.markers ?? []
+            () => card.percentileControls?.markers ?? [], card.pattern
         );
         card.axisControls = controls;
         card.chart = chart;
@@ -758,7 +782,7 @@ export class RasterHistogramControlsView {
         card.toolbar = controls.createChartToolbar(summary.label, card.percentileControls?.count);
         statisticsMenu.trigger.setAttribute("aria-label", "Statistics for " + summary.label);
         controls.navigator.rangeTrigger.setAttribute("aria-label", "Set range… for " + summary.label);
-        for (const node of [card.toolbar, chart, controls.navigator.root]) {
+        for (const node of [card.toolbar, chart, ...(card.pattern?.elements ?? []), controls.navigator.root]) {
             card.root.insertBefore(node, card.percentileControls?.root ?? null);
         }
     }
@@ -805,9 +829,10 @@ export class RasterHistogramControlsView {
      * @param {()=>import("./style.js").RasterStyle} getStyle Return the current committed raster style.
      * @param {string} valueUnit Value-axis units.
      * @param {()=>Array<{label:string,value:number,color:string}>} [getMarkers] Current percentile inspection markers.
+     * @param {HistogramSpatialPattern|null} [pattern] Link only this card's plot to its sample.
      * @return {{controls:ContinuousHistogramControls,redraw:()=>void,statisticsMenu:HistogramStatisticsMenu}} Chart controls, sample measures and a repaint using the current style.
      */
-    #createAxisControls(key, chart, statistics, getStyle, valueUnit = "", getMarkers = () => []) {
+    #createAxisControls(key, chart, statistics, getStyle, valueUnit = "", getMarkers = () => [], pattern = null) {
         if (!this.axisStates.has(key)) this.axisStates.set(key, {measures:new Set(["minimum","mean","median","maximum"])});
         const state = this.axisStates.get(key);
         const statisticsMenu = new HistogramStatisticsMenu(this.documentContext, statistics, valueUnit, state.measures, () => controls.redraw());
@@ -818,7 +843,7 @@ export class RasterHistogramControlsView {
                 getStyle(), this.documentContext, valueUnit, getMarkers(), axes, {
                     measures: statisticsMenu.visibleMeasures(axes.x.minimum, axes.x.maximum),
                     copy: (value, target) => statisticsMenu.copy(value, target),
-                }),
+                }, pattern ? plot => pattern.setPlot(histogram, plot, getStyle()) : null),
         );
         return {controls, redraw: () => controls.redraw(), statisticsMenu};
     }
@@ -843,6 +868,7 @@ export class RasterHistogramControlsView {
      * @return {void}
      */
     #disposeSummaryCard(card) {
+        card.pattern?.dispose();
         card.axisControls?.dispose();
         card.statisticsMenu?.dispose();
         card.percentileControls?.dispose();
