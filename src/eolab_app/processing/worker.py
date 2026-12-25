@@ -1,6 +1,7 @@
 """Application workflow and supervision for explicitly supported processing jobs."""
 
 from eolab_jobs_protocol.catalog import CATALOG_USES, worker_catalog_access
+from eolab_infrastructure.local_reads import local_reads
 from eolab_app.catalog.raster_pins import RasterPinCatalog
 from eolab_app.catalog_selection import (
     CatalogSelectionReader,
@@ -484,6 +485,21 @@ class ProcessingWorker:
         write_captured_vector_input(path, self.jobs.read_job_input(job_id, attempt, input_id))
 
     async def _execute(self, row: dict[str, Any]) -> Artifact:
+        """Keep local inputs available until the supervised calculation exits.
+
+        Args:
+            row: Claimed operation and attempt identity.
+
+        Returns:
+            Published artifact for the completed job.
+
+        Raises:
+            ProcessingError: Authorization, computation or publication failed.
+        """
+        with local_reads():
+            return await self._calculate(row)
+
+    async def _calculate(self, row: dict[str, Any]) -> Artifact:
         """Authorize the inputs, reuse or calculate values, and publish result files.
 
         Args:

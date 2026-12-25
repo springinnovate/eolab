@@ -18,6 +18,7 @@ from eolab_app.calculated_fields import (
 )
 from eolab_app.catalog.vector_contract import CatalogVectorRequest
 from eolab_app.mounted_data import LOCAL_DATA_MOUNT
+from eolab_infrastructure.local_reads import local_reads
 from eolab_app.vector.errors import VectorConflictError
 
 CATALOG_URL = "http://stac-api:8080"
@@ -119,6 +120,7 @@ class FieldCalculationOutcome(BaseModel):
         return self
 
 
+@local_reads()
 def calculate_vector_fields(inputs: FieldCalculationInput) -> FieldCalculationOutcome:
     """Evaluate each original feature's attributes in an isolated Jobs process.
 

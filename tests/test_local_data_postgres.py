@@ -20,6 +20,7 @@ import numpy
 import psycopg
 import pytest
 import rasterio
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -32,10 +33,14 @@ from eolab_app.catalog.asset_access import (
     resolve_catalog_attachment,
 )
 from eolab_app.catalog.geotiff import build_stac_item
+from eolab_app.catalog.models import ReconciliationStatus
+from eolab_app.catalog.pgstac import PgStacCatalogDatabase
+from eolab_app.catalog.reconciliation import MissingItemReconciler, RemovalPlan
 from eolab_app.catalog.copy_files import CatalogCopyFiles
 from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.catalog.stac_api import stamp_temporal_publications
 from eolab_app.mounted_data import COPY_KEY
+from eolab_app.local_data.review import CleanupReview
 from eolab_app.local_data.store import MirrorStore, catalog_version
 from eolab_app.local_data.worker import MirrorWorker
 from eolab_app.processing.job_store import PostgresJobStore
@@ -49,7 +54,9 @@ from eolab_app.raster.source_models import (
     RasterSourceRequest, TemporalRasterSelection, TemporalTimeQuery,
 )
 from eolab_app.raster.sources import MountedRasterResolver, PublishedRasterRegistry
+from eolab_app.routes.local_data import create_local_data_router
 from eolab_app.vector.sources import MountedVectorResolver
+from eolab_infrastructure.local_reads import local_reads
 from eolab_jobs.job_notifications import PostgresJobWakeup
 from raster_fixture_support import write_source
 from raster_source_support import SOURCE, LocalReadSlots, local_request_slots  # noqa: F401
@@ -71,6 +78,7 @@ def _install_catalog(db: psycopg.Connection) -> None:
         db: Connection to a disposable test database.
     """
     db.execute("CREATE SCHEMA IF NOT EXISTS pgstac")
+    db.execute("CREATE TABLE pgstac.search_wheres (id integer)")
     db.execute(
         "CREATE TABLE pgstac.items (collection text, id text, content jsonb, PRIMARY KEY(collection, id))"
     )
@@ -122,6 +130,7 @@ def mirror(
             yield worker, db, source
         finally:
             db.execute("DROP TABLE pgstac.items")
+            db.execute("DROP TABLE IF EXISTS pgstac.search_wheres")
             db.execute("DROP SCHEMA eolab_local CASCADE")
 
 
@@ -1385,3 +1394,310 @@ def test_vector_map_follows_completed_group_between_renders(
                 assert str(original) in str(stores[-1])
 
     asyncio.run(render())
+
+
+def _review_scan(
+    worker: MirrorWorker,
+    *,
+    publications: AsyncMock | None = None,
+    protected: tuple[Path, ...] = (),
+) -> dict[str, Any]:
+    """Run source verification, real Catalog inventory and a cleanup decision.
+
+    Args:
+        worker: Deployment whose database and mount should be inspected.
+        publications: Optional GeoServer inventory result.
+        protected: Folders excluded because their discovery failed.
+
+    Returns:
+        Administrator view after the transaction commits.
+    """
+    review = CleanupReview(
+        worker.store, worker.directories, worker.check_file,
+        publications or AsyncMock(return_value=False),
+    )
+    plan = RemovalPlan(review.begin, review.commit)
+    status = ReconciliationStatus()
+    inventory = MissingItemReconciler(
+        worker.store.mount, PgStacCatalogDatabase(), 3, review=plan
+    )
+    asyncio.run(plan.start())
+    database = psycopg.conninfo.conninfo_to_dict(worker.store.conninfo)["dbname"]
+    with patch.dict(os.environ, PGDATABASE=database):
+        asyncio.run(inventory.reconcile(
+            status, protected_paths=protected,
+            source_paths=tuple(worker.store.mount / path for path in worker.directories),
+        ))
+    assert status.state == "completed", status.error
+    asyncio.run(plan.commit(plan))
+    return worker.store.status()["cleanup"]
+
+
+def _age_report(db: psycopg.Connection) -> None:
+    """Move the first observation back one day without manufacturing a second scan.
+
+    Args:
+        db: Disposable Catalog connection.
+    """
+    db.execute("UPDATE eolab_local.cleanup SET first_missing = first_missing - interval '24 hours'")
+
+
+def test_cleanup_requires_current_admin_review_and_two_verified_scans(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Keep the Catalog and copy intact through previews, stale approvals and failures.
+
+    Args:
+        mirror: Independent PostgreSQL database, mounted TIFF and copier.
+    """
+    worker, db, source = mirror
+    item = _admit(worker, db, source)
+    assert worker.run_once(db)
+    version = catalog_version(worker.store.mount, item["assets"]["data"])
+    assert version is not None
+    local = version.published(worker.store.root)
+    assert local is not None
+    saved = source.rename(source.with_suffix(".saved"))
+    report = _review_scan(worker)
+    assert not report["enabled"] and report["items"] == report["files"] == 1
+    assert report["size_bytes"] == local.stat().st_size and report["checked_at"]
+    _age_report(db)
+    assert _review_scan(worker)["items"] == 1
+    assert not worker.run_once(db)
+    assert db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (1,)
+
+    app = FastAPI()
+    app.include_router(create_local_data_router(worker.store, "test-password"))
+    path = "/api/admin/local-data/cleanup"
+    with TestClient(app) as client:
+        assert client.get(path).status_code == 401
+        client.auth = ("admin", "test-password")
+        page = client.get(path)
+        assert page.status_code == 200 and "no-store" in page.headers["cache-control"]
+        assert page.json()["items"] == [{
+            "item": item["id"], "collection": item["collection"], "missing": True,
+            "paths": [local.relative_to(worker.store.root).as_posix()],
+        }]
+        assert client.get(path + "?offset=50").json()["items"] == []
+        request = {"action": "enable", "review_id": page.json()["review_id"]}
+        assert client.post(path, json=request).status_code == 403
+        client.headers["X-EOLab-Admin"] = "1"
+        assert client.post(path, json={**request, "path": "file"}).status_code == 422
+        assert client.post(path, json=request).status_code == 204
+        assert "10%" in _review_scan(worker)["reason"]
+        assert db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (1,)
+        request["action"] = "approve"
+        assert client.post(path, json=request).status_code == 204
+        saved.rename(source)
+        assert _review_scan(worker)["items"] == 0
+        source.unlink()
+        changed = _review_scan(worker)
+        assert not changed["approved"] and changed["review_id"] != report["review_id"]
+        assert client.post(path, json=request).status_code == 409
+        request["review_id"] = str(changed["review_id"])
+        assert client.post(path, json=request).status_code == 204
+        assert "24 hours" in _review_scan(worker)["reason"]
+        _age_report(db)
+        assert not worker.run_once(db) and local.exists()
+        assert client.post(path, json={"action": "pause"}).status_code == 204
+        assert not _review_scan(worker)["enabled"]
+        assert client.post(path, json={**request, "action": "enable"}).status_code == 204
+        assert client.post(path, json=request).status_code == 204
+
+    for unavailable in (AsyncMock(return_value=True), AsyncMock(side_effect=OSError)):
+        assert "GeoServer" in _review_scan(worker, publications=unavailable)["reason"]
+        unavailable.assert_awaited_once_with({version.key})
+    db.execute("DROP TABLE pgstac.search_wheres")
+    with pytest.raises(psycopg.errors.UndefinedTable):
+        _review_scan(worker)
+    assert db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (1,)
+    assert not worker.run_once(db) and local.exists()
+    restarted = _review_scan(worker)
+    assert restarted["queued"] == 0 and not restarted["approved"]
+    assert "24 hours" in restarted["reason"]
+
+
+def test_cleanup_defers_active_reads_and_rechecks_tickets_on_restart(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Retire exactly ten percent without bulk approval and retry after a read.
+
+    Args:
+        mirror: Temporary database and separate mounts for real rsync transfers.
+    """
+    worker, db, source = mirror
+    queued = _queue_rasters(worker, db, source, 10)
+    for _ in queued:
+        assert worker.run_once(db)
+    _, version = queued[0]
+    admitted = db.execute("SELECT content FROM pgstac.items WHERE id = %s", (queued[0][0],)).fetchone()[0]
+    original = version.source.rename(source.with_suffix(".saved"))
+    report = _review_scan(worker)
+    assert report["items"] == 1 and report["total"] == 10
+    assert worker.store.decide_cleanup("enable", report["review_id"])
+    _age_report(db)
+    assert _review_scan(worker)["queued"] == 1
+    assert db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (9,)
+    with local_reads():
+        local = version.published(worker.store.root)
+        assert local is not None
+        assert not worker.run_once(db)
+        assert "reader" in worker.store.status()["cleanup"]["blocked"]
+        assert local.read_bytes() == original.read_bytes()
+    marker = worker.store.mount / worker.check_file
+    missing = marker.rename(marker.with_suffix(".absent"))
+    db.execute("UPDATE eolab_local.retired SET next_attempt = now()")
+    assert not worker.run_once(db) and local.exists()
+    missing.rename(marker)
+    worker.store.resync(db)
+    db.execute("UPDATE eolab_local.retired SET next_attempt = now()")
+    assert worker.run_once(db)
+    assert not local.exists()
+    outcome = worker.store.status()["cleanup"]
+    assert outcome["queued"] == 0 and outcome["history"][0]["action"] == "removed"
+    assert outcome["history"][0]["size_bytes"] == original.stat().st_size
+    assert all(v.published(worker.store.root) for _, v in queued[1:])
+    _commit(db, admitted)
+    key = ((admitted["collection"], admitted["id"]),)
+    asyncio.run(worker.store.items_written(key))
+    assert db.execute(
+        "SELECT state FROM eolab_local.transfers WHERE item_id = %s", (admitted["id"],)
+    ).fetchone() == ("pending",)
+    original.rename(version.source)
+    restored = build_stac_item(worker.store.mount, version.source)
+    _commit(db, restored)
+    asyncio.run(worker.store.items_written(key))
+    current = catalog_version(worker.store.mount, restored["assets"]["data"])
+    assert worker.run_once(db) and current is not None and current.published(worker.store.root)
+
+
+def test_cleanup_releases_only_the_last_deployments_claim(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+    second_deployment: tuple[MirrorWorker, psycopg.Connection],
+) -> None:
+    """Require both Catalogs to retire a shared copy, even after one restarts.
+
+    Args:
+        mirror: First database and NAS.
+        second_deployment: Second Catalog with the same managed volume.
+    """
+    first, db, source = mirror
+    other, peer = second_deployment
+    item = _admit(first, db, source)
+    _admit(other, peer, source)
+    assert first.run_once(db) and other.run_once(peer)
+    version = catalog_version(first.store.mount, item["assets"]["data"])
+    assert version is not None
+    local = version.published(first.store.root)
+    assert local is not None
+    source.unlink()
+    for worker, connection in ((first, db), (other, peer)):
+        report = _review_scan(worker)
+        assert report["size_bytes"] == (0 if worker is first else local.stat().st_size)
+        assert worker.store.decide_cleanup("enable", report["review_id"])
+        assert worker.store.decide_cleanup("approve", report["review_id"])
+        _age_report(connection)
+        assert _review_scan(worker)["queued"] == 1
+        assert worker.run_once(connection)
+        assert local.exists() is (worker is first)
+    assert first.store.status()["cleanup"]["history"][0]["action"] == "shared"
+
+
+def test_cleanup_resets_evidence_on_mount_scope_and_inventory_failures(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Never carry permission to delete through a failed scan or changed share.
+
+    Args:
+        mirror: Temporary NAS, mirror and disposable database.
+    """
+    worker, db, source = mirror
+    item = _admit(worker, db, source)
+    assert worker.run_once(db)
+    version = catalog_version(worker.store.mount, item["assets"]["data"])
+    assert version is not None
+    local = version.published(worker.store.root)
+    assert local is not None
+    source.unlink()
+    mount = worker.store.mount
+    marker = mount / worker.check_file
+    assert not _review_scan(worker, protected=(mount,))["items"]
+    first = _review_scan(worker)
+    assert worker.store.decide_cleanup("enable", first["review_id"])
+    assert worker.store.decide_cleanup("approve", first["review_id"])
+    _age_report(db)
+    review = CleanupReview(worker.store, worker.directories, worker.check_file, AsyncMock())
+    plan = RemovalPlan(review.begin, review.commit)
+    asyncio.run(plan.start())
+    plan.missing.add((item["collection"], item["id"]))
+    offline = marker.rename(mount.parent / "unmounted")
+    with pytest.raises(OSError):
+        asyncio.run(plan.commit(plan))
+    with pytest.raises(OSError):
+        asyncio.run(plan.start())
+    assert not worker.store.decide_cleanup("approve", first["review_id"])
+    assert worker.store.cleanup_report(0)["items"] == []
+    marker.touch()
+    wrong = _review_scan(worker)
+    assert not wrong["enabled"] and not wrong["approved"]
+    assert wrong["review_id"] != first["review_id"]
+    offline.replace(marker)
+    assert not _review_scan(worker)["enabled"]
+    folder = mount / "subset"
+    folder.mkdir()
+    narrower = replace(worker, directories=(Path("subset"),))
+    assert _review_scan(narrower)["items"] == 0
+    restored = _review_scan(worker)
+    assert restored["review_id"] != first["review_id"]
+    with patch("eolab_app.local_data.review.source_absent", side_effect=PermissionError):
+        with pytest.raises(PermissionError):
+            _review_scan(worker)
+    assert worker.store.status()["cleanup"]["scanning"]
+    assert not worker.run_once(db)
+    assert local.exists() and db.execute("SELECT count(*) FROM pgstac.items").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("change", ["return", "replace", "remove"])
+def test_cleanup_removes_only_verified_dataset_members(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path], change: str,
+) -> None:
+    """Preserve neighbors, replacements and sources returning before worker cleanup.
+
+    Args:
+        mirror: Temporary mounts and running copier.
+        change: Filesystem change between Catalog retirement and worker execution.
+    """
+    worker, db, _ = mirror
+    mount, root = worker.store.mount, worker.store.root
+    item, path = assessed_shapefile_item(mount)
+    _queue_dataset(worker, db, item)
+    assert worker.run_once(db)
+    version = catalog_version(mount, item["assets"]["shp"])
+    assert version is not None
+    local = version.published(root)
+    assert local is not None
+    neighbor = local.with_name("unrelated.txt")
+    neighbor.write_text("keep this")
+    original = path.rename(path.with_suffix(".saved"))
+    report = _review_scan(worker)
+    assert report["files"] >= 4 and report["size_bytes"] > 0
+    assert worker.store.decide_cleanup("enable", report["review_id"])
+    assert worker.store.decide_cleanup("approve", report["review_id"])
+    _age_report(db)
+    assert _review_scan(worker)["queued"] == 1
+    if change == "return":
+        original.rename(path)
+        assert worker.run_once(db) and local.exists()
+        assert worker.store.status()["cleanup"]["history"][0]["action"] == "cancelled"
+    elif change == "replace":
+        local.rename(local.with_suffix(".old"))
+        local.write_text("replacement")
+        assert not worker.run_once(db)
+        assert local.read_text() == "replacement"
+        assert worker.store.status()["cleanup"]["blocked"]
+    else:
+        assert worker.run_once(db)
+        assert list(local.parent.iterdir()) == [neighbor]
+        assert not any(path.is_file() for path in (root / "objects").rglob("*"))
+    assert neighbor.read_text() == "keep this"
+    assert path.with_suffix(".dbf").exists()

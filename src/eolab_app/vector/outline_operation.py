@@ -19,6 +19,7 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
 )
 from eolab_app.mounted_data import LOCAL_DATA_MOUNT
+from eolab_infrastructure.local_reads import local_reads
 from eolab_app.source_files import SourceFileError, resolve_leased_source_path
 
 # Fixed Compose service/mount contracts; job callers cannot redirect source access.
@@ -100,6 +101,7 @@ class OutlineResult(BaseModel):
         return self
 
 
+@local_reads()
 def calculate_outline(inputs: OutlineInput) -> OutlineResult:
     """Read an authorized vector selection and build its outline in a Jobs child.
 

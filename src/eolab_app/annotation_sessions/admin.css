@@ -241,6 +241,19 @@ tbody :is(th, td) { border-top: 1px solid var(--divider); }
 #transfers :is(th, td) { padding-block: .85rem; }
 #transfers :is(th, td):not(:first-child) { text-align: right; width: 21%; }
 #transfers th small { display: inline; margin-left: .65rem; }
+#cleanup { margin-top: 1.25rem; }
+.cleanup-body { padding: 0 var(--inset) var(--inset); }
+.cleanup-body p:not(:empty), #cleanup-since { margin-top: .35rem; }
+.cleanup-body .actions, #cleanup-history, #cleanup-items { margin-top: 1rem; }
+#cleanup-report, #cleanup-history { border-top: 1px solid var(--divider); padding-top: 1rem; }
+#cleanup-report { margin-top: 1rem; }
+#cleanup-items { table-layout: fixed; }
+#cleanup-items :is(th, td) { padding: .7rem; vertical-align: top; overflow-wrap: anywhere; }
+#cleanup-items th:first-child { width: 35%; }
+#cleanup-items code { display: block; white-space: normal; }
+#cleanup-history summary { cursor: pointer; font-weight: 600; }
+#cleanup-events { padding-left: 1.2rem; }
+#cleanup-events, #cleanup-report p, #cleanup-space, #cleanup-approval { color: var(--muted); }
 #toggle-failures { padding: 0; margin-left: .65rem; min-height: auto; border: none; color: var(--link); }
 #failure-row td { background: var(--quiet); }
 #failures { padding: 0; margin: .5rem 0; }

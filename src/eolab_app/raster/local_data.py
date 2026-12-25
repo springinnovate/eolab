@@ -12,6 +12,7 @@ from eolab_app.raster.catalog_contract import GEOTIFF_MEDIA_TYPES
 from eolab_app.raster.catalog_metadata import cataloged_source_signature
 from eolab_app.raster.errors import RasterConflictError
 from eolab_app.raster.source_identity import RasterSourceIdentity
+from eolab_infrastructure.local_reads import retain_local_copy
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +99,7 @@ class LocalGeoTiff:
         """
         path = self.destination(root)
         try:
+            retain_local_copy(root, self.key)
             for folder in (root, path.parent.parent, path.parent):
                 if not stat.S_ISDIR(folder.lstat().st_mode):
                     return None

@@ -25,6 +25,7 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
 )
 from eolab_app.mounted_data import LOCAL_DATA_MOUNT
+from eolab_infrastructure.local_reads import local_reads
 from eolab_app.source_files import SourceFileError, resolve_leased_source_path
 from eolab_app.vector.field_statistics import (
     VectorFieldStatistics,
@@ -147,6 +148,7 @@ class LayerStatisticsResult(BaseModel):
     summaries: tuple[VectorFieldStatistics, ...]
 
 
+@local_reads()
 def measure_layer_statistics(inputs: LayerStatisticsInput) -> LayerStatisticsResult:
     """Reauthorize an original layer and summarize its fields in a native job.
 
@@ -182,6 +184,7 @@ def measure_layer_statistics(inputs: LayerStatisticsInput) -> LayerStatisticsRes
     return asyncio.run(read_statistics())
 
 
+@local_reads()
 def measure_selected_features(
     inputs: SelectionMeasurementInput,
 ) -> SelectionMeasurementResult:
@@ -285,6 +288,7 @@ async def _open_job_selection(client: "httpx2.AsyncClient", inputs: SelectionMea
     return resolved
 
 
+@local_reads()
 def compare_selected_features(inputs: ComparisonInput) -> ComparisonResult:
     """Compare original vector features inside the supervised Jobs worker.
 

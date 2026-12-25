@@ -358,3 +358,73 @@ test("only visible storage views poll, without overlapping manual reads or rende
     document.defaultView.dispatchEvent(new Event("pagehide"));
     assert.equal(timers.size, 0);
 });
+
+
+test("cleanup reviews relative paths, binds decisions to the scan and drops stale pages", async () => {
+    const route = storage + "/cleanup";
+    const cleanup = {
+        enabled: false, review_id: "first", approved: false, scanning: false, checked_at: date,
+        first_missing: date, items: 51, total: 100, files: 50, size_bytes: 3250000,
+        queued: 0, reason: "Report only.", blocked: null, history: [],
+    };
+    let available = true;
+    const {get, calls, navigate} = await page("/admin-eolab#storage", (url, options) => {
+        if (url === storage) return available ? Response.json({...empty, cleanup}) : new Response(null, {status: 503});
+        if (url.startsWith(route + "?")) {
+            const item = {collection: "rain", item: "<rain>", paths: ["datasets/ab/rain.tif"], missing: true};
+            return Response.json({review_id: cleanup.review_id,
+                items: url.endsWith("=0") ? Array(50).fill(item) : [{...item, paths: []}]});
+        }
+        if (url === route) {
+            const {action} = JSON.parse(options.body);
+            cleanup.enabled = action !== "pause";
+            cleanup.approved = action === "approve";
+            return new Response(null, {status: 204});
+        }
+        return Response.json([]);
+    });
+    assert.equal(get("cleanup-mode").textContent, "Report only");
+    assert.match(get("cleanup-checked").textContent, /2026-01-02 00:00 UTC/);
+    assert.match(get("cleanup-space").textContent, /50 local files · 3.25 MB recoverable/);
+    assert.equal(get("cleanup-report").hidden, true);
+    navigate("");
+    assert.equal(get("cleanup").hidden, true);
+    navigate("#storage");
+    assert.equal(get("cleanup").hidden, false);
+    get("review-cleanup").click();
+    await setImmediate();
+    assert.equal(get("cleanup-rows").children.length, 50);
+    assert.equal(get("cleanup-rows").querySelectorAll("code")[0].textContent, "datasets/ab/rain.tif");
+    assert.equal(get("approve-cleanup").hidden, true);
+    get("cleanup-next").click();
+    await setImmediate();
+    assert.equal(get("cleanup-range").textContent, "51–51 of 51");
+    assert.equal(get("cleanup-rows").children[0].children[1].textContent, "No managed copy");
+    get("enable-cleanup").click();
+    await setImmediate();
+    assert.equal(get("cleanup-mode").textContent, "Automatic");
+    get("review-cleanup").click();
+    await setImmediate();
+    assert.equal(get("approve-cleanup").hidden, false);
+    cleanup.review_id = "second";
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("cleanup-report").hidden, true);
+    get("review-cleanup").click();
+    await setImmediate();
+    get("approve-cleanup").click();
+    await setImmediate();
+    get("pause-cleanup").click();
+    await setImmediate();
+    const writes = calls.filter(call => call.method === "POST");
+    assert.deepEqual(writes.map(call => JSON.parse(call.body)), [
+        {action: "enable", review_id: "first"}, {action: "approve", review_id: "second"},
+        {action: "pause", review_id: "second"},
+    ]);
+    assert.ok(writes.every(call => call.url === route && call.headers["X-EOLab-Admin"] === "1"));
+    assert.equal(get("cleanup-mode").textContent, "Report only");
+    available = false;
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("cleanup").hidden, true);
+});

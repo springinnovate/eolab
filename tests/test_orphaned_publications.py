@@ -135,6 +135,12 @@ def test_only_missing_unowned_mounted_layers_are_removed(
                     Mock(), Mock(), GeoServerVectorPublisher(client, url, local_root=local),
                     vectors, count_slots=Mock()
                 )
+            adapter = GeoServerRasterPublisher if raster else GeoServerVectorPublisher
+            publisher = adapter(client, url, local_root=local)
+            assert await publisher.uses_local_versions({"a" * 64})
+            assert not await publisher.uses_local_versions({"b" * 64})
+            assert not deleted
+            inspected.clear()
             await service.cleanup_mounted({current}, mount)
 
     asyncio.run(reconcile())

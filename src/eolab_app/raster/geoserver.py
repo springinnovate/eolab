@@ -322,6 +322,38 @@ class GeoServerRasterPublisher:
             json={"coverage": {"nativeCoverageName": native_name}},
         )
 
+    async def uses_local_versions(self, versions: set[str]) -> bool:
+        """Check mounted rasters and temporal layers before retiring local files.
+
+        Args:
+            versions: Complete local versions proposed for removal.
+
+        Returns:
+            True when a coverage store still names one of these files.
+
+        Raises:
+            RasterPublicationError: The workspace could not be inspected.
+            ValueError: GeoServer returned malformed metadata.
+        """
+        if self._local_root is None:
+            return False
+        for name in await self._store_names():
+            if not re.fullmatch(r"geotiff-[a-f0-9]{24}|(?:slice|pin)_[a-f0-9]{32}", name):
+                continue
+            response = await self._request(
+                "inspect published raster source", "GET", self._coverage_store_url(name) + ".json",
+                accepted_statuses=frozenset({200}),
+            )
+            path = mounted_file_path(response.json()["coverageStore"]["url"])
+            if path is None:
+                raise ValueError("Cannot identify the published raster source")
+            if self._mirror_file(path):
+                relative = path.relative_to(self._local_root)
+                key = path.stem if relative.parts[0] == "geotiffs" else relative.parts[2]
+                if key in versions:
+                    return True
+        return False
+
     async def _store_names(self) -> tuple[str, ...]:
         """List workspace coverage stores without opening their sources.
 

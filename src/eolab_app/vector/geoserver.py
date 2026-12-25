@@ -345,6 +345,38 @@ class GeoServerVectorPublisher:
             )
         return False
 
+    async def uses_local_versions(self, versions: set[str]) -> bool:
+        """Check configured native vector stores before retiring local copies.
+
+        Args:
+            versions: Local versions proposed for removal.
+
+        Returns:
+            True when a datastore still references one of the version directories.
+
+        Raises:
+            VectorPublicationError: The workspace could not be inspected.
+            ValueError: GeoServer returned malformed metadata.
+        """
+        if self._local_root is None:
+            return False
+        for name in await self._store_names():
+            if not re.fullmatch(r"(?:geopackage|shapefile)-[a-f0-9]{24}", name):
+                continue
+            response = await self._gateway.request(
+                "inspect published vector source", "GET", self._datastore_url(name) + ".json",
+                accepted_statuses=frozenset({200}),
+            )
+            entries = response.json()["dataStore"]["connectionParameters"]["entry"]
+            source = "database" if name.startswith("geopackage-") else "url"
+            locations = [entry["$"] for entry in entries if entry["@key"] == source]
+            path = mounted_file_path(locations[0]) if len(locations) == 1 else None
+            if path is None:
+                raise ValueError("Cannot identify the published vector source")
+            if is_dataset_path(path, self._local_root) and path.parent.name in versions:
+                return True
+        return False
+
     async def _store_names(self) -> tuple[str, ...]:
         """List workspace vector data stores without opening their sources.
 

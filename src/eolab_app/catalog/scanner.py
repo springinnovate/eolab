@@ -39,6 +39,7 @@ from eolab_app.catalog.ports import (
 )
 from eolab_app.catalog.reconciliation import (
     MissingItemReconciler,
+    RemovalPlan,
     catalog_item_is_missing,
 )
 from eolab_app.source_files import finish_source_task
@@ -73,6 +74,7 @@ class ScanManager:
         reconciler: CatalogReconciler | None = None,
         verify_source: Callable[[], Awaitable[None]] | None = None,
         scan_completed: Callable[[], Awaitable[None]] | None = None,
+        removal_plan: RemovalPlan | None = None,
         items_updated: (
             Callable[[tuple[tuple[str, str], ...]], Awaitable[None]] | None
         ) = None,
@@ -99,6 +101,7 @@ class ScanManager:
             verify_source: Optional check of the expected share and scan folders
                 before discovery and destructive Catalog changes.
             scan_completed: Optional notification after successful reconciliation.
+            removal_plan: Defer all retirements until the entire protected scan succeeds.
             items_updated: Optional callback receiving Collection and Item IDs
                 written or retired after successful publication, for refreshing
                 dependent caches.
@@ -135,6 +138,7 @@ class ScanManager:
         self.catalog_changes = catalog_changes
         self.verify_source = verify_source
         self.scan_completed = scan_completed
+        self.removal_plan = removal_plan
         self.reconciler = reconciler or MissingItemReconciler(
             source_root,
             catalog_database,
@@ -207,6 +211,8 @@ class ScanManager:
         """Execute inventory, discovery, indexing, reconciliation, and cleanup."""
         reconciliation_task: asyncio.Task[int] | None = None
         try:
+            if self.removal_plan:
+                await self.removal_plan.start()
             existing_item_keys = await self._inventory_catalog()
             retained_sources = await self.catalog_database.descriptor_sources(
                 SCAN_COLLECTION_IDENTIFIERS
@@ -259,6 +265,11 @@ class ScanManager:
                 if self._status.reconciliation.state == "failed":
                     raise OSError(self._status.reconciliation.error)
             await self._invalidate_search_count_cache()
+            if self.removal_plan:
+                retired = await self.removal_plan.commit(self.removal_plan)
+                self._status.reconciliation.removed = len(retired)
+                if retired and self.items_updated:
+                    await self.items_updated(retired)
             if self.scan_completed is not None:
                 await self.scan_completed()
             self._status.state = "completed"
@@ -315,6 +326,7 @@ class ScanManager:
                         source,
                         self.source_root,
                         source_paths=self.source_paths,
+                        restrict_assets=self.removal_plan is not None,
                     ):
                         # The upsert replaces the old location without a delete gap.
                         continue
@@ -565,6 +577,9 @@ class ScanManager:
                 ):
                     retired.append(key)
         if retired:
+            if self.removal_plan:
+                self.removal_plan.replaced.update(retired)
+                return
             if self.verify_source is not None:
                 await self.verify_source()
             await self.catalog_database.delete_item_batches(
@@ -709,7 +724,12 @@ class ScanManager:
             self._status.already_in_catalog += sum(
                 (item["collection"], item["id"]) in existing_item_keys for item in items
             )
-            if items[0]["collection"] == TEMPORAL_COLLECTION_ID:
+            if self.removal_plan and items[0]["collection"] == TEMPORAL_COLLECTION_ID:
+                self.removal_plan.temporal.update(
+                    (item["assets"]["eolab:temporal-source"]["href"], item["id"])
+                    for item in items
+                )
+            elif items[0]["collection"] == TEMPORAL_COLLECTION_ID:
                 if self.verify_source is not None:
                     await self.verify_source()
                 retired_keys = (

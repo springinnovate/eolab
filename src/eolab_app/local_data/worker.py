@@ -18,6 +18,8 @@ import psycopg
 from rasterio.errors import RasterioError
 
 from eolab_app.local_data.datasets import CopyTotals, require_directory, stage_dataset
+from eolab_app.local_data.ownership import claim, record_copy
+from eolab_app.local_data.retirement import retire_one
 from eolab_app.local_data.store import MirrorStore, catalog_version, complete_copy
 from eolab_app.mounted_data import LocalDataset
 from eolab_app.raster.local_data import LocalGeoTiff
@@ -143,11 +145,29 @@ class MirrorWorker:
         Raises:
             psycopg.Error: If the queue cannot claim or record the transfer.
         """
-        requested, streak = db.execute(
-            "SELECT resync_requested, priority_streak FROM eolab_local.progress"
+        requested, streak, retiring = db.execute(
+            """SELECT resync_requested, priority_streak, EXISTS (
+                   SELECT FROM eolab_local.retired r CROSS JOIN eolab_local.cleanup c
+                   WHERE c.enabled AND c.scanning IS NULL AND c.scope = r.scope
+                     AND r.next_attempt <= now()
+               ) FROM eolab_local.progress"""
         ).fetchone()
         if requested:
             self.store.resync(db)
+        if retiring:
+            try:
+                with _exclusive_writer(self.store.root):
+                    if retire_one(
+                        db, self.store.mount, self.store.root, self.directories, self.check_file
+                    ):
+                        return True
+            except OSError:
+                db.execute(
+                    """UPDATE eolab_local.retired
+                       SET blocked = 'Check local storage access. Cleanup will retry.',
+                           next_attempt = now() + interval '5 minutes'
+                       WHERE next_attempt <= now()"""
+                )
         # Lock the selected version until the claim completes so a concurrent
         # scan cannot transfer an old request's priority to replacement bytes.
         prefer_recent = streak < _MAX_PRIORITY_STREAK
@@ -213,6 +233,7 @@ class MirrorWorker:
         if version is None or version.key != key:
             self._finish(db, asset_id, key, "skipped")
             return True
+        claim(self.store.root, key, self.store.owner(db))
         if totals := complete_copy(version, self.store.root):
             self._finish(db, asset_id, key, "ready", totals=totals)
             return True
@@ -325,7 +346,7 @@ class MirrorWorker:
         stage = staging / f"eolab-{uuid4().hex}.part"
         stage.mkdir()
         try:
-            totals = stage_dataset(
+            totals, members = stage_dataset(
                 version, stage, root, tuple(mount / path for path in self.directories),
                 self._rsync_command(),
             )
@@ -340,6 +361,7 @@ class MirrorWorker:
                             raise OSError("Invalid local publication")
                         destination.rename(staging / f"eolab-{uuid4().hex}.part")
                     stage.rename(destination)
+                    record_copy(root, version.key, self.store.owner(db), members)
         finally:
             if stage.exists():
                 shutil.rmtree(stage)
@@ -400,5 +422,6 @@ class MirrorWorker:
                     self._finish(db, asset_id, version.key, "skipped")
                 elif self._finish(db, asset_id, version.key, "ready"):
                     os.replace(stage, destination)
+                    record_copy(root, version.key, self.store.owner(db), {destination: None})
         finally:
             stage.unlink(missing_ok=True)
