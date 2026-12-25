@@ -16,6 +16,7 @@ SUITES = (
     "test_habitat_input_reuse_postgres.py",
     "test_habitat_preparation_selections_postgres.py",
     "test_vector_field_values_postgres.py",
+    "test_local_data_postgres.py",
     "test_temporal_processing_postgres.py",
     "test_temporal_series_processing_postgres.py",
     "test_processing_private_inputs_postgres.py",

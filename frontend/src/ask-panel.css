@@ -220,7 +220,10 @@
 }
 .ask-tool { grid-column: 2 / -1; }
 .ask-tool > :first-child { flex: 1; }
-.ask-tool:hover:enabled, .ask-catalog:hover:enabled { background: var(--surface-hover); color: var(--brand-hover); }
+:is(.ask-tool, .ask-catalog):hover:enabled:not([aria-disabled="true"]) { background: var(--surface-hover); color: var(--brand-hover); }
+.ask-reference :is(.ask-catalog, .ask-tool)[aria-disabled="true"] {
+    color: var(--text-2); text-decoration: none;
+}
 .ask-reference .ask-map-action, .ask-open {
     display: flex; align-items: center; gap: 4px; padding-inline: 5px; white-space: nowrap;
     color: var(--brand-hover); font-size: 12px; font-weight: 600;

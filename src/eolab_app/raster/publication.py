@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 import logging
 from pathlib import Path
@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from eolab_app.raster.geoserver import GEOSERVER_WORKSPACE_NAME
+from eolab_app.raster.local_data import LocalGeoTiff
+from eolab_app.mounted_data import LocalDataset
 from eolab_app.raster.models import (
     CatalogRasterRequest,
     PublishedRaster,
@@ -98,16 +100,43 @@ def uploaded_raster_source(layer_name: str) -> UploadedRasterReference | None:
 
 
 @dataclass
+class _MountedPublication:
+    """Keep the Catalog version and confirmed store location of an open raster.
+
+    Attributes:
+        request: Catalog identity to reload after a scan.
+        version: Mirrored identity, or None if a scan made this layer NAS-only.
+        path: Confirmed reader path, or None after an interrupted store update.
+        revision: Last Catalog change affecting cached tiles of this layer.
+        refresh: Whether to read the new Catalog record before rendering.
+        users: Upstream requests still reading the configured store.
+    """
+
+    request: CatalogRasterRequest
+    version: LocalGeoTiff | LocalDataset | None
+    path: Path | None
+    revision: int = 0
+    refresh: bool = False
+    users: int = 0
+
+
+@dataclass
 class _TemporalPublication:
     """Track a temporal layer's identity and in-flight renders until unpublication.
 
     Attributes:
         published: Stable browser-facing layer identity and bounds.
+        version: Admitted archive, when mirrored.
+        member: Authorized observation path relative to the archive directory.
+        path: Last confirmed reader path, or None after a failed switch.
         users: Active upstream renders that still require its GeoServer layer.
         revoked: Whether an explicit refresh withdrew this layer's identity.
     """
 
     published: PublishedRaster
+    version: LocalDataset | None = None
+    member: Path | None = None
+    path: Path | None = None
     users: int = 0
     revoked: bool = False
 
@@ -131,7 +160,7 @@ class RasterPublicationService:
 
         Args:
             catalog: Authoritative raster catalog port.
-            source_resolver: Resolver confined to the scan mount.
+            source_resolver: Resolver confined to the scan mount and its optional mirror.
             publisher: Concrete raster rendering adapter.
             raster_registry: Process-local WMS authorization registry.
             slots: Shared capacity for native source inspection before GeoServer publication.
@@ -145,6 +174,12 @@ class RasterPublicationService:
         self._raster_registry = raster_registry
         self._slots = slots
         self._publish_lock = asyncio.Lock()
+        self._temporal_guard = asyncio.Condition(self._publish_lock)
+        self._mounted_guards: WeakValueDictionary[str, asyncio.Condition] = (
+            WeakValueDictionary()
+        )
+        self._mounted: dict[str, _MountedPublication] = {}
+        self._revision = 0
         self._source_access = source_access
         self._source_available = source_available
         self._upload_available = upload_available
@@ -160,6 +195,8 @@ class RasterPublicationService:
         request: CatalogRasterRequest | RasterSourceRequest,
         owner: str | None = None,
         upload_owner: str | None = None,
+        *,
+        on_nas_publication: Callable[[str, str], None] | None = None,
     ) -> PublishedRaster:
         """Publish an authorized raster file or selected temporal observation.
 
@@ -167,6 +204,8 @@ class RasterPublicationService:
             request: Validated catalog identity or explicit original-source reference.
             owner: Server-derived session identity for a temporary output.
             upload_owner: Separate browser identity authorizing an uploaded raster.
+            on_nas_publication: Register follow-up work for a successfully published
+                NAS raster using its Catalog item ID and eligible version key.
 
         Returns:
             Browser-safe WMS layer identity and WGS 84 bounding box.
@@ -185,17 +224,152 @@ class RasterPublicationService:
             if isinstance(request.source, TemporalRasterSelection):
                 return await self._publish_observation(request.source)
             request = request.source
-        item = await self._catalog.get_item(request)
-        source_path = self._source_resolver.resolve(item)
         resource_name = request.item_id
-        async with self._publish_lock:
-            await self._publisher.publish(resource_name, source_path)
-            layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}"
+        layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}"
+        guard = self._mounted_guard(layer_name)
+        async with guard:
+            await guard.wait_for(
+                lambda: layer_name not in self._mounted
+                or not self._mounted[layer_name].users
+            )
+            item = await self._catalog.get_item(request)
+            path, version = await asyncio.to_thread(
+                self._source_resolver.resolve_with_version, item
+            )
+            previous = self._mounted.get(layer_name)
+            if previous is not None:
+                previous.path = None
+                previous.refresh = True
+                if previous.version != version:
+                    self._revision += 1
+                    previous.revision = self._revision
+            if version is None:
+                await self._publisher.publish(resource_name, path)
+            else:
+                await self._publisher.publish(
+                    resource_name, path, source_version=version.key
+                )
+            if version is not None or previous is not None:
+                self._mounted[layer_name] = _MountedPublication(
+                    request, version, path, previous.revision if previous else 0
+                )
             self._raster_registry.authorize(layer_name, (request.collection_id, request.item_id))
-            return PublishedRaster(
+            published = PublishedRaster(
                 layerName=layer_name,
                 bbox=tuple(item["bbox"]),
             )
+            if (
+                on_nas_publication is not None
+                and version is not None
+                and path == version.source
+            ):
+                on_nas_publication(resource_name, version.key)
+            return published
+
+    def _mounted_guard(self, name: str) -> asyncio.Condition:
+        """Coordinate changes to one store without blocking reads of other rasters.
+
+        Args:
+            name: Workspace-qualified layer name.
+
+        Returns:
+            The condition retained by active readers, writers and waiters.
+        """
+        return self._mounted_guards.setdefault(name, asyncio.Condition())
+
+    def map_revision(self, layer_names: tuple[str, ...]) -> int:
+        """Distinguish cached or coalesced renders across source updates.
+
+        Args:
+            layer_names: Authorized workspace-qualified map layers.
+
+        Returns:
+            Latest revision among these layers, unchanged by copying identical pixels.
+        """
+        return max(
+            (
+                self._mounted[name].revision
+                for name in layer_names
+                if name in self._mounted
+            ),
+            default=0,
+        )
+
+    async def invalidate_mounted_items(
+        self, item_keys: tuple[tuple[str, str], ...]
+    ) -> None:
+        """Retire cached map data and require fresh metadata on the next authorized read.
+
+        Args:
+            item_keys: Catalog identities committed or retired by the scanner.
+        """
+        for collection, identifier in item_keys:
+            name = f"{GEOSERVER_WORKSPACE_NAME}:{identifier}"
+            if name not in self._mounted and name not in self._mounted_guards:
+                continue
+            async with self._mounted_guard(name):
+                record = self._mounted.get(name)
+                if record is not None and record.request.collection_id == collection:
+                    self._revision += 1
+                    record.revision = self._revision
+                    record.refresh = True
+
+    @asynccontextmanager
+    async def _use_mounted(self, name: str) -> AsyncIterator[None]:
+        """Follow a completed copy and keep its store stable during one render.
+
+        Args:
+            name: Authorized workspace-qualified layer name.
+
+        Yields:
+            Control while the selected GeoTIFF stays configured in GeoServer.
+
+        Raises:
+            RasterFeatureError: A source or its GeoServer publication is unavailable.
+        """
+        guard = self._mounted_guard(name)
+        async with guard:
+            while True:
+                record = self._mounted[name]
+                version = record.version
+                local = None
+                if not record.refresh and version is not None:
+                    local = await asyncio.to_thread(
+                        self._source_resolver.published_copy, version
+                    )
+                    if record.path == (local or version.source):
+                        break
+                elif not record.refresh and record.path is not None:
+                    break
+                if record.users:
+                    await guard.wait()
+                    continue
+                if local is None:
+                    item = await self._catalog.get_item(record.request)
+                    path, version = await asyncio.to_thread(
+                        self._source_resolver.resolve_with_version, item
+                    )
+                else:
+                    path = local
+                if record.path != path or record.version != version:
+                    record.path = None
+                    await self._publisher.publish(
+                        record.request.item_id,
+                        path,
+                        source_version=version.key if version else None,
+                    )
+                    record.path = path
+                    record.version = version
+                record.refresh = False
+                break
+            record.users += 1
+        try:
+            yield
+        finally:
+            async with guard:
+                record.users -= 1
+                if not record.users:
+                    guard.notify_all()
 
     async def _publish_observation(
         self, selection: TemporalRasterSelection
@@ -242,14 +416,26 @@ class RasterPublicationService:
                     if self._observation_reads.get(selection) is not read_lock:
                         continue
                     resource_name = f"slice_{uuid4().hex}"
+                    version = self._source_resolver.temporal_copy(item)
+                    member = None
+                    options = {}
+                    if version is not None:
+                        base = version.source.parent
+                        if not observation.path.is_relative_to(base):
+                            descriptor = self._source_resolver.published_copy(version)
+                            if descriptor is None:
+                                continue
+                            base = descriptor.parent
+                        member = observation.path.relative_to(base)
+                        options["source_version"] = version.key
                     await self._publisher.publish(
-                        resource_name, observation.path, advertised=False
+                        resource_name, observation.path, advertised=False, **options
                     )
                     published = PublishedRaster(
                         layerName=f"{GEOSERVER_WORKSPACE_NAME}:{resource_name}",
                         bbox=tuple(item["bbox"]),
                     )
-                    record = _TemporalPublication(published)
+                    record = _TemporalPublication(published, version, member, observation.path)
                     self._observations[selection] = record
                     self._temporal_layers[published.layer_name] = record
                     self._raster_registry.authorize(published.layer_name, (selection.collection_id, selection.item_id))
@@ -257,7 +443,7 @@ class RasterPublicationService:
 
     @asynccontextmanager
     async def use_layers(self, layer_names: tuple[str, ...]) -> AsyncIterator[None]:
-        """Keep temporal GeoServer layers published until an upstream render finishes.
+        """Keep each selected store stable until an upstream render finishes.
 
         Enter inside the scheduled upstream operation so protection lasts until
         that operation finishes, even if its browser request disconnects. An
@@ -267,30 +453,67 @@ class RasterPublicationService:
             layer_names: Layer identities already authorized by the rendering route.
 
         Yields:
-            Control while the requested temporal publications remain available.
+            Control while the requested mounted and temporal publications remain available.
+
+        Raises:
+            RasterFeatureError: If a source was withdrawn or its store could not be prepared.
+        """
+        async with AsyncExitStack() as stack:
+            # Opposite layer orders must never wait on each other's active readers.
+            for name in sorted(set(layer_names).intersection(self._mounted)):
+                await stack.enter_async_context(self._use_mounted(name))
+            temporal_names = tuple(
+                name for name in layer_names if is_temporal_raster_layer(name)
+            )
+            if temporal_names:
+                await stack.enter_async_context(
+                    self._use_temporal_layers(temporal_names)
+                )
+            yield
+
+    @asynccontextmanager
+    async def _use_temporal_layers(
+        self, temporal_names: tuple[str, ...]
+    ) -> AsyncIterator[None]:
+        """Retain temporal publications until an active render finishes.
+
+        Args:
+            temporal_names: Selected temporal layers in the scheduled request.
+
+        Yields:
+            Control while the temporal publications remain available.
 
         Raises:
             RasterRequestError: If a temporal identity was revoked while queued.
         """
-        temporal_names = tuple(
-            name for name in layer_names if is_temporal_raster_layer(name)
-        )
-        if not temporal_names:
-            yield
-            return
         records: list[_TemporalPublication] = []
         try:
-            async with self._publish_lock:
-                selected: list[_TemporalPublication] = []
-                for name in temporal_names:
-                    record = self._temporal_layers.get(name)
-                    if record is None or record.revoked:
-                        raise RasterRequestError(
-                            "This temporal map layer is no longer available. Refresh its dates."
+            for name in sorted(set(temporal_names)):
+                async with self._temporal_guard:
+                    while True:
+                        record = self._temporal_layers.get(name)
+                        if record is None or record.revoked:
+                            raise RasterRequestError(
+                                "This temporal map layer is no longer available. Refresh its dates."
+                            )
+                        if record.version is None or record.member is None:
+                            break
+                        target = await asyncio.to_thread(
+                            self._source_resolver.observation_path, record.version, record.member
                         )
-                    selected.append(record)
-                records = selected
-                for record in records:
+                        if target == record.path:
+                            break
+                        if record.users:
+                            await self._temporal_guard.wait()
+                            continue
+                        record.path = None
+                        await self._publisher.publish(
+                            name.split(":", 1)[1], target, advertised=False,
+                            source_version=record.version.key,
+                        )
+                        record.path = target
+                        break
+                    records.append(record)
                     record.users += 1
             yield
         finally:
@@ -298,6 +521,7 @@ class RasterPublicationService:
                 async with self._publish_lock:
                     for record in records:
                         record.users -= 1
+                    self._temporal_guard.notify_all()
                     try:
                         await self._cleanup_temporal_publications(
                             tuple(
@@ -468,8 +692,8 @@ class RasterPublicationService:
         """
         names = await self._publisher.missing_mounted_layers(catalog_ids, scan_root)
         for name in names:
-            async with self._publish_lock:
-                layer = f"{GEOSERVER_WORKSPACE_NAME}:{name}"
+            layer = f"{GEOSERVER_WORKSPACE_NAME}:{name}"
+            async with self._mounted_guard(layer):
                 if self._raster_registry.catalog_item(layer) is None:
                     if verify_source is not None:
                         await verify_source()

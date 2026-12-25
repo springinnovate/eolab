@@ -16,11 +16,13 @@ from eolab_app.raster.errors import (
     RasterPublicationFailureCategory,
     RasterUpstreamError,
 )
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT, is_dataset_path
 from eolab_app.rendering.geoserver import (
     GEOSERVER_ERROR_EXCERPT_LIMIT,
     GEOSERVER_WORKSPACE_NAME,
     GeoServerPublicationGateway,
     geoserver_layer_path,
+    mounted_file_path,
     mounted_file_is_missing,
     sanitize_geoserver_error_excerpt,
 )
@@ -48,6 +50,8 @@ class GeoServerPublicationState:
         coverage_store_exists: Whether the raster's coverage store exists.
         coverage_exists: Whether the store's configured coverage exists.
         layer_exists: Whether the workspace layer exists.
+        store: Existing coverage store settings, when returned by GeoServer.
+        native_name: The configured coverage name used by the GeoTIFF reader.
     """
 
     workspace_exists: bool
@@ -55,6 +59,8 @@ class GeoServerPublicationState:
     coverage_store_exists: bool
     coverage_exists: bool
     layer_exists: bool
+    store: dict[str, Any] | None = None
+    native_name: str | None = None
 
 
 class GeoServerRasterPublisher:
@@ -64,12 +70,17 @@ class GeoServerRasterPublisher:
         self,
         geoserver_client: httpx2.AsyncClient,
         geoserver_internal_url: str,
+        *,
+        scan_root: Path | None = None,
+        local_root: Path | None = None,
     ) -> None:
         """Create an adapter over an authenticated shared GeoServer client.
 
         Args:
             geoserver_client: Authenticated GeoServer REST client.
             geoserver_internal_url: Internal GeoServer base URL.
+            scan_root: Original Catalog mount shared with GeoServer.
+            local_root: Optional read-only mirror shared with GeoServer.
 
         Returns:
             None.
@@ -82,10 +93,17 @@ class GeoServerRasterPublisher:
             self._classify_response_failure,
         )
         self._tile_cache = GeoWebCacheLayerConfigurator(self._gateway)
+        self._scan_root = scan_root
+        self._local_root = local_root
         self._pin_configuration_expiry: OrderedDict[str, float] = OrderedDict()
 
     async def publish(
-        self, resource_name: str, source_path: Path, *, advertised: bool = True
+        self,
+        resource_name: str,
+        source_path: Path,
+        *,
+        advertised: bool = True,
+        source_version: str | None = None,
     ) -> None:
         """Check live GeoServer resources and configure the raster for display.
 
@@ -93,7 +111,7 @@ class GeoServerRasterPublisher:
         writes for up to a minute while all five resources still exist. This
         adapter never remembers a visitor's permission to use the layer.
 
-        Clean resources are created, complete resources are preserved, and a
+        Clean resources are created, current resources are preserved, and a
         coverage-store-only orphan is deleted before one clean retry. Mixed
         states that could contain a useful coverage or layer are preserved for
         administrator inspection. A failure after successful layer creation
@@ -104,6 +122,8 @@ class GeoServerRasterPublisher:
             resource_name: Stable GeoServer coverage and layer name.
             source_path: Canonical mounted GeoTIFF path.
             advertised: Whether this layer may appear in public capabilities.
+            source_version: Version key of a mounted raster eligible for local copies.
+                A new version requires fresh coverage metadata and tiles.
 
         Returns:
             None after the store, coverage, layer, and style are reconciled.
@@ -137,6 +157,8 @@ class GeoServerRasterPublisher:
 
         if self._is_clean(state):
             await self._create_publication(resource_name, source_path)
+            if source_version is not None:
+                await self._set_source(resource_name, source_path, source_version)
         elif not self._is_complete(state):
             raise self._state_error(
                 "configuration",
@@ -147,6 +169,14 @@ class GeoServerRasterPublisher:
                 ),
                 "reconcile raster resources",
                 state,
+            )
+
+        elif source_version is not None or (
+            state.store
+            and str(state.store.get("description")).startswith("EOLab GeoTIFF ")
+        ):
+            await self._reconcile_source(
+                resource_name, source_path, source_version, state
             )
 
         await self._assign_style(resource_name)
@@ -168,6 +198,161 @@ class GeoServerRasterPublisher:
             )
             if len(self._pin_configuration_expiry) > _PIN_CONFIGURATION_LIMIT:
                 self._pin_configuration_expiry.popitem(last=False)
+
+    def _mirror_file(self, path: Path) -> bool:
+        """Recognize only final sharded GeoTIFF names under this instance's mirror.
+
+        Args:
+            path: Absolute, decoded filename from a coverage store.
+
+        Returns:
+            Whether its layout matches the copy worker's published filenames.
+        """
+        # The read-only Compose mount remains at this address when disabled.
+        # Recognize old store URLs there without enabling reads or cleanup.
+        root = self._local_root or LOCAL_DATA_MOUNT
+        if is_dataset_path(path, root, nested=True):
+            return path.suffix.lower() in {".tif", ".tiff"}
+        return bool(
+            path.parent == root / "geotiffs" / path.name[:2]
+            and re.fullmatch(r"[a-f0-9]{64}\.tif", path.name)
+        )
+
+    async def _set_source(self, name: str, path: Path, version: str) -> None:
+        """Persist the selected URL and its Catalog version together across restarts.
+
+        Args:
+            name: EOLab coverage store name.
+            path: File selected by the confined mounted raster resolver.
+            version: Opaque Catalog version common to both copies.
+
+        Raises:
+            RasterPublicationError: If GeoServer rejects the store update.
+        """
+        await self._request(
+            "select mounted GeoTIFF copy",
+            "PUT",
+            self._coverage_store_url(name) + ".json",
+            accepted_statuses=frozenset({200}),
+            json={
+                "coverageStore": {
+                    "url": path.as_uri(),
+                    "description": f"EOLab GeoTIFF {version}",
+                }
+            },
+        )
+
+    async def _reconcile_source(
+        self,
+        name: str,
+        path: Path,
+        version: str | None,
+        state: GeoServerPublicationState,
+    ) -> None:
+        """Move an owned store in place or rebuild its coverage for a new version.
+
+        Args:
+            name: Scanner-generated coverage name already present in GeoServer.
+            path: Confined file selected by the mounted raster resolver.
+            version: Catalog version key, or None when returning to NAS-only operation.
+            state: Complete publication inspected before any store writes.
+
+        Raises:
+            RasterPublicationError: If ownership is ambiguous or an update fails.
+        """
+        endpoint = self._coverage_store_url(name)
+        store = state.store or {}
+        previous = mounted_file_path(store.get("url"))
+        if (
+            store.get("name") != name
+            or store.get("type") != "GeoTIFF"
+            or previous is None
+            or not (
+                self._mirror_file(previous)
+                or (
+                    self._scan_root is not None
+                    and previous.is_relative_to(self._scan_root)
+                    and previous.suffix.lower() in {".tif", ".tiff"}
+                )
+            )
+            or not await self._gateway.owns_single_resource(
+                endpoint + "/coverages.json", "coverage", name
+            )
+        ):
+            raise RasterPublicationError(
+                "configuration",
+                "Ask an administrator to check this layer’s GeoServer store.",
+            )
+        if version is None or store.get("description") != f"EOLab GeoTIFF {version}":
+            # A new admission can change the grid even at an identical NAS URL.
+            # Retire its tiles and coverage, never the original or the mirror file.
+            await self.remove(name)
+            await self._create_publication(name, path)
+            if version is not None:
+                await self._set_source(name, path, version)
+            return
+        if previous != path:
+            await self._set_source(name, path, version)
+        # GeoServer's reader uses the filename as its native coverage name.
+        # A restart can interrupt the switch after the URL has been saved.
+        response = await self._request(
+            "list native GeoTIFF coverages",
+            "GET",
+            endpoint + "/coverages.json?list=all",
+            accepted_statuses=frozenset({200}),
+        )
+        try:
+            names = response.json()["list"]["string"]
+            if not isinstance(names, list):
+                raise ValueError
+            (native_name,) = names
+            if not isinstance(native_name, str) or not native_name:
+                raise ValueError
+        except (ValueError, KeyError, TypeError) as error:
+            raise RasterPublicationError(
+                "configuration", "GeoServer could not identify one raster in the store."
+            ) from error
+        if state.native_name == native_name:
+            return
+        await self._request(
+            "select native GeoTIFF coverage",
+            "PUT",
+            self._coverage_url(name) + ".json",
+            accepted_statuses=frozenset({200}),
+            json={"coverage": {"nativeCoverageName": native_name}},
+        )
+
+    async def uses_local_versions(self, versions: set[str]) -> bool:
+        """Check mounted rasters and temporal layers before retiring local files.
+
+        Args:
+            versions: Complete local versions proposed for removal.
+
+        Returns:
+            True when a coverage store still names one of these files.
+
+        Raises:
+            RasterPublicationError: The workspace could not be inspected.
+            ValueError: GeoServer returned malformed metadata.
+        """
+        if self._local_root is None:
+            return False
+        for name in await self._store_names():
+            if not re.fullmatch(r"geotiff-[a-f0-9]{24}|(?:slice|pin)_[a-f0-9]{32}", name):
+                continue
+            response = await self._request(
+                "inspect published raster source", "GET", self._coverage_store_url(name) + ".json",
+                accepted_statuses=frozenset({200}),
+            )
+            path = mounted_file_path(response.json()["coverageStore"]["url"])
+            if path is None:
+                raise ValueError("Cannot identify the published raster source")
+            if self._mirror_file(path):
+                relative = path.relative_to(self._local_root)
+                key = path.stem if relative.parts[0] == "geotiffs" else relative.parts[2]
+                if key in versions:
+                    return True
+        return False
 
     async def _store_names(self) -> tuple[str, ...]:
         """List workspace coverage stores without opening their sources.
@@ -245,8 +430,14 @@ class GeoServerRasterPublisher:
             store = response.json().get("coverageStore", {})
             if store.get("name") != name or store.get("type") != "GeoTIFF":
                 continue
-            if not await asyncio.to_thread(
-                mounted_file_is_missing, store.get("url"), scan_root, (".tif", ".tiff")
+            location = mounted_file_path(store.get("url"))
+            root = (
+                self._local_root
+                if location and self._mirror_file(location)
+                else scan_root
+            )
+            if root is None or not await asyncio.to_thread(
+                mounted_file_is_missing, store.get("url"), root, (".tif", ".tiff")
             ):
                 continue
             if await self._gateway.owns_single_resource(
@@ -308,26 +499,59 @@ class GeoServerRasterPublisher:
                 f"{GEOSERVER_RASTER_STYLE_NAME}.sld?quietOnNotFound=true"
             ),
         )
-        coverage_store_exists = await self._resource_exists(
+        store = await self._request(
             "inspect coverage store",
-            f"{self._coverage_store_url(resource_name)}.json"
-            "?quietOnNotFound=true",
+            "GET",
+            f"{self._coverage_store_url(resource_name)}.json?quietOnNotFound=true",
+            accepted_statuses=frozenset({200, 404}),
         )
-        coverage_exists = await self._resource_exists(
+        coverage = await self._request(
             "inspect coverage",
+            "GET",
             f"{self._coverage_url(resource_name)}.json?quietOnNotFound=true",
+            accepted_statuses=frozenset({200, 404}),
         )
         layer_exists = await self._resource_exists(
             "inspect raster layer",
             f"{geoserver_layer_path(resource_name)}.json?quietOnNotFound=true",
         )
+        settings = self._resource_settings(store, "coverageStore")
+        reader = self._resource_settings(coverage, "coverage")
         return GeoServerPublicationState(
             workspace_exists,
             style_exists,
-            coverage_store_exists,
-            coverage_exists,
+            store.status_code == 200,
+            coverage.status_code == 200,
             layer_exists,
+            settings,
+            reader.get("nativeCoverageName"),
         )
+
+    @staticmethod
+    def _resource_settings(response: httpx2.Response, key: str) -> dict[str, Any]:
+        """Read GeoServer settings for comparing a published store with a selected file.
+
+        Args:
+            response: REST inspection response.
+            key: GeoServer resource type under which the settings are nested.
+
+        Returns:
+            The settings, or an empty mapping for missing or empty resources.
+
+        Raises:
+            RasterPublicationError: When existing settings cannot be interpreted.
+        """
+        if response.status_code == 404 or not response.content:
+            return {}
+        try:
+            settings = response.json().get(key, {})
+            if not isinstance(settings, dict):
+                raise ValueError
+            return settings
+        except (ValueError, AttributeError) as error:
+            raise RasterPublicationError(
+                "configuration", "Could not read the GeoServer raster settings."
+            ) from error
 
     async def _resource_exists(self, operation: str, path: str) -> bool:
         """Inspect one GeoServer resource through an exact response contract.

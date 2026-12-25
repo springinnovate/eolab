@@ -284,7 +284,9 @@ class VectorAssessmentService:
         item = await self._catalog.get_item(request)
         try:
             source = self._source_resolver.resolve(item)
-            if source.source_kind == "remote":
+            # Rebuilding a mirrored layer from a local shard would change its
+            # Catalog ID and publish the local path as the original address.
+            if source.dataset is not None or source.source_kind == "remote":
                 updated_item = dict(item)
                 updated_item["properties"] = dict(item.get("properties", {}))
             else:

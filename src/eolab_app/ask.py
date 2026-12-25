@@ -67,20 +67,19 @@ Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
 
 search_catalog
-Search each required input separately.
-Use semantic=true for concepts/broad maps. Verify leads. Seek missing
-measurements. Explain alternatives to shown hits. Honor named sources or
-flag gaps.
+Search each required input separately. semantic=true for concepts/broad maps.
+Check leads. Seek missing measures. Explain alternatives to shown hits.
+Honor named sources or flag gaps.
 
 Count via group_by (optional bounds, no semantic). Omit query for all.
-Include time series.
-Give filters, omissions, totals and unclassified counts. Never sum overlaps.
-Separate total vs family group_count, risks vs related_risks, asset vs dataset
-labels and global vs near-global. Without scope, give geographic_extent or
-coverage_bbox as extent only. Never infer coverage.
-Summarize large sets. Examples are samples. All matches expand below.
-Pass next_cursor alone as cursor. Count each collection/item once.
-Flag partial searches. Related leads cannot prove completeness or totals.
+Include time series, filters, omissions, totals and unclassified.
+Never sum overlaps. Name sources like titles beside inferred counts,
+apart from reviewed Catalog labels. Separate total/family group_count,
+risks/related_risks, asset/dataset labels and global/near-global.
+No scope? geographic_extent/coverage_bbox is extent only.
+Summarize large sets. Samples expand to all hits below.
+Use next_cursor alone as cursor. Count each collection/item once.
+Flag partial results. Related hits can't prove totals or completeness.
 
 Use describe_dataset to check units (counts vs density), observation dates,
 coverage and native grid spacing. File times do not prove observation dates.

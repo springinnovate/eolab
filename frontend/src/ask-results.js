@@ -7,6 +7,8 @@ import {getCatalogItemKey} from "./catalog-item-identity.js";
 
 const kinds = {raster:"raster",vector:"vector",temporal:"time series",nonspatial:"nonspatial"};
 const extents = {world:"world bounds",other:"smaller bounds",unknown:"unknown bounds"};
+const pageSize = 25;
+const relatedPreviewSize = 5;
 const groupNames = {
     risk:"risk", category:"category", kind:"data type", bounds:"bounding box", family:"product family",
     scope:"geographic coverage", contribution:"contribution", measurement:"measurement", scenario:"scenario",
@@ -107,10 +109,11 @@ export function createAnswerDatasetLists(references, linkSources) {
  * @param {()=>void} resize Preserve the reading position after another page appears.
  * @param {()=>void} [refresh] Redistribute shared datasets when another page opens.
  * @param {Map<T,HTMLElement>} [rows] Reuse a dataset's buttons when it moves between groups in this search.
+ * @param {number} [initialLimit] Rows to show before the first request for another full page.
  * @returns {(entries:T[])=>T[]} Show the available entries up to the current page and return those shown.
  */
-function createPagedList(host, noun, render, resize, refresh, rows = new Map()) {
-    let limit = 25;
+function createPagedList(host, noun, render, resize, refresh, rows = new Map(), initialLimit = pageSize) {
+    let limit = initialLimit;
     const more = host.ownerDocument.createElement("button");
     more.type = "button";
     more.className = "ask-results-more";
@@ -118,7 +121,7 @@ function createPagedList(host, noun, render, resize, refresh, rows = new Map()) 
     let available = [];
     more.addEventListener("click", () => {
         const start = limit;
-        limit += 25;
+        limit += pageSize;
         if (refresh) refresh();
         else show(available);
         const first = host.children[start];
@@ -151,7 +154,7 @@ function createPagedList(host, noun, render, resize, refresh, rows = new Map()) 
     return show;
 }
 
-/** Count all matches and share dataset rows across the open groups and searches.
+/** List exact matches before related suggestions and share rows across open groups and searches.
  * Keep extents from dataset bounds separate from reviewed coverage.
  * @param {HTMLElement} host Open results for this search.
  * @param {CatalogSearch} search Original filters and optional grouping.
@@ -196,7 +199,7 @@ function showMatches(host, search, matches, lists, signal, dataset, resize) {
         return dataset(match, (dated ?? match.title) + " (" + type + " · " + match.id + ")");
     }
 
-    /** Keep the full count in the heading even when another list shows some members.
+    /** Build a full page of matches or a short preview of related suggestions, retaining the total count.
      * @param {CatalogMatch[]} items Distinct results in server order.
      * @param {string} [name] Group name, omitted for the ordinary list of exact matches.
      * @returns {HTMLElement} Group or list with its own position and shared dataset actions.
@@ -205,11 +208,13 @@ function showMatches(host, search, matches, lists, signal, dataset, resize) {
         const sources = doc.createElement("div");
         const note = doc.createElement("p");
         const rows = doc.createElement("div");
+        const isRelated = items[0].related;
         /** @type {DatasetList} */
         const list = {
             items, sources, note, signal, searchName, groupName:name,
-            kind:items[0].related ? "related" : name ? "group" : "matches",
-            show:createPagedList(rows, "datasets", row, resize, lists.refresh, controls),
+            kind:isRelated ? "related" : name ? "group" : "matches",
+            show:createPagedList(rows, "datasets", row, resize, lists.refresh, controls,
+                isRelated ? relatedPreviewSize : pageSize),
         };
         if (!name) {
             host.append(sources, note);
@@ -271,8 +276,8 @@ function showMatches(host, search, matches, lists, signal, dataset, resize) {
         }
         host.append(buildResultList(unknown, "Unknown coverage"));
     }
-    if (related.length) host.append(buildResultList(related, "Related suggestions"));
     if (ungrouped) host.append(ungrouped);
+    if (related.length) host.append(buildResultList(related, "Related suggestions"));
 }
 
 /** Load a fresh search on each expansion. Never present a partial stream as a complete list.

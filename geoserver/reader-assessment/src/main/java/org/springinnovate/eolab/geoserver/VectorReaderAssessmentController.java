@@ -20,6 +20,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping(path = RestBaseController.ROOT_PATH + "/eolab/vector-reader-assessments")
 public final class VectorReaderAssessmentController {
+    private static final Path LOCAL_DATASETS = Path.of("/local-data/datasets");
     private static final Path SCAN_SOURCE_ROOT = Path.of("/scan-source");
     private static final Set<String> SUPPORTED_FORMATS =
             Set.of("shapefile", "geopackage");
@@ -62,11 +63,32 @@ public final class VectorReaderAssessmentController {
     }
 
     /**
-     * Resolve and confine one supported file URI to the read-only scan mount.
+     * Recognize only a direct file of an atomically published version.
+     *
+     * @param requested path supplied to the assessment endpoint
+     * @param resolved real path after filesystem resolution
+     * @return whether the local source matches its shard without following links
+     */
+    static boolean isPublishedCopy(Path requested, Path resolved) {
+        if (!requested.equals(resolved) || !resolved.startsWith(LOCAL_DATASETS)) {
+            return false;
+        }
+        Path relative = LOCAL_DATASETS.relativize(resolved);
+        if (relative.getNameCount() != 3) {
+            return false;
+        }
+        String version = relative.getName(1).toString();
+        return version.matches("[a-f0-9]{64}")
+                && version.startsWith(relative.getName(0).toString())
+                && relative.getName(0).toString().length() == 2;
+    }
+
+    /**
+     * Confine a vector URI to the scan mount or a published local file set.
      *
      * @param sourceUri candidate file URI
      * @param sourceFormat explicit supported format
-     * @return canonical existing source file below {@code /scan-source}
+     * @return canonical existing file on an approved read-only mount
      * @throws ResponseStatusException if the mounted source contract fails
      */
     private static Path resolveSource(String sourceUri, String sourceFormat) {
@@ -75,12 +97,14 @@ public final class VectorReaderAssessmentController {
             if (!"file".equals(uri.getScheme())) {
                 throw invalidSource();
             }
-            Path sourcePath = Path.of(uri).toRealPath();
+            Path requested = Path.of(uri);
+            Path sourcePath = requested.toRealPath();
             String filename = sourcePath.getFileName().toString().toLowerCase(Locale.ROOT);
             boolean validSuffix = "shapefile".equals(sourceFormat)
                     ? filename.endsWith(".shp")
                     : filename.endsWith(".gpkg");
-            if (!sourcePath.startsWith(SCAN_SOURCE_ROOT.toRealPath())
+            if (!(isPublishedCopy(requested, sourcePath)
+                    || sourcePath.startsWith(SCAN_SOURCE_ROOT.toRealPath()))
                     || !Files.isRegularFile(sourcePath)
                     || !validSuffix) {
                 throw invalidSource();

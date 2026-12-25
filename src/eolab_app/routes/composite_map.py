@@ -54,13 +54,14 @@ _COMPOSITE_TILE_PARAMETERS = frozenset({
 
 @dataclass(frozen=True)
 class _CompositeTileKey:
-    """Identify one normalized tile within a content-addressed plan."""
+    """Separate normalized plan tiles across Catalog revisions of their sources."""
 
     plan_id: str
     bbox: tuple[float, float, float, float]
     width: int
     height: int
     spatial_reference: str
+    raster_revision: int
 
 
 @dataclass(frozen=True)
@@ -472,18 +473,19 @@ def create_composite_map_router(
             PublishedLayerRequestError,
         ) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+        private = bool(
+            authorize_layers
+            and await authorize_layers(
+                tuple(layer.layer_name for layer in plan.request.layers), request
+            )
+        )
         tile_key = _CompositeTileKey(
             plan_id,
             bbox,
             width,
             height,
             spatial_reference,
-        )
-        private = bool(
-            authorize_layers
-            and await authorize_layers(
-                tuple(layer.layer_name for layer in plan.request.layers), request
-            )
+            getattr(request.state, "raster_revision", 0),
         )
 
         async def load_tile() -> httpx2.Response:

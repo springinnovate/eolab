@@ -75,7 +75,8 @@ def vector_app(
     monkeypatch.setenv("EOLAB_WORKER_COUNT", str(store.limits.worker_count))
     monkeypatch.setenv("SCAN_MOUNT_PATH", str(tmp_path))
     monkeypatch.setattr(
-        "eolab_app.main.GeoServerVectorPublisher", lambda *args: RecordingRenderer()
+        "eolab_app.main.GeoServerVectorPublisher",
+        lambda client, url, *, scan_root, local_root: RecordingRenderer(),
     )
     monkeypatch.setattr(
         "eolab_app.main.VectorPublicationService",

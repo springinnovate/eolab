@@ -392,6 +392,7 @@ def create_wms_proxy_router(
                 layer_request_key = json.dumps(
                     [
                         internal_wms_url,
+                        getattr(request.state, "raster_revision", 0),
                         sorted((name.lower(), value) for name, value in query_entries),
                         sorted(forwarded_headers.items()),
                     ]

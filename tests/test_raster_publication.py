@@ -1,13 +1,18 @@
 """Test recoverable raster publication and the GeoServer REST contract."""
 
 import asyncio
+import json
 import logging
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from unittest.mock import Mock
 
 import httpx2
 import pytest
 
-from eolab_app.raster.errors import RasterPublicationError
+from eolab_app.raster.errors import RasterConflictError, RasterPublicationError
+from eolab_app.raster.catalog_contract import GEOTIFF_MEDIA_TYPE
+from eolab_app.raster.local_data import LocalGeoTiff
 from eolab_app.raster.geoserver import (
     GEOSERVER_ERROR_EXCERPT_LIMIT,
     GeoServerRasterPublisher,
@@ -16,7 +21,7 @@ from eolab_app.raster.geoserver import (
 from eolab_app.raster.models import CatalogRasterRequest
 from eolab_app.raster.publication import RasterPublicationService
 from raster_source_support import LocalReadSlots
-from eolab_app.raster.sources import PublishedRasterRegistry
+from eolab_app.raster.sources import MountedRasterResolver, PublishedRasterRegistry
 
 RESOURCE_NAME = "geotiff-0123456789abcdef01234567"
 
@@ -69,16 +74,16 @@ class _Resolver:
         """
         self.source_path = source_path
 
-    def resolve(self, item: object) -> Path:
+    def resolve_with_version(self, item: object) -> tuple[Path, None]:
         """Return the controlled mounted raster path.
 
         Args:
             item: Ignored authoritative Item supplied by the service.
 
         Returns:
-            The controlled canonical mounted raster path.
+            The controlled canonical mounted raster path and no mirror identity.
         """
-        return self.source_path
+        return self.source_path, None
 
 
 class _Publisher:
@@ -86,6 +91,7 @@ class _Publisher:
 
     Attributes:
         calls: Ordered resource and source paths passed to the port.
+        reject: Whether GeoServer should fail the next publication.
     """
 
     def __init__(self) -> None:
@@ -95,18 +101,32 @@ class _Publisher:
             None.
         """
         self.calls: list[tuple[str, Path]] = []
+        self.reject = False
 
-    async def publish(self, resource_name: str, source_path: Path) -> None:
+    async def publish(
+        self,
+        resource_name: str,
+        source_path: Path,
+        *,
+        source_version: str | None = None,
+    ) -> None:
         """Record one requested resource and source.
 
         Args:
             resource_name: Stable rendering resource name.
             source_path: Canonical mounted raster path.
+            source_version: Optional admitted version for a mirrored raster.
 
         Returns:
             None.
+
+        Raises:
+            RasterPublicationError: When a test requests a failed switch.
         """
         self.calls.append((resource_name, source_path))
+        if self.reject:
+            self.reject = False
+            raise RasterPublicationError("configuration", "Failed store update.")
 
 
 class _GeoServerScenario:
@@ -153,6 +173,12 @@ class _GeoServerScenario:
         self.layer_exists = layer_exists
         self.create_responses = list(create_responses or [])
         self.style_responses = list(style_responses or [])
+        self.store_url = ""
+        self.description = ""
+        self.reject_switch = False
+        self.reject_coverage = False
+        self.native_name = ""
+        self.shared = False
         self.requests: list[httpx2.Request] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
@@ -174,13 +200,57 @@ class _GeoServerScenario:
                 return httpx2.Response(200)
             if path.endswith("/styles/dynamic-raster.sld"):
                 return httpx2.Response(200)
+            if path.endswith("/coverages.json"):
+                if request.url.params.get("list") == "all":
+                    name = Path(unquote(urlsplit(self.store_url).path)).stem
+                    return httpx2.Response(200, json={"list": {"string": [name]}})
+                entries = [{"name": RESOURCE_NAME}]
+                if self.shared:
+                    entries.append({"name": "second"})
+                return httpx2.Response(200, json={"coverages": {"coverage": entries}})
             if "/coverages/" in path:
-                return httpx2.Response(200 if self.coverage_exists else 404)
+                return httpx2.Response(
+                    200 if self.coverage_exists else 404,
+                    json={"coverage": {"nativeCoverageName": self.native_name}},
+                )
             if path.endswith(f"/layers/{RESOURCE_NAME}.json"):
                 return httpx2.Response(200 if self.layer_exists else 404)
             if path.endswith(f"/coveragestores/{RESOURCE_NAME}.json"):
-                return httpx2.Response(200 if self.store_exists else 404)
+                return httpx2.Response(
+                    200 if self.store_exists else 404,
+                    json={
+                        "coverageStore": {
+                            "name": RESOURCE_NAME,
+                            "type": "GeoTIFF",
+                            "url": self.store_url,
+                            "description": self.description,
+                        }
+                    },
+                )
+        if request.method == "PUT" and path.endswith(
+            f"/coverages/{RESOURCE_NAME}.json"
+        ):
+            if self.reject_coverage:
+                return httpx2.Response(503)
+            self.native_name = json.loads(request.content)["coverage"][
+                "nativeCoverageName"
+            ]
+            return httpx2.Response(200)
+        if request.method == "PUT" and path.endswith(
+            f"/coveragestores/{RESOURCE_NAME}.json"
+        ):
+            if self.reject_switch:
+                return httpx2.Response(503)
+            store = json.loads(request.content)["coverageStore"]
+            self.store_url = store["url"]
+            self.description = store["description"]
+            return httpx2.Response(200)
+        if request.method == "DELETE" and "/gwc/" in path:
+            return httpx2.Response(200)
         if request.method == "PUT" and path.endswith("/external.geotiff"):
+            self.store_url = request.content.decode()
+            self.native_name = Path(unquote(urlsplit(self.store_url).path)).stem
+            self.description = ""
             if self.create_responses:
                 status, body = self.create_responses.pop(0)
                 if status != 201:
@@ -302,6 +372,229 @@ def test_publication_coordinates_upstream_contract_and_authorization(
     assert result.layer_name == f"eolab:{RESOURCE_NAME}"
     assert publisher.calls == [(RESOURCE_NAME, source_path)]
     assert registry.require_current(result.layer_name).is_style_authorized("dynamic-raster")
+
+
+def test_open_raster_follows_complete_copies_without_reopening(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Move only an approved layer, wait for readers and retry failures.
+
+    Args:
+        tmp_path: Isolated scan and mirror roots.
+        monkeypatch: Observe local file selection and delay an unrelated Catalog read.
+    """
+    mount = tmp_path / "nas"
+    mount.mkdir()
+    source = mount / "rain.tif"
+    source.write_bytes(b"rain")
+    local = tmp_path / "mirror"
+    asset = {
+        "href": source.as_uri(),
+        "roles": ["data"],
+        "type": GEOTIFF_MEDIA_TYPE,
+        "eolab:source": {"source_signature": [1, 4, 10, 10]},
+    }
+    catalog = _Catalog({**_catalog_item(source), "assets": {"data": asset}})
+    version = LocalGeoTiff.from_asset(mount, asset, source.as_uri())
+    assert version is not None
+    copy = version.destination(local)
+    copy.parent.mkdir(parents=True)
+    publisher = _Publisher()
+    registry = PublishedRasterRegistry()
+    resolver = MountedRasterResolver(mount, local_data_path=local)
+    service = RasterPublicationService(
+        catalog,
+        resolver,
+        publisher,
+        registry,
+        LocalReadSlots(1),
+    )
+
+    async def render() -> Path:
+        """Return the store actually selected during one map read."""
+        async with service.use_layers((f"eolab:{RESOURCE_NAME}",)):
+            return publisher.calls[-1][1]
+
+    async def exercise() -> None:
+        """Read around a transfer, an outage, a failed switch and a new version."""
+        notify = Mock()
+        result = await service.publish(_catalog_request(), on_nas_publication=notify)
+        notify.assert_called_once_with(RESOURCE_NAME, version.key)
+        names = (result.layer_name,)
+        revision = service.map_revision(names)
+        await service.invalidate_mounted_items((("unrelated", RESOURCE_NAME),))
+        assert await render() == source
+        copy.write_bytes(b"ra")
+        assert await render() == source
+        copy.write_bytes(b"rain")
+        source.unlink()
+        assert await render() == copy
+        assert len(publisher.calls) == 2
+        await service.publish(_catalog_request(), on_nas_publication=notify)
+        notify.assert_called_once_with(RESOURCE_NAME, version.key)
+        assert service.map_revision(names) == revision
+        assert registry.catalog_item(result.layer_name) == (
+            "eolab-mounted-geotiffs",
+            RESOURCE_NAME,
+        )
+        copy.unlink()
+        with pytest.raises(RasterConflictError):
+            await render()
+        source.write_bytes(b"rain")
+        publisher.reject = True
+        with pytest.raises(RasterPublicationError):
+            await render()
+        # A failed switch may already have changed the URL in GeoServer.
+        copy.write_bytes(b"rain")
+        assert await render() == copy
+        copy.unlink()
+        assert await render() == source
+        async with service.use_layers((result.layer_name,)):
+            checked = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            find_copy = resolver.published_copy
+
+            def observe_copy(identity: LocalGeoTiff) -> Path | None:
+                """Signal when the waiting render has checked the new copy.
+
+                Args:
+                    identity: Current scanner admission.
+
+                Returns:
+                    The result from the real local resolver.
+                """
+                selected = find_copy(identity)
+                loop.call_soon_threadsafe(checked.set)
+                return selected
+
+            monkeypatch.setattr(resolver, "published_copy", observe_copy)
+            copy.write_bytes(b"rain")
+            next_read = asyncio.create_task(render())
+            await asyncio.wait_for(checked.wait(), 2)
+            assert not next_read.done()
+            assert publisher.calls[-1][1] == source
+        assert await asyncio.wait_for(next_read, 2) == copy
+
+        started = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def delayed_item(request: CatalogRasterRequest) -> dict[str, object]:
+            """Wait for the first layer to render while a second is opening.
+
+            Args:
+                request: Identity of the second raster.
+
+            Returns:
+                A second Catalog item referencing the same data.
+            """
+            started.set()
+            await resume.wait()
+            return {**catalog.item, "id": request.item_id}
+
+        with monkeypatch.context() as patch:
+            patch.setattr(catalog, "get_item", delayed_item)
+            other = _catalog_request().model_copy(
+                update={"item_id": "geotiff-" + "f" * 24}
+            )
+            opening = asyncio.create_task(service.publish(other))
+            await asyncio.wait_for(started.wait(), 2)
+            assert await asyncio.wait_for(render(), 2) == copy
+            resume.set()
+            await opening
+        asset["eolab:source"] = {"source_signature": [1, 4, 11, 11]}
+        source.write_bytes(b"snow")
+        await service.invalidate_mounted_items(
+            (("eolab-mounted-geotiffs", RESOURCE_NAME),)
+        )
+        assert service.map_revision(names) > revision
+        assert await render() == source
+        assert copy.read_bytes() == b"rain"
+        asset.pop("eolab:source")
+        await service.invalidate_mounted_items(
+            (("eolab-mounted-geotiffs", RESOURCE_NAME),)
+        )
+        assert await render() == source
+
+    asyncio.run(exercise())
+
+
+def test_geoserver_switches_only_owned_stores_and_retries(tmp_path: Path) -> None:
+    """Reconcile an existing store, including a new version at the same NAS URL.
+
+    Args:
+        tmp_path: Local and scan mounts for the adapter.
+    """
+    mount = tmp_path / "scan"
+    local = tmp_path / "mirror"
+    nas_path = mount / "old map.tif"
+    version = "a" * 64
+    copy = local / "geotiffs" / "aa" / f"{version}.tif"
+    scenario = _GeoServerScenario()
+
+    async def reconcile() -> None:
+        """Use a fresh adapter to detect stale persisted locations and protect other stores."""
+        async with httpx2.AsyncClient(
+            transport=httpx2.MockTransport(scenario)
+        ) as client:
+            publisher = GeoServerRasterPublisher(
+                client, "http://geoserver/geoserver", scan_root=mount, local_root=local
+            )
+            await publisher.publish(RESOURCE_NAME, nas_path, source_version=version)
+            assert scenario.store_url == nas_path.as_uri()
+            scenario.reject_switch = True
+            with pytest.raises(RasterPublicationError):
+                await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            assert scenario.store_url == nas_path.as_uri()
+            scenario.reject_switch = False
+            scenario.reject_coverage = True
+            with pytest.raises(RasterPublicationError):
+                await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            assert scenario.store_url == copy.as_uri()
+            assert scenario.native_name == nas_path.stem
+            scenario.reject_coverage = False
+            await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            assert scenario.store_url == copy.as_uri()
+            assert scenario.native_name == copy.stem
+            updates = sum(
+                r.method == "PUT" and "/coverages/" in r.url.path
+                for r in scenario.requests
+            )
+            await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            assert (
+                sum(
+                    r.method == "PUT" and "/coverages/" in r.url.path
+                    for r in scenario.requests
+                )
+                == updates
+            )
+            assert all(r.method != "DELETE" for r in scenario.requests)
+            await publisher.publish(RESOURCE_NAME, nas_path, source_version=version)
+            assert scenario.store_url == nas_path.as_uri()
+            assert scenario.native_name == nas_path.stem
+            await publisher.publish(RESOURCE_NAME, nas_path, source_version="b" * 64)
+            assert any(
+                "/gwc/" in r.url.path and r.method == "DELETE"
+                for r in scenario.requests
+            )
+            await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            scenario.store_url = f"file:///local-data/geotiffs/aa/{version}.tif"
+            nas_only = GeoServerRasterPublisher(
+                client, "http://geoserver/geoserver", scan_root=mount
+            )
+            await nas_only.publish(RESOURCE_NAME, nas_path)
+            assert scenario.store_url == nas_path.as_uri()
+            assert scenario.native_name == nas_path.stem
+            scenario.requests.clear()
+            scenario.shared = True
+            with pytest.raises(RasterPublicationError):
+                await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            scenario.shared = False
+            scenario.store_url = (local / "staging" / "another.tif").as_uri()
+            with pytest.raises(RasterPublicationError):
+                await publisher.publish(RESOURCE_NAME, copy, source_version=version)
+            assert all(r.method == "GET" for r in scenario.requests)
+
+    asyncio.run(reconcile())
 
 
 def test_clean_publication_creates_verifies_and_styles_exactly_once(

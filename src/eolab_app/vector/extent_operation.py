@@ -13,6 +13,8 @@ from eolab_app.catalog_selection import (
     VectorSelection,
 )
 from eolab_app.calculated_fields import CalculatedField
+from eolab_app.mounted_data import LOCAL_DATA_MOUNT
+from eolab_infrastructure.local_reads import local_reads
 from eolab_app.source_files import SourceFileError, resolve_leased_source_path
 from eolab_app.vector.spatial_read import load_spatial_read
 
@@ -135,6 +137,7 @@ class SelectionExtentResult(BaseModel):
         return self
 
 
+@local_reads()
 def measure_selected_extent(inputs: ExtentInput) -> SelectionExtentResult:
     """Read all matching original coordinates in an isolated, bounded worker.
 
@@ -202,7 +205,7 @@ async def _measure_selected_extent(
             )
         resolved = await resolve_selection(
             StacVectorCatalog(client, CATALOG_URL),
-            MountedVectorResolver(SCAN_MOUNT),
+            MountedVectorResolver(SCAN_MOUNT, local_data_path=LOCAL_DATA_MOUNT),
             inputs.selection,
             VectorUploadStore(UPLOAD_MOUNT, max_bytes=None),
             inputs.uploadOwner,

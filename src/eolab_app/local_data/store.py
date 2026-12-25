@@ -1,0 +1,395 @@
+"""PostgreSQL transfer queue populated from committed, private Catalog assets."""
+
+import asyncio
+import logging
+import shutil
+import sqlite3
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import psycopg
+from psycopg.rows import dict_row
+
+from eolab_app.catalog.asset_access import get_asset_source_href
+from eolab_app.local_data.datasets import CopyTotals, observation_paths
+from eolab_app.mounted_data import COPY_KEY, LocalDataset
+from eolab_app.raster.catalog_contract import MOUNTED_GEOTIFF_COLLECTION_ID
+from eolab_app.raster.local_data import LocalGeoTiff
+from eolab_infrastructure.local_reads import receipt_directory
+
+_COLLECTION = MOUNTED_GEOTIFF_COLLECTION_ID
+_UPSERT = """
+    INSERT INTO eolab_local.transfers AS t
+        (collection, item_id, asset_key, version, size_bytes, file_count, state)
+    VALUES (%s, %s, %s, %s, %s, %s, %s)
+    ON CONFLICT (collection, item_id, asset_key) DO UPDATE SET
+        version = excluded.version,
+        size_bytes = excluded.size_bytes,
+        file_count = excluded.file_count,
+        state = excluded.state, failure = NULL,
+        next_attempt = CASE WHEN t.version = excluded.version AND t.state = 'pending'
+                            THEN t.next_attempt ELSE now() END,
+        requested_at = CASE WHEN t.version = excluded.version AND excluded.state = 'pending'
+                            THEN t.requested_at END
+    WHERE CASE WHEN %s THEN t.version = %s
+               ELSE t.version <> excluded.version OR t.state = 'skipped' END
+"""
+
+
+def catalog_version(mount: Path, asset: object) -> LocalGeoTiff | LocalDataset | None:
+    """Read a stored data asset using the same private address as readers.
+
+    Args:
+        mount: Authoritative NAS root.
+        asset: Data asset from the private pgSTAC projection.
+
+    Returns:
+        The version eligible for copying, or None for unsupported assets.
+    """
+    if isinstance(asset, dict) and (href := get_asset_source_href(asset)):
+        if COPY_KEY in asset:
+            return LocalDataset.from_asset(mount, asset, href)
+        return LocalGeoTiff.from_asset(mount, asset, href)
+    return None
+
+
+def complete_copy(version: LocalGeoTiff | LocalDataset, root: Path) -> CopyTotals | None:
+    """Check the published set during background repair and peer reuse.
+
+    Args:
+        version: Admitted set to check.
+        root: Local storage directory.
+
+    Returns:
+        File and byte totals or None when a member needs repair. The worker
+        checks the entire temporal index here, outside interactive reads.
+    """
+    if version.published(root) is None:
+        return None
+    size = version.size_bytes
+    count = len(version.files) if isinstance(version, LocalDataset) else 1
+    if isinstance(version, LocalDataset) and version.temporal:
+        directory = version.directory(root)
+        try:
+            (index,) = (p for p, _ in version.files if p.name != version.source.name)
+            for name in observation_paths(directory / index):
+                path = directory / name
+                if not path.is_file() or path.resolve(strict=True) != path:
+                    return None
+                size += path.stat().st_size
+                count += 1
+        except (OSError, RuntimeError, ValueError, sqlite3.Error):
+            return None
+    return CopyTotals(count, size)
+
+
+@dataclass(frozen=True)
+class MirrorStore:
+    """Keep transfer bookkeeping separate from Catalog availability and writes.
+
+    Attributes:
+        mount: Authoritative read-only NAS root used to interpret Catalog URIs.
+        root: Local object store shared with application readers.
+        conninfo: PostgreSQL connection string, empty to use deployment settings.
+    """
+
+    mount: Path
+    root: Path
+    conninfo: str = ""
+
+    @staticmethod
+    def owner(db: psycopg.Connection) -> UUID:
+        """Identify this Catalog across application and worker restarts.
+
+        Args:
+            db: Deployment's PostgreSQL session.
+
+        Returns:
+            Persistent deployment identifier used for shared volume claims.
+        """
+        return db.execute("SELECT owner_id FROM eolab_local.cleanup").fetchone()[0]
+
+    def prioritize_copy(self, item_id: str, version: str) -> None:
+        """Move a waiting version ahead of ordinary copies without changing its retry time.
+
+        Run after the map response. A queue outage leaves the published layer
+        usable and the worker can still copy the file in its normal turn.
+
+        Args:
+            item_id: Authorized mounted GeoTIFF Catalog item.
+            version: Opaque version key used for the successful publication.
+        """
+        try:
+            with psycopg.connect(
+                self.conninfo, connect_timeout=2, options="-c statement_timeout=2000"
+            ) as db:
+                db.execute(
+                    """UPDATE eolab_local.transfers AS t
+                       SET requested_at = statement_timestamp()
+                       WHERE t.collection = %s AND t.asset_key = 'data'
+                         AND item_id = %s AND version = %s
+                         AND state IN ('pending', 'failed')
+                         AND EXISTS (SELECT FROM pgstac.items
+                                     WHERE collection = %s AND id = t.item_id)""",
+                    (_COLLECTION, item_id, version, _COLLECTION),
+                )
+        except psycopg.Error:
+            logging.getLogger(__name__).exception(
+                "Could not prioritize the local GeoTIFF copy."
+            )
+
+    async def items_written(self, keys: tuple[tuple[str, str], ...]) -> None:
+        """Queue each committed batch without waiting for file transfers.
+
+        Args:
+            keys: Catalog identities published by the scanner.
+        """
+        if keys:
+            await self._record(keys)
+
+    async def scan_completed(self) -> None:
+        """Retire requests for removed items after a verified, reconciled scan."""
+        await self._record(None)
+
+    async def _record(self, ids: tuple[tuple[str, str], ...] | None) -> None:
+        """Keep an auxiliary queue failure from failing a successful Catalog write.
+
+        Args:
+            ids: Just-published IDs, or None for the final scan notification.
+        """
+        try:
+            await asyncio.to_thread(self._write, ids)
+        except psycopg.Error:
+            logging.getLogger(__name__).exception(
+                "Local copy progress is unavailable. Resync to recover missed items."
+            )
+
+    def _write(self, ids: tuple[tuple[str, str], ...] | None) -> None:
+        """Retire obsolete requests and record scan success, or queue a committed batch.
+
+        Args:
+            ids: Published collection and item pairs, or None at the end of a scan.
+
+        Raises:
+            psycopg.Error: If progress cannot be persisted.
+        """
+        with psycopg.connect(self.conninfo, connect_timeout=5) as db:
+            if ids is None:
+                db.execute(
+                    """UPDATE eolab_local.transfers AS t
+                       SET requested_at = NULL, state = 'skipped'
+                       WHERE requested_at IS NOT NULL AND state IN ('pending', 'failed')
+                         AND NOT EXISTS (SELECT FROM pgstac.items
+                                         WHERE collection = t.collection AND id = t.item_id)"""
+                )
+                db.execute("UPDATE eolab_local.progress SET last_healthy_scan = now()")
+                return
+            collections, items = zip(*ids)
+            rows = db.execute(
+                """SELECT i.collection, i.id, i.content->'assets', NULL
+                   FROM pgstac.items i JOIN unnest(%s::text[], %s::text[]) AS keys(c, k)
+                   ON i.collection = keys.c AND i.id = keys.k""",
+                (list(collections), list(items)),
+            )
+            self._enqueue(db, rows.fetchall(), repair=False)
+
+    def _enqueue(
+        self,
+        db: psycopg.Connection,
+        rows: list[tuple[str, str, dict[str, Any], dict[str, str] | None]],
+        *,
+        repair: bool,
+    ) -> None:
+        """Deduplicate scanner writes or rebuild progress from local publications.
+
+        Args:
+            db: Queue connection owned by the caller.
+            rows: Catalog IDs, private data assets and observed transfer versions.
+            repair: Recover state from local files during worker resync.
+        """
+        changes = []
+        owner = self.owner(db) if repair else None
+        for collection, item_id, assets, queued in rows:
+            for key, asset in assets.items():
+                if not isinstance(asset, dict):
+                    continue
+                if COPY_KEY not in asset and (collection != _COLLECTION or key != "data"):
+                    continue
+                version = catalog_version(self.mount, asset)
+                if version is None or version.source.as_uri() != get_asset_source_href(asset):
+                    continue
+                ready = complete_copy(version, self.root) if repair else None
+                if ready and owner and not (
+                    receipt_directory(self.root, version.key) / owner.hex
+                ).is_file():
+                    # The worker registers a peer's copy under the same lock as deletion.
+                    ready = None
+                known_files = len(version.files) if isinstance(version, LocalDataset) else 1
+                changes.append(
+                    (
+                        collection, item_id, key,
+                        version.key,
+                        ready.size_bytes if ready else version.size_bytes,
+                        ready.files if ready else known_files,
+                        "ready" if ready else "pending",
+                        repair,
+                        (queued or {}).get(key),
+                    )
+                )
+        with db.cursor() as cursor:
+            cursor.executemany(_UPSERT, changes)
+
+    def resync(self, db: psycopg.Connection) -> None:
+        """Recover interrupted work and missing files without extracting metadata.
+
+        Args:
+            db: Autocommit connection holding the worker's exclusive session lock.
+        """
+        db.execute("UPDATE eolab_local.progress SET resync_requested = false")
+        after = ("", "")
+        while True:
+            # Compare against the observed queue version at write time. A scan
+            # can supersede this snapshot while the worker checks local files.
+            rows = db.execute(
+                """SELECT i.collection, i.id, i.content->'assets',
+                       (SELECT jsonb_object_agg(t.asset_key, t.version)
+                        FROM eolab_local.transfers t
+                        WHERE t.collection = i.collection AND t.item_id = i.id)
+                   FROM pgstac.items i
+                   WHERE (i.collection, i.id) > (%s, %s)
+                   ORDER BY i.collection, i.id LIMIT 250""",
+                after,
+            ).fetchall()
+            if not rows:
+                break
+            self._enqueue(db, rows, repair=True)
+            after = rows[-1][:2]
+
+    def request_resync(self) -> None:
+        """Coalesce administrator requests until the worker takes the next one."""
+        with psycopg.connect(self.conninfo) as db:
+            db.execute("UPDATE eolab_local.progress SET resync_requested = true")
+
+    def cleanup_report(self, offset: int) -> dict[str, Any]:
+        """Return a bounded page of the current administrator review.
+
+        Args:
+            offset: Zero-based position in the ordered proposed retirements.
+
+        Returns:
+            Report identity and Catalog items with managed relative paths only.
+            Original NAS locations, database identities and receipts stay private.
+        """
+        with psycopg.connect(self.conninfo) as db:
+            token, entries = db.execute(
+                """SELECT review_id, ARRAY(
+                       SELECT candidates->n FROM generate_series(%s::int, %s::int) AS n
+                       WHERE n < jsonb_array_length(candidates))
+                   FROM eolab_local.cleanup WHERE scanning IS NULL""",
+                (offset, offset + 49),
+            ).fetchone() or (None, [])
+        return {
+            "review_id": token,
+            "items": [
+                {"collection": row["collection"], "item": row["item"],
+                 "missing": row["missing"],
+                 "paths": [copy["path"] for copy in row["copies"]]}
+                for row in entries
+            ],
+        }
+
+    def decide_cleanup(self, action: str, review_id: UUID | None) -> bool:
+        """Change the cleanup policy or approve a single current removal set.
+
+        Args:
+            action: Validated administrator action.
+            review_id: Opaque token from the reviewed snapshot. Pausing is unconditional.
+
+        Returns:
+            False for stale reports or an action that does not apply. Changes
+            are audited and never delete files from this request.
+        """
+        with psycopg.connect(self.conninfo) as db:
+            token, scanning, count, total, enabled = db.execute(
+                """SELECT review_id, scanning, jsonb_array_length(candidates),
+                   total, enabled FROM eolab_local.cleanup FOR UPDATE"""
+            ).fetchone()
+            if action != "pause" and (
+                scanning or not token or token != review_id
+                or (action == "approve" and (not enabled or count * 10 <= total))
+            ):
+                return False
+            db.execute(
+                """UPDATE eolab_local.cleanup SET enabled = %s, approved = %s,
+                   reason = %s""",
+                (action != "pause", action == "approve",
+                 "Report only. No Catalog items or local copies will be removed."
+                 if action == "pause" else "Scan folders again to verify the proposed removals."),
+            )
+            db.execute(
+                """INSERT INTO eolab_local.cleanup_history (review_id, action, items)
+                   VALUES (%s, %s, %s)""", (token, action, count),
+            )
+        return True
+
+    def status(self) -> dict[str, Any]:
+        """Read progress for current items, with path-free failure details.
+
+        Returns:
+            Counts and sizes by state, latest healthy scan, resync request,
+            up to 20 failures and local disk capacity if accessible.
+
+        Raises:
+            psycopg.Error: If queue or Catalog progress cannot be read.
+        """
+        with psycopg.connect(self.conninfo) as db:
+            last_scan, requested = db.execute(
+                "SELECT last_healthy_scan, resync_requested FROM eolab_local.progress"
+            ).fetchone()
+            with db.cursor(row_factory=dict_row) as cursor:
+                cleanup = cursor.execute(
+                    """SELECT enabled, approved, scanning IS NOT NULL AS scanning,
+                       review_id, checked_at, total, first_missing, reason,
+                       jsonb_array_length(candidates) AS items, files, size_bytes,
+                       (SELECT count(*) FROM eolab_local.retired) AS queued,
+                       (SELECT min(blocked) FROM eolab_local.retired) AS blocked
+                       FROM eolab_local.cleanup"""
+                ).fetchone()
+                cleanup["history"] = cursor.execute(
+                    """SELECT recorded_at, action, items, files, size_bytes
+                       FROM eolab_local.cleanup_history ORDER BY id DESC LIMIT 5"""
+                ).fetchall()
+            counts = db.execute(
+                """SELECT state, sum(file_count)::bigint, sum(size_bytes)::bigint FROM (
+                       SELECT DISTINCT ON (t.version) t.state, t.file_count, t.size_bytes
+                       FROM eolab_local.transfers t JOIN pgstac.items i
+                         ON i.collection = t.collection AND i.id = t.item_id
+                       WHERE i.content->'assets' ? t.asset_key
+                       ORDER BY t.version, (t.state = 'ready') DESC,
+                           (t.state = 'copying') DESC, t.state
+                   ) AS copies GROUP BY state"""
+            ).fetchall()
+            failures = db.execute(
+                """SELECT t.item_id, t.failure FROM eolab_local.transfers t
+                   JOIN pgstac.items i ON i.collection = t.collection AND i.id = t.item_id
+                   WHERE state = 'failed' AND i.content->'assets' ? t.asset_key
+                   ORDER BY next_attempt DESC LIMIT 20"""
+            ).fetchall()
+        try:
+            disk = shutil.disk_usage(self.root)._asdict()
+        except OSError:
+            disk = None
+        return {
+            "cleanup": cleanup,
+            "last_healthy_scan": last_scan,
+            "resync_requested": requested,
+            "disk_bytes": disk,
+            "transfers": {
+                state: {"files": n, "bytes": size} for state, n, size in counts
+            },
+            "failures": [
+                {"item_id": item, "reason": reason} for item, reason in failures
+            ],
+        }
