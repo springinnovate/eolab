@@ -1143,10 +1143,17 @@ export class MapLayerStackView {
      * @return {boolean} Whether list commands can reach this row.
      */
     #matchesList(layer) {
-        const term = this.search?.value?.trim().toLowerCase();
         const visibleOnly = this.visibleOnly?.getAttribute("aria-pressed") === "true";
-        return (!visibleOnly || layer.visible) && (!term ||
-            [layer.label, layer.group?.label, layer.typeLabel].join(" ").toLowerCase().includes(term));
+        return (!visibleOnly || layer.visible) && this.#matchesSearch(layer);
+    }
+
+    /** Check the Find a layer text separately so a reveal can preserve a matching search.
+     * @param {MapLayerStackSnapshot} layer Retained copy.
+     * @returns {boolean} Whether the layer matches the current text or the field is empty.
+     */
+    #matchesSearch(layer) {
+        const term = this.search?.value?.trim().toLowerCase();
+        return !term || [layer.label, layer.group?.label, layer.typeLabel].join(" ").toLowerCase().includes(term);
     }
 
     /** Update membership cues without rebuilding the list or notifying scientific tools.
@@ -1504,14 +1511,23 @@ export class MapLayerStackView {
         this.#addition = null;
     }
 
-    /** Reveal one specific retained row without changing visibility, order or map bounds.
+    /** Reveal one retained row, clearing only list filters that hide it.
+     * Map visibility, layer order and map bounds stay unchanged.
      * @param {string} key Retained view key, including duplicate and temporal views.
      * @param {boolean} [showActions=false] Expand the layer tools for further editing.
      * @return {void}
      */
     revealLayer(key, showActions = false) {
-        const row = [...this.list.children].find(element => element.dataset.layerKey === key);
+        const row = this.layerRows.get(key)?.row;
         if (!row) return;
+        if (row.hidden) {
+            const layer = this.layers.find(candidate => candidate.key === key);
+            if (!this.#matchesSearch(layer)) this.search.value = "";
+            if (!layer.visible && this.visibleOnly?.getAttribute("aria-pressed") === "true") {
+                this.visibleOnly.setAttribute("aria-pressed", "false");
+            }
+            this.filterRows();
+        }
         if (showActions) this.#toggleDetails(key, true);
         row.scrollIntoView({block: "nearest"});
         row.querySelector('[data-layer-action="reorder"]').focus({preventScroll: true});
