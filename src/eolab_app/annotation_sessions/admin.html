@@ -99,6 +99,47 @@
         <tr><th scope="row">Skipped <small>Excluded from sync totals</small></th><td id="skipped-files"></td><td id="skipped-bytes"></td></tr>
       </tbody>
     </table>
+    <section id="cleanup" class="storage-summary" aria-labelledby="cleanup-title" hidden>
+      <div class="storage-heading">
+        <h2 id="cleanup-title">Catalog cleanup</h2>
+        <span id="cleanup-mode"></span>
+        <small id="cleanup-checked"></small>
+      </div>
+      <div class="cleanup-body">
+        <div class="storage-quantity">
+          <strong id="cleanup-count"></strong><span id="cleanup-space"></span>
+        </div>
+        <p id="cleanup-reason"></p>
+        <small id="cleanup-since"></small>
+        <div class="actions">
+          <button type="button" id="review-cleanup" aria-controls="cleanup-report" aria-expanded="false">Review cleanup</button>
+          <button type="button" id="pause-cleanup" hidden>Pause cleanup</button>
+        </div>
+        <p id="cleanup-message" role="status"></p>
+        <div id="cleanup-report" hidden>
+          <h3>Proposed removals</h3>
+          <p>Automatic cleanup removes Catalog items after two matching scans at least 24 hours apart. Removing more than 10% of the Catalog requires separate approval. Files on the NAS stay in place.</p>
+          <table id="cleanup-items" aria-label="Proposed Catalog removals">
+            <thead><tr><th scope="col">Catalog item</th><th scope="col">Local file or dataset path</th></tr></thead>
+            <tbody id="cleanup-rows"></tbody>
+          </table>
+          <div class="actions" id="cleanup-paging">
+            <button type="button" id="cleanup-prev">Previous</button>
+            <span id="cleanup-range"></span>
+            <button type="button" id="cleanup-next">Next</button>
+          </div>
+          <div class="actions">
+            <button type="button" id="enable-cleanup" class="primary">Enable automatic cleanup</button>
+            <button type="button" id="approve-cleanup" class="danger" hidden></button>
+            <span id="cleanup-approval"></span>
+          </div>
+        </div>
+        <details id="cleanup-history" hidden>
+          <summary>Recent cleanup activity</summary>
+          <ul id="cleanup-events"></ul>
+        </details>
+      </div>
+    </section>
   </section>
   <section id="overview-panel" aria-label="Site overview">
     <h2>Access and sharing</h2>

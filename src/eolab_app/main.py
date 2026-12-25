@@ -83,7 +83,7 @@ from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
 from eolab_app.catalog.copy_files import CatalogCopyFiles
 from eolab_app.catalog.raster_pins import PRIVATE_PIN_LIFETIME_SECONDS, RasterPinCatalog
 from eolab_app.routes.raster_pins import create_raster_pin_router
-from eolab_app.catalog.reconciliation import MissingItemReconciler
+from eolab_app.catalog.reconciliation import MissingItemReconciler, RemovalPlan
 from eolab_app.catalog.scanner import ScanManager
 from eolab_app.catalog.search_counts import number_matched_is_estimated
 from eolab_app.catalog.asset_access import (
@@ -192,7 +192,8 @@ from eolab_app.routes.wms_proxy import create_wms_proxy_router
 from eolab_app.scan_source import verify_scan_source
 from eolab_app.local_data.store import MirrorStore
 from eolab_app.local_data.worker import MirrorWorker
-from eolab_app.routes.local_data import create_local_data_router
+from eolab_app.local_data.review import CleanupReview
+from eolab_app.routes.local_data import LocalReadMiddleware, create_local_data_router
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
     ProcessingWorkerSettings,
@@ -602,15 +603,16 @@ def create_app(
         """
         return await asyncio.to_thread(upload_storage.is_available, identifier, kind)
 
+    raster_publisher = GeoServerRasterPublisher(
+        geoserver_rest_client,
+        app_global_configuration.geoserver_internal_url,
+        scan_root=app_global_configuration.scan_mount_path,
+        local_root=local_data_path,
+    )
     raster_publication = RasterPublicationService(
         raster_catalog,
         mounted_rasters,
-        GeoServerRasterPublisher(
-            geoserver_rest_client,
-            app_global_configuration.geoserver_internal_url,
-            scan_root=app_global_configuration.scan_mount_path,
-            local_root=local_data_path,
-        ),
+        raster_publisher,
         published_rasters,
         request_slots,
         source_access=RasterSourceAccess(
@@ -999,6 +1001,8 @@ def create_app(
         lifespan=lifespan,
     )
     application.add_middleware(BrowserSchedulingMiddleware)
+    if mirror is not None:
+        application.add_middleware(LocalReadMiddleware)
     annotation_sessions = AnnotationSessionStore(
         layer_capacity=app_global_configuration.shared_layer_capacity,
         creation_limit=app_global_configuration.shared_layer_creation_limit,
@@ -1272,6 +1276,26 @@ def create_app(
         await raster_statistics_service.invalidate_temporal_items(item_keys)
         await raster_publication.invalidate_temporal_items(item_keys)
 
+    async def copies_in_use(versions: set[str]) -> bool:
+        """Protect configured stores even before the first render after a restart.
+
+        Args:
+            versions: Proposed local removals from the completed inventory.
+
+        Returns:
+            Whether either renderer still references a proposed version.
+        """
+        return await raster_publisher.uses_local_versions(
+            versions
+        ) or await vector_publisher.uses_local_versions(versions)
+
+    removal_plan = None
+    if mirror is not None:
+        review = CleanupReview(
+            mirror, app_global_configuration.scan_paths_within_mount,
+            app_global_configuration.scan_check_file, copies_in_use,
+        )
+        removal_plan = RemovalPlan(review.begin, review.commit)
     scan_manager = ScanManager(
         app_global_configuration.scan_mount_path,
         tuple(
@@ -1298,12 +1322,14 @@ def create_app(
         )),
         items_updated=catalog_items_updated,
         scan_completed=mirror.scan_completed if mirror is not None else None,
+        removal_plan=removal_plan,
         verify_source=verify_source,
         catalog_changes=access_rules.writing,
         reconciler=MissingItemReconciler(
             app_global_configuration.scan_mount_path,
             catalog_database,
             app_global_configuration.scan_batch_size,
+            review=removal_plan,
             page_size=app_global_configuration.scan_reconciliation_page_size,
             concurrency=(
                 app_global_configuration.scan_reconciliation_concurrency

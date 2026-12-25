@@ -7,14 +7,17 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
+from psycopg.rows import dict_row
 
 from eolab_app.catalog.asset_access import get_asset_source_href
 from eolab_app.local_data.datasets import CopyTotals, observation_paths
 from eolab_app.mounted_data import COPY_KEY, LocalDataset
 from eolab_app.raster.catalog_contract import MOUNTED_GEOTIFF_COLLECTION_ID
 from eolab_app.raster.local_data import LocalGeoTiff
+from eolab_infrastructure.local_reads import receipt_directory
 
 _COLLECTION = MOUNTED_GEOTIFF_COLLECTION_ID
 _UPSERT = """
@@ -95,6 +98,18 @@ class MirrorStore:
     mount: Path
     root: Path
     conninfo: str = ""
+
+    @staticmethod
+    def owner(db: psycopg.Connection) -> UUID:
+        """Identify this Catalog across application and worker restarts.
+
+        Args:
+            db: Deployment's PostgreSQL session.
+
+        Returns:
+            Persistent deployment identifier used for shared volume claims.
+        """
+        return db.execute("SELECT owner_id FROM eolab_local.cleanup").fetchone()[0]
 
     def prioritize_copy(self, item_id: str, version: str) -> None:
         """Move a waiting version ahead of ordinary copies without changing its retry time.
@@ -195,6 +210,7 @@ class MirrorStore:
             repair: Recover state from local files during worker resync.
         """
         changes = []
+        owner = self.owner(db) if repair else None
         for collection, item_id, assets, queued in rows:
             for key, asset in assets.items():
                 if not isinstance(asset, dict):
@@ -205,6 +221,11 @@ class MirrorStore:
                 if version is None or version.source.as_uri() != get_asset_source_href(asset):
                     continue
                 ready = complete_copy(version, self.root) if repair else None
+                if ready and owner and not (
+                    receipt_directory(self.root, version.key) / owner.hex
+                ).is_file():
+                    # The worker registers a peer's copy under the same lock as deletion.
+                    ready = None
                 known_files = len(version.files) if isinstance(version, LocalDataset) else 1
                 changes.append(
                     (
@@ -251,6 +272,68 @@ class MirrorStore:
         with psycopg.connect(self.conninfo) as db:
             db.execute("UPDATE eolab_local.progress SET resync_requested = true")
 
+    def cleanup_report(self, offset: int) -> dict[str, Any]:
+        """Return a bounded page of the current administrator review.
+
+        Args:
+            offset: Zero-based position in the ordered proposed retirements.
+
+        Returns:
+            Report identity and Catalog items with managed relative paths only.
+            Original NAS locations, database identities and receipts stay private.
+        """
+        with psycopg.connect(self.conninfo) as db:
+            token, entries = db.execute(
+                """SELECT review_id, ARRAY(
+                       SELECT candidates->n FROM generate_series(%s::int, %s::int) AS n
+                       WHERE n < jsonb_array_length(candidates))
+                   FROM eolab_local.cleanup WHERE scanning IS NULL""",
+                (offset, offset + 49),
+            ).fetchone() or (None, [])
+        return {
+            "review_id": token,
+            "items": [
+                {"collection": row["collection"], "item": row["item"],
+                 "missing": row["missing"],
+                 "paths": [copy["path"] for copy in row["copies"]]}
+                for row in entries
+            ],
+        }
+
+    def decide_cleanup(self, action: str, review_id: UUID | None) -> bool:
+        """Change the cleanup policy or approve a single current removal set.
+
+        Args:
+            action: Validated administrator action.
+            review_id: Opaque token from the reviewed snapshot. Pausing is unconditional.
+
+        Returns:
+            False for stale reports or an action that does not apply. Changes
+            are audited and never delete files from this request.
+        """
+        with psycopg.connect(self.conninfo) as db:
+            token, scanning, count, total, enabled = db.execute(
+                """SELECT review_id, scanning, jsonb_array_length(candidates),
+                   total, enabled FROM eolab_local.cleanup FOR UPDATE"""
+            ).fetchone()
+            if action != "pause" and (
+                scanning or not token or token != review_id
+                or (action == "approve" and (not enabled or count * 10 <= total))
+            ):
+                return False
+            db.execute(
+                """UPDATE eolab_local.cleanup SET enabled = %s, approved = %s,
+                   reason = %s""",
+                (action != "pause", action == "approve",
+                 "Report only. No Catalog items or local copies will be removed."
+                 if action == "pause" else "Scan folders again to verify the proposed removals."),
+            )
+            db.execute(
+                """INSERT INTO eolab_local.cleanup_history (review_id, action, items)
+                   VALUES (%s, %s, %s)""", (token, action, count),
+            )
+        return True
+
     def status(self) -> dict[str, Any]:
         """Read progress for current items, with path-free failure details.
 
@@ -265,6 +348,19 @@ class MirrorStore:
             last_scan, requested = db.execute(
                 "SELECT last_healthy_scan, resync_requested FROM eolab_local.progress"
             ).fetchone()
+            with db.cursor(row_factory=dict_row) as cursor:
+                cleanup = cursor.execute(
+                    """SELECT enabled, approved, scanning IS NOT NULL AS scanning,
+                       review_id, checked_at, total, first_missing, reason,
+                       jsonb_array_length(candidates) AS items, files, size_bytes,
+                       (SELECT count(*) FROM eolab_local.retired) AS queued,
+                       (SELECT min(blocked) FROM eolab_local.retired) AS blocked
+                       FROM eolab_local.cleanup"""
+                ).fetchone()
+                cleanup["history"] = cursor.execute(
+                    """SELECT recorded_at, action, items, files, size_bytes
+                       FROM eolab_local.cleanup_history ORDER BY id DESC LIMIT 5"""
+                ).fetchall()
             counts = db.execute(
                 """SELECT state, sum(file_count)::bigint, sum(size_bytes)::bigint FROM (
                        SELECT DISTINCT ON (t.version) t.state, t.file_count, t.size_bytes
@@ -286,6 +382,7 @@ class MirrorStore:
         except OSError:
             disk = None
         return {
+            "cleanup": cleanup,
             "last_healthy_scan": last_scan,
             "resync_requested": requested,
             "disk_bytes": disk,

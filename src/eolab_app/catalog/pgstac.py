@@ -278,22 +278,8 @@ class PgStacCatalogDatabase:
             psycopg.Error: If deletion fails. The context manager rolls the
                 transaction back before propagating the failure.
         """
-        removed = 0
         async with await psycopg.AsyncConnection.connect() as connection:
-            for item_keys in item_batches:
-                collections, item_ids = zip(*item_keys, strict=True)
-                cursor = await connection.execute(
-                    """
-                    DELETE FROM pgstac.items AS item
-                    USING unnest(%s::text[], %s::text[])
-                        AS stale(collection, id)
-                    WHERE item.collection = stale.collection
-                      AND item.id = stale.id
-                    """,
-                    (list(collections), list(item_ids)),
-                )
-                removed += cursor.rowcount
-        return removed
+            return await delete_catalog_batches(connection, item_batches)
 
     async def invalidate_search_count_cache(self) -> None:
         """Discard cached Item Search counts after a scan.
@@ -394,3 +380,36 @@ def catalog_item_source(
             f"{collection}/{item_id} is missing required source Assets"
         ) from error
     return CatalogItemSource(collection, item_id, asset_hrefs, descriptor)
+
+
+async def delete_catalog_batches(
+    connection: psycopg.AsyncConnection,
+    item_batches: Iterable[list[tuple[str, str]]],
+) -> int:
+    """Retire exact Catalog keys in the caller's transaction.
+
+    Args:
+        connection: Session owning the reconciliation or approved removal.
+        item_batches: Bounded groups of verified Collection and Item identifiers.
+
+    Returns:
+        Count of Catalog rows removed.
+
+    Raises:
+        psycopg.Error: The caller must roll back this removal.
+    """
+    removed = 0
+    for item_keys in item_batches:
+        collections, item_ids = zip(*item_keys, strict=True)
+        cursor = await connection.execute(
+            """
+            DELETE FROM pgstac.items AS item
+            USING unnest(%s::text[], %s::text[])
+                AS stale(collection, id)
+            WHERE item.collection = stale.collection
+              AND item.id = stale.id
+            """,
+            (list(collections), list(item_ids)),
+        )
+        removed += cursor.rowcount
+    return removed

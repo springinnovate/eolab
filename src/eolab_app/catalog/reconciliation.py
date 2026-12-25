@@ -4,11 +4,12 @@ import asyncio
 import json
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable
+from dataclasses import dataclass, field
 from itertools import batched
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from eolab_app.catalog.collections import SCAN_COLLECTION_IDENTIFIERS
+from eolab_app.catalog.collections import SCAN_COLLECTION_IDENTIFIERS, TEMPORAL_COLLECTION_ID
 from eolab_app.catalog.models import CatalogItemSource, ReconciliationStatus
 from eolab_app.catalog.ports import CatalogDatabase
 from eolab_app.catalog.descriptors import source_path_from_relative
@@ -16,6 +17,33 @@ from eolab_app.catalog.descriptors import source_path_from_relative
 DEFAULT_RECONCILIATION_PAGE_SIZE = 500
 DEFAULT_RECONCILIATION_CONCURRENCY = 8
 DEFAULT_RECONCILIATION_SPOOL_MEMORY_BYTES = 1024 * 1024
+
+
+@dataclass
+class RemovalPlan:
+    """Combine all proposed retirements before making any destructive change.
+
+    Attributes:
+        begin: Suspend outstanding work and identify the source before discovery.
+        commit: Review the complete proposal after the scan succeeded. Return the
+            keys actually retired for invalidation of dependent readers.
+        missing: Missing mounted Items verified during reconciliation.
+        replaced: Superseded descriptor or temporal ownership.
+        temporal: Temporal descriptors mapped to their newly published Item IDs.
+    """
+
+    begin: Callable[[], Awaitable[None]]
+    commit: Callable[["RemovalPlan"], Awaitable[tuple[tuple[str, str], ...]]]
+    missing: set[tuple[str, str]] = field(default_factory=set)
+    replaced: set[tuple[str, str]] = field(default_factory=set)
+    temporal: dict[str, str] = field(default_factory=dict)
+
+    async def start(self) -> None:
+        """Discard the previous scan's observations before taking a new inventory."""
+        self.missing.clear()
+        self.replaced.clear()
+        self.temporal.clear()
+        await self.begin()
 
 
 class MissingItemReconciler:
@@ -30,6 +58,7 @@ class MissingItemReconciler:
         page_size: int = DEFAULT_RECONCILIATION_PAGE_SIZE,
         concurrency: int = DEFAULT_RECONCILIATION_CONCURRENCY,
         spool_memory_bytes: int = DEFAULT_RECONCILIATION_SPOOL_MEMORY_BYTES,
+        review: RemovalPlan | None = None,
     ) -> None:
         """Configure missing-Item reconciliation.
 
@@ -41,6 +70,7 @@ class MissingItemReconciler:
             concurrency: Maximum simultaneous mounted-file checks.
             spool_memory_bytes: Missing-key bytes retained in memory before
                 spilling to a temporary file.
+            review: Collect retirements for review in a protected local deployment.
 
         """
         self.source_root = source_root
@@ -49,6 +79,7 @@ class MissingItemReconciler:
         self.page_size = page_size
         self.concurrency = concurrency
         self.spool_memory_bytes = spool_memory_bytes
+        self.review = review
 
     async def reconcile(
         self,
@@ -63,7 +94,7 @@ class MissingItemReconciler:
         Args:
             status: Mutable reconciliation progress owned by the active scan.
             protected_paths: Failed descriptor/directory paths whose records remain.
-            source_paths: Current scan directories; other descriptor records remain.
+            source_paths: Current scan directories. Records outside them remain.
             verify_source: Optional share check immediately before deletion.
 
         Returns:
@@ -107,6 +138,10 @@ class MissingItemReconciler:
                             strict=True,
                         ):
                             status.checked += 1
+                            if self.review and item.collection == TEMPORAL_COLLECTION_ID:
+                                current = self.review.temporal.get(item.asset_hrefs[0])
+                                if current is not None and current != item.item_id:
+                                    self.review.replaced.add((item.collection, item.item_id))
                             if is_missing:
                                 status.missing += 1
                                 missing_items.write(json.dumps([
@@ -125,11 +160,14 @@ class MissingItemReconciler:
 
                 if verify_source is not None:
                     await verify_source()
-                status.state = "deleting"
                 missing_items.seek(0)
-                status.removed = await self.catalog_database.delete_item_batches(
-                    missing_item_batches(missing_items, self.item_batch_size)
-                )
+                batches = missing_item_batches(missing_items, self.item_batch_size)
+                if self.review is not None:
+                    for batch in batches:
+                        self.review.missing.update(batch)
+                else:
+                    status.state = "deleting"
+                    status.removed = await self.catalog_database.delete_item_batches(batches)
             status.state = "completed"
         except Exception as error:
             status.state = "failed"
@@ -197,9 +235,20 @@ def catalog_item_is_missing(
                 f"{item.collection}/{item.item_id} has an Asset outside the scan mount"
             )
         relative_path = Path(asset_uri_path[len(mount_uri_path) + 1 :])
+        candidate = resolved_source_root / relative_path
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            raise ValueError("Invalid mounted source path")
+        if any(candidate.is_relative_to(path.resolve()) for path in protected_paths):
+            return False
+        if source_paths and not any(
+            candidate.is_relative_to(path.resolve()) for path in source_paths
+        ):
+            return False
         try:
             source_path = (source_root / relative_path).resolve(strict=True)
         except FileNotFoundError:
+            if candidate.resolve() != candidate:
+                raise OSError("A missing source passes through a symbolic link")
             is_missing = True
             continue
         if not source_path.is_relative_to(resolved_source_root) or not (

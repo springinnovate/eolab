@@ -99,7 +99,7 @@ def stage_dataset(
     root: Path,
     directories: tuple[Path, ...],
     command: list[str],
-) -> CopyTotals:
+) -> tuple[CopyTotals, dict[Path, str | None]]:
     """Copy exactly the admitted members and reuse unchanged files by hard link.
 
     Args:
@@ -110,7 +110,8 @@ def stage_dataset(
         command: Worker rsync command including any bandwidth limit.
 
     Returns:
-        File count and logical bytes in the complete publication.
+        File and byte totals plus the exact published paths. Only objects this
+        transfer created are eligible for removal with their last hard link.
 
     Raises:
         OSError: Storage is unsafe, unavailable or incomplete.
@@ -131,9 +132,11 @@ def stage_dataset(
     objects = root / "objects"
     require_directory(objects)
     missing = {}
+    members: dict[Path, str | None] = {}
     for name, identity in files.items():
         address = json.dumps([(parent / name).as_uri(), identity.to_catalog()])
         key = hashlib.sha256(address.encode()).hexdigest()
+        published = version.directory(root) / name
         shard = objects / key[:2]
         require_directory(shard)
         shared = shard / key
@@ -146,8 +149,10 @@ def stage_dataset(
         if status and status.st_size == identity.size_bytes:
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             os.link(shared, stage / name)
+            members[published] = None
         else:
             missing[name] = shared
+            members[published] = key
 
     if missing:
         subprocess.run(
@@ -163,4 +168,4 @@ def stage_dataset(
         # A corrupt object can be replaced without changing any active file handle.
         shared.unlink(missing_ok=True)
         os.link(path, shared)
-    return CopyTotals(len(files), sum(identity.size_bytes for identity in files.values()))
+    return CopyTotals(len(files), sum(identity.size_bytes for identity in files.values())), members

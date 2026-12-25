@@ -141,6 +141,15 @@ function start() {
   window.addEventListener('pageshow', event => {
     if (event.persisted) updateStoragePolling();
   });
+  control('review-cleanup').addEventListener('click', () => {
+    if (control('cleanup-report').hidden) reviewCleanup(0);
+    else closeReview();
+  });
+  control('cleanup-next').addEventListener('click', () => reviewCleanup(reviewOffset + 50));
+  control('cleanup-prev').addEventListener('click', () => reviewCleanup(reviewOffset - 50));
+  for (const action of ['enable', 'pause', 'approve']) {
+    control(action + '-cleanup').addEventListener('click', () => decideCleanup(action));
+  }
   control('toggle-failures').addEventListener('click', () => showFailures(control('failure-row').hidden));
   control('review-failures').addEventListener('click', () => showFailures(true));
   control('refresh').addEventListener('click', () => {
@@ -156,8 +165,8 @@ function start() {
 /** Call an existing admin endpoint using the browser's credentials and same-origin write header.
  * @param {string} path Site-relative admin API URL.
  * @param {string} [method] HTTP method.
- * @param {object} [payload] JSON fields for key issuance or password reset.
- * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|string[]|{block:string}|{editToken:string}|null>} List, one-time credential or empty result.
+ * @param {object} [payload] JSON fields for admin writes.
+ * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|string[]|{block:string}|{editToken:string}|null>} List, one-time credential or empty result.
  * @throws {Error} When the server or connection rejects the request.
  */
 async function request(path, method = 'GET', payload) {
@@ -339,6 +348,7 @@ async function refresh(name, message = '') {
 /**
  * @typedef {object} StorageStatus
  * @property {Partial<Record<'ready'|'pending'|'copying'|'failed'|'skipped',TransferTotal>>} transfers Current Catalog totals. Empty states are omitted.
+ * @property {CleanupStatus} cleanup Current removal proposal and recent activity.
  * @property {DiskBytes|null} disk_bytes Whole filesystem, including other deployments.
  * @property {string|null} last_healthy_scan Time the last successful Catalog scan ended.
  * @property {boolean} resync_requested Whether the worker still needs to pick up a resync.
@@ -395,6 +405,7 @@ function updateStorageView() {
   control('view-storage').hidden = !overview;
   control('review-failures').hidden = !overview || control('toggle-failures').hidden;
   control('scan-summary').hidden = overview;
+  control('cleanup').hidden = overview || !cleanup || control('storage-data').hidden;
   control('transfers').hidden = overview || control('storage-data').hidden;
 }
 
@@ -443,6 +454,179 @@ function showTransfers(transfers, scan) {
   }
 }
 
+/** @typedef {{review_id:string, items:{collection:string, item:string, missing:boolean, paths:string[]}[]}} CleanupReport */
+/** @typedef {{recorded_at:string, action:string, files:number, size_bytes:number, items:number}} CleanupEvent */
+/**
+ * @typedef {object} CleanupStatus
+ * @property {boolean} enabled Whether the worker may release retired versions.
+ * @property {boolean} scanning Whether the last scan still needs to complete.
+ * @property {boolean} approved Whether a bulk removal has explicit approval.
+ * @property {string|null} review_id Identity of this exact proposal.
+ * @property {number} items Catalog entries proposed for removal.
+ * @property {number} total All scanner-owned items.
+ * @property {number} files Managed files in the proposal.
+ * @property {number} size_bytes Estimated reclaimable bytes.
+ * @property {number} queued Retirements waiting for the worker.
+ * @property {string|null} checked_at Most recent verified scan.
+ * @property {string|null} first_missing First matching scan.
+ * @property {string|null} reason Current scan or approval restriction.
+ * @property {string|null} blocked File removal retry explanation.
+ * @property {CleanupEvent[]} history Recent administrator and worker actions.
+ */
+/** @type {CleanupStatus|null} */
+let cleanup = null;
+let reviewOffset = 0;
+let savingDecision = false;
+const cleanupPath = '/api/admin/local-data/cleanup';
+
+/** Display a scan or activity timestamp using the administration page time zone.
+ * @param {string} instant Server timestamp.
+ * @returns {string} Date and minute in UTC.
+ */
+function storageTime(instant) {
+  return new Date(instant).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+}
+
+/** Describe an audited decision or its outcome without exposing source locations.
+ * @param {CleanupEvent} event Administrator or worker action.
+ * @returns {HTMLElement} One activity list entry.
+ */
+function cleanupEvent(event) {
+  const descriptions = {
+    enable: 'Enabled automatic cleanup',
+    pause: 'Paused cleanup',
+    approve: 'Approved removal of ' + amount(event.items, 'Catalog item'),
+    retired: 'Removed ' + amount(event.items, 'Catalog item'),
+    shared: 'Kept a copy used by another site',
+    scope_changed: 'Kept a copy because the source or scan folders changed',
+    cancelled: 'Kept a copy because its source or Catalog item returned',
+    removed: 'Removed ' + amount(event.files, 'file') + ' and freed ' + storageSize(event.size_bytes),
+  };
+  return element('li', storageTime(event.recorded_at) + ' · ' + descriptions[event.action]);
+}
+
+/** Close the review so stale or partially loaded records cannot be approved.
+ * @returns {void}
+ */
+function closeReview() {
+  control('cleanup-report').hidden = true;
+  control('cleanup-rows').replaceChildren();
+  control('review-cleanup').setAttribute('aria-expanded', 'false');
+  control('review-cleanup').textContent = 'Review cleanup';
+}
+
+/** Render availability and invalidate a review when the server changes its identity.
+ * @param {CleanupStatus|null} status Status from the last successful read, or null on failure.
+ * @returns {void}
+ */
+function showCleanup(status) {
+  if (!status || status.scanning || status.review_id !== cleanup?.review_id ||
+      status.enabled !== cleanup?.enabled || status.approved !== cleanup?.approved) {
+    if (cleanup && !control('cleanup-report').hidden) {
+      control('cleanup-message').textContent = 'The report changed. Review the latest scan.';
+    }
+    closeReview();
+  }
+  cleanup = status;
+  if (!status) return;
+  const badge = control('cleanup-mode');
+  badge.textContent = status.enabled ? 'Automatic' : 'Report only';
+  badge.className = status.enabled ? 'active' : 'inactive';
+  control('cleanup-checked').textContent = status.checked_at
+    ? 'Source checked ' + storageTime(status.checked_at) : 'Source not checked yet';
+  control('cleanup-count').textContent = amount(status.items, 'Catalog item');
+  control('cleanup-space').textContent = 'proposed for removal · ' + amount(status.files, 'local file') +
+    ' · ' + storageSize(status.size_bytes) + ' recoverable';
+  control('cleanup-since').textContent = status.first_missing
+    ? 'First matching scan ' + storageTime(status.first_missing) : '';
+  const reason = status.reason || (!status.checked_at ? 'Run Scan folders to create the first report.' : '');
+  control('cleanup-reason').textContent = [reason, status.queued && status.queued + (status.queued === 1 ? ' copy' : ' copies') +
+    ' awaiting cleanup.', status.blocked].filter(Boolean).join(' ');
+  control('review-cleanup').disabled = !status.review_id || status.scanning || savingDecision;
+  control('pause-cleanup').hidden = !status.enabled;
+  control('pause-cleanup').disabled = savingDecision;
+  control('cleanup-history').hidden = !status.history.length;
+  control('cleanup-events').replaceChildren(...status.history.map(cleanupEvent));
+}
+
+/** Fetch one bounded page of the selected report before offering a decision.
+ * @param {number} offset First item to show.
+ * @returns {Promise<void>} Settles after review or a request to refresh.
+ */
+async function reviewCleanup(offset) {
+  const snapshot = cleanup;
+  if (!snapshot?.review_id || snapshot.scanning || savingDecision) return;
+  const message = control('cleanup-message');
+  closeReview();
+  message.textContent = 'Loading cleanup report…';
+  control('review-cleanup').disabled = true;
+  try {
+    const page = await request(cleanupPath + '?offset=' + offset);
+    if (!cleanup || cleanup.scanning || page.review_id !== snapshot.review_id ||
+        page.review_id !== cleanup.review_id || cleanup.enabled !== snapshot.enabled ||
+        cleanup.approved !== snapshot.approved) {
+      message.textContent = 'The report changed. Choose Refresh and review the latest scan.';
+      return;
+    }
+    reviewOffset = offset;
+    control('cleanup-rows').replaceChildren(...page.items.map(entry => {
+      const row = element('tr');
+      const item = element('th', entry.item);
+      item.setAttribute('scope', 'row');
+      item.append(element('small', entry.collection), element('small', entry.missing ? 'Missing source' : 'Replaced item'));
+      const paths = element('td', entry.paths.length ? '' : 'No managed copy');
+      for (const path of entry.paths) paths.append(element('code', path));
+      row.append(item, paths);
+      return row;
+    }));
+    const end = offset + page.items.length;
+    control('cleanup-items').hidden = !cleanup.items;
+    control('cleanup-paging').hidden = cleanup.items <= 50;
+    control('cleanup-range').textContent = (offset + 1) + '–' + end + ' of ' + cleanup.items;
+    control('cleanup-prev').disabled = !offset;
+    control('cleanup-next').disabled = end >= cleanup.items;
+    control('enable-cleanup').hidden = cleanup.enabled;
+    const large = cleanup.items * 10 > cleanup.total;
+    control('approve-cleanup').hidden = !cleanup.enabled || !large || cleanup.approved;
+    control('approve-cleanup').textContent = 'Approve removal of ' + amount(cleanup.items, 'Catalog item');
+    control('cleanup-approval').textContent = cleanup.approved ? 'Approved for the next matching scan.'
+      : !cleanup.items ? 'No removals proposed.'
+      : large && !cleanup.enabled ? 'These removals will still need approval.'
+      : large ? 'Approval applies to the entire report.' : '';
+    control('cleanup-report').hidden = false;
+    control('review-cleanup').setAttribute('aria-expanded', 'true');
+    control('review-cleanup').textContent = 'Close report';
+    message.textContent = '';
+  } catch (error) {
+    message.textContent = error.message + ' Choose Refresh to try again.';
+  } finally {
+    control('review-cleanup').disabled = !cleanup?.review_id || cleanup.scanning || savingDecision;
+  }
+}
+
+/** Submit an administrator decision and refresh the authoritative storage snapshot.
+ * @param {'enable'|'approve'|'pause'} action Decision for the displayed report.
+ * @returns {Promise<void>} Settles after refreshing or reporting a rejected decision.
+ */
+async function decideCleanup(action) {
+  if (!cleanup || savingDecision || (action !== 'pause' && control('cleanup-report').hidden)) return;
+  savingDecision = true;
+  const message = control('cleanup-message');
+  closeReview();
+  showCleanup(cleanup);
+  message.textContent = 'Saving cleanup settings…';
+  try {
+    await request(cleanupPath, 'POST', {action, review_id: cleanup.review_id});
+    message.textContent = action === 'pause' ? 'Cleanup paused.' : 'Saved. Scan folders again to verify removals.';
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    savingDecision = false;
+    pauseStorage();
+    updateStoragePolling();
+  }
+}
+
 /** Show this site's queue alongside its last scan, recent failures and shared disk usage.
  * @param {StorageStatus} status Current deployment's protected snapshot.
  * @returns {void}
@@ -450,9 +634,10 @@ function showTransfers(transfers, scan) {
 function showStorage(status) {
   const {transfers, disk_bytes: disk, failures, last_healthy_scan: scan} = status;
   showTransfers(transfers, scan);
+  showCleanup(status.cleanup);
   showDiskUsage(disk);
   control('last-scan').textContent = scan
-    ? new Date(scan).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : 'None recorded';
+    ? storageTime(scan) : 'None recorded';
   control('resync').textContent = status.resync_requested ? 'Resync queued' : 'No resync queued';
 
   const failed = transfers.failed?.files ?? 0;
@@ -527,6 +712,7 @@ async function refreshStorage() {
       // The app only registers the status route when local storage is configured.
       const disabled = response.status === 404;
       retry = false;
+      showCleanup(null);
       data.hidden = true;
       control('sync-state').hidden = true;
       control('storage-updated').textContent = '';
@@ -544,6 +730,7 @@ async function refreshStorage() {
   } catch {
     if (read.signal.aborted) return;
     control('sync-state').hidden = true;
+    showCleanup(null);
     message.classList.add('warning');
     message.textContent = 'Couldn’t refresh local storage. ' +
       (data.hidden ? '' : 'Figures may be out of date. ') + 'Choose Refresh to try again.';

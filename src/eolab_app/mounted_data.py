@@ -10,6 +10,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from eolab_app.raster.source_identity import RasterSourceIdentity
+from eolab_infrastructure.local_reads import retain_local_copy
 
 COPY_KEY = "eolab:local-files"
 # Compose mounts an empty volume here when local storage is disabled.
@@ -190,6 +191,7 @@ class LocalDataset:
         """
         directory = self.directory(root)
         try:
+            retain_local_copy(root, self.key)
             if directory.resolve(strict=True) != directory:
                 return None
             for name, identity in self.files:
