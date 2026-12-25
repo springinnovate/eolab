@@ -11,6 +11,7 @@ from eolab_app.catalog_selection import (
     SelectionUnavailableError,
 )
 from eolab_app.mounted_data import LOCAL_DATA_MOUNT
+from eolab_infrastructure.local_reads import local_reads
 from eolab_app.vector.parcel_models import (
     ParcelIdInput,
     ParcelIdValidation,
@@ -91,6 +92,7 @@ class ParcelLookupResult(BaseModel):
         return self
 
 
+@local_reads()
 def lookup_catalog_parcel(inputs: ParcelLookupInput) -> ParcelLookupResult:
     """Find one original typed parcel ID through the registered native operation.
 
@@ -136,6 +138,7 @@ async def _lookup_catalog_parcel(inputs: ParcelLookupInput) -> ParcelLookupResul
     return ParcelLookupResult(found=found)
 
 
+@local_reads()
 def validate_catalog_parcel_ids(inputs: ParcelIdInput) -> ParcelIdResult:
     """Validate every original parcel ID through the registered native operation.
 
@@ -181,6 +184,7 @@ async def _validate_catalog_parcel_ids(inputs: ParcelIdInput) -> ParcelIdResult:
     return ParcelIdResult(validation=validation)
 
 
+@local_reads()
 def read_catalog_parcel_rows(inputs: ParcelRowsInput) -> ParcelRowsResult:
     """Read a filtered parcel page through the registered native operation.
 
