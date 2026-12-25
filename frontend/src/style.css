@@ -8710,9 +8710,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     }
     & .paired-bin-layout:has(#paired-bin-inspector:not([hidden])) {
       display: grid; grid-template-columns: minmax(0, 1fr) clamp(232px, 34%, 346px);
-      gap: 16px; align-items: center;
+      gap: 16px; align-items: start;
     }
-    & .paired-histogram-frame { width: 100%; max-width: 548px; margin: auto; }
+    & .paired-histogram-frame { width: 100%; max-width: 548px; margin-inline: auto; }
     & #paired-bin-inspector { min-width: 0; align-self: stretch; align-content: center; border-left: 1px solid var(--border-2); padding-left: 16px; }
     & .paired-bin-summary { --swatch-size: 52px; gap: 4px 12px; border: 0; padding: 0 0 12px; grid-template-columns: var(--swatch-size) minmax(0, 1fr); }
     & .paired-bin-quantity { font-size: var(--font-size-ui); }

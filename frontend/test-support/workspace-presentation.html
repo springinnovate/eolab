@@ -738,6 +738,13 @@
       document.getElementById("paired-key-tab").click();
       check(!neighbors.offsetWidth && document.querySelector("#paired-key svg").getBoundingClientRect().width > 100,
         "The expanded key must replace the neighbors without clearing the selected pair");
+      const plotTop = plot.getBoundingClientRect().top - plot.parentElement.getBoundingClientRect().top;
+      const projection = " — Projected SSP2-4.5 20-Year Average, 2081–2100 (CMIP6)";
+      pair.renderMode({...presentation, xLabel: "Global Hottest-Day Temperature (°C)" + projection,
+        yLabel: "Global Dangerous Heat Days per Year (days/year)" + projection});
+      check(plot.getBoundingClientRect().top - plot.parentElement.getBoundingClientRect().top === plotTop,
+        "Keep the plot still when a long layer name wraps in the expanded bin details");
+      pair.renderMode(presentation);
       dock.setDetail(false);
       await settleLayout();
       check(shortcut.offsetWidth && share.textContent === "25.00% of sample" && !neighbors.offsetWidth,
