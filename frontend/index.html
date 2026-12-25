@@ -1983,15 +1983,69 @@
                     <div data-paired-axis="X"><h3><span id="distribution-x-title"></span></h3><svg id="distribution-x" class="raster-histogram-chart"></svg></div>
                     <div data-paired-axis="Y"><h3><span id="distribution-y-title"></span></h3><svg id="distribution-y" class="raster-histogram-chart"></svg></div>
                   </div>
-                  <div class="paired-histogram-frame">
-                <div id="raster-bivariate-sliders" hidden></div>
-                <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
-                  viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
-                  role="group" tabindex="-1" hidden></svg>
+              <div id="paired-sample-count" hidden></div>
+              <div class="paired-bin-layout">
+                <div class="paired-histogram-frame">
+                  <div id="raster-bivariate-sliders" hidden></div>
+                  <svg class="raster-bivariate-histogram" id="raster-bivariate-histogram"
+                    viewBox="0 0 660 620" preserveAspectRatio="xMinYMin meet"
+                    role="group" tabindex="-1" hidden></svg>
+                  <div id="paired-size-key" hidden></div>
+                </div>
+                <div id="paired-bin-inspector" hidden>
+                  <div class="paired-bin-summary">
+                    <span id="paired-swatch" class="paired-swatch" aria-hidden="true"></span>
+                    <div class="paired-bin-quantity"><strong id="paired-pixels"></strong><span id="paired-share"></span></div>
+                    <button type="button" id="expand-nearby-bins" class="histogram-text-action"
+                      aria-label="Nearby bins, expand inspection" aria-controls="paired-neighbors">Nearby bins
+                      <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19 19 5M6 5h13v13"/></svg>
+                    </button>
+                    <div class="paired-bin-ranges">
+                      <div><b>X</b> <span id="raster-bivariate-statistics-x-label"></span> <span id="paired-x-interval"></span></div>
+                      <div><b>Y</b> <span id="raster-bivariate-statistics-y-label"></span> <span id="paired-y-interval"></span></div>
+                    </div>
+                  </div>
+                  <section class="paired-bin-reference" aria-label="Bin details">
+                    <div class="histogram-dimensions" role="tablist" aria-label="Bin comparison">
+                      <button type="button" role="tab" id="paired-key-tab" aria-selected="false" tabindex="-1" aria-controls="paired-key">Color key</button>
+                      <button type="button" role="tab" id="paired-neighbors-tab" aria-selected="true" aria-controls="paired-neighbors">Nearby bins</button>
+                    </div>
+                    <div class="paired-bin-content">
+                      <div id="paired-key" role="tabpanel" aria-labelledby="paired-key-tab" tabindex="0" hidden>
+                        <svg viewBox="0 0 100 100" aria-hidden="true"><use href="#raster-bivariate-legend" width="100" height="100"/></svg>
+                        <div id="paired-key-x"></div>
+                        <div id="paired-key-y"></div>
+                      </div>
+                      <div id="paired-neighbors" role="tabpanel" aria-labelledby="paired-neighbors-tab"></div>
+                    </div>
+                    <p id="paired-bin-width"></p>
+                    <p>Larger squares mean more pixels. Color matches the map at the bin center.</p>
+                  </section>
+                </div>
               </div>
+              <output class="raster-bivariate-histogram-summary"
+                id="raster-bivariate-histogram-summary" aria-live="polite"></output>
               <div class="paired-zoom-actions" id="raster-bivariate-limits"></div>
               <section class="raster-bivariate-style-ranges" id="raster-bivariate-style-ranges" aria-label="Percentiles and colors">
                 <div id="raster-bivariate-panel" hidden>
+                  <div class="raster-bivariate-palette-controls">
+                    <label for="raster-bivariate-palette">
+                      <span>Color combination</span>
+                      <select id="raster-bivariate-palette"></select>
+                    </label>
+                  </div>
+                  <details class="raster-bivariate-color-key">
+                    <summary>Color key</summary>
+                    <figure class="raster-bivariate-legend-figure">
+                      <svg class="raster-bivariate-legend" id="raster-bivariate-legend"
+                        viewBox="0 0 100 100" role="img"></svg>
+                      <figcaption>
+                        <span id="raster-bivariate-legend-x-range"></span>
+                        <span id="raster-bivariate-legend-y-range"></span>
+                      </figcaption>
+                    </figure>
+                    <p class="raster-bivariate-explanation">Different value pairs can share a color.</p>
+                  </details>
                   <fieldset class="raster-percentile-controls raster-bivariate-range" data-paired-axis="X">
                     <legend>Horizontal (X) · <span id="bivariate-x-range-label"></span></legend>
                     <div id="bivariate-x-percentiles"></div>
@@ -2012,34 +2066,10 @@
                     </label>
                     <p id="bivariate-y-range-status" role="status"></p>
                   </fieldset>
-                  <div class="raster-bivariate-palette-controls">
-                    <label for="raster-bivariate-palette">
-                      <span>Color combination</span>
-                      <select id="raster-bivariate-palette"></select>
-                    </label>
-                  </div>
-                  <details class="raster-bivariate-color-key">
-                    <summary>Color key</summary>
-                    <figure class="raster-bivariate-legend-figure">
-                      <svg class="raster-bivariate-legend" id="raster-bivariate-legend"
-                        viewBox="0 0 100 100" role="img"></svg>
-                      <figcaption>
-                        <span id="raster-bivariate-legend-x-range"></span>
-                        <span id="raster-bivariate-legend-y-range"></span>
-                      </figcaption>
-                    </figure>
-                    <p class="raster-bivariate-explanation"></p>
-                  </details>
                 </div>
               </section>
               <p class="raster-histogram-status" id="raster-bivariate-statistics-status"
                 role="status" aria-live="polite" aria-atomic="true"></p>
-              <dl class="raster-bivariate-axis-key" aria-label="Raster axes">
-                <div><dt>Horizontal</dt><dd id="raster-bivariate-statistics-x-label"></dd></div>
-                <div><dt>Vertical</dt><dd id="raster-bivariate-statistics-y-label"></dd></div>
-              </dl>
-              <output class="raster-bivariate-histogram-summary"
-                id="raster-bivariate-histogram-summary" aria-live="polite"></output>
             </section>
             <div id="inspected-style"></div>
           </section>

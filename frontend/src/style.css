@@ -5271,41 +5271,6 @@ article.raster-histogram-summary {
   line-height: 1.4;
 }
 
-.raster-bivariate-axis-key {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-}
-
-.raster-bivariate-axis-key > div {
-  display: grid;
-  grid-template-columns: 126px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 8px;
-}
-
-.raster-bivariate-axis-key dt {
-  color: var(--text-1);
-  font-size: 0.72rem;
-  font-weight: 650;
-}
-
-.raster-bivariate-axis-key dt span {
-  margin-left: 3px;
-  color: var(--text-3);
-  font-size: 0.64rem;
-  font-weight: 400;
-}
-
-.raster-bivariate-axis-key dd {
-  min-width: 0;
-  margin: 0;
-  overflow: hidden;
-  color: var(--text-2);
-  font: 0.68rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  overflow-wrap: anywhere;
-}
-
 #raster-bivariate-statistics-heading,
 .raster-bivariate-histogram-summary {
   overflow-wrap: anywhere;
@@ -5334,8 +5299,8 @@ article.raster-histogram-summary {
 
 /* Keep the native menu and show its current colors even without customizable options. */
 #raster-bivariate-panel .raster-bivariate-palette-controls { width: 100%; align-items: end; }
-#raster-bivariate-panel .raster-bivariate-palette-controls label { flex: 1 1 193px; }
-#raster-bivariate-palette { flex: 1 1 164px; }
+#raster-bivariate-panel .raster-bivariate-palette-controls label { flex: 1 1 193px; font: inherit; }
+#raster-bivariate-palette { flex: 1 1 164px; font-size: var(--font-size-ui); }
 #paired-style-palette { max-width: 100%; }
 .raster-palette-row .raster-palette { flex-basis: 191px; }
 .raster-palette-select { --preview-width: 52px; --preview-height: 18px; }
@@ -5409,9 +5374,11 @@ article.raster-histogram-summary {
 .raster-bivariate-color-key > summary {
   display: list-item;
   cursor: pointer;
-  font-size: 0.75rem;
-  margin-bottom: 8px;
+  font-size: var(--font-size-support);
+  line-height: 24px;
+  color: var(--brand-hover);
 }
+.raster-bivariate-color-key .raster-bivariate-explanation { font-size: var(--font-size-support); }
 
 .raster-bivariate-legend-figure {
   display: grid;
@@ -5421,29 +5388,89 @@ article.raster-histogram-summary {
   margin: 0;
 }
 
-.raster-bivariate-legend {
+.raster-bivariate-legend, #paired-key svg {
   display: block;
   width: 100px;
   height: 100px;
-  border: 1px solid rgb(0 0 0 / 35%);
-  background: #2d2d2d;
+  border: 1px solid var(--border-1);
 }
 
 .raster-bivariate-legend-figure figcaption {
   display: grid;
   gap: 5px;
-  color: var(--text-3);
-  font: 0.64rem/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--text-2);
+  font: 400 var(--font-size-support)/1.35 var(--font-sans);
   overflow-wrap: anywhere;
 }
 
 .raster-bivariate-statistics {
+  --bin-background: #d9dfe1;
   display: grid;
-  gap: 10px;
+  gap: 4px;
   background: var(--surface-2);
   border-color: color-mix(in srgb, var(--brand) 45%, var(--border-2));
+  font-variant-numeric: tabular-nums;
 }
 
+.paired-bin-layout { min-width: 0; }
+.paired-bin-layout:has(#raster-bivariate-histogram[hidden]) { display: none; }
+#paired-sample-count, #paired-size-key, .paired-bin-reference p {
+  font-size: var(--font-size-support); color: var(--text-2);
+}
+#paired-size-key {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  flex-wrap: wrap; padding: 2px 0 5px;
+}
+#paired-size-key span { display: inline-flex; align-items: center; gap: 5px; }
+#paired-size-key span::before, .paired-swatch, #paired-neighbors button::before {
+  content: ""; display: block; width: var(--swatch-size, 14px); aspect-ratio: 1;
+  background: linear-gradient(var(--bin-color, var(--text-2)) 0 0) center / var(--bin-size) var(--bin-size) no-repeat var(--bin-background);
+}
+.paired-swatch, #paired-neighbors button::before {
+  background-image: linear-gradient(var(--bin-color) 0 0), linear-gradient(var(--bin-edge) 0 0);
+  background-size: var(--bin-size) var(--bin-size), calc(var(--bin-size) + 1.2px) calc(var(--bin-size) + 1.2px);
+}
+.paired-bin-summary {
+  --swatch-size: 32px;
+  display: grid; grid-template-columns: var(--swatch-size) minmax(0, 1fr) auto;
+  align-items: center; gap: 0 7px; padding: 5px 0; border-bottom: 1px solid var(--border-2);
+  font-size: var(--font-size-support); line-height: 1.35;
+}
+.paired-swatch { grid-row: 1 / 3; }
+.paired-bin-quantity, .paired-bin-ranges { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 6px; }
+#paired-pixels { font-size: var(--font-size-ui); }
+#paired-share { color: var(--text-2); }
+#expand-nearby-bins { padding: 0; gap: 3px; font-size: var(--font-size-support); min-height: 24px; }
+.paired-bin-ranges { grid-column: 2 / -1; gap: 0 12px; overflow-wrap: anywhere; }
+.paired-bin-ranges b { color: var(--brand-hover); }
+.paired-bin-ranges span:first-of-type, .paired-bin-reference { display: none; }
+#map-inspection[data-detail="true"] .paired-bin-reference { display: block; }
+#map-inspection[data-detail="true"] #expand-nearby-bins,
+#map-inspection[data-detail="true"] .raster-bivariate-statistics:has(#paired-distributions[hidden]):has(#paired-bin-inspector:not([hidden])) .raster-bivariate-color-key { display: none; }
+.paired-bin-reference .histogram-dimensions { gap: 12px; border-bottom: 1px solid var(--border-2); }
+.paired-bin-reference .histogram-dimensions button { height: 30px; }
+.paired-bin-content { display: grid; place-items: center; min-height: 214px; margin: 8px 0; }
+#paired-neighbors {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 68px)); gap: 1px;
+  background: var(--border-2); max-width: 100%;
+}
+#paired-neighbors button {
+  display: grid; align-content: center; justify-items: center; gap: 3px;
+  border: 0; border-radius: 0; min-height: 69px; padding: 3px; color: var(--text-1);
+  background: var(--surface-2); font: 400 var(--font-size-ui)/1.3 var(--font-sans);
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+#paired-neighbors button::before { --swatch-size: 40px; }
+#paired-neighbors button[aria-current="true"] {
+  box-shadow: inset 0 0 0 2px var(--brand); background: var(--surface-selected); font-weight: 600;
+}
+#paired-neighbors button:enabled:hover { background: var(--surface-hover); }
+#paired-neighbors button:disabled { opacity: 1; color: var(--text-3); }
+#paired-neighbors button:disabled::before { background: none; }
+#paired-key { min-width: 0; text-align: center; font-size: var(--font-size-support); overflow-wrap: anywhere; }
+#paired-key svg { width: 155px; height: 155px; margin: 0 auto 7px; }
+.paired-bin-reference p { margin: 4px 0; line-height: 1.35; }
+#paired-bin-width { font-weight: 600; color: var(--text-1); }
 .paired-histogram-frame {
   position: relative;
   container-type: inline-size;
@@ -5474,35 +5501,24 @@ article.raster-histogram-summary {
 }
 .paired-zoom-actions [role="status"]:empty { display: none; }
 .raster-bivariate-histogram {
-  --plot-background: var(--surface-2);
-  --plot-ink: var(--text-1);
-  --plot-guide: var(--brand-hover);
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
 }
 
-.raster-bivariate-histogram.has-dark-plot {
-  --plot-background: var(--text-1);
-  --plot-ink: var(--surface-2);
-  --plot-guide: color-mix(in srgb, var(--brand) 40%, var(--surface-2));
-}
-
 .raster-bivariate-plot {
-  fill: var(--plot-background);
+  fill: var(--bin-background);
   stroke: var(--border-1);
   stroke-width: 1.5px;
 }
 
-.raster-bivariate-grid-line {
-  stroke: var(--plot-ink);
-  stroke-opacity: 0.14;
-  stroke-width: 1px;
+.raster-bivariate-grid {
+  fill: none; stroke: var(--surface-2); stroke-opacity: 0.82; stroke-width: 0.8px;
+  pointer-events: none; vector-effect: non-scaling-stroke;
 }
-
 .raster-bivariate-outlined-square {
-  stroke-width: 1.5px;
+  stroke-width: 1.2px;
   paint-order: stroke fill;
   vector-effect: non-scaling-stroke;
 }
@@ -5529,9 +5545,9 @@ article.raster-histogram-summary {
 }
 
 .raster-bivariate-projection-guide {
-  fill: var(--plot-guide);
+  fill: var(--brand-hover);
   fill-opacity: 0.14;
-  stroke: var(--plot-guide);
+  stroke: var(--brand-hover);
   stroke-width: 1.5px;
   pointer-events: none;
   vector-effect: non-scaling-stroke;
@@ -5547,13 +5563,12 @@ article.raster-histogram-summary {
   vector-effect: non-scaling-stroke;
 }
 
-.raster-bivariate-cell:is(:hover, :focus, .is-hovered, .is-selected, .is-sampled) {
-  outline: 1px solid var(--plot-background);
-  outline-offset: 1px;
-  stroke: var(--plot-ink);
-  stroke-width: 2px;
+.paired-bin-marker, .paired-key-marker {
+  fill: none; stroke: var(--text-1); stroke-width: 1.4px;
+  pointer-events: none; vector-effect: non-scaling-stroke;
+  outline: 1px solid var(--surface-2);
 }
-
+.raster-bivariate-cell:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .raster-bivariate-marginal {
   fill-opacity: 0.9;
   stroke: var(--surface-2);
@@ -5580,7 +5595,7 @@ article.raster-histogram-summary {
 .raster-bivariate-axis-title {
   fill: var(--text-1);
   font-family: var(--font-sans);
-  font-size: 18px;
+  font-size: clamp(17px, 36px - 3.8cqw, 24px);
   font-weight: 650;
 }
 
@@ -6585,7 +6600,6 @@ article.raster-histogram-summary {
 #map-histogram-panel .raster-bivariate-statistics,
 #map-histogram-panel .raster-histogram { grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; border: 0; background: transparent; }
 #map-histogram-panel .raster-histogram-body { overflow: visible; padding: 0; }
-#map-histogram-panel .raster-bivariate-axis-key { margin: 6px 0; }
 .raster-bivariate-controls { min-width: 0; }
 .raster-bivariate-controls label {
   display: inline-flex;
@@ -8273,6 +8287,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app .map-layer-visibility-actions button { padding: 0 3px; font-size: var(--font-size-support); }
 #app .map-tools-header { min-height: 36px; padding: 2px 5px; background: var(--surface-3); }
 #expand-inspection { margin-left: auto; padding: 0 6px; }
+#map-inspection[data-active-tool="histogram"]:has(#raster-bivariate-statistics:not([hidden])) #expand-inspection::after {
+  content: attr(aria-label); font-size: var(--font-size-support); white-space: nowrap;
+}
 #app #toggle-map-inspection-dock span { display: none; }
 #app #map-inspection :is(#placement-style,#inspected-style):empty { display: none; }
 #map-inspection #layer-style-editor {
@@ -8719,8 +8736,50 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     transition: background-color 100ms ease-out, color 100ms ease-out;
   }
 }
-#map-histogram-panel:has(#compare-paired[data-comparing="true"]) :is(.paired-histogram-frame, #raster-bivariate-limits, #raster-bivariate-zoom) { display: none; }
+#map-histogram-panel:has(#compare-paired[data-comparing="true"]) :is(.paired-bin-layout, #raster-bivariate-limits, #raster-bivariate-zoom) { display: none; }
 #map-inspection[data-detail="true"] :is(#map-histogram-panel,#histogram-placement-page) { width: min(100%, 1120px); margin-inline: auto; }
+@container histogram-panel (min-width: 620px) {
+  #map-inspection[data-detail="true"] {
+    & #histogram-result-controls:has(#raster-bivariate-axes:not([hidden])) {
+      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: start; gap: 4px 18px;
+      & #histogram-area-picker { grid-area: 1 / 1; margin: 0; }
+      & #raster-sampling-editor { grid-area: 2 / 1; }
+      & #raster-bivariate-axes { grid-area: 1 / 2 / 4 / 3; margin: 0; border: 0; padding-top: 0; }
+      & .raster-bivariate-palette-controls { gap: 3px; margin: 0; }
+      & [data-paired-axis] { grid-template-columns: 54px minmax(0, 1fr); }
+    }
+    & .paired-bin-layout:has(#paired-bin-inspector:not([hidden])) {
+      display: grid; grid-template-columns: minmax(0, 1fr) clamp(232px, 34%, 346px);
+      gap: 16px; align-items: start;
+    }
+    & .paired-histogram-frame { width: 100%; max-width: 548px; margin-inline: auto; }
+    & #paired-bin-inspector { min-width: 0; align-self: stretch; align-content: center; border-left: 1px solid var(--border-2); padding-left: 16px; }
+    & .paired-bin-summary { --swatch-size: 52px; gap: 4px 12px; border: 0; padding: 0 0 12px; grid-template-columns: var(--swatch-size) minmax(0, 1fr); }
+    & .paired-bin-quantity { font-size: var(--font-size-ui); }
+    & #paired-pixels { font-size: 1.14rem; }
+    & .paired-bin-ranges { display: grid; gap: 2px; font-size: var(--font-size-ui); }
+    & .paired-bin-layout:has(#paired-bin-inspector:not([hidden])) ~ #raster-bivariate-limits {
+      width: calc(100% - clamp(232px, 34%, 346px) - 16px); justify-content: center; gap: 16px;
+    }
+    & #raster-bivariate-panel { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; }
+    & #raster-bivariate-panel > :is(.raster-bivariate-palette-controls, .raster-bivariate-color-key) {
+      grid-column: 1 / -1; justify-self: start; max-width: 450px;
+    }
+  }
+}
+@container histogram-panel (min-width: 800px) {
+  #map-inspection[data-detail="true"] {
+    & .paired-bin-summary { --swatch-size: 46px; }
+    & .paired-swatch { grid-row: 1; }
+    & .paired-bin-quantity { display: grid; gap: 2px; }
+    & .paired-bin-ranges { grid-column: 1 / -1; margin-top: 8px; gap: 5px; }
+    & .paired-bin-ranges > div { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 4px; align-items: baseline; }
+    & .paired-bin-ranges span:first-of-type { display: inline; font-weight: 600; }
+  }
+}
+@media (pointer: coarse) {
+  #expand-nearby-bins { min-height: 44px; }
+}
 #app #map-inspection #layer-style-editor { font-size: var(--font-size-support); }
 #app #map-inspection #layer-style-editor > .layer-style-header { padding: 1px 0; background: transparent; margin-bottom: 0; }
 #app #map-inspection #layer-style-editor .layer-style-target { margin-bottom: 2px; }

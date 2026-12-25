@@ -1089,6 +1089,12 @@ async function initializeCatalog(
         },
     });
     leafletMap.on("unload", () => histogramAreaPicker.destroy());
+    document.querySelector("#expand-nearby-bins").addEventListener("click", () => {
+        mapInspection.setDetail(true);
+        const nearby = document.querySelector("#paired-neighbors-tab");
+        nearby.click();
+        nearby.focus();
+    });
     // The active comparison owns expansion until the user returns to its histogram.
     for (const id of ["compare-histograms", "compare-paired"]) {
         const compare = document.querySelector("#" + id);
