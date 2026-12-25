@@ -1135,6 +1135,7 @@ async function initializeCatalog(
     };
     mapInspection.subscribeActiveTool(tool => {
         activeSamplingTool = tool;
+        rasterControls.setHistogramActive(tool === "histogram");
         histogramAreaPicker.setActive(histogramHeaders.has(tool) && visitorAvailability.histogramBox);
         updateSamplingControls();
     });
@@ -1668,6 +1669,7 @@ async function initializeCatalog(
             createAnalysisAccessControls(document, id, block => unlockCatalogAccess(block), refreshRasterAccess),
         libraryEntry: isSharedViewer ? null : {
             section: document.querySelector("#planning-tools"),
+            name: document.querySelector("#open-planning strong").textContent,
             keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
         },
     });
@@ -1889,6 +1891,7 @@ async function initializeCatalog(
             return {
                 rasters: layers.filter(layer => layer.capabilities?.modelInput)
                     .map(layer => ({...describeCalculationSource(layer.source, layer.label), visible: layer.visible,
+                        sourceName: layer.sourceName && layer.sourceName + (layer.nameSuffix ?? ""),
                         ...analysisChoice(layer)})),
                 temporalDatasets: temporalDatasets(layers),
                 vectors: getModelVectorSources(),
@@ -1943,6 +1946,7 @@ async function initializeCatalog(
     });
     mapInspection.subscribeActiveTool(tool => models.setActive(tool === "models"));
     models.start();
+    mapInspection.setDataToolSearch(query => models.findToolNames(query), query => modelsView.openLibrarySearch(query));
     mapLayerController.onGroupAction = async id => {
         models.open();
         await models.showRun(id);
@@ -2199,6 +2203,7 @@ async function initializeCatalog(
             histogramAreaPicker.setActive(histogramHeaders.has(activeSamplingTool) && histogramBox);
             updateSamplingControls();
             featureAnalysis?.refresh();
+            mapInspection.filterCommands();
         },
         basemap: basemapControl,
         mapLegend,
@@ -3391,17 +3396,18 @@ async function initializeCatalog(
             });
             return undo;
         },
-        openReference: async (ref, button, action) => {
+        openReference: async (ref, button, action, context) => {
             if (ref.kind === "dataset" && catalogAvailable()) {
                 if (action === "reveal") return sourceActions.reveal(ref);
                 const restoreReading = askPanel.captureReference(button);
-                const item = await catalogItemClient.get({collection: ref.collection, id: ref.id});
-                if (action === "add") return sourceActions.add(item);
-                if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
-                selectCatalogItem(item, null,
-                    () => button.isConnected && askWindow.restore() ? restoreReading() : null, "AskEO", false,
-                    visible => visible ? button.setAttribute("aria-current", "true") : button.removeAttribute("aria-current"));
-                return;
+                const identity = {collection: ref.collection, id: ref.id};
+                if (action === "add") return sourceActions.add(await catalogItemClient.get(identity));
+                return catalogPaneControls.openAfterLookup(context, signal => catalogItemClient.get(identity, signal), item => {
+                    if (!catalogAvailable()) throw new Error("Catalog is unavailable on this map.");
+                    selectCatalogItem(item, null,
+                        () => button.isConnected && askWindow.restore() ? restoreReading() : null, "AskEO", false,
+                        visible => visible ? button.setAttribute("aria-current", "true") : button.removeAttribute("aria-current"));
+                });
             }
             if (ref.kind === "model" && visitorAvailability.runModels) {
                 await models.openRecipeVersion(ref.id, ref.version);

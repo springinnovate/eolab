@@ -403,6 +403,96 @@ test("histogram links identify displayed copies even when names match and the cu
     view.unbind();
 });
 
+test("spatial inspection loads only the single chart and keeps keyboard highlights local", async () => {
+    const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);
+    const requests = [], painted = [];
+    const create = doc.createElement.bind(doc);
+    doc.createElement = tag => {
+        if (tag !== "canvas") return create(tag);
+        const canvas = new FakeRasterControlElement("", doc);
+        canvas.getContext = () => ({
+            createImageData: (w, h) => ({data: new Uint8ClampedArray(w * h * 4)}),
+            putImageData: image => painted.push(image.data.slice()),
+        });
+        return canvas;
+    };
+    view.bind({onLoadHistogramPattern: (sample, bins, signal) => {
+        const request = {...Promise.withResolvers(), sample, bins, signal};
+        requests.push(request);
+        return request.promise;
+    }});
+    const histogram = {counts: [1, 0, 2], edges: [-0.5, 1.5, 3.5, 4.5], integerBinWidth: 2};
+    const statistics = {...RASTER_STATISTICS, histogram, sampleWidth: 2, sampleHeight: 2,
+        sampledPixelCount: 4, validSampleCount: 3, sampleMinimum: 0, sampleMaximum: 4, estimated: false};
+    const first = {key:"first", label:"Rain", automatic:true, state:"ready", counts:histogram.counts,
+        statistics, style:DEFAULT_RASTER_STYLE, valueUnit:"mm"};
+    const second = {...first, key:"second", label:"Other rain", statistics:{...statistics}};
+    view.inspectHistogram(first);
+    view.renderLayerHistograms([first, second], first.key);
+    const {root, chart, pattern, redraw} = view.summaryCards.get(first.key);
+    assert.equal(root.children.indexOf(pattern.toggle), root.children.indexOf(chart) + 1);
+    assert.equal(pattern.checkbox.checked, false);
+    assert.equal(view.summaryCards.get(second.key).pattern.toggle.hidden, true);
+    assert.equal(requests.length, 0);
+    pattern.checkbox.checked = true;
+    pattern.checkbox.dispatchEvent(new Event("change"));
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].sample, statistics);
+    assert.equal(requests[0].bins, histogram);
+    view.compare.click();
+    assert.equal(requests[0].signal.aborted, true);
+    assert.equal(pattern.toggle.hidden, true);
+    const cells = new Uint8Array([3, 1, 0, 3]);
+    requests[0].resolve(cells);
+    await Promise.resolve();
+    assert.equal(painted.length, 0);
+    view.compare.click();
+    requests[1].reject(new Error("Unavailable"));
+    await Promise.resolve();
+    assert.equal(pattern.action.textContent, "Retry");
+    assert.equal(chart.hidden, false);
+    pattern.action.click();
+    requests[2].resolve(cells);
+    await Promise.resolve();
+    assert.equal(pattern.size.textContent, "Exact · 2 × 2");
+    assert.equal(painted.at(-1)[11], 0, "The excluded pixel is transparent");
+    const bars = () => chart.children.filter(node => node.classList.contains("raster-histogram-bar"));
+    const key = (i, key, shiftKey = false) => {
+        const event = Object.assign(new Event("keydown", {cancelable:true}), {key, shiftKey});
+        Object.defineProperty(event, "target", {value: bars()[i]});
+        chart.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    assert.ok(key(2, "Enter"));
+    assert.equal(pattern.count.textContent, "2 pixels · 66.67%");
+    assert.deepEqual([...painted.at(-1).slice(0, 4)], [207, 0, 95, 255]);
+    assert.notDeepEqual(painted.at(-1).slice(0, 4), painted.at(-1).slice(4, 8));
+    assert.ok(key(2, "ArrowLeft", true));
+    assert.equal(pattern.range.textContent, "2–4 mm");
+    assert.ok(key(1, "ArrowLeft", true));
+    assert.ok(key(0, "Enter"));
+    redraw();
+    assert.equal(pattern.range.textContent, "0–4 mm");
+    assert.equal(pattern.count.textContent, "3 pixels · 100.00%");
+    assert.ok(bars().every(bar => bar.classList.contains("is-pattern-match")));
+    assert.ok(key(0, "Escape"));
+    assert.equal(key(0, "Escape"), false);
+    assert.equal(pattern.action.hidden, true);
+    assert.equal(requests.length, 3);
+    view.setActive(false);
+    view.inspectHistogram(second);
+    assert.equal(pattern.canvas.width, 0);
+    assert.equal(requests.length, 3);
+    view.setActive(true);
+    assert.equal(requests[3].sample, second.statistics);
+    const other = view.summaryCards.get(second.key).pattern;
+    other.checkbox.checked = false;
+    other.checkbox.dispatchEvent(new Event("change"));
+    assert.equal(requests[3].signal.aborted, true);
+    assert.equal(other.panel.hidden, true);
+    view.unbind();
+});
+
 test("the Statistics menu follows each raster, groups equal values, and copies the selected sample value", async t => {
     t.mock.timers.enable({apis: ["setTimeout"]});
     const doc = new FakeRasterControlDocument(), view = new RasterHistogramControlsView(doc);

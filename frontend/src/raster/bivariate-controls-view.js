@@ -242,6 +242,14 @@ export class BivariateRasterControlsView {
             this.#presentDistributions();
         });
         this.axisPicker = requireRasterControl(documentContext, "#raster-bivariate-axes");
+        this.pauseNotice = requireRasterControl(documentContext, "#raster-bivariate-paused");
+        this.pauseMessage = requireRasterControl(documentContext, "#raster-bivariate-pause-message");
+        this.showLayers = requireRasterControl(documentContext, "#show-bivariate-layers");
+        /** Return focus to the 2D tab when showing the layers removes this action. @return {void} */
+        this.resumeComparison = () => {
+            this.handlers.onShowBivariateLayers();
+            this.paired?.focus({preventScroll: true});
+        };
         this.xRaster = requireRasterControl(documentContext, "#raster-bivariate-x");
         this.yRaster = requireRasterControl(documentContext, "#raster-bivariate-y");
         this.axisSignature = null;
@@ -372,6 +380,7 @@ export class BivariateRasterControlsView {
      * Attach bivariate controls and keep the visible tooltip aligned on resize.
      *
      * @param {Object} handlers Viewer-owned mode and request actions.
+     * @param {()=>void} handlers.onShowBivariateLayers Show hidden axis layers and resume the pair.
      * @return {void}
      */
     bind(handlers) {
@@ -382,6 +391,7 @@ export class BivariateRasterControlsView {
             this.#tooltipObserver.observe(this.histogram);
         }
         this.mode.addEventListener("change", this.boundModeChange);
+        this.showLayers.addEventListener("click", this.resumeComparison);
         this.xRaster.addEventListener("change", this.chooseX);
         this.yRaster.addEventListener("change", this.chooseY);
         this.palette.addEventListener("change", this.boundPaletteChange);
@@ -400,6 +410,7 @@ export class BivariateRasterControlsView {
         this.#refreshTooltip = null;
         this.#clearZoom();
         this.mode.removeEventListener("change", this.boundModeChange);
+        this.showLayers.removeEventListener("click", this.resumeComparison);
         this.xRaster.removeEventListener("change", this.chooseX);
         this.yRaster.removeEventListener("change", this.chooseY);
         this.palette.removeEventListener("change", this.boundPaletteChange);
@@ -461,9 +472,10 @@ export class BivariateRasterControlsView {
     }
 
     /**
-     * Offer distinct continuous rasters for comparison and explain unavailable choices.
+     * Keep both axis choices available while a hidden copy pauses the chart.
      *
-     * @param {{key:string,label:string,unit:string,categorical:boolean}[]} choices Raster layers in map order.
+     * @param {{key:string,label:string,unit:string,categorical:boolean,hidden?:boolean}[]} choices
+     * Visible rasters in map order followed by any hidden copies still assigned to an axis.
      * @param {string[]} keys Selected layer keys in X/Y order, empty without a valid pair.
      * @param {string} guidance Explanation of eligibility or the active comparison.
      * @return {void}
@@ -475,12 +487,19 @@ export class BivariateRasterControlsView {
         if (!canEnter) this.mode.checked = false;
         this.#showAxes();
         this.root.title = guidance;
-        this.status.textContent = guidance;
+        if (this.status.textContent !== guidance) this.status.textContent = guidance;
         this.status.classList.toggle("visually-hidden", canEnter || choices.length < 2);
         // Keep a native menu open during unrelated map updates.
         const signature = JSON.stringify([choices, keys]);
         if (signature === this.axisSignature) return;
         this.axisSignature = signature;
+        const hidden = choices.filter(layer => layer.hidden);
+        this.pauseNotice.hidden = !hidden.length;
+        if (hidden.length) {
+            this.statisticsPanel.hidden = true;
+            this.pauseMessage.textContent = guidance;
+            this.showLayers.textContent = hidden.length === 2 ? "Show both layers" : "Show layer";
+        }
         if (canEnter) {
             const [x, y] = keys.map(key => choices.find(layer => layer.key === key).label);
             this.swapButton.setAttribute("aria-label", `Swap X/Y, X axis ${x} with Y axis ${y}`);
@@ -492,7 +511,7 @@ export class BivariateRasterControlsView {
                 const inUse = layer.key === keys[1 - index];
                 option.value = layer.key;
                 option.disabled = layer.categorical || inUse;
-                option.textContent = formatRasterLabelWithUnit(layer.label, layer.unit) +
+                option.textContent = (layer.hidden ? "Hidden · " : "") + formatRasterLabelWithUnit(layer.label, layer.unit) +
                     (layer.categorical ? " (categorical)" : inUse ? " · " + otherAxis + " axis" : "");
                 return option;
             }));

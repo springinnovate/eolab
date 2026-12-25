@@ -216,6 +216,47 @@ test("Back restores the Catalog row and cancels pending work without resetting s
   assert.equal(document.activeElement, document.querySelector("#catalog-search"));
 });
 
+test("only the latest source lookup can replace details and the Back target", async () => {
+  const {pane, dock, inspectorHeading, document, inspectorPane} = createCatalogPaneFixture();
+  const map = new AbortController();
+  const first = new FakeElement({}, document);
+  const last = new FakeElement({}, document);
+  const early = Promise.withResolvers(), late = Promise.withResolvers();
+  let pending;
+  const older = pane.openAfterLookup(map.signal, signal => {
+    pending = signal;
+    return early.promise;
+  }, title => pane.showInspector({title, destination: "AskEO", opener: () => first}));
+  const newer = pane.openAfterLookup(map.signal, () => late.promise,
+    title => pane.showInspector({title, destination: "AskEO", opener: () => last}));
+  assert.equal(pending.aborted, true);
+  late.resolve("Extreme drought");
+  await newer;
+  early.resolve("Severe drought");
+  await older;
+  assert.equal(inspectorHeading.textContent, "Extreme drought");
+  assert.equal(dock.destination, "AskEO");
+  dock.back();
+  assert.equal(document.activeElement, last);
+
+  const missing = Promise.withResolvers();
+  const oldFailure = pane.openAfterLookup(map.signal, () => missing.promise, assert.fail);
+  const visit = pane.showInspector({title: "Rain", destination: "Catalog", opener: () => first});
+  missing.reject(new Error("Obsolete response"));
+  await oldFailure;
+  await assert.rejects(pane.openAfterLookup(map.signal, async () => { throw new Error("Access denied"); },
+    assert.fail), /Access denied/);
+  assert.equal(visit.aborted, false);
+  assert.equal(inspectorHeading.textContent, "Rain");
+  const dismissed = pane.openAfterLookup(map.signal, async () => "Snow", assert.fail);
+  dock.back();
+  await dismissed;
+  assert.equal(inspectorPane.hidden, true);
+  const stale = pane.openAfterLookup(map.signal, async () => "Ice", assert.fail);
+  map.abort();
+  await stale;
+});
+
 test("Back follows a renamed copy, restoring provenance, focus and scroll. Removal drops both levels", () => {
   const {document, inspectorBody, content, inspectorPane, pane, dock, layout} = createCatalogPaneFixture();
   let row = new FakeElement({}, document);

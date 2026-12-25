@@ -1084,6 +1084,101 @@
       }
     }
 
+    /** Fold both workbench columns and return to the same tool search.
+     * @param {EomapLayoutController} layout Owner of map panel permissions and locks.
+     * @param {MapInspectionController} inspection Owner of the current tool.
+     * @param {() => Promise<void>} settle Wait for both columns to finish sliding.
+     * @returns {Promise<void>} Resolves after exercising the folded headers and their layer menu.
+     * @throws {Error} If a header moves away from the toolbar, loses focus or exposes unavailable actions.
+     */
+    async function checkFoldedHeaders(layout, inspection, settle) {
+      const left = document.getElementById("collapse-panel"), right = document.getElementById("toggle-map-inspection-dock");
+      const layers = document.getElementById("open-panel"), tools = document.getElementById("open-map-tools");
+      const menu = document.getElementById("open-map-layer-actions");
+      const input = document.getElementById("find-tool");
+      const stack = new MapLayerStackView(document);
+      stack.render(["Rainfall", "Watersheds"].map((label, index) => ({
+        key: label, label, item: {collection: "rasters", id: label}, datasetKind: "raster",
+        isCustom: false, visible: index === 0, opacity: 1, legend: null, error: null,
+      })), null);
+      check(!layers.parentElement.getClientRects().length && !tools.getClientRects().length,
+        "The open panels must not have duplicate headers over the map");
+      input.value = "histogram";
+      input.dispatchEvent(new Event("input"));
+      const bar = document.getElementById("workbench-commands").getBoundingClientRect();
+      const leftIcon = left.querySelector("svg").getBoundingClientRect();
+      const rightIcon = right.querySelector("svg").getBoundingClientRect();
+      const panel = document.getElementById("control-panel").getBoundingClientRect();
+      const dock = document.getElementById("map-inspection").getBoundingClientRect();
+      left.click();
+      check(document.activeElement === layers && isReachable(layers) && isReachable(right),
+        "Hiding Map layers must focus its opener and keep the tools panel reachable");
+      right.click();
+      await settleLayout();
+      const header = layers.parentElement.getBoundingClientRect(), toolHeader = tools.getBoundingClientRect();
+      check(header.top === bar.bottom && header.left === bar.left && toolHeader.top === bar.bottom && toolHeader.right === bar.right,
+        "Folded headers must meet the toolbar and their respective outside edges");
+      check(header.right <= toolHeader.left && [layers, menu, tools].every(isReachable) && document.activeElement === tools,
+        "Both folded headers and the layer menu must fit and receive input");
+      const title = document.getElementById("folded-map-title"), name = document.getElementById("folded-tool-name");
+      check(title.scrollWidth <= title.clientWidth && document.getElementById("folded-layer-count").innerText === "2" &&
+        name.scrollWidth <= name.clientWidth && name.innerText === "Choose a tool",
+        "Both folded titles must fit and count hidden as well as visible layers");
+      if (innerWidth >= 900) {
+        check(header.width === panel.width && toolHeader.width === dock.width,
+          "Folded headers must keep the widths of their workbench columns");
+        for (const [button, original] of [[layers, leftIcon], [tools, rightIcon]]) {
+          const icon = button.querySelector("svg").getBoundingClientRect();
+          check(Math.abs(icon.x - original.x) <= 1 && Math.abs(icon.y - original.y) <= 1,
+            "The desktop panel toggle must stay under the pointer");
+        }
+      }
+      menu.click();
+      await settleLayout();
+      const show = document.getElementById("map-menu-show-all");
+      check(isReachable(show) && document.activeElement === show && !show.disabled,
+        "Visibility & order must focus Show all when a layer is hidden");
+      layout.setDataPanelLocked(true);
+      check(menu.hidden && isReachable(layers) && !document.getElementById("map-layer-actions-menu").matches(":popover-open"),
+        "Locking map data must dismiss the layer shortcut and leave the panel reachable");
+      layout.setDataPanelLocked(false);
+      title.click();
+      check(document.activeElement === left && isReachable(left) && isReachable(tools),
+        "Opening the map panel must leave the folded tool header reachable");
+      if (innerWidth >= 701) {
+        const map = createSingleWorldMap(L, {
+          initialView: {latitude: 4, longitude: 32, zoom: 5},
+          basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
+        });
+        const place = document.getElementById("map-place-search");
+        addMapPlaceSearch(L, map, {
+          panel: place, toggleButton: document.getElementById("map-find-place"), apiKey: "",
+          directoryButton: document.getElementById("toggle-place-search"),
+          storage: {read: () => "shown", write: () => true}, toMapBounds: () => null, onDirectorySelection() {},
+        });
+        check(isReachable(place.querySelector(".map-panel-collapse")),
+          "The folded tool header must not cover Close place search");
+        map.remove();
+      }
+      tools.click();
+      check(document.activeElement === right && input.value === "histogram" && isReachable(input) &&
+        !layers.parentElement.getClientRects().length && !tools.getClientRects().length,
+        "Opening tools must preserve the search and focus Hide panel");
+      inspection.showVectorTimeSeries();
+      right.click();
+      document.getElementById("toggle-catalog-workspace").click();
+      await settle();
+      check(name.innerText === "Compare features" && isReachable(tools) && isReachable(document.getElementById("close-add-data")),
+        "A folded wide tool must leave Hide catalog reachable");
+      layout.setWorkspaceOptions({allowAddData: true, allowMapContents: false});
+      left.click();
+      check(isReachable(layers) && menu.hidden && layers.parentElement.innerText.trim() === "Add data",
+        "An Add data only map must not offer Map layers");
+      layout.setWorkspaceOptions({allowAddData: false, allowMapContents: false});
+      check(!layers.parentElement.getClientRects().length, "A restricted map must not show a map panel header");
+      stack.unbind();
+    }
+
     /** Check the two panels' Hide and Show controls, then close tasks in the directory.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
      * @param {MapLayerStackView} layerView Mounted map layer list and filtered-layer controls.
@@ -1951,6 +2046,7 @@
       const heatMapOnly = new URLSearchParams(location.search).has("heat-map");
       const catalogOnly = new URLSearchParams(location.search).has("catalog");
       const histogramOnly = new URLSearchParams(location.search).has("histograms");
+      const panelsOnly = new URLSearchParams(location.search).has("panels");
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       let mapLayersAvailable = false;
       const pins = new RasterPins({
@@ -1963,9 +2059,10 @@
       check(["pin-observation", "pin-summary", "pin-heat", "timeline-save-help", "heat-save-help"]
         .every(id => document.getElementById(id).hidden), "Hide saves until the map allows access to Map layers");
       mapLayersAvailable = true;
-      if (!heatMapOnly && !catalogOnly && !histogramOnly) await checkTimelineLoading(pins);
+      const exerciseTimeline = !heatMapOnly && !catalogOnly && !histogramOnly && !panelsOnly;
+      if (exerciseTimeline) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
-      if (!heatMapOnly && !catalogOnly && !histogramOnly) await checkEditorPins();
+      if (exerciseTimeline) await checkEditorPins();
       const layout = new EomapLayoutController({
         documentContext: document,
         /** No map renderer is mounted in this presentation fixture. @returns {void} */
@@ -1977,6 +2074,12 @@
       if (histogramOnly) {
         await checkHistogramControlVisibility(inspection);
         return checkHistogramLinks(inspection);
+      }
+      if (panelsOnly) {
+        await checkFoldedHeaders(layout, inspection, settleWorkspace);
+        inspection.destroy();
+        layout.destroy();
+        return;
       }
       if (new URLSearchParams(location.search).has("tools")) {
         const home = document.querySelector("#workspace-tool-actions");
@@ -2405,6 +2508,7 @@
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
+      if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700]);
       if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       if (catalogOnly) viewports.splice(1, 0, [1024, 602], [900, 700]);
@@ -2438,6 +2542,7 @@
         frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
         if (count) frame.src += `&layers=${count}`;
         if (new URLSearchParams(location.search).has("tools")) frame.src += "&tools";
+        if (new URLSearchParams(location.search).has("panels")) frame.src += "&panels";
         if (new URLSearchParams(location.search).has("histograms")) frame.src += "&histograms";
         if (new URLSearchParams(location.search).has("built")) frame.src += "&built";
         document.body.append(frame);

@@ -246,7 +246,7 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
 test("Data tools counts and finds Planning and only marks resumable setups as open", () => {
     const doc = new SummaryControlDocument();
     const section = doc.createElement("details");
-    const view = new ModelsView(doc, {libraryEntry: {section, keywords: "planning land use parcels"}});
+    const view = new ModelsView(doc, {libraryEntry: {section, name: "Planning", keywords: "planning land use parcels"}});
     const library = [model];
     view.renderLibraryItems([
         {...model, id: "habitat-condition"},
@@ -258,6 +258,7 @@ test("Data tools counts and finds Planning and only marks resumable setups as op
         ["Raster & polygon calculations", "Time series", "Water", "Ecosystems"]);
     assert.deepEqual(view.elements["library-items"].children.map(topic => topic.open), [true, true, true, true]);
     view.renderLibraryItems(library, "PARCEL");
+    assert.deepEqual(view.findToolNames(library, "PARCEL"), ["Planning"]);
     assert.equal(section.hidden, false);
     assert.equal(view.elements["library-count"].textContent, "1 tool");
     view.renderLibraryItems(library, "", model);

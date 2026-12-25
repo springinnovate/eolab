@@ -334,6 +334,18 @@ export class ModelsController {
             Object.values(model.inputs).every(supportsModelInput));
     }
 
+    /** Find tools offered by this map without navigating or selecting a setup.
+     * @param {string} query Text entered in the tool directory.
+     * @return {Promise<string[]>} Matching library names in display order.
+     * @throws {Error} If discovery failed and the directory cannot determine matches.
+     */
+    async findToolNames(query) {
+        if (this.allowedModelIds?.size === 0) return [];
+        if (!this.installedModels || this.libraryRead || this.state.libraryError) await this.loadLibrary();
+        if (this.state.libraryError) throw new Error(this.state.libraryError);
+        return this.view.findToolNames(this.state.library, query);
+    }
+
     /** Load installed recipes whose inputs this setup form can edit.
      * Other recipes remain available through the API and existing run history.
      * @return {Promise<void>}
@@ -757,29 +769,32 @@ export class ModelsController {
         } finally { input.filterOpening = false; this.render(); }
     }
 
-    /** Offer each raster in Map layers once, including hidden and restricted layers.
+    /** Offer each raster once and retain its map copies for name searches and visibility counts.
      * Number identical names by original identity so reordering the map preserves the choices.
      * A restored layer can precede its run's history page. When the run is known,
      * use its status and expiry without adding its other files to the picker.
-     * @return {Object} Current map inputs with one choice per available raster.
+     * @return {Object} Current map inputs, eligible rasters and their map copies keyed by source.
      * @throws {TypeError} If a map raster has an invalid identity.
      */
     inputContext() {
         const context = this.getContext();
         const rasters = new Map();
+        const rasterCopies = new Map();
         for (const source of context.rasters ?? []) {
             const key = modelSourceKey(source);
-            if (source.kind !== "runArtifact") {
-                rasters.set(key, source);
-                continue;
+            let choice = source;
+            if (source.kind === "runArtifact") {
+                if (this.unavailableRunIds.has(source.jobId)) continue;
+                const run = this.runSnapshots.get(source.jobId);
+                if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
+                if (run) choice = {...source, expiresAt: run.expiresAt};
             }
-            if (this.unavailableRunIds.has(source.jobId)) continue;
-            const run = this.runSnapshots.get(source.jobId);
-            if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
-            rasters.set(key, run ? {...source, expiresAt: run.expiresAt} : source);
+            rasters.set(key, choice);
+            if (!rasterCopies.has(key)) rasterCopies.set(key, []);
+            rasterCopies.get(key).push(source);
         }
         for (const [key, label] of getNumberedRasterLabels(rasters)) rasters.set(key, {...rasters.get(key), label});
-        return {...context, rasters: [...rasters.values()]};
+        return {...context, rasters: [...rasters.values()], rasterCopies};
     }
 
     /** Look up current input names for calculation settings in run and layer details.

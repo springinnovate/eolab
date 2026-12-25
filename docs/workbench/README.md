@@ -12,13 +12,19 @@ Filter [migration coverage](eolab-migration-coverage.csv) by **Primary stage** a
 
 Read **Checks and limits** alongside the status. A verified row covers the named task. Some verified workflows still use their existing presentation. For calculations, check the inputs, values and units before marking the row verified. Keep a row pending when the central task needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
 
-The [merged workbench](https://github.com/springinnovate/eolab/commit/dd09f2fa18e15de3d237eb20f54f1a4bab458761) passed representative checks for all 18 Stage 1 tasks. Five Stage 2 tasks still need verification.
+The [workbench with the AskEO reader](https://github.com/springinnovate/eolab/commit/573304e417c34102e6d1181a36c70ea46b84fb3d) has 18 of 18 Stage 1 tasks and 11 of 16 Stage 2 tasks verified. The reader (A7.1) passed its representative checks. First-use tool search (A3.1) needs another check after a search for Raster calculator missed an available tool.
+
+The [combined Test preview](https://github.com/springinnovate/eolab/commit/486fb905780ae6ef60821e81ad5a9fb72d100b51) included changes still under review. The access fix [#2659](https://github.com/springinnovate/eolab/pull/2659) merged into `main` separately. Use the **Checks and limits** column to distinguish live questions, local tests with real access grants and controlled replies. Repeat the affected tasks on the integrated workbench before marking them verified.
 
 | Inventory ID | What to verify |
 | --- | --- |
-| A5.2 | Grant and remove access with a Raster calculator draft open. Check the input, expression and run name, then check file downloads and sharing independently. |
-| A7.1–A7.2 | On an AskEO-enabled site, check access, streaming, cancellation and return to a long answer. Follow a reference and check copying. |
-| A7.3–A7.4 | Compare grouped matches with unique Catalog results. Add a batch beside an existing copy, undo only the additions and open a recommended tool. |
+| A3.1 | Before opening a setup, search for **Raster calculator** in **Find a tool**. Open the matching tool with the keyboard. Repeat on a map with restricted tools. |
+| A5.2 | Revoke access while a calculator draft is open. Check that the action and the permission label agree. Open a protected GeoTIFF without curated metadata after entering its key. |
+| A7.2 | Read the beginning of a long streamed answer. Follow a footnote, return to the same paragraph and try copying when clipboard access is blocked. |
+| A7.3 | Compare direct and related matches, group counts and unique datasets. Open two sources in quick succession and return to the last one with **Back to AskEO**. |
+| A7.4 | Add selected datasets beside an existing copy. Undo only the additions. Open a recommended tool and return to the same answer. Check that a delayed response cannot replace a draft or undo a map reset. |
+
+For the next raster checks, hide each axis of a 2D histogram in turn with a third raster visible (C4.1–C4.2). Neither axis should change to the third raster. In Raster calculator, rename two copies of one dataset, hide one and reorder them (F2.8). Check both the input label and which source the variable uses.
 
 ## Review the production frontend
 
