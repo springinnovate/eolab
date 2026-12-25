@@ -128,6 +128,12 @@ test("scrolling up pauses live text and following again includes final actions w
     tool.focus();
     const answer = addAnswer(60);
     assert.equal(get("edge-nav").hidden, true, "no jump is needed while the whole live answer fits");
+    // A shorter preview can clamp the scroll position while the question still overflows.
+    answer.offsetHeight = 188;
+    navigation.update();
+    answer.offsetHeight = 170;
+    transcript.scrollTop = transcript.scrollHeight - transcript.clientHeight;
+    transcript.dispatchEvent(new Event("scroll"));
     answer.offsetHeight = 320;
     navigation.update();
     answer.offsetHeight += 100;

@@ -116,9 +116,11 @@ export function initializeAskNavigation(doc) {
      * @returns {void}
      */
     function update() {
-        // Expanding the window to fit every answer also resets scrollTop. Keep the chosen answer.
-        if (answers.length && transcript.scrollTop !== lastScrollTop && transcript.clientHeight &&
-            transcript.scrollHeight > transcript.clientHeight) readPosition();
+        const {scrollTop, clientHeight, scrollHeight} = transcript;
+        // A shorter preview or a taller window can move the bottom up to the reader.
+        // Only scrolling down to that edge should start following the live answer.
+        const clamped = scrollTop < lastScrollTop && scrollTop + clientHeight >= scrollHeight - 1;
+        if (answers.length && scrollTop !== lastScrollTop && clientHeight && !clamped) readPosition();
         refresh();
     }
 
