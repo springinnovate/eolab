@@ -131,6 +131,10 @@ class FakeBivariateDocument {
       "#raster-bivariate-sliders",
       "#raster-bivariate-limits",
       "#raster-bivariate-histogram-summary",
+      "#paired-sample-count", "#paired-size-key", "#paired-bin-inspector",
+      "#paired-swatch", "#paired-pixels", "#paired-share", "#paired-bin-width",
+      "#paired-x-interval", "#paired-y-interval", "#paired-neighbors",
+      "#paired-key-tab", "#paired-neighbors-tab", "#paired-key", "#paired-key-x", "#paired-key-y",
       "#raster-bivariate-style-ranges",
       ...["x", "y"].flatMap((axis) => [
         `#bivariate-${axis}-range-label`,
@@ -179,6 +183,7 @@ function pairedStatistics(count = 9) {
     pairedSampleCount: count,
     sampleWidth: 8,
     sampleHeight: 8,
+    sampledCellCount: 64,
     xMinimum: 0,
     xMaximum: 32,
     yMinimum: 0,
@@ -263,6 +268,8 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   assert.equal(view.axes.y.maximum, 24);
   view.highlightPair(32, 24);
   assert.match(view.histogramSummary.textContent, /^Selected bin/);
+  assert.equal(view.documentContext.querySelector("#paired-share").textContent, "33.33% of sample");
+  assert.equal(view.documentContext.querySelector("#paired-sample-count").textContent, "Estimated · 3 of 9 paired pixels · 55 excluded");
   const originalTrack = x.track;
   toggle.dispatchEvent(new Event("click"));
   view.renderStatistics(sample, {...PRESENTATION, paletteName: "steelRose"});
@@ -271,6 +278,7 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   assert.equal(view.axes.x.minimum, 2);
   assert.equal(view.axes.y.maximum, 24);
   toggle.dispatchEvent(new Event("click"));
+  assert.equal(view.cells.get("31:31").classList.contains("is-sampled"), true);
   x.reset.dispatchEvent(new Event("click"));
   t.mock.timers.tick(200);
   assert.deepEqual(requests[1].limits, {x: [0, 32], y: [0, 24]});
@@ -285,12 +293,15 @@ test("paired zoom coalesces axes, preserves full percentages, and cancels replac
   requests[1].resolve(window);
   await Promise.resolve();
   assert.match(view.histogramSummary.textContent, /No paired pixels/);
+  assert.equal(view.documentContext.querySelector("#paired-bin-inspector").hidden, true);
+  assert.equal(view.documentContext.querySelector("#paired-size-key").hidden, true);
   assert.equal(view.axes.y.maximum, 20);
   assert.equal(view.cells.size, 0);
   reset.dispatchEvent(new Event("click"));
   assert.equal(view.axes.y.maximum, 32);
   assert.equal(view.cells.size, 1);
   assert.match(view.histogram.getAttribute("aria-label"), /9 pixels \(100\.00%\)/);
+  assert.equal(view.documentContext.querySelector("#paired-bin-inspector").hidden, false);
   assert.ok(reset.disabled);
   y.inputs[0].value = "1";
   y.inputs[0].dispatchEvent(new Event("input"));
@@ -324,7 +335,8 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   );
   assert.equal(view.statisticsXLabel.textContent, "temperature.tif");
   assert.equal(view.statisticsYLabel.textContent, "moisture.tif");
-  assert.equal(view.legend.children.length, 145);
+  assert.equal(view.legend.children.length, 146);
+  assert.equal(view.legend.children.at(-1).getAttribute("hidden"), null);
   assert.match(view.legend.getAttribute("aria-label"), /temperature\.tif/);
   assert.match(view.legend.getAttribute("aria-label"), /moisture\.tif/);
   assert.equal(view.cells.size, 1);
@@ -374,21 +386,11 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
   assert.equal(yGuide.getAttribute("height"), "13.125");
   assert.equal(xMarginals[6].classList.contains("is-projected"), true);
   assert.equal(yMarginals[4].classList.contains("is-projected"), true);
-  assert.equal(tooltip.getAttribute("hidden"), null);
-  assert.deepEqual(
-    tooltip.children.slice(1).map((line) => line.textContent),
-    ["X: 6–7", "Y: 4–5", "9 pixels · 100.00% of sample"],
-  );
-  const [, tooltipX, tooltipY] = tooltip.getAttribute("transform").match(
-    /translate\((\S+) (\S+)\)/,
-  );
-  const viewBoxHeight = Number(view.histogram.getAttribute("viewBox").split(" ").at(-1));
-  assert.ok(Number(tooltipX) >= 4 && Number(tooltipX) + 360 <= 656);
-  assert.ok(
-    Number(tooltipY) >= 4 &&
-      Number(tooltipY) + Number(tooltip.children[0].getAttribute("height")) <=
-        viewBoxHeight - 4,
-  );
+  assert.equal(tooltip.getAttribute("hidden"), "", "The bin readout must not obscure adjacent squares");
+  assert.equal(documentContext.querySelector("#paired-x-interval").textContent, "6–7");
+  assert.equal(documentContext.querySelector("#paired-y-interval").textContent, "4–5");
+  assert.equal(documentContext.querySelector("#paired-pixels").textContent, "9 pixels");
+  assert.equal(documentContext.querySelector("#paired-share").textContent, "100.00% of sample");
   cell.dispatchEvent(new Event("pointerleave"));
   assert.equal(cell.classList.contains("is-hovered"), false);
   assert.equal(xGuide.getAttribute("hidden"), "");
@@ -407,6 +409,10 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
     ["X: 6–7", "9 pixels · 100.00% of sample"],
   );
   assert.match(xMarginals[6].getAttribute("aria-label"), /temperature\.tif/);
+  const [, tooltipX, tooltipY] = tooltip.getAttribute("transform").match(/translate\((\S+) (\S+)\)/);
+  const viewBoxHeight = Number(view.histogram.getAttribute("viewBox").split(" ").at(-1));
+  assert.ok(Number(tooltipX) >= 4 && Number(tooltipX) + 360 <= 656);
+  assert.ok(Number(tooltipY) >= 4 && Number(tooltipY) + Number(tooltip.children[0].getAttribute("height")) <= viewBoxHeight - 4);
   xMarginals[6].dispatchEvent(new Event("pointerleave"));
   assert.equal(xGuide.getAttribute("hidden"), "");
   assert.equal(xMarginals[6].classList.contains("is-projected"), false);
@@ -450,6 +456,9 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
 
   const viewBoxWidth = Number(view.histogram.getAttribute("viewBox").split(" ")[2]);
   cell.dispatchEvent(new Event("focus"));
+  assert.equal(tooltip.getAttribute("hidden"), "");
+  cell.dispatchEvent(new Event("blur"));
+  xMarginals[6].dispatchEvent(new Event("pointerenter"));
   for (const width of [336, 774]) {
     view.histogram.clientWidth = width;
     instances[0].resize(width);
@@ -460,7 +469,7 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
       `At ${width}px the tooltip renders at ${screenScale} times the shared font size`);
     assert.ok(Number(tooltip.children[0].getAttribute("width")) * screenScale <= width - 8);
   }
-  cell.dispatchEvent(new Event("blur"));
+  xMarginals[6].dispatchEvent(new Event("pointerleave"));
   instances[0].resize(336);
   assert.equal(tooltip.getAttribute("hidden"), "");
 
@@ -468,9 +477,9 @@ test("bivariate controls render a labeled legend and inspectable paired histogra
     view.renderStatistics(pairedStatistics(), {...PRESENTATION, xUnit, yUnit});
     const bin = view.cells.get("6:4");
     bin.dispatchEvent(new Event("pointerenter"));
-    const readout = view.histogram.children.find(child => child.classList.contains("chart-tooltip"));
-    assert.deepEqual(readout.children.slice(1, 4).map(line => line.textContent),
-      [`X: 6–7 ${xUnit}`, `Y: 4–5 ${yUnit}`, "9 pixels · 100.00% of sample"]);
+    assert.equal(documentContext.querySelector("#paired-x-interval").textContent, `6–7 ${xUnit}`);
+    assert.equal(documentContext.querySelector("#paired-y-interval").textContent, `4–5 ${yUnit}`);
+    assert.equal(documentContext.querySelector("#paired-share").textContent, "100.00% of sample");
     assert.ok(bin.getAttribute("aria-label").includes(`6 to 7 ${xUnit}`));
   }
   view.unbind();
@@ -529,14 +538,69 @@ test("paired bins keep their map colors and grow with pixel count", () => {
   view.renderStatistics(mixed, PRESENTATION);
   const yellow = view.histogram.children.find(child => child.style.fill === "#ffff89");
   assert.ok(yellow, "Keep the pale yellow map color for the single pixel at X 31, Y 23");
-  assert.ok(view.histogram.classList.contains("has-dark-plot"), "Pale yellow needs a dark background");
+  assert.equal(view.histogram.classList.contains("has-dark-plot"), false);
+  const lattice = view.histogram.children.find(child => child.classList.contains("raster-bivariate-grid"));
+  assert.equal(lattice.getAttribute("d").match(/M/g).length, 62, "Show every interior bin edge, including empty bins");
   const dark = view.histogram.children.find(child => child.style.fill === "#7a4f09");
-  assert.ok(dark.classList.contains("raster-bivariate-outlined-square"));
-  assert.equal(yellow.classList.contains("raster-bivariate-outlined-square"), false);
+  assert.equal(dark.style.stroke, undefined);
+  assert.match(yellow.style.stroke, /^#[0-9a-f]{6}$/);
+  assert.notEqual(yellow.style.stroke, yellow.style.fill);
 
   view.renderStatistics(mixed, {...PRESENTATION, paletteName: "redCyan"});
   const red = view.histogram.children.find(child => child.style.fill === "#9b3715");
-  assert.equal(red.style.stroke, "#ce633c", "Give the dark red bin a lighter red edge on charcoal");
+  assert.equal(red.style.stroke, undefined, "Keep dark colors unoutlined on the light grid");
+});
+
+test("nearby bins follow the chosen values, show high Y at the top and never wrap at the edges", () => {
+  const doc = new FakeBivariateDocument();
+  const view = new BivariateRasterControlsView(doc);
+  const sample = pairedStatistics(6);
+  const {counts, xMarginalCounts, yMarginalCounts} = sample.histogram;
+  counts[5][6] = yMarginalCounts[5] = 2;
+  counts[4][7] = xMarginalCounts[7] = 1;
+  counts[0][0] = xMarginalCounts[0] = yMarginalCounts[0] = 1;
+  sample.pairedSampleCount = 10;
+  xMarginalCounts[6] = 8;
+  yMarginalCounts[4] = 7;
+  const presentation = {...PRESENTATION, xUnit: "°C", yUnit: "%"};
+  view.renderMode({active: true, ...presentation});
+  view.renderStatistics(sample, presentation);
+  const neighbors = doc.querySelector("#paired-neighbors");
+  const share = doc.querySelector("#paired-share");
+  assert.equal(share.textContent, "60.00% of sample");
+  assert.equal(doc.querySelector("#paired-bin-width").textContent, "Bin width 1 °C × 1 %");
+  assert.deepEqual(neighbors.children.map(button => button.textContent), ["0","2","0","0","6","1","0","0","0"]);
+  assert.equal(neighbors.children[0].disabled, true);
+  assert.equal(neighbors.children[4].getAttribute("aria-current"), "true");
+  assert.match(neighbors.children[1].getAttribute("aria-label"), /5.*6 %/);
+  const right = view.cells.get("7:4");
+  right.dispatchEvent(new Event("pointerenter"));
+  assert.equal(share.textContent, "10.00% of sample");
+  right.dispatchEvent(new Event("pointerleave"));
+  assert.equal(share.textContent, "60.00% of sample");
+  neighbors.children[1].dispatchEvent(new Event("click"));
+  assert.equal(share.textContent, "20.00% of sample");
+  assert.equal(doc.querySelector("#paired-y-interval").textContent, "5–6 %");
+  const swatch = doc.querySelector("#paired-swatch");
+  const previous = swatch.style["--bin-color"];
+  view.renderStatistics(sample, {...presentation, paletteName: "steelRose"});
+  assert.equal(share.textContent, "20.00% of sample");
+  assert.notEqual(swatch.style["--bin-color"], previous);
+  view.cells.get("6:5").dispatchEvent(Object.assign(new Event("keydown"), {key: "ArrowDown"}));
+  assert.equal(doc.activeElement, view.cells.get("6:4"));
+  assert.equal(share.textContent, "60.00% of sample");
+  doc.querySelector("#paired-key-tab").dispatchEvent(new Event("click"));
+  assert.equal(neighbors.hidden, true);
+  assert.equal(doc.querySelector("#paired-key").hidden, false);
+  doc.querySelector("#paired-key-tab").dispatchEvent(Object.assign(new Event("keydown"), {key: "ArrowRight"}));
+  assert.equal(neighbors.hidden, false);
+  view.cells.get("0:0").dispatchEvent(new Event("click"));
+  assert.equal(neighbors.children[6].getAttribute("aria-current"), "true");
+  assert.ok(neighbors.children[6].getAttribute("aria-label").includes("0 to 1 °C"));
+  view.renderStatistics(pairedStatistics(3), presentation);
+  assert.equal(share.textContent, "100.00% of sample");
+  view.clearStatistics();
+  assert.equal(doc.querySelector("#paired-bin-inspector").hidden, true);
 });
 
 test("paired histogram ticks distinguish close values on both axes", () => {
@@ -732,7 +796,7 @@ test("the 2D legend uses actual threshold spacing including an off-center midpoi
   assert.equal(view.legend.children[1].style.fill, getBivariateColorForValues(
     state.paletteName, state.xStyle, state.yStyle, 2 + 18 / 24, 100 + 32 / 24,
   ));
-  assert.equal(view.legendXRange.textContent, "temperature.tif: 2 to 20");
+  assert.equal(view.legendXRange.textContent, "X → temperature.tif 2–20");
   const preview = view.palette.style["--palette-preview"];
   assert.ok(preview);
   assert.equal(preview, view.sheetPalette.style["--palette-preview"]);
@@ -870,19 +934,19 @@ test("range previews preserve histogram interactions and clear on stale or inval
 
 test("2D percentiles stay visible beneath the histogram and markers cannot intercept hover", () => {
   const markup = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
-  const section = markup.slice(markup.indexOf('<section class="raster-bivariate-statistics"'))
-    .split("</section>")[0];
+  const section = markup.slice(markup.indexOf('<section class="raster-bivariate-statistics"'),
+    markup.indexOf('id="raster-bivariate-statistics-status"'));
   assert.match(section, /<section[^>]*id="raster-bivariate-style-ranges"[^>]*aria-label="Percentiles and colors"/);
   assert.doesNotMatch(section, /<details[^>]*id="raster-bivariate-style-ranges"|calculate-bivariate-|raster-bivariate-axis-controls/);
   assert.ok(section.indexOf('id="raster-bivariate-style-ranges"') > section.indexOf("</svg>"));
-  assert.ok(section.indexOf('data-paired-axis="Y"') < section.indexOf('id="raster-bivariate-palette"'));
+  assert.ok(section.indexOf('id="raster-bivariate-palette"') < section.indexOf('id="bivariate-y-percentiles"'));
   for (const id of ['raster-bivariate-palette', 'raster-bivariate-legend']) {
     assert.ok(section.includes(`id="${id}"`));
     assert.equal(markup.split(`id="${id}"`).length, 2);
     assert.ok(section.indexOf(`id="${id}"`) > section.indexOf('id="raster-bivariate-style-ranges"'));
   }
   assert.doesNotMatch(markup, /id="layer-paired-style"|id="raster-bivariate-[xy]-label"/);
-  assert.doesNotMatch(section, /id="raster-bivariate-count-key"/);
+  assert.ok(section.includes('id="paired-size-key"'));
   assert.doesNotMatch(section, /id="layer-style-opacity"/);
   assert.doesNotMatch(section, /Download [XY] clip|id="download-bivariate-/i);
   for (const axis of ["x", "y"]) {
@@ -890,7 +954,7 @@ test("2D percentiles stay visible beneath the histogram and markers cannot inter
     const match = section.indexOf(`id="match-bivariate-${axis}-percentiles"`);
     assert.ok(match > bar);
     assert.ok(section.includes(`Rescale map colors to ${axis.toUpperCase()} percentiles`));
-    assert.ok(bar > 0 && bar < section.indexOf('id="raster-bivariate-palette"'));
+    assert.ok(bar > section.indexOf('id="raster-bivariate-palette"'));
   }
   const stylesheet = readFileSync(new URL("../../src/style.css", import.meta.url), "utf8");
   assert.match(stylesheet, /\.raster-bivariate-thresholds\s*\{[^}]*pointer-events:\s*none/s);
