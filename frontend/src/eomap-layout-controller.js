@@ -548,7 +548,7 @@ export class EomapLayoutController {
         );
     }
 
-    /** Show the map-edge controls when their panel is closed and keep keyboard focus on an available control.
+    /** Show the folded map header when its panel is closed and keep keyboard focus on an available control.
      * @return {void}
      */
     #synchronizeControlPanelPresentation() {
@@ -560,7 +560,6 @@ export class EomapLayoutController {
         const focusOnLayerActions = this.layerActionsMenu.contains(focused) || focused === this.layerActionsOpener;
         this.layerActionsMenu.hidePopover();
         this.layerActionsOpener.hidden = !compactLayerActions;
-        this.openPanelButton.textContent = "Show map panel";
         for (const [button, label] of [[this.collapsePanelButton, "Hide panel"], [this.openPanelButton, "Show map panel"]]) {
             button.setAttribute("aria-label", label);
             button.title = label;

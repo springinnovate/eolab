@@ -197,7 +197,7 @@
 
 @media (max-width: 1199px) {
     #app.is-editing-map-layer #control-panel,
-    #app.is-editing-map-layer #open-panel { visibility: hidden; }
+    #app.is-editing-map-layer .map-panel-left-actions { visibility: hidden; }
     #app.is-editing-map-layer #map { left: 0; transition: none; }
 }
 

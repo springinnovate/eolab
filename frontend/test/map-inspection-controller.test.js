@@ -96,8 +96,14 @@ test("Choose a tool is the initial home and survives background results, page vi
     assert.equal(h.toolActions.hidden, false);
     h.minimizeButton.dispatchEvent(new Event("click"));
     assert.equal(h.expandButton.hidden, false);
+    assert.equal(h.doc.querySelector("#folded-tool-name").textContent, "Choose a tool");
     h.expandButton.dispatchEvent(new Event("click"));
     assert.equal(h.toolActions.hidden, false);
+    h.controller.showHistogram();
+    h.minimizeButton.click();
+    assert.equal(h.doc.querySelector("#folded-tool-name").textContent, "Raster histogram");
+    h.expandButton.click();
+    assert.equal(h.controller.activeTool, "histogram");
     h.controller.destroy();
 });
 

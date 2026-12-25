@@ -265,9 +265,8 @@ export class MapLayerStackView {
             documentContext,
             "#raster-layer-stack-status"
         );
-        this.counts = requireLayerStackElement(
-            documentContext,
-            "#map-layer-counts"
+        this.layerCounts = ["#map-layer-counts", "#folded-layer-count"].map(
+            selector => requireLayerStackElement(documentContext, selector)
         );
         this.visibilityControls = ["#map-layers", "#map-menu"].map(prefix => ({
             show: requireLayerStackElement(documentContext, `${prefix}-show-all`),
@@ -697,7 +696,7 @@ export class MapLayerStackView {
     }
 
     /**
-     * Describe every retained layer, including hidden layers, in the heading.
+     * Count every retained layer, including hidden layers, in both panel headings.
      *
      * @param {Array<{datasetKind:"raster"|"vector"|"annotation", visible:boolean}>} layers Current layer
      * presentation snapshots supplied by their owning adapters.
@@ -706,9 +705,10 @@ export class MapLayerStackView {
     #renderCounts(layers) {
         const visible = this.documentContext.querySelector("#visible-layer-count");
         if (visible) visible.textContent = layers.filter(layer => layer.visible).length + " visible";
-        this.counts.textContent = String(layers.length);
-        this.counts.title = `${layers.length} map layer${layers.length === 1 ? "" : "s"}`;
-
+        for (const count of this.layerCounts) {
+            count.textContent = String(layers.length);
+            count.title = `${layers.length} map layer${layers.length === 1 ? "" : "s"}`;
+        }
     }
 
     /**
