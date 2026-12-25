@@ -645,7 +645,9 @@ test("expand current matches outside the citations, page through groups and keep
     const flood = groups[labels.indexOf("Flood (57)")];
     await toggle(flood);
     assert.equal(flood.querySelectorAll("button").length, 51);
-    assert.deepEqual(flood.querySelectorAll("small").map(node => node.textContent), ["Geographic extent · Worldwide"]);
+    const coverageLabels = flood.querySelectorAll("small").map(node => node.textContent);
+    assert.deepEqual(coverageLabels.filter(label => label !== "Geographic coverage · Global"), ["Geographic extent · Worldwide"]);
+    assert.equal(coverageLabels.length, 25);
     assert.equal(flood.querySelector("button").textContent, "Depth (time series · 0)");
     const rain = flood.querySelectorAll("button").slice(4, 10);
     assert.equal(rain[0].textContent, "Rain (2020-05-04 00:00:00 UTC)");
@@ -655,6 +657,7 @@ test("expand current matches outside the citations, page through groups and keep
     const other = groups[labels.indexOf("Unknown coverage (1)")];
     await toggle(other);
     assert.equal(other.querySelector("button").textContent, "<b>Unlabeled</b>");
+    assert.equal(other.querySelector("button").getAttribute("aria-description"), "Unknown coverage");
     assert.equal(other.querySelector("b"), null);
     flood.querySelectorAll("button").at(-1).click();
     flood.querySelectorAll("button").at(-1).click();
@@ -709,6 +712,54 @@ test("expand current matches outside the citations, page through groups and keep
     panel.resetContext();
     assert.equal(answer.querySelector("details"), null);
     panel.destroy();
+});
+
+test("direct matches stay above a short, pageable list of related suggestions", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const direct = {kind:"dataset",collection:"heat",id:"days",title:"Heat days",dataset_kind:"raster",scope:"near-global",groups:[]};
+    const suggestions = Array.from({length:32}, (_, i) => ({
+        ...direct, id:String(i), title:"Forecast " + (i + 1), related:true,
+    }));
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        datasetAction: () => "add",
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
+            if (url.endsWith("/messages")) return new Response(JSON.stringify({
+                type:"done",answer:"Heat",references:[],searches:[{query:"heat",semantic:true},{query:"forecast",semantic:true}],
+            }) + "\n");
+            const matches = JSON.parse(options.body).query === "heat" ? [direct, ...suggestions] : suggestions;
+            return new Response(JSON.stringify({type:"matches",matches}) + '\n{"type":"done"}\n');
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Find heat";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const [heat, forecast] = get("ask-transcript").querySelectorAll("details");
+    await toggle(heat);
+    const related = heat.querySelector("details");
+    assert.equal(related.querySelector("summary").textContent, "Related suggestions (32)");
+    assert.equal(related.querySelector("button"), null);
+    await toggle(related);
+    assert.equal(heat.querySelector("button").textContent, "Heat days");
+    assert.equal(heat.querySelector("button").getAttribute("aria-description"), "Geographic coverage · Near-global");
+    const more = related.querySelectorAll("button").at(-1);
+    assert.equal(more.textContent, "Show more datasets (5 of 32 shown)");
+    more.click();
+    assert.equal(doc.activeElement.textContent, "Forecast 6");
+    assert.equal(more.textContent, "Show more datasets (30 of 32 shown)");
+    more.click();
+    assert.equal(doc.activeElement.textContent, "Forecast 31");
+    assert.equal(related.querySelectorAll("button").at(-2).textContent, "Forecast 32");
+    await toggle(heat);
+    await toggle(forecast);
+    assert.match(forecast.querySelector("p").textContent, /No exact matches/);
+    await toggle(forecast.querySelector("details"));
+    assert.equal(forecast.querySelector("button").textContent, "Forecast 1");
 });
 
 test("overlapping AskEO searches share rows only within the same answer", async context => {

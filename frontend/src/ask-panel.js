@@ -341,8 +341,9 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         progress.textContent = "Waiting for an answer…";
     }
 
-    /** Show a cited source or search result and retire its actions with the originating map or search.
-     * @param {AskReference} ref Current public target.
+    /** Show a cited source or search result and distinguish reviewed coverage from outer bounds.
+     * Retire its actions when the originating map or search changes.
+     * @param {AskReference|CatalogMatch} ref Numbered source or expanded Catalog result.
      * @param {string} actionName Distinguishable name for this action.
      * @param {number} answerNumber One-based position in the visible conversation.
      * @param {string} [citation] Display number for a cited source only.
@@ -385,11 +386,13 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             button.title = "View in Catalog";
             button.setAttribute("aria-label", actionName + " — View in Catalog, answer " + answerNumber);
             appendMapAction(row, ref, actionName, answerNumber, signal);
-            if (ref.geographic_extent) {
-                const extent = doc.createElement("small");
-                extent.textContent = "Geographic extent · " + ref.geographic_extent;
-                button.setAttribute("aria-description", extent.textContent);
-                row.append(extent);
+            if (ref.geographic_extent || "scope" in ref) {
+                const coverage = doc.createElement("small");
+                coverage.textContent = ref.geographic_extent ? "Geographic extent · " + ref.geographic_extent
+                    : ref.scope ? "Geographic coverage · " + ref.scope[0].toUpperCase() + ref.scope.slice(1)
+                    : "Unknown coverage";
+                button.setAttribute("aria-description", coverage.textContent);
+                row.append(coverage);
             }
         } else {
             button.className = "ask-tool";
