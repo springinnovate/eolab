@@ -26,6 +26,7 @@ from eolab_app.ask import (
     ShownDataset,
 )
 from eolab_app.ask_discovery import AskDiscovery, AskUploadPolicy, SearchDatasets
+from eolab_app.ask_semantic import CatalogConceptIndex
 from eolab_app.catalog.data_permissions import CatalogIdentity
 
 RASTER = "eolab-mounted-geotiffs"
@@ -569,6 +570,54 @@ def test_concept_search_coverage(
     assert hybrid.evidence == wanted
     assert hybrid.calls == literal.calls == 2
     check_inventory(hybrid, expected)
+
+
+def test_related_hazards_need_more_than_shared_keywords_or_modifiers() -> None:
+    """Keep useful suggestions when hazards share a climate model or a word."""
+    index = CatalogConceptIndex()
+    climate = ["climate change", "CMIP6"]
+    index.add(
+        (RASTER, "heat"),
+        ["Dangerous heat days"],
+        [["dangerous heat", "heat stress", "wet bulb temperature", *climate]],
+    )
+    index.add((RASTER, "wave"), ["Heatwave days per year"], [])
+    index.add((RASTER, "bulb"), ["Wet-bulb globe temperature"], [])
+    peak = "Hottest-day temperature, 2081–2100"
+    index.add((RASTER, "peak"), [peak], [["CMIP6"]])
+    index.add((RASTER, "change"), [f"Change in {peak}"], [["CMIP6"]])
+    index.add((VECTOR, "population"), ["Population heat map"], [])
+    index.add((VECTOR, "wet"), ["Wet season rainfall"], [])
+    index.add((VECTOR, "stress"), ["Tree stress"], [])
+    index.add((VECTOR, "gauges"), ["River gauges"], [])
+    index.add((VECTOR, "stations"), ["Weather stations"], [])
+    index.add((TEMPORAL, "extent"), ["River inundation extent"], [])
+    index.add((TEMPORAL, "burn"), ["Annual burned area"], [])
+    index.add((TEMPORAL, "fire"), ["Fire season length"], [["fire weather", *climate]])
+    floods = frozenset(key for key in FLOODS if key[0] == RASTER)
+    for identity in floods:
+        index.add(identity, CATALOG[identity], [["flooding", *climate]])
+
+    heat_hits = frozenset({(RASTER, "heat"), (RASTER, "bulb")})
+    suggestions = index.rank(
+        ("dangerous heat", "heat stress", "wet bulb"), None, heat_hits
+    )
+    peak_hits = frozenset({(RASTER, "peak"), (RASTER, "change")})
+    assert set(suggestions) == {(RASTER, "wave"), *peak_hits}
+    assert index.rank((peak,), RASTER, peak_hits) == []
+    assert index.rank(("river flood",), None, floods) == [(TEMPORAL, "extent")]
+    assert set(index.rank(("fire weather",), None, frozenset())) == {
+        (TEMPORAL, "fire"),
+        (TEMPORAL, "burn"),
+    }
+    assert set(index.rank(("hazards",), None, frozenset())) == {
+        *floods,
+        (RASTER, "heat"),
+        (RASTER, "wave"),
+        (TEMPORAL, "extent"),
+        (TEMPORAL, "fire"),
+        (TEMPORAL, "burn"),
+    }
 
 
 def test_large_inventory() -> None:
