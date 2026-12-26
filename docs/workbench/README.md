@@ -12,22 +12,24 @@ Filter [migration coverage](eolab-migration-coverage.csv) by **Primary stage** a
 
 Read **Checks and limits** alongside the status. A verified row covers the named task. Some verified workflows still use their existing presentation. For calculations, check the inputs, values and units before marking the row verified. Keep a row pending when the central task needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
 
-On the [integrated workbench](https://github.com/springinnovate/eolab/commit/0b8d11d881e6eafc7755929cafe6fc6e6101ecaa), **18 of 18 Stage 1 tasks**, **16 of 16 Stage 2 tasks** and **10 of 13 Stage 3 tasks** passed their representative checks.
+On the [integrated workbench](https://github.com/springinnovate/eolab/commit/15c0d3f3e4da0adcc7c1241d9538c90508a8a2a6), **18 of 18 Stage 1 tasks**, **16 of 16 Stage 2 tasks** and **13 of 13 Stage 3 tasks** passed their representative checks.
 
 Both A5.2 access checks passed after [#2691](https://github.com/springinnovate/eolab/pull/2691) and [#2692](https://github.com/springinnovate/eolab/pull/2692). Revoking a key at the issuer and opening **Settings → Access keys** disabled **Run tool** and kept the draft. A protected GeoTIFF without a curated title appeared once under its filename, including after **Retry map**. These checks used temporary keys and simulated rendering.
 
 ### Stage 3 review
 
-Repeat these checks on the integrated workbench before marking the three remaining rows verified.
+The final three checks passed in Chrome at 960 × 600 and 1440 × 900. Use these steps to repeat them.
 
 | Rows | Check | Expected result |
 | --- | --- | --- |
 | C4.1 and C4.2 · [#2696](https://github.com/springinnovate/eolab/pull/2696) | Add three continuous rasters. Inspect one in 1D, then compare the other two in 2D. Hide and restore each axis, swap them, compare side by side and return to 1D. | The single-raster name and color swatch appear only in 1D. Hiding an axis pauses the comparison and keeps both choices. The ranges follow their rasters on swap. |
-| B8.3 · [#2700](https://github.com/springinnovate/eolab/issues/2700) | Save a disposable observation, time range or Heat map. Remove its hidden layer, first alone and then in a mixed selection. Choose **Undo** within four seconds each time. | Saved layers use the same compact Undo row as other layers. Undo restores the original layers and visibility. |
+| B8.3 · [#2701](https://github.com/springinnovate/eolab/pull/2701) | Save a disposable observation, time range or Heat map. Remove its hidden layer, first alone and then in a mixed selection. Choose **Undo** within four seconds each time. | Saved layers use the same compact Undo row as other layers. Undo restores the original layers and visibility. |
 
 The **Checks and limits** column identifies which results came from live CMIP6 data on Test, controlled browser responses or local calculations. For the time series, the browser submitted a 60 km sampling box to a local worker. All nine downloaded CSV rows matched the worker’s output, including the hour when the area had a valid mean but the clicked pixel had no data.
 
-Stage 4 starts with vector styles and fields. The Raster calculator copy-name and visibility check belongs to Stage 5 (F2.8). Use [#2667](https://github.com/springinnovate/eolab/pull/2667) when checking the bound variable across a reorder.
+**3 of 22 Stage 4 tasks** have passed their checks. Of the 19 remaining, start with vector symbols and map labels (B4.4), feature colors (B4.5) and field names and units (B5.1).
+
+The Raster calculator copy-name and visibility check belongs to Stage 5 (F2.8). Use [#2667](https://github.com/springinnovate/eolab/pull/2667) when checking the bound variable across a reorder.
 
 ## Review the production frontend
 
