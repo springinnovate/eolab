@@ -877,7 +877,7 @@ test("layer sources stay visible independently of names, view keys and map visib
   ]);
   assert.equal(actionControl(rows[0], "visibility").getAttribute("aria-description"), "Vector · From user upload");
   assert.equal(actionControl(rows[2], "menu-remove").textContent, "Remove from map");
-  assert.match(actionControl(rows[2], "menu-remove").getAttribute("aria-description"), /deletes a private copy if no other layer uses it/);
+  assert.equal(actionControl(rows[2], "menu-remove").getAttribute("aria-description"), null);
   assert.equal(actionControl(rows[3], "menu-remove").getAttribute("aria-description"), null);
   assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
   assert.equal(actionControl(rows[4], "menu-remove").textContent, "Remove from map");
@@ -2270,8 +2270,9 @@ test("the footer offers one timed Undo and restores a scrolled stack after a bat
   const layers = [{...LAYERS[0], sourceOrigin: "privatePin"}, {...LAYERS[1], sourceOrigin: "sharedPin"}, LAYERS[2]];
   view.render(layers, null);
   const list = doc.querySelector("#raster-layer-list");
+  const removeTitle = doc.querySelector("#map-layers-remove").title;
   actionControl(list.children[0], "name").dispatchEvent(new Event("click"));
-  assert.match(doc.querySelector("#map-layers-remove").title, /deletes a private copy if no other layer uses it/);
+  assert.equal(doc.querySelector("#map-layers-remove").title, removeTitle);
   actionControl(list.children[1], "name").dispatchEvent(new Event("click"));
   assert.equal(doc.querySelector("#map-layers-remove").getAttribute("aria-description"), null);
   const scroll = doc.layerScrollContainer;
@@ -2285,15 +2286,15 @@ test("the footer offers one timed Undo and restores a scrolled stack after a bat
   assert.equal(list.children.length, 1);
   assert.equal(doc.activeElement.dataset.layerAction, "undo-removal");
   assert.equal(subtreeText(doc.activeElement), "Undo (4 s)");
-  const warning = "When Undo ends, EOLab deletes a private copy if no other layer uses it.";
-  assert.ok(subtreeText(list).includes(warning), "a private copy needs a warning even when another layer initiated removal");
-  assert.equal(doc.activeElement.getAttribute("aria-description"), warning);
-  assert.ok(subtreeText(doc.querySelector("#data-removal")).includes(warning));
+  assert.doesNotMatch(subtreeText(list), /private copy/);
+  assert.equal(doc.activeElement.getAttribute("aria-description"), null);
+  const notice = doc.querySelector("#data-removal").querySelector("span");
+  assert.equal(notice.textContent, "Removed 3 layers · Undo within 4 seconds");
   batch.slots.shift();
   batch.label = "2 layers";
   view.showRemovals([batch], null, batch);
-  assert.equal(doc.activeElement.getAttribute("aria-description"), null, "only ordinary layers remain after a partial Undo");
-  assert.doesNotMatch(subtreeText(doc.querySelector("#data-removal")), /private copy/);
+  assert.equal(doc.activeElement.getAttribute("aria-label"), "Undo removal of 2 layers");
+  assert.equal(notice.textContent, "Removed 2 layers · Undo within 4 seconds");
   scroll.scrollTop = 0;
   view.showRemovals([batch], batch, batch);
   view.render(LAYERS, null);
@@ -2348,7 +2349,7 @@ test("Undo stays in each removed card at its original height across rerenders an
 
 test("Add data Undo follows the latest removal even when a same-named view sorts earlier", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc), restored = [];
-  const bottom = {...LAYERS[0], key: "copy-bottom"}, top = {...bottom, key: "copy-top"};
+  const bottom = {...LAYERS[0], key: "copy-bottom"}, top = {...bottom, key: "copy-top", sourceOrigin: "privatePin"};
   const first = {snapshot: bottom, cardIndex: 1, error: null};
   const latest = {snapshot: top, cardIndex: 0, error: null};
   view.bind({onUndoRemove: (removal, options) => restored.push([removal.snapshot.key, options])});

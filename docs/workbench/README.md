@@ -18,12 +18,12 @@ Both A5.2 access checks passed after [#2691](https://github.com/springinnovate/e
 
 ### Stage 3 review
 
-The [combined review build](https://github.com/springinnovate/eolab/commit/df608bfe1ae3ab7e3d9074d7c6c58558c24fed1e) passed the checks for the three remaining rows. They stay pending against the integrated revision above. Repeat the relevant check after each fix lands.
+Repeat these checks on the integrated workbench before marking the three remaining rows verified.
 
 | Rows | Check | Expected result |
 | --- | --- | --- |
 | C4.1 and C4.2 · [#2696](https://github.com/springinnovate/eolab/pull/2696) | Add three continuous rasters. Inspect one in 1D, then compare the other two in 2D. Hide and restore each axis, swap them, compare side by side and return to 1D. | The single-raster name and color swatch appear only in 1D. Hiding an axis pauses the comparison and keeps both choices. The ranges follow their rasters on swap. |
-| B8.3 · [#2698](https://github.com/springinnovate/eolab/pull/2698) | Save a disposable observation, time range or Heat map. Remove its hidden layer, first alone and then in a mixed selection. Choose **Undo** within four seconds each time. | The warning explains when removal deletes a private copy. Undo restores the original layers and visibility. A published copy alone has no private deletion warning. |
+| B8.3 · [#2700](https://github.com/springinnovate/eolab/issues/2700) | Save a disposable observation, time range or Heat map. Remove its hidden layer, first alone and then in a mixed selection. Choose **Undo** within four seconds each time. | Saved layers use the same compact Undo row as other layers. Undo restores the original layers and visibility. |
 
 The **Checks and limits** column identifies which results came from live CMIP6 data on Test, controlled browser responses or local calculations. For the time series, the browser submitted a 60 km sampling box to a local worker. All nine downloaded CSV rows matched the worker’s output, including the hour when the area had a valid mean but the clicked pixel had no data.
 
