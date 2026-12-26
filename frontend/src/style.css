@@ -8523,7 +8523,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app #map-inspection :is(#histogram-placement-page,#map-histogram-panel) { padding: 8px 12px; }
 #map-inspection :is(#histogram-result-header,#histogram-placement-header) #sampler-pan { display: none; }
 #inspected-layer-key { display: none; min-width: 0; align-items: center; gap: 6px; padding-left: 4px; }
-#map-inspection:is([data-active-tool="histogram"],[data-active-tool="histogram-placement"]) #inspected-layer-key { display: flex; }
+#map-inspection:is([data-active-tool="histogram"],[data-active-tool="histogram-placement"]):not(:has(#raster-comparison-mode:checked)) #inspected-layer-key { display: flex; }
 #inspected-layer-key > span:last-child { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #inspected-layer-key .map-layer-color-key { flex: none; width: 21px; height: 14px; }
 #app #histogram-display:not(:has(button:not([hidden]))) { display: none; }

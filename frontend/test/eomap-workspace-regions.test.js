@@ -530,6 +530,8 @@ test("histogram comparison is labeled at the top and paired results precede thei
     assert.match(mode.source, /role="tablist"/);
     assert.match(mode.source, /id="histogram-1d" role="tab" aria-label="1D histogram" aria-selected="true" aria-controls="histogram-1d-results"/);
     assert.match(mode.source, /id="histogram-2d" role="tab" aria-label="2D histogram" aria-selected="false" aria-controls="raster-bivariate-statistics"/);
+    assert.match(STYLESHEET, /:not\(:has\(#raster-comparison-mode:checked\)\)\s+#inspected-layer-key\s*\{\s*display:\s*flex/,
+        "The single-raster name and swatch must stay out of the paired histogram header.");
     for (const panel of ["histogram-1d-results", "raster-bivariate-statistics"]) {
         assert.match(requireElementRange(panel).source, /role="tabpanel"/);
     }
