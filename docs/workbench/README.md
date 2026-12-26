@@ -12,18 +12,22 @@ Filter [migration coverage](eolab-migration-coverage.csv) by **Primary stage** a
 
 Read **Checks and limits** alongside the status. A verified row covers the named task. Some verified workflows still use their existing presentation. For calculations, check the inputs, values and units before marking the row verified. Keep a row pending when the central task needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
 
-On the [integrated workbench](https://github.com/springinnovate/eolab/commit/ed359fc4b31895222140ef85f096581c369a9ca4), 18 of 18 Stage 1 tasks and **15 of 16 Stage 2 tasks** are verified. First-use tool search (A3.1) and AskEO reading, results and actions (A7.2–A7.4) passed their representative checks. The **Checks and limits** column distinguishes live Test results from controlled browser checks and tests with disposable access keys.
+On the [integrated workbench](https://github.com/springinnovate/eolab/commit/0b8d11d881e6eafc7755929cafe6fc6e6101ecaa), **18 of 18 Stage 1 tasks**, **16 of 16 Stage 2 tasks** and **10 of 13 Stage 3 tasks** passed their representative checks.
 
-**A5.2 remains open.** Repeat both checks with a protected raster and a temporary key.
+Both A5.2 access checks passed after [#2691](https://github.com/springinnovate/eolab/pull/2691) and [#2692](https://github.com/springinnovate/eolab/pull/2692). Revoking a key at the issuer and opening **Settings → Access keys** disabled **Run tool** and kept the draft. A protected GeoTIFF without a curated title appeared once under its filename, including after **Retry map**. These checks used temporary keys and simulated rendering.
 
-| Check | What happened | What to verify next |
+### Stage 3 review
+
+The [combined review build](https://github.com/springinnovate/eolab/commit/df608bfe1ae3ab7e3d9074d7c6c58558c24fed1e) passed the checks for the three remaining rows. They stay pending against the integrated revision above. Repeat the relevant check after each fix lands.
+
+| Rows | Check | Expected result |
 | --- | --- | --- |
-| Revoke access at the issuer while a Raster calculator draft is open. Open **Settings → Access keys** and return to the setup. | Settings showed zero active keys. The server denied analysis and download, but the calculator still showed **Analysis allowed** and enabled **Run tool**. | The calculator should require a key and disable submission while retaining the source, formula, grid, area and run name. |
-| Grant access to a scanned GeoTIFF without curated metadata. Choose **Add to map**, then **Retry map** if needed. | Analysis and download worked. Both map actions reported **Invalid URL** and left the map empty. | The layer should appear once with a readable filename. Repeat with a curated raster as a control. |
+| C4.1 and C4.2 · [#2696](https://github.com/springinnovate/eolab/pull/2696) | Add three continuous rasters. Inspect one in 1D, then compare the other two in 2D. Hide and restore each axis, swap them, compare side by side and return to 1D. | The single-raster name and color swatch appear only in 1D. Hiding an axis pauses the comparison and keeps both choices. The ranges follow their rasters on swap. |
+| B8.3 · [#2698](https://github.com/springinnovate/eolab/pull/2698) | Save a disposable observation, time range or Heat map. Remove its hidden layer, first alone and then in a mixed selection. Choose **Undo** within four seconds each time. | The warning explains when removal deletes a private copy. Undo restores the original layers and visibility. A published copy alone has no private deletion warning. |
 
-Removing a key in the browser and revoking it at the issuer exercise different paths. Browser removal and re-entry preserved the draft and correctly changed run availability. The live Test session had one active key, so its permission labels do not establish what anonymous visitors can do.
+The **Checks and limits** column identifies which results came from live CMIP6 data on Test, controlled browser responses or local calculations. For the time series, the browser submitted a 60 km sampling box to a local worker. All nine downloaded CSV rows matched the worker’s output, including the hour when the area had a valid mean but the clicked pixel had no data.
 
-For the next raster checks, hide each axis of a 2D histogram in turn with a third raster visible (C4.1–C4.2). Neither axis should change to the third raster. In Raster calculator, rename two copies of one dataset, hide one and reorder them (F2.8). Check both the input label and which source the variable uses.
+Stage 4 starts with vector styles and fields. The Raster calculator copy-name and visibility check belongs to Stage 5 (F2.8). Use [#2667](https://github.com/springinnovate/eolab/pull/2667) when checking the bound variable across a reorder.
 
 ## Review the production frontend
 
