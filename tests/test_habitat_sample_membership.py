@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
+import pytest
 import rasterio
 from affine import Affine
 from rasterio.enums import Resampling
@@ -25,16 +26,27 @@ from eolab_app.processing import habitat_calculation as habitat, habitat_raster_
 from eolab_app.processing.aggregate_models import AggregateArea, RasterAggregateLimits
 from eolab_app.processing.habitat_models import HabitatRequest
 from eolab_app.processing.model_definitions import ModelRegistry
+from eolab_app.processing.models import ProcessingLimits
 from eolab_app.processing.raster_preparation import RasterGrid, prepare_raster_stack
 
 
+@pytest.mark.parametrize(
+    ("assigned_cpus", "window_size", "expected_workers"),
+    [(1, 96, 1), (2, 96, 2), (4, 96, 2), (2, 256, 1)],
+)
 def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
     tmp_path: Path,
+    assigned_cpus: int,
+    window_size: int,
+    expected_workers: int,
 ) -> None:
-    """Preserve seeded sample cells, weights and all five maps on cold and warm runs.
+    """Match serial predictions for fresh and saved fits within the assigned CPUs.
 
     Args:
         tmp_path: Private source rasters, reusable band cache and attempt directories.
+        assigned_cpus: Number of logical CPUs available to the worker.
+        window_size: Prediction tile width, including the single-window case.
+        expected_workers: Number of concurrent predictions allowed for this grid.
     """
     rotated = Affine(351.5625, 70.3125, -8635250, 70.3125, -351.5625, 5122750)
     north_up = from_origin(-8670000, 5150000, 500, 500)
@@ -93,15 +105,17 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
             "references": {"kind": "raster", "source": descriptors["reference_mask"]},
             "habitat_mask": None,
             "wholeRaster": True,
-            "settings": definition.to_document()["steps"][0]["inputs"]["settings"][
-                "value"
-            ],
+            "settings": {
+                **definition.to_document()["steps"][0]["inputs"]["settings"]["value"],
+                "window_size_pixels": window_size,
+            },
             "preparation": {"resampling": bands},
         }
     )
     sources = habitat.HabitatSources(
         paths,
         {},
+        fit_request_key="a" * 64,
         band_cache_directories={key: tmp_path / "cache" / key for key in roles[:2]},
     )
     whole = AggregateArea(kind="wholeRaster")
@@ -118,7 +132,7 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
         bounds=transform_bounds("EPSG:6933", "EPSG:4326", *original.bounds),
     )
     inputs = [
-        (whole, sources, request, ("cold", "warm")),
+        (whole, sources, request, ("cold", "warm", "saved")),
         (
             changed,
             replace(sources, vectors={"area": selected}),
@@ -137,7 +151,9 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
             plan.grid.height,
         )
         polygon = habitat.read_habitat_area(area, run_sources, grid.crs, (500, 500))
-        limits = RasterAggregateLimits()
+        limits = RasterAggregateLimits.with_lifecycle(
+            ProcessingLimits(worker_cpu_count=assigned_cpus)
+        )
         golden = tmp_path / f"full-grid-{area.kind}"
         golden.mkdir()
         # The original alignment contract rasterizes the entire AOI once and writes
@@ -202,7 +218,15 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
         for attempt in attempts:
             actual = tmp_path / attempt
             actual.mkdir()
+            runner = (
+                "apply_habitat_condition"
+                if attempt == "saved"
+                else "run_habitat_condition"
+            )
             with (
+                patch.object(
+                    habitat, runner, wraps=getattr(habitat, runner)
+                ) as predict,
                 patch.object(
                     prepared_runner,
                     "fit_habitat_condition",
@@ -218,12 +242,25 @@ def test_rotated_whole_raster_matches_full_grid_training_and_outputs(
                     wraps=habitat_raster_cache._write_aligned_band,
                 ) as write_band,
             ):
-                habitat.calculate_habitat(run_sources, plan, actual, limits)
+                artifact = habitat.calculate_habitat(run_sources, plan, actual, limits)
+            assert predict.call_args.kwargs["prediction_workers"] == expected_workers
             assert write_band.call_count == (1 if attempt == "cold" else 0)
             assert not list(actual.glob("habitat-area-*"))
-            pd.testing.assert_frame_equal(
-                fit.call_args.args[0], expected_samples, check_exact=True
-            )
+            if attempt == "saved":
+                fit.assert_not_called()
+            else:
+                pd.testing.assert_frame_equal(
+                    fit.call_args.args[0], expected_samples, check_exact=True
+                )
+            if attempt == "warm":
+                attachment = artifact.private_attachment
+                assert attachment is not None
+                run_sources = replace(
+                    run_sources,
+                    prior_fits={
+                        attachment.training_key: actual / attachment.storage_name
+                    },
+                )
             with (
                 rasterio.open(actual / "result.tif") as got,
                 rasterio.open(expected_run.reference_similarity) as expected,

@@ -485,7 +485,9 @@ def calculate_habitat(
             resampling and scientific settings. Cached inputs retain their full
             acquisition identity; only selected bands are prepared and fitted.
         directory: Private attempt directory owned and cleaned by Processing.
-        limits: Existing Processing settings used by temporary polygon rasterization.
+        limits: Processing settings for temporary polygon rasterization and the
+            worker's assigned logical CPUs. The runner can predict up to two
+            windows concurrently while reading and writing in raster order.
 
     Returns:
         Publication metadata for the similarity, environmental and response difference COGs
@@ -743,8 +745,12 @@ def calculate_habitat(
             else None
         )
         reference_band = RasterBand("reference_sites", reference_path)
+        multiple_windows = max(grid.width, grid.height) > settings.window_size_pixels
         prediction = {
             "window_size_pixels": settings.window_size_pixels,
+            "prediction_workers": (
+                2 if multiple_windows and limits.worker_cpu_count >= 2 else 1
+            ),
             "assessment_mask": (
                 RasterBand("habitat_mask", rasters["habitat_mask"])
                 if request.habitat_mask is not None
