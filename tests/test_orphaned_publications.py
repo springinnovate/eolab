@@ -42,6 +42,23 @@ def test_only_missing_unowned_mounted_layers_are_removed(
     stale, current, live, shared, outside, registered = names
     paths = {live: existing, outside: tmp_path / ("other" + extension)}
     raster = prefix == "geotiff"
+    local = tmp_path / "mirror"
+    local.mkdir()
+    removable = [stale]
+    lost, staging, wrong_shard = (prefix + "-" + digit * 24 for digit in "123")
+    names.extend((lost, staging, wrong_shard))
+    removable.append(lost)
+    if raster:
+        filename = "a" * 64 + ".tif"
+        paths[lost] = local / "geotiffs" / "aa" / filename
+        paths[staging] = local / "staging" / filename
+        paths[wrong_shard] = local / "geotiffs" / "bb" / filename
+    else:
+        version = "a" * 64
+        filename = "gone" + extension
+        paths[lost] = local / "datasets" / "aa" / version / filename
+        paths[staging] = local / "datasets" / ".staging" / version / filename
+        paths[wrong_shard] = local / "datasets" / "bb" / version / filename
     store = "coverageStore" if raster else "dataStore"
     resource = "coverage" if raster else "featureType"
     parent = "/geoserver/rest/workspaces/eolab/" + store.lower() + "s"
@@ -102,7 +119,11 @@ def test_only_missing_unowned_mounted_layers_are_removed(
                 rasters = PublishedRasterRegistry()
                 rasters.authorize("eolab:" + registered, ("collection", registered))
                 service = RasterPublicationService(
-                    Mock(), Mock(), GeoServerRasterPublisher(client, url), rasters, Mock()
+                    Mock(),
+                    Mock(),
+                    GeoServerRasterPublisher(client, url, local_root=local),
+                    rasters,
+                    Mock(),
                 )
             else:
                 vectors = PublishedVectorRegistry()
@@ -111,15 +132,26 @@ def test_only_missing_unowned_mounted_layers_are_removed(
                     catalog_item=("collection", registered),
                 )
                 service = VectorPublicationService(
-                    Mock(), Mock(), GeoServerVectorPublisher(client, url), vectors, count_slots=Mock()
+                    Mock(), Mock(), GeoServerVectorPublisher(client, url, local_root=local),
+                    vectors, count_slots=Mock()
                 )
+            adapter = GeoServerRasterPublisher if raster else GeoServerVectorPublisher
+            publisher = adapter(client, url, local_root=local)
+            assert await publisher.uses_local_versions({"a" * 64})
+            assert not await publisher.uses_local_versions({"b" * 64})
+            assert not deleted
+            inspected.clear()
             await service.cleanup_mounted({current}, mount)
 
     asyncio.run(reconcile())
     assert current not in inspected
     assert deleted == [
-        "/geoserver/gwc/rest/layers/eolab:" + stale + ".xml",
-        parent + "/" + stale,
+        endpoint
+        for name in removable
+        for endpoint in (
+            "/geoserver/gwc/rest/layers/eolab:" + name + ".xml",
+            parent + "/" + name,
+        )
     ]
     assert existing.read_bytes() == b"keep"
 

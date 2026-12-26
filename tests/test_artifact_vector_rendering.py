@@ -185,7 +185,8 @@ def result_boundary(
         lambda service: authority.files(),
     )
     monkeypatch.setattr(
-        application_module, "GeoServerVectorPublisher", lambda *_: renderer
+        application_module, "GeoServerVectorPublisher",
+        lambda client, url, *, scan_root, local_root: renderer,
     )
 
     async def available(service: Any, job_id: str, artifact_id: str) -> bool:

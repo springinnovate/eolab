@@ -38,7 +38,7 @@ COPY tests/fixtures/drawing-admission.json /build/tests/fixtures/drawing-admissi
 COPY tests/fixtures/sampling-box-geodesics.json /build/tests/fixtures/sampling-box-geodesics.json
 COPY tests/fixtures/catalog-field-display.json /build/tests/fixtures/catalog-field-display.json
 COPY tests/fixtures/catalog_descriptors/public-items.json /build/tests/fixtures/catalog_descriptors/public-items.json
-COPY src/eolab_app/annotation_sessions/admin.habitat.html /build/src/eolab_app/annotation_sessions/admin.habitat.html
+COPY src/eolab_app/annotation_sessions/admin.html src/eolab_app/annotation_sessions/admin.habitat.html src/eolab_app/annotation_sessions/admin.js /build/src/eolab_app/annotation_sessions/
 RUN npm run build \
     && (node --version; npm --version) > /frontend-build-versions.txt
 

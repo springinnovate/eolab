@@ -80,9 +80,10 @@ from eolab_app.routes.catalog_permissions import (
 from eolab_app.routes.shared_map_access import SharedMapAccess
 from eolab_app.routes.catalog_keys import create_catalog_keys_router
 from eolab_app.catalog.finalization import CompositeDatasetItemFinalizer
+from eolab_app.catalog.copy_files import CatalogCopyFiles
 from eolab_app.catalog.raster_pins import PRIVATE_PIN_LIFETIME_SECONDS, RasterPinCatalog
 from eolab_app.routes.raster_pins import create_raster_pin_router
-from eolab_app.catalog.reconciliation import MissingItemReconciler
+from eolab_app.catalog.reconciliation import MissingItemReconciler, RemovalPlan
 from eolab_app.catalog.scanner import ScanManager
 from eolab_app.catalog.search_counts import number_matched_is_estimated
 from eolab_app.catalog.asset_access import (
@@ -189,8 +190,15 @@ from eolab_app.routes.vectors import (
 )
 from eolab_app.routes.wms_proxy import create_wms_proxy_router
 from eolab_app.scan_source import verify_scan_source
+from eolab_app.local_data.store import MirrorStore
+from eolab_app.local_data.worker import MirrorWorker
+from eolab_app.local_data.review import CleanupReview
+from eolab_app.routes.local_data import LocalReadMiddleware, create_local_data_router
 from eolab_app.settings import (
     APPLICATION_VERSION_PATH,
+    ProcessingWorkerSettings,
+    Settings,
+    load_local_data_worker_settings,
     load_settings,
     load_processing_worker_settings,
     load_processing_limits,
@@ -213,7 +221,8 @@ from eolab_app.vector.sources import (
 from eolab_app.vector.sampling import VectorSamplingService
 from eolab_app.vector.filters import CatalogVectorFilterRequest
 from eolab_app.vector.selection_source import resolve_selection
-from eolab_app.vector.errors import VectorConflictError
+from eolab_app.vector.errors import VectorConflictError, VectorFeatureError
+from eolab_app.routes.vector_http import vector_http_exception
 from eolab_app.vector.outline_jobs import OutlineJobs
 from eolab_app.vector.selection_jobs import SelectionJobs, compare_selection_job
 from eolab_app.vector.field_statistics_jobs import LayerStatisticsJobs
@@ -246,6 +255,26 @@ JOBS_EXECUTOR_OPERATIONS: tuple[str, ...] = (
     "vector.parcel-rows.v1",
     "vector.parcel-lookup.v1",
 )
+
+
+def _processing_artifacts(
+    settings: Settings | ProcessingWorkerSettings,
+) -> LocalJobArtifacts:
+    """Keep private Processing results separate from both Catalog input roots.
+
+    Args:
+        settings: Storage configuration for the app or Processing worker.
+
+    Returns:
+        Artifact storage for reading or publishing job results.
+
+    Raises:
+        ValueError: If the results directory overlaps application or input files.
+    """
+    forbidden: tuple[Path, ...] = (Path.cwd(), settings.scan_mount_path)
+    if settings.local_data_path is not None:
+        forbidden += (settings.local_data_path,)
+    return LocalJobArtifacts(settings.processing_data_path, forbidden)
 
 
 def create_app(
@@ -289,6 +318,12 @@ def create_app(
         ValueError: If an environment value violates the settings contract.
     """
     app_global_configuration = load_settings(version_file_path)
+    local_data_path = app_global_configuration.local_data_path
+    mirror = (
+        MirrorStore(app_global_configuration.scan_mount_path, local_data_path)
+        if local_data_path is not None
+        else None
+    )
     verify_source = (
         partial(
             asyncio.to_thread,
@@ -335,19 +370,18 @@ def create_app(
         app_global_configuration.catalog_internal_url,
         access_rules,
     )
-    raster_source_resolver = MountedRasterResolver(
-        app_global_configuration.scan_mount_path
+    mounted_rasters = MountedRasterResolver(
+        app_global_configuration.scan_mount_path, local_data_path=local_data_path
     )
     raster_source_authorizer = CatalogRasterSourceAuthorizer(
-        raster_catalog,
-        raster_source_resolver,
+        raster_catalog, mounted_rasters
     )
     published_rasters = PublishedRasterRegistry()
     vector_catalog = StacVectorCatalog(
         catalog_client, app_global_configuration.catalog_internal_url, access_rules
     )
     vector_source_resolver = MountedVectorResolver(
-        app_global_configuration.scan_mount_path
+        app_global_configuration.scan_mount_path, local_data_path=local_data_path
     )
     feature_jobs = partial(
         JobsClient,
@@ -483,10 +517,7 @@ def create_app(
     )
     processing_service = ProcessingService(
         processing_store,
-        LocalJobArtifacts(
-            app_global_configuration.processing_data_path,
-            (Path.cwd(), app_global_configuration.scan_mount_path),
-        ),
+        _processing_artifacts(app_global_configuration),
         subject_grants=subject_grants,
         catalog_lookup=lookup_item,
         changes=processing_events,
@@ -572,16 +603,21 @@ def create_app(
         """
         return await asyncio.to_thread(upload_storage.is_available, identifier, kind)
 
+    raster_publisher = GeoServerRasterPublisher(
+        geoserver_rest_client,
+        app_global_configuration.geoserver_internal_url,
+        scan_root=app_global_configuration.scan_mount_path,
+        local_root=local_data_path,
+    )
     raster_publication = RasterPublicationService(
         raster_catalog,
-        raster_source_resolver,
-        GeoServerRasterPublisher(
-            geoserver_rest_client,
-            app_global_configuration.geoserver_internal_url,
-        ),
+        mounted_rasters,
+        raster_publisher,
         published_rasters,
         request_slots,
-        source_access=raster_sources,
+        source_access=RasterSourceAccess(
+            raster_source_authorizer, source_files, uploads=upload_storage, pins=pins
+        ),
         source_available=processing_service.model_artifact_is_available,
         upload_available=partial(upload_is_available, kind="raster"),
     )
@@ -591,6 +627,7 @@ def create_app(
         lambda request, response: get_processing_session_owner_hash(
             request, response, processing_session_ttl
         ),
+        on_nas_publication=mirror.prioritize_copy if mirror is not None else None,
     )
 
     async def authorize_map_layers(
@@ -688,6 +725,10 @@ def create_app(
                     await vector_publication.authorize_artifact_layers(layer_names, owner)
                     or private
                 )
+            request.state.raster_revision = (
+                raster_publication.map_revision(layer_names)
+                + vector_publication.map_revision(layer_names)
+            )
             return private
         except (DrawingError, ProcessingError) as error:
             raise HTTPException(error.status, str(error), headers={"Cache-Control": "private, no-store"}) from error
@@ -724,9 +765,16 @@ def create_app(
         """
         try:
             async with AsyncExitStack() as stack:
-                await stack.enter_async_context(
-                    raster_publication.use_layers(layer_names)
-                )
+                with catalog_read_scope(
+                    getattr(request.state, "catalog_map_operation", "view")
+                ):
+                    await stack.enter_async_context(
+                        raster_publication.use_layers(layer_names)
+                    )
+                    if mirror is not None:
+                        await stack.enter_async_context(
+                            vector_publication.use_mounted_layers(layer_names)
+                        )
                 inputs = [published_vectors.private_inputs(name) for name in layer_names]
                 uploads = {identifier for source in inputs for identifier in source.uploads}
                 if uploads:
@@ -741,6 +789,10 @@ def create_app(
                 yield
         except RasterFeatureError as error:
             raise raster_http_exception(error) from error
+        except VectorFeatureError as error:
+            raise vector_http_exception(error) from error
+        except PublishedLayerChangedError as error:
+            raise HTTPException(409, str(error)) from error
         except SourceFileError as error:
             raise HTTPException(
                 error.status, str(error), headers={"Cache-Control": "private, no-store"}
@@ -829,9 +881,6 @@ def create_app(
                     "Retained upload cleanup will retry."
                 )
 
-    vector_source_resolver = MountedVectorResolver(
-        app_global_configuration.scan_mount_path
-    )
     vector_reader_assessor = GeoServerVectorReaderAssessor(
         geoserver_rest_client,
         app_global_configuration.geoserver_internal_url,
@@ -844,6 +893,8 @@ def create_app(
     vector_publisher = GeoServerVectorPublisher(
         geoserver_rest_client,
         app_global_configuration.geoserver_internal_url,
+        scan_root=app_global_configuration.scan_mount_path,
+        local_root=local_data_path,
     )
     vector_field_reader = OgrVectorFieldReader()
     vector_publication = VectorPublicationService(
@@ -950,6 +1001,8 @@ def create_app(
         lifespan=lifespan,
     )
     application.add_middleware(BrowserSchedulingMiddleware)
+    if mirror is not None:
+        application.add_middleware(LocalReadMiddleware)
     annotation_sessions = AnnotationSessionStore(
         layer_capacity=app_global_configuration.shared_layer_capacity,
         creation_limit=app_global_configuration.shared_layer_creation_limit,
@@ -1000,6 +1053,10 @@ def create_app(
         )
     )
     catalog_database = PgStacCatalogDatabase()
+    if mirror is not None:
+        application.include_router(
+            create_local_data_router(mirror, app_global_configuration.admin_password)
+        )
 
     async def get_catalog_attachment(
         collection_id: str, item_id: str, asset_key: str
@@ -1025,6 +1082,7 @@ def create_app(
         return await asyncio.to_thread(
             resolve_catalog_attachment, asset, app_global_configuration.scan_mount_path,
             guarded_download=guarded,
+            local_data_path=local_data_path,
         )
 
     async def get_field_values(query: CatalogVectorFieldValueQuery) -> VectorFieldValuePage | None:
@@ -1205,15 +1263,39 @@ def create_app(
         )
     )
 
-    async def refresh_temporal_items(item_keys: tuple[tuple[str, str], ...]) -> None:
-        """Invalidate analysis caches and temporal layers after explicit Catalog writes.
+    async def catalog_items_updated(item_keys: tuple[tuple[str, str], ...]) -> None:
+        """Invalidate changed map sources, enqueue copies and refresh temporal consumers.
 
         Args:
             item_keys: Collection and Item IDs written or retired by the scan.
         """
+        if mirror is not None:
+            await raster_publication.invalidate_mounted_items(item_keys)
+            await vector_publication.invalidate_mounted_items(item_keys)
+            await mirror.items_written(item_keys)
         await raster_statistics_service.invalidate_temporal_items(item_keys)
         await raster_publication.invalidate_temporal_items(item_keys)
 
+    async def copies_in_use(versions: set[str]) -> bool:
+        """Protect configured stores even before the first render after a restart.
+
+        Args:
+            versions: Proposed local removals from the completed inventory.
+
+        Returns:
+            Whether either renderer still references a proposed version.
+        """
+        return await raster_publisher.uses_local_versions(
+            versions
+        ) or await vector_publisher.uses_local_versions(versions)
+
+    removal_plan = None
+    if mirror is not None:
+        review = CleanupReview(
+            mirror, app_global_configuration.scan_paths_within_mount,
+            app_global_configuration.scan_check_file, copies_in_use,
+        )
+        removal_plan = RemovalPlan(review.begin, review.commit)
     scan_manager = ScanManager(
         app_global_configuration.scan_mount_path,
         tuple(
@@ -1236,14 +1318,18 @@ def create_app(
         app_global_configuration.scan_batch_size,
         item_finalizer=CompositeDatasetItemFinalizer((
             vector_assessment_finalizer,
+            *((CatalogCopyFiles(mirror.mount),) if mirror is not None else ()),
         )),
-        items_updated=refresh_temporal_items,
+        items_updated=catalog_items_updated,
+        scan_completed=mirror.scan_completed if mirror is not None else None,
+        removal_plan=removal_plan,
         verify_source=verify_source,
         catalog_changes=access_rules.writing,
         reconciler=MissingItemReconciler(
             app_global_configuration.scan_mount_path,
             catalog_database,
             app_global_configuration.scan_batch_size,
+            review=removal_plan,
             page_size=app_global_configuration.scan_reconciliation_page_size,
             concurrency=(
                 app_global_configuration.scan_reconciliation_concurrency
@@ -1382,6 +1468,23 @@ def create_app(
     return application
 
 
+def run_local_data_worker() -> None:
+    """Start the local copy worker with this deployment's optional bandwidth limit.
+
+    Raises:
+        ValueError: If storage settings are invalid.
+        psycopg.Error: If the worker cannot maintain its PostgreSQL session.
+    """
+    settings = load_local_data_worker_settings()
+    if settings is not None:
+        MirrorWorker(
+            MirrorStore(settings.mount, settings.root),
+            settings.directories,
+            settings.check_file,
+            bandwidth_mib_per_sec=settings.bandwidth_mib_per_sec,
+        ).run()
+
+
 async def run_processing_worker() -> None:
     """Run the Processing loops and report their check-ins and container usage.
 
@@ -1402,9 +1505,7 @@ async def run_processing_worker() -> None:
     worker_masks = configured_worker_cpu_masks(limits.worker_count)
     if worker_masks:
         asyncio.get_running_loop().set_default_executor(WorkerThreadPool())
-    artifacts = LocalJobArtifacts(
-        settings.processing_data_path, (Path.cwd(), settings.scan_mount_path)
-    )
+    artifacts = _processing_artifacts(settings)
     artifacts.initialize()
     jobs = PostgresJobStore(limits)
     async with httpx2.AsyncClient(timeout=10) as client, AsyncExitStack() as lifecycle:
@@ -1412,11 +1513,15 @@ async def run_processing_worker() -> None:
         jobs.open()
         authorizer = CatalogRasterSourceAuthorizer(
             StacRasterCatalog(client, settings.catalog_internal_url),
-            MountedRasterResolver(settings.scan_mount_path),
+            MountedRasterResolver(
+                settings.scan_mount_path, local_data_path=settings.local_data_path
+            ),
         )
         areas = VectorSamplingService(
             StacVectorCatalog(client, settings.catalog_internal_url),
-            MountedVectorResolver(settings.scan_mount_path),
+            MountedVectorResolver(
+                settings.scan_mount_path, local_data_path=settings.local_data_path
+            ),
         )
         uploads = VectorUploadStore(settings.vector_upload_data_path, max_bytes=None)
         task = asyncio.current_task()

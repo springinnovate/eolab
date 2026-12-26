@@ -334,6 +334,10 @@ from unrelated cleanup.
 
 ## CSS and browser presentation
 
+EOLab targets desktop browsers. Check narrower desktop windows and browser
+zoom when reviewing layout. Skip phone layouts, mobile navigation and
+touch-specific controls unless the user explicitly requests them.
+
 Audit CSS for:
 
 - duplicate selectors and declarations;
@@ -502,7 +506,7 @@ current UI.
   guarantee it protected and prove it through the new UI. Retain checks
   for accessibility, safety and scientific outcomes.
 - Check the rendered controls together, including keyboard operation,
-  visible focus, accessible names, long labels, text zoom, narrow layouts
+  visible focus, accessible names, long labels, text zoom, narrower desktop windows
   and applicable loading, empty, error, read-only and restricted states.
   Verify wording from setup through results and downloads. Report evidence
   and untested cases in the PR.

@@ -113,6 +113,7 @@ services:
       - "9404"
     volumes:
       - geoserver-data:/opt/geoserver_data
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       - processing-data:/processing-data:ro
       - vector-uploads:/vector-uploads:ro
       # GeoServer also verifies at startup that /scan-source is read-only.
@@ -160,6 +161,50 @@ services:
         max-size: 10m
         max-file: "3"
 
+  # One worker per deployment. Workers sharing a mirror lock it for each transfer.
+  local-data-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.app
+      args:
+        SOURCE_COMMIT: ${SOURCE_COMMIT:?SOURCE_COMMIT must identify the source revision}
+    command: ["python", "-m", "eolab_app.local_data"]
+    restart: on-failure
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+    depends_on:
+      pgstac-migrate:
+        condition: service_completed_successfully
+    environment:
+      - "PGHOST=database"
+      - "PGPORT=5432"
+      - "PGDATABASE=eolab"
+      - "PGUSER=eolab"
+      - "PGPASSWORD=${EOLAB_DATABASE_PASSWORD:?EOLAB_DATABASE_PASSWORD must be set}"
+      - "SCAN_MOUNT_PATH=/scan-source"
+      - "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}"
+      - "SCAN_PATHS_WITHIN_MOUNT=${EOLAB_SCAN_PATHS_WITHIN_MOUNT:?EOLAB_SCAN_PATHS_WITHIN_MOUNT must be a JSON array}"
+      - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
+      - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
+      - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
+      - "LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=${EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC:-}"
+    volumes:
+      - type: bind
+        source: ${EOLAB_SCAN_MOUNT_PATH}
+        target: /scan-source
+        read_only: true
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:rw"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
   # Processing owns its schema migration and runs independently of HTTP/WMS.
   # Stop the old worker before deployment; startup interrupts all unfinished jobs.
   processing-worker:
@@ -174,6 +219,10 @@ services:
     environment:
       - "CATALOG_INTERNAL_URL=http://stac-api:8080"
       - "SCAN_MOUNT_PATH=/scan-source"
+      - "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}"
+      - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
+      - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
+      - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
       - "PROCESSING_DATA_PATH=/processing-data"
       - "VECTOR_UPLOAD_DATA_PATH=/vector-uploads"
       - "HABITAT_EARTH_ENGINE_PROJECT=${EOLAB_HABITAT_EARTH_ENGINE_PROJECT-}"
@@ -193,6 +242,7 @@ services:
       - processing-data:/processing-data
       - vector-uploads:/vector-uploads:ro
       - habitat-credentials:/run/habitat-credentials:ro
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       - type: bind
         source: ${EOLAB_SCAN_MOUNT_PATH}
         target: /scan-source
@@ -240,6 +290,7 @@ services:
     volumes:
       - processing-data:/processing-data:ro
       - vector-uploads:/vector-uploads:ro
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       - type: bind
         source: ${EOLAB_SCAN_MOUNT_PATH}
         target: /scan-source
@@ -319,6 +370,9 @@ services:
       - "SCAN_CHECK_FILE=${EOLAB_SCAN_CHECK_FILE:-}"
       - "SCAN_PATHS_WITHIN_MOUNT=${EOLAB_SCAN_PATHS_WITHIN_MOUNT:?EOLAB_SCAN_PATHS_WITHIN_MOUNT must be a JSON array}"
       - "SCAN_DISPLAY_PATH_PREFIX=${EOLAB_SCAN_DISPLAY_PATH_PREFIX:?EOLAB_SCAN_DISPLAY_PATH_PREFIX must be set}"
+      - "SCAN_HOST_PATH=${EOLAB_SCAN_MOUNT_PATH}"
+      - "LOCAL_HOST_PATH=${EOLAB_LOCAL_DATA_PATH:-}"
+      - "LOCAL_DATA_PATH=${EOLAB_LOCAL_DATA_PATH:+/local-data}"
       - "SCAN_WRITER_COUNT=${EOLAB_SCAN_WRITER_COUNT:-4}"
       - "SCAN_BATCH_SIZE=${EOLAB_SCAN_BATCH_SIZE:-100}"
       - "SCAN_ERROR_DETAIL_LIMIT=${EOLAB_SCAN_ERROR_DETAIL_LIMIT:-100}"
@@ -344,6 +398,7 @@ services:
     volumes:
       - processing-data:/processing-data:ro
       - vector-uploads:/vector-uploads
+      - "${EOLAB_LOCAL_DATA_PATH:-local-data-disabled}:/local-data:ro"
       # Primary container-level protection. The image also verifies the
       # effective kernel mount mode at startup in case deployment metadata
       # reports or requests this bind as writable.
@@ -368,6 +423,7 @@ services:
         max-file: "3"
 
 volumes:
+  local-data-disabled:
   # Use a predictable name so the database volume is easy to identify and delete.
   pgstac-data:
     name: ${EOLAB_DATABASE_VOLUME_NAME:-eolab-pgstac-data}

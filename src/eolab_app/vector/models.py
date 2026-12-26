@@ -17,6 +17,7 @@ from eolab_app.catalog.vector_contract import (
     CatalogVectorRequest as CatalogVectorRequest,
 )
 from eolab_app.catalog.geopackage_overviews import GeoPackageOverview
+from eolab_app.mounted_data import LocalDataset
 from eolab_app.catalog.vector import (
     VECTOR_SOURCE_METADATA_KEY,
 )
@@ -105,6 +106,7 @@ class ResolvedVectorSource:
         layer_name: Exact native layer name, or ``None`` for single-layer
             formats without a named inner layer.
         component_paths: Canonical files forming a mounted Shapefile.
+        dataset: Optional Catalog identity shared by the NAS and local copy.
         calculated_fields: Validated view-owned attribute programs. They do not
             change the original file's identity or ownership.
     """
@@ -118,6 +120,26 @@ class ResolvedVectorSource:
     calculated_fields: tuple[CompiledCalculatedField, ...] = field(
         default=(), compare=False
     )
+    dataset: LocalDataset | None = None
+
+    def same_binding(self, other: "ResolvedVectorSource") -> bool:
+        """Compare the admitted layer independently of its selected mount.
+
+        Args:
+            other: Layer to compare with this publication.
+
+        Returns:
+            Whether styles and filters apply to the same version and native layer.
+        """
+        if self.dataset is None:
+            return self == other
+        return (
+            self.dataset == other.dataset
+            and self.source_kind == other.source_kind
+            and self.source_format == other.source_format
+            and self.asset_key == other.asset_key
+            and self.layer_name == other.layer_name
+        )
 
 
 @dataclass(frozen=True)

@@ -12,17 +12,16 @@ Filter [migration coverage](eolab-migration-coverage.csv) by **Primary stage** a
 
 Read **Checks and limits** alongside the status. A verified row covers the named task. Some verified workflows still use their existing presentation. For calculations, check the inputs, values and units before marking the row verified. Keep a row pending when the central task needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
 
-The [workbench with the AskEO reader](https://github.com/springinnovate/eolab/commit/573304e417c34102e6d1181a36c70ea46b84fb3d) has 18 of 18 Stage 1 tasks and 11 of 16 Stage 2 tasks verified. The reader (A7.1) passed its representative checks. First-use tool search (A3.1) needs another check after a search for Raster calculator missed an available tool.
+On the [integrated workbench](https://github.com/springinnovate/eolab/commit/ed359fc4b31895222140ef85f096581c369a9ca4), 18 of 18 Stage 1 tasks and **15 of 16 Stage 2 tasks** are verified. First-use tool search (A3.1) and AskEO reading, results and actions (A7.2–A7.4) passed their representative checks. The **Checks and limits** column distinguishes live Test results from controlled browser checks and tests with disposable access keys.
 
-The [combined Test preview](https://github.com/springinnovate/eolab/commit/486fb905780ae6ef60821e81ad5a9fb72d100b51) included changes still under review. The access fix [#2659](https://github.com/springinnovate/eolab/pull/2659) merged into `main` separately. Use the **Checks and limits** column to distinguish live questions, local tests with real access grants and controlled replies. Repeat the affected tasks on the integrated workbench before marking them verified.
+**A5.2 remains open.** Repeat both checks with a protected raster and a temporary key.
 
-| Inventory ID | What to verify |
-| --- | --- |
-| A3.1 | Before opening a setup, search for **Raster calculator** in **Find a tool**. Open the matching tool with the keyboard. Repeat on a map with restricted tools. |
-| A5.2 | Revoke access while a calculator draft is open. Check that the action and the permission label agree. Open a protected GeoTIFF without curated metadata after entering its key. |
-| A7.2 | Read the beginning of a long streamed answer. Follow a footnote, return to the same paragraph and try copying when clipboard access is blocked. |
-| A7.3 | Compare direct and related matches, group counts and unique datasets. Open two sources in quick succession and return to the last one with **Back to AskEO**. |
-| A7.4 | Add selected datasets beside an existing copy. Undo only the additions. Open a recommended tool and return to the same answer. Check that a delayed response cannot replace a draft or undo a map reset. |
+| Check | What happened | What to verify next |
+| --- | --- | --- |
+| Revoke access at the issuer while a Raster calculator draft is open. Open **Settings → Access keys** and return to the setup. | Settings showed zero active keys. The server denied analysis and download, but the calculator still showed **Analysis allowed** and enabled **Run tool**. | The calculator should require a key and disable submission while retaining the source, formula, grid, area and run name. |
+| Grant access to a scanned GeoTIFF without curated metadata. Choose **Add to map**, then **Retry map** if needed. | Analysis and download worked. Both map actions reported **Invalid URL** and left the map empty. | The layer should appear once with a readable filename. Repeat with a curated raster as a control. |
+
+Removing a key in the browser and revoking it at the issuer exercise different paths. Browser removal and re-entry preserved the draft and correctly changed run availability. The live Test session had one active key, so its permission labels do not establish what anonymous visitors can do.
 
 For the next raster checks, hide each axis of a 2D histogram in turn with a third raster visible (C4.1–C4.2). Neither axis should change to the third raster. In Raster calculator, rename two copies of one dataset, hide one and reorder them (F2.8). Check both the input label and which source the variable uses.
 

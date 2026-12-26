@@ -4,6 +4,28 @@ import stat
 from pathlib import Path
 
 
+def validate_check_file(check_file: str) -> None:
+    """Reject check names that could refer outside the read-only mount.
+
+    Args:
+        check_file: Operator-supplied path relative to the mount.
+
+    Raises:
+        ValueError: If blank, absolute, ambiguous or containing traversal.
+    """
+    if (
+        not check_file.strip()
+        or not check_file.isprintable()
+        or "\\" in check_file
+        or ":" in check_file
+        or any(part in {"", ".", ".."} for part in check_file.split("/"))
+    ):
+        raise ValueError(
+            "SCAN_CHECK_FILE must be a relative file path within the scan mount. "
+            "Use forward slashes between folders."
+        )
+
+
 def validate_scan_directories(
     mount: Path, relative_paths: tuple[Path, ...], *, check_filesystem: bool
 ) -> None:

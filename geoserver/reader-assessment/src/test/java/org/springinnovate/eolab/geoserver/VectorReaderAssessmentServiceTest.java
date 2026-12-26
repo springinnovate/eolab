@@ -2,6 +2,7 @@ package org.springinnovate.eolab.geoserver;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +32,23 @@ import org.springframework.web.server.ResponseStatusException;
 
 /** Exercise the fixed geometry-to-default-style classification. */
 final class VectorReaderAssessmentServiceTest {
+    @Test
+    void acceptsOnlyPublishedDatasetMembersOnTheLocalMount() {
+        String key = "ab".repeat(32);
+        Path root = Path.of("/local-data/datasets");
+        Path file = root.resolve("ab").resolve(key).resolve("roads.gpkg");
+        assertTrue(VectorReaderAssessmentController.isPublishedCopy(file, file));
+        for (Path other : new Path[] {
+            root.resolve(".staging").resolve(key).resolve("roads.gpkg"),
+            root.resolve("ff").resolve(key).resolve("roads.gpkg"),
+            file.resolve("another.shp"),
+            Path.of("/local-data/objects/ab").resolve(key)
+        }) {
+            assertFalse(VectorReaderAssessmentController.isPublishedCopy(other, other));
+            assertFalse(VectorReaderAssessmentController.isPublishedCopy(other, file));
+        }
+    }
+
     @TempDir
     Path temporaryDirectory;
 

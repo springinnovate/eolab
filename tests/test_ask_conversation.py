@@ -297,8 +297,11 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                 },
             )
         assert len(request.content) + body["max_output_tokens"] + 1024 <= context_tokens
+        instructions = body["input"][0]["content"]
+        assert "beside inferred counts" in instructions
+        assert "reviewed Catalog labels" in instructions
         if len(calls) == 1:
-            assert "group_by" in body["input"][0]["content"]
+            assert "group_by" in instructions
             output = {
                 "type": "function_call",
                 "name": "search_catalog",
@@ -326,7 +329,7 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                 )
                 example = result["examples"][0]
                 assert example["geographic_extent"] == "Worldwide"
-                assert "geographic_extent" in body["input"][0]["content"]
+                assert "geographic_extent" in instructions
                 text = (
                     f"{result['total']} datasets. Flood {result['groups']['flood']}, "
                     f"heat {result['groups']['heat']}, unclassified {result['unclassified']}. "

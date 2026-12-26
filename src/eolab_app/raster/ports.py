@@ -71,7 +71,12 @@ class RasterPublisher(Protocol):
     """Rendering adapter required by the publication use case."""
 
     async def publish(
-        self, resource_name: str, source_path: Path, *, advertised: bool = True
+        self,
+        resource_name: str,
+        source_path: Path,
+        *,
+        advertised: bool = True,
+        source_version: str | None = None,
     ) -> None:
         """Publish and style one mounted GeoTIFF.
 
@@ -79,6 +84,7 @@ class RasterPublisher(Protocol):
             resource_name: Stable GeoServer resource name.
             source_path: Canonical mounted GeoTIFF path.
             advertised: Whether public capabilities may list this layer.
+            source_version: Opaque version of a mirror-eligible mounted GeoTIFF.
 
         Raises:
             RasterUpstreamError: If publication or styling fails.

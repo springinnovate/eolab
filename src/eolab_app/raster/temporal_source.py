@@ -99,6 +99,8 @@ def get_temporal_observations(
     item: dict[str, Any],
     selection: TemporalRasterSelection | TemporalIntervalSelection,
     mount: Path,
+    *,
+    require_regular_files: bool = False,
 ) -> tuple[TemporalObservation, ...]:
     """Return selected GeoTIFF paths and their declared observation intervals.
 
@@ -110,6 +112,8 @@ def get_temporal_observations(
         item: Authoritative Catalog Item for the requested dataset.
         selection: Validated variable and observation label or requested period.
         mount: Source mount enclosing the admitted descriptor and archive.
+        require_regular_files: Reject missing or linked members of a managed copy
+            so the resolver can read the entire selection from the original mount.
 
     Returns:
         Observations in increasing label order, sharing their immutable admitted
@@ -153,6 +157,7 @@ def get_temporal_observations(
             parameters,
             catalog,
             item["assets"]["eolab:temporal-source"].get("eolab:publication_id"),
+            require_regular_files=require_regular_files,
         )
     if isinstance(selection, TemporalRasterSelection) and not observations:
         raise RasterConflictError(
@@ -169,6 +174,8 @@ def read_archive_observations(
     parameters: tuple[float, ...] = (),
     catalog: Path | None = None,
     catalog_publication_id: str | None = None,
+    *,
+    require_regular_files: bool = False,
 ) -> tuple[TemporalObservation, ...]:
     """Locate ordered, confined GeoTIFF observations in an opened producer archive.
 
@@ -180,12 +187,14 @@ def read_archive_observations(
         parameters: Bound times for that selection.
         catalog: Authorized cache index to carry into a label-based range read.
         catalog_publication_id: Private publication ID, absent for standalone archive reads.
+        require_regular_files: Require the indexed files themselves in a managed copy.
 
     Returns:
         Native metadata in chronological order.
 
     Raises:
         RasterAssetError: A member path escapes the archive.
+        RasterConflictError: A required local file is missing or linked.
     """
     rows = connection.execute(
         "SELECT path, valid_time, reference_time, interval_start, interval_end, "
@@ -199,6 +208,10 @@ def read_archive_observations(
         raster_path = (root / member).resolve()
         if member.is_absolute() or not raster_path.is_relative_to(root):
             raise RasterAssetError("The selected raster is outside its archive.")
+        if require_regular_files and (
+            raster_path != root / member or not raster_path.is_file()
+        ):
+            raise RasterConflictError("The local observation is unavailable.")
         if not observations:
             transform = Affine.from_gdal(*json.loads(grid))
             crs = CRS.from_user_input(projection)

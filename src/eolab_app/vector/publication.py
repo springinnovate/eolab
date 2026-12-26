@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 import math
 from collections import Counter, OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -51,6 +52,24 @@ from eolab_jobs.scheduling import (
     RequestSchedulerUnavailable,
     RequestSlots,
 )
+
+
+@dataclass
+class _MountedVector:
+    """Track an admitted layer while its GeoServer datastore changes mounts.
+
+    Attributes:
+        layer: Assessed layer and original file version.
+        path: Last confirmed store path, or None after a failed switch.
+        users: Active GeoServer reads holding this publication.
+        refresh: Whether the Catalog has published a replacement since the last read.
+    """
+
+    layer: VectorLayer
+    path: Path | None
+    users: int = 0
+    refresh: bool = False
+
 
 class VectorPublicationService:
     """Publish eligible exact vector layers and authorize bounded WMS access."""
@@ -103,6 +122,9 @@ class VectorPublicationService:
         self._publisher = publisher
         self._vector_registry = vector_registry
         self._publish_lock = asyncio.Lock()
+        self._mount_guard = asyncio.Condition(self._publish_lock)
+        self._mounted: dict[tuple[str, str], _MountedVector] = {}
+        self._revision = 0
         self._field_reader = field_reader
         self._count_slots = count_slots
         self._filter_count_queue_capacity = filter_count_queue_capacity
@@ -148,7 +170,10 @@ class VectorPublicationService:
         Raises:
             VectorPublicationError: If GeoServer cannot publish the source layer.
         """
-        async with self._publish_lock:
+        async with self._mount_guard:
+            if catalog_item is not None:
+                while (current := self._mounted.get(catalog_item)) and current.users:
+                    await self._mount_guard.wait()
             source = layer.source
             options = (
                 {"advertised": False}
@@ -157,6 +182,8 @@ class VectorPublicationService:
             )
             if layer.display_levels:
                 options["display_levels"] = layer.display_levels
+            if source.dataset is not None:
+                options["source_version"] = source.dataset.key
             style_name = await self._publisher.publish(
                 layer.resource_name,
                 source.source_format,
@@ -165,6 +192,11 @@ class VectorPublicationService:
                 layer.geometry_kind,
                 **options,
             )
+            if catalog_item is not None:
+                if source.dataset is not None:
+                    self._mounted[catalog_item] = _MountedVector(layer, source.source_path)
+                else:
+                    self._mounted.pop(catalog_item, None)
             layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{layer.resource_name}"
             self._vector_registry.authorize(
                 layer_name,
@@ -185,6 +217,96 @@ class VectorPublicationService:
                 styleName=style_name,
                 style=default_vector_style(layer.geometry_kind),
             )
+
+    def map_revision(self, names: tuple[str, ...]) -> int:
+        """Distinguish cached vector images after a Catalog update.
+
+        Args:
+            names: Authorized target and filtered layer names.
+
+        Returns:
+            The current vector revision for maps with mirrored sources.
+        """
+        if self._mounted and any(
+            self._vector_registry.private_inputs(name).primary_catalog_item in self._mounted
+            for name in names
+        ):
+            return self._revision
+        return 0
+
+    async def invalidate_mounted_items(self, keys: tuple[tuple[str, str], ...]) -> None:
+        """Require a current source binding before rendering changed Catalog layers.
+
+        Args:
+            keys: Items written or retired by the scanner.
+        """
+        async with self._mount_guard:
+            for key in keys:
+                if record := self._mounted.get(key):
+                    record.refresh = True
+                    self._revision += 1
+
+    @asynccontextmanager
+    async def use_mounted_layers(self, names: tuple[str, ...]) -> AsyncIterator[None]:
+        """Follow a complete copy between renders while retaining active stores.
+
+        Args:
+            names: Authorized ordinary or filtered vector layers in this request.
+
+        Yields:
+            Access to all selected datastores for one upstream render.
+
+        Raises:
+            PublishedLayerChangedError: The Catalog replaced the approved layer.
+            VectorFeatureError: The source or publication is unavailable.
+        """
+        keys = {
+            identity for name in names
+            if (identity := self._vector_registry.private_inputs(name).primary_catalog_item)
+        }
+        held = []
+        try:
+            for key in sorted(keys):
+                async with self._mount_guard:
+                    while record := self._mounted.get(key):
+                        layer = record.layer
+                        source = layer.source
+                        version = source.dataset
+                        local = await asyncio.to_thread(
+                            self._source_resolver.published_copy, version
+                        )
+                        if record.refresh or (not local and record.path != version.source):
+                            item = await self._catalog.get_item(
+                                CatalogVectorRequest(collectionId=key[0], itemId=key[1])
+                            )
+                            active = await asyncio.to_thread(self._source_resolver.resolve, item)
+                            if not active.same_binding(source):
+                                raise PublishedLayerChangedError(
+                                    "This vector dataset changed. Reload the layer."
+                                )
+                            record.refresh = False
+                            local = active.source_path
+                        path = local or version.source
+                        if record.path != path:
+                            if record.users:
+                                await self._mount_guard.wait()
+                                continue
+                            record.path = None
+                            await self._publisher.publish(
+                                layer.resource_name, source.source_format, path,
+                                source.layer_name, layer.geometry_kind,
+                                display_levels=layer.display_levels, source_version=version.key,
+                            )
+                            record.path = path
+                        record.users += 1
+                        held.append(record)
+                        break
+            yield
+        finally:
+            async with self._mount_guard:
+                for record in held:
+                    record.users -= 1
+                self._mount_guard.notify_all()
 
     async def authorize_artifact_layers(
         self, names: tuple[str, ...], owner: str
@@ -395,7 +517,7 @@ class VectorPublicationService:
         try:
             layer_name = f"{GEOSERVER_WORKSPACE_NAME}:{layer.resource_name}"
             authorization = self._vector_registry.require_current(layer_name)
-            if authorization.source != layer.source:
+            if not authorization.source.same_binding(layer.source):
                 raise VectorConflictError("The published vector binding changed; reload the layer")
         except (PublishedLayerChangedError, PublishedLayerNotAuthorizedError) as error:
             raise VectorConflictError("The vector publication is unavailable; reload the layer") from error

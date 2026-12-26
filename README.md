@@ -199,6 +199,8 @@ You can also ask who can open a file in **Your uploads** or what a shared map re
 
 Choose **Expand AskEO** for a wider table or **Minimize AskEO** to work on the map. **Restore AskEO** brings back your draft and conversation. Choose **Back to tools** to switch tasks.
 
+If AskEO confirms that you no longer have access, it clears this tab’s conversation and draft. If it cannot check access, choose **Check access again** to continue where you left off.
+
 ## Deploy EOLab
 
 We use [Coolify](https://coolify.io/docs/applications/builds/docker-compose) to run [Docker Compose](docker-compose.yml) and [Cloudflare](https://developers.cloudflare.com/dns/manage-dns-records/how-to/create-dns-records/) for DNS. Fill in the brackets and paste this prompt into an AI assistant with access to the repository.
@@ -227,7 +229,29 @@ For local use, see the [Compose override](docker-compose.local.yml) and [environ
 
 Keep the file on the NAS only. EOLab checks that it can read the file, reads at most one byte and never writes to the share. The contents can be anything. Another share with the same path could pass the check, so choose a path unique to this NAS.
 
-With protection enabled, the app can start and search the saved Catalog while scan folders are unavailable. Docker still needs the read-only mount. Opening data requires the source files. If the check file or a scan folder is unavailable, EOLab suspends scans and cleanup of mounted GeoServer layers. Restore access or update the setting and redeploy, then choose **Scan folders** in **Catalog & rendering**.
+With protection enabled, the app can start and search the saved Catalog while scan folders are unavailable. Docker still needs the read-only mount. If the check file or a scan folder is unavailable, EOLab suspends scans and cleanup of mounted GeoServer layers. Restore access or update the setting and redeploy, then choose **Scan folders** in **Catalog & rendering**.
+
+**Keep Catalog files locally.** Leave `EOLAB_LOCAL_DATA_PATH` empty for NAS-only operation. To enable copying, configure `EOLAB_SCAN_CHECK_FILE` as above and set `EOLAB_LOCAL_DATA_PATH` to the absolute host path of a dedicated local directory. Pre-create it with write access for the image's `eolab` user. Keep it separate from the scan mount, including through bind mounts and symlinks. Allow space for the Catalog, previous versions and a transfer in progress.
+
+**Share one copy across deployments.** On the same Linux host, deployments using the same NAS root and file layout can set the same `EOLAB_LOCAL_DATA_PATH`. Use a local filesystem that supports hard links, `flock` on directories and atomic rename. Upgrade both workers before sharing. Each deployment keeps its own database, scan settings, permissions and resync controls. Workers take turns copying, and the second worker reuses a completed version. A scan or resync in one deployment leaves the other Catalog and its copies intact.
+
+**Limit background copies.** Set `EOLAB_LOCAL_DATA_BANDWIDTH_MIB_PER_SEC=50` to limit background copies to 50 MiB/s on average. Short bursts can exceed the limit. Use a whole number from 1 to 2,097,151 or leave it unset or empty for unlimited copying. Only the copy worker reads this setting at startup. When Resilience and Test share a directory, each worker uses its own limit during its turn. Set the same value on both for a consistent limit.
+
+After enabling local storage or upgrading from GeoTIFF-only copying, run **Scan folders** with the NAS online. The scan records which files belong together and queues copies as it saves each batch. On restart, the worker checks the saved Catalog. Resync alone cannot discover additional files.
+
+GeoServer, analysis, Processing, Jobs and authorized downloads use local files when the current copy is complete. While a copy is pending or a required file is missing, they use the NAS. A Shapefile switches with its components, a GeoTIFF with its sidecars, and a File Geodatabase with its tables and indexes. Layers in the same GeoPackage or ZIP share one copy. Attachments copy separately. Each reader keeps its usual format requirements. Open map layers switch on their next uncached request. GeoServer needs read access to both mounts.
+
+For temporal data, refresh the Catalog after updating observations on the NAS. The worker copies the descriptor, index and indexed observations together. Storage totals include the observations once the worker finishes the archive. A previous version stays available to existing readers. Removing an item from the Catalog stops access to its copy.
+
+Adding a raster to the map moves its pending copy ahead of ordinary transfers in that deployment. The worker finishes the current dataset first, then favors the most recently added rasters. After three priority transfers it takes the oldest eligible transfer so the rest of the Catalog keeps syncing. Repeated additions share one copy and keep the existing retry delay.
+
+**Review missing files before cleanup.** With local storage enabled, **Scan folders** starts in **Report only** mode. It keeps missing or replaced Catalog items and their files. In **Local storage → Catalog cleanup**, choose **Review cleanup** to see the proposed Catalog removals, local file or dataset paths, estimated recoverable space and last successful source check. Upgrade every deployment sharing the directory and let each worker finish registering its copies before enabling cleanup.
+
+Choose **Enable automatic cleanup** to allow removals after two successful scans of the same source and folders find the same set at least 24 hours apart. For more than 10% of the scanned Catalog, review the full report, approve the removals separately and scan again. A changed proposal needs a fresh review. If the mount or scan folders change, cleanup returns to report only. **Pause cleanup** stops further removals. Check **Recent cleanup activity** for results.
+
+Cleanup leaves the NAS untouched. It waits for active reads and GeoServer publications and keeps copies claimed by other deployments. Only files recorded by the copier at publication are eligible. Older copies without an ownership record stay on disk.
+
+With [administration enabled](.env.example), sign in as `admin` using HTTP Basic authentication. Choose **Local storage** in `/admin-eolab` or read `GET /api/admin/local-data` to check copy progress, disk space, recent failures and the last successful scan. Sync progress counts only completed copies for this Catalog. Disk usage includes all files on the same filesystem. Failed copies retry after five minutes. To repair missing files or retry sooner, send `POST /api/admin/local-data/resync` on the same site with the header `X-EOLab-Admin: 1`. A 202 response queues the request. Resync reuses the saved Catalog. If the NAS contents changed, use **Scan folders** first.
 
 To limit AskEO spending, set `EOLAB_ASK_CALLS_PER_QUESTION` in the [deployment environment](.env.example) and redeploy the app. Each request to OpenAI counts, including the final answer. A limit of 25 allows up to 24 tool calls. The access key’s minute and daily limits and the site’s daily limit still apply, so a question can stop sooner.
 

@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 import httpx2
 import pytest
 from eolab_app.calculated_fields import CalculatedField
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
 from eolab_app.diagnostics.tracker import GetMapRequestTracker
@@ -261,8 +261,22 @@ def test_composite_map_posts_one_bottom_first_get_map_document() -> None:
 
 
 def test_composite_map_caches_normalized_tiles_and_preserves_diagnostics() -> None:
-    """Reuse equivalent tile coordinates while observing both public requests."""
+    """Reuse equivalent tile coordinates until a source changes in the Catalog."""
     forwarded_requests: list[httpx2.Request] = []
+    revision = 0
+
+    async def authorize(names: tuple[str, ...], request: Request) -> bool:
+        """Supply the current revision of this test's public source.
+
+        Args:
+            names: Layers selected by the plan.
+            request: Map request being authorized.
+
+        Returns:
+            False because the layers are public.
+        """
+        request.state.raster_revision = revision
+        return False
 
     def geoserver_response(request: httpx2.Request) -> httpx2.Response:
         """Capture a cache miss and return one cacheable PNG.
@@ -286,13 +300,16 @@ def test_composite_map_caches_normalized_tiles_and_preserves_diagnostics() -> No
 
     tracker = GetMapRequestTracker(4)
     application = FastAPI()
-    application.include_router(create_composite_map_router(
-        CompositeMapRenderingService((_TestRegistry(),)),
-        httpx2.AsyncClient(transport=httpx2.MockTransport(geoserver_response)),
-        "http://geoserver:8080/geoserver",
-        tracker,
-        GeoServerRenderQueue(2),
-    ))
+    application.include_router(
+        create_composite_map_router(
+            CompositeMapRenderingService((_TestRegistry(),)),
+            httpx2.AsyncClient(transport=httpx2.MockTransport(geoserver_response)),
+            "http://geoserver:8080/geoserver",
+            tracker,
+            GeoServerRenderQueue(2),
+            authorize_layers=authorize,
+        )
+    )
     client = TestClient(application)
     plan = client.post(
         "/api/map-rendering/plans",
@@ -310,6 +327,9 @@ def test_composite_map_caches_normalized_tiles_and_preserves_diagnostics() -> No
     assert cached_response.headers["etag"] == '"tile-version"'
     assert len(forwarded_requests) == 1
     assert tracker.snapshot().completed == 2
+    revision += 1
+    assert client.get(_tile_url(plan["wmsUrl"])).status_code == 200
+    assert len(forwarded_requests) == 2
 
 
 def test_composite_map_rechecks_currentness_before_a_cache_hit() -> None:

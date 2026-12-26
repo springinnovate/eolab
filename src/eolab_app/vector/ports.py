@@ -96,6 +96,7 @@ class VectorPublisher(Protocol):
         *,
         advertised: bool = True,
         display_levels: tuple[GeoPackageOverview, ...] = (),
+        source_version: str | None = None,
     ) -> str:
         """Converge and style one exact mounted vector layer.
 
@@ -106,6 +107,7 @@ class VectorPublisher(Protocol):
             layer_name: Exact native layer selected by the Item.
             geometry_kind: Default point, line, or polygon style class.
             advertised: Whether public capabilities may list this layer.
+            source_version: Catalog version shared by both mounted copies.
             display_levels: Admitted GeoPackage display tables. Exact source
                 queries remain available separately when these are configured.
 
