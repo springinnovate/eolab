@@ -877,6 +877,8 @@ test("layer sources stay visible independently of names, view keys and map visib
   ]);
   assert.equal(actionControl(rows[0], "visibility").getAttribute("aria-description"), "Vector · From user upload");
   assert.equal(actionControl(rows[2], "menu-remove").textContent, "Remove from map");
+  assert.match(actionControl(rows[2], "menu-remove").getAttribute("aria-description"), /deletes a private copy if no other layer uses it/);
+  assert.equal(actionControl(rows[3], "menu-remove").getAttribute("aria-description"), null);
   assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
   assert.equal(actionControl(rows[4], "menu-remove").textContent, "Remove from map");
   view.render(layers.map(layer => ({...layer, visible: !layer.visible})), null);
@@ -2244,6 +2246,7 @@ test("Undo removal replaces the final layer and reports busy and retry states", 
   assert.equal(subtreeText(button), "Undo");
   assert.equal(button.getAttribute("aria-label"), "Undo removal of Field notes");
   assert.equal(card.querySelector(".map-layer-kind").textContent, "Removed from map · 4 seconds to undo");
+  assert.doesNotMatch(subtreeText(card), /private copy/);
   view.showRemovals([removal], removal);
   assert.equal(button.disabled, true);
   assert.equal(subtreeText(button), "Restoring…");
@@ -2264,18 +2267,33 @@ test("Undo removal replaces the final layer and reports busy and retry states", 
 test("the footer offers one timed Undo and restores a scrolled stack after a batch", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
-  view.render(LAYERS, null);
+  const layers = [{...LAYERS[0], sourceOrigin: "privatePin"}, {...LAYERS[1], sourceOrigin: "sharedPin"}, LAYERS[2]];
+  view.render(layers, null);
   const list = doc.querySelector("#raster-layer-list");
+  actionControl(list.children[0], "name").dispatchEvent(new Event("click"));
+  assert.match(doc.querySelector("#map-layers-remove").title, /deletes a private copy if no other layer uses it/);
+  actionControl(list.children[1], "name").dispatchEvent(new Event("click"));
+  assert.equal(doc.querySelector("#map-layers-remove").getAttribute("aria-description"), null);
   const scroll = doc.layerScrollContainer;
   Object.assign(scroll, {scrollTop: 48, scrollHeight: 144, clientHeight: 96});
   doc.querySelector("#map-layers-remove").focus();
-  const batch = {snapshot: LAYERS[1], batch:true, label:"3 layers", cardIndex:0, error:null};
+  const batch = {snapshot: layers[1], slots: layers.map(snapshot => ({snapshot})),
+      batch:true, label:"3 layers", cardIndex:0, error:null};
   view.showRemovals([batch], null, batch);
   assert.equal(list.style.minHeight, "144px");
   view.render([], null);
   assert.equal(list.children.length, 1);
   assert.equal(doc.activeElement.dataset.layerAction, "undo-removal");
   assert.equal(subtreeText(doc.activeElement), "Undo (4 s)");
+  const warning = "When Undo ends, EOLab deletes a private copy if no other layer uses it.";
+  assert.ok(subtreeText(list).includes(warning), "a private copy needs a warning even when another layer initiated removal");
+  assert.equal(doc.activeElement.getAttribute("aria-description"), warning);
+  assert.ok(subtreeText(doc.querySelector("#data-removal")).includes(warning));
+  batch.slots.shift();
+  batch.label = "2 layers";
+  view.showRemovals([batch], null, batch);
+  assert.equal(doc.activeElement.getAttribute("aria-description"), null, "only ordinary layers remain after a partial Undo");
+  assert.doesNotMatch(subtreeText(doc.querySelector("#data-removal")), /private copy/);
   scroll.scrollTop = 0;
   view.showRemovals([batch], batch, batch);
   view.render(LAYERS, null);
