@@ -28,9 +28,10 @@ function removalEffect(key, keys) {
 /** Bind the Settings disclosure to the current browser session.
  * @param {Document} doc Map page containing Settings.
  * @param {(change:{lostAsk:boolean})=>void} onAccessChanged Refresh affected tools after a successful write.
+ * @param {()=>Promise<void>} checkToolAccess Recheck retained inputs when the visitor checks for changes made outside this browser.
  * @returns {{setActive:(active:boolean)=>void, refresh:()=>Promise<void>}} Show or hide Settings and recheck after changes elsewhere.
  */
-export function initializeBrowserKeySettings(doc, onAccessChanged) {
+export function initializeBrowserKeySettings(doc, onAccessChanged, checkToolAccess) {
     const details = doc.querySelector("#settings-access-keys");
     const count = doc.querySelector("#settings-key-count");
     const list = doc.querySelector("#settings-key-list");
@@ -143,11 +144,13 @@ export function initializeBrowserKeySettings(doc, onAccessChanged) {
     }
 
     /** Check visible Settings without letting a stale read overwrite a subsequent key change.
+     * @param {()=>Promise<void>} [recheck] Start an independent check for tools. Key writes already refresh them.
      * @returns {Promise<void>} Completion after showing the list or retry action.
      */
-    async function refresh() {
+    async function refresh(recheck) {
         if (!active || changing) return;
         const request = ++revision;
+        void recheck?.();
         status.textContent = "Checking access…";
         retry.hidden = true;
         try {
@@ -221,7 +224,7 @@ export function initializeBrowserKeySettings(doc, onAccessChanged) {
     remove.addEventListener("click", () => void changeAccess());
     keep.addEventListener("click", () => closeKeyAction(true));
     cancel.addEventListener("click", () => closeKeyAction(true));
-    retry.addEventListener("click", () => void refresh());
+    retry.addEventListener("click", () => void refresh(checkToolAccess));
     details.addEventListener("keydown", event => {
         if (event.key !== "Escape" || (form.hidden && !selection)) return;
         event.preventDefault();
@@ -230,7 +233,7 @@ export function initializeBrowserKeySettings(doc, onAccessChanged) {
     });
     details.addEventListener("toggle", () => {
         if (!details.open) closeKeyAction();
-        else void refresh();
+        else void refresh(checkToolAccess);
     });
 
     /** Read the count when Settings opens and discard private input when leaving.
@@ -240,7 +243,7 @@ export function initializeBrowserKeySettings(doc, onAccessChanged) {
     function setActive(visible) {
         if (active === visible) return;
         active = visible;
-        if (active) void refresh();
+        if (active) void refresh(checkToolAccess);
         else {
             revision++;
             details.open = false;

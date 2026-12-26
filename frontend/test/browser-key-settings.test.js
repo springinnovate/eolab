@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
 import {initializeBrowserKeySettings} from "../src/browser-key-settings.js";
+import {CatalogAnalysisAccess} from "../src/catalog-access-client.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
 const session = "/api/catalog/access-session";
@@ -87,6 +88,41 @@ test("Settings distinguishes overlapping keys and confirms the exact loss before
     assert.equal(list.children.length, 0);
     assert.equal(count.textContent, "0 active in this browser");
     assert.ok(doc.activeElement === doc.querySelector("#settings-key-enter"));
+});
+
+test("Settings rechecks retained analysis inputs when the issuer revokes a key outside this browser", async context => {
+    const doc = new FakeRasterControlDocument();
+    const access = new CatalogAnalysisAccess();
+    const allowed = {"eolab:license-access": {analyze: "key_required", allowed: {analyze: true}}};
+    const item = {collection: "rasters", id: "forest", properties: allowed};
+    const denied = {properties: {"eolab:license-access": {analyze: "key_required", allowed: {analyze: false}}}};
+    const late = Promise.withResolvers();
+    const lists = [permissions(folder), permissions(), new Response(null, {status:503}), permissions(folder)];
+    const items = [late.promise, denied, denied, item];
+    context.mock.method(globalThis, "fetch", async () => lists.shift());
+    const changes = [];
+    const settings = initializeBrowserKeySettings(doc, change => changes.push(change),
+        () => access.refresh([item], async () => items.shift()));
+    settings.setActive(true);
+    await nextEvent();
+    assert.equal(doc.querySelector("#settings-key-count").textContent, "1 active in this browser");
+    settings.setActive(false);
+    settings.setActive(true);
+    await nextEvent();
+    assert.equal(doc.querySelector("#settings-key-count").textContent, "0 active in this browser");
+    assert.equal(access.choice(item).analysisRestriction, "Access key required for analysis");
+    late.resolve(item);
+    await nextEvent();
+    assert.equal(access.choice(item).available, false);
+
+    const details = doc.querySelector("#settings-access-keys");
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+    await nextEvent();
+    doc.querySelector("#settings-key-retry").click();
+    await nextEvent();
+    assert.deepEqual(access.choice(item), {});
+    assert.deepEqual(changes, [], "Checking access must not announce a browser key edit");
 });
 
 test("Settings submits once, recognizes duplicates and discards pasted keys on cancel, collapse and exit", async context => {

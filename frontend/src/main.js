@@ -3365,7 +3365,7 @@ async function initializeCatalog(
     }
     const keySettings = initializeBrowserKeySettings(document, ({lostAsk}) => {
         void refreshAfterKeyChange(lostAsk);
-    });
+    }, refreshRasterAccess);
     mapInspection.subscribeActiveTool(tool => keySettings.setActive(tool === "settings"));
     const openKeyDialog = initializeCatalogKeyForm(document, ({forgotten}) => {
         void keySettings.refresh();
