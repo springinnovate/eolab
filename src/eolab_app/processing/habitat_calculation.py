@@ -478,6 +478,8 @@ def calculate_habitat(
 
     Convert aligned finite non-zero reference cells to the runner's binary mask.
     Preparation retains NoData and clips reference membership to the AOI.
+    A matching fit reuses its response models and recalibrates environmental
+    distance and validation when the requested predictor weights change.
 
     Args:
         sources: Authorized raster/vector inputs and the private prepared-input cache.
@@ -757,7 +759,9 @@ def calculate_habitat(
         responses = bands_in_area[len(predictor_names) :]
         output_directory = directory / "habitat-output"
         if training_key is not None and training_key in sources.prior_fits:
-            fit = SavedHabitatFit.read_attachment(sources.prior_fits[training_key])
+            fit = SavedHabitatFit.read_attachment(
+                sources.prior_fits[training_key]
+            ).with_distance_weights(distance_weights)
             result = apply_habitat_condition(
                 fit.calibration,
                 predictors,
