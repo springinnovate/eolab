@@ -4,6 +4,20 @@ import { LayerStyleBrush } from "./style-brush.js";
 import { createLayerActionIcon } from "./action-icon.js";
 import { getLayerNamesWithSuffix } from "./layer-stack.js";
 
+const PRIVATE_COPY_WARNING = "When Undo ends, EOLab deletes a private copy if no other layer uses it.";
+
+/** Explain the lifetime of a private copy without replacing a removal command's name or shortcut help.
+ * @param {HTMLButtonElement} button Removal, Undo or dismissal action.
+ * @param {boolean} includesPrivateCopy Whether this action concerns a private saved raster.
+ * @param {string} [title] Original tooltip to retain when updating the removal selection.
+ * @return {void}
+ */
+function describePrivateRemoval(button, includesPrivateCopy, title) {
+    if (includesPrivateCopy) button.setAttribute("aria-description", PRIVATE_COPY_WARNING);
+    else button.removeAttribute("aria-description");
+    if (title !== undefined) button.title = includesPrivateCopy ? (title + " " + PRIVATE_COPY_WARNING).trim() : title;
+}
+
 /**
  * Accessible DOM presentation for the retained map-layer stack.
  *
@@ -157,9 +171,11 @@ function requireLayerStackElement(documentContext, selector) {
  * @property {{key:string,label:string}} snapshot Identity and name of the removed card.
  * @property {string} [label] Counted description for one recoverable batch.
  * @property {boolean} [batch] Whether several rows share the same recovery card.
+ * @property {Array<{snapshot: {key:string}}>} slots Copies still recoverable by this command.
  * @property {number} cardIndex Position in the list including other removal cards.
  * @property {string|null} error Source owner's explanation when restoration can be retried.
  * @typedef {{key:string,row:HTMLLIElement,scrollTop:number,name:HTMLSpanElement,undo:HTMLButtonElement,undoLabel:HTMLSpanElement,dismiss:HTMLButtonElement,error:HTMLElement,
+ * privateKeys:Set<string>,warning:HTMLElement,originalHeight:string,
  * groupId:string|undefined,detailsExpanded:boolean,legendExpanded:boolean}} RemovalCard
  *
  * @typedef {Object} LayerActions
@@ -201,6 +217,7 @@ export class MapLayerStackView {
         /** @type {string|null} Last unmodified activation or explicitly toggled name. */
         this.selectionAnchor = null;
         this.removeSelected = documentContext.querySelector("#map-layers-remove");
+        this.removeSelectionHelp = this.removeSelected?.title ?? "";
         /** Remove the listed selection from the existing footer. @return {void} */
         this.onRemoveSelected = () => this.#removeSelection();
         if (this.removeSelected) {
@@ -377,6 +394,19 @@ export class MapLayerStackView {
         for (const removal of removals) {
             const card = this.removalCards.get(removal) ?? this.#createRemovalCard(removal);
             cards.set(removal, card);
+            // A partial Undo can restore the private copy before the rest of the group.
+            const includesPrivateCopy = removal.batch
+                ? removal.slots.some(({snapshot}) => card.privateKeys.has(snapshot.key))
+                : card.privateKeys.has(removal.snapshot.key);
+            card.warning.hidden = !includesPrivateCopy;
+            card.warning.textContent = includesPrivateCopy ? PRIVATE_COPY_WARNING : "";
+            card.row.style.height = includesPrivateCopy ? "auto" : card.originalHeight;
+            describePrivateRemoval(card.undo, includesPrivateCopy);
+            describePrivateRemoval(card.dismiss, includesPrivateCopy);
+            if (latest === removal) {
+                describePrivateRemoval(this.dataUndo, includesPrivateCopy);
+                if (includesPrivateCopy) this.dataRemoval.querySelector("span").textContent += " " + PRIVATE_COPY_WARNING;
+            }
             if (removal.label && card.name.textContent !== removal.label) {
                 card.name.textContent = card.name.title = removal.label;
                 card.row.setAttribute("aria-label", `${removal.label} removed from map`);
@@ -385,7 +415,8 @@ export class MapLayerStackView {
             }
             if (restoring && this.documentContext.activeElement === card.undo) card.dismiss.focus({ preventScroll: true });
             card.undo.disabled = restoring !== null;
-            card.undoLabel.textContent = removal === restoring ? "Restoring…" : removal.batch ? "Undo (4 s)" : "Undo";
+            card.undoLabel.textContent = removal === restoring ? "Restoring…"
+                : removal.batch || includesPrivateCopy ? "Undo (4 s)" : "Undo";
             card.error.textContent = removal.error === null ? "" : `Could not restore: ${removal.error}`;
             card.error.hidden = removal.error === null;
         }
@@ -421,7 +452,7 @@ export class MapLayerStackView {
 
     /**
      * Show Undo beside a dismiss × at the original remove button's position.
-     * Keep the row height and vertical offset, including space used by a group heading.
+     * Keep the row height and vertical offset unless a private copy needs room for its warning.
      * A pointer can dismiss in place. Keyboard removal focuses Undo.
      * @param {LayerRemoval} removal Source snapshot and list slot for this Undo offer.
      * @return {RemovalCard} Stable DOM controls and the original disclosure state.
@@ -467,9 +498,17 @@ export class MapLayerStackView {
         undo.append(undoLabel);
         const dismiss = this.#button("×", `Dismiss Undo for ${label}`, key, "dismiss-removal",
             () => this.handlers?.onDismissRemoval(removal));
-        row.replaceChildren(message, undo, dismiss);
+        // Capture only presentation keys before the removed rows leave the stack.
+        const keys = new Set(removal.batch ? removal.slots.map(slot => slot.snapshot.key) : [key]);
+        const privateKeys = new Set(this.layers.filter(layer => keys.has(layer.key) && layer.sourceOrigin === "privatePin")
+            .map(layer => layer.key));
+        const warning = this.documentContext.createElement("span");
+        warning.className = "map-layer-removal-warning";
+        warning.hidden = true;
+        row.replaceChildren(message, warning, undo, dismiss);
         if (hadFocus) (focusDismiss ? dismiss : undo).focus({ preventScroll: true });
-        return { key, row, scrollTop, name, undo, undoLabel, dismiss, error, groupId: this.layers.find(layer => layer.key === key)?.group?.id,
+        return { key, row, scrollTop, name, undo, undoLabel, dismiss, error, privateKeys, warning, originalHeight: row.style.height,
+            groupId: this.layers.find(layer => layer.key === key)?.group?.id,
             detailsExpanded: this.details.get(key)?.expanded ?? false, legendExpanded: this.legends.get(key)?.expanded ?? false };
     }
 
@@ -1024,11 +1063,16 @@ export class MapLayerStackView {
         if (this.allowRemoval) {
             /** Remove this map view and offer Undo in its row. @return {void} */
             const removeFromMap = () => this.#removeOne(layer);
-            row.append(this.#button("×", `Remove ${layer.label} from map`, layer.key,
-                "remove", removeFromMap, focusTargets));
+            const removeButton = this.#button("×", `Remove ${layer.label} from map`, layer.key,
+                "remove", removeFromMap, focusTargets);
+            row.append(removeButton);
             const menuRemove = this.#button("Remove from map", `Remove from map: ${accessibleName}`, layer.key,
                 "menu-remove", removeFromMap, focusTargets);
             menuRemove.classList.add("layer-remove-action");
+            if (layer.sourceOrigin === "privatePin") {
+                describePrivateRemoval(removeButton, true, removeButton.title);
+                describePrivateRemoval(menuRemove, true, menuRemove.title);
+            }
             details.panel.append(menuRemove);
         }
         row.append(details.panel);
@@ -1165,6 +1209,9 @@ export class MapLayerStackView {
         const count = this.selectedKeys.size;
         if (this.removeSelected) {
             this.removeSelected.disabled = count === 0;
+            const includesPrivateCopy = this.layers.some(layer =>
+                layer.sourceOrigin === "privatePin" && this.selectedKeys.has(layer.key));
+            describePrivateRemoval(this.removeSelected, includesPrivateCopy, this.removeSelectionHelp);
             this.removeSelected.textContent = count ? `Remove ${count}` : "Remove";
             this.removeSelected.setAttribute("aria-label", count
                 ? `Remove ${count} selected layer${count === 1 ? "" : "s"} from map` : "Remove selected layers from map");
