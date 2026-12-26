@@ -4,7 +4,7 @@
  * Read a supplied raster label, curated dataset title, or original filename.
  *
  * @param {Object} item Catalog Item or source descriptor.
- * @return {string} Descriptor label, curated dataset title, or decoded original filename.
+ * @return {string} Descriptor label, curated title, or filename from the guarded asset title or ordinary file URL.
  * @throws {TypeError} If the scanner-owned Asset URL is invalid.
  */
 export function getRasterDisplayName(item) {
@@ -12,7 +12,10 @@ export function getRasterDisplayName(item) {
     if (item.properties?.["eolab:metadata"]) {
         return item.properties["eolab:metadata"].title;
     }
-    const pathname = new URL(item.assets.data.href).pathname;
+    const asset = item.assets.data;
+    // A guarded link identifies the Catalog asset. Its title already contains the literal filename.
+    if (asset["eolab:access"]?.kind === "guarded") return asset.title.split("/").at(-1);
+    const pathname = new URL(asset.href).pathname;
     return decodeURIComponent(pathname.slice(pathname.lastIndexOf("/") + 1));
 }
 
