@@ -27,7 +27,7 @@ The final three checks passed in Chrome at 960 × 600 and 1440 × 900. Use these
 
 The **Checks and limits** column identifies which results came from live CMIP6 data on Test, controlled browser responses or local calculations. For the time series, the browser submitted a 60 km sampling box to a local worker. All nine downloaded CSV rows matched the worker’s output, including the hour when the area had a valid mean but the clicked pixel had no data.
 
-**3 of 22 Stage 4 tasks** have passed their checks. Of the 19 remaining, start with vector symbols and map labels (B4.4), feature colors (B4.5) and field names and units (B5.1).
+**6 of 22 Stage 4 tasks** have passed representative checks. On the [merged workbench](https://github.com/springinnovate/eolab/commit/38bdc431b03130efe1af35e0ca1fe96e77a9bb9c), Chrome checks covered vector symbols and labels (B4.4), feature colors (B4.5) and field names and units (B5.1). The [Test preview](https://github.com/springinnovate/eolab/commit/6a173d972bf7263c08e666cf5e909900a03bdda1) also included [#2717](https://github.com/springinnovate/eolab/pull/2717), which returned focus to the file input after replacing categories. See **Checks and limits** for the results and remaining issues. The next checks cover Field calculator (B6.1), editing geometry on a GeoPackage copy (B7.1) and layer and analysis filters (D1.2 and D1.3).
 
 The Raster calculator copy-name and visibility check belongs to Stage 5 (F2.8). Use [#2667](https://github.com/springinnovate/eolab/pull/2667) when checking the bound variable across a reorder.
 
