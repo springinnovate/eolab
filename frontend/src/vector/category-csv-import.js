@@ -15,11 +15,12 @@ export class VectorCategoryCsvImport {
         this.replace = null;
         /** Read the selected bounded file. @return {void} */
         this.onFile = () => { void this.#read(); };
-        /** Replace the complete preview through the vector owner. @return {void} */
+        /** Replace the categories and return focus to the file input. @return {void} */
         this.onApply = () => {
             if (!this.enabled || this.table === null || this.controls.apply.disabled) return;
             this.replace(this.table);
             this.cancel();
+            this.controls.file.focus();
         };
         /** Discard pending work and restore file-control focus. @return {void} */
         this.onCancel = () => { this.cancel(); this.controls.file.focus(); };
