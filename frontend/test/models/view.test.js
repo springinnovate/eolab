@@ -372,6 +372,9 @@ test("a combined area and separate polygons have distinct examples and respect t
     assert.deepEqual(choices.map(node => node.querySelector("use").getAttribute("href").split("#")[1]),
         [combined.id, separate.id]);
     assert.equal(choices[1].querySelector("small").textContent, "CSV with one row per polygon");
+    const shortcut = SUMMARY_MARKUP.split('id="feature-polygon-means"')[1].split("</button>")[0];
+    assert.equal(shortcut.match(/<strong>([^<]+)<\/strong>/)[1], choices[1].querySelector("strong").textContent);
+    assert.match(shortcut, /<small>Summarize a raster in one CSV row per selected polygon\.<\/small>/);
     topic.open = false; topic.dispatchEvent(new Event("toggle"));
     h.state.query = "polygon"; h.view.render(h.state);
     assert.equal(items.querySelector("details").open, true);
