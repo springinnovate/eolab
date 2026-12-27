@@ -6,10 +6,12 @@ import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-do
 test("the point page retains clicked coordinates, exact raster states and only its own feature hits", () => {
     const document = new FakeRasterControlDocument(), opened = [];
     const pins = [], previews = [];
+    let parkFields = [{name: "Label", value: "parks1"}];
     const page = new PointInspectionView(document, {
         openFeatures: (key, position, index) => { opened.push([key, position, index]); return true; },
         previewFeature: (key, position, index) => { previews.push([key, position, index]); return true; },
-        getAttributes: (key, position, index) => [{name: "Label", value: key + index}],
+        getAttributes: (key, position, index) => key === "parks" && index === 1
+            ? parkFields : [{name: "Label", value: key + index}],
         setPin: position => pins.push(position),
     });
     page.setActive(true);
@@ -65,6 +67,16 @@ test("the point page retains clicked coordinates, exact raster states and only i
     assert.equal(get("point-analyze-layer").getAttribute("aria-label"), "Analyze 2 features in this layer · Parks");
     get("point-analyze-layer").click();
     assert.deepEqual(opened, [["parks", position, 1]]);
+    page.setActive(false);
+    parkFields = [{name: "Maximum elapsed time", value: "40.0 years"}];
+    page.refreshFieldDisplay("county");
+    assert.equal(get("point-feature-attributes").children[1].textContent, "parks1");
+    page.refreshFieldDisplay("parks");
+    page.setActive(true);
+    assert.deepEqual(get("point-feature-attributes").children.map(cell => cell.textContent),
+        ["Maximum elapsed time", "40.0 years"]);
+    assert.equal(get("point-feature-position").textContent, "3 of 3");
+    assert.deepEqual(previews.at(-1), ["parks", position, 1]);
     page.setFeatureSample({...sample, method: "lasso", position: null});
     assert.equal(get("point-feature-results").children.length, 3);
     assert.deepEqual(rowValues("point-raster-results")[0], ["Rain", "0 mm"]);
@@ -116,6 +128,11 @@ test("a single WMS hit keeps the full ID in its expandable fields and zooms to i
     assert.equal(get("point-feature-attributes").children.length, 8);
     get("point-more-attributes").click();
     assert.equal(get("point-feature-attributes").children.at(-1).textContent, featureId);
+    fields[1] = {name: "Catchment area", value: "123 ha"};
+    page.refreshFieldDisplay("catchments");
+    assert.equal(get("point-feature-attributes").children[2].textContent, "Catchment area");
+    assert.equal(get("point-feature-attributes").children.at(-1).textContent, featureId);
+    assert.equal(get("point-more-attributes").getAttribute("aria-expanded"), "true");
     get("point-feature-zoom").click();
     assert.deepEqual(zooms, [focus]);
     page.setFeatureSample({...sample, observations: [1, 2].map(featureId => ({

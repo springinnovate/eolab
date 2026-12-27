@@ -53,7 +53,14 @@ function composition(fetchImplementation = null) {
     numericInspectorFields, vectorFilterSummary, status,
     vectorTargets: new Map(records.map(record => [record.entry.key, {...record.entry, filter: EMPTY_VECTOR_FILTER,
       selection: {...vectorMapLayerAdapter.describeSource(record).selection, filter: EMPTY_VECTOR_FILTER}}])),
-    pointInspection: {setFeatureSample(sample) { status.pointSample = sample; }},
+    pointInspection: {
+      setFeatureSample(sample) { status.pointSample = sample; },
+      /** Record which map copy the point view is asked to refresh.
+       * @param {string} sourceId Key of the formatted map layer.
+       * @return {void}
+       */
+      refreshFieldDisplay(sourceId) { status.updatedPointLayer = sourceId; },
+    },
     savedMapViewController: {scheduleRemember() {status.remembered = true;}},
     vectorMapLayerAdapter,
     mapLayerController: {
@@ -145,7 +152,9 @@ test("the field editor previews and remembers settings for a hidden layer before
   const row = doc.querySelector("#vector-field-format-rows").children[0];
   assert.deepEqual(row.children.map(cell => cell.textContent), ["x", "x", "Habitat area", "Default", "Number, 1 decimal place, ha"]);
   assert.equal(layer.fieldFormats, undefined);
+  assert.equal(status.updatedPointLayer, undefined);
   doc.querySelector("#apply-vector-field-formats").click();
+  assert.equal(status.updatedPointLayer, layer.entry.key);
   assert.deepEqual(layer.fieldFormats, {x: {displayName: "Habitat area", format: "number", decimals: 1, unit: "ha"}});
   assert.equal(records[1].fieldFormats, undefined);
   assert.equal(status.remembered, true);

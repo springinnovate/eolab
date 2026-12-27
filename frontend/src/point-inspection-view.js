@@ -243,7 +243,6 @@ export class PointInspectionView {
         this.matches = [];
         this.ready = false;
         this.current = 0;
-        this.fields = [];
         this.analyze.textContent = "";
         this.analyze.removeAttribute("aria-label");
         this.details.hidden = this.choices.hidden = this.analyze.hidden = true;
@@ -337,7 +336,7 @@ export class PointInspectionView {
     #display(index) {
         this.current = index;
         const hit = this.matches[index];
-        const {sourceId, layerLabel, focus} = hit.observation;
+        const {layerLabel, focus} = hit.observation;
         this.name.textContent = hit.title;
         this.layer.textContent = layerLabel;
         this.zoom.hidden = !this.ready || !focus?.bounds;
@@ -347,19 +346,30 @@ export class PointInspectionView {
         this.matches.forEach((_, i) => this.features.children[i].children[0].setAttribute("aria-pressed", String(i === index)));
         this.analyze.textContent = "Analyze " + hit.count + (hit.count === 1 ? " feature" : " features") + " in this layer";
         this.analyze.setAttribute("aria-label", this.analyze.textContent + " · " + layerLabel);
-        this.fields = this.actions.getAttributes(sourceId, this.position, hit.index);
         this.#showFields(false);
     }
 
-    /** Keep the match list near the first fields even for wide source tables.
+    /** Refresh the current hit after its layer's field settings change, even while viewing its details.
+     * @param {string} sourceId Map copy whose settings were applied.
+     * @return {void}
+     */
+    refreshFieldDisplay(sourceId) {
+        if (this.matches[this.current]?.observation.sourceId === sourceId) {
+            this.#showFields(this.more.getAttribute("aria-expanded") === "true");
+        }
+    }
+
+    /** Format the retained hit with the layer's current field names and units.
      * @param {boolean} expanded Whether to show every field.
      * @return {void}
      */
     #showFields(expanded) {
-        this.more.hidden = this.fields.length <= PREVIEW_FIELDS;
+        const {observation, index} = this.matches[this.current];
+        const attributes = this.actions.getAttributes(observation.sourceId, this.position, index);
+        this.more.hidden = attributes.length <= PREVIEW_FIELDS;
         this.more.setAttribute("aria-expanded", String(expanded));
-        this.more.textContent = expanded ? "Show fewer attributes" : "Show all " + this.fields.length + " attributes";
-        const fields = this.fields.length ? this.fields : [{name: "Attributes", value: "No attributes to show."}];
+        this.more.textContent = expanded ? "Show fewer attributes" : "Show all " + attributes.length + " attributes";
+        const fields = attributes.length ? attributes : [{name: "Attributes", value: "No attributes to show."}];
         this.attributes.replaceChildren();
         for (const field of expanded ? fields : fields.slice(0, PREVIEW_FIELDS)) {
             const term = this.document.createElement("dt"), value = this.document.createElement("dd");

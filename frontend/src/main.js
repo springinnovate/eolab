@@ -2579,6 +2579,7 @@ async function initializeCatalog(
             const currentFields = new Set(record.adapter.describeSource(record).fields.map(({name}) => name));
             if (Object.keys(fieldFormats).some(field => !currentFields.has(field))) return false;
             record.fieldFormats = fieldFormats;
+            pointInspection.refreshFieldDisplay(key);
             savedMapViewController.scheduleRemember();
             return true;
         }};
