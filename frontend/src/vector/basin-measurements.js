@@ -60,7 +60,9 @@ export class BasinMeasurements {
     constructor(doc, describeSource, getFormats, navigate, compare, signal) {
         this.doc = doc;
         this.getFormats = getFormats;
-        this.benchmarks = new VectorLayerBenchmarks(describeSource, () => this.render());
+        this.benchmarks = new VectorLayerBenchmarks(describeSource, () => this.#renderReference());
+        /** @type {Map<string, HTMLTableCellElement>} Visible mean cells by original measurement field. */
+        this.meanCells = new Map();
         /** @type {Map<string,BasinChoices>} Profile settings by original inspection source. */
         this.bySource = new Map();
         this.rows = [];
@@ -253,29 +255,40 @@ export class BasinMeasurements {
         el("reference").textContent = reference === "selection" ? selection : "Whole layer";
         el("selection-reference").textContent = selection;
         for (const name of ["selection","layer"]) el(name + "-reference").setAttribute("aria-current", String(name === reference));
-        const meanLabel = reference === "selection" ? "Selection mean" : "Layer mean";
-        el("mean-heading").textContent = meanLabel;
-        const layer = this.benchmarks.results[0];
-        const summaries = reference === "selection" ? this.summaries : new Map(layer?.summaries?.map(s => [s.field,s]));
         if (!fields.has(this.choices.field)) this.choices.field = [...MEASUREMENTS.keys()].find(f => fields.has(f));
         el("table").hidden = !fields.size;
-        el("status").textContent = !fields.size ? "No measurements selected." :
-            reference === "layer" ? layer?.message ?? (layer?.pending ? "Reading whole-layer statistics…" : "") : "";
         this.fieldButtons = new Map();
+        this.meanCells.clear();
         const body = el("rows");
         body.replaceChildren();
         for (const field of MEASUREMENTS.keys()) {
             if (!fields.has(field)) continue;
             const row = this.#fieldRow(field, this.name(field), true);
-            const summary = summaries.get(field);
-            for (const [value, display] of [[properties[field],this.reading(field, properties[field])],
-                [summary?.mean,summary ? this.reading(field, summary.mean) : "—"]]) {
-                const cell = this.doc.createElement("td");
-                cell.textContent = display;
-                cell.title = comparisonValue(value);
-                row.append(cell);
-            }
+            const current = this.doc.createElement("td"), mean = this.doc.createElement("td");
+            current.textContent = this.reading(field, properties[field]);
+            current.title = comparisonValue(properties[field]);
+            this.meanCells.set(field, mean);
+            row.append(current, mean);
             body.append(row);
+        }
+        this.#renderReference();
+    }
+
+    /** Update the reference in place so a late whole-layer result preserves keyboard focus on any measurement.
+     * @return {void}
+     */
+    #renderReference() {
+        const {fields, reference} = this.choices;
+        const meanLabel = reference === "selection" ? "Selection mean" : "Layer mean";
+        this.element("mean-heading").textContent = meanLabel;
+        const layer = this.benchmarks.results[0];
+        const summaries = reference === "selection" ? this.summaries : new Map(layer?.summaries?.map(s => [s.field,s]));
+        this.element("status").textContent = !fields.size ? "No measurements selected." :
+            reference === "layer" ? layer?.message ?? (layer?.pending ? "Reading whole-layer statistics…" : "") : "";
+        for (const [field, cell] of this.meanCells) {
+            const summary = summaries.get(field);
+            cell.textContent = summary ? this.reading(field, summary.mean) : "—";
+            cell.title = comparisonValue(summary?.mean);
         }
         this.#range(summaries.get(this.choices.field), meanLabel);
     }

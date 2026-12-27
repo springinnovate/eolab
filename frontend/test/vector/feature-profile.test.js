@@ -35,10 +35,16 @@ function observation(overrides = {}) {
 
 /** Build a feature-profile controller and capture its map and presentation callbacks.
  * @param {FakeRasterControlDocument} [documentContext] Test document with optional browser layout support.
- * @param {Object} [formats] Inspector display settings indexed by attribute.
- * @return {Object} Controller, controls, and recorded callback arguments.
+ * @param {import("../../src/feature-field-formats.js").FeatureFieldFormats} [formats] Display settings by attribute.
+ * @param {import("../../src/vector/plot-statistics.js").DescribeStatisticsSource} [describeStatisticsSource]
+ * Supply the original layer and numeric fields for whole-layer references.
+ * @return {{controller:VectorFeatureProfileController, documentContext:FakeRasterControlDocument,
+ * visibility:Array<{visible:boolean,moveFocus:boolean}>, presentations:Array<{label:string,title:string}|null>,
+ * navigationRequests:Array<"previous"|"next">,
+ * featureZoomRequests:Array<import("../../src/vector/inspection-observation.js").VectorInspectionObservation["focus"]>}}
+ * Controller, controls and recorded callback arguments.
  */
-function fixture(documentContext = new FakeRasterControlDocument(), formats = {}) {
+function fixture(documentContext = new FakeRasterControlDocument(), formats = {}, describeStatisticsSource) {
   const events = new EventTarget();
   documentContext.addEventListener = events.addEventListener.bind(events);
   documentContext.removeEventListener = events.removeEventListener.bind(events);
@@ -54,7 +60,7 @@ function fixture(documentContext = new FakeRasterControlDocument(), formats = {}
   const navigationRequests = [];
   const featureZoomRequests = [];
   const controller = new VectorFeatureProfileController({
-    documentContext, getFieldDisplay: () => ({formats}),
+    documentContext, describeStatisticsSource, getFieldDisplay: () => ({formats}),
     onVisibilityChange: (visible, moveFocus) => {
       visibility.push({ visible, moveFocus });
       documentContext.querySelector("#vector-feature-profile").hidden = !visible;
@@ -776,4 +782,30 @@ test("unavailable feature location leaves the chart usable with a readable expla
   zoom.click();
   assert.equal(status.textContent, selectFields + " " + unavailable);
   h.controller.destroy();
+});
+
+test("a basin reference arriving after Tab keeps focus distinct from the active measurement", async t => {
+  const layer = {
+    selection: {collectionId: "basins", itemId: "level6", assetKey: "data", layerName: "watersheds"},
+    fields: [{name: "SUB_AREA"}, {name: "UP_AREA"}],
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json([
+    {field: "SUB_AREA", count: 2, minimum: 10, mean: 15, maximum: 20},
+    {field: "UP_AREA", count: 2, minimum: 30, mean: 35, maximum: 40},
+  ]));
+  const {controller, documentContext: doc} = fixture(undefined, {}, () => layer);
+  t.after(() => controller.destroy());
+  controller.setCurrentObservation(observation({
+    properties: {HYBAS_ID: 12, PFAF_ID: 34, SUB_AREA: 10, UP_AREA: 30, DIST_SINK: null, DIST_MAIN: null},
+  }));
+  controller.open();
+  const el = name => doc.querySelector("#basin-" + name);
+  el("layer-reference").click();
+  assert.equal(el("status").textContent, "Reading whole-layer statistics…");
+  el("rows").querySelectorAll("button")[1].focus();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(el("status").textContent, "");
+  assert.equal(el("mean-key").textContent, "Layer mean 15 km²");
+  assert.equal(el("rows").children[1].children[2].textContent, "35 km²");
+  assert.ok(doc.activeElement === el("rows").querySelectorAll("button")[1], "Keep focus on Upstream area");
 });
