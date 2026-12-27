@@ -347,11 +347,16 @@ test('only a swatch toggles its sheet; reopening retains the draft until another
 });
 
 test('Filter features leaves the vector sheet and keeps the same copy ready to style again', () => {
-    const h = fixture(undefined, key => filter.open(key));
+    const mapLayerController = {};
+    const h = fixture(undefined, key => mapLayerController.onFilter(key));
+    h.root.append(h.editor.filterButton);
     const filter = new VectorFilterControls({
         documentContext: h.doc, inspection: h.inspection,
         getTarget: key => key === 'b' ? {label: 'b.gpkg', fields: [], filter: EMPTY_VECTOR_FILTER, status: ''} : null,
     });
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    const binding = main.slice(main.indexOf('mapLayerController.onEditFieldDisplay ='), main.indexOf('mapLayerController.onZoomFiltered ='));
+    new Function('mapLayerController', 'layerStyleEditor', 'vectorFilterControls', binding)(mapLayerController, h.editor, filter);
     h.styleButtons[1].isConnected = true;
     h.styleButtons[1].focus();
     h.editor.toggle('b');
@@ -368,6 +373,16 @@ test('Filter features leaves the vector sheet and keeps the same copy ready to s
     h.editor.toggle('b');
     assert.equal(h.editor.opacity.value, '65');
     assert.deepEqual(h.rasterTargets, ['b'], 'the same style target was retained');
+    const menuFilter = h.doc.createElement('button');
+    menuFilter.isConnected = true;
+    menuFilter.focus();
+    mapLayerController.onFilter('b');
+    assert.equal(h.root.hidden, true, 'the layer menu must also reveal the filter');
+    filter.close();
+    assert.equal(h.doc.activeElement, menuFilter, 'Esc returns to the menu command that opened the filter');
+    h.editor.open('a', {host: h.histogram});
+    mapLayerController.onFilter('b');
+    assert.equal(h.root.hidden, false, 'docked raster controls do not cover the filter');
     filter.destroy();
     h.editor.destroy();
     h.inspection.destroy();
