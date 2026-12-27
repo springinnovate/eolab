@@ -307,13 +307,19 @@ test("creator and joiner both receive one layer and automatically see all shared
         const metadata = snapshot(); metadata.layers = [{ contributorId: "other", layerId: ID, revision: 1, polygonCount: 1 }];
         const writes = [];
         const { controller, local, events } = setup(async (path, method, body) => {
+            if (path === "" && method !== "POST") return writes.length ? [metadata] : [];
             if (method === "PUT") { writes.push(body); return { revision: 1 }; }
             if (path.includes("/contributors/")) return { revision: 1, collection: { type: "FeatureCollection", features: [{ id: "polygon", properties: { name: "River" } }] } };
             return structuredClone(metadata);
         });
         try {
+            await controller.showYourLayers();
+            assert.match(events.at(-1)[1], /No shared layers joined/);
             await controller.connect(mode, "ABCDEFGH", "Rich");
             assert.equal(local.length, 1);
+            assert.equal(events.filter(([event]) => event === "memberships").at(-1)[1][0]?.id, ID);
+            assert.equal(events.filter(([event]) => event === "retained").at(-1)[1].get(ID), local[0].id);
+            assert.equal(events.filter(([event]) => event === "library").at(-1)[1], "");
             assert.equal(events.find(event => event[0] === "display")[2].sessionId, ID, "sharing begins with the server identity");
             const data = events.filter(event => event[0] === "display").at(-1)[2];
             assert.equal(data.sessionId, ID);
