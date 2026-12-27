@@ -29,8 +29,13 @@ function fixture({inline = false, source = {collectionId: "vectors", itemId: "co
     let host = null, sequence = 0;
     if (inline) {
         host = document.createElement("div"); host.id = "model-filter-host";
-        document.querySelector("#vector-filter-panel").cloneNode = () => {
-            const root = document.createElement("div"); root.querySelector = selector => document.querySelector(selector); return root;
+        const mapPanel = document.querySelector("#vector-filter-panel");
+        mapPanel.setAttribute("aria-hidden", "true");
+        mapPanel.cloneNode = () => {
+            const root = document.createElement("div");
+            root.setAttribute("aria-hidden", mapPanel.getAttribute("aria-hidden"));
+            root.querySelector = selector => document.querySelector(selector);
+            return root;
         };
     }
     const controls = new VectorFilterControls({documentContext: document, host, getTarget: () => target,
@@ -57,6 +62,10 @@ function picker(controls) {
 
 for (const inline of [false, true]) test(`${inline ? "inline model/analysis" : "map"} picker separates search from scalar and reaches rare values by page`, async () => {
     const h = fixture({inline, source: inline ? {uploadId: "owned-upload"} : undefined}), p = picker(h.controls);
+    if (inline) {
+        assert.equal(h.controls.root.getAttribute("aria-hidden"), null, "the visible setup editor inherits visibility from its host");
+        assert.equal(h.document.querySelector("#vector-filter-panel").getAttribute("aria-hidden"), "true");
+    }
     assert.equal(h.requests.length, 0); click(p.toggle);
     assert.equal(p.search.getAttribute("role"), "combobox"); assert.equal(p.list.getAttribute("role"), "listbox");
     assert.equal(p.search.getAttribute("aria-controls"), p.list.id); assert.equal(h.document.activeElement, p.search);
@@ -81,6 +90,7 @@ for (const inline of [false, true]) test(`${inline ? "inline model/analysis" : "
     assert.equal(h.applied.length, 0);
     if (inline) click(h.controls.applyButton); else h.runTimers(450);
     await flush(); assert.equal(h.applied[0].rules[0].value, " rare exact value ");
+    if (inline) assert.equal(h.controls.root.hidden, true);
     h.controls.destroy();
 });
 

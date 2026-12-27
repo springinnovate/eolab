@@ -65,6 +65,8 @@ export class VectorFilterControls {
         }
         if (host) {
             this.root.id = `${host.id}-panel`; this.root.className = "vector-filter-inline";
+            // The setup host controls visibility independently of the map panel we cloned.
+            this.root.removeAttribute("aria-hidden");
             this.root.setAttribute("role", "group"); this.root.removeAttribute("aria-labelledby");
             this.root.setAttribute("aria-label", "Filter features");
             this.closeButton.hidden = false;
