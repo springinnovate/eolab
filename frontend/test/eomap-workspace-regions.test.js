@@ -814,6 +814,14 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
     assert.deepEqual(duplicateIdentifiers, []);
 });
 
+test("compact Map layers keeps Lasso actions visible without expanding source details", () => {
+    const closedRows = STYLESHEET.match(/\.raster-layer-row:not\(:has\(\.map-layer-details:not\(\[hidden\]\)\)\)[^}]*}/)?.[0];
+    assert.match(closedRows, /\.map-layer-kind:not\(\[data-lasso="active"\], \[data-lasso="available"\]\)/);
+    assert.match(closedRows, /\.map-layer-source\s*{\s*display:\s*none/);
+    assert.match(closedRows, /\.map-layer-metadata\s*{\s*\.map-layer-kind/,
+        "Scope the compact rule to metadata so the Undo row keeps its removal status");
+});
+
 test("Map layers puts the visibility and sort toolbar above the scrolling list", () => {
     const layers = requireElementRange("eomap-map-layers-region");
     const toolbar = requireElementRange("map-layers-toolbar");
