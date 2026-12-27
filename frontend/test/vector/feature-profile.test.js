@@ -131,6 +131,24 @@ test("basin measurements use the current source cohort and retain exact identifi
   assert.equal(values.get("PFAF_ID"), "0014");
   assert.equal(values.get("label"), "Upper basin");
   assert.equal(values.get("DIST_SINK"), "0 km");
+  const search = el("values-search");
+  search.value = "DIST_SINK";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(el("value-detail").textContent, "");
+  assert.equal(el("show-field").hidden, true);
+  search.value = "";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(el("value-detail").textContent, "Sub-basin area · SUB_AREA · 20");
+  assert.equal(el("show-field").hidden, false);
+  search.value = "sink";
+  search.dispatchEvent(new Event("input"));
+  const sink = el("values-rows").querySelector("button");
+  assert.equal(sink.textContent, "DIST_SINK");
+  sink.click();
+  assert.equal(el("value-detail").textContent, "Distance to downstream sink · DIST_SINK · 0");
+  assert.equal(el("show-field").hidden, false);
+  el("show-field").click();
+  assert.equal(el("current-key").textContent, "This basin 0 km");
   controller.destroy();
 });
 
