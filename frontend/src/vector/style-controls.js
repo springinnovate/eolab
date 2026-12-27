@@ -382,6 +382,7 @@ export class VectorStyleControls {
                 color: classifiedStyle.missingColor ?? DEFAULT_NO_VALUE_COLOR,
             });
         }
+        this.categoryLimit.removeAttribute("aria-invalid");
         if (categorical !== null) {
             this.categoryField.value = categorical.field;
             this.categoryLimit.value = String(categorical.limit);
@@ -710,12 +711,6 @@ export class VectorStyleControls {
             this.categorySummary = summary;
             this.categoryLimit.max = String(summary.maximumLimit);
             this.categoryLimit.setAttribute("max", String(summary.maximumLimit));
-            const currentLimit = Number(this.categoryLimit.value);
-            this.categoryLimit.value = String(
-                Number.isInteger(currentLimit)
-                    ? Math.min(summary.maximumLimit, Math.max(1, currentLimit))
-                    : summary.defaultLimit
-            );
             for (const [index, entry] of summary.values.entries()) {
                 const key = categoryValueKey(entry.value);
                 if (!this.categoryColors.has(key)) {
@@ -974,12 +969,9 @@ export class VectorStyleControls {
         if (summary === null || summary.field !== this.categoryField.value) {
             throw new TypeError("Wait for current category values before applying.");
         }
-        const limit = Math.min(
-            summary.maximumLimit,
-            Math.max(1, Number(this.categoryLimit.value)),
-        );
-        if (!Number.isInteger(limit)) {
-            throw new TypeError("Choose a whole-number category limit.");
+        const limit = this.#readCategoryLimit();
+        if (limit === null) {
+            throw new TypeError("Enter a valid category count to update the map.");
         }
         const selectedValues = summary.values.slice(0, limit);
         const hasOther = this.#hasOtherCategories(selectedValues.length);
@@ -1024,8 +1016,9 @@ export class VectorStyleControls {
         this.mode.disabled = false;
         this.categoryField.disabled = disabled;
         this.categoryLimit.disabled = disabled || !categorical || this.categoryTable !== null;
-        this.categoryRegenerate.disabled =
-            disabled || !categorical || (!this.categorySummary?.values.length && this.categoryTable === null);
+        const canRegenerate = this.categoryTable !== null ||
+            (this.categorySummary?.values.length && this.#readCategoryLimit() !== null);
+        this.categoryRegenerate.disabled = disabled || !categorical || !canRegenerate;
         for (const input of this.categoryColorInputs) input.disabled = disabled;
         const field = this.categoryFields.find(entry => entry.name === this.categoryField.value) ?? null;
         if (categorical) this.#renderNoValueStyle(this.categoryNoValueSlot, field?.name ?? "");
@@ -1164,11 +1157,22 @@ export class VectorStyleControls {
     }
 
     /**
-     * Render imported or discovered category rows and any Other fallback.
+     * Read the number of discovered values to color individually.
+     * @return {number|null} A whole number within the current field's limit, or null during an invalid edit.
+     */
+    #readCategoryLimit() {
+        const count = Number(this.categoryLimit.value);
+        return Number.isInteger(count) && count >= 1 && count <= this.categorySummary.maximumLimit
+            ? count : null;
+    }
+
+    /**
+     * Render imported or discovered category rows and keep the previous rows while the count is invalid.
      *
      * @return {void}
      */
     #renderCategories() {
+        this.categoryLimit.removeAttribute("aria-invalid");
         if (this.categoryTable?.field === this.categoryField.value) {
             this.#renderCategoryTable();
             return;
@@ -1179,11 +1183,13 @@ export class VectorStyleControls {
             this.#synchronizeCategoryInputs();
             return;
         }
-        const requestedLimit = Number(this.categoryLimit.value);
-        const limit = Number.isInteger(requestedLimit)
-            ? Math.min(summary.maximumLimit, Math.max(1, requestedLimit))
-            : summary.defaultLimit;
-        this.categoryLimit.value = String(limit);
+        const limit = this.#readCategoryLimit();
+        if (limit === null) {
+            this.categoryLimit.setAttribute("aria-invalid", "true");
+            this.categoryStatus.textContent = `Enter a whole number from 1 to ${summary.maximumLimit}.`;
+            this.#synchronizeCategoryInputs();
+            return;
+        }
         const selectedValues = summary.values.slice(0, limit);
         this.categoryColorInputs = [];
         const rows = selectedValues.map(({ value, count }) => {

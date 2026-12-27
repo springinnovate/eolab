@@ -712,6 +712,29 @@ test("vector category controls preserve colors as the bounded limit changes", as
     assert.equal(fixture.applied[0].categorical.rules[0].color, "#123456");
     assert.equal(fixture.applied[0].categorical.otherColor, "#9ca3af");
     assert.equal(fixture.applied[0].categorical.missingColor, "#d1d5db");
+
+    const {categoryLimit, categoryList, categoryStatus} = fixture.controls;
+    for (const draft of ["", "3.2", "0", "51"]) {
+        categoryLimit.value = draft;
+        categoryLimit.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(fixture.applied.length, 1, "keep the previous limit while editing");
+        assert.equal(categoryLimit.value, draft);
+        assert.equal(categoryLimit.getAttribute("aria-invalid"), "true");
+        assert.equal(fixture.controls.categoryRegenerate.disabled, true);
+        assert.match(categoryStatus.textContent, /whole number.*1.*50/);
+        assert.equal(categoryList.children.length, 4);
+        assert.equal(categoryList.children[0].children[0].value, "#123456");
+    }
+    for (const limit of [1, 50]) {
+        categoryLimit.value = String(limit);
+        categoryLimit.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(categoryLimit.getAttribute("aria-invalid"), null);
+        assert.equal(fixture.controls.categoryRegenerate.disabled, false);
+        assert.equal(fixture.applied.at(-1).categorical.limit, limit);
+        assert.equal(fixture.applied.at(-1).categorical.rules[0].color, "#123456");
+    }
     fixture.controls.destroy();
 });
 
