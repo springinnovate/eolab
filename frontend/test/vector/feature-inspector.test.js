@@ -803,13 +803,21 @@ test("empty and failed Lasso replacements never leave stale attributes in plots"
   let reads = 0;
   const h = createFixture(async () => {
     reads++;
+    if (outcome === "offline") throw new TypeError("Failed to fetch");
+    if (outcome === "gateway") return new Response("Service unavailable", {status: 502});
+    if (typeof outcome === "number") return Response.json({detail: "Draw the area again."}, {status: outcome});
     if (outcome === "error") return Response.json({detail: "This result has expired."}, {status: 410});
     if (outcome === "empty") return Response.json({matched: 0, featureIds: [], features: [], geometry: null});
     return Response.json({matched: 2, featureIds: ["1", "2"], geometry: null,
       features: [{id: "1", properties: {rank: 1}}, {id: "2", properties: {rank: 2}}]});
   });
   t.after(() => h.controller.destroy());
-  const select = () => h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  /** Submit a stroke for the current sample layer and await its published result.
+   * @param {"replace"|"add"|"remove"} [operation] How to apply the matches.
+   * @return {Promise<void>} Resolves when selection is published.
+   * @throws {Error} If the sample read fails.
+   */
+  const select = operation => h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal, operation);
   await select();
   outcome = "empty";
   await select();
@@ -832,11 +840,34 @@ test("empty and failed Lasso replacements never leave stale attributes in plots"
   assert.equal(next.disabled, true);
   previous.dispatchEvent(new Event("click"));
   assert.equal(reads, 2, "History in Features restores both selections without another read");
+  const completed = h.displays.at(-1);
+  const history = h.selectionNavigation.at(-1);
+  for (const failure of [503, "offline", "gateway", 408, 429]) {
+    outcome = failure;
+    for (const operation of ["replace", "add", "remove"]) {
+      await assert.rejects(select(operation), /Draw the area again/);
+      assert.deepEqual(h.displays.at(-1), completed);
+      assert.equal(h.sampleChanges.at(-1).state, "ready");
+      assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.featureId), ["1", "2"]);
+      assert.deepEqual(h.selectionNavigation.at(-1), history);
+    }
+  }
   outcome = "error";
   await assert.rejects(select(), /expired/);
   assert.equal(h.sampleChanges.at(-1).failedLayers, 1);
   assert.equal(h.sampleChanges.at(-1).observations.length, 0);
   assert.equal(h.displays.at(-1), null);
+  outcome = 503;
+  await assert.rejects(select(), /Draw the area again/);
+  assert.equal(h.displays.at(-1), null, "A later retry cannot revive a selection that expired");
+  for (const failure of [403, 404, 409, 422]) {
+    outcome = "ready";
+    await select();
+    outcome = failure;
+    await assert.rejects(select(), /Draw the area again/);
+    assert.equal(h.displays.at(-1), null, "An unavailable source cannot be treated as a temporary outage");
+    assert.equal(h.sampleChanges.at(-1).observations.length, 0);
+  }
   h.controller.navigateSelection("previous");
   assert.equal(h.currentObservationChanges.at(-1).featureId, "1");
   h.selectionTargets[0].selection.filter = {rules: [{field: "rank", operator: "gt", value: 5}]};
