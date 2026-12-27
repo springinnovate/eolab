@@ -123,7 +123,7 @@ export class MapInteractionTools {
         this.#activateMode(this.mode);
     }
 
-    /** Open the same enabled tool as a click on its advertised shortcut.
+    /** Handle map shortcuts, cancelling an unfinished lasso before Escape can switch to Pan.
      * @param {KeyboardEvent} event Key pressed on the map or in a sampler.
      * @return {void}
      */
@@ -138,6 +138,10 @@ export class MapInteractionTools {
             this.document.querySelector('dialog[open], [popover="auto"]:popover-open')) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.key === 'Escape' && (this.stroke || this.abort)) {
+            this.#cancelLassoWork();
+            return;
+        }
         this.requestMode(button.dataset.taskMode);
     }
 
@@ -498,13 +502,17 @@ export class MapInteractionTools {
      * @return {void}
      */
     #cancelLassoWork() {
-        this.cancelStroke();
+        if (this.stroke) {
+            this.cancelStroke();
+            this.#renderLasso();
+        }
         if (!this.abort) return;
         ++this.generation;
         this.pendingOutline.layer.remove();
         this.pendingOutline = null;
         this.abort.abort();
         this.abort = null;
+        this.status.textContent = this.selectionMessage || 'Lasso cancelled.';
         this.lassoPage.setAttribute('aria-busy','false');
         this.#renderLasso();
     }
