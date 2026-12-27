@@ -1305,6 +1305,7 @@ function samplingComposition(h, drawings = []) {
         latLngBounds(positions) {return {pad: padding => ({positions, padding})};},
     };
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
+    const polygons = main.slice(main.indexOf("    function spatialPolygonLayers("), main.indexOf("    const spatialViews ="));
     const editor = main.slice(main.indexOf("    let modelFilterControls = null;"), main.indexOf("    models = new ModelsController({"));
     const workflows = main.slice(main.indexOf("    summarySampling = new VectorSamplingController({"),
         main.indexOf("    const vectorStyleControls = new VectorStyleControls();"));
@@ -1324,7 +1325,7 @@ function samplingComposition(h, drawings = []) {
         "rasterVisualization", "models", "EMPTY_VECTOR_FILTER", "annotationSummaryPolygons", "polygonSamplingArea", "rasterClips", "resultLocator", "modelVectorSources", `
         let vectorFilterControls, summarySampling, modelArea, modelAreaDescription;
         let latestClipBox = null;
-        ${editor} ${workflows}
+        ${polygons} ${editor} ${workflows}
         return {vectorFilterControls, summarySampling, ${mapHandoff}};`)(document, VectorFilterControls,
         VectorSamplingController, VectorSamplingView, createArea, class {load() {} clear() {}}, viewport, leaflet, inspection,
         layers, adapter, {filterTarget: () => null, summaryTargets: () => drawings.map(layer => annotationSummaryTarget(layer.key, layer)),
@@ -1408,6 +1409,35 @@ test("Vector layer follows its own map filter, including edits accepted while st
         assert.equal(h.area.area.catalogSelection.filter.rules[0].value, "PER", "another map view has its own filter");
         await c.summarySampling.choose("copy"); await h.tick();
         assert.equal(h.area.area.catalogSelection.filter.rules[0].value, "ECU");
+    } finally { c.close(); h.close(); }
+});
+
+test("Intersects layer distinguishes matching names by map position and follows the same hidden copy after reorder", () => {
+    const h = fixture(), c = samplingComposition(h);
+    try {
+        const [target, boundary] = c.records;
+        boundary.entry.visible = false;
+        boundary.filterViewId = "00000000-0000-4000-8000-000000000001";
+        const other = {...boundary, entry: {...boundary.entry, key: "second", visible: true},
+            filterViewId: "00000000-0000-4000-8000-000000000002"};
+        c.records.push({entry: {key: "rain", label: "Rainfall"}}, other);
+        target.filter.rules.push({operator: "intersects", layerId: boundary.filterViewId});
+        const editor = c.vectorFilterControls;
+        editor.open(target.entry.key);
+        const picker = editor.rules.querySelector("select");
+        assert.deepEqual(picker.children.slice(1, 3).map(option => option.textContent), [
+            "Layer 2 · Other countries view (Authoritative layer count)",
+            "Layer 4 · Other countries view (Authoritative layer count)",
+        ]);
+        assert.equal(editor.applied.textContent, "Applied: Intersects Layer 2 · Other countries view");
+        [c.records[1], c.records[3]] = [other, boundary];
+        editor.refresh();
+        assert.equal(picker.value, boundary.filterViewId);
+        assert.equal(editor.applied.textContent, "Applied: Intersects Layer 4 · Other countries view");
+        other.entry.label = "Northern countries";
+        editor.refresh();
+        assert.equal(picker.value, boundary.filterViewId);
+        assert.equal(editor.applied.textContent, "Applied: Intersects Other countries view");
     } finally { c.close(); h.close(); }
 });
 

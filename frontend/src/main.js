@@ -1578,20 +1578,27 @@ async function initializeCatalog(
     });
     dataSources.setAvailableSources({catalog: !isSharedViewer, uploads: !isSharedViewer, drawings: !isSharedViewer, shared: !isSharedViewer});
     if (!isSharedViewer) void uploadsDialog.refreshUsage();
-    /** List every retained polygon view with an identity independent of its name and visibility.
-     * @param {boolean} [withCounts=false] Include the human-readable counts shown by the polygon picker.
-     * @return {Object[]} Current source, filter, committed polygons and known whole-layer count.
+    /** List polygon views by stable ID and distinguish namesakes in the Intersects layer picker.
+     * @param {boolean} [forPicker=false] Include feature counts and prefix repeated names with their Map layers positions.
+     * @return {Object[]} Retained polygons with their current source, filter and view ID, including hidden layers.
      */
-    function spatialPolygonLayers(withCounts = false) {
-        return getSamplingPolygonTargets().map(layer => {
+    function spatialPolygonLayers(forPicker = false) {
+        const polygons = getSamplingPolygonTargets();
+        const positions = new Map(), nameCounts = new Map();
+        if (forPicker) {
+            mapLayerController.retainedRecords.forEach(({entry}, index) => positions.set(entry.key, index + 1));
+            for (const {label} of polygons) nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+        }
+        return polygons.map(layer => {
             const record = mapLayerController.getRecord(layer.key);
             const id = record.filterViewId ??= (layer.key.startsWith("local:annotation:")
                 ? layer.key.slice("local:annotation:".length) : crypto.randomUUID());
-            if (!withCounts) return {...layer, id};
+            if (!forPicker) return {...layer, id};
+            const label = nameCounts.get(layer.label) > 1 ? `Layer ${positions.get(layer.key)} · ${layer.label}` : layer.label;
             const status = record.adapter.describeFilter?.(record).status;
             const total = layer.polygons?.length;
             const description = status || (total === undefined ? "" : `${filterAnnotationPolygons(layer.polygons, layer.filter).length} of ${total} polygons`);
-            return {...layer, id, count: description};
+            return {...layer, id, label, count: description};
         });
     }
     const spatialViews = new SpatialFilterViews({layers: spatialPolygonLayers, drawingGeometry: annotationSummaryPolygons,
