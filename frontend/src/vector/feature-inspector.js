@@ -3,7 +3,7 @@
 import { getFeatureInfoViewport } from "./feature-info-viewport.js";
 import { getVectorFilterExtent } from "./api.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
-import { applyLasso, readSelectedFeatures } from "./lasso.js";
+import { applyLasso, readSelectedFeatures, RetryableLassoError } from "./lasso.js";
 import { DEFAULT_FIELD_FORMATS } from "../feature-field-formats.js";
 import { setMapOverlayVisible } from "../map.js";
 import { VectorFeatureFieldDisplay } from "./feature-field-display.js";
@@ -779,8 +779,8 @@ export class VectorFeatureInspectorController {
     /**
      * Apply a gesture to the current view or read every row of a layer filter.
      * This acquisition is independent of map-click picking and WMS publication.
-     * Cancelling restores the previous completed selection; a failed read publishes
-     * an error with no partial attributes and leaves completed history available.
+     * Cancellation restores the last completed selection. A temporary Lasso failure keeps
+     * the current set on the same view. Failed reads never publish partial attributes.
      * @param {VectorSelectionTarget} target Captured retained source and predicate.
      * @param {Object|null} polygon Closed WGS84 lasso, or null to select everything matching this layer filter.
      * @param {AbortSignal} signal Gesture owner's cancellation signal.
@@ -793,7 +793,8 @@ export class VectorFeatureInspectorController {
         signal.throwIfAborted();
         const previous = this.#selectionHistory[this.#selectionHistoryIndex];
         const signature = target.identity ?? JSON.stringify(target.selection);
-        const sameView = polygon && previous?.display?.key === target.key && previous.context.signature === signature;
+        const editingCurrentLasso = polygon && previous?.display?.key === target.key && previous.context.signature === signature &&
+            previous.results === this.results;
         const generation = this.#cancelInspection();
         const abort = new AbortController();
         this.abortController = abort;
@@ -818,7 +819,7 @@ export class VectorFeatureInspectorController {
                 await readSelectedFeatures(target.selection, polygon, abort.signal, this.fetchImplementation);
             abort.signal.throwIfAborted();
             if (polygon) {
-                const prior = sameView && operation !== "replace" ?
+                const prior = editingCurrentLasso && operation !== "replace" ?
                     {features: previous.results.map(row => row.feature), geometry: previous.display.geometry} :
                     {features: [], geometry: null};
                 selected = applyLasso(target.selection, prior, selected, operation);
@@ -831,7 +832,7 @@ export class VectorFeatureInspectorController {
             }
         } catch (error) {
             if (generation === this.requestGeneration && error.name !== "AbortError") {
-                if (sameView && operation !== "replace") {
+                if (editingCurrentLasso && (operation !== "replace" || error instanceof RetryableLassoError)) {
                     this.#restoreCompletedSelection();
                     throw error;
                 }
