@@ -931,7 +931,7 @@ for (const mode of ["categories", "graduated"]) {
 }
 
 test("graduated controls classify, palette, and optionally style missing values", async () => {
-    const fixture = styleFixture();
+    const fixture = styleFixture(new SummaryControlDocument());
     fixture.controls.show(fixture.target("polygon", {
         geometryKind: "polygon",
         fillColor: "#a855f7",
@@ -981,6 +981,25 @@ test("graduated controls classify, palette, and optionally style missing values"
         missingColor: "#abcdef",
     });
     assert.equal(fixture.applied[0].categorical, null);
+
+    const restore = fixture.documentContext.querySelector("#vector-graduated-restore");
+    const actions = fixture.documentContext.querySelector("#vector-graduated-restore-controls");
+    assert.equal(actions.hidden, false);
+    assert.match(fixture.documentContext.querySelector("#vector-graduated-restore-note").textContent, /replace/i);
+    restore.click();
+    await settleStyle(fixture);
+    assert.deepEqual(fixture.applied[1].graduated, {
+        ...fixture.applied[0].graduated,
+        rules: [
+            { minimum: null, maximum: 1, color: "#440154" },
+            { minimum: 1, maximum: 2, color: "#21918c" },
+            { minimum: 2, maximum: null, color: "#fde725" },
+        ],
+    });
+    assert.deepEqual([...fixture.controls.graduatedList.children].map(row => row.children[2].textContent),
+        ["4", "3", "2"]);
+    assert.equal(actions.hidden, true);
+    assert.equal(fixture.documentContext.activeElement, fixture.controls.graduatedList.children[0].children[1].children[1]);
     fixture.controls.destroy();
 });
 
@@ -1020,6 +1039,10 @@ test("graduated controls reject incomplete or non-increasing custom breaks", asy
     firstBoundary.dispatchEvent(new Event("input"));
     assert.equal(fixture.clock.pendingCount(), 1);
     assert.equal(firstBoundary.getAttribute("aria-invalid"), null);
+    fixture.controls.graduatedClassCount.value = "4";
+    fixture.controls.graduatedClassCount.dispatchEvent(new Event("change"));
+    assert.equal(fixture.documentContext.querySelector("#vector-graduated-restore-controls").hidden, true,
+        "do not offer the previous bounds while the next classification loads");
     fixture.controls.destroy();
 });
 
@@ -1056,6 +1079,43 @@ test("graduated controls retain exact applied breaks when reopened", async () =>
         "2.75",
     );
     assert.match(fixture.controls.graduatedStatus.textContent, /Using custom ranges/);
+    fixture.controls.destroy();
+});
+
+test("restoring a collapsed suggestion requires a palette if the saved colors no longer fit", async () => {
+    const fixture = styleFixture();
+    const target = fixture.target("polygon", {
+        ...csvPolygonStyle(),
+        graduated: {
+            field: "value", method: "quantile", classCount: 2, palette: "blues",
+            rules: [
+                {minimum: null, maximum: 1, color: "#123456"},
+                {minimum: 1, maximum: null, color: "#654321"},
+            ],
+            missingColor: null,
+        },
+    });
+    target.explicitRules = true;
+    const summary = await target.classify("value", "quantile", 2);
+    target.classify = async () => ({
+        ...summary, actualClassCount: 1, classes: [{minimum: null, maximum: null, count: 9}],
+    });
+    fixture.controls.show(target);
+    await nextTurn();
+    const restore = fixture.documentContext.querySelector("#vector-graduated-restore");
+    const palette = fixture.controls.graduatedPalette;
+    assert.equal(palette.value, "custom");
+    assert.equal(restore.disabled, true);
+    assert.match(fixture.documentContext.querySelector("#vector-graduated-restore-note").textContent,
+        /Choose a palette/);
+    palette.value = "viridis";
+    palette.dispatchEvent(new Event("change"));
+    assert.equal(restore.disabled, false);
+    restore.click();
+    await settleStyle(fixture);
+    const {classCount, method, palette: appliedPalette, rules} = fixture.applied[0].graduated;
+    assert.deepEqual([classCount, method, appliedPalette, rules.length], [2, "quantile", "viridis", 1]);
+    assert.equal(fixture.documentContext.activeElement, fixture.controls.graduatedMethod);
     fixture.controls.destroy();
 });
 

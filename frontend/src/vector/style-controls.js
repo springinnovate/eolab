@@ -21,6 +21,15 @@ const LONG_LABEL_NOTE = "Labels may overlap to keep names visible.";
 const VECTOR_STYLE_DEBOUNCE_MILLISECONDS = 450;
 const DEFAULT_NO_VALUE_COLOR = "#d1d5db";
 
+/**
+ * Return editable bounds for the current classification, leaving the final range open.
+ * @param {import("./style.js").VectorNumericClassification} summary Current field and method results.
+ * @return {string[]} Exact upper bounds in increasing order.
+ */
+function suggestedUpperBounds(summary) {
+    return summary.classes.slice(0, -1).map(({ maximum }) => String(maximum));
+}
+
 /** A complete valid style and the retained layer that will apply it.
  * @typedef {{target:{key:string,apply:(style:Object)=>Promise<Object>},style:ReturnType<typeof normalizeVectorStyle>}} VectorStyleEdit
  */
@@ -72,6 +81,9 @@ export class VectorStyleControls {
         this.graduatedPalette = documentContext.querySelector("#vector-graduated-palette");
         this.graduatedStatus = documentContext.querySelector("#vector-graduated-status");
         this.graduatedList = documentContext.querySelector("#vector-graduated-list");
+        this.restoreControls = documentContext.querySelector("#vector-graduated-restore-controls");
+        this.restoreNote = documentContext.querySelector("#vector-graduated-restore-note");
+        this.restoreRanges = documentContext.querySelector("#vector-graduated-restore");
         this.categoryNoValueSlot = documentContext.querySelector("#vector-category-no-value-slot");
         this.graduatedNoValueSlot = documentContext.querySelector("#vector-graduated-no-value-slot");
         this.noValueStyle = documentContext.querySelector("#vector-no-value-style");
@@ -204,6 +216,15 @@ export class VectorStyleControls {
             this.#recordStyleChange(true);
             void this.#loadGraduated().then(() => this.#scheduleStyleApply());
         };
+        /** Replace custom bounds with the current field's suggested ranges and counts. @return {void} */
+        this.onRestoreRanges = () => {
+            if (!this.#graduatedSummaryMatchesControls()) return;
+            this.graduatedBreakValues = suggestedUpperBounds(this.graduatedSummary);
+            if (this.graduatedPalette.value !== "custom") this.graduatedColors = null;
+            this.#renderGraduated();
+            this.#recordStyleChange();
+            (this.graduatedBoundaryInputs[0] ?? this.graduatedMethod).focus();
+        };
         /** Repaint current ranges after the palette changes. @return {void} */
         this.onGraduatedPaletteChange = () => {
             this.graduatedPaletteName = this.graduatedPalette.value;
@@ -239,6 +260,7 @@ export class VectorStyleControls {
         this.graduatedMethod.addEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedClassCount.addEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedPalette.addEventListener("change", this.onGraduatedPaletteChange);
+        this.restoreRanges.addEventListener("click", this.onRestoreRanges);
         this.noValueSeparate.addEventListener("change", this.onNoValueInput);
         this.noValueColor.addEventListener("input", this.onNoValueInput);
         for (const input of this.symbolInputs) {
@@ -457,6 +479,7 @@ export class VectorStyleControls {
         this.graduatedMethod.removeEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedClassCount.removeEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedPalette.removeEventListener("change", this.onGraduatedPaletteChange);
+        this.restoreRanges.removeEventListener("click", this.onRestoreRanges);
         this.noValueSeparate.removeEventListener("change", this.onNoValueInput);
         this.noValueColor.removeEventListener("input", this.onNoValueInput);
         for (const input of this.symbolInputs) {
@@ -767,7 +790,7 @@ export class VectorStyleControls {
                 seeded.classCount === requestedClassCount;
             this.graduatedBreakValues = preserveSeed
                 ? [...seeded.breakValues]
-                : summary.classes.slice(0, -1).map(({ maximum }) => String(maximum));
+                : suggestedUpperBounds(summary);
             this.graduatedRuleSeed = null;
             this.graduatedClassCount.min = String(summary.minimumClassCount);
             this.graduatedClassCount.max = String(summary.maximumClassCount);
@@ -1025,6 +1048,17 @@ export class VectorStyleControls {
         this.graduatedMethod.disabled = disabled || !graduated;
         this.graduatedClassCount.disabled = disabled || !graduated;
         this.graduatedPalette.disabled = unavailable || !graduated;
+        this.restoreControls.hidden = disabled || !graduated || !this.#graduatedSummaryMatchesControls() ||
+            this.graduatedSummary.actualClassCount === 0 || this.graduatedColors?.length === 0 ||
+            this.#graduatedUsesSuggestedRanges();
+        if (!this.restoreControls.hidden) {
+            const needsPalette = this.graduatedPalette.value === "custom" &&
+                this.graduatedColors.length !== this.graduatedSummary.actualClassCount;
+            this.restoreRanges.disabled = needsPalette;
+            this.restoreNote.textContent = needsPalette
+                ? "Choose a palette first. The suggested ranges need a different number of colors."
+                : "Restoring replaces your custom bounds and shows feature counts.";
+        }
         for (const input of this.graduatedBoundaryInputs) {
             input.disabled = disabled || !graduated;
         }
@@ -1392,7 +1426,7 @@ export class VectorStyleControls {
             : "";
         const custom = suggested
             ? " Edit an upper bound to use exact custom ranges."
-            : " Using custom ranges. Recalculate ranges to see counts.";
+            : " Using custom ranges.";
         const error = this.#graduatedBreakError();
         if (error !== null) {
             for (const input of this.graduatedBoundaryInputs) {
@@ -1512,7 +1546,7 @@ export class VectorStyleControls {
                 `${summary.scannedFeatureCount} of ${summary.featureCount} features.`;
         const custom = this.#graduatedUsesSuggestedRanges()
             ? " Edit an upper bound to use exact custom ranges."
-            : " Using custom ranges. Recalculate ranges to see counts.";
+            : " Using custom ranges.";
         this.graduatedStatus.textContent = coverage + custom;
     }
 
