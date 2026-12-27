@@ -25,7 +25,7 @@
   .comparison-origin { flex-wrap: wrap; gap: 0 5px; }
 }
 .comparison-axes {
-  display: flex; align-items: center; gap: clamp(8px, 3cqi, 17px);
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: clamp(8px, 3cqi, 17px);
   margin: 5px 0 0; padding-block: 4px; border-block: 1px solid var(--border-1);
 }
 .comparison-axes > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
@@ -35,12 +35,16 @@
   padding: 2px 4px 2px 0; font-size: var(--font-size-ui); text-decoration-style: dotted;
 }
 .comparison-choice::after { content: "▾"; padding-inline-start: 3px; font-size: .77em; }
+#vector-time-series .comparison-axes .comparison-choice {
+  display: block; text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
 .comparison-style { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0 1px; }
 .comparison-style .histogram-bar-height-scale { width: fit-content; font-size: var(--font-size-support); }
 .comparison-style[hidden], .comparison-reading[hidden] { display: none; }
 #vector-time-series-row-range-label { margin: 4px 0; font-size: var(--font-size-support); }
 #vector-time-series > #vector-time-series-results {
-  flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none;
+  /* Let the dock scroll too when wrapped axis names would crowd out the results. */
+  flex: 1 1 auto; min-height: 10rem; overflow: auto; overflow-anchor: none;
 }
 .comparison-picker { width: min(19rem, calc(100vw - 16px)); }
 .comparison-picker > :is(label,strong) { display: block; font-weight: 600; }
@@ -101,7 +105,6 @@
 .comparison-table thead button { color: var(--brand-hover); }
 @container comparison (max-width: 360px) {
   .comparison-reading-actions { max-width: 12rem; }
-  .comparison-axes { gap: 8px; }
 }
 @media (pointer: coarse) {
   .comparison-choices label, .comparison-choices button, #vector-time-series .comparison-style button,
