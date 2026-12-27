@@ -50,6 +50,7 @@ function composition(fetchImplementation = null) {
     itemId, entry: { key: "catalog|" + itemId, label: itemId, visible: false }, adapter: vectorMapLayerAdapter,
   }));
   const dependencies = {
+    openLayerFilter: () => assert.fail("Inspecting a chart must not open the layer filter"),
     numericInspectorFields, vectorFilterSummary, status,
     vectorTargets: new Map(records.map(record => [record.entry.key, {...record.entry, filter: EMPTY_VECTOR_FILTER,
       selection: {...vectorMapLayerAdapter.describeSource(record).selection, filter: EMPTY_VECTOR_FILTER}}])),

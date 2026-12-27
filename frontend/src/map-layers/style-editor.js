@@ -252,6 +252,14 @@ export class MapLayerStyleEditor {
         this.drawingHost.replaceChildren();
     }
 
+    /** Make room for a requested panel without closing docked controls.
+     * Restore the style opener only when the request came from inside this sheet.
+     * @return {void}
+     */
+    dismissPopover() {
+        if (!this.docked) this.close({focusOpener: this.root.contains(this.document.activeElement)});
+    }
+
     /** Hide the sheet while retaining edits and pending work for the same layer.
      * @param {Object} [options] Focus after dismissal.
      * @param {boolean} [options.focusOpener=true] Return focus to the originating control or the surviving layer list.

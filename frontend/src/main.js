@@ -1744,7 +1744,15 @@ async function initializeCatalog(
     });
     leafletMap.on("movestart", () => vectorFilterControls.cancelZoom("Map moved. Zoom again to find filtered features."));
     mapLayerController.onEditFieldDisplay = key => vectorFeatureInspector.openFieldEditor(key);
-    mapLayerController.onFilter = key => vectorFilterControls.open(key);
+    /** Reveal the map filter for the requested copy, keeping the invoking control for Esc.
+     * @param {string} key Retained vector or drawing layer key.
+     * @return {void}
+     */
+    function openLayerFilter(key) {
+        layerStyleEditor.dismissPopover();
+        vectorFilterControls.open(key);
+    }
+    mapLayerController.onFilter = openLayerFilter;
     mapLayerController.onZoomFiltered = (key, report) => vectorFilterControls.zoomToFilteredFeatures(key, report);
     const vectorSamplingOverlay = new VectorSelectionOverlay(leafletMap, L);
     /** Share the active polygon's display outline with the single-raster thumbnail.
@@ -2015,7 +2023,7 @@ async function initializeCatalog(
         getDrawingAppearance: key => annotations?.appearanceFor(key) ?? null,
         describeVectorLabels,
         vectorStyleControls,
-        onFilterRequested: (key) => vectorFilterControls.open(key),
+        onFilterRequested: openLayerFilter,
         getVectorStyleTarget: (key) => {
             const preview = outputLayers.layers.get(key);
             if (preview?.kind === "vector" && !preview.ordinary) return {key, style: preview.appearance, fields: [], canFilter: false,
@@ -2375,7 +2383,7 @@ async function initializeCatalog(
                 const restored = await savedMapViewController.restoreLayers(layers.map(layer => layer.definition), isCurrent);
                 return restored.map((result, index) => ({id: layers[index].id, ...result}));
             },
-            editLayerFilter: key => vectorFilterControls.open(key),
+            editLayerFilter: openLayerFilter,
             onOpen: () => mapInspection.showPlanning(),
             onClose: () => { mapInspection.hidePlanning(); leafletMap.getContainer().focus(); },
             /** Read original rows and map locations using the live retained view's filter.
@@ -2650,7 +2658,7 @@ async function initializeCatalog(
         onFeatureProfileRequested: openFeaturePlot,
         onTimeSeriesRequested: openFeatureComparison,
         onStyleRequested: (sourceId) => layerStyleEditor.open(sourceId),
-        onFilterRequested: (sourceId) => vectorFilterControls.open(sourceId),
+        onFilterRequested: openLayerFilter,
         onFeatureZoomRequested: zoomInspectedVectorFeature,
         onLayerZoomRequested: key => mapLayerController.zoomToLayer(key),
     });
@@ -2762,7 +2770,7 @@ async function initializeCatalog(
                 return annotationSessions.requestDrawing(id);
             },
             onCommittedChange: () => { refreshSelectionSources(); vectorFeatureInspector.syncVisibleLayers(); mapInteractionTools?.refresh(); planning?.refreshMapLayers(); annotationSessions?.committedLayersChanged(); refreshSpatialFilters?.(); summarySampling.refresh(); vectorFilterControls.refresh(); savedMapViewController?.scheduleRemember(); },
-            onFilter: key => vectorFilterControls.open(key),
+            onFilter: openLayerFilter,
             onHoverInvalidated: () => mapFeatureHover?.hide(),
             onInspectedPolygonsChange: (position, hits) => pointInspection.setDrawingHits(position, hits),
             onEditingChange: editing => {
@@ -3640,7 +3648,7 @@ async function initializeCatalog(
         }
         addAction("Zoom to layer", () => mapLayerController.zoomToLayer(key), "zoom");
         if (layer.styleEditingEnabled) addAction("Edit style", () => layerStyleEditor.open(key), "style");
-        if (layer.canFilter) addAction("Filter features", () => vectorFilterControls.open(key), "filter");
+        if (layer.canFilter) addAction("Filter features", () => openLayerFilter(key), "filter");
         if (layer.isCustom && layer.canCalculateFields && !isSharedViewer) {
             addAction("Field calculator", () => vectorFieldCalculator.open(key), "field-calculator");
         }
