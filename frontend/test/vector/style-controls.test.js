@@ -211,6 +211,10 @@ test("vector CSV preview replaces a complete ordered editable table through exis
     await previewVectorCsv(fixture, 'value,label,color,opacity\nZ,"<b>Last first</b>",#0000FF,.25\nA,First last,#FF0000,0');
     const csv = fixture.controls.categoryCsv.controls;
     assert.equal(csv.apply.disabled, false);
+    const firstRow = csv.rows.children[0];
+    assert.deepEqual(Array.from(firstRow.children, cell => cell.textContent), ["1", "Z", "<b>Last first</b>", "#0000ff", "0.25"]);
+    assert.equal(firstRow.style.getPropertyValue("--category-color"), "#0000ff");
+    assert.equal(csv.rows.children[1].children[4].textContent, "0");
     assert.equal(csv.rows.children[0].children[2].textContent, "<b>Last first</b>");
     assert.equal(fixture.applied.length, 0);
     csv.apply.dispatchEvent(new Event("click")); await settleStyle(fixture);
