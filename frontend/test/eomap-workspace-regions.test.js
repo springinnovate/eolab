@@ -410,6 +410,14 @@ test("composition forwards inspection layout and CSS does not infer it from chan
         "Layer details with a bottom histogram must leave the sampled map above the chart");
     assert.match(STYLESHEET, /#app \.map-frame\s*\{[^}]*bottom:\s*var\(--map-frame-bottom\)/,
         "Leaflet must size the map to the exposed region so the sample remains in view");
+    const vectorStyle = STYLESHEET.split(":has(> #layer-style-editor:popover-open #layer-vector-style:not([hidden]))")[1];
+    assert.ok(vectorStyle, "Only an open vector popover should reserve editor space");
+    assert.match(vectorStyle, /--right-edge:\s*var\(--style-sheet-width\)/,
+        "The map and floating editor must use the same right edge even with the tools folded");
+    assert.match(vectorStyle, /--left-edge:\s*var\(--active-workspace-width\);\s*--map-controls-left:\s*0px/,
+        "Keep the map center clear of the Catalog and offset Leaflet controls only once");
+    assert.match(vectorStyle, /--map-frame-bottom:\s*calc\(var\(--status-height\) \+ var\(--style-sheet-height\)\)/,
+        "On a small desktop with the Catalog or details open the map must end above the editor");
 });
 
 test("composition forwards compatible areas and preserves hidden-layer recovery when a click has no raster", () => {
