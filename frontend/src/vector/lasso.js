@@ -104,6 +104,7 @@ export async function readPickedSelection(selection, featureIds, signal) {
 /**
  * Apply one completed gesture to the previous rows of the same filtered view.
  * Only original IDs define membership. Outlines are optional and never contribute IDs.
+ * The inside count describes the stroke's matches, including those with unchanged membership.
  * @param {Object} source Original view descriptor without a previous lasso.
  * @param {{features:Object[],geometry:Object|null}} previous Rows and optional outlines from this view.
  * @param {{features:Object[],geometry:Object|null,selection:Object,matched:number,fullyInside?:number}} hits New intersection.
@@ -125,7 +126,8 @@ export function applyLasso(source, previous, hits, operation) {
         else rows.delete(row.id);
     }
     const changed = Math.abs(rows.size - previous.features.length);
-    const report = `${matched} matched · ${changed.toLocaleString()} ${adding ? "added" : "removed"}` +
+    const inside = hits.matched && hits.fullyInside != null ? ` (${hits.fullyInside.toLocaleString()} fully inside)` : "";
+    const report = `${matched} matched${inside} · ${changed.toLocaleString()} ${adding ? "added" : "removed"}` +
         (changed === hits.matched ? "" : ` · ${(hits.matched - changed).toLocaleString()} ${adding ? "already selected" : "outside selection"}`);
     const featureIds = [...rows.keys()];
     const selection = source.kind === "localVector" ? {...source, featureIds} :
