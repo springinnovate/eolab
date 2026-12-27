@@ -69,15 +69,7 @@ export class MapLayerStyleEditor {
         this.hidePanel = documentContext.querySelector("#collapse-panel");
         this.key = null;
         this.filterButton = documentContext.querySelector("#filter-styled-vector-layer");
-        /** Dismiss the sheet before opening the same copy's filter so Esc can return to the style opener.
-         * @return {void}
-         */
-        this.onFilter = () => {
-            const key = this.key;
-            if (key === null) return;
-            this.close();
-            onFilterRequested(key);
-        };
+        this.onFilter = () => { if (this.key !== null) onFilterRequested(this.key); };
         this.filterButton?.addEventListener("click", this.onFilter);
         this.onClose = () => this.close();
         this.onHidePanel = () => { if (!this.docked) this.close({focusOpener: false}); };
@@ -258,6 +250,14 @@ export class MapLayerStyleEditor {
         this.rasterViewer.closeStyle();
         this.vectorStyleControls.hide(switching);
         this.drawingHost.replaceChildren();
+    }
+
+    /** Make room for a requested panel without closing docked controls.
+     * Restore the style opener only when the request came from inside this sheet.
+     * @return {void}
+     */
+    dismissPopover() {
+        if (!this.docked) this.close({focusOpener: this.root.contains(this.document.activeElement)});
     }
 
     /** Hide the sheet while retaining edits and pending work for the same layer.

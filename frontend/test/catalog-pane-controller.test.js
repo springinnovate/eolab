@@ -618,7 +618,7 @@ for (const catalogAvailable of [true, false]) {
         return {element: {}, update() {}};
       },
       mapLayerStackView: {setInspectedLayer: key => { fixture.inspected = key; }},
-      layerStyleEditor: {open: key => actions.push(["style view", key])},
+      layerStyleEditor: {open: key => actions.push(["style view", key]), dismissPopover: () => actions.push(["dismiss style"])},
       vectorFilterControls: {open: key => actions.push(["filter view", key])},
       updateCatalogMapAction: item => { actionItem = item; },
       rasterVisualization: {deactivateAnalysis() {}, activateAnalysis() {}},
@@ -630,7 +630,8 @@ for (const catalogAvailable of [true, false]) {
     const selectionEnd = source.indexOf("\n    /**", source.indexOf("    function selectCatalogItem("));
     const retainedStart = source.indexOf("    function inspectRetainedMapLayer(");
     const retainedEnd = source.indexOf("    if (!isSharedViewer || visitorAvailability.catalog) await loadCatalog", retainedStart);
-    const {select, inspect} = new Function(...Object.keys(dependencies),
+    const filterBinding = source.slice(source.indexOf("mapLayerController.onEditFieldDisplay ="), source.indexOf("mapLayerController.onZoomFiltered ="));
+    const {select, inspect} = new Function(...Object.keys(dependencies), filterBinding +
       `${source.slice(selectionStart, selectionEnd)}\n${source.slice(retainedStart, retainedEnd)}\n` +
       "return {select: selectCatalogItem, inspect: inspectRetainedMapLayer};"
     )(...Object.values(dependencies));
@@ -658,7 +659,7 @@ for (const catalogAvailable of [true, false]) {
     assert.equal(fixture.inspected, layer.key);
     assert.equal(fixture.showingLayer, true);
     assert.equal(fixture.inspectorPane.dataset.catalogActions, "false");
-    assert.deepEqual(actions, [["zoom view", layer.key], ["style view", layer.key], ["filter view", layer.key]]);
+    assert.deepEqual(actions.splice(0), [["zoom view", layer.key], ["style view", layer.key], ["dismiss style"], ["filter view", layer.key]]);
     fixture.dock.back();
     assert.equal(fixture.dock.title, layer.label);
     fixture.closeItemDetails.dispatchEvent(new Event("click"));
@@ -669,7 +670,7 @@ for (const catalogAvailable of [true, false]) {
       select(canopy);
       for (const button of [zoom, style, toggle]) button.dispatchEvent(new Event("click"));
       assert.equal(actionItem, canopy);
-      assert.deepEqual(actions.slice(3), [["zoom", canopy], ["style", canopy], ["add", canopy]]);
+      assert.deepEqual(actions, [["zoom", canopy], ["style", canopy], ["add", canopy]]);
     }
     assert.equal(dependencies.mapLayerController.getRecord(layer.key).item, parcels);
   });
