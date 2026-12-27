@@ -342,7 +342,8 @@ export class BasinMeasurements {
         }
     }
 
-    /** Display all original attributes with exact values, including IDs, text and nulls.
+    /** Show exact source values matching the search and offer details only for a visible active field.
+     * Filtering leaves the chosen field intact so clearing the search restores its details.
      * @return {void}
      */
     #renderValues() {
@@ -360,9 +361,10 @@ export class BasinMeasurements {
             body.append(row);
         }
         const field = this.choices.field;
+        const activeFieldVisible = this.fieldButtons.has(field);
         el("value-detail").textContent = !body.children.length ? "No matching fields." :
-            field ? [...new Set([this.name(field), field])].join(" · ") + " · " + comparisonValue(properties[field]) : "";
-        el("show-field").hidden = !body.children.length || !MEASUREMENTS.has(field);
+            activeFieldVisible ? [...new Set([this.name(field), field])].join(" · ") + " · " + comparisonValue(properties[field]) : "";
+        el("show-field").hidden = !activeFieldVisible || !MEASUREMENTS.has(field);
         el("show-field").textContent = this.choices.fields.has(field) ? "Show in profile" : "Add to profile";
     }
 
