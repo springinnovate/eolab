@@ -576,6 +576,30 @@ test("label settings retain controls, values and toggle focus through off/on cyc
     assert.equal(fixture.documentContext.activeElement, fixture.controls.labelEnabled);
     await settleStyle(fixture);
     assert.deepEqual(fixture.applied[2].label, savedLabel);
+
+    const {strokeWidth, labelHaloWidth, labelMinimumZoom, status} = fixture.controls;
+    for (const [input, name] of [
+        [strokeWidth, /Outline width/],
+        [labelHaloWidth, /halo width/],
+        [labelMinimumZoom, /minimum zoom/],
+    ]) {
+        const valid = input.value;
+        input.value = "";
+        input.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(fixture.applied.length, 3, "an empty field must leave the map unchanged");
+        assert.match(status.textContent, name);
+        assert.equal(input.value, "", "allow an unfinished edit");
+        input.value = valid;
+        input.dispatchEvent(new Event("input"));
+    }
+    for (const input of [strokeWidth, labelHaloWidth, labelMinimumZoom]) {
+        input.value = "0";
+        input.dispatchEvent(new Event("input"));
+    }
+    await settleStyle(fixture);
+    assert.equal(fixture.applied[3].strokeWidth, 0);
+    assert.deepEqual(fixture.applied[3].label, {...savedLabel, haloWidth: 0, minimumZoom: 0});
     fixture.controls.destroy();
 });
 

@@ -81,6 +81,20 @@ export class FakeRasterControlElement extends EventTarget {
         };
     }
 
+    /** Read a number input as a browser would during editing.
+     * @return {number} The input's numeric value, or NaN when empty.
+     */
+    get valueAsNumber() {
+        return this.value === "" ? NaN : Number(this.value);
+    }
+
+    /** Set the displayed value of a numeric control.
+     * @param {number} value Input value, or NaN to clear the field.
+     */
+    set valueAsNumber(value) {
+        this.value = Number.isNaN(value) ? "" : String(value);
+    }
+
     /** Open a modal dialog. @return {void} */
     showModal() { this.open = true; }
 
