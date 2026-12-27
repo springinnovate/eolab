@@ -10,6 +10,7 @@
  * @property {string} layerLabel User-facing source layer or filename.
  * @property {"line"|"point"|"polygon"} [geometryKind] Shape family for point inspection choices.
  * @property {string|number|null} featureId Source feature identifier, or null if absent.
+ * @property {string} [publishedRowNumber] Signed decimal row label for a WMS ID qualified by its layer.
  * @property {{center:Readonly<number[]>,bounds:Readonly<number[]>|null}|null} focus
  * Feature center and optional WGS 84 bounds; full geometry is not included.
  * Without bounds the center preserves click context and must not be used for zoom.

@@ -233,6 +233,46 @@ test("inspection composition delivers distinct observations to both chart consum
   assert.match(compareControl(documentContext,"source").textContent, /Wetlands/);
 });
 
+test("Compare finds the inspected row number without matching digits in its WMS layer name", t => {
+  const {inspector, profile, series, documentContext: doc, mapActions} = composition();
+  t.after(() => { profile.destroy(); series.destroy(); });
+  const ids = ["sites65.68", "sites65.65", "sites65.65", "eolab:sites65.-7", "sites65.delta", "Estuary.8", "Delta.9", 0];
+  const observations = ids.map((id, i) => vectorInspectionObservation({
+    feature: {id, geometry: null, bbox: [i, 1, i, 1], properties: {x: i, name: i < 3 ? "River" : "Site " + i}},
+    target: {
+      sourceId: i === 2 ? "catalog|watersheds" : "catalog|habitat",
+      label: i === 2 ? "Watersheds" : "Habitat",
+      ...(i < 6 && {publication: {layerName: "eolab:sites65"}}),
+    },
+    inspectionPosition: {lng: 2, lat: 1},
+  }));
+  inspector.onSampleChange({state: "ready", method: "click", message: "Ready", observations});
+  inspector.onTimeSeriesRequested();
+  compareControl(doc, "values-button").click();
+  const table = compareControl(doc, "table-body");
+  const find = compareControl(doc, "find");
+  const labels = () => table.children.map(row => displayedText(row.children[0]));
+  assert.deepEqual(labels(), ["68", "65 · Habitat", "65 · Watersheds", "-7", "sites65.delta", "Estuary.8", "Delta.9", "0"]);
+  assert.deepEqual(series.observations.map(o => o.featureId), ids);
+  find.value = "65";
+  find.dispatchEvent(new Event("input"));
+  assert.deepEqual(labels(), ["65 · Habitat", "65 · Watersheds", "sites65.delta"]);
+  table.children[1].children[0].children[0].click();
+  assert.deepEqual(mapActions.at(-1), {highlight: 2});
+  chooseComparisonField(doc, "label", "name");
+  const rivers = ["River · Habitat · 65", "River · Watersheds · 65"];
+  for (const [query, matches] of [
+    ["sites65.65", rivers],
+    ["river", ["River · Habitat · 68", ...rivers]],
+    ["65", [...rivers, "Site 4"]],
+    ["-7", ["Site 3"]],
+  ]) {
+    find.value = query;
+    find.dispatchEvent(new Event("input"));
+    assert.deepEqual(labels(), matches);
+  }
+});
+
 test("a new inspection replaces the prior chart and communicates partial results", t => {
   const {inspector, profile, series, documentContext, status} = composition();
   t.after(() => { profile.destroy(); series.destroy(); });

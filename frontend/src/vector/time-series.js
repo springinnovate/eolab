@@ -413,6 +413,7 @@ export class VectorTimeSeriesController {
 
     /**
      * Draw only the active result view. Orders and source display metadata are reused across pages.
+     * Numeric table searches match published row numbers without searching the WMS layer prefix.
      * @param {boolean} [followSelected=false] Show the page containing the current observation after an explicit jump or sort.
      * @return {void}
      */
@@ -468,9 +469,12 @@ export class VectorTimeSeriesController {
         let ordered = this.ordered;
         const query = this.find.value.trim().toLocaleLowerCase();
         if (!showPlot && query) {
-            ordered = {...ordered, orderedRows:ordered.orderedRows.filter(({observation, sourceIndex}) =>
-                [this.labels[sourceIndex], String(observation.featureId ?? ""), observation.layerLabel]
-                    .some(value => value.toLocaleLowerCase().includes(query)))};
+            const numericQuery = /^-?\d+$/.test(query);
+            ordered = {...ordered, orderedRows:ordered.orderedRows.filter(({observation, sourceIndex}) => {
+                const id = numericQuery ? observation.publishedRowNumber ?? observation.featureId : observation.featureId;
+                return [this.labels[sourceIndex], String(id ?? ""), observation.layerLabel]
+                    .some(value => value.toLocaleLowerCase().includes(query));
+            })};
         }
         const visibleCount = ordered.orderedRows.length;
         const first = this.firstRow < visibleCount ? this.firstRow : 0;
