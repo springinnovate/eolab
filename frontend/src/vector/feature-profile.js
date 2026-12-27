@@ -746,13 +746,14 @@ export class VectorFeatureProfileController {
     }
 
     /**
-     * Render analysis-owned feature context and publish only its dock identity.
+     * Show the optional feature heading and keep the chooser and dock identified even when the title is hidden.
      *
      * @param {{label:string,title:string,heading:string,context:string}|null}
      * presentation Current presentation identity, or null without a feature.
      * @return {void}
      */
     #renderPresentation(presentation) {
+        this.heading.hidden = this.#currentSettings()?.titleField === FEATURE_PROFILE_TITLE_NONE;
         if (presentation === null) {
             this.heading.textContent = "Feature plot";
             this.context.textContent = "";
