@@ -2800,6 +2800,7 @@ async function initializeCatalog(
             createLayer: (name, collection, options) => annotations.restoreSharedContribution(name, collection, options),
             revealLayer: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(`local:annotation:${id}`, true); annotations.revealDrawing(id); },
             removeLayer: id => mapLayerController.removeWithUndo(`local:annotation:${id}`),
+            restoreLayer: id => mapLayerController.restorePendingLayer(`local:annotation:${id}`),
             drawAfterJoining: id => annotations.beginPolygon(id),
             getLayers: () => annotations.sharableLayers(),
             isLayerOnMap: id => annotations.isLayerOnMap(id),
