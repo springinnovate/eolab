@@ -166,8 +166,10 @@ export class MapLayerStyleEditor {
             return;
         }
         if (this.root.hidden) return;
-        this.title.textContent = layer.label;
         const drawing = this.getDrawingAppearance(this.key);
+        const vectorTarget = this.isRaster || drawing ? null : this.getVectorStyleTarget(this.key);
+        this.title.textContent = layer.label;
+        this.title.title = vectorTarget ? layer.label : "";
         this.heading.textContent = this.isRaster ? "Style raster" : drawing ? "Style drawing" : "Style vector";
         if (drawing && this.drawingHost.firstElementChild !== drawing) this.drawingHost.replaceChildren(drawing);
         const locked = layer.opacityLocked === true;
@@ -179,7 +181,6 @@ export class MapLayerStyleEditor {
         this.opacity.setAttribute("aria-valuetext", `${this.opacity.value} percent`);
         this.note.textContent = layer.visible ? "" : "Hidden on the map";
         this.note.hidden = layer.visible;
-        const vectorTarget = this.isRaster || drawing ? null : this.getVectorStyleTarget(this.key);
         this.filterButton.hidden = !vectorTarget || vectorTarget.canFilter === false;
         if (vectorTarget) this.vectorStyleControls.show(vectorTarget);
         this.#renderPreview(layer, vectorTarget);
@@ -207,7 +208,11 @@ export class MapLayerStyleEditor {
             const mark = this.document.createElement("div");
             mark.className = "style-sample-mark";
             mark.style.opacity = String(layer.effectiveOpacity ?? layer.opacity ?? 1);
-            if (sample.symbol.shape === "point") mark.style.minHeight = `${Math.max(44, sample.symbol.pointSize + sample.symbol.strokeWidth + 8)}px`;
+            if (sample.symbol.shape === "point") {
+                const pointBoxSize = sample.symbol.pointSize + sample.symbol.strokeWidth + 8;
+                mark.style.minHeight = `${Math.max(44, pointBoxSize)}px`;
+                mark.style.minWidth = `${pointBoxSize}px`;
+            }
             mark.append(buildLegendSymbol(this.document, sample.symbol, 1, index));
             const example = label?.samples[index];
             if (example) {

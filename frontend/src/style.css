@@ -1858,6 +1858,9 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .raster-layer-row > .map-layer-style-action[aria-expanded="true"] {
   background: var(--surface-selected); color: var(--brand-hover); box-shadow: inset 0 0 0 1px var(--border-1);
 }
+#app:has(#layer-vector-style:not([hidden])) .map-layer-style-action[aria-expanded="true"] {
+  box-shadow: 0 0 0 2px var(--brand-hover);
+}
 .map-layer-icon-button > svg { width: 16px; height: 16px; }
 .map-layer-title > .secondary-button,
 .map-layer-name-editor > .secondary-button {
@@ -6684,7 +6687,8 @@ article.raster-histogram-summary {
   --style-control-border: #a1b3ba;
   font: 13px/1.35 "Source Sans 3", var(--font-sans);
 }
-#layer-style-editor > .layer-style-header {
+.layer-style-identity, .layer-style-actions { display: contents; }
+#layer-style-editor .layer-style-header {
   justify-content: space-between; padding: 4.5px 11px; background: var(--surface-3); font-size: 14px;
 }
 #layer-style-heading { font-size: 16px; font-weight: 650; letter-spacing: -.025em; }
@@ -6715,18 +6719,24 @@ article.raster-histogram-summary {
 .style-segments { flex-wrap: nowrap; gap: 0; }
 .style-segments label { flex: 1; cursor: pointer; }
 .style-segments input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.style-segments span { display: block; text-align: center; padding: 5px 3px; border: 1px solid var(--border-1); font-size: .76rem; }
-.style-segments input:checked + span { background: var(--surface-selected); color: var(--brand-hover); border-color: var(--brand); }
+.style-segments span { display: block; text-align: center; padding: 6px 3px; border: 1px solid var(--border-1); }
+.style-segments input:checked + span { font-weight: 600; background: var(--surface-selected); color: var(--brand-hover); border-color: var(--brand); }
 .style-segments input:focus-visible + span { outline: 2px solid var(--brand); outline-offset: 1px; }
 .vector-label-options { grid-column: 1 / -1; }
-.vector-label-options summary { cursor: pointer; color: var(--brand-hover); }
-.style-preview { margin: 0; border: 1px solid var(--border-2); padding: 6px 8px; border-radius: var(--radius); }
-.style-preview > figcaption { font-size: .7rem; color: var(--text-2); }
-.style-preview > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; margin-top: 4px; }
+.vector-label-options summary, .vector-category-csv-import summary { cursor: pointer; color: var(--brand-hover); }
+.style-preview { margin: 0; border: 1px solid var(--border-2); padding: 5px 8px; border-radius: var(--radius); background: var(--surface-3); }
+.style-preview > figcaption { font-weight: 600; color: var(--text-2); }
+.style-preview > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px 8px; }
 .style-preview figure { min-width: 0; margin: 0; }
 .style-preview figure:only-of-type { grid-column: 1 / -1; }
-.style-preview figure figcaption { margin-top: 3px; overflow-wrap: anywhere; font-size: .7rem; color: var(--text-2); }
+.style-preview figure figcaption { overflow-wrap: anywhere; color: var(--text-2); text-align: center; }
+.style-preview figure:has(.style-sample-mark:not([data-placement]) circle) {
+  display: flex; align-items: center; gap: 6px;
+  .style-sample-mark { flex: 0 0 34px; }
+  figcaption { text-align: start; }
+}
 .style-sample-mark { position: relative; display: grid; place-items: center; min-height: 44px; padding: 3px; }
+.style-sample-mark:not([data-placement]) { min-height: 32px; }
 .style-sample-mark svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .style-sample-label { position: relative; max-width: 100%; line-height: 1.15; overflow-wrap: anywhere; text-align: center; paint-order: stroke fill; }
 .style-sample-mark[data-placement="above"] { align-items: start; }
@@ -6810,12 +6820,38 @@ article.raster-histogram-summary {
   #raster-value-override-fields .raster-category-fields { grid-template-columns: minmax(0, 1fr) 44px minmax(48px, .65fr); }
 }
 
+/* Keep the current map copy visible while scrolling through a long list of classes. */
+#layer-style-editor:has(#layer-vector-style:not([hidden])) {
+  font-size: var(--font-size-support);
+  scroll-padding-top: 6rem;
+  .layer-style-identity {
+    display: block; position: sticky; top: 0; z-index: 2;
+    margin: 0 -12px; padding: 5px 12px 9px; background: var(--surface-2);
+    border-bottom: 1px solid var(--border-1);
+  }
+  .layer-style-header {
+    position: static; margin: 0; padding: 0; border: 0; background: transparent;
+  }
+  .layer-style-target { margin: 0; }
+  #layer-style-title {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    font-size: inherit; font-weight: 500; line-height: 1.35;
+  }
+  .layer-style-actions {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    padding: 8px 0; border-bottom: 1px solid var(--border-2);
+  }
+  .layer-style-opacity { flex: 1 0 11rem; gap: 6px; margin: 0; }
+  #filter-styled-vector-layer { font-size: inherit; }
+}
+
 .vector-style-controls {
   display: grid;
-  gap: 12px;
-  border-top: 1px solid var(--border-2);
-  padding-top: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 10px;
 }
+.vector-symbol-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 
 .vector-style-controls[hidden],
 .vector-style-group[hidden],
@@ -6826,7 +6862,6 @@ article.raster-histogram-summary {
   display: none;
 }
 
-.vector-style-attribute,
 .vector-category-options label,
 .vector-graduated-options label {
   display: grid;
@@ -6864,6 +6899,7 @@ article.raster-histogram-summary {
 .vector-category-controls,
 .vector-graduated-controls {
   display: grid;
+  min-width: 0;
   gap: 10px;
   margin: 0;
   border: 1px solid var(--border-2);
@@ -6874,8 +6910,7 @@ article.raster-histogram-summary {
 .vector-category-controls legend,
 .vector-graduated-controls legend {
   padding: 0 5px;
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .vector-category-options {
@@ -6949,7 +6984,6 @@ article.raster-histogram-summary {
   gap: 5px;
 }
 
-.vector-category-csv-import,
 .vector-category-csv-preview {
   display: grid;
   gap: 0.5rem;
@@ -6957,11 +6991,12 @@ article.raster-histogram-summary {
 }
 
 .vector-category-csv-import {
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
+  min-width: 0;
+  padding-top: 8px;
   border-top: 1px solid var(--border-2);
 }
 
+.vector-category-csv-import > * + * { margin: .5rem 0 0; }
 .vector-category-csv-import input[type="file"] { width: 100%; min-width: 0; }
 .vector-category-csv-import p { overflow-wrap: anywhere; }
 .vector-category-csv-preview[hidden],
@@ -7068,21 +7103,31 @@ article.raster-histogram-summary {
 .vector-style-group {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: 6px 12px;
 }
 
 .vector-style-group label {
   display: grid;
   min-width: 0;
-  gap: 5px;
-  color: var(--text-2);
-  font-size: 0.72rem;
-  font-weight: 600;
+  gap: 4px;
+}
+
+.vector-style-group > label[hidden] + label,
+.vector-label-fields > label {
+  grid-column: 1 / -1;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.vector-symbol-size > label[hidden] + label {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .vector-style-group input[type="color"] {
   width: 100%;
-  min-height: 38px;
+  min-height: 30px;
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
@@ -7095,31 +7140,32 @@ article.raster-histogram-summary {
   border: 1px solid var(--border-1);
   border-radius: var(--radius);
   background: var(--surface-2);
-  padding: 7px 8px;
+  padding: 5px 7px;
+  min-height: 30px;
   color: var(--text-1);
 }
 
 .vector-label-controls {
   display: grid;
-  gap: 10px;
-  margin: 2px 0 0;
-  border: 1px solid var(--border-2);
-  border-radius: var(--radius);
-  padding: 10px;
+  min-width: 0;
+  gap: 6px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border-2);
+  padding: 7px 0 9px;
 }
 
+.vector-label-controls:has(#vector-label-fields[hidden] + #vector-label-note[hidden]) { display: none; }
 .vector-label-controls legend {
-  padding: 0 5px;
-  font-size: 0.78rem;
-  font-weight: 700;
+  padding: 0;
+  font-weight: 600;
 }
 
 .vector-label-toggle {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 0.78rem;
-  font-weight: 600;
+  gap: 5px;
+  cursor: pointer;
 }
 
 .vector-label-note {
@@ -7130,7 +7176,9 @@ article.raster-histogram-summary {
 
 .vector-style-range {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 38px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 28px;
+  min-width: 0;
   align-items: center;
   gap: 7px;
 }
@@ -8809,7 +8857,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #expand-nearby-bins { min-height: 44px; }
 }
 #app #map-inspection #layer-style-editor { font-size: var(--font-size-support); }
-#app #map-inspection #layer-style-editor > .layer-style-header { padding: 1px 0; background: transparent; margin-bottom: 0; }
+#app #map-inspection #layer-style-editor .layer-style-header { padding: 1px 0; background: transparent; margin-bottom: 0; }
 #app #map-inspection #layer-style-editor .layer-style-target { margin-bottom: 2px; }
 #app #map-inspection #layer-style-editor .raster-palette > span:first-child { position: absolute; clip-path: inset(50%); }
 #app #map-inspection #layer-style-editor :is(.raster-appearance-body,.raster-continuous-controls,.layer-style-body) { gap: 4px; }

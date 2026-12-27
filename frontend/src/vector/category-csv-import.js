@@ -47,9 +47,14 @@ export class VectorCategoryCsvImport {
         this.controls.file.disabled = !enabled;
     }
 
-    /** Invalidate a preview/read while preserving the owner's style. @return {void} */
-    cancel() {
+    /** Discard the preview or pending file read without changing the layer style.
+     * @param {Object} [options] How to leave the file picker.
+     * @param {boolean} [options.collapse=false] Close the disclosure for a new layer. Keep it open for keyboard focus after an import or cancellation.
+     * @return {void}
+     */
+    cancel({collapse = false} = {}) {
         this.generation += 1;
+        if (collapse) this.controls.root.open = false;
         this.table = null;
         this.controls.file.value = "";
         this.controls.status.textContent = "";
