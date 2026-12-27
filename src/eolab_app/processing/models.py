@@ -273,6 +273,8 @@ class JobStatusResponse(JobListResponse[JobResponseType], Generic[JobResponseTyp
 class ProcessingLimits:
     """Configure Processing concurrency, ownership leases, retention and result caching.
 
+    worker_cpu_count is the number of logical CPUs in this worker's assigned
+    mask. Without an assignment, calculations use one CPU for scheduling.
     Calculations have no size, memory, disk or total-runtime ceiling. Worker slots
     remain occupied until native work exits. Leases detect lost ownership; they
     are renewed throughout execution rather than limiting its total duration.
@@ -281,6 +283,7 @@ class ProcessingLimits:
     """
 
     worker_count: int = 1
+    worker_cpu_count: int = field(default=1, kw_only=True)
     result_ttl_seconds: int = 86_400
     metadata_ttl_seconds: int = 7 * 86_400
     lease_seconds: int = 20

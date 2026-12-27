@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 import logging
@@ -1490,7 +1491,8 @@ async def run_processing_worker() -> None:
 
     No web application or GeoServer client is constructed.
     Install or verify the Processing schema and interrupt unfinished jobs once
-    before starting any loops. The container must replace
+    before starting any loops. Each worker receives the size of its actual
+    CPU assignment for scheduling native calculations. The container must replace
     the previous worker container, not overlap it.
     Completed results remain available. Child recycling never repeats the reset.
 
@@ -1554,13 +1556,15 @@ async def run_processing_worker() -> None:
         async with asyncio.TaskGroup() as workers:
             worker_loops = {}
             for index in range(limits.worker_count):
-                execution_native = create_native_process(limits)
+                mask = worker_masks[index] if worker_masks else frozenset()
+                worker_limits = replace(limits, worker_cpu_count=len(mask) or 1)
+                execution_native = create_native_process(worker_limits)
                 lifecycle.push_async_callback(execution_native.close)
                 worker = ProcessingWorker(
                     authorizer,
                     jobs,
                     artifacts,
-                    limits,
+                    worker_limits,
                     native=execution_native,
                     areas=areas,
                     uploads=uploads,
@@ -1575,7 +1579,7 @@ async def run_processing_worker() -> None:
                         HABITAT_BULK_PREPARATION_OPERATION: settings.habitat_earth_engine,
                     },
                 )
-                with worker_cpu_scope(worker_masks[index] if worker_masks else frozenset()):
+                with worker_cpu_scope(mask):
                     execution_native.warm()
                     loop_task = workers.create_task(
                         serve_processing(worker, PostgresJobWakeup(), cleanup_lock)
