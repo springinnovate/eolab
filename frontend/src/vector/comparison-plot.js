@@ -159,6 +159,15 @@ export class ComparisonPlotsView {
         plotArea.append(chart);
         root.append(heading, meanChoices, statistics, plotArea, note, meanNote);
         const tooltip = createChartTooltip(doc, plotArea);
+        // The point's focus handler has populated the reading before focusin.
+        // Reveal the mark last so it remains visible even for a very tall reading.
+        chart.addEventListener("focusin", () => {
+            const mark = doc.activeElement;
+            // Keep the point under a pressed pointer until the click completes.
+            if (mark.getAttribute("data-source-index") === null || mark.matches(":active")) return;
+            tooltip.element.scrollIntoView({block:"nearest", inline:"nearest"});
+            mark.scrollIntoView({block:"nearest", inline:"nearest"});
+        });
         const footer = doc.createElement("div");
         footer.setAttribute("class", "comparison-graph-reading");
         const summary = doc.createElement("div");
@@ -249,7 +258,21 @@ export class ComparisonPlotsView {
                 yAxisLabelPosition:"top",
                 xAxisLabel:state.xLabel, yAxisLabel:"", ariaLabel:title + " by " + state.xLabel,
                 pointAccessibleLabel:describe, pointTooltip:describe,
-                onInspect: value => value?.point ? card.tooltip.show(describe(value.point)) : card.tooltip.hide(),
+                /** Keep the reading on the side of the point with more space in the plot.
+                 * @param {{point:ComparisonPoint|null}|null} value Inspected mark or line, or null on dismissal.
+                 * @return {void}
+                 */
+                onInspect: value => {
+                    if (!value?.point) {
+                        card.tooltip.hide();
+                        return;
+                    }
+                    const {y} = card.rendered.horizontalGuide(value.point.yValue);
+                    const chartHeight = Number(chart.getAttribute("viewBox").split(" ")[3]);
+                    card.tooltip.element.style.top = 100 * y / chartHeight + "%";
+                    card.tooltip.element.classList.toggle("above-point", y > chartHeight / 2);
+                    card.tooltip.show(describe(value.point));
+                },
                 onPointSelect: point => this.onSelect(point.sourceIndex, plot.field),
             });
         }
@@ -300,7 +323,7 @@ export class ComparisonPlotsView {
         for (const card of this.cards.values()) this.#highlight(card);
     }
 
-    /** Reveal a feature chosen in Values and focus its mark in the preferred field when available.
+    /** Reveal a table feature and its reading, prioritizing the mark if the panel cannot fit both.
      * @param {number} sourceIndex Original feature position.
      * @param {string|null} field Preferred Y field.
      * @return {boolean} Whether a visible plot contains a mark for the feature.
@@ -316,7 +339,6 @@ export class ComparisonPlotsView {
             const mark = card.rendered?.pointElements.find(({point}) => point.sourceIndex === sourceIndex);
             if (!mark) continue;
             mark.circle.focus({preventScroll:true});
-            mark.circle.scrollIntoView({block:"nearest", inline:"nearest"});
             return true;
         }
         return false;
