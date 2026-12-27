@@ -34,6 +34,10 @@ test("Compare features exposes the axes, chart style, history, exact values and 
   assert.match(MARKUP, /id="vector-feature-details-page"[^>]*hidden>[\s\S]*?id="vector-feature-inspector-details"/);
   assert.match(STYLESHEET, /#vector-time-series\[hidden\]/);
   assert.match(STYLESHEET, /\.series-chart-point\.is-selected/);
+  const styles = readFileSync(new URL("../../src/vector/comparison.css", import.meta.url), "utf8");
+  const axisChoice = styles.match(/\.comparison-axes \.comparison-choice\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(axisChoice, /white-space:\s*normal/, "long axis names and units must wrap inside the button");
+  assert.match(axisChoice, /overflow-wrap:\s*anywhere/, "even a single long field name must fit");
 });
 
 test("feature-field plotting has searchable, accessible series controls", () => {
