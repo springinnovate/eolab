@@ -65,9 +65,12 @@ test("renaming an open filter keeps its draft and updates its panel and tab name
     opener.isConnected = true;
     opener.focus();
     controls.open("quakes");
+    assert.equal(doc.activeElement, controls.enabled, "entry focuses a visible control in the filter");
     const rule = controls.rules.children[0];
+    controls.match.focus();
     target.label = "Recent earthquakes";
     controls.refresh();
+    assert.equal(doc.activeElement, controls.match, "a background refresh preserves focus");
     assert.equal(controls.title.textContent, target.label);
     assert.deepEqual(names.at(-1), ["filter", target.label]);
     assert.equal(controls.rules.children[0], rule);
@@ -87,9 +90,14 @@ test("reopening a filter uses changes accepted elsewhere instead of closed-edito
     controls.open("quakes");
     const input = controls.rules.children[0].children[2];
     input.value = ""; input.dispatchEvent(new Event("input"));
+    const resume = doc.createElement("button");
+    resume.isConnected = true;
+    resume.focus();
     controls.open("quakes");
+    assert.equal(doc.activeElement, controls.enabled, "resuming enters the retained filter");
     assert.equal(controls.rules.children[0].children[2].value, "", "Opening the same layer keeps unfinished edits");
     controls.close();
+    assert.equal(doc.activeElement, resume);
     target.filter = filter(2024);
     controls.open("quakes");
     assert.equal(String(controls.rules.children[0].children[2].value), "2024");
