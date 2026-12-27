@@ -4,7 +4,7 @@ import test from "node:test";
 import {
     categoryValueKey,
     formatCategoryValue,
-    formatNumericRange,
+    formatNumericRanges,
     normalizeVectorCategorySummary,
     normalizeVectorNumericClassification,
     normalizeVectorStyle,
@@ -94,7 +94,7 @@ test("graduated styles normalize server ranges, palettes, and legends", () => {
 
     assert.equal(summary.actualClassCount, 2);
     assert.deepEqual(colors, ["#440154", "#fde725"]);
-    assert.equal(formatNumericRange(summary.classes[0]), "≤ 1");
+    assert.deepEqual(formatNumericRanges(summary.classes), ["≤ 1", "> 1"]);
     assert.deepEqual(vectorNumericFields([
         { name: "score", type: "float" },
         { name: "rank", type: "int32" },
@@ -131,6 +131,17 @@ test("normalized graduated rules retain open bounds and compact numeric labels",
             { minimum: -1000000, maximum: 0.0001, color: "#abcdef" },
             { minimum: 0.0001, maximum: null, color: "#fedcba" },
         ], ["≤ -1.000e+6", "> -1.000e+6 to ≤ 1.000e-4", "> 1.000e-4"]],
+        ...[
+            [98.12341, 98.12342, "98.12341", "98.12342"],
+            [1000000, 1000001, "1.000000e+6", "1.000001e+6"],
+            [0.000100001, 0.000100002, "1.00001e-4", "1.00002e-4"],
+            [1, 1 + Number.EPSILON, "1", "1.0000000000000002"],
+            [0.00099999999, 0.001, "9.9999999e-4", "0.001"],
+        ].map(([first, second, lower, upper]) => [[
+            { minimum: null, maximum: first, color: "#123456" },
+            { minimum: first, maximum: second, color: "#abcdef" },
+            { minimum: second, maximum: null, color: "#fedcba" },
+        ], [`≤ ${lower}`, `> ${lower} to ≤ ${upper}`, `> ${upper}`]]),
     ]) {
         const style = normalizeVectorStyle({
             geometryKind: "line",
@@ -139,7 +150,7 @@ test("normalized graduated rules retain open bounds and compact numeric labels",
             strokeWidth: 2,
             graduated: { field: "score", method: "equal-interval", classCount: 3, palette: "blues", rules },
         });
-        assert.deepEqual(style.graduated.rules.map(formatNumericRange), labels);
+        assert.deepEqual(formatNumericRanges(style.graduated.rules), labels);
         assert.deepEqual(vectorStyleLegend(style), {
             kind: "graduated",
             label: "score",
