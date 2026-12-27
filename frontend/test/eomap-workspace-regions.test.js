@@ -418,6 +418,14 @@ test("composition forwards inspection layout and CSS does not infer it from chan
         "Keep the map center clear of the Catalog and offset Leaflet controls only once");
     assert.match(vectorStyle, /--map-frame-bottom:\s*calc\(var\(--status-height\) \+ var\(--style-sheet-height\)\)/,
         "On a small desktop with the Catalog or details open the map must end above the editor");
+    const geometry = STYLESHEET.match(/#app\.is-editing-vector-geometry \.map-frame\s*\{([^}]*)\}/)?.[1];
+    assert.ok(geometry, "Edit geometry must reclaim the space occupied by the hidden panels");
+    assert.match(geometry, /--left-edge:\s*var\(--layer-column-width\);\s*--right-edge:\s*0px/,
+        "Only the layer column belongs to the geometry editor");
+    assert.match(STYLESHEET, /\.vector-geometry-editor\s*\{[^}]*position:\s*fixed;[^}]*width:\s*var\(--layer-column-width\)/,
+        "The editor must stay beside the map so its controls do not obscure vertex handles");
+    assert.match(STYLESHEET, /\.vector-geometry-editor\s*\{[^}]*select\s*\{[^}]*max-width:\s*100%/,
+        "Long polygon identifiers must not push the overlap chooser outside the editor");
 });
 
 test("composition forwards compatible areas and preserves hidden-layer recovery when a click has no raster", () => {
