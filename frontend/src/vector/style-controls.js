@@ -539,6 +539,7 @@ export class VectorStyleControls {
      * Build one normalized complete style from the current form.
      *
      * @return {Object} Complete validated vector style.
+     * @throws {TypeError|RangeError} If active style fields are incomplete or invalid.
      */
     #completeStyleState() {
         return normalizeVectorStyle({
@@ -548,8 +549,8 @@ export class VectorStyleControls {
                 ? null : Number(this.fillOpacity.value) / 100,
             strokeColor: this.strokeColor.value,
             strokeOpacity: Number(this.strokeOpacity.value) / 100,
-            strokeWidth: Number(this.strokeWidth.value),
-            pointSize: this.pointGroup.hidden ? null : Number(this.pointSize.value),
+            strokeWidth: this.strokeWidth.valueAsNumber,
+            pointSize: this.pointGroup.hidden ? null : this.pointSize.valueAsNumber,
             categorical: this.selectedColorMode === "categories"
                 ? this.#categoricalState() : null,
             graduated: this.selectedColorMode === "graduated"
@@ -1529,13 +1530,13 @@ export class VectorStyleControls {
         return {
             field: this.labelField.value,
             fontFamily: this.labelFontFamily.value,
-            fontSize: Number(this.labelFontSize.value),
+            fontSize: this.labelFontSize.valueAsNumber,
             fontWeight: this.labelFontWeight.value,
             fontColor: this.labelFontColor.value,
             haloColor: this.labelHaloColor.value,
-            haloWidth: Number(this.labelHaloWidth.value),
+            haloWidth: this.labelHaloWidth.valueAsNumber,
             placement: this.labelPlacement.value,
-            minimumZoom: Number(this.labelMinimumZoom.value),
+            minimumZoom: this.labelMinimumZoom.valueAsNumber,
         };
     }
 
