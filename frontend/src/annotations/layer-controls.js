@@ -127,6 +127,12 @@ export class AnnotationLayerControls {
             this.styleInputs[key] = input;
             (key === "color" ? this.sharedAppearance : this.localAppearance).append(wrapper);
         }
+        this.colorStatus = document.createElement("span");
+        this.colorStatus.className = "annotation-color-status";
+        this.colorStatus.id = `annotation-color-status-${layer.id}`;
+        this.colorStatus.hidden = true;
+        this.sharedAppearance.append(this.colorStatus);
+        this.styleInputs.color.setAttribute("aria-describedby", this.colorStatus.id);
         const opacity = this.createLabeledInput("Layer opacity (%)", "range", layer.opacity * 100, value => {
             if (!this.appearance.hidden) {
                 this.showOpacity(Number(value) / 100);
@@ -369,6 +375,7 @@ export class AnnotationLayerControls {
         colorInput.parentElement.querySelector("span").textContent = "Your polygon color";
         colorInput.value = data.contributors.find(person => person.own)?.color ?? this.layer.style.color;
         colorInput.parentElement.title = "Changes the color of your polygons for everyone.";
+        this.showColorStatus(data.colorStatus);
         this.members.hidden = false;
         this.renameContributor.hidden = !data.contributors.some(person => person.own);
         if (this.share.parentElement !== this.cardActions) this.cardActions.insertBefore(this.share, this.members);
@@ -416,6 +423,17 @@ export class AnnotationLayerControls {
             this.remotePolygons.replaceChildren(this.remotePolygons.querySelector("summary"), list);
             this.remotePolygons.hidden = polygons.length === 0;
         }
+    }
+
+    /** Describe an unconfirmed color beside its field without duplicating the layer's live announcements.
+     * @param {"pending"|"retrying"|null} status Progress of this contributor's color change.
+     * @return {void}
+     */
+    showColorStatus(status) {
+        this.colorStatus.textContent = status === "retrying" ? "Color not shared yet. EOLab will retry."
+            : status === "pending" ? "Saving your color…" : "";
+        this.colorStatus.hidden = !this.colorStatus.textContent;
+        this.colorStatus.classList.toggle("is-error", status === "retrying");
     }
 
     /** Bring the drawing action into view after the user connects to a session.
