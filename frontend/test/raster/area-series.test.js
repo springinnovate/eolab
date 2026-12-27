@@ -1306,7 +1306,7 @@ function samplingComposition(h, drawings = []) {
     };
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
     const polygons = main.slice(main.indexOf("    function spatialPolygonLayers("), main.indexOf("    const spatialViews ="));
-    const editor = main.slice(main.indexOf("    let modelFilterControls = null;"), main.indexOf("    models = new ModelsController({"));
+    const editor = main.slice(main.indexOf("    function drawingFilterTarget("), main.indexOf("    models = new ModelsController({"));
     const workflows = main.slice(main.indexOf("    summarySampling = new VectorSamplingController({"),
         main.indexOf("    const vectorStyleControls = new VectorStyleControls();"));
     const mapHandoff = main.slice(main.indexOf("        onSamplingAreaChange: "),
