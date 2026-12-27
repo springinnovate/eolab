@@ -169,6 +169,7 @@ for (const mutation of ["create", "join", "rename", "add"]) {
                 if (mutation === "rename") controller.editContributorName("local");
                 else document.querySelector(`#${mutation}-shared-annotation-layer`).dispatchEvent(new Event("click"));
                 view.layerName.input.value = "New layer"; view.code.input.value = "ABCDEFGH"; view.name.input.value = "Richard";
+                view.submit.focus();
                 view.form.dispatchEvent(new Event("submit", { cancelable: true }));
             }
             await Promise.resolve();
@@ -195,6 +196,7 @@ for (const mutation of ["create", "join", "rename", "add"]) {
             assert.equal(feedback.textContent, "Mutation unavailable");
             assert.equal(view.cancel.disabled, false);
             assert.equal(view.dialog.open, mutation !== "add");
+            if (mutation !== "add") assert.equal(document.activeElement, view.name.input);
             assert.equal(added.length, mutation === "rename" ? 1 : 0);
         });
     }
@@ -286,6 +288,7 @@ test("create and join ask for a real display name and only the relevant connecti
 test("failed joins retain values and pending connections cannot dismiss the dialog", () => {
     const { view } = setup(); view.open("join");
     view.name.input.value = "Rich"; view.busy(true);
+    assert.equal(view.document.activeElement, view.code.input, "Enter in a field keeps focus there");
     let prevented = false; view.dialog.oncancel({ preventDefault() { prevented = true; } });
     assert.equal(prevented, true); assert.equal(view.cancel.disabled, true);
     view.message("That name is already used"); view.busy(false);
