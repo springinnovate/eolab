@@ -357,7 +357,10 @@ export class VectorFeatureProfileController {
         this.settingsBySource = new Map();
         this.plotPanel = new VectorPlotPanel(documentContext, "vector-feature-profile", () => this.render(),
             () => (this.currentNavigation?.position ?? 1) - 1);
-        this.statistics = new VectorPlotStatistics(documentContext, "vector-feature-profile", describeStatisticsSource);
+        this.statistics = new VectorPlotStatistics(
+            documentContext, "vector-feature-profile", describeStatisticsSource,
+            name => this.#fieldLabel(name), (name, value) => this.#reading(name, value)
+        );
         this.chooser = new VectorPlotFields(documentContext, "vector-feature-profile", names => {
             const settings = this.#currentSettings();
             if (settings) { settings.selectedFields = names; this.render(); }
@@ -526,7 +529,9 @@ export class VectorFeatureProfileController {
         if (isBasinObservation(this.currentObservation)) this.render();
     }
 
-    /** Update navigation and show the requested chart, exact values, or an unavailable-range message. @return {void} */
+    /** Show the current feature's chart or table and label its whole-layer statistics with the same field settings.
+     * @return {void}
+     */
     render() {
         this.chart.replaceChildren();
         this.legend.hidden = true;
@@ -544,7 +549,7 @@ export class VectorFeatureProfileController {
         this.basins.update(basin && this.active ? this.currentObservation : null,
             this.plotPanel.observations, this.currentNavigation);
         const settings = this.#currentSettings();
-        this.statistics.update(this.active && !basin && this.currentObservation ? [this.currentObservation] : [], settings?.selectedFields ?? []);
+        if (!this.active || basin || settings === null) this.statistics.update([], []);
         if (this.currentObservation === null || settings === null) {
             this.#renderPresentation(null);
             this.titleField.replaceChildren();
@@ -568,6 +573,7 @@ export class VectorFeatureProfileController {
             const label = format?.displayName && format.displayName !== name ? `${format.displayName} (${name})` : name;
             return [name, {label, unit: [format?.currency, format?.unit].filter(Boolean).join(" ")}];
         }));
+        this.statistics.update([this.currentObservation], settings.selectedFields);
         this.chooser.update(new Map(numericFeatureFields(this.currentObservation).map(name =>
             [name, this.#reading(name, attributes[name])])), settings.selectedFields, this.fieldDisplay);
         const count = settings.selectedFields.length;
