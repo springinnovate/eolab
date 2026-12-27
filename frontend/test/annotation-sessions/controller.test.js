@@ -207,6 +207,58 @@ test("saved-map restoration reuses own unsent edits and preserves unrelated book
     } finally { controller.destroy(); }
 });
 
+test("reopening saved polygons acknowledges only the matching revision and content despite new device IDs", async () => {
+    for (const restore of ["invitation", "join", "bookmark", "note during restore", "reshaped", "stale"]) {
+        const metadata = snapshot();
+        metadata.layers = [{ contributorId: "me", layerId: ID, revision: 3, polygonCount: 1 }];
+        const collection = { type: "FeatureCollection", name: metadata.name, features: [{
+            type: "Feature", id: "server", geometry: { type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [0, 0]]] },
+            properties: { name: "Alder grove", note: "3 trees" },
+        }] };
+        const writes = [];
+        const { controller, local, events, stored } = setup(async (path, method, body) => {
+            if (method === "PUT") {
+                writes.push(body);
+                if (body.revision !== 3) throw Object.assign(new Error("Changed in another tab"), { status: 409 });
+                return { revision: 4 };
+            }
+            if (path.includes("/contributors/")) return { revision: 3, collection: structuredClone(collection) };
+            return structuredClone(metadata);
+        });
+        const revision = restore === "stale" ? 2 : 3;
+        const key = "eolab-shared-annotation-layers-v1";
+        if (["bookmark", "reshaped", "stale"].includes(restore)) {
+            stored.set(key, JSON.stringify([{ localId: "mine", sessionId: ID, contributorId: "me", revision }]));
+            local.push({ id: "mine", collection: structuredClone(collection) });
+            local[0].collection.features[0].id = "device";
+            if (restore === "reshaped") local[0].collection.features[0].geometry.coordinates[0][1][0] = 4;
+        }
+        const create = controller.createLayer;
+        controller.createLayer = async (...args) => {
+            const id = await create(...args);
+            const polygon = local[0].collection.features[0];
+            polygon.id = "device";
+            if (restore === "note during restore") polygon.properties.note = "4 trees";
+            return id;
+        };
+        try {
+            await controller.start({ restoreBindings: false, refreshImmediately: false });
+            if (restore === "join") await controller.connect("join", metadata.joinCode, "Rich");
+            else await controller.openMapReference({ id: ID, joinCode: metadata.joinCode });
+            await controller.refresh();
+            if (["invitation", "join", "bookmark"].includes(restore)) {
+                assert.deepEqual(writes, [], restore);
+                assert.equal(JSON.parse(stored.get(key))[0].revision, 3);
+                assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, true);
+                local[0].collection.features[0].properties.note = "5 trees";
+                await controller.refresh();
+            }
+            assert.deepEqual(writes, [{ revision, collection: local[0].collection }], restore);
+            if (restore === "stale") assert.equal(JSON.parse(stored.get(key))[0].revision, 2);
+        } finally { controller.destroy(); }
+    }
+});
+
 test("multiple saved references stay independent and unavailable or obsolete invitations attach nothing", async () => {
     const secondId = "22222222-2222-4222-8222-222222222222";
     const context = setup(async path => {
