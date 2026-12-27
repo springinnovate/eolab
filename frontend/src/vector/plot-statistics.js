@@ -138,13 +138,17 @@ export class VectorLayerBenchmarks {
 /** Own the statistic choices and source reads for one feature plot panel. */
 export class VectorPlotStatistics {
     /**
-     * Bind the layer statistics picker and its readouts.
+     * Bind whole-layer statistics to the current feature's measurement labels and units.
      * @param {Document} documentContext Document containing the plot.
      * @param {string} prefix Owning plot ID.
      * @param {DescribeStatisticsSource} describeSource Resolve a retained view's original layer and numeric fields.
+     * @param {(field:string)=>string} labelField Identify a measurement by its display and source names.
+     * @param {(field:string, value:number)=>string} formatReading Show the exact statistic with its configured unit.
      */
-    constructor(documentContext, prefix, describeSource) {
+    constructor(documentContext, prefix, describeSource, labelField, formatReading) {
         this.document = documentContext;
+        this.labelField = labelField;
+        this.formatReading = formatReading;
         const element = suffix => documentContext.querySelector("#" + prefix + "-statistics" + suffix);
         this.button = element("-button");
         this.panel = element("");
@@ -207,7 +211,7 @@ export class VectorPlotStatistics {
     }
 
     /**
-     * Display completed benchmarks and per-layer messages without changing the chart.
+     * Display completed benchmarks with the plot's current names and units, or explain missing results.
      * @param {Statistic[]} statistics Enabled benchmark values.
      * @return {void}
      */
@@ -226,7 +230,7 @@ export class VectorPlotStatistics {
             }
             for (const summary of result.summaries) {
                 const field = documentContext.createElement("h5");
-                field.textContent = summary.field;
+                field.textContent = this.labelField(summary.field);
                 group.append(field);
                 if (summary.count === 0) {
                     const note = documentContext.createElement("p");
@@ -240,7 +244,7 @@ export class VectorPlotStatistics {
                     const term = documentContext.createElement("dt");
                     const value = documentContext.createElement("dd");
                     term.textContent = STATISTICS_LABELS[statistic];
-                    value.textContent = String(summary[statistic]);
+                    value.textContent = this.formatReading(summary.field, summary[statistic]);
                     row.append(term, value);
                     values.append(row);
                 }
