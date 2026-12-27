@@ -221,7 +221,8 @@ export function formatVectorFeatureAttribute(value, format) {
 }
 
 /**
- * Format the fields shown in Features. Lasso supplies original scalar attributes.
+ * Format attributes for Inspect point and feature details. Identify colliding
+ * display names with their source fields. Lasso supplies original scalar attributes.
  * Map clicks can also supply WMS geometry fields, which are omitted from the list.
  *
  * @param {{id?:string|number|null,properties:Record<string,unknown>}} feature Original or WMS feature properties and ID.
@@ -233,13 +234,30 @@ export function formatVectorFeatureAttribute(value, format) {
 export function vectorFeatureAttributes(
     feature, primaryGeometry = null, formats = DEFAULT_FIELD_FORMATS, selectionKind = "click"
 ) {
-    const attributes = Object.entries(feature.properties)
-        .filter(([name]) => selectionKind === "lasso" || (name !== primaryGeometry && !WMS_GEOMETRY_FIELDS.has(name)))
-        .map(([name, value]) => {
-            const format = Object.hasOwn(formats, name) ? formats[name] : undefined;
-            return {name: format?.displayName ?? name, value: formatVectorFeatureAttribute(value, format)};
-        });
-    if (typeof feature.id === "string" || typeof feature.id === "number") {
+    const hasId = typeof feature.id === "string" || typeof feature.id === "number";
+    const labels = new Set(hasId ? ["Feature ID"] : []);
+    const repeated = new Set();
+    const fields = Object.entries(feature.properties)
+        .filter(([name]) => selectionKind === "lasso" || (name !== primaryGeometry && !WMS_GEOMETRY_FIELDS.has(name)));
+    const attributes = fields.map(([field, value]) => {
+        const format = Object.hasOwn(formats, field) ? formats[field] : undefined;
+        const name = format?.displayName ?? field;
+        if (labels.has(name)) repeated.add(name);
+        labels.add(name);
+        return {name, value: formatVectorFeatureAttribute(value, format)};
+    });
+    for (const [index, attribute] of attributes.entries()) {
+        if (!repeated.has(attribute.name)) continue;
+        const [field] = fields[index];
+        if (attribute.name === field && !(hasId && field === "Feature ID")) continue;
+        const qualified = `${attribute.name} (${field})`;
+        // A source field or another label can already use the qualified text.
+        let label = qualified;
+        for (let suffix = 2; labels.has(label); suffix++) label = `${qualified} (${suffix})`;
+        labels.add(label);
+        attribute.name = label;
+    }
+    if (hasId) {
         attributes.unshift({
             name: "Feature ID",
             value: formatVectorFeatureAttribute(feature.id),

@@ -352,7 +352,9 @@ test("a point layer opens just its own attributes and plots, and the neighboring
     return {ok: true, json: async () => ({type: "FeatureCollection", features: names.map((name, index) => ({
       type: "Feature", id: layer + "." + (index + 1), geometry: null, properties: {name, rank: index + 3},
     }))})};
-  });
+  }, {getFieldDisplay: key => key === "catalog|parcels" ? {
+    fields: ["name", "rank"], formats: {name: {displayName: "Parcel"}, rank: {displayName: "Parcel"}},
+  } : null});
   h.targets.push({...h.targets[0], sourceId: "streams", label: "Streams",
     publication: {...h.targets[0].publication, layerName: "eolab:streams"}});
   const position = {lng: 5, lat: 5};
@@ -366,6 +368,8 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   assert.equal(h.controller.selectPointLayer("catalog|parcels", {lng: 6, lat: 5}), false);
   assert.equal(h.controller.selectPointLayer("catalog|parcels", position), true);
   assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.properties.name), ["North", "South"]);
+  assert.deepEqual(h.documentContext.querySelector("#vector-feature-attributes").children.slice(2).map(cell => cell.textContent),
+    ["Parcel (name)", "North", "Parcel (rank)", "3"]);
   assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, false);
   assert.equal(requested.length, 2);
   const original = h.sampleChanges.at(-1), points = [];
@@ -385,6 +389,9 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   await newer;
   assert.deepEqual(points.at(-1).position, {lng: 6, lat: 7});
   assert.equal(points.at(-1).observations.length, 3);
+  assert.deepEqual(h.controller.pointAttributes("catalog|parcels", {lng: 6, lat: 7}, 0).slice(0, 2), [
+    {name: "Parcel (name)", value: "North"}, {name: "Parcel (rank)", value: "3"},
+  ]);
   assert.deepEqual(h.currentObservationChanges.at(-1).properties.name, "North");
   delayed.forEach(finish => finish());
   await older;
@@ -1007,6 +1014,26 @@ test("attribute formatting is bounded and excludes the geometry field", () => {
     { name: "habitat", value: "wetland" },
     { name: "rank", value: "2" },
   ]);
+  const elapsed = {displayName: "Elapsed time", format: "number", unit: "years"};
+  assert.deepEqual(vectorFeatureAttributes({ id: "sites.65", properties: {
+    earliest: 32, latest: 40, count: 5, total: 7, id: 65, region: "West", geometry: 123,
+  } }, null, {
+    earliest: elapsed, latest: elapsed, total: {displayName: "count"}, id: {displayName: "Feature ID"},
+    region: {displayName: "Region"}, geometry: {displayName: "Region"},
+  }), [
+    { name: "Feature ID", value: "sites.65" },
+    { name: "Elapsed time (earliest)", value: "32 years" },
+    { name: "Elapsed time (latest)", value: "40 years" },
+    { name: "count", value: "5" },
+    { name: "count (total)", value: "7" },
+    { name: "Feature ID (id)", value: "65" },
+    { name: "Region", value: "West" },
+  ]);
+  const labels = vectorFeatureAttributes({properties: {first: 1, second: 2, "Time (first)": 3}}, null, {
+    first: {displayName: "Time"}, second: {displayName: "Time"},
+  }).map(field => field.name);
+  assert.equal(new Set(labels).size, 3, "A generated label must not hide a literal source field");
+  assert.equal(labels[2], "Time (first)");
 });
 
 test("identified features use a filtered WMS highlight without geometry", async () => {
