@@ -6495,8 +6495,12 @@ article.raster-histogram-summary {
   font-size: 1rem;
   overflow-wrap: anywhere;
 }
-.is-editing-vector-geometry #control-panel,
-.is-editing-vector-geometry .map-panel-left-actions { visibility: hidden; }
+/* The map measures panel bounds even when hidden by visibility. Remove
+   their footprint until the editor restores the retained views. */
+#app.is-editing-vector-geometry :is(#control-panel, .map-panel-left-actions, #map-inspection,
+                                    #catalog-item-inspector, #layer-style-editor) {
+  display: none;
+}
 #raster-sampling-editor { min-width: 0; }
 .sampling-width-title { display: block; font-size: 13px; font-weight: 600; }
 #raster-map-box-controls:not([hidden]) {
@@ -8109,7 +8113,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   --status-height: 25px;
   --map-frame-bottom: var(--status-height);
   /* Leave the longitude labels and pointer reading visible below the buttons. */
-  --map-row-bottom: max(24px, var(--map-bottom-clearance, 0px));
+  --map-coordinate-clearance: 24px;
+  --map-row-bottom: max(var(--map-coordinate-clearance), var(--map-bottom-clearance, 0px));
   --map-row-height: 30px;
   --map-controls-height: calc(var(--map-row-height) + 8px);
   --panel-hide-width: 32px;
@@ -8275,6 +8280,30 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     right: var(--right-edge);
     --map-controls-max-width: calc(100vw - var(--left-edge) - var(--right-edge) - var(--map-controls-left, 0px) - 20px);
   }
+  /* During a GeoPackage edit the layer column holds the editor. Let
+     Leaflet use the rest of the space, even with a retained bottom sheet. */
+  #app.is-editing-vector-geometry .map-frame {
+    --left-edge: var(--layer-column-width);
+    --right-edge: 0px;
+    --map-controls-left: 0px;
+    --map-frame-bottom: var(--status-height);
+    --map-row-bottom: var(--map-coordinate-clearance);
+  }
+  #app.is-editing-vector-geometry .vector-geometry-editor {
+    position: fixed;
+    inset: var(--command-height) auto var(--status-height) 0;
+    width: var(--layer-column-width);
+    transform: none;
+    max-height: none;
+    padding: 12px;
+    border: 0;
+    border-right: 1px solid var(--border-1);
+    border-radius: 0;
+    box-shadow: none;
+    font: var(--font-size-ui)/1.4 var(--font-sans);
+    color: var(--text-1);
+    select { max-width: 100%; min-height: 2rem; }
+  }
   #app #temporal-scrubber, #app #map > #raster-first-sample-hint {
     left: calc((100% + var(--map-controls-left, 0px)) / 2);
     max-width: var(--map-controls-max-width);
@@ -8338,7 +8367,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
     --right-edge: 0px;
     --map-controls-left: 0px;
     --inspection-sheet-height: min(25dvh, 220px);
-    --map-row-bottom: calc(var(--inspection-sheet-height) + 24px);
+    --map-row-bottom: calc(var(--inspection-sheet-height) + var(--map-coordinate-clearance));
     #map-inspection:not([data-detail="true"]) {
       inset: auto 0 var(--status-height) var(--left-edge);
       width: auto;
