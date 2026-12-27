@@ -265,6 +265,15 @@ test("create and join ask for a real display name and only the relevant connecti
     view.form.dispatchEvent(new Event("submit", { cancelable: true }));
     assert.deepEqual(calls[0], ["create", "Watersheds", "Maria", null]);
     view.connected(); assert.equal(view.dialog.open, false);
+    view.open("create", "creek", "Meadow survey");
+    assert.equal(view.heading.textContent, "Invite contributors");
+    assert.equal(view.submit.textContent, "Share drawing");
+    view.layerName.input.value = "Creek survey";
+    assert.match(view.help.textContent, /Meadow survey.*Drawing layers.*Shared layers/);
+    assert.match(view.help.textContent, /saved polygons.*notes.*hidden/);
+    assert.match(view.help.textContent, /join code.*join/);
+    view.cancel.dispatchEvent(new Event("click"));
+    assert.equal(calls.length, 1, "cancel leaves the drawing personal");
     view.open("join");
     assert.equal(view.heading.textContent, "Join shared layer");
     assert.equal(view.layerName.input.disabled, true);

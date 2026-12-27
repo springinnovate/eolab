@@ -29,6 +29,8 @@ export class AnnotationSessionsView {
         this.addLayer = actions.addLayer;
         this.layerButtons = [];
         this.help = document.createElement("p");
+        this.help.id = "shared-annotation-dialog-help";
+        this.dialog.setAttribute("aria-describedby", this.help.id);
         this.status = document.createElement("p"); this.status.setAttribute("role", "status");
         this.submit = document.createElement("button"); this.submit.type = "submit";
         this.cancel = document.createElement("button"); this.cancel.type = "button"; this.cancel.textContent = "Cancel";
@@ -58,7 +60,7 @@ export class AnnotationSessionsView {
         wrapper.append(text, wrapper.input); return wrapper;
     }
 
-    /** Open the create, join, contributor name or rename form.
+    /** Open the requested form and explain when sharing will convert a personal drawing.
      * @param {"create"|"join"|"contribute"|"rename"} mode Form purpose.
      * @param {string|null} [localId=null] Local layer to share or rename yourself in.
      * @param {string} [value=""] Layer name, invitation code, or current contributor name.
@@ -74,6 +76,12 @@ export class AnnotationSessionsView {
         this.submit.textContent = mode === "create" ? "Create shared layer" : mode === "contribute" ? "Join and draw" : "Join shared layer";
         this.help.textContent = mode === "rename" ? "Changes your name only in this shared layer. Your polygons and editing access stay the same."
             : "Everyone with the code can join and see all polygons. You can edit only your own polygons.";
+        if (mode === "create" && localId !== null) {
+            this.heading.textContent = "Invite contributors";
+            this.submit.textContent = "Share drawing";
+            const drawing = value ? `“${value}”` : "This drawing";
+            this.help.textContent = `${drawing} moves from Drawing layers to Shared layers. Anyone with the join code can join and see all saved polygons and notes, including polygons hidden by a filter. Future edits are shared too. Each contributor can edit only their own polygons.`;
+        }
         if (mode === "rename") {
             this.name.input.value = value;
             this.heading.textContent = "Change your name";
