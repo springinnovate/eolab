@@ -324,6 +324,7 @@ test("field, target, mode, cancellation and closing invalidate outstanding vecto
         fixture.chooseMode("categories");
         await nextTurn(); await settleStyle(fixture); fixture.applied.length = 0;
         const csv = fixture.controls.categoryCsv.controls; let complete;
+        csv.root.open = true;
         csv.file.files = [{ name: "slow.csv", size: 45, arrayBuffer: () => new Promise(resolve => { complete = resolve; }) }];
         csv.file.dispatchEvent(new Event("change"));
         if (transition === "close") fixture.controls.hide();
@@ -334,6 +335,8 @@ test("field, target, mode, cancellation and closing invalidate outstanding vecto
         complete(new TextEncoder().encode("value,label,color\nA,Wrong field,#000000").buffer);
         await nextTurn();
         assert.equal(csv.preview.hidden, true); assert.equal(csv.apply.disabled, true);
+        if (transition === "target") assert.equal(csv.root.open, false);
+        if (transition === "cancel") assert.equal(csv.root.open, true);
         assert.equal(fixture.controls.categoryTable, null);
         fixture.controls.destroy();
     }

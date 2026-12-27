@@ -2179,18 +2179,20 @@
         </footer>
       </section>
       <section id="layer-style-editor" class="layer-style-sheet" popover="manual" data-map-panel data-pixel-picker-obstacle="left" hidden aria-labelledby="layer-style-title">
-        <header class="layer-style-header">
-          <strong id="layer-style-heading">Layer style</strong>
-          <button type="button" id="pin-layer-style" class="sheet-action" aria-pressed="false" title="Keep editing this layer" aria-label="Keep editing this layer" hidden>
-            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12m-2 0v7l3 4v1H5v-1l3-4V3m4 12v7"/></svg>
-          </button>
-          <button type="button" id="close-layer-style" class="sheet-action" aria-label="Close style editor" title="Close style editor">
-            <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
-          </button>
-        </header>
-        <div class="layer-style-target">
-          <h2 id="layer-style-title"></h2>
-          <button type="button" id="reset-raster-style" class="sheet-action" hidden>Reset style</button>
+        <div class="layer-style-identity">
+          <header class="layer-style-header">
+            <strong id="layer-style-heading">Layer style</strong>
+            <button type="button" id="pin-layer-style" class="sheet-action" aria-pressed="false" title="Keep editing this layer" aria-label="Keep editing this layer" hidden>
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 3h12m-2 0v7l3 4v1H5v-1l3-4V3m4 12v7"/></svg>
+            </button>
+            <button type="button" id="close-layer-style" class="sheet-action" aria-label="Close style editor" title="Close style editor">
+              <svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
+          </header>
+          <div class="layer-style-target">
+            <h2 id="layer-style-title"></h2>
+            <button type="button" id="reset-raster-style" class="sheet-action" hidden>Reset style</button>
+          </div>
         </div>
         <div id="drawing-style-host"></div>
         <div id="paired-style-host" hidden>
@@ -2198,38 +2200,39 @@
           <label>Color combination <select id="paired-style-palette"></select></label>
         </div>
       <div class="layer-style-body">
-        <label class="layer-style-opacity" for="layer-style-opacity">
-          <span>Layer opacity</span>
-          <input id="layer-style-opacity" type="range" min="0" max="100" step="1" aria-describedby="layer-style-note" />
-          <output id="layer-style-opacity-value" for="layer-style-opacity"></output>
-        </label>
+        <div class="layer-style-actions">
+          <label class="layer-style-opacity" for="layer-style-opacity">
+            <span>Layer opacity</span>
+            <input id="layer-style-opacity" type="range" min="0" max="100" step="1" aria-describedby="layer-style-note" />
+            <output id="layer-style-opacity-value" for="layer-style-opacity"></output>
+          </label>
+          <button id="filter-styled-vector-layer" class="secondary-button" type="button" hidden>Filter features…</button>
+        </div>
         <p id="layer-style-note"></p>
-        <button id="filter-styled-vector-layer" class="secondary-button" type="button" hidden>Filter features…</button>
         <section id="layer-vector-style" class="vector-style-controls"
           aria-labelledby="vector-style-heading" hidden>
-          <h3 id="vector-style-heading">Vector symbol</h3>
-          <fieldset id="vector-style-mode" class="vector-color-modes">
-            <legend>Feature colors</legend>
-            <div class="style-segments">
-              <label><input type="radio" name="feature-color-mode" value="single" checked><span>Single color</span></label>
-              <label><input type="radio" name="feature-color-mode" value="categories"><span>Categories</span></label>
-              <label><input type="radio" name="feature-color-mode" value="graduated"><span>Numeric ranges</span></label>
-            </div>
-            <label class="vector-style-attribute" for="vector-category-field">
-              <span>Color field</span>
-              <select id="vector-category-field"></select>
-            </label>
-            <label class="vector-style-attribute" for="vector-graduated-field">
-              <span>Color field</span>
-              <select id="vector-graduated-field"></select>
-            </label>
-          </fieldset>
-          <fieldset class="vector-label-controls">
-            <legend>Map labels</legend>
+          <div class="vector-symbol-heading">
+            <h3 id="vector-style-heading">Vector symbol</h3>
             <label class="vector-label-toggle" for="vector-label-enabled">
-              <input id="vector-label-enabled" type="checkbox" aria-controls="vector-label-fields" />
+              <input id="vector-label-enabled" type="checkbox" aria-controls="vector-label-fields" aria-describedby="vector-label-note" />
               <span>Show labels</span>
             </label>
+          </div>
+          <div class="vector-style-group vector-symbol-size">
+            <label id="vector-style-point-group" for="vector-style-point-size">
+              <span>Point size (px)</span>
+              <input id="vector-style-point-size" type="number"
+                min="1" max="64" step="1" />
+            </label>
+            <label for="vector-style-stroke-width">
+              <span>Outline width (px)</span>
+              <input id="vector-style-stroke-width" type="number"
+                min="0" max="20" step="0.5" />
+            </label>
+          </div>
+          <figure id="vector-style-preview" class="style-preview" hidden><figcaption>Symbol preview</figcaption><div></div></figure>
+          <fieldset class="vector-label-controls">
+            <legend>Map labels</legend>
             <div id="vector-label-fields" class="vector-style-group vector-label-fields" hidden>
               <label for="vector-label-field">
                 <span>Label by</span>
@@ -2282,7 +2285,52 @@
             </div>
             <p id="vector-label-note" class="vector-label-note"></p>
           </fieldset>
-          <figure id="vector-style-preview" class="style-preview" hidden><figcaption>Style preview</figcaption><div></div></figure>
+          <fieldset id="vector-style-mode" class="vector-color-modes">
+            <legend>Feature colors</legend>
+            <div class="style-segments">
+              <label><input type="radio" name="feature-color-mode" value="single" checked><span>Single color</span></label>
+              <label><input type="radio" name="feature-color-mode" value="categories"><span>Categories</span></label>
+              <label><input type="radio" name="feature-color-mode" value="graduated"><span>Numeric ranges</span></label>
+            </div>
+            <label class="vector-style-attribute" for="vector-category-field">
+              <span>Color field</span>
+              <select id="vector-category-field"></select>
+            </label>
+            <label class="vector-style-attribute" for="vector-graduated-field">
+              <span>Color field</span>
+              <select id="vector-graduated-field"></select>
+            </label>
+          </fieldset>
+          <div id="vector-style-fill-group" class="vector-style-group">
+            <label id="vector-style-fill-color-control" for="vector-style-fill-color">
+              <span>Fill color</span>
+              <input id="vector-style-fill-color" type="color" />
+            </label>
+            <label for="vector-style-fill-opacity">
+              <span>Fill opacity</span>
+              <span class="vector-style-range">
+                <input id="vector-style-fill-opacity" type="range"
+                  min="0" max="100" step="1" />
+                <output id="vector-style-fill-opacity-value"
+                  for="vector-style-fill-opacity"></output>
+              </span>
+            </label>
+          </div>
+          <div class="vector-style-group">
+            <label id="vector-style-stroke-color-control" for="vector-style-stroke-color">
+              <span>Outline color</span>
+              <input id="vector-style-stroke-color" type="color" />
+            </label>
+            <label for="vector-style-stroke-opacity">
+              <span>Outline opacity</span>
+              <span class="vector-style-range">
+                <input id="vector-style-stroke-opacity" type="range"
+                  min="0" max="100" step="1" />
+                <output id="vector-style-stroke-opacity-value"
+                  for="vector-style-stroke-opacity"></output>
+              </span>
+            </label>
+          </div>
           <fieldset id="vector-category-fields" class="vector-category-controls" hidden>
             <legend>Categories</legend>
             <div id="vector-category-no-value-slot" hidden>
@@ -2314,9 +2362,9 @@
               role="status" aria-live="polite" aria-atomic="true"></p>
             <div id="vector-category-list" class="vector-category-list"
               aria-label="Category colors"></div>
-            <div id="vector-category-csv-root" class="vector-category-csv-import" aria-busy="false">
-              <label for="vector-category-csv-file">Import categories from CSV</label>
-              <input id="vector-category-csv-file" type="file" accept=".csv,text/csv" aria-describedby="vector-category-csv-guidance vector-category-csv-status" />
+            <details id="vector-category-csv-root" class="vector-category-csv-import" aria-busy="false">
+              <summary id="vector-category-csv-label">Import categories from CSV</summary>
+              <input id="vector-category-csv-file" type="file" accept=".csv,text/csv" aria-labelledby="vector-category-csv-label" aria-describedby="vector-category-csv-guidance vector-category-csv-status" />
               <p id="vector-category-csv-guidance">Use the headers <code>value</code>, <code>label</code> and <code>color</code>. Match the field’s type and use #RRGGBB colors. Optional <code>opacity</code> ranges from 0 to 1 and defaults to 1. Up to 50 categories and 128 KiB.</p>
               <p id="vector-category-csv-status" role="status" aria-live="polite" aria-atomic="true"></p>
               <div id="vector-category-csv-preview" class="vector-category-csv-preview" role="region" aria-label="Vector CSV import preview" aria-describedby="vector-category-csv-status" tabindex="-1" hidden>
@@ -2329,7 +2377,7 @@
                   <button id="vector-category-csv-cancel" class="secondary-button" type="button" disabled>Cancel import</button>
                 </div>
               </div>
-            </div>
+            </details>
           </fieldset>
           <fieldset id="vector-graduated-fields" class="vector-graduated-controls" hidden>
             <legend>Numeric ranges</legend>
@@ -2370,48 +2418,6 @@
                 aria-describedby="vector-graduated-restore-note">Restore suggested ranges</button>
             </div>
           </fieldset>
-          <div id="vector-style-fill-group" class="vector-style-group">
-            <label id="vector-style-fill-color-control" for="vector-style-fill-color">
-              <span>Fill color</span>
-              <input id="vector-style-fill-color" type="color" />
-            </label>
-            <label for="vector-style-fill-opacity">
-              <span>Fill opacity</span>
-              <span class="vector-style-range">
-                <input id="vector-style-fill-opacity" type="range"
-                  min="0" max="100" step="1" />
-                <output id="vector-style-fill-opacity-value"
-                  for="vector-style-fill-opacity"></output>
-              </span>
-            </label>
-          </div>
-          <div class="vector-style-group">
-            <label id="vector-style-stroke-color-control" for="vector-style-stroke-color">
-              <span>Outline color</span>
-              <input id="vector-style-stroke-color" type="color" />
-            </label>
-            <label for="vector-style-stroke-opacity">
-              <span>Outline opacity</span>
-              <span class="vector-style-range">
-                <input id="vector-style-stroke-opacity" type="range"
-                  min="0" max="100" step="1" />
-                <output id="vector-style-stroke-opacity-value"
-                  for="vector-style-stroke-opacity"></output>
-              </span>
-            </label>
-            <label for="vector-style-stroke-width">
-              <span>Outline width</span>
-              <input id="vector-style-stroke-width" type="number"
-                min="0" max="20" step="0.5" />
-            </label>
-          </div>
-          <div id="vector-style-point-group" class="vector-style-group">
-            <label for="vector-style-point-size">
-              <span>Point size</span>
-              <input id="vector-style-point-size" type="number"
-                min="1" max="64" step="1" />
-            </label>
-          </div>
           <p id="vector-style-status" class="vector-style-status"
             role="status" aria-live="polite" aria-atomic="true"></p>
         </section>
