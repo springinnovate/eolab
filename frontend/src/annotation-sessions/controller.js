@@ -166,7 +166,7 @@ export class AnnotationSessionsController {
         return false;
     }
 
-    /** Save unsaved local polygons, then create/join a layer and restore this browser's own polygons.
+    /** Save local polygons, connect this browser to the layer and refresh a previously opened membership list.
      * If saving existing polygons fails, no server request is made and the error appears in the dialog.
      * @param {"create"|"join"|"contribute"} mode Create, explicit join, or first drawing in an invited layer.
      * @param {string} value Name or code.
@@ -177,12 +177,14 @@ export class AnnotationSessionsController {
     async connect(mode, value, name, localId = null) {
         if (this.connecting || this.closed) return;
         this.connecting = true; this.view.busy(true); this.view.message("Connecting…");
+        let membershipAccepted = false;
         try {
             await this.saveLocalLayers();
             if (this.closed) return;
             const snapshot = await this.api.request(mode === "create" ? "" : "/join", "POST",
                 mode === "create" ? { name: value, contributorName: name } : { joinCode: value, contributorName: name });
             if (this.closed) return;
+            membershipAccepted = true;
             const existing = [...this.bindings.values()].find(item => item.sessionId === snapshot.id && this.getLayers().some(layer => layer.id === item.localId));
             if (existing?.contributorId) {
                 if (existing.contributorId !== snapshot.contributorId) throw new Error("This device's saved layer belongs to a different contributor. Download it before removing it and joining again.");
@@ -207,7 +209,11 @@ export class AnnotationSessionsController {
             await this.refresh();
             if (mode === "contribute") this.drawAfterJoining(localId);
         } catch (error) { this.view.message(error.message); }
-        finally { this.connecting = false; this.view.busy(false); }
+        finally {
+            this.connecting = false;
+            this.view.busy(false);
+            if (membershipAccepted && this.libraryRevision > 0) void this.showYourLayers();
+        }
     }
 
     /** Open your current name for editing in one shared layer.
