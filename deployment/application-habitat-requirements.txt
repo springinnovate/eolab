@@ -1,2 +1,2 @@
 # Packaged Habitat condition runner for saved-fit distance recalibration.
-nhi-terrestrial-integrity-modeling @ https://codeload.github.com/springinnovate/nhi-terrestrial-integrity-modeling/tar.gz/5188359921c811d238a441f8866c19adcdd56b73 --hash=sha256:d14eeb51494344230d26701ba607db65e4cb4d8217b774b17ea31bb6f567888a
+nhi-terrestrial-integrity-modeling @ https://codeload.github.com/springinnovate/nhi-terrestrial-integrity-modeling/tar.gz/36942571db367d481b81193a29accd4d09b6ba16 --hash=sha256:33cd39ae0dc0414fd7c1f2581909b18775c2168896ab5e07b0687ac3262447f9
