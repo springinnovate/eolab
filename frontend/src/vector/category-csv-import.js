@@ -99,6 +99,7 @@ export class VectorCategoryCsvImport {
             this.controls.summary.textContent = `${file.name}: ${this.table.rules.length} categories will replace the table for ${field.name}.`;
             this.controls.rows.replaceChildren(...this.table.rules.map((rule, index) => {
                 const row = this.document.createElement("tr");
+                row.style.setProperty("--category-color", rule.color);
                 for (const value of [index + 1, rule.value.value, rule.label, rule.color, rule.opacity]) {
                     const cell = this.document.createElement("td"); cell.textContent = String(value); row.append(cell);
                 }
