@@ -866,6 +866,11 @@ test("Add data owns uploads, new drawings and shared layer memberships", () => {
     const uploads = requireElementRange("source-uploads");
     assert.match(shared.source, /id="create-shared-annotation-layer"/);
     assert.match(shared.source, /id="join-shared-annotation-layer"/);
+    const membershipStyles = readFileSync(new URL("../src/annotation-sessions/style.css", import.meta.url), "utf8");
+    assert.match(membershipStyles, /\.shared-layer-library-row\s*\{[^}]*flex-wrap:\s*wrap\b/,
+        "membership and actions must wrap when they cannot fit beside the full name");
+    assert.match(membershipStyles, /\.shared-layer-library-row strong\s*\{[^}]*overflow-wrap:\s*anywhere\b/,
+        "an unbroken name must not push the action buttons off screen");
     assert.doesNotMatch(layers.source, /id="open-annotations"/);
     assert.doesNotMatch(MARKUP, /id="create-annotation-layer"/);
     assert.match(uploads.source, /id="upload-polygons"[^>]*aria-haspopup="dialog"[^>]*>Upload a file…<\/button>/);
