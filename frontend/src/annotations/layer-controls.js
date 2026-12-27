@@ -346,10 +346,11 @@ export class AnnotationLayerControls {
         this.refresh();
     }
 
-    /** Show contributor details and separate shared color from local appearance controls.
+    /** Refresh shared details and appearance controls without interrupting keyboard navigation.
      * Peer polygons remain read-only; local opacity affects everyone's polygons only on this map.
-     * @param {Object} data Contributor list, code and sharing status supplied by composition.
-     * @param {Object[]} polygons Other contributors' polygons, never editable here.
+     * @param {{canContribute:boolean,code:string,status:string,error:boolean,contributors:Array<{
+     *     id:string,name:string,color:string,polygonCount:number,own:boolean}>}} data Current shared layer and contributors.
+     * @param {Array<{name:string,note:string,contributor:string}>} polygons Saved polygons from other contributors.
      * @return {void}
      */
     setCollaboration(data, polygons) {
@@ -376,6 +377,8 @@ export class AnnotationLayerControls {
         this.sharedStatus.classList.toggle("is-error", !!data.error);
         const people = JSON.stringify(data.contributors);
         if (this.peopleSignature !== people) {
+            const previous = [...this.memberList.querySelectorAll("button")];
+            const focusedIndex = previous.findIndex(button => button === this.document.activeElement);
             this.peopleSignature = people;
             this.members.querySelector("summary").textContent = `${data.contributors.length} ${data.contributors.length === 1 ? "contributor" : "contributors"}`;
             this.memberList.replaceChildren(...data.contributors.map(person => {
@@ -385,12 +388,23 @@ export class AnnotationLayerControls {
                 swatch.style.backgroundColor = person.color;
                 swatch.setAttribute("aria-hidden", "true");
                 const zoom = this.button("Zoom to", () => this.actions.zoomToContributor(person.id));
+                zoom.dataset.contributorId = person.id;
                 zoom.classList.add("annotation-contributor-zoom");
                 zoom.setAttribute("aria-label", `Zoom to ${person.name}'s polygons in ${this.layer.name}`);
                 zoom.disabled = person.polygonCount === 0;
                 zoom.title = zoom.disabled ? "No polygons to zoom to" : "Zoom to all saved polygons from this contributor";
                 row.append(swatch, `${person.name}${person.own ? " (you)" : ""} · ${person.polygonCount} ${person.polygonCount === 1 ? "polygon" : "polygons"}`, zoom); return row;
             }));
+            if (focusedIndex >= 0) {
+                const buttons = [...this.memberList.querySelectorAll("button")];
+                const focusedId = previous[focusedIndex].dataset.contributorId;
+                const index = buttons.findIndex(button => button.dataset.contributorId === focusedId);
+                const start = index < 0 ? focusedIndex : index;
+                const target = buttons.slice(start).find(button => !button.disabled)
+                    ?? buttons.slice(0, start).findLast(button => !button.disabled)
+                    ?? this.members.querySelector("summary");
+                target.focus({ preventScroll: true });
+            }
         }
         if (!this.remotePolygons) { this.remotePolygons = this.details("Other contributors' polygons"); this.root.append(this.remotePolygons); }
         if (this.receivedPolygons !== polygons) {
