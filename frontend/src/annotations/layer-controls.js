@@ -93,9 +93,9 @@ export class AnnotationLayerControls {
         this.members.append(this.renameContributor);
         this.sharedStatus = document.createElement("span"); this.sharedStatus.className = "shared-annotation-status"; this.sharedStatus.setAttribute("role", "status");
         this.cardActions.append(this.draw, this.download, this.members, this.sharedStatus);
-        this.share = this.button("Invite contributors", actions.share);
+        this.share = this.button("Invite contributors…", actions.share);
         this.share.dataset.layerCommandIcon = "share";
-        this.share.title = "Create a shared layer so other contributors can see and add polygons.";
+        this.share.title = "Share this drawing so others can see and add polygons.";
         buttons.append(this.share);
         this.root.append(buttons);
         this.appearance = document.createElement("div");
