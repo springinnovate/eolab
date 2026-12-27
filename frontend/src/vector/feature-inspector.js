@@ -126,8 +126,9 @@ function focusForFeatureBounds(bounds) {
 /**
  * Return one immutable observation for point inspection and analysis.
  *
- * A shape family lets the point page offer line choices. Full geometry and
- * nested attributes stay in the inspector.
+ * The shape family supports line choices. Published row numbers let charts
+ * identify map features without changing the source ID used to highlight them.
+ * Full geometry and nested attributes stay in the inspector.
  *
  * @param {InspectedVectorFeature} result Selected feature and optional click context.
  * @return {Readonly<import("./inspection-observation.js").VectorInspectionObservation>} Scalar fields, identity and map focus.
@@ -145,10 +146,16 @@ export function vectorInspectionObservation({ feature, target, inspectionPositio
             properties[name] = value;
         }
     }
+    const publication = target.publication?.layerName;
+    const row = publication && typeof feature.id === "string" && feature.id.match(/^(.+)\.(-?\d+)$/);
+    // A WMS ID can omit the workspace prefix of its layer name.
+    const publishedRowNumber = row && (publication === row[1] || publication.endsWith(":" + row[1]))
+        ? row[2] : null;
     return Object.freeze({
         sourceId: target.sourceId,
         layerLabel: target.label,
         ...(target.geometryKind && {geometryKind: target.geometryKind}),
+        ...(publishedRowNumber && {publishedRowNumber}),
         featureId: typeof feature.id === "string" || typeof feature.id === "number"
             ? feature.id
             : null,
