@@ -168,8 +168,11 @@ test('sampler keys leave typing, menus, modified keys, repeats and drawing edits
     }
     assert.equal(pressKey(h.document, '3', {}, []).defaultPrevented, false);
     h.tools.setEditing(true);
+    assert.equal(h.modeStatus.textContent, 'Editing geometry · Point inspection, sampling and lasso are paused.');
     assert.equal(pressKey(h.document, '2').defaultPrevented, false);
     assert.deepEqual(h.inspectionRequests, []);
+    h.tools.setEditing(false);
+    assert.match(h.modeStatus.textContent, /Click the map to inspect features/);
 });
 
 test('map modes coordinate through callbacks and restore panning after lasso and drawing edits',()=>{
@@ -180,6 +183,8 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.match(h.filterContext.textContent, /kind matches forest/);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     h.tools.setEditing(true);assert.equal(h.map.dragEnabled,true);
+    assert.equal(h.modeStatus.hidden, false);
+    assert.match(h.modeStatus.textContent, /Editing geometry.*paused/);
     assert.equal(h.tools.requestMode('pixel'), false);
     assert.equal(h.tools.requestMode('box'), false);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
@@ -190,11 +195,14 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.deepEqual(h.inspectionRequests, []);
     assert.equal(h.tools.mode, 'lasso');
     assert.equal(h.tools.restoreMode('box'), true);
+    assert.match(h.modeStatus.textContent, /Editing geometry.*paused/);
     assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:false},
         'Returning to a page must leave an unfinished polygon in control of the pointer');
     h.tools.setEditing(false);
+    assert.match(h.modeStatus.textContent, /Click to sample/);
     assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:true});
     assert.equal(h.tools.requestMode('lasso'), true);
+    assert.equal(h.modeStatus.textContent, '', 'Lasso supplies its own instructions and disables panning');
     assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
     assert.ok(pan, 'A person can leave lasso for Pan from Choose a tool');

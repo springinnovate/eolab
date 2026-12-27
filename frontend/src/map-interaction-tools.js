@@ -229,7 +229,8 @@ export class MapInteractionTools {
         }
     }
 
-    /** Apply the allowed mode to the map and inform composition which actions can run.
+    /** Show the active map instructions and tell composition which actions can run.
+     * An editor keeps the selected mode for later while it owns the pointer.
      * @param {MapMode} mode Available mode to present, including during drawing suspension.
      * @return {void}
      */
@@ -255,13 +256,18 @@ export class MapInteractionTools {
         }
         this.status.textContent = this.editing ? 'Finish editing on the map to draw a lasso.' : this.selectionMessage || (this.layerSelect.value
             ? 'Touching a feature selects it. Release or cross your line to finish. Esc cancels.' : 'Add a vector layer to the map to use Lasso.');
-        this.modeStatus.hidden = mode === 'lasso';
-        this.modeStatus.textContent = mode === 'box' ? 'Click to sample · Alt + scroll to resize' : 'Drag to move the map.';
-        if (mode === 'pixel') {
+        this.modeStatus.hidden = !this.editing && mode === 'lasso';
+        if (this.editing) {
+            this.modeStatus.textContent = 'Editing geometry · Point inspection, sampling and lasso are paused.';
+        } else if (mode === 'lasso') {
+            this.modeStatus.textContent = '';
+        } else if (mode === 'pixel') {
             this.modeStatus.textContent = [
                 rasterValues && 'Point at the map to pick pixel values.',
                 featurePicking && 'Click the map to inspect features.',
             ].filter(Boolean).join(' ');
+        } else {
+            this.modeStatus.textContent = mode === 'box' ? 'Click to sample · Alt + scroll to resize' : 'Drag to move the map.';
         }
         this.#renderLasso();
         this.onActionsChange({
