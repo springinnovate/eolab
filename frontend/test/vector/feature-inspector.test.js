@@ -2019,10 +2019,13 @@ test("paging away from a feature without bounds clears obsolete zoom failure tex
 
 test("repeated lassos change exact membership, retain the filter and undo a clear", async t => {
   const big = "9007199254740993";
-  const batches = [["2", big], ["2", "5"], ["2", "9"], ["5"], []];
+  const batches = [
+    [["2", big], 1], [["2", "5"], 1], [["2", "9"], 1], [["5"], 1], [[], 0],
+    [["7"], 0], [["7"]], [[], 0],
+  ];
   const h = createFixture(async () => {
-    const ids = batches.shift();
-    return Response.json({featureIds: ids, matched: ids.length, fullyInside: Math.min(1, ids.length),
+    const [ids, fullyInside] = batches.shift();
+    return Response.json({featureIds: ids, matched: ids.length, fullyInside,
       features: ids.map(id => ({id, properties: {name: "Road " + id}})),
       geometry: {type: "FeatureCollection", features: ids.map(id => ({type: "Feature", id,
         properties: {}, geometry: {type: "LineString", coordinates: [[0, 0], [1, 1]]}}))}});
@@ -2036,9 +2039,11 @@ test("repeated lassos change exact membership, retain the filter and undo a clea
   await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
   assert.deepEqual(h.sampleChanges.at(-1).selection.filter, {...target.selection.filter, featureIds: ["2", big, "5"]});
   assert.match(h.displays.at(-1).report, /1 added/);
+  assert.equal(h.displays.at(-1).report, "2 matched (1 fully inside) · 1 added · 1 already selected");
   await h.controller.inspectSelection(target, lassoPolygon, signal, "remove");
   assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, [big, "5"]);
   assert.deepEqual(h.displays.at(-1).geometry.features.map(f => f.id), [big, "5"]);
+  assert.equal(h.displays.at(-1).report, "2 matched (1 fully inside) · 1 removed · 1 outside selection");
   assert.equal(target.selection.filter.featureIds, undefined);
   h.controller.resetLasso(target);
   assert.equal(h.displays.at(-1).count, 0);
@@ -2050,4 +2055,10 @@ test("repeated lassos change exact membership, retain the filter and undo a clea
   assert.equal(h.displays.at(-1).report, "1 fully inside");
   await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
   assert.equal(h.displays.at(-1).report, "0 matched");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
+  assert.equal(h.displays.at(-1).report, "1 matched (0 fully inside) · 1 added");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "remove");
+  assert.equal(h.displays.at(-1).report, "1 matched · 1 removed");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
+  assert.equal(h.displays.at(-1).report, "0 matched · 0 added");
 });
