@@ -5,6 +5,7 @@ import { FakeRasterControlDocument } from "../../test-support/raster/fake-contro
 import { createFakeResizeObservers } from "../../test-support/raster/fakes.js";
 import {
   buildVectorFeatureProfile,
+  FEATURE_PROFILE_TITLE_NONE,
   numericFeatureFields,
   suggestFeatureProfileFields,
   suggestFeatureProfileTitle,
@@ -149,7 +150,17 @@ test("one-feature pickers open above the result and exact values follow the insp
   doc.querySelector("#vector-feature-profile-values-button").dispatchEvent(new Event("click"));
   const table=doc.querySelector("#vector-feature-profile-table-body");
   assert.equal(table.children[0].children[2].textContent,"0.123456789");
+  const title=doc.querySelector("#vector-feature-profile-title-field");
+  const heading=doc.querySelector("#vector-feature-profile-heading");
+  title.value=FEATURE_PROFILE_TITLE_NONE;
+  title.dispatchEvent(new Event("change"));
+  assert.equal(heading.hidden,true);
   controller.setCurrentObservation(next,{position:2,total:2,canPrevious:true,canNext:false});
+  assert.equal(heading.hidden,true);
+  assert.match(doc.querySelector("#vector-feature-profile-features-button").textContent,/corridors.shp · other/);
+  title.value="name";
+  title.dispatchEvent(new Event("change"));
+  assert.equal(heading.hidden,false);
   assert.equal(doc.querySelector("#vector-feature-profile-heading").textContent,"Site B");
   assert.equal(doc.querySelector("#vector-feature-profile-values").hidden,false);
   assert.equal(table.children[0].children[2].textContent,"0");
