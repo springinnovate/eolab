@@ -477,6 +477,25 @@ export function formatCategoryValue(value) {
 }
 
 /**
+ * Identify a real category when it would read like a fallback in this legend.
+ *
+ * @param {Readonly<VectorCategoryRule>} rule Typed category and optional display label.
+ * @param {Readonly<VectorCategoricalStyle>} categories Styles for the same field.
+ * @return {string} Original label or a caption identifying the category value.
+ */
+function categoryLegendLabel(rule, categories) {
+    const value = formatCategoryValue(rule.value);
+    const label = rule.label ?? value;
+    const visible = label.trim().replace(/\s+/g, " ");
+    const collides = (visible === "Other" && categories.otherColor !== null)
+        || (visible === "No value" && categories.missingColor !== null);
+    if (!collides) return label;
+    if (label === value) return `Category “${value}”`;
+    const source = rule.value.kind === "string" ? `“${value}”` : value;
+    return `${label} (category ${source})`;
+}
+
+/**
  * Describe the labels that can be illustrated from the classified style alone.
  * A category can supply a real label when its value is the labeling field.
  * Other features use a named field placeholder, while the no-value class
@@ -535,7 +554,7 @@ export function vectorStyleLegend(style) {
     }
     if (style.categorical !== null) {
         const entries = style.categorical.rules.map((rule) => Object.freeze({
-            label: rule.label ?? formatCategoryValue(rule.value),
+            label: categoryLegendLabel(rule, style.categorical),
             color: rule.color,
             symbol: vectorLegendSymbol(style, rule.color, rule.opacity),
         }));
