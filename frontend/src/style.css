@@ -6295,15 +6295,32 @@ article.raster-histogram-summary {
 }
 .vector-feature-navigation { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
 .vector-feature-navigation span { text-align: center; color: var(--text-2); font-size: 0.75rem; }
-.vector-field-display { width: min(700px, calc(100vw - 32px)); font-size: 0.82rem; }
-.vector-field-display form { grid-template-columns: minmax(0, 1fr); }
+.vector-field-display { width: min(800px, calc(100vw - 32px)); font-size: var(--font-size-support); }
+.vector-field-display form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: calc(100dvh - 36px);
+  padding: 16px;
+}
 .vector-field-display h2 { overflow-wrap: anywhere; }
-.vector-field-display p:empty { display: none; }
-.vector-field-display-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.vector-field-display summary { cursor: pointer; color: var(--brand-hover); }
+.vector-field-display-summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.vector-field-display-summary:has(p:empty) { display: none; }
+.vector-field-display-summary p { overflow-wrap: anywhere; }
+.vector-field-display-summary label { white-space: nowrap; }
+.vector-field-display-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-right: auto; }
 .vector-field-display-actions[hidden] { display: none; }
-.vector-field-display label:focus-within { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
-.vector-field-display-preview { max-height: 12rem; overflow: auto; border: 1px solid var(--border-1); }
+#apply-vector-field-formats { background: var(--brand); color: var(--surface-2); }
+#apply-vector-field-formats:hover { background: var(--brand-hover); }
+#apply-vector-field-formats:active { background: var(--brand-press); }
+.vector-field-display label:focus-within,
+.vector-field-display-preview:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.vector-field-display-preview { min-height: 7rem; overflow: auto; border: 1px solid var(--border-1); }
 .vector-field-display-preview table { width: 100%; min-width: 28rem; table-layout: fixed; border-collapse: collapse; }
+.vector-field-display-preview thead th { position: sticky; top: 0; background: var(--surface-1); }
+.vector-field-display-preview small { display: block; color: var(--text-2); font-size: inherit; }
+.vector-field-display-preview tbody + tbody { border-top: 2px solid var(--border-2); }
 .vector-field-display-preview caption,
 .vector-field-display-preview th,
 .vector-field-display-preview td {

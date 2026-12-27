@@ -271,6 +271,8 @@ test("the Feature inspector previews names and actual values before formatting t
   const rows = control("#vector-field-format-rows");
   const apply = control("#apply-vector-field-formats");
   const status = control("#vector-field-format-status");
+  const unchanged = control("#vector-field-format-unchanged");
+  const showAll = control("#vector-field-format-all");
   const area = new Intl.NumberFormat(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(1234.56) + " ha";
   const cost = new Intl.NumberFormat(undefined, {style: "currency", currency: "USD"}).format(-18450);
   const input = "field,display_name,format,decimals,unit,currency\narea_ha,Habitat area,number,1,ha,\nannual_cost,Annual cost,currency,,,USD\ncount,,number,0,sites,\nmissing,,number,1,ha,\ncode,<b>Site code</b>,,,,\nratio,Ratio,,,,";
@@ -289,6 +291,7 @@ test("the Feature inspector previews names and actual values before formatting t
     ["code", "code", "<b>Site code</b>", "001", "001"],
     ["ratio", "ratio", "Ratio", "1.23456789", "1.23456789"],
   ]);
+  assert.equal(rows.children[3].children[4].children[0]?.textContent, "Number, 1 decimal place, ha");
   assert.deepEqual(formats, {});
   assert.ok(attributeValues().includes("1234.56"));
   assert.deepEqual(attributeNames().slice(1), fields);
@@ -304,9 +307,27 @@ test("the Feature inspector previews names and actual values before formatting t
   assert.equal(observed.properties.count, 0);
   assert.deepEqual(observed.properties, fixtureValues);
 
+  const oneEdit = input.replace("Ratio", "Response ratio");
+  file.files = [new File([oneEdit], "single-change.csv")];
+  file.dispatchEvent(new Event("change"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "1 field will change.");
+  assert.deepEqual(rows.children.map(row => row.children[0].textContent), ["ratio"]);
+  assert.equal(unchanged.hidden, true);
+  showAll.checked = true;
+  showAll.dispatchEvent(new Event("change"));
+  assert.equal(unchanged.hidden, false);
+  assert.deepEqual(unchanged.children.map(row => row.children[0].textContent), fields.slice(0, -1));
+  control("#cancel-vector-field-formats").click();
+  assert.equal(unchanged.children.length, 0);
+  assert.equal(formats.ratio.displayName, "Ratio");
+
   file.files = [new File(["field,display_name,format,decimals,unit,currency\narea_ha,,number,1,ha,"], "reset-names.csv")];
   file.dispatchEvent(new Event("change"));
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "6 fields will change. 5 will return to defaults.");
+  assert.equal(rows.children[1].children[2].children[0]?.textContent, "Returns to defaults");
+  assert.equal(showAll.checked, false);
   assert.deepEqual(rows.children[0].children.map(cell => cell.textContent),
     ["area_ha", "Habitat area", "area_ha", area, area]);
   control("#cancel-vector-field-formats").dispatchEvent(new Event("click"));
@@ -318,6 +339,19 @@ test("the Feature inspector previews names and actual values before formatting t
   assert.deepEqual(attributeNames().slice(1), fields);
   assert.equal(attributeValues()[1], area);
   assert.deepEqual(formats, {area_ha: {format: "number", decimals: 1, unit: "ha"}});
+
+  file.files = [new File(["field,display_name,format,decimals,unit,currency\narea_ha,,number,1,ha,"], "no-change.csv")];
+  file.dispatchEvent(new Event("change"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "No field settings will change.");
+  assert.equal(unchanged.hidden, false);
+  assert.deepEqual(unchanged.children.map(row => row.children[0].textContent), fields);
+
+  file.files = [new File(["field,display_name,format,decimals,unit,currency\narea_ha,,,,,"], "defaults.csv")];
+  file.dispatchEvent(new Event("change"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "1 field will return to defaults.");
+  assert.deepEqual(rows.children.map(row => row.children[0].textContent), ["area_ha"]);
 
   const pending = Promise.withResolvers();
   file.files = [{size: input.length, arrayBuffer: () => pending.promise}];
