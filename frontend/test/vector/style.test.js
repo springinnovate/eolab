@@ -180,6 +180,9 @@ test("categorical styles preserve explicit value types and qualitative colors", 
                 { value: { kind: "boolean", value: false }, color: "#8c3bff" },
                 { value: { kind: "string", value: "  forest  " }, color: "#ff7ed1" },
                 { value: { kind: "string", value: "" }, color: "#000000" },
+                { value: { kind: "string", value: "Other" }, color: "#003366" },
+                { value: { kind: "string", value: "No value" }, color: "#004477" },
+                { value: { kind: "string", value: "Active" }, label: "Other", color: "#005588" },
             ],
             otherColor: "#9CA3AF",
             missingColor: "#D1D5DB",
@@ -191,7 +194,7 @@ test("categorical styles preserve explicit value types and qualitative colors", 
         categoryValueKey(style.categorical.rules[0].value),
         categoryValueKey(style.categorical.rules[1].value),
     );
-    assert.equal(new Set(style.categorical.rules.map(rule => categoryValueKey(rule.value))).size, 7);
+    assert.equal(new Set(style.categorical.rules.map(rule => categoryValueKey(rule.value))).size, 10);
     assert.notEqual(qualitativeCategoryColor(0), qualitativeCategoryColor(1));
     assert.notEqual(qualitativeCategoryColor(0), qualitativeCategoryColor(0, 1));
     assert.deepEqual(vectorStyleLegend(style), {
@@ -205,6 +208,9 @@ test("categorical styles preserve explicit value types and qualitative colors", 
             { label: "False", color: "#8c3bff" },
             { label: "  forest  ", color: "#ff7ed1" },
             { label: "", color: "#000000" },
+            { label: "Category “Other”", color: "#003366" },
+            { label: "Category “No value”", color: "#004477" },
+            { label: "Other (category “Active”)", color: "#005588" },
             { label: "Other", color: "#9ca3af" },
             { label: "No value", color: "#d1d5db" },
         ].map(entry => ({ ...entry, symbol: { shape: "polygon", fill: entry.color, fillOpacity: 0.38,
