@@ -195,6 +195,25 @@
     .annotation-field { flex-wrap: wrap; }
 }
 
+@media (min-width: 900px) and (max-width: 1199px) {
+    .annotation-drawing-header {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto auto;
+        row-gap: 12px;
+    }
+    .annotation-drawing-header strong { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
+    .annotation-drawing-header input { grid-column: 2 / -1; }
+    .annotation-drawing-header :is(.annotation-drawing-metric, .annotation-drawing-status) {
+        grid-column: 1 / 3; margin: 0; white-space: normal;
+    }
+    .annotation-drawing-header :is(.annotation-drawing-history, .secondary-button) {
+        grid-column: 3 / -1; justify-self: end;
+    }
+    .annotation-drawing-fields, .annotation-drawing-actions { flex-wrap: wrap; margin-top: 12px; }
+    .annotation-drawing-fields .annotation-drawing-metric { flex-basis: 100%; line-height: inherit; }
+    .annotation-drawing-actions p { flex-basis: 100%; }
+}
+
 @media (max-width: 1199px) {
     #app.is-editing-map-layer #control-panel,
     #app.is-editing-map-layer .map-panel-left-actions { visibility: hidden; }

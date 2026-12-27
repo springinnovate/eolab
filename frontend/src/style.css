@@ -8360,6 +8360,27 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 /* When the map would be narrower than its controls, use the existing tools
    sheet below the map. Both lists still get the full workbench height. */
 @media (min-width: 900px) and (max-width: 1199px) {
+  /* Map layers and the Catalog are hidden while drawing at these widths. */
+  #app .map-frame:has(.is-editing-annotation) {
+    --left-edge: var(--layer-column-width);
+    --right-edge: 0px;
+    --map-controls-left: 0px;
+    --map-frame-bottom: var(--status-height);
+    --map-row-bottom: var(--map-coordinate-clearance);
+  }
+  #app .annotation-editor-strip {
+    position: fixed;
+    inset: var(--command-height) auto var(--status-height) 0;
+    width: var(--layer-column-width);
+    transform: none;
+    max-height: none;
+    padding: 12px;
+    border: 0;
+    border-right: 1px solid var(--border-1);
+    border-radius: 0;
+    box-shadow: none;
+    font: var(--font-size-ui)/1.4 var(--font-sans);
+  }
   #app.is-expanded-map-layers-workspace.is-expanded-catalog-workspace[data-inspection-expanded="true"]:not(.is-control-panel-collapsed,.is-browsing-catalog):has(#workspace-lock-notice[hidden]):not(:has(> #catalog-item-inspector:not([hidden]))) {
     /* Trade the inspector's width for the Catalog so the canvas only translates. */
     --catalog-width: var(--inspection-width);

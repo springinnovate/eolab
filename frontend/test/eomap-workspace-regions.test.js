@@ -426,6 +426,13 @@ test("composition forwards inspection layout and CSS does not infer it from chan
         "The editor must stay beside the map so its controls do not obscure vertex handles");
     assert.match(STYLESHEET, /\.vector-geometry-editor\s*\{[^}]*select\s*\{[^}]*max-width:\s*100%/,
         "Long polygon identifiers must not push the overlap chooser outside the editor");
+    const smallDesktop = STYLESHEET.split("@media (min-width: 900px) and (max-width: 1199px) {")[1];
+    const drawing = smallDesktop.match(/#app \.map-frame:has\(\.is-editing-annotation\)\s*\{([^}]*)\}/)?.[1];
+    assert.ok(drawing, "Drawing must reclaim the space reserved for hidden panels on small desktops");
+    assert.match(drawing, /--left-edge:\s*var\(--layer-column-width\);\s*--right-edge:\s*0px/);
+    assert.match(drawing, /--map-controls-left:\s*0px/, "The hidden Catalog must not offset drawing controls");
+    assert.match(smallDesktop, /\.annotation-editor-strip\s*\{[^}]*position:\s*fixed;[^}]*width:\s*var\(--layer-column-width\)/,
+        "The drawing editor belongs in the unused layer column beside the map");
 });
 
 test("composition forwards compatible areas and preserves hidden-layer recovery when a click has no raster", () => {
