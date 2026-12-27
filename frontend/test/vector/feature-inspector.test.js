@@ -412,17 +412,25 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   const older = h.controller.inspect(inspectionEvent(30, 40, 4, 3), background);
   const newer = h.controller.inspect(inspectionEvent(50, 60, 6, 7), background);
   assert.equal(h.sampleChanges.at(-1), original, "Starting another point must keep the selected parcel values");
+  h.targets[1] = {...h.targets[1], label: "Pending streams"};
+  h.controller.syncVisibleLayers();
   delayed.pop()();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(points.at(-1).state, "loading");
+  assert.equal(points.at(-1).observations[0].layerLabel, "Pending streams");
   assert.deepEqual(h.controller.pointAttributes("streams", {lng: 6, lat: 7}, 0), [
     {name: "name", value: "Creek"}, {name: "rank", value: "3"}, {name: "Feature ID", value: "eolab:streams.1"},
   ]);
   assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), false);
+  h.targets[1] = {...h.targets[1], label: "Wetland streams"};
+  h.controller.syncVisibleLayers();
+  assert.equal(points.at(-1).state, "loading");
+  assert.equal(points.at(-1).observations[0].layerLabel, "Wetland streams");
   delayed.pop()();
   await newer;
   assert.deepEqual(points.at(-1).position, {lng: 6, lat: 7});
   assert.equal(points.at(-1).observations.length, 3);
+  assert.equal(points.at(-1).observations[2].layerLabel, "Wetland streams");
   assert.deepEqual(h.controller.pointAttributes("catalog|parcels", {lng: 6, lat: 7}, 0).slice(0, 2), [
     {name: "Parcel (name)", value: "North"}, {name: "Parcel (rank)", value: "3"},
   ]);
@@ -433,6 +441,7 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   assert.equal(h.controller.selectPointLayer("streams", {lng: 4, lat: 3}), false);
   assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), true);
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Creek");
+  assert.equal(h.currentObservationChanges.at(-1).layerLabel, "Wetland streams");
   holdReads = false;
   const selected = h.sampleChanges.at(-1), previous = h.wmsHighlights.at(-1);
   await h.controller.inspect(inspectionEvent(1, 2, 3, 4), {onPointSample: sample => points.push(sample)});
@@ -465,7 +474,7 @@ test("choose a line at a junction and inspect another location without replacing
   const inspect = x => {
     const event = inspectionEvent(x, 20, x / 10, 5);
     page.begin(event.latlng, true);
-    return h.controller.inspect(event, {onPointSample: sample => page.setFeatureSample(sample)});
+    return h.controller.inspect(event, {onPointSample: (sample, options) => page.setFeatureSample(sample, options)});
   };
   await inspect(10);
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Red");
@@ -479,6 +488,14 @@ test("choose a line at a junction and inspect another location without replacing
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Blue");
   h.documentContext.querySelector("#point-analyze-layer").click();
   assert.equal(h.currentObservationChanges.at(-1).featureId, "roads.Blue");
+  const highlightCount = h.wmsHighlights.length;
+  h.targets[0] = {...h.targets[0], label: "Town roads"};
+  h.controller.syncVisibleLayers();
+  assert.equal(h.documentContext.querySelector("#point-feature-layer").textContent, "Town roads");
+  assert.equal(h.documentContext.querySelector("#point-feature-name").textContent, "Blue");
+  assert.equal(h.documentContext.querySelector("#point-analyze-layer").getAttribute("aria-label"), "Analyze 2 features in this layer · Town roads");
+  assert.match(h.documentContext.querySelector("#point-feature-results").children[0].querySelector("button").getAttribute("aria-label"), /Closest · Town roads/);
+  assert.equal(h.wmsHighlights.length, highlightCount);
   const selected = h.sampleChanges.at(-1);
   await inspect(20);
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Green");

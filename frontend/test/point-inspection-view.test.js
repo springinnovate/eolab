@@ -133,6 +133,10 @@ test("a single WMS hit keeps the full ID in its expandable fields and zooms to i
     assert.equal(get("point-feature-attributes").children[2].textContent, "Catchment area");
     assert.equal(get("point-feature-attributes").children.at(-1).textContent, featureId);
     assert.equal(get("point-more-attributes").getAttribute("aria-expanded"), "true");
+    page.setFeatureSample({...sample, observations: [{...hit, layerLabel: "Named basins"}]}, {rename: true});
+    assert.equal(get("point-feature-layer").textContent, "Named basins");
+    assert.equal(get("point-more-attributes").getAttribute("aria-expanded"), "true");
+    assert.equal(get("point-feature-attributes").children.at(-1).textContent, featureId);
     get("point-feature-zoom").click();
     assert.deepEqual(zooms, [focus]);
     page.setFeatureSample({...sample, observations: [1, 2].map(featureId => ({
