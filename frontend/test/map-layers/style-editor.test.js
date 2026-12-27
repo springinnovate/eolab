@@ -182,6 +182,13 @@ test('renaming a layer updates its sheet without changing the active tool or key
     assert.equal(h.editor.title.textContent, 'Human impact');
     assert.equal(h.inspection.activeTool, activeTool);
     assert.equal(h.doc.activeElement, focused);
+    h.editor.open('b');
+    h.layers[1].label = 'Restoration sites with an extended label that wraps across multiple lines · copy 2';
+    h.editor.refresh();
+    assert.equal(h.editor.title.textContent, h.layers[1].label);
+    assert.equal(h.editor.title.title, h.layers[1].label);
+    h.editor.open('a');
+    assert.equal(h.editor.title.title, '');
     h.editor.destroy();
 });
 
@@ -262,6 +269,8 @@ test('the style samples preserve point size, line ranges and missing labels with
     const circle = preview.querySelector('circle');
     assert.equal(circle.getAttribute('r'), '18');
     assert.equal(circle.getAttribute('stroke-width'), '8');
+    assert.ok(parseFloat(preview.querySelector('svg').parentElement.style.minWidth) >= 44,
+        'The entire point and outline must fit beside the caption');
     assert.equal(preview.querySelector('small'), null);
 
     const label = {field: 'length_km', fontFamily: 'Serif', fontSize: 16, fontWeight: 'normal', fontColor: '#203014',

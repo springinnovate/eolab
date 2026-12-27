@@ -273,7 +273,16 @@ test("the left style sheet works alongside the independently retained inspection
     const colorMode = requireElementRange("vector-style-mode");
     assert.match(colorMode.source, /for="vector-category-field"/);
     assert.match(colorMode.source, /for="vector-graduated-field"/);
-    assert.ok(colorMode.end < requireMarkupPosition("vector-label-enabled"));
+    const preview = requireElementRange("vector-style-preview");
+    for (const id of ["vector-label-enabled", "vector-style-point-size", "vector-style-stroke-width"]) {
+        assert.ok(requireMarkupPosition(id) < preview.start, `${id} should precede the symbol preview`);
+    }
+    assert.ok(preview.end < requireMarkupPosition("vector-label-fields"));
+    assert.ok(requireElementRange("vector-label-fields").end < colorMode.start);
+    assert.ok(requireMarkupPosition("vector-style-stroke-opacity") < requireMarkupPosition("vector-category-fields"));
+    const categoryImport = requireElementRange("vector-category-csv-root");
+    assert.match(categoryImport.source, /^<details\b[^>]*>\s*<summary[^>]*>Import categories from CSV<\/summary>/);
+    assert.doesNotMatch(categoryImport.source, /^<details\b[^>]*\bopen\b/);
     const histogram = requireElementRange("map-histogram-panel");
     const pairedStyle = requireElementRange("raster-bivariate-style-ranges");
     const axes = requireElementRange("raster-bivariate-axes");

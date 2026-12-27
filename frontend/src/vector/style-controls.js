@@ -292,7 +292,7 @@ export class VectorStyleControls {
         const changedTarget = this.target?.key !== target.key;
         const changedFields = JSON.stringify(this.labelFields) !== JSON.stringify(target.fields);
         if (changedTarget) {
-            this.categoryCsv.cancel();
+            this.categoryCsv.cancel({collapse: true});
             this.generation += 1;
             this.editRevision += 1;
             this.#cancelDebouncedApply();
