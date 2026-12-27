@@ -406,13 +406,31 @@ export class VectorFieldCalculator {
             expression: this.expression.value, numericText: this.numericText.checked, newDraft: this.newDraft});
     }
 
-    /** Load an existing field while retaining unfinished new-field work.
+    /** Keep changes to a field’s name, expression or text conversion before switching fields or deleting it.
+     * @param {import("../calculated-fields.js").CalculatedField} saved Accepted definition of the field being edited.
+     * @return {boolean} Whether the user needs to save or cancel the edit first.
+     */
+    protectUnsavedEdit(saved) {
+        if (this.name.value === saved.name && this.expression.value === saved.expression &&
+            this.numericText.checked === saved.numericText) return false;
+        this.message(`Finish editing “${saved.name}” and choose Recalculate, or choose Cancel edit to discard your changes.`);
+        this.expression.focus();
+        return true;
+    }
+
+    /** Resume the active field or load another without dropping unfinished edits.
      * @param {import("../calculated-fields.js").CalculatedField} field Installed definition.
      * @return {void}
      */
     editField(field) {
         if (this.request) return;
-        if (!this.editing) this.newDraft = {name: this.name.value, expression: this.expression.value, numericText: this.numericText.checked};
+        if (field.name === this.editing) { this.expression.focus(); return; }
+        if (this.editing) {
+            const saved = this.getTarget(this.key)?.calculatedFields.find(item => item.name === this.editing);
+            if (!saved || this.protectUnsavedEdit(saved)) return;
+        } else {
+            this.newDraft = {name: this.name.value, expression: this.expression.value, numericText: this.numericText.checked};
+        }
         this.editing = field.name; this.name.value = field.name;
         this.expression.value = field.expression; this.numericText.checked = field.numericText;
         this.closePicker(); this.message(""); this.saveDraft(); this.scheduleValidation(); this.expression.focus();
@@ -477,9 +495,9 @@ export class VectorFieldCalculator {
         await this.runCalculation(target, this.proposedFields(target), name, "save");
     }
 
-    /** Remove one unused field through the ordinary calculation/install contract.
+    /** Remove an unused field unless doing so would discard its unsaved edit.
      * @param {import("../calculated-fields.js").CalculatedField} field Installed definition.
-     * @return {Promise<void>} Completion; dependent formulas or display uses remain unchanged on failure.
+     * @return {Promise<void>} Completion after deletion or an explanation of what blocked it.
      */
     async deleteField(field) {
         if (this.request) return;
@@ -487,6 +505,7 @@ export class VectorFieldCalculator {
         if (!target) return;
         const reason = target.removalError(field.name);
         if (reason) { this.message(reason, true); return; }
+        if (this.editing === field.name && this.protectUnsavedEdit(field)) return;
         await this.runCalculation(target, target.calculatedFields.filter(item => item.name !== field.name), field.name, "delete");
     }
 
