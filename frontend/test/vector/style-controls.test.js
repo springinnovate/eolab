@@ -213,7 +213,9 @@ test("vector CSV preview replaces a complete ordered editable table through exis
     assert.equal(csv.apply.disabled, false);
     assert.equal(csv.rows.children[0].children[2].textContent, "<b>Last first</b>");
     assert.equal(fixture.applied.length, 0);
+    csv.apply.focus();
     csv.apply.dispatchEvent(new Event("click")); await settleStyle(fixture);
+    assert.equal(fixture.documentContext.activeElement, csv.file);
     const table = fixture.applied[0].categorical;
     assert.deepEqual(table.rules.map(rule => rule.value.value), ["Z", "A"]);
     assert.equal(table.rules[0].color, "#0000ff"); assert.equal(table.rules[0].opacity, 0.25);
