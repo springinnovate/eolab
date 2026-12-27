@@ -1223,12 +1223,27 @@ export class MapLayerController {
         }
     }
 
+    /** Reopen one exact copy through its outstanding Undo without restoring unrelated layers.
+     * @param {string} key Original map copy key.
+     * @return {Promise<boolean>} Whether this request restored a pending copy. False if no offer remains.
+     * @throws {Error} If restoration failed or was superseded. Do not add a replacement on failure.
+     */
+    async restorePendingLayer(key) {
+        const removal = this.removals.find(card => card.slots.some(slot => slot.snapshot.key === key));
+        if (!removal || (this.restoringLayer !== removal && Date.now() >= removal.expiresAt)) return false;
+        await this.undoLayerRemoval(removal, {focusRestoredLayer: false, onlyKey: key});
+        if (!this.records.has(key) || removal.slots.some(slot => slot.snapshot.key === key)) {
+            throw new Error(removal.error || "Could not restore the layer. Try adding it again.");
+        }
+        return true;
+    }
+
     /** Restore the still-authorized members in drawing order, retaining failed copies for retry.
      * @param {LayerRemoval} [removal] Selected command or latest offer.
-     * @param {{focusRestoredLayer?:boolean}} [options] Keep focus in Add data when invoked there.
+     * @param {{focusRestoredLayer?:boolean,onlyKey?:string}} [options] Keep focus in Add data or restore only its chosen copy.
      * @return {Promise<void>} Completion after restoration, cancellation or a reported error.
      */
-    async undoLayerRemoval(removal = this.removals.at(-1), {focusRestoredLayer = true} = {}) {
+    async undoLayerRemoval(removal = this.removals.at(-1), {focusRestoredLayer = true, onlyKey} = {}) {
         if (!this.removals.includes(removal) || this.restoringLayer || this.destroyed) return;
         if (Date.now() >= removal.expiresAt) {
             this.dismissLayerRemoval(removal);
@@ -1245,6 +1260,7 @@ export class MapLayerController {
         const restored = [];
         try {
             for (const slot of [...removal.slots]) {
+                if (onlyKey !== undefined && slot.snapshot.key !== onlyKey) continue;
                 /** Check the exact source before and after each asynchronous owner call.
                  * @return {boolean} Whether this copy can still be attached.
                  */

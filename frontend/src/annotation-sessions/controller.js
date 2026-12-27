@@ -16,14 +16,15 @@ export class AnnotationSessionsController {
      * @param {(id:string,data:Object)=>void} options.present Display collaborators and sharing status on one layer.
      * @param {(id:string)=>void} options.revealLayer Focus drawing controls.
      * @param {(id:string)=>void} options.removeLayer Remove a retained drawing through the map's Undo lifecycle.
+     * @param {(id:string)=>Promise<boolean>} options.restoreLayer Restore a removed drawing if its Undo remains available.
      * @param {(id:string)=>void} [options.drawAfterJoining] Open the polygon editor after a visitor joins.
      * @param {Storage} [options.storage] Binding and revision storage. Resolve browser local storage on use so blocked access can be reported during restoration.
      * @param {AnnotationSessionsApi} [options.api] Same-origin session API.
      * @param {Function} [options.createView] Dialog factory for presentation tests.
      */
-    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, drawAfterJoining = () => {}, storage,
+    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, restoreLayer, drawAfterJoining = () => {}, storage,
         api = new AnnotationSessionsApi(), createView = (doc, actions) => new AnnotationSessionsView(doc, actions) }) {
-        Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, drawAfterJoining, storage, api });
+        Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, restoreLayer, drawAfterJoining, storage, api });
         this.libraryRevision = 0;
         this.savedBindings = [];
         this.bindings = new Map(); this.closed = false; this.running = null; this.connecting = false;
@@ -125,6 +126,19 @@ export class AnnotationSessionsController {
         return { id: binding.sessionId, joinCode };
     }
 
+    /** Reuse a removed contribution only while this browser still owns it and Undo is available.
+     * @param {{id:string,contributorId:string|null}} snapshot Authorized membership returned by the service.
+     * @return {Promise<string|null>} Restored local ID, or null to continue the normal opening flow.
+     * @throws {Error} If a pending recovery could not be completed.
+     */
+    async #restoreRemovedContribution(snapshot) {
+        if (!snapshot.contributorId) return null;
+        const binding = [...this.bindings.values()].findLast(item =>
+            item.sessionId === snapshot.id && item.contributorId === snapshot.contributorId);
+        if (!binding || this.isLayerOnMap(binding.localId)) return null;
+        return await this.restoreLayer(binding.localId) ? binding.localId : null;
+    }
+
     /** Open a live invitation without joining, reusing only this browser's matching contribution.
      * @param {{id:string,joinCode:string}} reference Validated same-site invitation.
      * @param {()=>boolean} [isCurrent] Whether the requesting map restoration is still active.
@@ -140,6 +154,9 @@ export class AnnotationSessionsController {
             if (existing.contributorId !== snapshot.contributorId) throw new Error("This browser's contributor changed. Reload the map before editing.");
             return existing.localId;
         }
+        const restored = await this.#restoreRemovedContribution(snapshot);
+        if (this.closed || !isCurrent()) return null;
+        if (restored !== null) { await this.refresh(); return restored; }
         const bookmark = this.savedBindings.find(binding => binding.sessionId === reference.id && binding.contributorId === snapshot.contributorId && this.getLayers().some(layer => layer.id === binding.localId));
         const own = snapshot.layers.find(layer => layer.contributorId === snapshot.contributorId);
         const data = own ? await this.api.request(`${path}/contributors/${own.contributorId}/layers/${own.layerId}`)
@@ -191,6 +208,11 @@ export class AnnotationSessionsController {
                     await this.createLayer(snapshot.name, saved.collection, { localId: existing.localId });
                 }
                 this.view.connected(); this.revealLayer(existing.localId); await this.refresh(); return;
+            }
+            if (!existing && mode === "join") {
+                const restored = await this.#restoreRemovedContribution(snapshot);
+                if (this.closed) return;
+                if (restored !== null) { this.view.connected(); this.revealLayer(restored); await this.refresh(); return; }
             }
             const own = snapshot.layers.find(layer => layer.contributorId === snapshot.contributorId);
             const bookmark = this.savedBindings.find(item => item.sessionId === snapshot.id && item.contributorId === snapshot.contributorId

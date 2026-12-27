@@ -1565,6 +1565,40 @@ test("one Undo restores nonadjacent copies in order around an independent remova
     assert.deepEqual(finalized, []);
 });
 
+test("reopening one removed key leaves the rest of the Undo batch and independent cards alone", async () => {
+    const {controller, adapter, view, finalized} = undoFixture();
+    for (const id of ["a","b","c","d"]) await controller.show(catalogItem(id), adapter);
+    const original = controller.snapshots().map(layer => layer.key);
+    const [d,c,b,a] = original;
+    controller.removeWithUndo(c);
+    const other = view.latestRemoval;
+    controller.removeLayersWithUndo([b,d]);
+    const batch = view.latestRemoval;
+    assert.equal(await controller.restorePendingLayer(b), true);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [b,a]);
+    assert.deepEqual(batch.slots.map(slot => slot.snapshot.key), [d]);
+    assert.equal(await controller.restorePendingLayer(b), false);
+    await controller.undoLayerRemoval(batch);
+    await controller.undoLayerRemoval(other);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), original);
+    assert.deepEqual(finalized, []);
+});
+
+test("a superseded reopen cannot fall through to adding a replacement", async () => {
+    const fixture = undoFixture();
+    const {controller, adapter} = fixture;
+    const item = catalogItem("a"), key = getCatalogItemKey(item);
+    await controller.show(item, adapter);
+    controller.removeWithUndo(key);
+    const waiting = Promise.withResolvers();
+    fixture.beforeRestore = () => waiting.promise;
+    const restoring = controller.restorePendingLayer(key);
+    controller.clear();
+    waiting.resolve();
+    await assert.rejects(restoring, /Could not restore/);
+    assert.deepEqual(controller.snapshots(), []);
+});
+
 test("reject a stale, duplicated or protected batch before detaching any layer", async () => {
     const {controller, adapter, view} = undoFixture();
     for (const id of ["a","b"]) await controller.show(catalogItem(id), adapter);
