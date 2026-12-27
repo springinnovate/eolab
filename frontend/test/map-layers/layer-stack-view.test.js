@@ -3020,13 +3020,18 @@ test("Lasso active follows the target through a reorder and restores source labe
   view.render(layers, null);
   const list = doc.querySelector("#raster-layer-list");
   view.setLassoTarget(keys[0], keys, 28);
+  assert.equal(list.children[0].querySelector(".map-layer-kind").dataset.lasso, "active");
   assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active · 28 selected");
   assert.equal(list.children[0].querySelector(".map-layer-source").textContent, "From catalog");
   const other = elementsByClass(list.children[1], "map-layer-kind")[0];
+  assert.equal(other.dataset.lasso, "available");
   assert.equal(other.children[0].textContent, "Lasso here");
+  other.children[0].focus();
   other.children[0].dispatchEvent(new Event("click"));
   assert.deepEqual(changes, [keys[1]]);
   view.setLassoTarget(keys[1], keys, 0);
+  assert.equal(doc.activeElement, actionControl(list.children[1], "name"),
+    "Replacing Lasso here with the active marker keeps keyboard focus on its layer");
   view.render([...layers].reverse(), null);
   assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active");
   view.setLassoTarget(null, keys, 0);

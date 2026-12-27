@@ -1364,6 +1364,7 @@ export class MapLayerStackView {
     }
 
     /** Show the lasso target or a switch action on eligible vector rows without rebuilding the list.
+     * Keep focus on the same layer when its active marker replaces the focused Lasso here button.
      * @param {string|null} key Active lasso target or null when another map tool owns the pointer.
      * @param {string[]} keys Eligible retained view identities.
      * @param {number} count Selected features on the target layer.
@@ -1381,6 +1382,7 @@ export class MapLayerStackView {
             kind.dataset.lasso = state;
             row.classList.toggle("is-lasso-target", active);
             if (active) {
+                if (kind.contains(this.documentContext.activeElement)) this.details.get(id).name.focus({preventScroll: true});
                 kind.textContent = "Lasso active" + (count ? ` · ${count.toLocaleString()} selected` : "");
             } else if (state === 'available') {
                 const change = this.documentContext.createElement("button");
@@ -1388,8 +1390,7 @@ export class MapLayerStackView {
                 change.textContent = "Lasso here";
                 change.setAttribute("aria-label", "Lasso here on " + row.getAttribute("aria-label"));
                 change.addEventListener("click", () => this.onLassoHere(id));
-                kind.textContent = "Map only · ";
-                kind.append(change);
+                kind.replaceChildren(change);
             } else {
                 kind.textContent = label;
                 this.#appendVisitorLabel(id, kind);
