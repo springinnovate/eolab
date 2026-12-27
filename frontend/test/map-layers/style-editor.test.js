@@ -2,15 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { MapLayerStyleEditor } from '../../src/map-layers/style-editor.js';
+import { VectorFilterControls } from '../../src/vector/filter-controls.js';
+import { EMPTY_VECTOR_FILTER } from '../../src/vector/filter.js';
 import { describeVectorLabels, normalizeVectorStyle, vectorStyleLegend } from '../../src/vector/style.js';
 import { MapInspectionController } from '../../src/map-inspection-controller.js';
 import { FakeRasterControlDocument } from '../../test-support/raster/fake-controls-document.js';
 
 /** Build connected style and histogram panels with inspectable layer edits.
  * @param {()=>boolean} [canEditStyle] Current map's user style setting.
+ * @param {(key:string)=>void} [onFilterRequested] Open the named map copy's filter.
  * @return {Object} Editor, inspection dock, map layers and observed actions.
  */
-function fixture(canEditStyle = () => true) {
+function fixture(canEditStyle = () => true, onFilterRequested) {
     const doc = new FakeRasterControlDocument();
     const root = doc.mountLayerStyleSheet();
     doc.querySelector('#app').append(root);
@@ -48,7 +51,7 @@ function fixture(canEditStyle = () => true) {
     const drawings = new Map();
     const vectorTarget = {key: 'b', style: {label: null}};
     const editor = new MapLayerStyleEditor({ documentContext: doc, canEditStyle, describeVectorLabels,
-        onTargetChange: key => openedTargets.push(key),
+        onTargetChange: key => openedTargets.push(key), onFilterRequested,
         getDrawingAppearance: key => drawings.get(key) ?? null,
         mapLayers: {
             snapshots: () => layers,
@@ -339,6 +342,33 @@ test('only a swatch toggles its sheet; reopening retains the draft until another
     assert.equal(h.doc.activeElement, h.styleButtons[1]);
     assert.equal(h.inspection.activeTool, 'histogram');
     assert.equal(h.histogram.hidden, false);
+    h.editor.destroy();
+    h.inspection.destroy();
+});
+
+test('Filter features leaves the vector sheet and keeps the same copy ready to style again', () => {
+    const h = fixture(undefined, key => filter.open(key));
+    const filter = new VectorFilterControls({
+        documentContext: h.doc, inspection: h.inspection,
+        getTarget: key => key === 'b' ? {label: 'b.gpkg', fields: [], filter: EMPTY_VECTOR_FILTER, status: ''} : null,
+    });
+    h.styleButtons[1].isConnected = true;
+    h.styleButtons[1].focus();
+    h.editor.toggle('b');
+    h.editor.opacity.value = '65';
+    h.editor.opacity.dispatchEvent(new Event('input'));
+    h.editor.filterButton.focus();
+    h.editor.filterButton.click();
+    assert.equal(h.inspection.activeTool, 'filter');
+    assert.equal(filter.title.textContent, 'b.gpkg');
+    assert.equal(h.root.hidden, true, 'the style popover must not cover the active filter');
+    assert.equal(h.openedTargets.at(-1), null);
+    filter.close();
+    assert.equal(h.doc.activeElement, h.styleButtons[1]);
+    h.editor.toggle('b');
+    assert.equal(h.editor.opacity.value, '65');
+    assert.deepEqual(h.rasterTargets, ['b'], 'the same style target was retained');
+    filter.destroy();
     h.editor.destroy();
     h.inspection.destroy();
 });
