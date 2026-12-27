@@ -69,7 +69,15 @@ export class MapLayerStyleEditor {
         this.hidePanel = documentContext.querySelector("#collapse-panel");
         this.key = null;
         this.filterButton = documentContext.querySelector("#filter-styled-vector-layer");
-        this.onFilter = () => { if (this.key !== null) onFilterRequested(this.key); };
+        /** Dismiss the sheet before opening the same copy's filter so Esc can return to the style opener.
+         * @return {void}
+         */
+        this.onFilter = () => {
+            const key = this.key;
+            if (key === null) return;
+            this.close();
+            onFilterRequested(key);
+        };
         this.filterButton?.addEventListener("click", this.onFilter);
         this.onClose = () => this.close();
         this.onHidePanel = () => { if (!this.docked) this.close({focusOpener: false}); };
