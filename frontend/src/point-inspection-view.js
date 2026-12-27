@@ -254,7 +254,7 @@ export class PointInspectionView {
 
     /** Show matches across all layers in the order returned by the inspector.
      * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original point results.
-     * @param {{rename?:boolean}} [options] Preserve the highlighted row during a layer rename.
+     * @param {{rename?:boolean}} [options] Preserve the highlighted row and expanded attributes during a rename.
      * @return {void}
      */
     setFeatureSample(sample, {rename = false} = {}) {
@@ -262,6 +262,7 @@ export class PointInspectionView {
             sample.position?.lng !== this.position.lng || sample.position?.lat !== this.position.lat) return;
         const position = this.position;
         const active = rename ? this.current : 0;
+        const expanded = rename && this.more.getAttribute("aria-expanded") === "true";
         this.#resetFeatures();
         const {observations, state, failedLayers} = sample;
         const count = observations.length;
@@ -309,7 +310,7 @@ export class PointInspectionView {
             item.append(button);
             return item;
         }));
-        this.#display(active);
+        this.#display(active, expanded);
     }
 
     /** Preview another match without altering the point, its raster values or a saved selection.
@@ -331,9 +332,10 @@ export class PointInspectionView {
 
     /** Show the selected feature and keep its layer-relative analysis action in sync.
      * @param {number} index Index in the current point's ordered matches.
+     * @param {boolean} [expanded=false] Keep the full attribute list open on a label-only refresh.
      * @return {void}
      */
-    #display(index) {
+    #display(index, expanded = false) {
         this.current = index;
         const hit = this.matches[index];
         const {layerLabel, focus} = hit.observation;
@@ -346,7 +348,7 @@ export class PointInspectionView {
         this.matches.forEach((_, i) => this.features.children[i].children[0].setAttribute("aria-pressed", String(i === index)));
         this.analyze.textContent = "Analyze " + hit.count + (hit.count === 1 ? " feature" : " features") + " in this layer";
         this.analyze.setAttribute("aria-label", this.analyze.textContent + " · " + layerLabel);
-        this.#showFields(false);
+        this.#showFields(expanded);
     }
 
     /** Refresh the current hit after its layer's field settings change, even while viewing its details.

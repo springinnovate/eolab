@@ -433,7 +433,7 @@ test("composition forwards compatible areas and preserves hidden-layer recovery 
         COMPOSITION_SOURCE,
         /if \(rasterValues \|\| histogramBox\) \{[\s\S]*?rasterClickSelected = rasterVisualization\.exploreAt\(event\.latlng, \{\s*histogram: histogramBox,\s*inspectPoint: rasterValues,\s*onSelected: area => \{\s*if \(area\?\.kind === "polygonArea"\) return;\s*updateRasterSeriesArea\(area, [^;]+\);\s*\},\s*\}\);[\s\S]*?if \(!rasterClickSelected\) \{\s*if \(histogramBox && !inspectedRaster\?\.hidden\) mapInspection\.closeHistogram\(false\);\s*if \(histogramBox\) \{\s*const box = validPosition && mapInspection\.activeTool === "raster-series" && rasterSeries\.usesMapSamplingBox\s*\? rasterVisualization\.selectSamplingBox\(event\.latlng\) : null;\s*updateRasterSeriesArea\(box, box \? "Sampling box" : ""\);/
     );
-    assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event, \{\s*keepSelection: mapInspection\.minimized \|\| mapInspection\.activeTool !== "point",\s*onPointSample: sample => pointInspection\.setFeatureSample\(sample\),?\s*\}\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool === "annotations"\}\);\s*\}/);
+    assert.match(COMPOSITION_SOURCE, /if \(featurePicking\) \{\s*void vectorFeatureInspector\.inspect\(event, \{\s*keepSelection: mapInspection\.minimized \|\| mapInspection\.activeTool !== "point",\s*onPointSample: \(sample, options\) => pointInspection\.setFeatureSample\(sample, options\),?\s*\}\);\s*annotations\?\.inspectAt\(event\.latlng, \{activate: mapInspection\.activeTool === "annotations"\}\);\s*\}/);
     assert.match(COMPOSITION_SOURCE, /if \(!rasterValues && !featurePicking && !histogramBox\) return/);
 });
 

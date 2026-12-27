@@ -266,12 +266,30 @@ export function vectorFeatureAttributes(
     return attributes;
 }
 
+/** Update only the display names on retained hits, keeping the captured source and feature.
+ * @param {InspectedVectorFeature[]} results Hits from one click or feature selection.
+ * @param {Map<string,string>} names Current map copy names by source ID.
+ * @return {boolean} Whether any displayed name changed.
+ */
+function updateHitLabels(results, names) {
+    let changed = false;
+    for (const result of results) {
+        const label = names.get(result.target.sourceId);
+        if (label !== undefined && label !== result.target.label) {
+            result.target = {...result.target, label};
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 /** The point page follows its WMS sources until the map changes or a newer point replaces it.
  * @typedef {Object} MapPointInspection
  * @property {string} signature Visible source and map filter identities at the click.
  * @property {InspectionPosition} position Coordinates of this click.
  * @property {InspectedVectorFeature[]} results Hits available for field previews while other layers load.
  * @property {AbortController|null} controller Active read, or null after completion.
+ * @property {()=>void} [refreshLabels] Republish only the current point's labels after a layer rename.
  * @property {(state:import("./inspection-observation.js").VectorInspectionSample["state"],results:InspectedVectorFeature[],message:string,failedLayers?:number)=>void} publish Display this point's latest outcome.
  */
 
@@ -601,8 +619,18 @@ export class VectorFeatureInspectorController {
         this.fieldDisplay.refreshLayer(this.getFieldDisplay);
         const retainedTargets = this.getSelectionTargets();
         const visibleTargets = this.visibleTargets();
-        const targets = [...retainedTargets.map(target => ({sourceId: target.key, label: target.label})), ...visibleTargets];
-        if (this.#refreshResultNames(targets)) {
+        const names = new Map([
+            ...retainedTargets.map(target => [target.key, target.label]),
+            ...visibleTargets.map(target => [target.sourceId, target.label]),
+        ]);
+        const visibleSignature = this.#targetSignature(visibleTargets);
+        if (this.#mapPoint && this.#mapPoint.signature !== visibleSignature) {
+            this.#invalidateMapPoint("The visible layers or filters changed. Click the map to inspect again.");
+        }
+        // The selection and the full point can share hits. Detect a rename before updating either.
+        const point = this.#mapPoint;
+        const pointLabelsChanged = point?.results.some(({target}) => names.get(target.sourceId) !== target.label);
+        if (this.#refreshResultNames(names)) {
             if (this.results.length) this.showResult(this.resultIndex, "labels");
             if (this.lastSample) {
                 let message = this.lastSample.message;
@@ -614,9 +642,9 @@ export class VectorFeatureInspectorController {
                 this.#publishSample(this.lastSample.state, this.results, message, this.lastSample.failedLayers, "labels");
             }
         }
-        const visibleSignature = this.#targetSignature(visibleTargets);
-        if (this.#mapPoint && this.#mapPoint.signature !== visibleSignature) {
-            this.#invalidateMapPoint("The visible layers or filters changed. Click the map to inspect again.");
+        if (pointLabelsChanged) {
+            updateHitLabels(point.results, names);
+            point.refreshLabels();
         }
         const retainedSignatures = new Map(retainedTargets.map(target => [target.key, target.identity ?? JSON.stringify(target.selection)]));
         /** Check saved acquisition context against the sources from this layer refresh.
@@ -887,8 +915,8 @@ export class VectorFeatureInspectorController {
      * @param {Object} event Leaflet map-click event.
      * @param {Object} [options] Presentation of this point while another selection or task is in use.
      * @param {boolean} [options.keepSelection=false] Preserve selected rows on a foreground task.
-     * @param {(sample:import("./inspection-observation.js").VectorInspectionSample)=>void} [options.onPointSample]
-     * Receive progress and results for this point, including cancellation and subsequent source changes.
+     * @param {(sample:import("./inspection-observation.js").VectorInspectionSample,options:{rename:boolean})=>void} [options.onPointSample]
+     * Receive point results and cancellations. A rename refreshes the same hits without changing the active one.
      * @return {Promise<boolean>} Whether visible vector targets were inspected.
      */
     async inspect(event, {keepSelection = false, onPointSample} = {}) {
@@ -912,8 +940,16 @@ export class VectorFeatureInspectorController {
                     this.#drawFeatureHighlight(results[0].target, results[0].feature, true);
                 }
             }
-            onPointSample(Object.freeze({method: "click", sourceId: null, selection: null, position, state, message, failedLayers,
-                observations: Object.freeze(results.map(vectorInspectionObservation))}));
+            /** Show this click's current layer names without repeating its read or selection effects.
+             * @param {boolean} rename Whether only the names changed on the same hits.
+             * @return {void}
+             */
+            const showPoint = rename => onPointSample(Object.freeze({
+                method: "click", sourceId: null, selection: null, position, state, message, failedLayers,
+                observations: Object.freeze(results.map(vectorInspectionObservation)),
+            }), {rename});
+            point.refreshLabels = () => showPoint(true);
+            showPoint(false);
         }} : null;
         this.#mapPoint = point;
         if (!pointOnly) {
@@ -1030,11 +1066,16 @@ export class VectorFeatureInspectorController {
             message = failure instanceof VectorFeatureInfoError ? failure.message :
                 failure ? "Vector inspection failed. Click the map to retry." : "No vector feature was found at that location.";
         }
-        point?.publish(state, results, message, failures.length);
-        if (pointOnly) return;
+        const names = new Map(this.visibleTargets().map(target => [target.sourceId, target.label]));
+        if (pointOnly) {
+            updateHitLabels(results, names);
+            point.publish(state, results, message, failures.length);
+            return;
+        }
         const previouslySelected = this.results[this.resultIndex];
         this.results = results;
-        this.#refreshResultNames(this.visibleTargets());
+        this.#refreshResultNames(names);
+        point?.publish(state, results, message, failures.length);
         if (count) this.showResult(point ? 0 : Math.max(0, results.indexOf(previouslySelected)));
         this.#updateTimeSeriesAction(count);
         this.status.textContent = message;
@@ -1283,7 +1324,10 @@ export class VectorFeatureInspectorController {
         this.#selectionContext = selection.context;
         this.#selectionDisplay = selection.display;
         this.results = selection.results;
-        this.#refreshResultNames([...this.getSelectionTargets().map(target => ({sourceId: target.key, label: target.label})), ...this.visibleTargets()]);
+        this.#refreshResultNames(new Map([
+            ...this.getSelectionTargets().map(target => [target.key, target.label]),
+            ...this.visibleTargets().map(target => [target.sourceId, target.label]),
+        ]));
         this.onSelectionDisplayChange(this.#selectionDisplay, options);
         if (selection.state === "ready") {
             this.showResult(selection.resultIndex);
@@ -1301,22 +1345,14 @@ export class VectorFeatureInspectorController {
 
     /**
      * Update saved source labels, selected attributes and optional lasso display labels after a layer rename.
-     * @param {Array<{sourceId:string,label:string}>} targets Current source display names.
+     * @param {Map<string,string>} names Current source display names.
      * @return {boolean} Whether any result name changed.
      */
-    #refreshResultNames(targets) {
-        const names = new Map(targets.map(target => [target.sourceId, target.label]));
+    #refreshResultNames(names) {
         for (const {context} of this.#selectionHistory) {
             if (names.has(context.key)) context.label = names.get(context.key);
         }
-        let changed = false;
-        for (const result of this.results) {
-            const label = names.get(result.target.sourceId);
-            if (label !== undefined && label !== result.target.label) {
-                result.target = { ...result.target, label };
-                changed = true;
-            }
-        }
+        let changed = updateHitLabels(this.results, names);
         if (this.#selectionDisplay !== null && this.#selectionContext?.kind === "lasso") {
             const label = names.get(this.#selectionContext.key);
             if (label !== undefined && this.#selectionDisplay.label !== label) {

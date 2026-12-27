@@ -2647,7 +2647,6 @@ async function initializeCatalog(
                 ? `Selected features (${sample.observations.length}) in ${labels.join(", ")}`.slice(0, 500) : null;
             askPanel?.refreshSharing();
             featureAnalysis?.setSample(sample);
-            if (update === "labels") pointInspection.setFeatureSample(sample, {rename: true});
             if (update !== "labels") {
                 const returned = sample.observations.length;
                 let message = sample.message;
@@ -2755,7 +2754,7 @@ async function initializeCatalog(
             if (featurePicking) {
                 void vectorFeatureInspector.inspect(event, {
                     keepSelection: mapInspection.minimized || mapInspection.activeTool !== "point",
-                    onPointSample: sample => pointInspection.setFeatureSample(sample),
+                    onPointSample: (sample, options) => pointInspection.setFeatureSample(sample, options),
                 });
                 annotations?.inspectAt(event.latlng, {activate: mapInspection.activeTool === "annotations"});
             }
