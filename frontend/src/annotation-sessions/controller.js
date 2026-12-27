@@ -274,7 +274,9 @@ export class AnnotationSessionsController {
             ...person, own: person.id === snapshot.contributorId,
             color: person.id === snapshot.contributorId ? binding.pendingColor ?? person.color : person.color,
             polygonCount: snapshot.layers.filter(layer => layer.contributorId === person.id).reduce((sum, layer) => sum + layer.polygonCount, 0),
-        })) ?? [], collections: [...binding.remote.values()].map(item => item.collection),
+        })) ?? [],
+        colorStatus: binding.pendingColor ? (binding.nextAttempt ? "retrying" : "pending") : null,
+        collections: [...binding.remote.values()].map(item => item.collection),
         status, error, confirmed, canContribute: !!binding.contributorId, code: snapshot?.joinCode ?? "", exportUrl: binding.contributorId ? `/api/annotation-sessions/${binding.sessionId}/export` : null });
     }
 
