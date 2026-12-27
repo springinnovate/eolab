@@ -420,18 +420,28 @@ export function sequentialPaletteColors(palette, classCount) {
 }
 
 /**
- * Format one normalized numeric range for controls and neutral legends.
+ * Label adjacent numeric classes using enough precision to separate every break.
  *
- * @param {Readonly<{minimum:number|null,maximum:number|null}>} range Range from
- * normalizeVectorNumericClassification or a normalized vector style's graduated
- * rules. Null bounds are open-ended; numeric bounds are finite and ordered.
- * @return {string} Compact inclusive/exclusive range label.
+ * @param {ReadonlyArray<{minimum:number|null,maximum:number|null}>} ranges
+ * Ordered, adjacent classes with open ends from a normalized classification or style.
+ * @return {string[]} Inclusive/exclusive labels sharing the same text at each break.
  */
-export function formatNumericRange(range) {
-    if (range.minimum === null && range.maximum === null) return "All values";
-    if (range.minimum === null) return `≤ ${formatNumber(range.maximum)}`;
-    if (range.maximum === null) return `> ${formatNumber(range.minimum)}`;
-    return `> ${formatNumber(range.minimum)} to ≤ ${formatNumber(range.maximum)}`;
+export function formatNumericRanges(ranges) {
+    const breaks = ranges.slice(1).map(range => range.minimum);
+    let extraDigits = 0;
+    let labels = breaks.map(value => formatNumber(value, extraDigits));
+    // Compare rounded numbers, including where decimal and exponential notation meet.
+    // At 17 significant digits even adjacent finite doubles round-trip distinctly.
+    while (labels.some((label, i) => i > 0 && Number(label) <= Number(labels[i - 1]))) {
+        extraDigits += 1;
+        labels = breaks.map(value => formatNumber(value, extraDigits));
+    }
+    return ranges.map(({minimum, maximum}, i) => {
+        if (minimum === null && maximum === null) return "All values";
+        if (minimum === null) return `≤ ${labels[i]}`;
+        if (maximum === null) return `> ${labels[i - 1]}`;
+        return `> ${labels[i - 1]} to ≤ ${labels[i]}`;
+    });
 }
 
 /**
@@ -518,8 +528,9 @@ export function describeVectorLabels(style, count) {
  */
 export function vectorStyleLegend(style) {
     if (style.graduated !== null) {
-        const entries = style.graduated.rules.map((rule) => Object.freeze({
-            label: formatNumericRange(rule),
+        const labels = formatNumericRanges(style.graduated.rules);
+        const entries = style.graduated.rules.map((rule, index) => Object.freeze({
+            label: labels[index],
             color: rule.color,
             symbol: vectorLegendSymbol(style, rule.color),
         }));
@@ -683,14 +694,15 @@ function finiteNumber(value, label) {
  * Format one finite classification boundary without unreadable precision.
  *
  * @param {number} value Numeric boundary.
+ * @param {number} extraDigits Additional significant digits required by nearby breaks.
  * @return {string} Compact locale-independent representation.
  */
-function formatNumber(value) {
+function formatNumber(value, extraDigits) {
     const magnitude = Math.abs(value);
     if ((magnitude !== 0 && magnitude < 0.001) || magnitude >= 1000000) {
-        return value.toExponential(3);
+        return value.toExponential(3 + extraDigits);
     }
-    return Number(value.toPrecision(6)).toString();
+    return Number(value.toPrecision(6 + extraDigits)).toString();
 }
 
 /**
