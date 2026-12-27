@@ -1586,21 +1586,16 @@ async function initializeCatalog(
      */
     function spatialPolygonLayers(forPicker = false) {
         const polygons = getSamplingPolygonTargets();
-        const positions = new Map(), nameCounts = new Map();
-        if (forPicker) {
-            mapLayerController.retainedRecords.forEach(({entry}, index) => positions.set(entry.key, index + 1));
-            for (const {label} of polygons) nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
-        }
-        return polygons.map(layer => {
+        const layers = forPicker ? distinguishVectorCopies(polygons) : polygons;
+        return layers.map(layer => {
             const record = mapLayerController.getRecord(layer.key);
             const id = record.filterViewId ??= (layer.key.startsWith("local:annotation:")
                 ? layer.key.slice("local:annotation:".length) : crypto.randomUUID());
             if (!forPicker) return {...layer, id};
-            const label = nameCounts.get(layer.label) > 1 ? `Layer ${positions.get(layer.key)} · ${layer.label}` : layer.label;
             const status = record.adapter.describeFilter?.(record).status;
             const total = layer.polygons?.length;
             const description = status || (total === undefined ? "" : `${filterAnnotationPolygons(layer.polygons, layer.filter).length} of ${total} polygons`);
-            return {...layer, id, label, count: description};
+            return {...layer, id, count: description};
         });
     }
     const spatialViews = new SpatialFilterViews({layers: spatialPolygonLayers, drawingGeometry: annotationSummaryPolygons,
@@ -1792,10 +1787,24 @@ async function initializeCatalog(
         });
     /** Return only polygons for area-based map analysis. @return {Object[]} Compatible map sources. */
     const getPolygonTargets = () => getVectorTargets().filter(source => source.geometryKind === "polygon");
-    /** List current vector inputs with their fields, filters and committed feature counts.
+    /** Prefix repeated vector names with their positions in Map layers, including hidden rows.
+     * @template {{key:string,label:string}} T
+     * @param {T[]} layers Choices offered together in one picker.
+     * @return {T[]} Display choices with unchanged view keys and selections.
+     */
+    function distinguishVectorCopies(layers) {
+        const nameCounts = new Map();
+        for (const {label} of layers) nameCounts.set(label, (nameCounts.get(label) ?? 0) + 1);
+        if (nameCounts.size === layers.length) return layers;
+        const positions = new Map(mapLayerController.retainedRecords.map(({entry}, index) => [entry.key, index + 1]));
+        return layers.map(layer => nameCounts.get(layer.label) > 1
+            ? {...layer, label: `Layer ${positions.get(layer.key)} · ${layer.label}`} : layer);
+    }
+    /** List distinct vector choices for feature analysis and Data tools with their fields, filters and counts.
      * @return {import("./models/vector-input.js").VectorInputSource[]} Available model choices.
      */
-    const getModelVectorSources = () => modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? []);
+    const getModelVectorSources = () => distinguishVectorCopies(
+        modelVectorSources(getVectorTargets(), annotations?.describeVectorLayers() ?? []));
     /** Capture the same private vector sources for a download or a model submission.
      * @param {Object} inputs Detached input choices to bind before saving a retry.
      * @param {(id:string)=>void} acquired Record each local document for cleanup.

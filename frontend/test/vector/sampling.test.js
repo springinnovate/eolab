@@ -193,6 +193,16 @@ test("run-result polygon pickers and Models retain the native layer, formulas an
     const pickerArea = await createPolygonSamplingArea(target.item, target.filter, signal, target);
     const modelSource = modelOptions.getContext().vectors[0];
     assert.deepEqual(modelSource.originLabels, {group: "Completed runs", label: "Completed run"});
+    assert.equal(modelSource.label, "Processed regions");
+    layers.retainedRecords.push({entry: {key: "raster", label: "Elevation"}},
+        {...record, entry: {...record.entry, key: "all-regions"}, state: {...record.state, filter: EMPTY_VECTOR_FILTER}});
+    const choices = modelOptions.getContext().vectors;
+    assert.deepEqual(choices.map(({key, label}) => [key, label]), [
+        ["processed-view", "Layer 1 · Processed regions"], ["river", "River"],
+        ["all-regions", "Layer 4 · Processed regions"], ["local:annotation:sites", "Drawn sites"],
+    ]);
+    assert.deepEqual(choices[0].selection, selection);
+    assert.deepEqual(choices[2].selection.filter, EMPTY_VECTOR_FILTER);
     const modelArea = await modelOptions.prepareVector(modelSource, signal);
     assert.deepEqual(pickerArea.selection, selection);
     assert.deepEqual(modelArea.selection, selection);
