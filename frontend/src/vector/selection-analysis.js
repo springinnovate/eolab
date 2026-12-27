@@ -70,6 +70,8 @@ export class FeatureSelectionAnalysis {
         this.filterDescription = get("vector-filter-description");
         this.filterButton = get("select-filtered-features");
         this.filterStatus = get("vector-filter-analysis-status");
+        /** @type {{key:string, field:string}|null} Last whole-layer input shown, retained across removal and Undo. */
+        this.statisticsChoice = null;
         this.targets = [];
         this.sample = null;
         this.activePage = null;
@@ -88,22 +90,28 @@ export class FeatureSelectionAnalysis {
     /** Original layer containing the selected features. @return {Object|undefined} Single-layer metadata, when chosen. */
     get selectedSource() { return this.targets.find(target => target.key === (this.sample?.sourceId ?? this.selectedLayer.value)); }
 
-    /** Set a task selector's choices and keep an existing choice when it still applies.
+    /** Keep valid choices and ask before replacing an unavailable statistics input.
      * @param {HTMLSelectElement} select Owning control.
      * @param {Array<[string,string]>} choices Values and labels.
+     * @param {string} [retained] Last displayed statistics input to restore on Undo.
+     * @param {string} [prompt] Disabled placeholder when the retained input is unavailable.
      * @return {void}
      */
-    options(select, choices) {
-        const previous = select.value;
-        select.replaceChildren(...choices.map(([value, label]) => {
+    options(select, choices, retained, prompt) {
+        const preferred = retained || select.value;
+        const available = choices.some(([value]) => value === preferred);
+        const needsChoice = Boolean(retained) && !available && choices.length > 0;
+        const entries = needsChoice ? [["", prompt], ...choices] : choices;
+        select.replaceChildren(...entries.map(([value, label]) => {
             const option = this.document.createElement("option");
             option.value = value; option.textContent = label; return option;
         }));
-        select.value = choices.some(([value]) => value === previous) ? previous : choices[0]?.[0] ?? "";
+        if (needsChoice) select.firstElementChild.disabled = true;
+        select.value = available ? preferred : entries[0]?.[0] ?? "";
         select.disabled = !choices.length;
     }
 
-    /** Reconcile the two independent layer choices against the retained original sources.
+    /** Keep whole-layer statistics on the chosen copy until it returns or the user replaces it.
      * @param {Object[]} targets Vector source descriptions with applied predicates and any committed drawing membership.
      * @return {void}
      */
@@ -111,7 +119,8 @@ export class FeatureSelectionAnalysis {
         if (JSON.stringify(this.targets) === JSON.stringify(targets)) return;
         this.filterRead?.abort();
         this.targets = targets;
-        this.options(this.layer, targets.map(source => [source.key, source.label]));
+        this.options(this.layer, targets.map(source => [source.key, source.label]),
+            this.statisticsChoice?.key, "Choose a vector layer…");
         this.refresh();
     }
 
@@ -238,17 +247,26 @@ export class FeatureSelectionAnalysis {
         return [label, METHODS[this.sample.method] ?? "Selection", count.toLocaleString() + (count === 1 ? " feature" : " features")].join(" · ");
     }
 
-    /** Update whole-layer field and filter choices without relying on a selected map feature. @return {void} */
+    /** Restore the original field on Undo and clear results while its layer is unavailable. @return {void} */
     refreshLayer() {
         this.layerRead?.abort();
         const source = this.targets.find(target => target.key === this.layer.value);
-        this.options(this.layerField, (source?.numericFields ?? []).map(field => [field.name, field.name]));
-        this.layerScope.textContent = source ? "Whole layer · " + source.label + (source.filter?.enabled && source.filter.rules.length ? ". Includes features outside the map filter." : "") : "Add a vector layer to see its statistics.";
+        const field = source && source.key === this.statisticsChoice?.key ? this.statisticsChoice.field : undefined;
+        this.options(this.layerField, (source?.numericFields ?? []).map(item => [item.name, item.name]),
+            field, "Choose a numeric field…");
+        if (source) {
+            this.layerScope.textContent = "Whole layer · " + source.label +
+                (source.filter?.enabled && source.filter.rules.length ? ". Includes features outside the map filter." : "");
+        } else {
+            this.layerResult.replaceChildren();
+            this.layerScope.textContent = this.targets.length ? "The previous layer is unavailable. Choose another vector layer." :
+                "Add a vector layer to see its statistics.";
+        }
         this.filterGroup.hidden = !source || !this.getAvailability().lasso;
         this.filterButton.disabled = this.filterGroup.hidden;
         this.filterDescription.textContent = source ? vectorFilterSummary(source.filter) : "";
         this.filterStatus.textContent = ""; this.filterStatus.hidden = true;
-        if (this.activePage === "vector-statistics") void this.readLayerField();
+        if (source && this.activePage === "vector-statistics") void this.readLayerField();
     }
 
     /** Show numeric values and their contributing count without rounding exact integers.
@@ -277,13 +295,19 @@ export class FeatureSelectionAnalysis {
         this.showStatistics(this.result, summarizeSelectedField(this.sample.observations, this.field.value));
     }
 
-    /** Read the chosen whole-layer field, ignoring the map filter as the scope promises.
+    /** Remember the displayed layer and field and read statistics without the map filter.
      * @return {Promise<void>} Completes after the result appears or a newer task or field supersedes it.
      */
     async readLayerField() {
         this.layerRead?.abort();
         const source = this.targets.find(target => target.key === this.layer.value), field = this.layerField.value;
-        if (!source || !field) { this.layerResult.textContent = source ? "This layer has no numeric fields." : ""; return; }
+        if (!source) return;
+        if (field || this.statisticsChoice?.key !== source.key) this.statisticsChoice = {key: source.key, field};
+        if (!field) {
+            this.layerResult.textContent = this.layerField.disabled ? "This layer has no numeric fields." :
+                "The previous field is unavailable. Choose another numeric field.";
+            return;
+        }
         const read = this.layerRead = new AbortController();
         this.layerResult.textContent = "Reading layer statistics…";
         try {
