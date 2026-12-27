@@ -613,7 +613,7 @@ test("wide parcel attributes keep their exact values and numeric spacing in both
 });
 
 test("feature plot benchmarks follow the original layer and ignore obsolete results", async t => {
-  const {inspector, profile, series, documentContext} = composition();
+  const {inspector, profile, series, documentContext, records} = composition();
   t.after(() => { profile.destroy(); series.destroy(); });
   const requests = [];
   t.mock.method(globalThis, "fetch", (url, options) => new Promise(resolve => {
@@ -662,6 +662,13 @@ test("feature plot benchmarks follow the original layer and ignore obsolete resu
   assert.equal(requests.length, 2);
   control("values-button").dispatchEvent(new Event("click"));
   assert.equal(control("table-body").children[0].children[2].textContent, "9");
+
+  records[1].fieldFormats = {R1999: {displayName: "Runoff", unit: "mm"}};
+  inspector.onCurrentObservationChange(observation(10, "watersheds"));
+  assert.deepEqual(statistics.querySelectorAll("h5").map(cell => cell.textContent), ["Runoff (R1999)", "R2000"]);
+  assert.deepEqual(statistics.querySelectorAll("dd").map(cell => cell.textContent), ["80 mm", "80"]);
+  assert.equal(control("table-body").children[0].children[2].textContent, "10 mm");
+  assert.equal(requests.length, 2, "display settings reuse the original whole-layer results");
 });
 
 test("each field shows measured selection and separate original-layer statistics beside its plotted values", async t => {
