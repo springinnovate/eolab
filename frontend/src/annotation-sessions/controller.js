@@ -262,25 +262,25 @@ export class AnnotationSessionsController {
 
     /** Show contributors and save progress without hiding a blocked polygon upload.
      * The public sessionId identifies the same shared layer across browsers for exports.
-     * @param {{localId:string,sessionId:string,contributorId:string|null,conflict?:boolean,pendingColor?:string,
+     * @param {{localId:string,sessionId:string,contributorId:string|null,conflict?:boolean,pendingColor?:string,nextAttempt?:number,
      *     remote:Map<string,{collection:Object}>,snapshot?:{name:string,joinCode:string,contributorId:string|null,
      *     contributors:Array<{id:string,name:string,color:string}>,layers:Array<{contributorId:string,polygonCount:number}>}}} binding Current session for this drawing.
-     * @param {string} status Outcome of the current action, or empty for the polygon conflict alone.
-     * @param {boolean} [error=false] Whether attention is required.
+     * @param {string} actionStatus Outcome of the current action, or empty for the polygon conflict alone.
+     * @param {boolean} [actionError=false] Whether the current action needs attention.
      * @param {boolean} [confirmed=false] Whether the server acknowledged the latest saved polygons.
      * @return {void}
      */
-    display(binding, status, error = false, confirmed = false) {
+    display(binding, actionStatus, actionError = false, confirmed = false) {
         const snapshot = binding.snapshot;
         const conflict = "Another tab changed this layer. Polygon edits stay on this device only. Choose Download to keep a copy.";
-        const feedback = binding.conflict ? [conflict, status].filter(Boolean).join(" ") : status;
+        const status = binding.conflict ? [conflict, actionStatus].filter(Boolean).join(" ") : actionStatus;
+        const error = actionError || !!binding.conflict;
         this.present(binding.localId, { sessionId: binding.sessionId, name: snapshot?.name, contributors: snapshot?.contributors.map(person => ({
             ...person, own: person.id === snapshot.contributorId,
             color: person.id === snapshot.contributorId ? binding.pendingColor ?? person.color : person.color,
             polygonCount: snapshot.layers.filter(layer => layer.contributorId === person.id).reduce((sum, layer) => sum + layer.polygonCount, 0),
         })) ?? [], collections: [...binding.remote.values()].map(item => item.collection),
-        status: feedback, error: error || !!binding.conflict, confirmed, canContribute: !!binding.contributorId,
-        code: snapshot?.joinCode ?? "", exportUrl: binding.contributorId ? `/api/annotation-sessions/${binding.sessionId}/export` : null });
+        status, error, confirmed, canContribute: !!binding.contributorId, code: snapshot?.joinCode ?? "", exportUrl: binding.contributorId ? `/api/annotation-sessions/${binding.sessionId}/export` : null });
     }
 
     /** Save your color choice for one layer and retry failed transfers with its usual refresh.
