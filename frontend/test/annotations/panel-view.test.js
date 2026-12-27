@@ -28,7 +28,11 @@ function setup() {
     document.querySelector("#annotation-panel-layer-field").hidden = true;
     document.querySelector("#annotation-panel-title").textContent = "Polygons";
     const events = [];
-    const view = new AnnotationPanelView({ document, onOpen: () => events.push("open"), onClose: () => events.push("close") });
+    const view = new AnnotationPanelView({
+        document,
+        onOpen: layerRequested => events.push(layerRequested ? "reveal layer" : "open"),
+        onClose: () => events.push("close"),
+    });
     return { document, events, view };
 }
 
@@ -50,6 +54,9 @@ test("loading and renaming layers never open the panel or replace the editor's f
     assert.equal(view.title.textContent, "New name");
     assert.equal(view.content.children[0], local);
     view.showLayer("shared");
+    assert.equal(events.at(-1), "reveal layer", "Explicit requests make room for the polygon list");
+    view.show();
+    assert.equal(events.at(-1), "open", "Reporting an error on a selected layer is not a new request");
     assert.equal(view.title.textContent, "Maria · Wetlands");
     assert.equal(document.activeElement, view.selector);
     view.renameLayer("local", "New local name");
