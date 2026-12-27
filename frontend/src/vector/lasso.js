@@ -1,5 +1,8 @@
 /** Select original vector features using an exact freehand intersection. */
 
+/** A transport or temporary service failure that leaves the current Lasso selection valid. */
+export class RetryableLassoError extends Error {}
+
 /**
  * Read a transient selection without changing the target's applied filter.
  * @param {Object} selection Immutable Catalog, upload or result source and predicate.
@@ -9,22 +12,38 @@
  * @return {Promise<{selection:Object,matched:number,fullyInside?:number,featureIds:string[],features:Array<{id:string,bbox?:number[],properties:Record<string,string|number|bigint|boolean|null>}>,geometry:Object|null}>}
  * Reusable vector selection, exact native IDs, ordered scalar rows with lossless integers, and optional GeoJSON highlights.
  * A collection with simplified=true shows reduced shapes or points for the same features.
+ * @throws {RetryableLassoError} If a Lasso request loses its connection, times out or encounters a temporary service failure.
  * @throws {Error} If the source, polygon, ownership or bounded comparison is invalid.
  * @throws {DOMException} If the request is aborted.
  */
 export async function readSelectedFeatures(selection, polygon, signal, fetchImplementation = globalThis.fetch) {
     const fromFilter = polygon === null;
-    const response = await fetchImplementation(fromFilter ? "/api/vector-sampling/features" : "/api/vector-sampling/lasso", {
+    /** @type {RequestInit} */
+    const request = {
         method: "POST", credentials: "same-origin", cache: "no-store", signal,
         headers: {"Content-Type": "application/json", "X-EOLab-Uploads": "1", "X-EOLab-Processing": "1"},
         body: JSON.stringify(fromFilter ? {selection, featureIds: "allMatching"} : {selection, polygon}),
-    });
-    const result = await response.json();
+    };
+    const retryMessage = "Could not select these features. Draw the area again to retry.";
+    let response;
+    try {
+        response = await fetchImplementation(fromFilter ? "/api/vector-sampling/features" : "/api/vector-sampling/lasso", request);
+    } catch (error) {
+        if (fromFilter || !(error instanceof TypeError)) throw error;
+        throw new RetryableLassoError(retryMessage, {cause: error});
+    }
     const filterError = "Couldn’t select matching features. Check the layer filter.";
     if (!response.ok) {
-        throw new Error(typeof result.detail === "string" ? result.detail :
-            fromFilter ? filterError : response.status === 422 ? "Draw a closed outline that does not cross itself." : "Could not select these features. Draw the area again to retry.");
+        const result = await response.json().catch(() => null);
+        signal.throwIfAborted();
+        const message = typeof result?.detail === "string" ? result.detail :
+            fromFilter ? filterError : response.status === 422 ? "Draw a closed outline that does not cross itself." : retryMessage;
+        if (!fromFilter && (response.status === 408 || response.status === 429 || response.status >= 500)) {
+            throw new RetryableLassoError(message);
+        }
+        throw new Error(message);
     }
+    const result = await response.json();
     if (fromFilter && Array.isArray(result.features)) {
         result.featureIds = result.features.map(row => row.id);
         result.matched = result.features.length;
