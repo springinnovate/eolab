@@ -765,6 +765,7 @@ async function initializeCatalog(
     let mapFeatureHover = null;
     let mapInteractionTools = null;
     let vectorFilterControls = null;
+    let modelFilterControls = null;
     let refreshSpatialFilters = null;
     let polygonGeometryEditor = null;
     let drawingEditing = false;
@@ -925,6 +926,7 @@ async function initializeCatalog(
             vectorFieldCalculator?.refresh();
             summarySampling?.refresh();
             models?.refreshMapLayers();
+            modelFilterControls?.refresh();
             if (!layers.some((layer) =>
                 layer.capabilities?.statistics && layer.visible
             )) {
@@ -1686,7 +1688,6 @@ async function initializeCatalog(
             keywords: "planning land use land-use scenarios parcels interventions restoration assigning actions",
         },
     });
-    let modelFilterControls = null;
     /** Expose the drawing owner's filter action to both Map contents and model setup.
      * @param {string} key Map layer being edited.
      * @return {Object|null} The current drawing filter and its apply/cancel actions.
