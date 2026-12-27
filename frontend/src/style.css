@@ -6950,11 +6950,22 @@ article.raster-histogram-summary {
 .vector-category-csv-preview[hidden],
 .vector-category-csv-table[hidden] { display: none; }
 .vector-category-csv-table { max-height: 16rem; overflow: auto; border: 1px solid var(--border-2); }
-.vector-category-csv-table table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.vector-category-csv-table table { width: 100%; border-collapse: collapse; }
 .vector-category-csv-table th,
-.vector-category-csv-table td { padding: 0.35rem; text-align: left; overflow-wrap: anywhere; border-top: 1px solid var(--border-2); }
-.vector-category-csv-table th { background: var(--surface-2); }
-.vector-category-csv-table td:nth-child(3) { white-space: pre-wrap; }
+.vector-category-csv-table td { padding: 4px; text-align: left; overflow-wrap: anywhere; border-top: 1px solid var(--border-2); }
+.vector-category-csv-table th { position: sticky; top: 0; background: var(--surface-2); white-space: nowrap; }
+.vector-category-csv-table :is(th, td):is(:first-child, :last-child) {
+  width: 1%; text-align: right; font-variant-numeric: tabular-nums;
+}
+.vector-category-csv-table td:is(:nth-child(2), :nth-child(3)) { white-space: pre-wrap; }
+.vector-category-csv-table td:nth-child(2) { min-width: 4em; }
+.vector-category-csv-table td:nth-child(3) { min-width: 5.5em; }
+.vector-category-csv-table td:nth-child(4) { width: 1%; white-space: nowrap; }
+.vector-category-csv-table td:nth-child(4)::before {
+  content: ""; display: inline-block; vertical-align: middle;
+  width: 1em; height: 1em; margin-right: 4px;
+  border: 1px solid var(--border-1); background: var(--category-color);
+}
 .vector-category-csv-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .vector-category-table-row { padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-2); }
 .vector-category-table-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 0.5fr); gap: 0.5rem; }
