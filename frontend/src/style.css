@@ -8245,6 +8245,40 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #app #layer-style-editor[popover] {
     inset: var(--work-top) 0 auto auto; max-height: var(--work-height); border-radius: 0;
   }
+  /* Give Leaflet the unobstructed map while styling a vector. The same
+     editor also docks inside raster tools, which already reserve space. */
+  #app:has(> #layer-style-editor:popover-open #layer-vector-style:not([hidden])):not(:has(> #catalog-item-inspector[data-expanded="true"]:not([hidden]))) {
+    --style-sheet-width: 370px;
+    --style-sheet-height: clamp(220px, 44dvh, 312px);
+    --right-edge: var(--style-sheet-width);
+    #layer-style-editor {
+      inset: auto 0 var(--status-height) auto;
+      width: var(--style-sheet-width); height: var(--work-height);
+    }
+
+    /* Details already include the visible lists in their left edge. */
+    &.is-expanded-catalog-workspace:not(.is-control-panel-collapsed):has(> #catalog-item-inspector[hidden]) {
+      --left-edge: var(--active-workspace-width);
+      --map-controls-left: 0px;
+      @media (width < 1205px) { --catalog-width: clamp(270px, 26vw, 305px); }
+    }
+
+    /* Three visible columns to the left already consume the space that
+       a side editor would need, even at typical desktop widths. */
+    &.is-expanded-catalog-workspace:not(.is-control-panel-collapsed):has(> #catalog-item-inspector:not([hidden])) {
+      --right-edge: 0px;
+      --map-frame-bottom: calc(var(--status-height) + var(--style-sheet-height));
+      #layer-style-editor { left: var(--left-edge); width: auto; height: var(--style-sheet-height); }
+    }
+    /* A layer column, Catalog, 320px of map and the editor need 1205px. */
+    @media (width < 1205px) {
+      &:is(.is-expanded-catalog-workspace:not(.is-control-panel-collapsed), :has(> #catalog-item-inspector:not([hidden]))) {
+        --right-edge: 0px;
+        --map-frame-bottom: calc(var(--status-height) + var(--style-sheet-height));
+        #layer-style-editor { left: var(--left-edge); width: auto; height: var(--style-sheet-height); }
+      }
+    }
+  }
 }
 /* When the map would be narrower than its controls, use the existing tools
    sheet below the map. Both lists still get the full workbench height. */
