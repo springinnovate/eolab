@@ -326,7 +326,7 @@ test("saving clears the new-field form and exposes grouped edit actions for the 
 });
 
 test("editing and cancelling retain the new draft and offer only original and earlier fields", async t => {
-    const {calculator: c, targets, validations} = calculatorFixture(t);
+    const {calculator: c, targets, validations, document} = calculatorFixture(t);
     installFields(targets.get("a"), ["First", "Second", "Third"]);
     c.open("a");
     enterDraft(c, "Unfinished", "'Population total' * 3", true);
@@ -343,6 +343,19 @@ test("editing and cancelling retain the new draft and offer only original and ea
     c.open("a");
     assert.equal(c.editing, "Second");
     assert.equal(c.expression.value, "2");
+    for (const [name, expression, numericText] of [["Renamed", "2", false], ["Second", "2 +", false], ["Second", "2", true]]) {
+        enterDraft(c, name, expression, numericText);
+        c.fieldActions[2].click();
+        assert.deepEqual([c.name.value, c.expression.value, c.numericText.checked], [name, expression, numericText]);
+        c.fieldActions[0].click();
+        assert.equal(c.editing, "Second");
+        assert.deepEqual([c.name.value, c.expression.value, c.numericText.checked], [name, expression, numericText]);
+        assert.equal(document.activeElement, c.expression);
+        assert.match(c.status.textContent, /Recalculate.*Cancel edit/);
+    }
+    enterDraft(c, "Second", "2");
+    c.fieldActions[0].click();
+    assert.equal(c.editing, "First", "an unchanged edit can switch fields");
     c.cancelEdit.click();
     assert.equal(c.editing, "");
     assert.equal(c.name.value, "Unfinished");
@@ -454,12 +467,19 @@ test("removed or replaced targets cannot receive late calculations", async t => 
 });
 
 test("deletion and Undo preserve definition order and unrelated unfinished input", async t => {
-    const {calculator: c, targets, document} = calculatorFixture(t);
+    const {calculator: c, targets, document, calculations} = calculatorFixture(t);
     const target = targets.get("a");
     installFields(target, ["First", "Second", "Third"]);
     c.open("a");
     const accepted = structuredClone(target.calculatedFields);
     enterDraft(c, "Unfinished", "12");
+    c.fieldActions[2].click();
+    enterDraft(c, "Second", "2 +");
+    await c.deleteField(target.calculatedFields[1]);
+    assert.equal(calculations.length, 0);
+    assert.equal(c.expression.value, "2 +");
+    assert.match(c.status.textContent, /Recalculate.*Cancel edit/);
+    c.cancelEdit.click();
     c.fieldActions[3].focus();
     await c.deleteField(target.calculatedFields[1]);
     assert.deepEqual(target.calculatedFields.map(field => field.name), ["First", "Third"]);
