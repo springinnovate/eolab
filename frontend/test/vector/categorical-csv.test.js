@@ -57,7 +57,7 @@ test("vector CSV enforces its established 50-rule and UTF-8 byte bounds", () => 
 });
 
 test("imported labels and opacity survive JSON, copy normalization and geometry legends", () => {
-    const categorical = parseCategoricalVectorCsv("value,label,color,opacity\n2,Wetland,#0000ff,0.25\n1,Hidden,#00ff00,0", { name: "class", type: "int" }, fallback);
+    const categorical = parseCategoricalVectorCsv("value,label,color,opacity\n2,Wetland,#0000ff,0.25\n1,Hidden,#00ff00,0\n0,Other,#ef1234,0.75\n3,No value,#789abc,1", { name: "class", type: "int" }, fallback);
     for (const geometryKind of ["point", "line", "polygon"]) {
         const style = normalizeVectorStyle({ geometryKind, categorical, strokeColor: "#123456", strokeOpacity: 0.8, strokeWidth: 2,
             ...(geometryKind !== "line" ? { fillColor: "#ffffff", fillOpacity: 0.4 } : {}), ...(geometryKind === "point" ? { pointSize: 8 } : {}) });
@@ -69,6 +69,14 @@ test("imported labels and opacity survive JSON, copy normalization and geometry 
         assert.equal(legend.entries[0].symbol.fillOpacity, geometryKind === "line" ? 0 : 0.1);
         assert.equal(legend.entries[1].symbol.strokeOpacity, 0);
         assert.equal(legend.entries[1].symbol.fillOpacity, 0);
+        assert.deepEqual(legend.entries.slice(2).map(({label, color}) => [label, color]), [
+            ["Other (category 0)", "#ef1234"], ["No value (category 3)", "#789abc"],
+            ["Other", fallback.otherColor], ["No value", fallback.missingColor],
+        ]);
+        assert.equal(restored.categorical.rules[2].label, "Other");
+        assert.equal(restored.categorical.rules[2].opacity, 0.75);
+        const noFallback = normalizeVectorStyle({ ...style, categorical: { ...categorical, otherColor: null, missingColor: null } });
+        assert.deepEqual(vectorStyleLegend(noFallback).entries.slice(2).map(entry => entry.label), ["Other", "No value"]);
     }
 });
 
