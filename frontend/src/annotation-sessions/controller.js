@@ -166,6 +166,7 @@ export class AnnotationSessionsController {
         const binding = { ...bookmark, localId, sessionId: reference.id, joinCode: reference.joinCode,
             contributorId: snapshot.contributorId, revision: bookmark?.revision ?? data.revision,
             snapshot, remote: new Map(), retryDelay: 5000 };
+        binding.sent = this.#restoredContributionText(binding, data);
         this.bindings.set(localId, binding); this.saveBindings();
         this.display(binding, "Loading shared layers…");
         await this.refresh();
@@ -226,6 +227,7 @@ export class AnnotationSessionsController {
             else if (!localId) localId = await this.createLayer(snapshot.name, data.collection, { localId: bookmark?.localId });
             const binding = { ...bookmark, localId, sessionId: snapshot.id, joinCode: snapshot.joinCode, contributorId: snapshot.contributorId,
                 revision: bookmark?.revision ?? data.revision, remote: new Map(), snapshot, retryDelay: 5000 };
+            binding.sent = this.#restoredContributionText(binding, data);
             this.bindings.set(localId, binding); this.saveBindings();
             this.display(binding, "Sharing…"); this.view.connected(); this.revealLayer(localId);
             await this.refresh();
@@ -236,6 +238,26 @@ export class AnnotationSessionsController {
             this.view.busy(false);
             if (membershipAccepted && this.libraryRevision > 0) void this.showYourLayers();
         }
+    }
+
+    /** Return the local upload text when the restored contribution is already saved.
+     * Import assigns fresh device IDs. Compare each ordered polygon's editable content
+     * once so an unsent bookmark or a change during restoration still gets uploaded.
+     * @param {{localId:string,revision:number,snapshot:{name:string}}} binding Restored contributor and last acknowledged revision.
+     * @param {{revision:number,collection:Object}} data This contributor's collection fetched from the server.
+     * @return {string|undefined} Exact local text for later comparisons, or undefined to keep the first upload.
+     */
+    #restoredContributionText(binding, data) {
+        if (data.revision === 0 || data.revision !== binding.revision) return undefined;
+        const saved = this.getLayers().find(layer => layer.id === binding.localId);
+        const features = data.collection.features;
+        if (!saved || saved.collection.features.length !== features.length) return undefined;
+        const matches = saved.collection.features.every(({ properties, geometry }, index) => {
+            const server = features[index];
+            return properties.name === server.properties.name && properties.note === server.properties.note &&
+                JSON.stringify(geometry.coordinates) === JSON.stringify(server.geometry.coordinates);
+        });
+        return matches ? JSON.stringify({ ...saved.collection, name: binding.snapshot.name }) : undefined;
     }
 
     /** Open your current name for editing in one shared layer.
