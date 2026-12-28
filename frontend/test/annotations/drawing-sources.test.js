@@ -202,6 +202,28 @@ test("unrelated conflicts do not block local sharing or restoring a removed draw
     assert.equal(h.layer.drawingSource.pending, true);
 });
 
+test("a pending linked drawing does not invalidate a different contribution during recovery", async () => {
+    const h = await independentDrawings({linkSecond: false});
+    h.server.record.revision = 2;
+    h.layer.polygons[0].note = "Pending linked edit";
+    h.other.polygons[0].note = "Keep privately";
+    h.controller.shared.set(h.other.id, {canContribute: true, polygons: []});
+    await h.controller.save();
+    const saved = h.controller.sharableLayers().find(layer => layer.id === h.other.id);
+    const latest = structuredClone(saved.collection);
+    latest.features[0].properties.note = "Newer shared edit";
+    const writes = h.calls.length;
+
+    await h.controller.recoverSharedContribution(h.other.id, latest, () => h.controller.sharableLayers().includes(saved));
+
+    assert.equal(h.other.polygons[0].note, "Newer shared edit");
+    assert.equal(h.saved.at(-1).layers.find(layer => layer.offMap).polygons[0].note, "Keep privately");
+    assert.equal(h.layer.polygons[0].note, "Pending linked edit");
+    assert.equal(h.layer.drawingSource.pending, true);
+    assert.match(h.controller.status.textContent, /changed in another tab/);
+    assert.equal(h.calls.length, writes, "recovering another layer should not retry the linked edit");
+});
+
 test("a shared device-write failure blocks every remote source until device saving succeeds", async () => {
     const h = await independentDrawings();
     h.layer.polygons[0].note = "A needs saving";

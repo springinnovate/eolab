@@ -428,15 +428,17 @@ export class AnnotationController {
     }
 
     /**
-     * Finish device persistence before creating or joining a shared layer.
-     * Reuse an in-flight save; unrelated drawing-source failures do not block sharing.
+     * Finish device persistence before sharing or recovering a drawing.
+     * Retry a failed device write. Pending linked uploads alone leave the
+     * saved contribution unchanged and do not require another device save.
      * @return {Promise<void>} Completion once local layers are loaded and saved.
      * @throws {Error} If loading is incomplete or a local save fails.
      */
     async saveForSharing() {
         if (!this.loaded) throw new Error(this.status.textContent);
         this.commitReviewText();
-        if (this.dirty) await (this.savePromise ?? this.save());
+        if (this.savePromise) await this.savePromise;
+        else if (this.deviceSaveError) await this.save();
         if (this.deviceSaveError) throw this.deviceSaveError;
     }
 
