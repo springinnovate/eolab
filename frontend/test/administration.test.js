@@ -120,12 +120,26 @@ test("overview distinguishes unavailable, empty, deleted and active records and 
     navigate("#overview");
     assert.equal(get("maps-detail").textContent, "1 password-protected · 1 deleted map");
     unavailable = true;
+    get("refresh").focus();
     get("refresh").click();
+    // Browsers drop focus when the active button becomes disabled.
+    if (get("refresh").disabled) h.document.activeElement = h.document.body;
     await setImmediate();
+    assert.ok(h.document.activeElement === get("refresh"), "Keep keyboard retry available after a failed read");
     assert.match(get("maps-detail").textContent, /out of date/);
     navigate("#maps");
     assert.equal(get("rows").children.length, 2);
     assert.equal(get("rows").querySelector("button").disabled, true);
+    unavailable = false;
+    get("refresh").focus();
+    get("refresh").click();
+    if (get("refresh").disabled) h.document.activeElement = h.document.body;
+    await setImmediate();
+    assert.ok(h.document.activeElement === get("refresh"), "Return to the initiating control after retry");
+    get("refresh").click();
+    navigate("#layers");
+    await setImmediate();
+    assert.ok(h.document.activeElement === get("page-title"), "Keep focus on the new heading after navigation");
 });
 
 test("one-time edit links stay in the dialog and closing returns focus to the same refreshed record", async () => {
