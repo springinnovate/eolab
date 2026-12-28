@@ -506,6 +506,11 @@ test("Raster calculator restores each saved raster by its own identity even when
     assert.equal(rows.get("a").label.textContent, "Rainfall (2)");
     assert.equal(rows.get("b").label.textContent, "Rainfall (3)");
     assert.deepEqual(capture(), calculation);
+    h.context.rasters = [first, {...first, label: "West", sourceName: "Rainfall"}, {...second, label: "West · Rainfall"}];
+    h.controller.refreshMapLayers();
+    assert.equal(rows.get("a").label.textContent, "West · Rainfall");
+    assert.equal(rows.get("b").label.textContent, "“West · Rainfall”");
+    assert.deepEqual(capture(), calculation);
     h.context.rasters = [second];
     h.controller.refreshMapLayers();
     assert.throws(capture, /Raster a is unavailable/);
@@ -607,6 +612,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
             assert.deepEqual(matches.map(button => button.value), [modelSourceKey(sources[1])], name);
             assert.ok(previewText(matches[0]).includes(sources[1].label));
             assert.ok(previewText(matches[0]).includes(name), "Show the matching name for " + name);
+            assert.match(previewText(matches[0]), /Archive, Reference · “Monthly precipitation/);
             assert.match(previewText(matches[0]), /2 on map · 1 visible/);
         }
     };
@@ -617,7 +623,9 @@ test("Raster calculator assigns search results in choice order and resumes with 
     june.click();
     editor.find.click();
     assert.equal(doc.activeElement, editor.find);
-    assert.equal(editor.rows.get("a").label.textContent, sources[1].label);
+    const julyName = `Archive, Reference · “${sources[1].label}”`;
+    assert.equal(editor.rows.get("a").label.textContent, julyName);
+    assert.equal(editor.grid.querySelectorAll("option").find(option => option.value === "a").textContent, "Match a · " + julyName);
     assert.equal(editor.rows.get("b").source.value, modelSourceKey(sources[0]));
     editor.formula.value = "max(0, a - b) * (a >= 4e-2)";
     editor.formula.dispatchEvent(new Event("input"));
@@ -638,7 +646,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
     assert.match(row.metadata.textContent, /2 on map · 1 visible/);
     h.context.rasters = [sources[0], archive, reference, sources[2]];
     h.controller.refreshMapLayers();
-    assert.equal(row.label.textContent, sources[1].label);
+    assert.equal(row.label.textContent, julyName);
     assert.equal(row.source.value, modelSourceKey(sources[1]));
     assert.match(row.metadata.textContent, /2 on map · 1 visible/);
     assert.equal(row.method.value, "bilinear");
@@ -650,6 +658,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
     h.controller.refreshMapLayers();
     assert.equal(search("Reference").length, 0);
     assert.equal(search("Baseline")[0].disabled, false);
+    assert.equal(row.label.textContent, `Archive, Baseline · “${sources[1].label}”`);
     assert.match(row.metadata.textContent, /2 on map · 0 visible/);
     assert.deepEqual(capture(), before);
     archive.visible = true;
@@ -872,6 +881,19 @@ for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis
         editor.formula.dispatchEvent(new Event("input"));
         const field = panel.querySelector("textarea");
         field.value = "example";
+        panel.open = true;
+        field.focus();
+        const renamed = {...raster, sourceName: raster.label, ...permissions.choice(item)};
+        h.controller.getContext = () => ({...h.context, rasters: [{...renamed, label: "Valley"}, {...renamed, label: "Hill"}]});
+        h.controller.refreshMapLayers();
+        assert.equal(document.activeElement, field);
+        assert.equal(panel.open, true);
+        assert.equal(field.value, "example");
+        assert.equal(panel.querySelector("summary").textContent, "Enter analysis key · Hill, Valley · Population");
+        assert.equal(field.getAttribute("aria-label"), "Access key for Hill, Valley · Population");
+        assert.equal(panel.querySelectorAll("p")[1].textContent, "Could you send me a catalog key to analyze “Population”?");
+        assert.match(option().textContent, /^Hill, Valley · Population .*key/i);
+        h.controller.getContext = () => ({...h.context, rasters: [{...raster, ...permissions.choice(item)}]});
         panel.querySelector("form").dispatchEvent(new Event("submit", {cancelable: true}));
         await new Promise(resolve => setImmediate(resolve));
         assert.equal(field.value, "");
@@ -2032,6 +2054,8 @@ test("a hidden copy never changes the suggested raster or the chosen source on r
         assert.equal(doc.activeElement, source);
         assert.equal(source.value, modelSourceKey(reference));
         assert.equal(draft.inputs.raster.raster.label, "Population");
+        assert.equal(source.querySelectorAll("option").find(option => option.value === source.value).textContent,
+            "Archive, Reference · Population");
         assert.equal(reason.textContent, "2 on map · 1 visible · Archive, Reference");
         assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
     }

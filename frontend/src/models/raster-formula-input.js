@@ -1,6 +1,6 @@
 /** Edit the calculator's named raster bindings, formula and output grid. */
 import { describeRasterSource } from "../raster-source-api.js";
-import { captureModelRaster, describeRasterVisibility, modelSourceKey, rasterChoiceLabel } from "./raster-input.js";
+import { captureModelRaster, describeRasterVisibility, modelSourceKey, rasterChoiceLabel, rasterInputName } from "./raster-input.js";
 
 const RESAMPLING = [
     {value: "nearest", label: "Nearest"}, {value: "bilinear", label: "Bilinear"},
@@ -502,7 +502,8 @@ class RasterFormulaView {
     render(state) {
         this.state = state;
         const {ui} = this;
-        const sources = new Map(state.sources.map(source => [modelSourceKey(source), source]));
+        const sources = new Map(state.sources.map(source => [modelSourceKey(source),
+            {...source, label: rasterInputName(source, source.mapNames)}]));
         this.sources = sources;
         this.access?.update(sources);
         this.refreshMetadata(sources, state.layers);
@@ -539,8 +540,8 @@ class RasterFormulaView {
         ui.options(this.grid, grids, state.grid);
         const reference = state.layers.find(layer => layer.alias === state.grid);
         const description = this.metadata.get(reference?.key)?.description;
-        this.gridChoice.label.textContent = description ? "Match " + reference.alias + " · " + description :
-            (grids.find(choice => choice.value === state.grid) ?? grids[0]).label;
+        const gridLabel = (grids.find(choice => choice.value === state.grid) ?? grids[0]).label;
+        this.gridChoice.label.textContent = [gridLabel, description].filter(Boolean).join(" · ");
         this.custom.hidden = state.grid !== CUSTOM_GRID;
         for (const key of ["crs", "cellWidth", "cellHeight"]) {
             this[key].disabled = this.custom.hidden;
