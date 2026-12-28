@@ -1245,6 +1245,16 @@ test("refresh and map changes preserve the analysis interval; Use this month rep
     await h.controller.chooseTemporalVariable("temperature");
     const draft = h.controller.state.draft;
     const controls = view.setup.temporal;
+    const names = () => controls.dataset.children.slice(1).map(option => option.textContent);
+    assert.deepEqual(names(), ["Weather observations (1)", "Weather observations (2)"]);
+    h.context.temporalDatasets[0] = {...temporalDataset, mapNames: ["Upland, west", "Ridge", "Ridge"]};
+    h.context.temporalDatasets[1].mapNames = ["Meadow"];
+    h.context.temporalDatasets.reverse();
+    h.controller.refreshMapLayers();
+    await h.controller.loadTemporalDates(undefined, true);
+    assert.deepEqual(names(), ["Meadow · Weather observations", "Ridge, “Upland, west” · Weather observations"]);
+    assert.equal(controls.dataset.value, modelSourceKey(temporalDataset));
+    h.context.temporalDatasets.reverse();
     h.context.temporalDatasets[1] = {...h.context.temporalDatasets[1], available: false, analysisRestriction: "Access key required for analysis"};
     h.controller.refreshMapLayers();
     assert.equal(controls.dataset.children[2].disabled, true);
