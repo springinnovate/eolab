@@ -120,6 +120,10 @@ test("the histogram opens on original polygons, switches areas and defaults to a
     await nextTurn();
     assert.deepEqual(reads[0].featureIds, ["9"]);
     assert.deepEqual(samples.at(-1), {selection: {...layers[1].selection, filter: {featureIds: ["9007199254740993"]}}, label: "Basins · 1 polygon"});
+    features.setTargets([{...layers[0], label: "Layer 1 · Parcels"}, {...layers[1], label: "Layer 2 · Parcels"}, layers[2]]);
+    assert.deepEqual(get("feature-analysis-layer").children.map(option => [option.value, option.textContent]), [
+        ["", "All selected layers"], ["Parcels", "Layer 1 · Parcels"], ["Basins", "Layer 2 · Parcels"], ["Streams", "Streams"],
+    ]);
     features.setSample({state: "empty", method: "click", observations: []});
     picker.open();
     assert.equal(areas.at(-1), "box");

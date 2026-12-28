@@ -159,6 +159,8 @@ export class FeatureSelectionAnalysis {
         this.status.textContent = ""; this.status.hidden = true;
         const sample = this.sample, rows = sample?.observations ?? [], access = this.getAvailability();
         const byLayer = new Map(rows.map(row => [row.sourceId, row.layerLabel]));
+        // A mixed point pick retains its original labels, but map copies can move or be renamed.
+        for (const {key, label} of this.targets) if (byLayer.has(key)) byLayer.set(key, label);
         const ready = sample?.state === "ready" && rows.length > 0 &&
             (sample.method === "click" ? access.featurePicking : access.lasso);
         this.layerChoice.hidden = !ready || byLayer.size < 2;
