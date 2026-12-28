@@ -2563,6 +2563,7 @@ test("map box follows clicks and resizing; a cleared selection cannot run the pr
     h.context.area = null; h.controller.refreshMapArea();
     assert.equal(h.controller.state.draft.inputs.area.area, null);
     assert.match(h.controller.state.draft.inputs.area.selectionError, /Click the map/);
+    assert.match(h.controller.state.draft.inputs.area.selectionError, /Histogram.*Click the map.*Tools.*Resume tool setup/);
     await h.controller.submit(); assert.equal(h.submitted.length, 0);
     h.context.area = structuredClone(area); h.controller.refreshMapArea();
     assert.equal(h.controller.state.draft.inputs.area.selectionError, "");
