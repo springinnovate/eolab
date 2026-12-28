@@ -166,7 +166,7 @@ function start() {
  * @param {string} path Site-relative admin API URL.
  * @param {string} [method] HTTP method.
  * @param {object} [payload] JSON fields for admin writes.
- * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|string[]|{block:string}|{editToken:string}|null>} List, one-time credential or empty result.
+ * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|string[]|{key:CatalogKey,block:string}|{editToken:string}|null>} List, one-time credential or empty result.
  * @throws {Error} When the server or connection rejects the request.
  */
 async function request(path, method = 'GET', payload) {
@@ -201,6 +201,18 @@ function keyExpiryLabel(expiresAt) {
   });
 }
 
+/** Identify a key by its public ID even when a recipient has identical grants.
+ * @param {CatalogKey} key Public metadata from the list or issuance response.
+ * @param {string} [displayId] Unique prefix within the inventory, or the full ID at delivery and on a collision.
+ * @returns {{reference:string,access:string,expiry:string,description:string}} Row fields and dialog summary without the secret.
+ */
+function keyDetails(key, displayId = key.id) {
+  const reference = 'Key ID ' + displayId.toUpperCase();
+  const access = [key.group_name && 'Folder group “' + key.group_name + '”', key.ask_enabled && 'AskEO'].filter(Boolean).join(' and ');
+  const expiry = keyExpiryLabel(key.expires_at);
+  return {reference, access, expiry, description: [reference, access, expiry].join(' · ')};
+}
+
 /** Summarize active and retired permissions without exposing key material.
  * @param {CatalogKey[]} keys Current admin key records.
  * @returns {Snapshot} Counts and rows for the two views of the same list.
@@ -208,16 +220,21 @@ function keyExpiryLabel(expiresAt) {
 function keySnapshot(keys) {
   const active = keys.filter(key => key.active).length;
   const revoked = keys.filter(key => key.revoked_at).length;
+  const prefixCounts = new Map();
+  for (const {id} of keys) {
+    const prefix = id.slice(0, 8);
+    prefixCounts.set(prefix, (prefixCounts.get(prefix) ?? 0) + 1);
+  }
   return {
     active, detail: (keys.length - active - revoked) + ' expired · ' + revoked + ' revoked',
     entries: keys.map(key => {
-      const access = [key.group_name, key.ask_enabled && 'AskEO'].filter(Boolean).join(' and ');
-      const expiry = keyExpiryLabel(key.expires_at);
+      const prefix = key.id.slice(0, 8);
+      const {reference, access, expiry, description} = keyDetails(key, prefixCounts.get(prefix) === 1 ? prefix : key.id);
       return {
-        id: key.id, name: key.recipient, subtitle: expiry, detail: access,
+        id: key.id, name: key.recipient, subtitle: reference + ' · ' + expiry, detail: access,
         note: 'Issued ' + new Date(key.issued_at).toLocaleString(),
         status: key.active ? 'Active' : key.revoked_at ? 'Revoked' : 'Expired',
-        manage: () => manageKey(key, access),
+        manage: () => manageKey(key, description),
       };
     }),
   };
@@ -1005,28 +1022,28 @@ function openPasswordForm(map, path) {
   };
 }
 
-/** Show a newly issued key once, without copying it into the list or browser storage.
- * @param {{block:string}} result Admin key issuance response.
+/** Show the new key once alongside the recipient and permissions actually issued.
+ * @param {{key:CatalogKey,block:string}} result Admin issuance or replacement response.
  * @returns {void}
  */
 function revealKey(result) {
-  showCredential('Access key', 'Copy this key now and send it privately to the recipient. It is shown once.', result.block);
+  const details = keyDetails(result.key);
+  showCredential('Access key', result.key.recipient + ' · ' + details.description +
+    '. Copy this key now and send it privately to the recipient. It is shown once.', result.block);
 }
 
-/** Offer replacement and revocation only for active grants.
+/** Identify the selected key and confirm how replacement or revocation affects its users.
  * @param {CatalogKey} key Selected recipient's key.
- * @param {string} access Granted folder group and AskEO access.
+ * @param {string} description Public key ID, access and expiration shown in the inventory.
  * @returns {void}
  */
-function manageKey(key, access) {
-  const label = key.recipient + ' · ' + access + ' · Issued ' + new Date(key.issued_at).toLocaleString();
-  showDialog(key.recipient, [access, 'Issued ' + new Date(key.issued_at).toLocaleString(),
-    keyExpiryLabel(key.expires_at),
+function manageKey(key, description) {
+  showDialog(key.recipient, [description, 'Issued ' + new Date(key.issued_at).toLocaleString(),
     key.revoked_at && 'Revoked ' + new Date(key.revoked_at).toLocaleString()].filter(Boolean).join(' · '));
   if (!key.active) return;
   const url = paths.keys + '/' + key.id;
-  const warning = label + '. Access from this key will end.';
-  action('Replace key', () => confirmChange('Replace key', warning,
+  const warning = key.recipient + ' · ' + description + '. This key will stop working in every browser.';
+  action('Replace key', () => confirmChange('Replace key', warning + ' The new key keeps the same access and expiration.',
     () => change('keys', url + '/replace', 'POST', 'Replaced the key for ' + key.recipient + '.', undefined, revealKey)));
   action('Revoke key', () => confirmChange('Revoke key', warning,
     () => change('keys', url, 'DELETE', 'Revoked the key for ' + key.recipient + '.')), true);
