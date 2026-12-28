@@ -80,13 +80,28 @@ const states = {keys: {loading: false}, maps: {loading: false}, layers: {loading
 /** @type {Inventory[]} */
 const inventories = ['keys', 'maps', 'layers'];
 
-/** Show the selected section, reuse its records and track whether storage is visible.
+/** Read the requested administration section, including Back and Forward navigation.
+ * @returns {Inventory|'overview'|'storage'} Section selected by this page's URL.
+ */
+function requestedSection() {
+  return location.hash === '#storage' ? 'storage'
+    : inventories.find(name => '#' + name === location.hash) ?? 'overview';
+}
+
+/** Show the requested section after the active record dialog has closed.
+ * Retire old actions on navigation. Keep a form, pending write or credential with its original list until dismissal.
  * @param {boolean} [focusHeading] Move focus after navigating within this page.
  * @returns {void}
  */
 function showSection(focusHeading = false) {
-  current = location.hash === '#storage' ? 'storage'
-    : inventories.find(name => '#' + name === location.hash) ?? 'overview';
+  const requested = requestedSection();
+  if (dialog?.open) {
+    if (requested !== current && !saving && (!control('record-actions').hidden || !control('confirm').hidden)) {
+      dialog.close();
+    }
+    return;
+  }
+  current = requested;
   for (const link of links) {
     const selected = habitatPage ? !link.hash : link.hash === '#' + current;
     if (selected) {
@@ -1079,7 +1094,8 @@ function bindDialog() {
   });
   dialog.addEventListener('close', () => {
     clearDialog();
-    focusRecord();
+    if (requestedSection() !== current) showSection(true);
+    else focusRecord();
   });
   window.addEventListener('pagehide', () => {
     if (dialog.open) dialog.close();

@@ -198,6 +198,45 @@ test("the direct Habitat entry offers the same navigation without requesting unr
     assert.equal(links.find(link => link.getAttribute("aria-current") === "page").textContent, "Habitat inputs");
 });
 
+test("leaving a layer confirmation retires its action and focuses the requested section", async () => {
+    const {get, calls, document, navigate} = await page("/admin-eolab#layers", url => Response.json(url === layers
+        ? [{id: "a", name: "Delta", polygonCount: 3, contributorCount: 2}] : []));
+    get("rows").querySelector("button").click();
+    get("record-actions").children.find(button => button.textContent === "Delete layer").click();
+    assert.equal(get("confirm").hidden, false);
+    navigate("#maps");
+    assert.equal(get("management").open, false);
+    assert.equal(get("confirm").onclick, null);
+    assert.equal(get("page-title").textContent, "Published maps");
+    assert.ok(document.activeElement === get("page-title"));
+    navigate("#layers");
+    assert.equal(get("management").open, false);
+    assert.ok(calls.every(call => call.method === "GET"));
+});
+
+test("a section change waits for a pending write and its one-time credential", async () => {
+    const write = Promise.withResolvers();
+    const {get, calls, document, navigate} = await page("/admin-eolab#maps", (url, options) => {
+        if (options.method === "POST") return write.promise;
+        return Response.json(url === maps
+            ? [{slug: "north", title: "North", revision: 4, editLinkRevision: 1}] : []);
+    });
+    get("rows").querySelector("button").click();
+    get("record-actions").querySelector("button").click();
+    navigate("#layers");
+    assert.equal(get("page-title").textContent, "Published maps");
+    write.resolve(Response.json({editToken: "sample-token"}));
+    await setImmediate();
+    navigate("#keys");
+    assert.equal(get("page-title").textContent, "Published maps");
+    assert.equal(get("credential-value").value, "https://example.test/maps/north/edit#sample-token");
+    get("dismiss").click();
+    assert.equal(get("credential-value").value, "");
+    assert.equal(get("page-title").textContent, "Catalog access keys");
+    assert.ok(document.activeElement === get("page-title"));
+    assert.equal(calls.filter(call => call.method === "POST").length, 1);
+});
+
 test("a completed scan can still have whole files copying, waiting, failed or skipped", async () => {
     const item = "geotiff-0123456789abcdef01234567";
     const gb = 1e9;
