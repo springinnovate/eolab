@@ -50,7 +50,8 @@ function setup() {
     const document = createDocument();
     const calls = [];
     const view = new AnnotationSessionsView(document, { connect: (...args) => calls.push(args), rename: (...args) => calls.push(["rename", ...args]),
-        remove: id => calls.push(["remove", id]), reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
+        recover: id => calls.push(["recover", id]), remove: id => calls.push(["remove", id]),
+        reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
     return { view, document, calls };
 }
 
@@ -295,6 +296,32 @@ test("failed joins retain values and pending connections cannot dismiss the dial
     assert.equal(view.dialog.open, true); assert.equal(view.name.input.value, "Rich");
     assert.equal(view.status.textContent, "That name is already used");
     assert.equal(view.submit.disabled, false);
+});
+
+test("recovery offers Cancel first and explains the editable personal copy before resuming", () => {
+    const {view, document, calls} = setup();
+    view.open("recover", "id", "Wetland survey");
+    assert.match(view.heading.textContent, /Resume sharing/);
+    assert.match(view.help.textContent, /Wetland survey/);
+    assert.match(view.help.textContent, /Drawing layers/);
+    assert.match(view.help.textContent, /hidden/);
+    assert.equal(document.activeElement, view.cancel);
+    assert.ok([view.layerName, view.code, view.name].every(field => field.hidden && field.input.disabled));
+    view.dialog.requestClose();
+    assert.deepEqual(calls, []);
+    view.open("recover", "id", "Wetland survey");
+    view.form.dispatchEvent(new Event("submit", {cancelable: true}));
+    assert.deepEqual(calls, [["recover", "id"]]);
+    view.submit.focus();
+    view.busy(true);
+    view.dialog.requestClose();
+    assert.equal(view.dialog.open, true);
+    assert.equal(document.activeElement, view.heading);
+    view.busy(false);
+    view.connected();
+    view.open("join");
+    assert.equal(view.name.input.disabled, false);
+    assert.equal(view.name.hidden, false);
 });
 
 test("changing your name prefills only the name and saves to the chosen layer", () => {

@@ -5,6 +5,7 @@ export class AnnotationSessionsView {
      * @param {Object} actions Commands supplied by the session controller.
      * @param {(mode:string,value:string,name:string,localId:string|null)=>Promise<void>} actions.connect Create or join a shared layer.
      * @param {(localId:string,name:string)=>Promise<void>} actions.rename Save your contributor name.
+     * @param {(localId:string)=>Promise<void>} actions.recover Keep a personal drawing and reopen the shared contribution.
      * @param {()=>Promise<void>} actions.retryList Retry a failed membership lookup.
      * @param {(id:string)=>void} actions.reveal Show a retained shared drawing in Map layers.
      * @param {(id:string)=>void} actions.remove Remove one retained shared drawing with Undo.
@@ -15,6 +16,7 @@ export class AnnotationSessionsView {
         this.dialog = document.createElement("dialog");
         this.dialog.className = "shared-annotation-dialog";
         this.heading = document.createElement("h2"); this.heading.id = "shared-annotation-dialog-title";
+        this.heading.tabIndex = -1;
         this.dialog.setAttribute("aria-labelledby", this.heading.id);
         this.form = document.createElement("form");
         this.layerName = this.field("Layer name", 160);
@@ -38,6 +40,7 @@ export class AnnotationSessionsView {
         this.form.append(this.layerName, this.code, this.name, this.help, this.status, this.submit, this.cancel);
         this.form.addEventListener("submit", event => {
             event.preventDefault();
+            if (this.mode === "recover") { void actions.recover(this.localId); return; }
             if (this.mode === "rename") { void actions.rename(this.localId, this.name.input.value.trim()); return; }
             void actions.connect(this.mode, this.mode === "create" ? this.layerName.input.value.trim() : this.code.input.value.trim(), this.name.input.value.trim(), this.localId);
         });
@@ -60,8 +63,8 @@ export class AnnotationSessionsView {
         wrapper.append(text, wrapper.input); return wrapper;
     }
 
-    /** Open the requested form and explain when sharing will convert a personal drawing.
-     * @param {"create"|"join"|"contribute"|"rename"} mode Form purpose.
+    /** Open a sharing form or explain how to keep both versions after a conflict.
+     * @param {"create"|"join"|"contribute"|"rename"|"recover"} mode Form purpose.
      * @param {string|null} [localId=null] Local layer to share or rename yourself in.
      * @param {string} [value=""] Layer name, invitation code, or current contributor name.
      * @return {void}
@@ -71,6 +74,14 @@ export class AnnotationSessionsView {
         this.mode = mode; this.localId = localId;
         this.layerName.hidden = mode !== "create"; this.layerName.input.disabled = mode !== "create";
         this.code.hidden = mode !== "join"; this.code.input.disabled = mode !== "join";
+        this.name.hidden = this.name.input.disabled = mode === "recover";
+        if (mode === "recover") {
+            this.heading.textContent = "Resume sharing?";
+            this.help.textContent = `EOLab will keep a personal copy of “${value}” in Drawing layers on this device. It will contain only your polygons and notes, including hidden polygons. The map will reopen the latest shared version. Future edits there will be shared.`;
+            this.submit.textContent = "Keep copy and resume";
+            this.message(""); this.dialog.showModal(); this.cancel.focus();
+            return;
+        }
         const field = mode === "create" ? this.layerName.input : this.code.input; field.value = value;
         this.heading.textContent = mode === "create" ? "Create shared layer" : "Join shared layer";
         this.submit.textContent = mode === "create" ? "Create shared layer" : mode === "contribute" ? "Join and draw" : "Join shared layer";
@@ -157,7 +168,9 @@ export class AnnotationSessionsView {
      * @param {boolean} busy Whether a request is pending. @return {void}
      */
     busy(busy) {
-        if (busy && this.dialog.open && this.document.activeElement === this.submit) this.name.input.focus();
+        if (busy && this.dialog.open && this.document.activeElement === this.submit) {
+            (this.mode === "recover" ? this.heading : this.name.input).focus();
+        }
         this.submit.disabled = this.cancel.disabled = busy;
         for (const {add, reveal} of this.layerButtons) add.disabled = reveal.disabled = busy;
         this.dialog.oncancel = busy ? event => event.preventDefault() : null;

@@ -1,7 +1,7 @@
 /** Connect polygon drawing, editing and local storage to the map's layer list. */
 import { ANNOTATION_FIELDS, annotationFilterRules, annotationSummaryTarget, describeDrawingVectorLayer } from "./summary-area.js";
 import { exportAnnotationGeoJSON, parseAnnotationGeoJSON } from "./geojson.js";
-import { AnnotationModel, matchingAnnotationPolygons, validateAnnotationStyle } from "./model.js";
+import { AnnotationModel, MAX_ANNOTATION_NAME_LENGTH, matchingAnnotationPolygons, validateAnnotationStyle } from "./model.js";
 import { AnnotationStorage } from "./storage.js";
 import { AnnotationMapEditor } from "./map-editor.js";
 import { AnnotationLayerControls, confirmDrawingRemoval } from "./layer-controls.js";
@@ -54,12 +54,13 @@ export class AnnotationController {
      * @param {(id:string)=>void} [options.onShare] Composition-owned sharing request.
      * @param {(id:string,color:string)=>void} [options.onColor] Save this contributor's shared polygon color through composition.
      * @param {(id:string)=>void} [options.onRenameContributor] Open contributor-name editing through composition.
+     * @param {(id:string)=>void} [options.onRecover] Request a choice about resuming sharing after conflicting edits.
      * @param {(key:string)=>void} [options.onFilter] Open the composed field/condition editor.
      * @param {(id:string)=>boolean} [options.requestEditing] Permit editing or open the owning membership prompt.
      * @param {()=>void} [options.onCommittedChange] Notifies composition after successful device persistence.
      * @param {string|null} [options.mapSlug=null] Published-map URL name supplied by composition for download filenames.
      */
-    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, onInspectedPolygonsChange, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onRevealLayer = () => {}, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
+    constructor({ leaflet, map, mapLayers, panel, onEditingChange, onHoverInvalidated = () => {}, onInspectedPolygonsChange, document = globalThis.document, storage = new AnnotationStorage(), sourceApi = null, onRevealLayer = () => {}, onShare = () => {}, onColor = () => {}, onRenameContributor = () => {}, onRecover = () => {}, onCommittedChange = () => {}, onFilter = () => {}, requestEditing = () => true, mapSlug = null }) {
         this.leaflet = leaflet;
         this.map = map;
         this.mapLayers = mapLayers;
@@ -76,6 +77,7 @@ export class AnnotationController {
         this.onShare = onShare;
         this.onColor = onColor;
         this.onRenameContributor = onRenameContributor;
+        this.onRecover = onRecover;
         this.onCommittedChange = onCommittedChange;
         this.onFilter = onFilter;
         this.requestEditing = requestEditing;
@@ -361,6 +363,51 @@ export class AnnotationController {
         return layer.id;
     }
 
+    /** Save a personal copy and the reopened contribution in one device transaction.
+     * Keep the attached layer's identity, style and filter. Only its own polygons
+     * are editable, so the copy never includes the read-only display collections.
+     * @param {string} id Attached drawing to recover.
+     * @param {Object} collection Latest authorized GeoJSON for this contributor.
+     * @param {()=>boolean} isCurrent Whether the session and saved contribution still match.
+     * @return {Promise<void>} Completion after both versions are saved and the map is refreshed.
+     * @throws {Error} If editing, a stale request, invalid polygons or storage prevents recovery.
+     */
+    async recoverSharedContribution(id, collection, isCurrent) {
+        if (this.model.draft || this.review) throw new Error("Finish or cancel the current polygon before resuming sharing.");
+        await this.saveForSharing();
+        const layer = this.model.layer(id);
+        /** @return {boolean} Whether the original contribution is still attached and safe to replace. */
+        const current = () => isCurrent() && this.isLayerOnMap(id) && this.shared.get(id)?.canContribute &&
+            !this.model.draft && !this.review && !this.saving && this.model.layers.includes(layer);
+        if (!current()) throw new Error("The drawing changed. Check the layer and try again.");
+        const imported = parseAnnotationGeoJSON(JSON.stringify(collection));
+        const staged = new AnnotationModel(this.model.document().layers, this.model.newId);
+        const shared = staged.layer(id);
+        const copy = staged.createLayer();
+        const names = new Set(this.model.layers.map(item => item.name));
+        let number = 1;
+        do {
+            const prefix = number === 1 ? "Local edits" : `Local edits ${number}`;
+            copy.name = `${prefix} — ${layer.name}`.slice(0, MAX_ANNOTATION_NAME_LENGTH).trimEnd();
+            number++;
+        } while (names.has(copy.name));
+        Object.assign(copy, { offMap: true, polygons: shared.polygons, filter: structuredClone(shared.filter),
+            style: structuredClone(shared.style), opacity: shared.opacity });
+        shared.polygons = imported.polygons.map(polygon => ({...polygon, id: this.model.newId()}));
+        const document = staged.document();
+        await this.storage.save(document, this.resetDrawings, current);
+        this.publishSavedDrawings(document);
+        this.model.layers.unshift(copy);
+        layer.polygons = shared.polygons;
+        if (this.model.deleted?.layerId === id) {
+            this.model.deleted = null;
+            this.undoButton.hidden = true;
+        }
+        if (this.layers.has(id)) this.refreshLayer(id);
+        this.showDrawingLayers();
+        this.onCommittedChange?.();
+    }
+
     /**
      * Finish device persistence before creating or joining a shared layer.
      * Reuse an in-flight save; unrelated drawing-source failures do not block sharing.
@@ -556,6 +603,7 @@ export class AnnotationController {
             share: () => this.onShare(layer.id),
             color: color => this.onColor(layer.id, color),
             renameContributor: () => this.onRenameContributor(layer.id),
+            recover: () => this.onRecover(layer.id),
             zoomToContributor: id => this.zoomToContributorPolygons(layer.id, id),
             exportGeoJSON: () => void this.exportGeoJSONFile(layer.id),
             edit: (id, field) => this.beginPolygon(layer.id, id, field),
@@ -1633,6 +1681,15 @@ export class AnnotationController {
         finally { this.savePromise = null; }
     }
 
+    /** Make the latest device-saved polygons available for synchronization.
+     * @param {import("./model.js").AnnotationDocument} document Committed drawings without editing drafts.
+     * @return {void}
+     */
+    publishSavedDrawings(document) {
+        this.deviceSaveError = null;
+        this.savedSharingLayers = document.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
+    }
+
     /**
      * Save locally before updating linked sources, continuing past individual source failures.
      * Failed sources are attempted once per drain; later edits still reach device storage.
@@ -1651,8 +1708,7 @@ export class AnnotationController {
                 if (this.sourceApi) this.markDrawingChangesPending();
                 const document = this.model.document();
                 await this.storage.save(document, this.resetDrawings);
-                this.deviceSaveError = null;
-                this.savedSharingLayers = document.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
+                this.publishSavedDrawings(document);
                 if (this.sourceApi) {
                     for (const layer of document.layers.filter(candidate => candidate.drawingSource?.pending && candidate.drawingSource.canEdit)) {
                         if (failedSources.has(layer.drawingSource.id) || !this.model.layers.some(candidate => candidate.id === layer.id)) continue;
