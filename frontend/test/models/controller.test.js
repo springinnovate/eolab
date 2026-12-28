@@ -1796,7 +1796,9 @@ test("clearing finished runs counts older pages and retries only unconfirmed del
     h.controller.setActive(true); h.controller.navigate("runs"); await new Promise(setImmediate);
     const controls = view.elements;
     assert.equal(controls["clear-runs"].disabled, false, "older pages can contain finished runs");
-    controls["clear-runs"].click(); await new Promise(setImmediate);
+    controls["clear-runs"].click();
+    h.controller.setActive(false); // The modal hides the inspector while history is loading.
+    await new Promise(setImmediate);
     assert.equal(controls["clear-dialog"].open, true);
     assert.equal(doc.activeElement, controls["keep-runs"]);
     assert.equal(controls["clear-progress"].textContent, "5 finished runs will be deleted.");
@@ -1808,10 +1810,12 @@ test("clearing finished runs counts older pages and retries only unconfirmed del
     assert.equal(mapOutputs.size, 0);
     assert.equal(controls["clear-progress"].textContent, "Deleted 4 of 5 finished runs.");
     assert.match(controls["clear-error"].textContent, /Offline/);
+    assert.equal(controls["clear-dialog"].open, true);
     assert.equal(controls["confirm-clear"].textContent, "Retry deletion");
     controls["confirm-clear"].click(); await new Promise(setImmediate);
     assert.deepEqual(deleted.slice(5), [runs[4].jobId]);
     assert.equal(controls["clear-dialog"].open, false);
+    h.controller.setActive(true);
     assert.equal(controls["runs-status"].textContent, "Deleted 5 finished runs and their results.");
     assert.deepEqual(h.controller.state.runs.map(run => run.status).sort(), ["cancelling", "queued", "ready"]);
     assert.equal(controls.more.hidden, true);
@@ -1831,15 +1835,29 @@ test("Keep, Escape and an incomplete history read send no deletions", async t =>
     assert.equal(controls["clear-dialog"].open, false);
     assert.equal(doc.activeElement, controls["clear-runs"]);
 
+    const leavingHistory = view.handlers.onClearRuns();
+    h.controller.setActive(false);
+    h.controller.navigate("library");
+    await leavingHistory;
+    assert.equal(controls["clear-dialog"].open, false);
+    await view.handlers.onConfirmClearRuns();
+    assert.equal(deletes, 0);
+
+    h.controller.setActive(true);
+    h.controller.navigate("runs");
+    await new Promise(setImmediate);
     const older = Promise.withResolvers();
     h.api.listModelRuns = async cursor => cursor ? older.promise : {jobs: [ready], nextCursor: "older"};
     const checking = view.handlers.onClearRuns(); await new Promise(setImmediate);
+    h.controller.setActive(false);
+    assert.equal(controls["clear-dialog"].open, true);
     assert.equal(controls["confirm-clear"].disabled, true);
     await view.handlers.onConfirmClearRuns();
     controls["clear-dialog"].dispatchEvent(new Event("cancel", {cancelable: true}));
     older.resolve({jobs: [], nextCursor: null}); await checking;
     assert.equal(controls["clear-dialog"].open, false);
     assert.equal(doc.activeElement, controls["clear-runs"]);
+    h.controller.setActive(true);
     h.api.listModelRuns = async cursor => {
         if (cursor) throw new Error("History unavailable");
         return {jobs: [ready], nextCursor: "older"};
@@ -1858,7 +1876,10 @@ test("Keep, Escape and an incomplete history read send no deletions", async t =>
         assert.deepEqual(ids.sort(), [ready.jobId, pruned.jobId]);
         return {jobs: [{...ready, status: "deleted"}], unavailableJobIds: [pruned.jobId]};
     };
-    await view.handlers.onClearRuns();
+    const emptyHistory = view.handlers.onClearRuns();
+    h.controller.setActive(false);
+    await emptyHistory;
+    assert.equal(doc.activeElement, controls.heading);
     h.jobs.notify();
     assert.equal(controls["runs-status"].textContent, "There are no finished runs to delete.");
     assert.deepEqual(h.controller.state.runs, []);

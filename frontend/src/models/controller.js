@@ -1606,6 +1606,8 @@ export class ModelsController {
     }
 
     /** Present the map's allowed recipes, session-owned runs and the selected run's action feedback.
+     * The deletion dialog hides the inspector while it counts finished runs. Leaving the
+     * history page cancels an unconfirmed request, but hiding the inspector keeps it open.
      * @return {void}
      */
     render() {
@@ -1613,7 +1615,7 @@ export class ModelsController {
         if (this.#replacement && (this.#replacement.revision !== this.revision || !this.#canSetUp(this.#replacement.model))) {
             this.#replacement = null;
         }
-        if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
+        if (this.state.page !== "runs" && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
         const {draft, setupOpen} = this.state;
         this.onPageLocation(this.#pageLocation(job), setupOpen ? {
