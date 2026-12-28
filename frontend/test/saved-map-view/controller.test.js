@@ -849,12 +849,16 @@ for (const mixed of [false, true]) test(`replacing the open editor's map reviews
   assert.equal(view.unavailableCount, 0);
 });
 
-for (const removeFirst of [false, true]) test(`mixed failures keep original positions for review and draft order for saving (remove first: ${removeFirst})`, async () => {
+for (const removal of ["none", "missing", "loaded", "only loaded"]) test(`mixed failures keep original positions for review and draft order for saving (remove ${removal})`, async () => {
   const original = emptySavedMap(10, 20, 6), view = createView(), records = [], reviews = [];
   const available = {catalogItem: {collection: "c", id: "available"}, visible: true, opacity: 1,
     style: {kind: "vector", definition: {}}};
   const gone = {...available, catalogItem: {collection: "c", id: "gone"}};
-  const layers = [drawingDefinition("North"), gone, drawingDefinition("South"), available];
+  const drawings = [drawingDefinition("North"), drawingDefinition("South")];
+  const removeLoaded = removal.endsWith("loaded");
+  const layers = [drawings[0], gone, drawings[1]];
+  if (removeLoaded) layers.unshift({...available, catalogItem: {collection: "c", id: "first"}});
+  if (removal !== "only loaded") layers.push(available);
   const fixture = createNamedMapFixture({...original, layers});
   view.reviewMapSharing = async (_review, _editing, _protected, _retry, omitted) => {
     reviews.push(omitted);
@@ -871,20 +875,23 @@ for (const removeFirst of [false, true]) test(`mixed failures keep original posi
         adapter: {applySavedState() {}, exportSavedState: () => available.style}}}; }},
   });
   await controller.restoreStartupView();
-  if (removeFirst) controller.removeUnavailableLayer(0);
+  if (removal === "missing") controller.removeUnavailableLayer(0);
+  if (removeLoaded) records.shift();
   const link = `${original.viewer.origin}/maps/survey/edit#${"a".repeat(64)}`;
   await controller.openPublicationDialog(link);
   await controller.publishMap({title: "Survey", subtitle: "", slug: "survey"});
-  assert.deepEqual(reviews[0], ["Layer 1 · North", "Layer 2 · gone", "Layer 3 · South"].slice(Number(removeFirst)));
+  const missing = removeLoaded ? "Layer 3 · gone" : "Layer 2 · gone";
+  assert.deepEqual(reviews[0], removeLoaded ? ["Layer 2 · North", missing, "Layer 4 · South"] :
+    removal === "missing" ? [missing, "Layer 3 · South"] : ["Layer 1 · North", missing, "Layer 3 · South"]);
   assert.equal(fixture.record.revision, 1);
   view.handlers.onClosePublication();
   const saved = await fixture.saveEdits(controller);
-  assert.deepEqual(reviews[1], ["Layer 2 · gone"]);
-  const drawings = removeFirst ? [layers[2]] : [layers[0], layers[2]];
-  assert.deepEqual(saved.layers, [...drawings, {...available, isCustom: false}]);
+  assert.deepEqual(reviews[1], [missing]);
+  const kept = removal === "missing" ? [drawings[1]] : drawings;
+  assert.deepEqual(saved.layers, removal === "only loaded" ? kept : [...kept, {...available, isCustom: false}]);
   await controller.openPublicationDialog(link);
   await controller.publishMap({title: "Survey", subtitle: "", slug: "survey"});
-  assert.deepEqual(reviews[2], drawings.map((layer, i) => `Layer ${i + 1} · ${layer.customName}`));
+  assert.deepEqual(reviews[2], kept.map((layer, i) => `Layer ${i + 1} · ${layer.customName}`));
 });
 
 test("named URLs take precedence over private state and restore the published basemap", async () => {
