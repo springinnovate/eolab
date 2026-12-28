@@ -37,7 +37,24 @@ Three checks remain open on that revision.
 - **Create and join shared layers (E4.1)** worked with two isolated browser profiles and a disposable PostgreSQL database. Recheck long names ([#2785](https://github.com/springinnovate/eolab/issues/2785)), invitation wording, membership refresh and reopening a layer before and after Undo expires.
 - **Edit shared polygons (E4.2)** preserved each contributor’s geometry and notes when the other contributor edited a polygon. Recheck keyboard focus ([#2784](https://github.com/springinnovate/eolab/issues/2784)), the polygon list after styling and recovery from failed saves. Retrying a lost reply saved the edit once. A conflicting edit from a second tab still needs a recovery choice ([#2797](https://github.com/springinnovate/eolab/issues/2797)).
 
-The Raster calculator copy-name and visibility check belongs to Stage 5 (F2.8). Use [#2667](https://github.com/springinnovate/eolab/pull/2667) when checking the bound variable across a reorder.
+### Stage 4 integration
+
+The [merged workbench at c986c3f7](https://github.com/springinnovate/eolab/commit/c986c3f7f82f937eaf72525f2e6739839f765783) includes [#2717](https://github.com/springinnovate/eolab/pull/2717) and [#2759](https://github.com/springinnovate/eolab/pull/2759). That brings Stage 4 to **21 of 22** on that revision. The last check, E4.2, passed with [#2808](https://github.com/springinnovate/eolab/pull/2808). [#2809](https://github.com/springinnovate/eolab/pull/2809) records the Stage 4 results.
+
+### Stage 5 review
+
+**14 of 31 Stage 5 tasks** have passed representative checks across the reviewed builds. The [Data tools preview at 5f7b4565](https://github.com/springinnovate/eolab/commit/5f7b45652fcc433fc8c6b5945fe40767c6ded896) includes [#2814](https://github.com/springinnovate/eolab/pull/2814), [#2815](https://github.com/springinnovate/eolab/pull/2815), [#2816](https://github.com/springinnovate/eolab/pull/2816) and [#2818](https://github.com/springinnovate/eolab/pull/2818).
+
+| Task | Check | Expected result |
+| --- | --- | --- |
+| F1.1 · Find a tool | Find Raster calculator. Return to the map and open Data tools for selected features. | The search clears and the compatible tools keep the selection. |
+| F2.1 · Resume a setup | In Downstream statistics enter an unfinished distance such as `1e`, edit the run name and return to the setup. | Run tool points to the invalid distance. Entering `1e3` sets a 1,000 m cutoff. |
+| F2.2 and F2.8 · Choose a raster | Give two copies different names. Hide one, move it above the other and check the bound input. | Both names find the same Raster calculator source. The chosen dataset and number of visible copies stay the same. |
+| F2.3 · Choose an area | Choose Sampling box with no box set. Choose Histogram, click the map, then choose Tools → Resume tool setup. | The setup keeps the name and formula and shows the box size and center used by Run tool. |
+
+The first-use search failure recorded for F1.1 at 808f9388 was fixed in [#2669](https://github.com/springinnovate/eolab/pull/2669). On 5f7b4565, Back restored the Raster calculator search. Opening Data tools for five selected basins cleared it and showed 13 compatible tools. Clearing an unsuccessful search kept all five basins selected. The check also covered topics, related examples and a match in the description of a simulated recipe under Other tools.
+
+For F2.5–F2.9, Chrome submitted calculations to a local Processing worker with disposable PostgreSQL. The downloads were checked against a 100 × 100 raster and three known polygons. The CSV, GeoPackage and GeoTIFF results are recorded in **Checks and limits**. The browser checks used controlled source data. Other tool requests were intercepted before submission.
 
 ## Review the production frontend
 
