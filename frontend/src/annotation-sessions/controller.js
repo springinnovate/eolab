@@ -107,6 +107,7 @@ export class AnnotationSessionsController {
     }
 
     /** Persist layer identities, acknowledged revisions and paused uploads for safe reloads.
+     * Adopt another tab's pause for the same contribution before allowing further uploads or recovery.
      * @param {{localId:string,revision:number}} [recovery] Resume this contribution at its verified revision only if the bookmark write succeeds.
      * @return {void}
      * @throws {Error} If browser storage cannot preserve synchronization state.
@@ -116,7 +117,8 @@ export class AnnotationSessionsController {
         const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
         const inactive = saved.filter(item => !this.bindings.has(item.localId));
         const paused = new Map(saved.filter(item => item.conflict).map(item => [item.localId, item]));
-        const active = [...this.bindings.values()].map(({ localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode }) => {
+        const active = [...this.bindings.values()].map(binding => {
+            const { localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode } = binding;
             const bookmark = { localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode };
             const previous = paused.get(localId);
             if (recovery?.localId === localId) {
@@ -124,10 +126,9 @@ export class AnnotationSessionsController {
                 bookmark.conflict = false;
                 delete bookmark.conflictId;
             } else if (previous?.sessionId === sessionId && previous.contributorId === contributorId) {
-                // A color save in another tab cannot acknowledge this paused contribution.
-                bookmark.revision = previous.revision;
-                bookmark.conflict = true;
-                bookmark.conflictId = previous.conflictId;
+                const pause = {revision: previous.revision, conflict: true, conflictId: previous.conflictId};
+                Object.assign(binding, pause);
+                Object.assign(bookmark, pause);
             }
             return bookmark;
         });
@@ -569,7 +570,8 @@ export class AnnotationSessionsController {
                 let status = error.message;
                 if (revisionConflict) {
                     binding.conflict = true;
-                    binding.conflictId = globalThis.crypto.randomUUID();
+                    // A color save may have picked up another tab's pause while the upload was pending.
+                    binding.conflictId ??= globalThis.crypto.randomUUID();
                     status = "";
                     try { this.#saveSharingPause(id); }
                     catch (storageError) { status = storageError.message; }
