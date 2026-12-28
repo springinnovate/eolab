@@ -95,11 +95,10 @@ export class PlanningView {
         this.saveButton = this.element("button", "Save planning tool", "planning-action planning-primary"); this.saveButton.type = "submit";
         this.saveStatus = this.element("span", "", "planning-help");
         const saveActions = this.element("div", "", "planning-actions"); saveActions.append(this.saveButton, this.saveStatus);
-        const saveHelp = this.element("p", "Anyone with the scenarios link can open the latest saved tool. " +
-            "Use this browser to edit it. Participants’ scenarios stay private.", "planning-help");
-        saveHelp.id = "planning-save-help";
-        this.saveButton.setAttribute("aria-describedby", saveHelp.id);
-        this.form.append(this.back, this.field("planning-title", "Planning tool name", this.title), areaGroup, interventions, saveHelp, saveActions);
+        this.saveHelp = this.element("p", "", "planning-help");
+        this.saveHelp.id = "planning-save-help";
+        this.saveButton.setAttribute("aria-describedby", this.saveHelp.id);
+        this.form.append(this.back, this.field("planning-title", "Planning tool name", this.title), areaGroup, interventions, this.saveHelp, saveActions);
         this.form.addEventListener("submit", event => { event.preventDefault(); this.callbacks.onSave(); });
         this.panel.append(header, this.error, this.message, this.library, this.form);
         this.openListener = () => this.callbacks.onOpen();
@@ -157,7 +156,8 @@ export class PlanningView {
         control.value = selected;
     }
 
-    /** Show saved-tool request feedback in the library and preserve the editor's text inputs and intervention identities.
+    /** Show library feedback and explain what saving the selected layers will share.
+     * Preserve the editor's text inputs and intervention identities across updates.
      * @param {import("./controller.js").PlanningState} state Planning-owned view state.
      * @param {Map<string,Object>} savedLayers Saved definitions retained for unavailable role labels.
      * @return {void}
@@ -214,6 +214,11 @@ export class PlanningView {
             button.disabled = busy || !choice;
         }
         const automaticIds = !!parcels?.builtInId;
+        this.saveHelp.textContent = (aoi?.builtInId || parcels?.builtInId
+            ? "Saving links the drawings you selected. Anyone with the scenarios link can open the tool and see the " +
+                "latest saved polygons, including those hidden by filters. Only the browser that created a drawing can edit it. "
+            : "Anyone with the scenarios link can open the latest saved tool. ") +
+            "Use this browser to edit the tool. Participants’ scenarios stay private.";
         this.options(this.idField, automaticIds ? [{value: parcels.builtInId, label: "Polygon ID (automatic)"}]
             : (parcels?.idFields ?? []).map(field => ({value: field.name, label: field.name})), draft.parcelIdField, "Choose a parcel ID field…");
         this.idHelp.textContent = automaticIds
