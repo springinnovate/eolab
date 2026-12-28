@@ -239,6 +239,7 @@ test("reopening the same stored views leaves independent copies, changed filters
   const reopen = () => f.controller.restoreLayers([drawing, drawing], () => true, refs);
   const [area, parcels] = await reopen();
   assert.equal(new Set([area.key, parcels.key, independent.key]).size, 3);
+  await assert.rejects(f.controller.restoreLayers([{...drawing, workspaceBinding: refs[1]}], () => true));
   const order = [independent.key, parcels.key, "existing", area.key];
   f.controller.mapLayers.restoreOrder(order);
   assert.deepEqual(await reopen(), [area, parcels]);
@@ -2293,7 +2294,7 @@ test("unavailable workspace layers stay out of publication and can be removed se
     continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
   const layers = ["a", "b"].map(id => ({pinId: id.repeat(32), visible: false, opacity: 0.4, isCustom: true, style}));
   layers.push({catalogItem: {collection: "rasters", id: "elevation"}, visible: true, opacity: 1, style},
-    drawingDefinition("Reserve survey"));
+    {...drawingDefinition("Reserve survey"), workspaceBinding: "survey:area"});
   const storage = createStorage(serializeSavedMapView({...initial, layers}));
   const records = [], removed = [], reviewed = [];
   view.showPublicationForm = (_models, _choices, _drawings, _target, unavailable) => { view.omitted = unavailable; };

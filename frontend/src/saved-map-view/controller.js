@@ -616,7 +616,7 @@ export class SavedMapViewController {
         if (serialized === null) return;
         let savedMapView;
         try {
-            savedMapView = parseSavedMapView(serialized);
+            savedMapView = parseSavedMapView(serialized, {privateWorkspace: true});
         } catch (error) {
             if (error instanceof IncompatibleSavedMap) {
                 this.#cancelScheduledRemember();
@@ -956,7 +956,7 @@ export class SavedMapViewController {
                 const otherLayers = layer.sharedAnnotation
                     ? current.layers.filter(saved => saved.sharedAnnotation?.id !== layer.sharedAnnotation.id)
                     : current.layers;
-                serializeSavedMapView(createSavedMapView({...current, layers: [layer, ...otherLayers]}));
+                serializeSavedMapView(createSavedMapView({...current, layers: [layer, ...otherLayers]}, {privateWorkspace: true}));
                 if (layer.catalogItem || layer.drawingLayerId) {
                     const [result] = await this.restoreLayers([layer], isCurrent);
                     if (result.error) throw new Error(result.error);
@@ -1021,19 +1021,20 @@ export class SavedMapViewController {
      * @throws {Error} If the portable document is invalid or contains another source kind.
      */
     async restoreLayers(definitions, isCurrent, bindings = []) {
-        const document = this.#createLayerDocument(definitions.map((layer, index) =>
-            bindings[index] ? {...layer, workspaceBinding: bindings[index]} : layer));
-        if (document.layers.some(layer => !layer.catalogItem && !layer.drawingLayerId)) {
+        const document = this.#createLayerDocument(definitions);
+        const layers = document.layers.map((layer, index) =>
+            bindings[index] ? {...layer, workspaceBinding: bindings[index]} : layer);
+        if (layers.some(layer => !layer.catalogItem && !layer.drawingLayerId)) {
             throw new Error("Only Catalog layers and saved drawings can be added here.");
         }
         const generation = this.restoreGeneration;
         /** @type {()=>boolean} Whether the caller and map still own this addition. */
         const stillCurrent = () => !this.destroyed && generation === this.restoreGeneration && isCurrent();
-        const prepared = new Array(document.layers.length);
+        const prepared = new Array(layers.length);
         const attached = new Set();
         try {
             // Prepare Catalog styles and fields before reading any drawing revisions.
-            const entries = [...document.layers.entries()];
+            const entries = [...layers.entries()];
             const catalog = entries.filter(([, layer]) => layer.catalogItem);
             const drawings = entries.filter(([, layer]) => layer.drawingLayerId);
             for (const [index, layer] of [...catalog, ...drawings]) {
@@ -1045,7 +1046,7 @@ export class SavedMapViewController {
             }
             if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
             for (const [index, result] of prepared.entries()) {
-                if (result.key && this.#matchingLinkedLayer(document.layers[index]) !== result.key) {
+                if (result.key && this.#matchingLinkedLayer(layers[index]) !== result.key) {
                     throw new Error("A layer changed while it was opening. Reopen the tool to try again.");
                 }
             }
@@ -1062,7 +1063,7 @@ export class SavedMapViewController {
                 }
                 this.mapLayers.restoreStagedLayer(result.staged, index);
                 attached.add(result.staged.key);
-                this.mapLayers.setLegendIncluded(result.staged.key, document.layers[index].legendIncluded !== false);
+                this.mapLayers.setLegendIncluded(result.staged.key, layers[index].legendIncluded !== false);
             }
             return prepared.map(result => ({key: result.key ?? result.staged.key, error: null}));
         } catch (error) {
@@ -1191,7 +1192,9 @@ export class SavedMapViewController {
             const index = Math.min(entry.index - removed, retainedLayers.length);
             order?.positions.set(entry, index);
             for (const row of choices ?? []) if (row.index >= index) row.index++;
-            retainedLayers.splice(index, 0, structuredClone(entry.layer));
+            const layer = structuredClone(entry.layer);
+            if (publication) delete layer.workspaceBinding;
+            retainedLayers.splice(index, 0, layer);
         }
         return createSavedMapView({
             viewer: {
@@ -1203,7 +1206,7 @@ export class SavedMapViewController {
             basemap: this.basemap.snapshot({preferred: !publication}),
             ...(this.mapLegend ? { mapLegend: this.mapLegend.snapshot() } : {}),
             layers: retainedLayers,
-        });
+        }, {privateWorkspace: !publication});
     }
 
     /**
