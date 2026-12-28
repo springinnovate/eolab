@@ -2756,7 +2756,10 @@ async function initializeCatalog(
     }
     {
         const annotationPanel = new AnnotationPanelView({ document,
-            onOpen: () => mapInspection.showAnnotations(),
+            onOpen: layerRequested => {
+                if (layerRequested) layerStyleEditor.dismissPopover();
+                mapInspection.showAnnotations();
+            },
             onClose: () => { annotations.clearInspection(); mapInspection.hideAnnotations(); } });
         annotations = new AnnotationController({
             sourceApi: new DrawingSourceApi(),
