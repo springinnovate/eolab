@@ -134,6 +134,17 @@ test("raster masks have positive-cell semantics, do not follow map clicks, and r
     assert.equal(start.rasterReason.textContent, "Mask (2) · 2 on map · 0 visible · North, North outline");
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "hidden-mask").inputs, uploaded.inputs);
     h.context.rasters.reverse();
+    h.context.rasters.splice(1, 4,
+        {...north, label: "Basin 1, Basin 2", visible: true}, {...north, label: "Basin 3", visible: true},
+        {...south, label: "Basin 1"}, {...south, label: "Basin 2, Basin 3"});
+    h.controller.refreshMapLayers();
+    const basins = start.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"));
+    assert.deepEqual(basins.map(option => option.textContent), [
+        "“Basin 1, Basin 2”, Basin 3 · Mask (2) · Raster mask",
+        "Basin 1, “Basin 2, Basin 3” · Mask (1) · Raster mask",
+    ]);
+    assert.equal(start.rasterReason.textContent, "Mask (2) · 2 on map · 2 visible · “Basin 1, Basin 2”, Basin 3");
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "basin-mask").inputs, uploaded.inputs);
     h.controller.state.invocation = {model: downstreamModel, inputs: uploaded.inputs, parameters: uploaded.parameters, label: uploaded.label};
     await h.controller.duplicateRun();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "b".repeat(32)).inputs, uploaded.inputs);
