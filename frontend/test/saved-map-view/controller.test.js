@@ -815,10 +815,19 @@ test("a shared view can replace a different protected map or publish a new indep
   assert.equal(reviews.length, 3, "a new public map has no password to remove");
 });
 
-test("replacing the open editor's map advances its revision without restoring omitted layers on the next save", async () => {
+for (const mixed of [false, true]) test(`replacing the open editor's map reviews omissions and keeps them out of the next save (mixed: ${mixed})`, async () => {
   const original = emptySavedMap(10, 20, 6), view = createView();
-  const fixture = createNamedMapFixture({...original, layers: [drawingDefinition("Reserve survey")]});
+  const layers = [drawingDefinition("Reserve survey")], reviews = [];
+  if (mixed) layers.push({catalogItem: {collection: "c", id: "gone"}, customName: "Extra view",
+    visible: false, opacity: 0.5, style: {kind: "vector", definition: {}}});
+  const fixture = createNamedMapFixture({...original, layers});
+  view.showPublicationForm = (_models, _choices, _drawings, _target, omitted) => { view.omitted = omitted; };
+  view.reviewMapSharing = async (_review, _editing, _protected, _retry, omitted) => {
+    reviews.push(omitted);
+    return reviews.length === 1 ? null : undefined;
+  };
   const controller = createController({...fixture.editor, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
+    catalogItems: {async get() { throw new Error("Catalog temporarily unavailable"); }},
     stageDrawing: async () => { throw new Error("Drawing temporarily unavailable"); },
     viewport: {snapshot: () => original.viewport, restore() {}},
     catalogVisualization: {clear() {}}, mapLayers: {retainedRecords: [], commitStaged() {}}});
@@ -828,12 +837,20 @@ test("replacing the open editor's map advances its revision without restoring om
   assert.equal(view.choosingDestination, true);
   await view.handlers.onChooseDestination(`${original.viewer.origin}/maps/survey/edit#${"a".repeat(64)}`);
   await controller.publishMap({title: "New survey", subtitle: "", slug: "survey"});
+  assert.equal(fixture.record.revision, 1, "Back must keep every original layer, even when none opened");
+  assert.deepEqual(fixture.record.view.layers, layers);
+  const names = layers.map(layer => layer.customName);
+  assert.deepEqual(view.omitted, names);
+  const missing = names.map((name, i) => `Layer ${i + 1} · ${name}`);
+  assert.deepEqual(reviews, [missing]);
+  await controller.publishMap({title: "New survey", subtitle: "", slug: "survey"});
   assert.equal(fixture.record.revision, 2);
   assert.equal(fixture.record.title, "New survey");
   assert.deepEqual(fixture.record.view.layers, []);
   await fixture.saveEdits(controller);
   assert.equal(fixture.record.revision, 3);
   assert.deepEqual(fixture.record.view.layers, []);
+  assert.deepEqual(reviews, [missing, missing], "only the two attempts to replace the map need the warning");
   assert.equal(view.unavailableCount, 0);
 });
 

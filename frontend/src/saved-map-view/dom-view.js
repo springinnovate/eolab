@@ -448,7 +448,7 @@ export class SavedMapViewDomView {
      * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
      * @param {string[]} [excludedDrawings] Names of drawings that will stay on this device.
      * @param {import("./api-client.js").PublishedMapSettings|null} [target] Existing map with a fixed shared URL.
-     * @param {string[]} [unavailableLayers] Names kept for recovery but omitted from this publication.
+     * @param {string[]} [unavailableLayers] Layers that failed to open and will be omitted from this publication.
      * @return {Promise<void>} Completion after the model list settles.
      */
     showPublicationForm(modelRequest, choices = [], excludedDrawings = [], target = null, unavailableLayers = []) {
