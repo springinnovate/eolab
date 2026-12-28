@@ -560,6 +560,36 @@ test("removing a local drawing offers a download without deleting its only copy"
     assert.equal(removed, 4);
 });
 
+test("contributor refresh follows the focused person's zoom action without taking focus from another control", () => {
+    const document = new FakeRasterControlDocument();
+    const layer = new AnnotationModel().createLayer("Water");
+    const visits = [];
+    const noAction = () => {};
+    const controls = new AnnotationLayerControls(document, layer, {
+        open: noAction, editGeometry: noAction, filter: noAction, share: noAction, exportGeoJSON: noAction,
+        zoomToContributor: id => visits.push(id),
+    });
+    const me = { own: true, id: "me", name: "Ali", color: "#009999", polygonCount: 1 };
+    const peer = { id: "peer", name: "Jun", color: "#332266", polygonCount: 2 };
+    controls.setCollaboration({ contributors: [me, peer] }, []);
+    controls.members.open = true;
+    controls.memberList.querySelectorAll("button")[1].focus();
+    const renamed = { ...peer, name: "Jun Li" };
+    controls.setCollaboration({ contributors: [renamed, me] }, []);
+    assert.equal(document.activeElement, controls.memberList.querySelector("button"));
+    assert.match(document.activeElement.getAttribute("aria-label"), /Jun Li/);
+    document.activeElement.click();
+    assert.deepEqual(visits, ["peer"]);
+
+    controls.setCollaboration({ contributors: [{ ...renamed, polygonCount: 0 }, me] }, []);
+    assert.equal(document.activeElement, controls.memberList.querySelectorAll("button")[1]);
+    controls.setCollaboration({ contributors: [] }, []);
+    assert.equal(document.activeElement, controls.members.querySelector("summary"));
+    controls.draw.focus();
+    controls.setCollaboration({ contributors: [me, peer] }, []);
+    assert.equal(document.activeElement, controls.draw);
+});
+
 test("the layer sheet edits the drawing's own appearance without replacing an inspected polygon", () => {
     const h = inspectionController();
     h.annotations.inspectAt({lat: 0.5, lng: 1});
