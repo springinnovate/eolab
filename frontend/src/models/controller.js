@@ -839,11 +839,11 @@ export class ModelsController {
         } finally { input.filterOpening = false; this.render(); }
     }
 
-    /** Offer each raster once and retain its map copies for name searches and visibility counts.
+    /** Offer each raster once and count it as visible when any map copy is visible.
      * Number identical names by original identity so reordering the map preserves the choices.
      * A restored layer can precede its run's history page. When the run is known,
      * use its status and expiry without adding its other files to the picker.
-     * @return {Object} Current map inputs, eligible rasters and their map copies keyed by source.
+     * @return {Object} Map inputs, eligible rasters and their sorted layer names and visible counts keyed by source.
      * @throws {TypeError} If a map raster has an invalid identity.
      */
     inputContext() {
@@ -860,8 +860,16 @@ export class ModelsController {
                 if (run) choice = {...source, expiresAt: run.expiresAt};
             }
             rasters.set(key, choice);
-            if (!rasterCopies.has(key)) rasterCopies.set(key, []);
-            rasterCopies.get(key).push(source);
+            if (!rasterCopies.has(key)) rasterCopies.set(key, {mapNames: [], visibleCount: 0});
+            const copies = rasterCopies.get(key);
+            copies.mapNames.push(source.label);
+            if (source.visible) copies.visibleCount++;
+        }
+        for (const [key, {mapNames, visibleCount}] of rasterCopies) {
+            if (mapNames.length === 1) continue;
+            mapNames.sort();
+            const source = rasters.get(key);
+            rasters.set(key, {...source, label: source.sourceName || mapNames[0], visible: visibleCount > 0});
         }
         for (const [key, label] of getNumberedRasterLabels(rasters)) rasters.set(key, {...rasters.get(key), label});
         return {...context, rasters: [...rasters.values()], rasterCopies};
@@ -897,6 +905,7 @@ export class ModelsController {
             }
         }
         draft.sources = structuredClone(context.rasters ?? []);
+        draft.rasterCopies = context.rasterCopies;
         for (const {state, field, optional} of getModelRasterFields(draft)) {
             const selected = state[field];
             state[field] = draft.sources.find(source => selected && modelSourceKey(source) === modelSourceKey(selected)) ?? null;

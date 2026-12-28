@@ -10,6 +10,15 @@ export function rasterChoiceLabel(source, label = source.label) {
     return source.available === false ? `${label} (${source.analysisRestriction ?? "unavailable"})` : label;
 }
 
+/** Describe the map copies of a single raster without changing eligibility.
+ * @param {{visible?:boolean, mapNames?:string[], visibleCount?:number}} source Raster choice with counts for repeated sources.
+ * @return {string} Copy counts, a hidden-layer warning or an empty string for one visible layer.
+ */
+export function describeRasterVisibility(source) {
+    return source.mapNames?.length > 1 ? source.mapNames.length + " on map · " + source.visibleCount + " visible" :
+        source.visible === false ? "Hidden on map" : "";
+}
+
 /** Identify a raster or vector choice without using its label or map visibility.
  * @param {Object} source Path-free raster, Catalog dataset or uploaded vector reference.
  * @return {string} Stable choice key, including the variable and time for a single observation.

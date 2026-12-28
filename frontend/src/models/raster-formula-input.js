@@ -1,7 +1,6 @@
 /** Edit the calculator's named raster bindings, formula and output grid. */
 import { describeRasterSource } from "../raster-source-api.js";
-import { getNumberedRasterLabels } from "../raster-choice-labels.js";
-import { captureModelRaster, modelSourceKey, rasterChoiceLabel } from "./raster-input.js";
+import { captureModelRaster, describeRasterVisibility, modelSourceKey, rasterChoiceLabel } from "./raster-input.js";
 
 const RESAMPLING = [
     {value: "nearest", label: "Nearest"}, {value: "bilinear", label: "Bilinear"},
@@ -28,7 +27,7 @@ const EPSG = /^EPSG:[1-9][0-9]{0,8}$/;
 const CUSTOM_GRID = "custom-grid";
 
 /** @typedef {{alias:string, key:string, resampling:string}} FormulaLayer */
-/** @typedef {{rasters?:Object[], rasterCopies?:Map<string,Object[]>}} FormulaContext */
+/** @typedef {{rasters?:Object[], rasterCopies?:Map<string,{mapNames:string[],visibleCount:number}>}} FormulaContext */
 /** @typedef {{sources:Object[], layers:FormulaLayer[], nextAlias:number, expression:string,
  *   grid:string, crs:string, cellWidth:string, cellHeight:string}} RasterFormulaDraft */
 
@@ -39,33 +38,13 @@ const CUSTOM_GRID = "custom-grid";
  */
 function newLayer(alias, key = "") { return {alias, key, resampling: "nearest"}; }
 
-/** Name a single layer by its map label and multiple copies by their shared dataset.
- * Keep every copy searchable, even when hidden. Number equal display names by source identity.
- * @param {FormulaContext} context Eligible sources and current map copies from Data tools.
- * @return {Object[]} Calculator choices with their copy names and visible counts.
+/** Attach searchable map names and counts to the calculator's raster choices.
+ * @param {FormulaContext} context One choice per original source and its current map copies.
+ * @return {Object[]} Calculator choices in the same order as other Data tools.
  * @throws {TypeError} If a raster identity is invalid.
  */
 function calculatorSources(context) {
-    const sources = new Map();
-    for (const source of context.rasters ?? []) {
-        const key = modelSourceKey(source);
-        const copies = context.rasterCopies?.get(key) ?? [source];
-        const mapNames = copies.map(copy => copy.label).sort();
-        const label = copies.length > 1 && source.sourceName ? source.sourceName : mapNames[0];
-        const visibleCount = copies.filter(copy => copy.visible).length;
-        sources.set(key, {...source, label, mapNames, visibleCount, visible: visibleCount > 0});
-    }
-    for (const [key, label] of getNumberedRasterLabels(sources)) sources.get(key).label = label;
-    return [...sources.values()];
-}
-
-/** Describe visibility without making a hidden source unavailable for calculation.
- * @param {Object} source Calculator choice with current copy names and visible count.
- * @return {string} Copy counts, a hidden-layer warning or an empty string for one visible layer.
- */
-function mapVisibility(source) {
-    return source.mapNames.length > 1 ? source.mapNames.length + " on map · " + source.visibleCount + " visible" :
-        source.visible === false ? "Hidden on map" : "";
+    return (context.rasters ?? []).map(source => ({...source, ...context.rasterCopies?.get(modelSourceKey(source))}));
 }
 
 /** Create a formula draft with one row and the current raster choices.
@@ -333,9 +312,9 @@ class RasterFormulaView {
         const choices = [];
         for (const choice of this.choices) {
             const source = this.sources.get(choice.value);
-            const match = [choice.label, source.sourceName, ...source.mapNames].find(name => name?.toLowerCase().includes(query));
+            const match = [choice.label, source.sourceName, ...(source.mapNames ?? [])].find(name => name?.toLowerCase().includes(query));
             if (!match) continue;
-            const label = [choice.label, match !== choice.label && match, mapVisibility(source)].filter(Boolean).join(" · ");
+            const label = [choice.label, match !== choice.label && match, describeRasterVisibility(source)].filter(Boolean).join(" · ");
             choices.push({...choice, label});
         }
         const next = this.state.layers.find(layer => !layer.key)?.alias ?? this.nextVariable().alias;
@@ -548,7 +527,7 @@ class RasterFormulaView {
             row.label.textContent = source ? rasterChoiceLabel(source) : missing ? "Previous raster (unavailable)" : choices[0].label;
             row.metadata.textContent = [
                 source?.kind === "runArtifact" ? "Result of a run" : source?.kind === "uploadedRaster" ? "From user upload" : "",
-                source && mapVisibility(source), this.metadata.get(layer.key)?.description,
+                source && describeRasterVisibility(source), this.metadata.get(layer.key)?.description,
             ].filter(Boolean).join(" · ");
             row.metadata.hidden = !row.metadata.textContent;
             row.remove.disabled = state.layers.length === 1;

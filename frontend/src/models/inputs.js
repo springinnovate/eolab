@@ -128,7 +128,7 @@ export function modelSupportsArea(type, area) {
  * @param {Object} context Available raster, vector and area choices supplied by composition.
  * @param {string} id Local draft identity.
  * @param {import("./model-setup.js").ModelSetupIntegration|null} [integration] Registered setup owner or explicit ordinary setup.
- * @return {Object} Draft with field state in inputs[name], shared source choices,
+ * @return {Object} Draft with field state in inputs[name], shared source choices, map copy names and counts,
  * temporal controls and parameters. Ordinary raster inputs track copiedFromRun
  * until an explicit source choice replaces that provenance. Spatial fields select live vector views or
  * retain an explicitly captured area from the map or an earlier run.
@@ -171,7 +171,7 @@ export function createModelDraft(model, context, id, integration = getModelSetup
             };
         }
     }
-    return {id, model, label: model.title, sources, inputs, integration,
+    return {id, model, label: model.title, sources, rasterCopies: context.rasterCopies, inputs, integration,
         setupState: integration?.createState(model, inputs, context, {viewportArea: modelViewportArea}) ?? null,
         temporal: usesTemporal ? createTemporalDraft(context.temporalDatasets ?? [], statisticType,
             statisticType === "temporal_reduction" ? model.steps[0].inputs.precipitation.value : null) : null,
