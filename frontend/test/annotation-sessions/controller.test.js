@@ -708,7 +708,14 @@ test("retrying a failed recovery bookmark keeps a single personal copy and never
     t.after(() => controller.destroy());
     local.push({id: "local", collection: {...collection, features: [{id: "mine"}]}});
     bind(controller);
-    controller.recoverLayer = async id => { copies++; local[0] = {id, collection}; };
+    let savedCopy;
+    controller.recoverLayer = async (id, collection, current, recovery) => {
+        assert.equal(current(), true);
+        if (recovery.matchesShared && savedCopy === recovery.id) return;
+        savedCopy = recovery.id;
+        copies++;
+        local[0] = {id, collection};
+    };
     const storage = controller.storage;
     controller.storage = {getItem: storage.getItem, setItem() { throw new Error("Quota exceeded"); }};
     await controller.refresh();
@@ -734,8 +741,9 @@ for (const reopen of ["remembered map", "joined layer", "join code"]) {
             geometry: {type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [0, 0]]]},
         }]};
         const writes = [], copies = [], colors = [];
+        let savedCopy;
         const unrelated = {localId: "parks", sessionId: "22222222-2222-4222-8222-222222222222",
-            contributorId: "rich", revision: 7, conflict: true};
+            contributorId: "rich", revision: 7, conflict: true, conflictId: "33333333-3333-4333-8333-333333333333"};
         const stored = new Map([[key, JSON.stringify([unrelated, {localId: "mine", sessionId: ID, contributorId: "me", revision: 2}])]]);
         const local = {id: "mine", collection: structuredClone(collection)};
         local.collection.features[0].properties.note = "First local note";
@@ -757,8 +765,10 @@ for (const reopen of ["remembered map", "joined layer", "join code"]) {
             t.after(() => tab.controller.destroy());
             tab.local.push(structuredClone(saved));
             tab.controller.storage = {getItem: name => stored.get(name), setItem: (name, value) => stored.set(name, value)};
-            tab.controller.recoverLayer = async (id, shared, current) => {
+            tab.controller.recoverLayer = async (id, shared, current, recovery) => {
                 assert.equal(current(), true);
+                if (recovery.matchesShared && savedCopy === recovery.id) return;
+                savedCopy = recovery.id;
                 copies.push(tab.local[0].collection.features[0].properties.note);
                 tab.local[0] = {id, collection: structuredClone(shared)};
                 tab.local[0].collection.features[0].id = "device";
@@ -828,7 +838,7 @@ test("a color save in an older tab cannot erase another tab's sharing pause", as
     const key = "eolab-shared-annotation-layers-v1";
     await controller.connect("join", "ABCDEFGH", "Rich");
     const [bookmark] = JSON.parse(stored.get(key));
-    const paused = {...bookmark, conflict: true, revision: 2};
+    const paused = {...bookmark, conflict: true, conflictId: "33333333-3333-4333-8333-333333333333", revision: 2};
     stored.set(key, JSON.stringify([paused]));
     await controller.setContributorColor(local[0].id, "#123456");
     assert.deepEqual(JSON.parse(stored.get(key)), [paused]);

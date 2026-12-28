@@ -2802,7 +2802,7 @@ async function initializeCatalog(
             document,
             saveLocalLayers: () => annotations.saveForSharing(),
             createLayer: (name, collection, options) => annotations.restoreSharedContribution(name, collection, options),
-            recoverLayer: (id, collection, isCurrent) => annotations.recoverSharedContribution(id, collection, isCurrent),
+            recoverLayer: (id, collection, isCurrent, recovery) => annotations.recoverSharedContribution(id, collection, isCurrent, recovery),
             revealLayer: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(`local:annotation:${id}`, true); annotations.revealDrawing(id); },
             removeLayer: id => mapLayerController.removeWithUndo(`local:annotation:${id}`),
             restoreLayer: id => mapLayerController.restorePendingLayer(`local:annotation:${id}`),
