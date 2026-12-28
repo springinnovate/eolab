@@ -842,6 +842,34 @@ test("a color save in an older tab cannot erase another tab's sharing pause", as
     stored.set(key, JSON.stringify([paused]));
     await controller.setContributorColor(local[0].id, "#123456");
     assert.deepEqual(JSON.parse(stored.get(key)), [paused]);
+    const resumed = {...bookmark, conflict: false};
+    stored.set(key, JSON.stringify([resumed]));
+    await controller.setContributorColor(local[0].id, "#654321");
+    assert.deepEqual(JSON.parse(stored.get(key)), [resumed]);
+});
+
+test("a color save preserves another tab's newer bookmark without using its revision for uploads", async t => {
+    const revisions = [];
+    const {controller, local, stored} = setup(async (_path, method, body) => {
+        if (method === "PATCH") return body;
+        if (method === "PUT") {
+            revisions.push(body.revision);
+            if (body.revision === 0) return {revision: 3};
+            throw Object.assign(new Error("Stale"), {status: 409});
+        }
+        return snapshot();
+    });
+    t.after(() => controller.destroy());
+    const key = "eolab-shared-annotation-layers-v1";
+    await controller.connect("join", "ABCDEFGH", "Rich");
+    const [bookmark] = JSON.parse(stored.get(key));
+    const newer = {...bookmark, revision: 5, conflict: false};
+    stored.set(key, JSON.stringify([newer]));
+    await controller.setContributorColor(local[0].id, "#123456");
+    local[0].collection.features.push({properties: {note: "Older tab"}});
+    await controller.refresh();
+    assert.deepEqual(revisions, [0, 3]);
+    assert.deepEqual(JSON.parse(stored.get(key)), [newer]);
 });
 
 test("recovery waits for a blocked sharing pause to be recorded before replacing the drawing", async t => {
