@@ -210,7 +210,9 @@ export class VectorTimeSeriesController {
         const {signal} = this.abort;
         const element = suffix => documentContext.querySelector("#vector-time-series-" + suffix);
         this.panel = documentContext.querySelector("#vector-time-series");
-        this.shortWindow = documentContext.defaultView?.matchMedia?.("(height < 720px)");
+        // In the narrower comparison dock, the source and axis labels use an extra row each.
+        this.shortWindow = documentContext.defaultView?.matchMedia?.(
+            "(height < 720px), (width < 1280px) and (height < 768px)");
         this.shortWindow?.addEventListener("change", () => this.render(), {signal});
         this.heading = element("heading");
         this.context = element("context");
