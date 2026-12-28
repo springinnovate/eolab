@@ -173,7 +173,8 @@
       <label>Recipient <input id="key-recipient" maxlength="180" required></label>
       <label>Folder group <select id="key-group"></select></label>
       <label class="check"><input type="checkbox" id="key-ask"> Allow AskEO</label>
-      <label>Expires (optional, local time) <input type="datetime-local" id="key-expiry"></label>
+      <label>Expires (optional, local time) <input type="datetime-local" id="key-expiry" aria-describedby="key-expiry-preview"></label>
+      <small id="key-expiry-preview" role="status"></small>
       <button type="submit" class="primary">Issue key</button>
     </fieldset>
   </form>
