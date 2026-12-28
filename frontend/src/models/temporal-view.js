@@ -75,7 +75,7 @@ export class TemporalModelInputsView {
             this.percentileField, this.reductionHelp, this.reductionStatus);
     }
 
-    /** Refresh guidance and values without replacing controls or focused edits.
+    /** Refresh variables and dates while retaining the supplied dataset names, controls and focused edits.
      * @param {ReturnType<typeof import("./temporal-inputs.js").createTemporalDraft>} temporal Editable source and period.
      * @param {{reducer:string,percentile:number|null}} reduction Editable statistic choice.
      * @return {string} Local source, period or statistic problem; empty when complete.
@@ -85,8 +85,7 @@ export class TemporalModelInputsView {
         this.reduction = reduction;
         this.options(this.dataset, [{value: "", label: "Choose a temporal dataset…"}, ...temporal.datasets.map(dataset =>
             ({value: temporalDatasetKey(dataset), disabled: dataset.available === false,
-                label: rasterChoiceLabel(dataset, temporalDatasetKey(dataset) === temporal.datasetKey && temporal.item ?
-                    temporal.item.properties.title : dataset.label)}))], temporal.datasetKey);
+                label: rasterChoiceLabel(dataset)}))], temporal.datasetKey);
         const variables = Object.entries(temporal.item?.properties["cube:variables"] ?? {});
         this.options(this.variable, [{value: "", label: "Choose a variable…"}, ...variables.map(([id, value]) => ({value: id,
             label: `${observationVariableLabel(value, id)} (${value.unit})`}))], temporal.variable);

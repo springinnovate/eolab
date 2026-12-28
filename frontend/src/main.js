@@ -692,14 +692,24 @@ async function initializeCatalog(
         const choice = analysisChoice(layer);
         return choice.analysisRestriction ? {...layer, ...choice} : layer;
     });
-    /** List each retained temporal dataset once, independent of its displayed observations.
+    /** List each retained time series with its full title and editable names, without observation dates or variables.
      * @param {Object[]} layers Map layer snapshots.
      * @return {Object[]} Path-free dataset choices for analysis controls.
      */
-    const temporalDatasets = layers => [...new Map(layers.filter(layer => layer.source?.collectionId === TEMPORAL_COLLECTION_ID)
-        .map(({source, sourceName, label, informationItem, item}) => [source.itemId, {key: getCatalogItemKey({collection: source.collectionId, id: source.itemId}),
-            ...analysisAccess.choice(informationItem ?? item),
-            collectionId: source.collectionId, itemId: source.itemId, label: sourceName ?? label}])).values()];
+    const temporalDatasets = layers => {
+        const datasets = new Map();
+        for (const {source, customName, sourceName, label, informationItem, item} of layers) {
+            if (source?.collectionId !== TEMPORAL_COLLECTION_ID) continue;
+            const {collectionId, itemId} = source;
+            if (!datasets.has(itemId)) {
+                datasets.set(itemId, {key: getCatalogItemKey({collection: collectionId, id: itemId}),
+                    ...analysisAccess.choice(informationItem ?? item), collectionId, itemId,
+                    label: informationItem?.properties.title ?? sourceName ?? label, mapNames: []});
+            }
+            if (customName) datasets.get(itemId).mapNames.push(customName);
+        }
+        return [...datasets.values()];
+    };
     let models = null;
     let modelArea = null;
     let modelAreaDescription = "";
