@@ -24,6 +24,7 @@ const REMEMBER_DEBOUNCE_MILLISECONDS = 350;
 
 /**
  * @typedef {{opacity:number,legend?:Object}} LayerSwatch Colors and opacity used by Map layers.
+ * @typedef {{index:number,label:string}} OmittedLayer Zero-based saved position and display name of a layer that failed to open.
  * @typedef {{signature:string,swatch:LayerSwatch}} PublishedStyle Initial appearance of one restored row.
  * @typedef {{key:string|null,label:string,current?:LayerSwatch,published?:LayerSwatch}} VisitorLayerChange
  * One row affected by reset. Unavailable additions have a saved label but no runtime key or swatch.
@@ -225,7 +226,7 @@ export class SavedMapViewController {
         this.editPublishedMap = editPublishedMap;
         this.editRevision = null;
         this.editPasswordProtected = false;
-        /** @type {string[]} Original positions and names of published layers absent from this draft after opening. */
+        /** @type {OmittedLayer[]} Published layers that even a direct save cannot retain after opening. */
         this.editorOmissions = [];
         this.allowPublishing = allowPublishing;
         this.listPublisherModels = listPublisherModels;
@@ -235,8 +236,8 @@ export class SavedMapViewController {
         this.onVisitorChanges = onVisitorChanges;
         this.basemap = basemap;
         this.mapLegend = mapLegend;
-        /** @type {{snapshot:Object,choices:Object[],target:import("./api-client.js").ReplacementTarget|null}|null}
-         * The open form owns its captured layers and any verified destination until dismissal or success.
+        /** @type {{snapshot:Object,choices:Object[],target:import("./api-client.js").ReplacementTarget|null,omissions:OmittedLayer[]}|null}
+         * The form owns its captured layers, omissions and verified destination until dismissal or success.
          */
         this.publication = null;
         this.clock = clock;
@@ -276,7 +277,7 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture the current map once and name unavailable workspace layers omitted from publication.
+     * Capture the current map and all layers omitted from publication, including those a direct edit would keep.
      * A private link supplies the destination, never the layers.
      * @param {string|null} [editLink=null] Pasted private edit link, or null to create a new map.
      * @return {Promise<void>} Completion after the form receives model choices or reports a failure.
@@ -289,10 +290,12 @@ export class SavedMapViewController {
             if (this.destroyed) return;
             const choices = [];
             const snapshot = this.#snapshotCurrentView({publication: {choices, omitUnavailable: true}});
-            this.publication = {snapshot, choices, target};
+            const retained = this.unavailableLayers.map(({index, layer}) => ({index, label: unavailableLayerLabel(layer)}));
+            const omissions = [...this.editorOmissions, ...retained].sort((left, right) => left.index - right.index);
+            this.publication = {snapshot, choices, target, omissions};
             return this.view.showPublicationForm(
                 this.#loadPublisherModels(), choices, this.deviceDrawingNames(), target?.settings,
-                this.unavailableLayers.map(({layer}) => unavailableLayerLabel(layer))
+                omissions.map(({label}) => label)
             );
         } catch (error) {
             this.publication = null;
@@ -314,7 +317,8 @@ export class SavedMapViewController {
 
     /**
      * Publish the captured view to the chosen destination. An error never switches
-     * destinations or discards the form. Only a checked private link can replace a map.
+     * destinations or discards the form. Replacing the open map requires a final
+     * review of every missing layer excluded from this publication.
      * @param {{title:string,subtitle:string,slug:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
      * Labels, visitor choices and checked raster IDs. Omitted choices exclude private pins.
      * @return {Promise<void>} Completion after success or an actionable form error.
@@ -329,7 +333,7 @@ export class SavedMapViewController {
             const view = this.#publicationView(snapshot, choices, selectedLayers, visitorControls);
             const replacingDraft = target && this.editPublishedMap && target.settings.slug === this.namedMapSlug;
             const sharing = await this.#reviewSharing(view, target !== null, target?.passwordProtected ?? false,
-                replacingDraft ? this.editorOmissions : []);
+                replacingDraft ? publication.omissions : []);
             if (this.publication !== publication) return;
             if (sharing === null) {
                 this.view.showPublicationError("");
@@ -534,7 +538,7 @@ export class SavedMapViewController {
      * @param {Object} view Captured map document.
      * @param {boolean} editing Whether the destination already exists.
      * @param {boolean} passwordProtected Whether the destination currently requires a password.
-     * @param {string[]} omittedLayers Previously published layers missing from the current editor after loading.
+     * @param {OmittedLayer[]} omittedLayers Previously published layers that this save would drop after a load failure.
      * @return {Promise<import("./sharing-dialogs.js").SharingDecision>} Access confirmation, undefined for unchanged
      * public access, or null on cancel.
      * @throws {Error} If the server cannot review the datasets.
@@ -543,7 +547,7 @@ export class SavedMapViewController {
         const review = await this.publicationApi.review(view);
         if (!review.datasets.length && !passwordProtected && !omittedLayers.length) return undefined;
         return this.view.reviewMapSharing(review, editing, passwordProtected,
-            () => this.publicationApi.review(view), omittedLayers);
+            () => this.publicationApi.review(view), omittedLayers.map(({index, label}) => `Layer ${index + 1} · ${label}`));
     }
 
     /**
@@ -1302,7 +1306,7 @@ export class SavedMapViewController {
                 return [{index, layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
                     published: Boolean(visitor && !added)}];
             }
-            if (this.editPublishedMap) this.editorOmissions.push(`Layer ${index + 1} · ${unavailableLayerLabel(layer)}`);
+            if (this.editPublishedMap) this.editorOmissions.push({index, label: unavailableLayerLabel(layer)});
             return [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
