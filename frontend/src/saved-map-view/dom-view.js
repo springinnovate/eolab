@@ -789,7 +789,7 @@ export class SavedMapViewDomView {
         this.cancelButton.focus();
     }
 
-    /** Copy the link to a layer and present a selectable URL for manual sharing.
+    /** Copy the layer link and show a selectable URL with recipient access and expiry information.
      * @param {string} id Validated same-site layer link identifier.
      * @param {"collaborative"|"personal"|null} [drawing=null] Editing rights for a drawing link, or null for other layers.
      * @return {Promise<void>} Completion after showing the clipboard result.
@@ -799,10 +799,12 @@ export class SavedMapViewDomView {
         url.searchParams.set("addLayer", id);
         const {copied} = await this.copyUrl(url.href);
         const rights = drawing ? " Anyone with the link can read all saved polygons, including hidden ones. " +
-            (drawing === "collaborative" ? "They can join and edit their own polygons." : "Only the creating browser can edit this drawing.") : "";
+            (drawing === "collaborative" ? "They can join and edit their own polygons." : "Only the creating browser can edit this drawing.") :
+            " Recipients need their own access to the dataset.";
         this.#showSelectableLink(url.href, "Layer link",
             (copied ? "Link copied." : "Copy this link to share the layer.") +
-            " Opening it adds this layer to the recipient’s map." + rights);
+            " Opening it adds this layer to the recipient’s map." + rights +
+            " As new links exceed this site’s limit, the oldest layer links expire.");
     }
 
     /**

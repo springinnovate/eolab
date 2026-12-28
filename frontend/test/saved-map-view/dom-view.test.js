@@ -165,6 +165,13 @@ test("the layer link opens the personal map and is selectable when clipboard acc
   assert.equal(field.value, expected);
   assert.equal(elements.get("#saved-map-view-dialog").open, true);
   assert.match(elements.get("#saved-map-view-dialog-summary").textContent, /Copy this link/);
+  const summary = elements.get("#saved-map-view-dialog-summary");
+  assert.match(summary.textContent, /oldest layer links expire/);
+  assert.doesNotMatch(summary.textContent, /dataset/);
+  await view.showLayerLink(id);
+  assert.match(summary.textContent, /own access to the dataset/);
+  assert.match(summary.textContent, /oldest layer links expire/);
+  assert.doesNotMatch(summary.textContent, /polygons/);
 });
 
 test("a publisher can inspect every cutoff before selecting a saved heat map", async () => {
