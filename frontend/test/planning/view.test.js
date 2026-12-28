@@ -174,12 +174,24 @@ test("drawn parcels show automatic IDs and restore Catalog ID controls when the 
     assert.equal(view.checkIds.hidden, true);
     assert.match(view.idField.children[1].textContent, /Polygon ID \(automatic\)/);
     assert.match(view.idHelp.textContent, /permanent ID.*Names and notes can repeat/);
+    const help = view.form.children.find(child => child.id === view.saveButton.getAttribute("aria-describedby"));
+    assert.match(help.textContent, /scenarios link.*latest saved polygons.*hidden by filters/i);
+    assert.match(help.textContent, /only the browser that created a drawing can edit it/i);
+    assert.match(help.textContent, /scenarios stay private/i);
+    state.choices.push({key: "catalog", label: "Counties", filterSummary: "", idFields: []});
+    for (const [aoiKey, parcelKey] of [["custom", "catalog"], ["catalog", "custom"]]) {
+        Object.assign(state.draft, {aoiKey, parcelKey});
+        view.render(state, new Map());
+        assert.match(help.textContent, /latest saved polygons/);
+    }
+    state.draft.aoiKey = "custom";
     delete state.choices[0].builtInId;
     state.choices[0].idFields = [{name: "parcel_id", type: "int"}];
     state.draft.parcelIdField = "parcel_id";
     view.render(state, new Map());
     assert.equal(view.idField.disabled, false); assert.equal(view.checkIds.hidden, false);
     assert.match(view.idHelp.textContent, /original text or integer field/);
+    assert.doesNotMatch(help.textContent, /drawing|polygon/i);
 });
 
 test("parcel choices distinguish clearing from a saved intervention named Unassigned", () => {
