@@ -372,7 +372,8 @@ export class SavedMapViewDomView {
     }
 
     /**
-     * Prevent conflicting actions while saving or deleting a published map.
+     * Prevent conflicting writes and reveal the focused result once Cancel
+     * returns to the editor and its action buttons finish wrapping.
      * @param {boolean} busy Whether a write is in flight.
      * @return {void}
      */
@@ -384,6 +385,8 @@ export class SavedMapViewDomView {
         this.editVisitorControls.disabled = busy;
         this.document.querySelector("#published-map-cancel").hidden = busy;
         this.document.querySelector("#published-map-editor").setAttribute("aria-busy", String(busy));
+        const status = this.document.querySelector("#published-map-edit-status");
+        if (!busy && this.document.activeElement === status) status.scrollIntoView({ block: "nearest" });
     }
 
     /**
@@ -400,13 +403,13 @@ export class SavedMapViewDomView {
     /**
      * Show progress or a result without replacing the draft.
      * @param {string} message User-facing status.
-     * @param {{focus?:boolean}} [options] Focus a failure after closing the confirmation dialog.
+     * @param {{focus?:boolean}} [options] Focus the outcome to bring it into view in the scrolling editor.
      * @return {void}
      */
     showPublishedMapEditStatus(message, { focus = false } = {}) {
         const status = this.document.querySelector("#published-map-edit-status");
         status.textContent = message;
-        if (focus) status.focus();
+        if (focus) status.focus({ preventScroll: true });
     }
 
     /** Offer an independent publication first. A replacement always needs a fresh private link.

@@ -434,7 +434,10 @@ test("removing an unavailable saved layer preserves the order of remaining live 
 test("published drafts ignore personal autosave and write only on explicit save or deletion", async () => {
   const view = createView(), storage = createStorage("private"), submissions = [], headings = [];
   view.showPublishedMapEditor = (saved, complete) => { view.editor = { saved, complete }; };
-  view.showPublishedMapEditStatus = message => { view.editStatus = message; };
+  view.showPublishedMapEditStatus = (message, { focus = false } = {}) => {
+    view.editStatus = message;
+    view.statusFocused = focus;
+  };
   view.setPublishedMapBusy = busy => { view.editorBusy = busy; };
   let position = emptySavedMap(10, 20, 6).viewport;
   const loaded = { slug: "amazon", title: "Original", subtitle: "", revision: 1, view: emptySavedMap(10, 20, 6) };
@@ -480,6 +483,7 @@ test("published drafts ignore personal autosave and write only on explicit save 
   assert.equal(view.editorBusy, false);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
   assert.match(view.editStatus, /since it was opened/);
+  assert.equal(view.statusFocused, true, "bring the conflict into view after submitting from the title field");
   assert.equal(submissions[1].request.revision, 1);
   assert.deepEqual(submissions[1].request.view.viewport, position);
   await controller.savePublishedMapChanges({ title: "Changed", subtitle: "Edited", visitorControls });
@@ -490,6 +494,7 @@ test("published drafts ignore personal autosave and write only on explicit save 
   assert.ok(submissions.every(({ request }) => request.view.visitorControls === visitorControls));
   assert.deepEqual(headings.at(-1), ["Changed again", ""]);
   assert.match(view.editStatus, /Saved/);
+  assert.equal(view.statusFocused, true, "show the save result even when the editor is scrolled to the title");
   view.showPublishedMapDeleted = () => { view.deleted = true; };
   view.handlers.onDeletePublishedMap();
   await flushAsyncWork();
