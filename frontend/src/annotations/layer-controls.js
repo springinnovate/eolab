@@ -60,6 +60,7 @@ export class AnnotationLayerControls {
      * @param {()=>void} actions.share Share this layer in a session.
      * @param {(color:string)=>void} actions.color Save your shared polygon color.
      * @param {()=>void} actions.renameContributor Open your shared-layer name for editing.
+     * @param {()=>void} actions.recover Offer to keep a personal copy and resume sharing.
      * @param {(id:string)=>void} actions.zoomToContributor Fit the map to a contributor's saved polygons in this layer.
      */
     constructor(document, layer, actions) {
@@ -92,7 +93,10 @@ export class AnnotationLayerControls {
         this.renameContributor.hidden = true;
         this.members.append(this.renameContributor);
         this.sharedStatus = document.createElement("span"); this.sharedStatus.className = "shared-annotation-status"; this.sharedStatus.setAttribute("role", "status");
-        this.cardActions.append(this.draw, this.download, this.members, this.sharedStatus);
+        this.resumeSharing = this.button("Resume sharing…", () => actions.recover());
+        this.resumeSharing.setAttribute("aria-haspopup", "dialog");
+        this.resumeSharing.hidden = true;
+        this.cardActions.append(this.draw, this.download, this.resumeSharing, this.members, this.sharedStatus);
         this.share = this.button("Invite contributors…", actions.share);
         this.share.dataset.layerCommandIcon = "share";
         this.share.title = "Share this drawing so others can see and add polygons.";
@@ -354,7 +358,7 @@ export class AnnotationLayerControls {
 
     /** Refresh shared details and appearance controls without interrupting keyboard navigation.
      * Peer polygons remain read-only; local opacity affects everyone's polygons only on this map.
-     * @param {{canContribute:boolean,code:string,status:string,error:boolean,contributors:Array<{
+     * @param {{canContribute:boolean,canRecover:boolean,code:string,status:string,error:boolean,colorStatus:"pending"|"retrying"|null,contributors:Array<{
      *     id:string,name:string,color:string,polygonCount:number,own:boolean}>}} data Current shared layer and contributors.
      * @param {Array<{name:string,note:string,contributor:string}>} polygons Saved polygons from other contributors.
      * @return {void}
@@ -382,6 +386,9 @@ export class AnnotationLayerControls {
         this.share.title = data.code ? `Copy join code: ${data.code}` : "Copy this layer's join code";
         this.sharedStatus.textContent = data.status;
         this.sharedStatus.classList.toggle("is-error", !!data.error);
+        if (data.canRecover && this.resumeSharing.hidden) this.cardActions.insertBefore(this.sharedStatus, this.resumeSharing);
+        if (!data.canRecover && !this.resumeSharing.hidden) this.cardActions.append(this.sharedStatus);
+        this.resumeSharing.hidden = !data.canRecover;
         const people = JSON.stringify(data.contributors);
         if (this.peopleSignature !== people) {
             const previous = [...this.memberList.querySelectorAll("button")];

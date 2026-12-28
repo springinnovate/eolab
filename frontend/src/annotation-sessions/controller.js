@@ -13,6 +13,7 @@ export class AnnotationSessionsController {
      * @param {()=>Promise<void>} options.saveLocalLayers Save unsaved local polygons before creating or joining a shared layer; reject if polygons could not be loaded or saved.
      * @param {(id:string)=>boolean} options.isLayerOnMap Whether a locally stored layer is currently attached to this map.
      * @param {(name:string,collection:Object,options?:Object)=>Promise<string>} options.createLayer Restore an author's polygons, optionally reusing a device layer.
+     * @param {(id:string,collection:Object,isCurrent:()=>boolean)=>Promise<void>} options.recoverLayer Save a personal copy and reopen this contributor's latest polygons together.
      * @param {(id:string,data:Object)=>void} options.present Display collaborators and sharing status on one layer.
      * @param {(id:string)=>void} options.revealLayer Focus drawing controls.
      * @param {(id:string)=>void} options.removeLayer Remove a retained drawing through the map's Undo lifecycle.
@@ -22,13 +23,14 @@ export class AnnotationSessionsController {
      * @param {AnnotationSessionsApi} [options.api] Same-origin session API.
      * @param {Function} [options.createView] Dialog factory for presentation tests.
      */
-    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, removeLayer, restoreLayer, drawAfterJoining = () => {}, storage,
+    constructor({ document, getLayers, saveLocalLayers, isLayerOnMap, createLayer, recoverLayer, present, revealLayer, removeLayer, restoreLayer, drawAfterJoining = () => {}, storage,
         api = new AnnotationSessionsApi(), createView = (doc, actions) => new AnnotationSessionsView(doc, actions) }) {
-        Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, present, revealLayer, restoreLayer, drawAfterJoining, storage, api });
+        Object.assign(this, { getLayers, saveLocalLayers, isLayerOnMap, createLayer, recoverLayer, present, revealLayer, restoreLayer, drawAfterJoining, storage, api });
         this.libraryRevision = 0;
         this.savedBindings = [];
         this.bindings = new Map(); this.closed = false; this.running = null; this.connecting = false;
         this.view = createView(document, { connect: (...args) => this.connect(...args), rename: (id, name) => this.renameContributor(id, name),
+            recover: id => this.recover(id),
             retryList: () => this.showYourLayers(), reveal: revealLayer, remove: removeLayer, addLayer: reference => this.addJoinedLayer(reference) });
     }
 
@@ -110,8 +112,9 @@ export class AnnotationSessionsController {
         const storage = this.storage ?? globalThis.localStorage;
         const inactive = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]").filter(item => !this.bindings.has(item.localId));
         const active = [...this.bindings.values()].map(({ localId, sessionId, contributorId, revision, pendingColor, joinCode }) => ({ localId, sessionId, contributorId, revision, pendingColor, joinCode }));
-        this.savedBindings = [...inactive, ...active];
-        storage.setItem(STORAGE_KEY, JSON.stringify(this.savedBindings));
+        const bookmarks = [...inactive, ...active];
+        storage.setItem(STORAGE_KEY, JSON.stringify(bookmarks));
+        this.savedBindings = bookmarks;
     }
 
     /** Export only the invitation for a shared layer, never polygons or private identity.
@@ -260,6 +263,88 @@ export class AnnotationSessionsController {
         return matches ? JSON.stringify({ ...saved.collection, name: binding.snapshot.name }) : undefined;
     }
 
+    /** Offer to keep both versions without changing the drawing until confirmation.
+     * @param {string} localId Conflicted drawing selected in Map layers.
+     * @return {void}
+     */
+    requestRecovery(localId) {
+        const binding = this.bindings.get(localId);
+        if (!binding?.conflict || !binding.contributorId || this.closed || this.connecting) return;
+        this.recoveryTarget = binding;
+        this.view.open("recover", localId, binding.snapshot.name);
+    }
+
+    /** Resume sharing from the current contributor's server revision without uploading either copy.
+     * Recheck membership after reading the polygons. A later edit still has to match
+     * the revision of that exact collection, even if another tab saves in the meantime.
+     * @param {string} localId Drawing confirmed in the recovery dialog.
+     * @return {Promise<void>} Completion with failures shown in the dialog for retry.
+     */
+    async recover(localId) {
+        if (this.closed || this.connecting) return;
+        const binding = this.recoveryTarget;
+        /** @return {boolean} Whether the selected attachment is still on this map. */
+        const current = () => !this.closed && this.bindings.get(localId) === binding && this.isLayerOnMap(localId);
+        if (!binding?.conflict || !current()) {
+            this.view.message("The layer changed. Cancel and check Map layers before trying again.");
+            return;
+        }
+        this.connecting = true;
+        binding.recovering = true;
+        this.view.busy(true);
+        this.view.message("Checking the shared layer…");
+        try {
+            if (this.running) await this.running;
+            const saved = this.getLayers().find(layer => layer.id === localId);
+            /** @return {boolean} Whether the device still has the exact snapshot selected for recovery. */
+            const unchanged = () => current() && this.getLayers().includes(saved);
+            const { sessionId, contributorId } = binding;
+            /** Read the session only while this browser still owns the selected contribution.
+             * @return {Promise<Object>} Authorized contributors and revisions.
+             * @throws {Error} If access or the selected drawing changes, or the read fails.
+             */
+            const readMembership = async () => {
+                const snapshot = await this.api.request(`/${sessionId}`);
+                if (!unchanged() || snapshot.id !== sessionId || snapshot.contributorId !== contributorId) {
+                    throw new Error("The drawing or your access changed. Cancel and check the layer before trying again.");
+                }
+                return snapshot;
+            };
+            await readMembership();
+            const data = await this.api.request(`/${sessionId}/contributors/${contributorId}/layers/${sessionId}`);
+            const snapshot = await readMembership();
+            const own = snapshot.layers.find(layer => layer.contributorId === contributorId && layer.layerId === sessionId);
+            if (own?.revision !== data.revision) throw new Error("The shared polygons changed again. Try again to open the latest version.");
+            // A failed bookmark write can leave both drawings safely committed already.
+            if (this.#restoredContributionText(binding, data) === undefined) {
+                await this.recoverLayer(localId, data.collection, unchanged);
+            }
+            if (!current()) return;
+            binding.snapshot = snapshot;
+            binding.revision = data.revision;
+            binding.pending = null;
+            binding.sent = JSON.stringify({...this.getLayers().find(layer => layer.id === localId).collection, name: snapshot.name});
+            try { this.saveBindings(); }
+            catch {
+                this.view.message("Both versions are saved on this device. Allow browser storage and try again to resume sharing.");
+                return;
+            }
+            binding.conflict = false;
+            binding.nextAttempt = 0;
+            binding.retryDelay = 5000;
+            this.recoveryTarget = null;
+            this.display(binding, "Personal copy saved in Drawing layers. Sharing resumed.", false, true);
+            this.view.connected();
+            this.revealLayer(localId);
+        } catch (error) {
+            if (!this.closed) this.view.message(error.message);
+        } finally {
+            binding.recovering = false;
+            this.connecting = false;
+            this.view.busy(false);
+        }
+    }
+
     /** Open your current name for editing in one shared layer.
      * @param {string} localId Local layer whose contributor name should change.
      * @return {void}
@@ -322,7 +407,7 @@ export class AnnotationSessionsController {
      */
     display(binding, actionStatus, actionError = false, confirmed = false) {
         const snapshot = binding.snapshot;
-        const conflict = "Another tab changed this layer. Polygon edits stay on this device only. Choose Download to keep a copy.";
+        const conflict = "Another tab changed this layer. Your edits stay on this device only. Choose Resume sharing or Download.";
         const status = binding.conflict ? [conflict, actionStatus].filter(Boolean).join(" ") : actionStatus;
         const error = actionError || !!binding.conflict;
         this.present(binding.localId, { sessionId: binding.sessionId, name: snapshot?.name, contributors: snapshot?.contributors.map(person => ({
@@ -331,6 +416,7 @@ export class AnnotationSessionsController {
             polygonCount: snapshot.layers.filter(layer => layer.contributorId === person.id).reduce((sum, layer) => sum + layer.polygonCount, 0),
         })) ?? [],
         colorStatus: binding.pendingColor ? (binding.nextAttempt ? "retrying" : "pending") : null,
+        canRecover: !!binding.conflict && !!binding.contributorId,
         collections: [...binding.remote.values()].map(item => item.collection),
         status, error, confirmed, canContribute: !!binding.contributorId, code: snapshot?.joinCode ?? "", exportUrl: binding.contributorId ? `/api/annotation-sessions/${binding.sessionId}/export` : null });
     }
@@ -384,7 +470,8 @@ export class AnnotationSessionsController {
     async refreshLayers() {
         const local = new Map(this.getLayers().filter(layer => this.isLayerOnMap(layer.id)).map(layer => [layer.id, layer]));
         for (const [id, binding] of this.bindings) {
-            if (!local.has(id) || binding.nextAttempt > Date.now()) continue;
+            if (!local.has(id) || binding.recovering || binding.nextAttempt > Date.now()) continue;
+            let uploadingPolygons = false;
             try {
                 const readPath = binding.contributorId ? `/${binding.sessionId}` : `/invitations/${binding.sessionId}/${binding.joinCode}`;
                 const snapshot = await this.api.request(readPath);
@@ -430,7 +517,9 @@ export class AnnotationSessionsController {
                     // Retry the identical upload after a lost reply before sending newer edits.
                     binding.pending ??= { revision: binding.revision, collection: structuredClone(collection), text };
                     const pending = binding.pending;
+                    uploadingPolygons = true;
                     const response = await this.api.request(`/${snapshot.id}/layers/${snapshot.id}`, "PUT", { revision: pending.revision, collection: pending.collection });
+                    uploadingPolygons = false;
                     binding.revision = response.revision; binding.sent = pending.text; this.saveBindings();
                     binding.pending = null;
                     if (text !== binding.sent) this.again = true;
@@ -443,7 +532,7 @@ export class AnnotationSessionsController {
                 this.display(binding, binding.conflict ? "" : confirmed ? "Saved" : "Saving…", false, confirmed);
             } catch (error) {
                 if (this.closed) return;
-                const revisionConflict = error.status === 409;
+                const revisionConflict = uploadingPolygons && error.status === 409;
                 if (revisionConflict) binding.conflict = true;
                 binding.nextAttempt = Date.now() + binding.retryDelay;
                 binding.retryDelay = Math.min(binding.retryDelay * 2, 30000);
