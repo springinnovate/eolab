@@ -2008,6 +2008,44 @@ test("multiple visible rasters require a choice and suggestions come from the ma
     assert.equal(draft.inputs.erosivity.raster, null);
 });
 
+test("a hidden copy never changes the suggested raster or the chosen source on reorder", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc);
+    const h = fixture({}, view);
+    t.after(() => h.controller.destroy());
+    const reference = {...raster, sourceName: raster.label, label: "Reference"};
+    const archive = {...reference, label: "Archive", visible: false};
+    const rainfall = {...raster, itemId: "rainfall", label: "Rainfall"};
+    h.context.rasters = [rainfall, reference, archive];
+    await h.controller.loadLibrary();
+    h.controller.chooseModel(model);
+    const {source, reason} = view.setup.inputs.raster;
+    assert.equal(source.value, "", "Two different datasets are visible");
+    source.value = modelSourceKey(reference);
+    source.dispatchEvent(new Event("change"));
+    const draft = h.controller.state.draft;
+    const expected = captureModelSubmission(draft, "summary").inputs;
+    assert.deepEqual(expected.raster, {collectionId: raster.collectionId, itemId: raster.itemId});
+    source.focus();
+    for (const copies of [[reference, archive], [archive, reference]]) {
+        h.context.rasters = [rainfall, ...copies];
+        h.controller.refreshMapLayers();
+        assert.equal(doc.activeElement, source);
+        assert.equal(source.value, modelSourceKey(reference));
+        assert.equal(draft.inputs.raster.raster.label, "Population");
+        assert.equal(reason.textContent, "2 on map · 1 visible · Archive, Reference");
+        assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
+    }
+    h.context.rasters = [rainfall, {...reference, visible: false}, archive];
+    h.controller.refreshMapLayers();
+    assert.match(reason.textContent, /2 on map · 0 visible/);
+    assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
+    h.context.rasters = [rainfall, archive];
+    h.controller.refreshMapLayers();
+    assert.equal(reason.hidden, true);
+    assert.equal(draft.inputs.raster.raster.label, "Archive");
+    assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
+});
+
 test("named raster and vector controls preserve distinct inputs through refresh, submission and duplication", async () => {
     const recipe = {...model, inputs: {
         observed: {type: "raster", label: "Observed values"}, expected: {type: "raster", label: "Expected values"},

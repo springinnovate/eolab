@@ -8,7 +8,7 @@ import { createSourceDatasets } from "../provenance.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculations } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
-import { rasterChoiceLabel } from "./raster-input.js";
+import { describeRasterVisibility, rasterChoiceLabel } from "./raster-input.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
 import { getModelSetupIntegration } from "./model-setup.js";
@@ -476,7 +476,7 @@ export class ModelsView {
         return {root, preview, model, run, message};
     }
 
-    /** Refresh one raster chooser, showing help only for an unresolved or copied input.
+    /** Refresh one raster chooser with its availability, map copies and original run context.
      * @param {Object} controls Stable controls for this raster input.
      * @param {{type:string,label:string}} input Declared raster input.
      * @param {{raster:Object|null,copiedFromRun:boolean}} value Selected raster and copied-run provenance.
@@ -494,7 +494,14 @@ export class ModelsView {
             controls.reason.textContent = value.raster.analysisRestriction ?
                 `${value.raster.analysisRestriction}. Choose another input.` : "This raster is no longer available. Choose another input.";
         } else if (value.raster) {
-            controls.reason.textContent = value.copiedFromRun ? "From the original run" : "";
+            const copies = state.draft.rasterCopies?.get(modelSourceKey(value.raster));
+            const details = value.copiedFromRun ? ["From the original run"] : [];
+            if (copies?.mapNames.length > 1) {
+                details.push(describeRasterVisibility(copies));
+                const aliases = [...new Set(copies.mapNames)].filter(name => name !== value.raster.label);
+                if (aliases.length) details.push(aliases.join(", "));
+            }
+            controls.reason.textContent = details.join(" · ");
         } else {
             controls.reason.textContent = optional || sources.length ? "" :
                 "Add a raster to Map layers, upload a mask or add a result from View runs.";
