@@ -29,7 +29,7 @@ export class PlanningController {
      * @param {()=>PlanningLayerChoice[]} dependencies.getLayerChoices Current eligible custom polygon views.
      * @param {(key:string)=>Object} dependencies.exportLayer Export the current ordinary portable layer definition.
      * @param {(keys:string[])=>Promise<void>} [dependencies.prepareLayers] Save selected drawing sources before exporting their references; Catalog views need no preparation.
-     * @param {(layers:import("./api.js").PlanningLayer[],isCurrent:()=>boolean)=>Promise<Array<{id:string,key:string|null,error:string|null}>>} dependencies.restoreLayers Restore definitions once and return fresh runtime bindings.
+     * @param {(layers:import("./api.js").PlanningLayer[],isCurrent:()=>boolean,toolId:string)=>Promise<Array<{id:string,key:string|null,error:string|null}>>} dependencies.restoreLayers Bind each stored view to an unchanged copy from this tool or a fresh map layer.
      * @param {(key:string)=>void} dependencies.editLayerFilter Open that view's ordinary filter editor.
      * @param {()=>void} dependencies.onOpen Show the Planning panel.
      * @param {()=>void} dependencies.onClose Hide the panel without discarding its draft.
@@ -159,7 +159,7 @@ export class PlanningController {
                 aoiKey: `missing:${record.aoiLayerId}`, parcelKey: `missing:${record.parcelLayerId}`,
                 parcelIdField: record.parcelIdField, interventions: structuredClone(record.interventions)};
             this.state.page = "editor";
-            const results = await this.restoreLayers(record.layers, isCurrent);
+            const results = await this.restoreLayers(record.layers, isCurrent, record.id);
             if (!isCurrent()) return;
             for (const result of results) {
                 if (!result.key) continue;

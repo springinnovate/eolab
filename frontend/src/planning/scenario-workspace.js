@@ -23,7 +23,7 @@ export class ScenarioWorkspace {
      * @param {Object} options Workspace dependencies.
      * @param {import("./api.js").PlanningApiClient} options.api Scenario persistence.
      * @param {import("./scenario-view.js").ScenarioView} options.view Participant controls.
-     * @param {(layers:Object[],current:()=>boolean)=>Promise<Object[]>} options.restoreLayers Restore ordinary map layers.
+     * @param {(layers:Object[],current:()=>boolean,toolId:string)=>Promise<Object[]>} options.restoreLayers Reopen this tool’s ordinary map layers.
      * @param {(key:string,idField:string)=>ParcelSource|null} options.getSource Read live filtered parcels.
      * @param {(focus:ParcelFocus,label:string,zoom:boolean)=>()=>void} options.showLocation Present one parcel on the map.
      * @param {RequestParcelPick} options.requestParcelPick Ask the map for one click, or receive null while the map is unavailable.
@@ -108,7 +108,7 @@ export class ScenarioWorkspace {
         await this.read(async signal => {
             const tool = await this.api.definition(toolId, signal);
             signal.throwIfAborted();
-            const layers = await this.restoreLayers(tool.layers, () => !signal.aborted);
+            const layers = await this.restoreLayers(tool.layers, () => !signal.aborted, tool.id);
             signal.throwIfAborted();
             const parcelLayer = layers.find(layer => layer.id === tool.parcelLayerId);
             const unavailable = layers.find(layer => !layer.key);

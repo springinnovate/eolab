@@ -2360,7 +2360,7 @@ async function initializeCatalog(
             await annotationsReady;
             return isCurrent() ? annotations.resetPersonalDrawings() : null;
         },
-        stageDrawing: (layer, isCurrent) => annotations.stageDrawingLayer(layer, isCurrent),
+        stageDrawing: (layer, isCurrent, existingKey) => annotations.stageDrawingLayer(layer, isCurrent, existingKey),
     });
     if (!isSharedViewer) {
         planning = new PlanningController({
@@ -2400,14 +2400,16 @@ async function initializeCatalog(
                 for (const key of keys) if (drawings.has(key)) await annotations.ensureDrawingSource(key);
             },
             exportLayer: key => savedMapViewController.exportLayer(key),
-            /** Restore each durable view once, then bind it to its fresh map key.
+            /** Bind each view to its own map copy, even when two definitions have identical settings.
              * @param {Object[]} layers Saved view IDs and ordinary layer definitions.
              * @param {()=>boolean} isCurrent Whether this tool is still being opened.
+             * @param {string} toolId Scope the stored layer IDs to this planning tool.
              * @return {Promise<Object[]>} View IDs paired with restored keys or failures.
              */
-            restoreLayers: async (layers, isCurrent) => {
+            restoreLayers: async (layers, isCurrent, toolId) => {
                 await annotationsReady;
-                const restored = await savedMapViewController.restoreLayers(layers.map(layer => layer.definition), isCurrent);
+                const restored = await savedMapViewController.restoreLayers(layers.map(layer => layer.definition), isCurrent,
+                    layers.map(layer => toolId + ":" + layer.id));
                 return restored.map((result, index) => ({id: layers[index].id, ...result}));
             },
             editLayerFilter: openLayerFilter,

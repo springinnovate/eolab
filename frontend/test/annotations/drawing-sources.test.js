@@ -475,6 +475,22 @@ test("drawing commit rechecks the current collection layer limit", async () => {
     assert.equal(h.controller.model.layers.length, 32);
 });
 
+test("refreshing a retained view rechecks source access without using another device slot", async () => {
+    const h = fixture();
+    await h.controller.ensureDrawingSource(h.key);
+    while (h.controller.model.layers.length < 32) h.controller.model.createLayer();
+    h.server.record.revision++;
+    h.server.record.canEdit = false;
+    h.server.record.collection.features[0].properties.note = "Updated by the owner";
+    const refresh = await h.controller.stageDrawingLayer(definition(h), () => true, h.key);
+    assert.equal(h.layer.drawingSource.revision, 1);
+    refresh.refresh();
+    await h.controller.save();
+    assert.equal(h.controller.model.layers.length, 32);
+    assert.equal(h.layer.drawingSource.canEdit, false);
+    assert.equal(h.layer.polygons[0].note, "Updated by the owner");
+});
+
 test("opening a revision checks storage for every clean view that will receive it", async () => {
     const h = fixture();
     await h.controller.ensureDrawingSource(h.key);
@@ -493,6 +509,7 @@ test("drawing commit rejects edits or newer acknowledgements made after preparat
     for (const change of ["draft", "pending", "saved"]) {
         const h = fixture(); await h.controller.ensureDrawingSource(h.key);
         const staged = await h.controller.stageDrawingLayer(definition(h), () => true);
+        const retained = await h.controller.stageDrawingLayer(definition(h), () => true, h.key);
         if (change === "draft") {
             h.controller.model.beginPolygon(h.layer.id, "parcel-a");
             h.controller.model.draft.polygon.note = "Unfinished note";
@@ -503,6 +520,7 @@ test("drawing commit rejects edits or newer acknowledgements made after preparat
         }
         assert.throws(() => h.controller.mapLayers.restoreStagedLayer(staged, 0),
             change === "saved" ? /changed while it was opening/ : /local changes/);
+        assert.throws(() => retained.refresh(), change === "saved" ? /changed while it was opening/ : /local changes/);
         staged.record.adapter.discardStaged();
         assert.deepEqual(h.controller.model.layers, [h.layer]);
         if (change === "draft") assert.equal(h.controller.model.draft.polygon.note, "Unfinished note");

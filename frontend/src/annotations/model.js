@@ -9,7 +9,8 @@ import { EMPTY_VECTOR_FILTER } from "../vector/filter.js";
  * Annotation positions are zero-based indices in the complete top-first map-layer stack.
  * @typedef {{id:string,revision:number,canEdit:boolean,pending:boolean,sourceName:string}} DrawingSourceBinding
  * A personal copy's optional recoveryId identifies the recovery that saved it on this device.
- * @typedef {{id:string,name:string,originalName?:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean,recoveryId?:string}} AnnotationLayer
+ * A linked view's workspaceBinding identifies its saved definition even when the map itself is not remembered.
+ * @typedef {{id:string,name:string,originalName?:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean,recoveryId?:string,workspaceBinding?:string}} AnnotationLayer
  * @typedef {{version:1,layers:AnnotationLayer[]}} AnnotationDocument
  * @typedef {{layerId:string,polygon:AnnotationPolygon,isNew:boolean,review?:boolean}} PolygonDraft
  */
@@ -71,6 +72,7 @@ export function readAnnotationLayers(document, onFilterCleared = () => {}) {
             !Array.isArray(layer.polygons) || layer.polygons.length > MAX_POLYGONS_PER_LAYER) throw new Error("Saved polygon layer is invalid.");
         if (layer.offMap !== undefined && typeof layer.offMap !== "boolean") throw new Error("Saved drawing visibility is invalid.");
         if (layer.recoveryId !== undefined) requireText(layer.recoveryId, 100, false);
+        if (layer.workspaceBinding !== undefined) requireText(layer.workspaceBinding, 100, false);
         layer.style = validateAnnotationStyle(layer.style);
         if (layer.drawingSource !== undefined) {
             const source = layer.drawingSource;
@@ -205,10 +207,21 @@ export class AnnotationModel {
     checkLayerAddition(layer, refreshLinkedViews = false) {
         if (this.layers.some(existing => existing.id === layer.id)) throw new Error("This polygon layer is already on the map.");
         if (this.layers.length >= MAX_ANNOTATION_LAYERS) throw new Error(`This device already has ${MAX_ANNOTATION_LAYERS} polygon layers.`);
-        const remaining = refreshLinkedViews ? this.layers.map(existing =>
+        this.checkDrawingStorage(layer, refreshLinkedViews, true);
+    }
+
+    /** Check storage after adding a view or refreshing the existing views of one linked drawing.
+     * @param {AnnotationLayer} layer Proposed new view or the latest source data.
+     * @param {boolean} refreshLinkedViews Include updated polygons on all views of this drawing.
+     * @param {boolean} addView Include another view in the proposed device document.
+     * @return {void}
+     * @throws {Error} If the resulting document would exceed the device storage limit.
+     */
+    checkDrawingStorage(layer, refreshLinkedViews, addView) {
+        const current = refreshLinkedViews ? this.layers.map(existing =>
             existing.drawingSource?.id === layer.drawingSource.id
                 ? {...existing, polygons: layer.polygons, drawingSource: layer.drawingSource} : existing) : this.layers;
-        const document = {version: 1, layers: [layer, ...remaining]};
+        const document = {version: 1, layers: addView ? [layer, ...current] : current};
         if (new TextEncoder().encode(JSON.stringify(document)).byteLength > MAX_ANNOTATION_DOCUMENT_BYTES) {
             throw new Error("Adding this layer would exceed the 8 MiB polygon storage limit. Download a personal drawing, then delete its device copy in Drawing layers.");
         }

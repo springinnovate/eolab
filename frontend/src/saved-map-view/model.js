@@ -161,13 +161,13 @@ function validateSavedMapView(candidate) {
         if (Object.hasOwn(layer, "isCustom") && typeof layer.isCustom !== "boolean") {
             throw new SavedMapViewValidationError("Custom layer presentation must be boolean.");
         }
-        if (Object.hasOwn(layer, "drawingLayerId")) {
-            return validateDrawingReference(layer);
-        }
-        if (layer?.sharedAnnotation !== undefined) {
-            return validateAnnotationReference(layer);
-        }
-        return validateLayer(layer);
+        if (layer.sharedAnnotation !== undefined) return validateAnnotationReference(layer);
+        // Only the private workspace carries a binding. Keep it outside the portable layer contracts.
+        const {workspaceBinding, ...definition} = layer;
+        const view = Object.hasOwn(definition, "drawingLayerId")
+            ? validateDrawingReference(definition) : validateLayer(definition);
+        if (workspaceBinding === undefined) return view;
+        return Object.freeze({...view, workspaceBinding: requireBoundedString(workspaceBinding, 100, "Saved layer reference")});
     });
     const identities = new Set();
     for (const layer of layers) {

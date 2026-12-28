@@ -107,7 +107,7 @@ test("a layer link carries one configured view, opens above existing layers and 
   const source = additiveCatalogFixture({configuration: {publicationApi: {
     async createLayerLink(layer) { shared = structuredClone(layer); return id; },
   }}});
-  const [added] = await source.controller.restoreLayers([source.definition], () => true);
+  const [added] = await source.controller.restoreLayers([source.definition], () => true, ["survey:area"]);
   source.records[0].filterViewId = "7d4702f9-111f-4378-aa09-0080513e03f8";
   let copied;
   source.controller.view.showLayerLink = async value => { copied = value; };
@@ -190,12 +190,14 @@ function additiveDrawingFixture(options = {}) {
   const restored = [], discardedDrawings = [];
   const f = additiveCatalogFixture({...options, configuration: {
     exportDrawing: record => record.definition ?? null,
-    stageDrawing: async (definition, isCurrent) => {
+    stageDrawing: async (definition, isCurrent, existingKey) => {
       if (options.catalogExpected !== false) assert.equal(f.order.includes("filter"), true, "Catalog style and filter stage before attaching drawings");
       await options.readDrawing?.(definition);
       if (!isCurrent()) return null;
+      if (existingKey) return {key: existingKey, refresh() { options.refreshDrawing?.(existingKey); }};
       const key = `local:annotation:${restored.length}`;
-      const record = {entry: {key, item: null, isCustom: true}, definition: structuredClone(definition),
+      const {workspaceBinding, filterViewId, ...settings} = definition;
+      const record = {entry: {key, item: null, isCustom: true}, definition: structuredClone(settings),
         adapter: {discardStaged() { discardedDrawings.push(key); }}};
       restored.push(record);
       return {key, record, layer: {remove() {}}};
@@ -226,6 +228,57 @@ test("a drawing-only addition uses the shared restore path without needing Catal
   assert.deepEqual(f.records.map(record => record.entry.key), [result.key, "existing"]);
   assert.deepEqual(f.controller.exportLayer(result.key), definition);
   assert.equal(f.staged.length, 0);
+});
+
+test("reopening the same stored views leaves independent copies, changed filters and layer order intact", async () => {
+  const f = additiveDrawingFixture({catalogExpected: false});
+  const drawing = drawingDefinition();
+  const [independent] = await f.controller.restoreLayers([drawing], () => true);
+  const refs = ["area", "parcels"].map(role => "survey:" + role);
+  /** Reopen two identical definitions from one tool. @return {Promise<Object[]>} Bound map keys. */
+  const reopen = () => f.controller.restoreLayers([drawing, drawing], () => true, refs);
+  const [area, parcels] = await reopen();
+  assert.equal(new Set([area.key, parcels.key, independent.key]).size, 3);
+  const order = [independent.key, parcels.key, "existing", area.key];
+  f.controller.mapLayers.restoreOrder(order);
+  assert.deepEqual(await reopen(), [area, parcels]);
+  assert.deepEqual(f.records.map(r => r.entry.key), order);
+  const edited = f.records[1].definition;
+  edited.filter.rules[0].value = "South";
+  const [first, next] = await reopen();
+  assert.deepEqual(first, area);
+  assert.ok(next.key && !order.includes(next.key));
+  assert.deepEqual(await reopen(), [area, next]);
+  assert.deepEqual(f.records.filter(r => r.entry.key !== next.key).map(r => r.entry.key), order);
+  assert.equal(f.controller.exportLayer(parcels.key).filter.rules[0].value, "South");
+  assert.deepEqual(f.controller.exportLayer(next.key), drawing);
+  assert.deepEqual(f.controller.exportLayer(independent.key), drawing);
+});
+
+test("a reopened Catalog view retains its key across repeated additions and rejects an unavailable source", async () => {
+  let denied = false;
+  const f = additiveCatalogFixture({beforeRead() { if (denied) throw new Error("Access denied"); }});
+  /** Reopen one Catalog view. @return {Promise<Object[]>} Bound map key or failure. */
+  const reopen = () => f.controller.restoreLayers([f.definition], () => true, ["survey:parcels"]);
+  const [first] = await reopen();
+  assert.deepEqual(await reopen(), [first]);
+  denied = true;
+  const [failed] = await reopen();
+  assert.equal(failed.key, null);
+  assert.match(failed.error, /Access denied/);
+  assert.deepEqual(f.records.map(r => r.entry.key), [first.key, "existing"]);
+});
+
+test("a changed tool view leaves the old copy's spatial filter identity intact", async () => {
+  const f = additiveDrawingFixture({catalogExpected: false});
+  const drawing = {...drawingDefinition(), filterViewId: "7d4702f9-111f-4378-aa09-0080513e03f8"};
+  const [old] = await f.controller.restoreLayers([drawing], () => true, ["survey:area"]);
+  const changed = {...drawing, opacity: 0.41};
+  const [added] = await f.controller.restoreLayers([changed], () => true, ["survey:area"]);
+  assert.notEqual(added.key, old.key);
+  assert.equal(f.controller.exportLayer(old.key).filterViewId, drawing.filterViewId);
+  assert.notEqual(f.controller.exportLayer(added.key).filterViewId, drawing.filterViewId);
+  assert.deepEqual(await f.controller.restoreLayers([changed], () => true, ["survey:area"]), [added]);
 });
 
 test("a drawing read failure discards detached drawings and Catalog views", async () => {

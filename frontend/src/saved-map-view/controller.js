@@ -107,7 +107,7 @@ export class SavedMapViewController {
      * @param {()=>string[]} [configuration.deviceDrawingNames] Names of on-map drawings excluded from publishing.
      * @param {(record:Object)=>Object|null} [configuration.exportDrawing] Export a linked drawing reference and view, or null for another layer kind.
      * @param {(isCurrent:()=>boolean)=>Promise<DrawingReset|null>} [configuration.resetPersonalDrawings] Set aside personal drawings while this tab still owns the reset.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
+     * @param {(layer:Object,isCurrent:()=>boolean,existingKey?:string|null)=>Promise<{key:string,record:Object,layer:Object}|{key:string,refresh:()=>void}|null>} [configuration.stageDrawing] Prepare a detached drawing or a source refresh for a retained view. Supersession returns null.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
      * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
      * @param {(layer:Object,isCurrent:()=>boolean,onName?:(name:string)=>void)=>Promise<Object|null>} [configuration.restorePin] Stage an authorized raster and report its name once available.
@@ -984,13 +984,15 @@ export class SavedMapViewController {
         }
     }
 
-    /** Find a retained view with the same source and saved presentation.
-     * @param {Object} layer Validated settings read from the layer link.
+    /** Match the complete source and presentation, restricted to the stored view when a binding is supplied.
+     * @param {Object} layer Validated settings from a link or stored view.
      * @return {string|null} Existing row key, or null to add an independent view.
      */
     #matchingLinkedLayer(layer) {
-        const signature = layerSettingsJson(layer);
+        const {filterViewId, workspaceBinding, ...settings} = layer;
+        const signature = layerSettingsJson(settings);
         for (const record of this.mapLayers.retainedRecords) {
+            if (workspaceBinding && record.workspaceBinding !== workspaceBinding) continue;
             const saved = this.#exportRetainedLayer(record);
             if (!saved) continue;
             delete saved.filterViewId;
@@ -1010,16 +1012,17 @@ export class SavedMapViewController {
     }
 
     /** Add portable Catalog and drawing views without replacing the map or changing its viewport.
-     * All views remain detached until every source is ready. Failure or cancellation
-     * discards this addition while preserving existing map layers and edits.
-     * Other source kinds may reuse existing views and are not accepted by this atomic addition.
+     * Recheck sources before attachment. Reuse only unchanged bound copies.
+     * Failure discards new views without disturbing pre-existing ones.
      * @param {Object[]} definitions Ordinary portable Catalog or drawing layer definitions.
      * @param {()=>boolean} isCurrent Whether the caller still wants this addition.
+     * @param {string[]} [bindings] Private references, one per definition in input order.
      * @return {Promise<Array<{key:string|null,error:string|null}>>} Results in input order.
      * @throws {Error} If the portable document is invalid or contains another source kind.
      */
-    async restoreLayers(definitions, isCurrent) {
-        const document = this.#createLayerDocument(definitions);
+    async restoreLayers(definitions, isCurrent, bindings = []) {
+        const document = this.#createLayerDocument(definitions.map((layer, index) =>
+            bindings[index] ? {...layer, workspaceBinding: bindings[index]} : layer));
         if (document.layers.some(layer => !layer.catalogItem && !layer.drawingLayerId)) {
             throw new Error("Only Catalog layers and saved drawings can be added here.");
         }
@@ -1029,31 +1032,42 @@ export class SavedMapViewController {
         const prepared = new Array(document.layers.length);
         const attached = new Set();
         try {
-            for (const [index, layer] of document.layers.entries()) {
-                if (!layer.catalogItem) continue;
+            // Prepare Catalog styles and fields before reading any drawing revisions.
+            const entries = [...document.layers.entries()];
+            const catalog = entries.filter(([, layer]) => layer.catalogItem);
+            const drawings = entries.filter(([, layer]) => layer.drawingLayerId);
+            for (const [index, layer] of [...catalog, ...drawings]) {
                 if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
-                const result = await this.#restoreLayer(layer, document.viewer.origin, stillCurrent, {strictStyle: true});
-                if (!result.staged) throw new Error(result.detail);
-                prepared[index] = result;
-            }
-            for (const [index, layer] of document.layers.entries()) {
-                if (!layer.drawingLayerId) continue;
-                if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
-                const result = await this.#restoreLayer(layer, document.viewer.origin, stillCurrent);
-                if (!result.staged) throw new Error(result.detail ?? "Layer restoration was cancelled.");
+                const existingKey = layer.workspaceBinding ? this.#matchingLinkedLayer(layer) : null;
+                const result = await this.#restoreLayer(layer, document.viewer.origin, stillCurrent, {strictStyle: true, existingKey});
+                if (!result.staged && !result.key) throw new Error(result.detail ?? "Layer restoration was cancelled.");
                 prepared[index] = result;
             }
             if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
             for (const [index, result] of prepared.entries()) {
+                if (result.key && this.#matchingLinkedLayer(document.layers[index]) !== result.key) {
+                    throw new Error("A layer changed while it was opening. Reopen the tool to try again.");
+                }
+            }
+            for (const [index, result] of prepared.entries()) {
+                if (result.key) {
+                    result.refresh?.();
+                    continue;
+                }
+                // Leave an existing copy's polygon references intact. The map assigns new views their own ID.
+                const record = result.staged.record;
+                if (record.workspaceBinding && record.filterViewId &&
+                    this.mapLayers.retainedRecords.some(other => other.filterViewId === record.filterViewId)) {
+                    delete record.filterViewId;
+                }
                 this.mapLayers.restoreStagedLayer(result.staged, index);
                 attached.add(result.staged.key);
                 this.mapLayers.setLegendIncluded(result.staged.key, document.layers[index].legendIncluded !== false);
             }
-            const keys = prepared.map(result => result.staged.key);
-            return keys.map(key => ({key, error: null}));
+            return prepared.map(result => ({key: result.key ?? result.staged.key, error: null}));
         } catch (error) {
             for (const result of prepared) {
-                if (!result) continue;
+                if (!result?.staged) continue;
                 const key = result.staged.key;
                 if (attached.has(key)) this.mapLayers.removeKey(key);
                 else { result.staged.record.adapter.discardStaged?.(result.staged.record); result.staged.layer?.remove?.(); }
@@ -1140,6 +1154,7 @@ export class SavedMapViewController {
             if (visitor?.publishedStyles.has(record.entry.key)) continue;
             const layer = this.#exportRetainedLayer(record);
             if (!layer || (visitor && !allowsVisitorLayer(layer, visitor.controls))) continue;
+            if (!publication && !visitor && record.workspaceBinding) layer.workspaceBinding = record.workspaceBinding;
             if (choices && layer.style?.kind === "raster" && !isWorkspaceOnlyResult(layer)) {
                 const pin = this.pinForRecord(record);
                 const privatePin = Boolean(pin && !pin.shared);
@@ -1402,14 +1417,15 @@ export class SavedMapViewController {
      * @param {Object} savedLayer Validated portable layer definition.
      * @param {string} origin Original EOLab site for instance-local sources.
      * @param {()=>boolean} isCurrent Whether the restore still owns its result.
-     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} [options] Require an exact style for atomic additions or report an authorized name during startup.
-     * @return {Promise<{key?:string|null,staged:Object|null,detail:string|null}>} Detached view, attached source-owned key or failure detail.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void,existingKey?:string|null}} [options] Recheck a retained view, require an exact style or report an authorized name.
+     * @return {Promise<{key?:string|null,staged:Object|null,detail:string|null,refresh?:()=>void}>} Detached view, attached source-owned key or failure detail.
      */
     async #restoreLayer(savedLayer, origin, isCurrent, options = {}) {
         const spatial = savedLayer.filter?.rules?.some(rule => rule.operator === "intersects");
         const layer = spatial ? {...savedLayer, filter: waitingForPolygonLayer(savedLayer.filter)} : savedLayer;
         const result = await this.#openLayer(layer, origin, isCurrent, options);
-        if (!savedLayer.filterViewId && !spatial && !savedLayer.fieldFormats) return result;
+        if (result.staged && savedLayer.workspaceBinding) result.staged.record.workspaceBinding = savedLayer.workspaceBinding;
+        if (options.existingKey || (!savedLayer.filterViewId && !spatial && !savedLayer.fieldFormats)) return result;
         const record = result.staged?.record ?? (result.key ? this.mapLayers.getRecord(result.key) : null);
         if (record && savedLayer.filterViewId) record.filterViewId = savedLayer.filterViewId;
         if (record && spatial && savedLayer.filter.enabled) record.requestedSpatialFilter = savedLayer.filter;
@@ -1421,7 +1437,7 @@ export class SavedMapViewController {
      * @param {Object} layer Source and presentation ready to stage.
      * @param {string} origin Original EOLab site.
      * @param {()=>boolean} isCurrent Whether the caller still owns this restore.
-     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} options Style requirements and optional name feedback.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void,existingKey?:string|null}} options Style requirements, optional name feedback and retained key.
      * @return {Promise<Object>} Staged or attached view, or the owner's error.
      */
     async #openLayer(layer, origin, isCurrent, options) {
@@ -1455,7 +1471,8 @@ export class SavedMapViewController {
             if (sourceLabel && origin !== this.viewerOrigin) {
                 throw new Error(`${sourceLabel} can only be opened on their original EOLab site.`);
             }
-            const restored = layer.pinId ? await restore(layer, isCurrent, options.onName) : await restore(layer, isCurrent);
+            const restored = await restore(layer, isCurrent, layer.pinId ? options.onName : options.existingKey);
+            if (restored?.refresh) return {key: restored.key, refresh: restored.refresh, staged: null, detail: null};
             return layer.drawingLayerId || layer.pinId
                 ? {staged: restored, detail: null}
                 : {key: restored, staged: null, detail: null};
@@ -1471,11 +1488,11 @@ export class SavedMapViewController {
      * Retain its explicit Catalog or Custom card presentation independently of its row key.
      *
      * @param {Object} layer Validated saved-layer document.
-     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} [options] Report the Catalog title during loading or require exact styling.
-     * @return {Promise<{staged:Object|null,detail:string|null}>} Detached layer and
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void,existingKey?:string|null}} [options] Report the title, require exact styling or verify continued access.
+     * @return {Promise<{key?:string,staged:Object|null,detail:string|null}>} Retained key or detached layer and
      * ordered user-facing outcome, or a failure detail without a layer.
      */
-    async #prepareLayer(layer, {strictStyle = false, onName} = {}) {
+    async #prepareLayer(layer, {strictStyle = false, onName, existingKey} = {}) {
         const identityLabel = layer.customName ?? `${layer.catalogItem.collection}/${layer.catalogItem.id}`;
         let staged = null;
         try {
@@ -1486,6 +1503,7 @@ export class SavedMapViewController {
             const preparedItem = await this.catalogVisualization.prepare(
                 catalogItem
             );
+            if (existingKey) return {key: existingKey, staged: null, detail: null};
             const deferRendering = this.namedMapSlug !== null && !layer.visible &&
                 !layer.calculatedFields?.length && !layer.filter?.rules?.length && !layer.filter?.featureIds;
             const restoreVisibleStyle = layer.visible && !layer.calculatedFields?.length && layer.style.kind === "vector";
