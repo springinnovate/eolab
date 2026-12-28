@@ -145,6 +145,7 @@ test("parcel choices distinguish clearing from a saved intervention named Unassi
         assignments:new Map(),excluded:new Set(),busy:false,saving:false,message:"",error:"",choice:null};
     view.render(state, false);
     const cleared = view.parcels.children[0].textContent;
+    assert.match(view.selection.textContent, /Spring.*Parcel 47/);
     assert.match(view.choice.children[0].textContent, /no intervention|clear/i);
     assert.match(view.choice.children[1].textContent, /assign.*Unassigned/i);
     state.assignments.set("47", {parcelId:selected.id,interventionId:"keep"});

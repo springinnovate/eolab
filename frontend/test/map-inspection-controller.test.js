@@ -1527,6 +1527,16 @@ test("a box click opens the loading histogram over another task and Back returns
         ${handler}
         return exploreMap;`)(...Object.values(dependencies));
     const back = h.doc.querySelector("#map-task-back");
+    h.controller.showPlanning();
+    const picks = [];
+    dependencies.mapPointerActions.pickParcel = position => picks.push(position);
+    exploreMap({latlng: {lat: 22, lng: 78}});
+    assert.deepEqual(picks, [[78, 22]]);
+    assert.equal(h.controller.activeTool, "planning");
+    delete dependencies.mapPointerActions.pickParcel;
+    exploreMap({latlng: {lat: 23, lng: 79}});
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.equal(picks.length, 1);
     h.controller.showFilter("Counties");
     for (const hidden of [false, true]) {
         if (hidden) h.minimizeButton.click();
