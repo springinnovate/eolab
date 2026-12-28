@@ -360,6 +360,7 @@ export class ModelsView {
         const filterHost = this.element("div", "", "models-filter-editor"); filterHost.id = `models-${name}-filter-editor`;
         vectorGroup.append(selectionCard, filterHost);
         const areaDescription = this.element("p", "", "models-help"); areaDescription.setAttribute("role", "status");
+        areaDescription.id = `models-${name}-area-description`;
         const mapHelp = this.element("p", "", "models-help");
         group.append(vectorGroup, areaDescription, mapHelp);
         if (input.type === "mask_source") group.append(this.element("p", "Flow starts from all selected polygons or positive cells together, including those hidden on the map.", "models-help"));
@@ -545,13 +546,15 @@ export class ModelsView {
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
         controls.sourceOrigin.textContent = selectedVector?.originLabels?.label ?? "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
+        const needsBox = value.areaMode === "samplingArea" && !value.area;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
+            needsBox ? controls.areaDescription.id : "",
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
         controls.rasterReason.textContent = maskRaster?.analysisRestriction ? `${maskRaster.analysisRestriction}. Choose another input.` :
             maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
         const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
-        controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
+        controls.mapHelp.hidden = needsBox || !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
         let capturedHelp = "Uses the original area even if you move the map.";
         if (value.capturedArea?.kind === "polygonArea") {
             capturedHelp = "Choose the drawing again if its polygons have expired.";
