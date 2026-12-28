@@ -2755,6 +2755,11 @@
       <form>
         <h2 id="shared-map-review-heading" tabindex="-1" autofocus>Review datasets shared by this map</h2>
         <p id="shared-map-password-warning" data-remove-password hidden>Anyone with the map link will be able to open this map without a password and see its remaining layers, including any saved drawings.</p>
+        <div id="shared-map-omissions" hidden>
+          <strong>Saving will remove these layers from the published map</strong>
+          <ul data-omitted-layers></ul>
+          <p>These layers didn’t load. Choose Back to keep the published map unchanged.</p>
+        </div>
         <div id="shared-map-blockers" hidden>
           <strong>These layers can’t be published</strong>
           <ul id="shared-map-blocker-reasons"></ul>

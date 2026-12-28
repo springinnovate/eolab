@@ -49,7 +49,8 @@ function appearanceSignature(record) {
  */
 function unavailableLayerLabel(layer) {
     return layer.customName ?? layer.resultName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
-        (layer.pinId ? "Saved raster" : layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result");
+        (layer.pinId ? "Saved raster" : layer.drawingLayerId ? "Saved drawing" : layer.sharedAnnotation ? "Shared drawing" :
+            layer.uploadId ? "Private uploaded layer" : "Private run result");
 }
 
 /**
@@ -224,6 +225,8 @@ export class SavedMapViewController {
         this.editPublishedMap = editPublishedMap;
         this.editRevision = null;
         this.editPasswordProtected = false;
+        /** @type {string[]} Original positions and names of published layers absent from this draft after opening. */
+        this.editorOmissions = [];
         this.allowPublishing = allowPublishing;
         this.listPublisherModels = listPublisherModels;
         this.editorModelRequest = null;
@@ -321,7 +324,9 @@ export class SavedMapViewController {
         this.view.setPublicationBusy(true);
         try {
             const view = this.#publicationView(snapshot, choices, selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view, target !== null, target?.passwordProtected ?? false);
+            const replacingDraft = target && this.editPublishedMap && target.settings.slug === this.namedMapSlug;
+            const sharing = await this.#reviewSharing(view, target !== null, target?.passwordProtected ?? false,
+                replacingDraft ? this.editorOmissions : []);
             if (this.publication !== publication) return;
             if (sharing === null) {
                 this.view.showPublicationError("");
@@ -451,7 +456,7 @@ export class SavedMapViewController {
             const choices = [];
             const snapshot = this.#snapshotCurrentView({publication: {choices}});
             const view = this.#publicationView(snapshot, choices.filter(row => row.privatePin), selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected);
+            const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected, this.editorOmissions);
             if (sharing === null) {
                 this.view.showPublishedMapEditStatus("");
                 return;
@@ -487,6 +492,7 @@ export class SavedMapViewController {
             }
         }
         this.refreshEditorPins();
+        this.editorOmissions = [];
         this.editRevision = saved.revision;
         this.editPasswordProtected = saved.passwordProtected;
         this.applyMapHeading(saved.title, saved.subtitle);
@@ -518,20 +524,21 @@ export class SavedMapViewController {
     }
 
     /**
-     * Review the same selected layers after each key change and confirm any
-     * removal of password protection, even for a map with only drawings left.
+     * Review the selected layers and any omissions or password removal, even
+     * if no datasets remain. Key changes recheck the same captured selection.
      * @param {Object} view Captured map document.
      * @param {boolean} editing Whether the destination already exists.
      * @param {boolean} passwordProtected Whether the destination currently requires a password.
+     * @param {string[]} omittedLayers Previously published layers missing from the current editor after loading.
      * @return {Promise<import("./sharing-dialogs.js").SharingDecision>} Access confirmation, undefined for unchanged
      * public access, or null on cancel.
      * @throws {Error} If the server cannot review the datasets.
      */
-    async #reviewSharing(view, editing, passwordProtected) {
+    async #reviewSharing(view, editing, passwordProtected, omittedLayers) {
         const review = await this.publicationApi.review(view);
-        if (!review.datasets.length && !passwordProtected) return undefined;
+        if (!review.datasets.length && !passwordProtected && !omittedLayers.length) return undefined;
         return this.view.reviewMapSharing(review, editing, passwordProtected,
-            () => this.publicationApi.review(view));
+            () => this.publicationApi.review(view), omittedLayers);
     }
 
     /**
@@ -1166,7 +1173,8 @@ export class SavedMapViewController {
      * Saved Custom presentation overrides the source owner's admission default.
      * Private uploads, saved drawings and shared layers must belong to this deployment; their
      * owners enforce browser access before returning a map key.
-     * Layers removed while other sources are loading stay out of the final order.
+     * Track failed, unretained editor layers for review before saving. Layers
+     * deliberately removed during loading stay out of the final order and warning.
      *
      * @param {Object} savedMapView Validated saved-map document.
      * @param {number} restoreGeneration Current restoration generation.
@@ -1276,14 +1284,19 @@ export class SavedMapViewController {
         if (!privateStartup) {
             this.mapLegend?.restore(savedMapView.mapLegend ?? { visible: true, collapsed: false });
         }
+        this.editorOmissions = [];
         this.unavailableLayers = preparations.flatMap((result, index) => {
+            if (result.key || result.staged || result.removed) return [];
             const layer = savedMapView.layers[index];
             const keepSource = (privateStartup && layer.pinId) ||
                 (preserveProtectedSources && (layer.catalogItem || layer.temporalSource || layer.pinId));
             const added = visitor && index < visitor.addedCount;
-            return !result.key && !result.staged && !result.removed && (keepSource || (privateStartup && layer.catalogItem) || added || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId)
-                ? [{index, layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
-                    published: Boolean(visitor && !added)}] : [];
+            if (keepSource || (privateStartup && layer.catalogItem) || added || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId) {
+                return [{index, layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
+                    published: Boolean(visitor && !added)}];
+            }
+            if (this.editPublishedMap) this.editorOmissions.push(`Layer ${index + 1} · ${unavailableLayerLabel(layer)}`);
+            return [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
         const details = [
