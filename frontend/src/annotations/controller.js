@@ -366,10 +366,12 @@ export class AnnotationController {
     /** Save a personal copy and the reopened contribution in one device transaction.
      * Keep the attached layer's identity, style and filter. Only its own polygons
      * are editable, so the copy never includes the read-only display collections.
+     * Queue ordinary saves until they can capture the committed drawings, or
+     * the unchanged originals if the transaction fails.
      * @param {string} id Attached drawing to recover.
      * @param {Object} collection Latest authorized GeoJSON for this contributor.
      * @param {()=>boolean} isCurrent Whether the session and saved contribution still match.
-     * @return {Promise<void>} Completion after both versions are saved and the map is refreshed.
+     * @return {Promise<void>} Completion after recovery, map refresh and any queued saves.
      * @throws {Error} If editing, a stale request, invalid polygons or storage prevents recovery.
      */
     async recoverSharedContribution(id, collection, isCurrent) {
@@ -378,8 +380,8 @@ export class AnnotationController {
         const layer = this.model.layer(id);
         /** @return {boolean} Whether the original contribution is still attached and safe to replace. */
         const current = () => isCurrent() && this.isLayerOnMap(id) && this.shared.get(id)?.canContribute &&
-            !this.model.draft && !this.review && !this.saving && this.model.layers.includes(layer);
-        if (!current()) throw new Error("The drawing changed. Check the layer and try again.");
+            !this.model.draft && !this.review && !this.pendingSave && this.model.layers.includes(layer);
+        if (this.savePromise || !current()) throw new Error("The drawing changed. Check the layer and try again.");
         const imported = parseAnnotationGeoJSON(JSON.stringify(collection));
         const staged = new AnnotationModel(this.model.document().layers, this.model.newId);
         const shared = staged.layer(id);
@@ -395,17 +397,27 @@ export class AnnotationController {
             style: structuredClone(shared.style), opacity: shared.opacity });
         shared.polygons = imported.polygons.map(polygon => ({...polygon, id: this.model.newId()}));
         const document = staged.document();
-        await this.storage.save(document, this.resetDrawings, current);
-        this.publishSavedDrawings(document);
-        this.model.layers.unshift(copy);
-        layer.polygons = shared.polygons;
-        if (this.model.deleted?.layerId === id) {
-            this.model.deleted = null;
-            this.undoButton.hidden = true;
+        const queuedSaves = Promise.withResolvers();
+        this.savePromise = queuedSaves.promise;
+        try {
+            await this.storage.save(document, this.resetDrawings, current);
+            this.publishSavedDrawings(document);
+            this.model.layers.unshift(copy);
+            layer.polygons = shared.polygons;
+            if (this.model.deleted?.layerId === id) {
+                this.model.deleted = null;
+                this.undoButton.hidden = true;
+            }
+            if (this.layers.has(id)) this.refreshLayer(id);
+            this.showDrawingLayers();
+            this.onCommittedChange?.();
+        } finally {
+            // Only the recovery caller receives a transaction failure. Other callers
+            // wait for their own changes to reach the ordinary device save loop.
+            this.savePromise = null;
+            queuedSaves.resolve(this.pendingSave ? this.save() : undefined);
+            await queuedSaves.promise;
         }
-        if (this.layers.has(id)) this.refreshLayer(id);
-        this.showDrawingLayers();
-        this.onCommittedChange?.();
     }
 
     /**
