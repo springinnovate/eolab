@@ -93,6 +93,50 @@ test("membership loading reports empty and failed requests without attaching lay
     } finally { controller.destroy(); }
 });
 
+test("Add and Join recover only this contributor's pending removal and keep unsent edits", async () => {
+    for (const mode of ["add", "join"]) {
+        const writes = [];
+        const { controller, local } = setup(async (_path, method, body) => {
+            if (method === "PUT") { writes.push(body); return {revision: 3}; }
+            return snapshot();
+        });
+        bind(controller);
+        controller.bindings.get("local").revision = 2;
+        const restored = [];
+        controller.restoreLayer = async id => {
+            restored.push(id);
+            local.push({id, collection: {type: "FeatureCollection", name: "Watersheds",
+                features: [{properties: {name: "Pending edits"}}]}});
+            return true;
+        };
+        try {
+            if (mode === "add") await controller.addJoinedLayer({id: ID, joinCode: "ABCDEFGH"});
+            else await controller.connect("join", "ABCDEFGH", "Rich");
+            assert.deepEqual(restored, ["local"]);
+            assert.deepEqual(local.map(layer => layer.id), ["local"]);
+            assert.equal(writes[0].revision, 2);
+            assert.equal(writes[0].collection.features[0].properties.name, "Pending edits");
+        } finally { controller.destroy(); }
+    }
+});
+
+test("a visitor or another contributor cannot recover this browser's removed contribution", async () => {
+    for (const contributorId of [null, "other"]) {
+        const {controller, local} = setup(async (_path, method) =>
+            method === "PUT" ? {revision: 1} : {...snapshot(), contributorId});
+        bind(controller);
+        const restored = [];
+        controller.restoreLayer = async id => { restored.push(id); return true; };
+        try {
+            const id = await controller.openMapReference({id: ID, joinCode: "ABCDEFGH"});
+            assert.deepEqual(restored, []);
+            assert.equal(id, local[0].id);
+            assert.notEqual(id, "local");
+            assert.deepEqual(local[0].collection.features, []);
+        } finally { controller.destroy(); }
+    }
+});
+
 test("renaming uses the existing profile endpoint and preserves membership and polygons", async () => {
     const metadata = snapshot(); const calls = [];
     const { controller, local, events } = setup(async (path, method, body) => {
