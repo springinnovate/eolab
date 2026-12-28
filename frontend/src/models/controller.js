@@ -6,6 +6,7 @@ import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js
 import { ProcessingRequestError } from "../processing/api.js";
 import { createModelDraft, captureModelSubmission, modelRunNameError, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, isRunRasterAvailable, getModelRasterFields, getModelRasterSources, isModelSpatialInput } from "./inputs.js";
 import { getTemporalStatistics, temporalDatasetKey } from "./temporal-inputs.js";
+import { rasterInputName } from "./raster-input.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { eligibleVectorSources } from "./vector-input.js";
 import { snapTemporalHour } from "../temporal-period.js";
@@ -840,6 +841,7 @@ export class ModelsController {
     }
 
     /** Offer each raster once and count it as visible when any map copy is visible.
+     * Name time series by dataset, including map aliases but excluding the displayed observation.
      * Number identical names by original identity so reordering the map preserves the choices.
      * A restored layer can precede its run's history page. When the run is known,
      * use its status and expiry without adding its other files to the picker.
@@ -872,7 +874,13 @@ export class ModelsController {
             rasters.set(key, {...source, label: source.sourceName || mapNames[0], visible: visibleCount > 0});
         }
         for (const [key, label] of getNumberedRasterLabels(rasters)) rasters.set(key, {...rasters.get(key), label});
-        return {...context, rasters: [...rasters.values()], rasterCopies};
+        const temporalDatasets = new Map();
+        for (const dataset of context.temporalDatasets ?? []) {
+            const names = [dataset.label, ...(dataset.mapNames ?? [])].sort();
+            temporalDatasets.set(temporalDatasetKey(dataset), {...dataset, label: rasterInputName(dataset, names)});
+        }
+        for (const [key, label] of getNumberedRasterLabels(temporalDatasets)) temporalDatasets.get(key).label = label;
+        return {...context, rasters: [...rasters.values()], rasterCopies, temporalDatasets: [...temporalDatasets.values()]};
     }
 
     /** Look up current input names for calculation settings in run and layer details.
