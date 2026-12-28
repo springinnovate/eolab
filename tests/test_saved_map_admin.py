@@ -48,6 +48,17 @@ def test_map_management_requires_admin_and_same_origin(
         {"X-EOLab-Admin": "1", "Sec-Fetch-Site": "cross-site"},
     ):
         assert client.request(method, url, headers=headers).status_code == 403
+    if suffix != "/password":
+        for params in (
+            {},
+            {"revision": 1},
+            {"editLinkRevision": 1},
+            {"revision": 1, "editLinkRevision": 0},
+        ):
+            response = client.request(
+                method, url, headers={"X-EOLab-Admin": "1"}, params=params
+            )
+            assert response.status_code == 422
     disabled = FastAPI()
     disabled.include_router(create_saved_maps_admin_router(SavedMapStore(), ""))
     assert (
