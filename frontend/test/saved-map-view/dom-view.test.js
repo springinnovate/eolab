@@ -274,8 +274,13 @@ test("published-map editing shows fixed URL, explicit save, busy state and retai
   assert.equal(el("cancel").hidden, true);
   assert.equal(el("edit-title").disabled, true);
   assert.equal(controls.disabled, true);
-  view.showPublishedMapEditStatus("Save failed");
+  const editorStatus = el("edit-status");
+  let revealed = false;
+  editorStatus.focus = () => { view.document.activeElement = editorStatus; };
+  editorStatus.scrollIntoView = () => { revealed = !el("cancel").hidden; };
+  view.showPublishedMapEditStatus("Save failed", { focus: true });
   view.setPublishedMapBusy(false);
+  assert.equal(revealed, true, "reveal the full outcome after the editor actions return to their final positions");
   assert.equal(el("delete").disabled, false);
   assert.equal(el("edit-title").value, "New title");
   assert.equal(controls.disabled, false);

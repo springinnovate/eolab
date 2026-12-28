@@ -436,7 +436,8 @@ export class SavedMapViewController {
     /**
      * Save changes at the existing map URL and show newly shared pins in the editor.
      * Confirm any password removal before saving. Cancellation or failure preserves
-     * the draft and revision. This operation does not write shared polygons.
+     * the draft and revision. Focus the outcome even after a save from the title
+     * field at the top of the editor. This operation does not write shared polygons.
      * @param {{title:string,subtitle:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
      * Updated headings, visitor choices and any private pin IDs to publish.
      * @return {Promise<void>} Completion after saved confirmation or an actionable error.
@@ -460,7 +461,7 @@ export class SavedMapViewController {
             });
             this.#applySavedRevision(saved, view, choices);
         } catch (error) {
-            this.view.showPublishedMapEditStatus(asError(error).message);
+            this.view.showPublishedMapEditStatus(asError(error).message, { focus: true });
         } finally {
             this.view.setPublishedMapBusy(false);
             this.#setBusy(false);
@@ -490,7 +491,7 @@ export class SavedMapViewController {
         this.editPasswordProtected = saved.passwordProtected;
         this.applyMapHeading(saved.title, saved.subtitle);
         this.view.showPublishedMapEditor(saved, true, this.editorModelRequest);
-        this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.");
+        this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.", { focus: true });
     }
 
     /**
