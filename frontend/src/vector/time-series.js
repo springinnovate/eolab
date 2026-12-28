@@ -213,7 +213,6 @@ export class VectorTimeSeriesController {
         // In the narrower comparison dock, the source and axis labels use an extra row each.
         this.shortWindow = documentContext.defaultView?.matchMedia?.(
             "(height < 720px), (width < 1280px) and (height < 768px)");
-        this.shortWindow?.addEventListener("change", () => this.render(), {signal});
         this.heading = element("heading");
         this.context = element("context");
         this.source = element("source");
@@ -258,6 +257,9 @@ export class VectorTimeSeriesController {
         this.display = null;
 
         this.plotPanel = new VectorPlotPanel(documentContext, "vector-time-series", () => this.render());
+        this.shortWindow?.addEventListener("change", () => {
+            if (this.plotPanel.values.hidden) this.render();
+        }, {signal});
         this.plots = new ComparisonPlotsView({documentContext, host:this.plotPanel.plot, describeStatisticsSource,
             onSelect:(index, field) => this.#select(index, field), onZoom:() => this.#zoom()});
         this.values = new ComparisonValues(documentContext, (index, field) => this.#select(index, field), () => {

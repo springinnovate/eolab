@@ -270,8 +270,16 @@ test("Add matches extends the chosen Y fields and each field height survives cha
   assert.match(compact,/ 224$/, "the default plot fits the short dock");
   assert.equal(compareCard(doc,"areaForest").querySelectorAll("input").find(input=>input.type==="range").value,"224");
   assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),wetland);
-  control("values-button").click(); control("plot-button").click();
+  control("values-button").click();
+  control("table-body").children[0].querySelector("button").focus();
+  shortWindow.matches = false;
+  shortWindow.dispatchEvent(new Event("change"));
+  assert.ok(control("table-body").contains(doc.activeElement), "resizing keeps focus on the feature in the table");
+  control("plot-button").click();
+  assert.equal(compareChart(doc,"areaForest").getAttribute("viewBox"),before);
   assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),wetland);
+  shortWindow.matches = true;
+  shortWindow.dispatchEvent(new Event("change"));
   setComparisonY(doc,"areaForest"); setComparisonY(doc,"areaForest","areaWetland");
   assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),wetland);
   compareCard(doc,"areaWetland").querySelectorAll("button").find(b=>b.textContent==="Reset height").click();
