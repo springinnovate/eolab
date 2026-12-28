@@ -726,7 +726,7 @@ export class AnnotationController {
         };
         if (layer.drawingSource) controls.setDrawingSource(layer.drawingSource.canEdit);
         return {source: {key, ...drawingLayerNames(layer), workspaceBinding: layer.workspaceBinding,
-            isCustom: true, visible: layer.visible, opacity: layer.opacity}, adapter};
+            isCustom: true, visible: layer.visible, opacity: layer.opacity, legendIncluded: layer.legendIncluded}, adapter};
     }
 
     /** Describe the layer's polygon colors for the neutral Map layers legend.
@@ -1327,7 +1327,8 @@ export class AnnotationController {
     }
 
     /**
-     * Remember annotation positions in the full stack, including hidden Catalog layers.
+     * Remember drawing positions in the full stack and legend choices for bound views.
+     * Both come from map snapshots even when the workspace itself is not saved.
      * Ignore intermediate positions during Undo reset. At startup, only an explicit
      * reorder can replace the device's saved positions before all layers are loaded.
      * @param {Object[]} snapshots Complete top-first map-layer snapshots.
@@ -1343,6 +1344,10 @@ export class AnnotationController {
             const position = positions.get(`local:annotation:${layer.id}`);
             if (position === undefined) continue;
             if (position !== layer.position) { layer.position = position; changed = true; }
+            if (layer.workspaceBinding && layer.legendIncluded !== snapshots[position].legendIncluded) {
+                layer.legendIncluded = snapshots[position].legendIncluded;
+                changed = true;
+            }
         }
         if (changed) {
             this.model.layers = order;
@@ -1556,7 +1561,10 @@ export class AnnotationController {
             name: definition.customName, visible: definition.visible, opacity: definition.opacity, style: definition.appearance,
         });
         layer.filter = annotationFilterRules(definition.filter ?? layer.filter);
-        if (definition.workspaceBinding) layer.workspaceBinding = definition.workspaceBinding;
+        if (definition.workspaceBinding) {
+            layer.workspaceBinding = definition.workspaceBinding;
+            layer.legendIncluded = definition.legendIncluded !== false;
+        }
         /** Apply the authorized revision only after every view is ready. @return {void}
          * @throws {Error} If an edit, a newer revision or storage limits prevent the update.
          */

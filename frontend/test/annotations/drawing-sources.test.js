@@ -412,7 +412,7 @@ test("reopening uses latest polygons in independent views while preserving IDs a
     const h = fixture(); await h.controller.ensureDrawingSource(h.key);
     h.server.record.revision = 2;
     h.server.record.collection.features[0].properties.note = "Changed remotely";
-    const view = definition(h);
+    const view = {...definition(h), workspaceBinding: "survey:parcels", legendIncluded: false};
     view.filter = {enabled: true, match: "all", rules: [{field: "note", operator: "eq", value: "Changed remotely"}]};
     const key = await restoreDrawing(h.controller, view, () => true);
     assert.notEqual(key, h.key);
@@ -423,6 +423,9 @@ test("reopening uses latest polygons in independent views while preserving IDs a
     assert.deepEqual(h.layer.filter.rules, []);
     assert.equal(restored.filter.enabled, true);
     assert.equal(restored.name, "Independent view");
+    const [device] = readAnnotationLayers(h.saved.at(-1));
+    assert.equal(device.workspaceBinding, view.workspaceBinding);
+    assert.equal(device.legendIncluded, false);
     assert.doesNotThrow(() => readAnnotationLayers(h.controller.model.document()));
     restored.polygons[0].note = "Changed in this view";
     await h.controller.save();

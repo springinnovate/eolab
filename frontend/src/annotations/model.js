@@ -10,7 +10,7 @@ import { EMPTY_VECTOR_FILTER } from "../vector/filter.js";
  * @typedef {{id:string,revision:number,canEdit:boolean,pending:boolean,sourceName:string}} DrawingSourceBinding
  * A personal copy's optional recoveryId identifies the recovery that saved it on this device.
  * A linked view's workspaceBinding identifies its saved definition even when the map itself is not remembered.
- * @typedef {{id:string,name:string,originalName?:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean,recoveryId?:string,workspaceBinding?:string}} AnnotationLayer
+ * @typedef {{id:string,name:string,originalName?:string,position:number,visible:boolean,opacity:number,style:AnnotationStyle,filter:Object,polygons:AnnotationPolygon[],drawingSource?:DrawingSourceBinding,offMap?:boolean,recoveryId?:string,workspaceBinding?:string,legendIncluded?:boolean}} AnnotationLayer
  * @typedef {{version:1,layers:AnnotationLayer[]}} AnnotationDocument
  * @typedef {{layerId:string,polygon:AnnotationPolygon,isNew:boolean,review?:boolean}} PolygonDraft
  */
@@ -73,6 +73,7 @@ export function readAnnotationLayers(document, onFilterCleared = () => {}) {
         if (layer.offMap !== undefined && typeof layer.offMap !== "boolean") throw new Error("Saved drawing visibility is invalid.");
         if (layer.recoveryId !== undefined) requireText(layer.recoveryId, 100, false);
         if (layer.workspaceBinding !== undefined) requireText(layer.workspaceBinding, 100, false);
+        if (layer.legendIncluded !== undefined && typeof layer.legendIncluded !== "boolean") throw new Error("Saved drawing legend setting is invalid.");
         layer.style = validateAnnotationStyle(layer.style);
         if (layer.drawingSource !== undefined) {
             const source = layer.drawingSource;

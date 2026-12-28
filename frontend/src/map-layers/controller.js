@@ -229,7 +229,7 @@ export class MapLayerController {
      * createState, createLayer and snapshot, plus optional lifecycle callbacks.
      * Providing sourceName enables the standard name editor, preserving custom names
      * when the owner later updates its source name.
-     * @param {{key:string,label:string,isCustom?:boolean,isDuplicate?:boolean,sourceName?:string,nameSuffix?:string,customName?:string|null,group?:Object,visible?:boolean,opacity?:number,publication?:Object,canAddView?:boolean,workspaceBinding?:string}} source Local presentation and optional publication. A nameSuffix keeps selection details visible after renaming. canAddView opts into independent restoration of the same source. isCustom defaults to true for owner-created layers. Temporal Catalog owners explicitly supply false.
+     * @param {{key:string,label:string,isCustom?:boolean,isDuplicate?:boolean,sourceName?:string,nameSuffix?:string,customName?:string|null,group?:Object,visible?:boolean,opacity?:number,publication?:Object,canAddView?:boolean,workspaceBinding?:string,legendIncluded?:boolean}} source Local presentation and optional publication. A nameSuffix keeps selection details visible after renaming. canAddView opts into independent restoration of the same source. isCustom defaults to true for owner-created layers. Temporal Catalog owners explicitly supply false.
      * @param {Object} adapter Owner's rendering and presentation methods.
      * @return {Object} Retained record.
      * @throws {Error} If the identity is duplicated or construction fails.
@@ -297,6 +297,7 @@ export class MapLayerController {
                 entry.label = (entry.customName ?? entry.sourceName) + (entry.nameSuffix ?? "");
             }
             if (source.group) entry.group = source.group;
+            entry.legendIncluded = source.legendIncluded !== false;
             stack.setVisible(entry.key, source.visible ?? true);
             stack.setOpacity(entry.key, source.opacity ?? 1);
             record.state = adapter.createState({entry, source, publication: record.publication});
