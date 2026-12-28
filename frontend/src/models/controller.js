@@ -707,7 +707,7 @@ export class ModelsController {
                 } else {
                     const kinds = input.areaMode === "samplingArea" ? ["selectedArea", "samplingBox"] : ["polygonArea"];
                     if (!kinds.includes(context.area?.kind)) throw new Error(input.areaMode === "samplingArea"
-                        ? "Choose Histogram on the toolbar. Click the map to set the box, then choose Tools → Resume tool setup. If Histogram is unavailable, choose another area."
+                        ? "Open Histogram on the toolbar and choose Sampling box. Click the map to set the box, then choose Tools → Resume tool setup. If Histogram is unavailable, choose another area."
                         : "Choose a drawing on the map for this analysis.");
                     input.area = modelAreaInput(context.area);
                     input.areaDescription = input.areaMode === "samplingArea" ? "Sampling box" : "Drawn polygons";
