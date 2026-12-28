@@ -31,25 +31,28 @@ export class IncompatibleSavedMap extends SavedMapViewValidationError {}
  * Build and validate one canonical portable map document.
  *
  * @param {Object} candidate Complete saved-map fields.
+ * @param {{privateWorkspace?:boolean}} [options] Allow device-only bindings for the personal workspace.
  * @return {Readonly<Object>} Frozen canonical document.
+ * @throws {SavedMapViewValidationError} If the document includes unsupported settings.
  */
-export function createSavedMapView(candidate) {
+export function createSavedMapView(candidate, options) {
     return validateSavedMapView({
         format: SAVED_MAP_VIEW_FORMAT,
         schemaVersion: SAVED_MAP_VIEW_SCHEMA_VERSION,
         basemap: "detailed",
         ...candidate,
-    });
+    }, options);
 }
 
 /**
  * Parse one bounded JSON document from an untrusted transport.
  *
  * @param {string} serialized Candidate JSON text.
+ * @param {{privateWorkspace?:boolean}} [options] Read device-only bindings only from personal storage.
  * @return {Readonly<Object>} Frozen canonical saved-map document.
  * @throws {SavedMapViewValidationError} If size, JSON, or fields are invalid.
  */
-export function parseSavedMapView(serialized) {
+export function parseSavedMapView(serialized, options) {
     if (typeof serialized !== "string") {
         throw new SavedMapViewValidationError("Saved map content must be text.");
     }
@@ -67,7 +70,7 @@ export function parseSavedMapView(serialized) {
         );
     }
     try {
-        return validateSavedMapView(candidate);
+        return validateSavedMapView(candidate, options);
     } catch (error) {
         if (candidate?.format === SAVED_MAP_VIEW_FORMAT && error instanceof SavedMapViewValidationError) {
             throw new IncompatibleSavedMap(error.message);
@@ -98,10 +101,11 @@ export function serializeSavedMapView(savedMapView) {
  * Optional visitor choices keep their own version within saved-map version 5.
  *
  * @param {unknown} candidate Untrusted parsed value.
+ * @param {{privateWorkspace?:boolean}} [options] Accept private references on stored Catalog layers and drawings.
  * @return {Readonly<Object>} Frozen canonical document.
  * @throws {SavedMapViewValidationError} If a required setting is missing or invalid.
  */
-function validateSavedMapView(candidate) {
+function validateSavedMapView(candidate, {privateWorkspace = false} = {}) {
     requirePlainObject(candidate, "Saved map");
     if (candidate.format !== SAVED_MAP_VIEW_FORMAT) {
         throw new SavedMapViewValidationError("This content is not an EOLab saved map.");
@@ -161,13 +165,14 @@ function validateSavedMapView(candidate) {
         if (Object.hasOwn(layer, "isCustom") && typeof layer.isCustom !== "boolean") {
             throw new SavedMapViewValidationError("Custom layer presentation must be boolean.");
         }
-        if (Object.hasOwn(layer, "drawingLayerId")) {
-            return validateDrawingReference(layer);
+        if (layer.sharedAnnotation !== undefined) return validateAnnotationReference(layer);
+        // Only the private workspace carries a binding. Keep it outside the portable layer contracts.
+        const validate = Object.hasOwn(layer, "drawingLayerId") ? validateDrawingReference : validateLayer;
+        if (!privateWorkspace || !Object.hasOwn(layer, "workspaceBinding") || !(layer.drawingLayerId || layer.catalogItem)) {
+            return validate(layer);
         }
-        if (layer?.sharedAnnotation !== undefined) {
-            return validateAnnotationReference(layer);
-        }
-        return validateLayer(layer);
+        const {workspaceBinding, ...definition} = layer;
+        return Object.freeze({...validate(definition), workspaceBinding: requireBoundedString(workspaceBinding, 100, "Saved layer reference")});
     });
     const identities = new Set();
     for (const layer of layers) {
