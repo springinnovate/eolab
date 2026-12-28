@@ -18,6 +18,7 @@ import { VectorLayerBenchmarks } from "./plot-statistics.js";
  * @property {boolean} descending Whether the horizontal numeric scale runs right to left.
  * @property {boolean} connected Connect adjacent readings when X is numeric.
  * @property {number} width Width of the visible plot host in CSS pixels.
+ * @property {boolean} [compactPlot] Fit a short desktop dock unless the user resized the field.
  * @property {(observation:Observation,index:number)=>string} labelFeature Display identity of the original observation.
  * @property {(field:string)=>string} [fieldLabel] Field display name, with units when available.
  * @property {(observation:Observation,field:string,value:number|bigint)=>string} [formatValue] Display the exact Y reading and its source's unit.
@@ -28,6 +29,7 @@ import { VectorLayerBenchmarks } from "./plot-statistics.js";
  * @property {HTMLElement} title Field name and known unit.
  * @property {HTMLElement} count Current plotted/selected feature counts.
  * @property {SVGSVGElement} chart SVG of the currently rendered points.
+ * @property {(height:number)=>void} showHeight Keep the grip and slider aligned with the plotted height.
  * @property {HTMLDivElement} statistics Inline selection and whole-layer statistics.
  * @property {HTMLDivElement} meanChoices Always-visible whole-layer mean switches.
  * @property {HTMLElement} note Missing or unrepresentable data message.
@@ -181,13 +183,14 @@ export class ComparisonPlotsView {
         zoom.addEventListener("click", () => this.onZoom?.());
         summary.append(reading, zoom);
         footer.append(summary);
-        const card = {root, title, count, statistics, meanChoices, chart, note, meanNote, tooltip, plot,
-            footer, summary, reading, zoom, rendered:null, guides:null, halo:null};
-        appendPlotHeightControl(root, plot.field, this.heights.get(plot.field) ?? COMPARISON_HEIGHT.initial, height => {
-            this.heights.set(plot.field, height);
+        const showHeight = appendPlotHeightControl(root, plot.field, height => {
+            if (height === null) this.heights.delete(plot.field);
+            else this.heights.set(plot.field, height);
             this.#draw(card);
             this.#drawGuides(card);
         });
+        const card = {root, title, count, statistics, meanChoices, chart, note, meanNote, tooltip, plot,
+            footer, summary, reading, zoom, showHeight, rendered:null, guides:null, halo:null};
         root.append(footer);
         return card;
     }
@@ -237,9 +240,10 @@ export class ComparisonPlotsView {
         card.rendered = null;
         card.guides = null;
         card.halo = null;
+        const height = this.heights.get(plot.field) ?? (state.compactPlot ? COMPARISON_HEIGHT.min : COMPARISON_HEIGHT.initial);
+        card.showHeight(height);
         if (plot.finiteCount) {
             chart.removeAttribute("hidden");
-            const height = this.heights.get(plot.field) ?? COMPARISON_HEIGHT.initial;
             /** Describe exact X and Y readings and the identity selected through the mark.
              * @param {ComparisonPoint} point Feature at this shared X position.
              * @return {string} Multiline tooltip and accessible description.

@@ -46,6 +46,21 @@
   /* Let the dock scroll too when wrapped axis names would crowd out the results. */
   flex: 1 1 auto; min-height: 10rem; overflow: auto; overflow-anchor: none;
 }
+/* In a short dock, keep the field, sample count and both axes in view together. */
+#vector-time-series.compact-comparison:not([hidden]) { padding: 4px 8px; }
+#vector-time-series.compact-comparison .histogram-task-header { margin: 0; }
+.compact-comparison .comparison-origin { flex-wrap: nowrap; }
+.compact-comparison .comparison-axes { margin: 0; padding-block: 1px; }
+.compact-comparison .comparison-style { padding: 3px 0 0; }
+.compact-comparison .comparison-plot { padding-top: 3px; }
+.compact-comparison .comparison-plot-heading { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0; }
+.compact-comparison .comparison-plot-title { grid-column: 1 / -1; }
+.compact-comparison .comparison-plot-count { order: 0; }
+.compact-comparison .comparison-plot-statistics { margin: 0; }
+.compact-comparison .comparison-plot-mean-choices label { min-height: 24px; }
+#vector-time-series.compact-comparison .secondary-button {
+  min-height: 24px; padding: 2px 6px; border-radius: 2px;
+}
 .comparison-picker { width: min(19rem, calc(100vw - 16px)); }
 .comparison-picker > :is(label,strong) { display: block; font-weight: 600; }
 .comparison-picker input[type="search"], .comparison-find input {
