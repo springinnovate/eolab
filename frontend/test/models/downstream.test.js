@@ -118,6 +118,9 @@ test("raster masks have positive-cell semantics, do not follow map clicks, and r
     assert.equal(masks.length, 2);
     assert.equal(masks[0].textContent, "North, North outline · Mask (2) · Raster mask");
     assert.equal(masks[1].textContent, "South, South outline · Mask (1) · Raster mask");
+    const values = h.view.setup.inputs.people.source;
+    assert.deepEqual(values.querySelectorAll("option").filter(option => option.parentElement.label === "Your uploads")
+        .map(option => option.textContent), ["North, North outline · Mask (2)", "South, South outline · Mask (1)"]);
     start.source.value = masks[1].value;
     start.source.dispatchEvent(new Event("change"));
     assert.equal(captureModelSubmission(h.controller.state.draft, "south").inputs.start.source.uploadId, south.uploadId);
@@ -132,6 +135,7 @@ test("raster masks have positive-cell semantics, do not follow map clicks, and r
     assert.equal(h.doc.activeElement, start.source);
     assert.equal(start.source.value, masks[0].value);
     assert.equal(start.rasterReason.textContent, "Mask (2) · 2 on map · 0 visible · North, North outline");
+    assert.ok(values.querySelectorAll("option").some(option => option.textContent === "North, North outline · Mask (2) (hidden on map)"));
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "hidden-mask").inputs, uploaded.inputs);
     h.context.rasters.reverse();
     h.context.rasters.splice(1, 4,

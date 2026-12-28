@@ -6,10 +6,12 @@
  * @param {(block:string)=>Promise<string|null>} unlock Return guidance for unconfirmed access, or null after refreshing.
  * @param {string} [action] Requested use in the message to the administrator.
  * @param {string} [title] Disclosure label.
+ * @param {string} [datasetName] Catalog name for key requests when the displayed name includes map aliases.
  * @returns {{panel:HTMLDetailsElement, label:HTMLElement, instructions:HTMLElement, entry:HTMLFormElement, field:HTMLTextAreaElement,
- * message:HTMLElement}} Result controls and status for reporting the server's access decision.
+ * message:HTMLElement, setTarget:(displayName:string,heading:string,requestName?:string)=>void}} Result controls, status
+ * and a way to refresh the displayed name without clearing a key in progress.
  */
-export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "view", title = "Enter access key") {
+export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "view", title = "Enter access key", datasetName = name) {
     const label = doc.createElement("div");
     label.className = "catalog-result-context catalog-key-context";
     const message = doc.createElement("span");
@@ -33,7 +35,6 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "vie
     const recipient = doc.createElement("p");
     recipient.textContent = "Ask your catalog administrator for access.";
     const request = doc.createElement("p");
-    request.textContent = "Could you send me a catalog key to " + action + " “" + name + "”?";
     const copy = doc.createElement("button");
     copy.type = "button";
     copy.className = "catalog-key-link";
@@ -61,7 +62,6 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "vie
     field.spellcheck = false;
     field.setAttribute("autocapitalize", "off");
     field.placeholder = "Access key";
-    field.setAttribute("aria-label", "Access key for " + name);
     field.setAttribute("aria-describedby", message.id);
     const submit = doc.createElement("button");
     submit.type = "submit";
@@ -99,8 +99,20 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "vie
     const panel = doc.createElement("details");
     panel.className = "catalog-key-panel";
     const summary = doc.createElement("summary");
-    summary.textContent = title;
-    summary.setAttribute("aria-label", title.includes(name) ? title : title + " for " + name);
+    /** Keep the prompt and accessible names in sync while someone types a key.
+     * @param {string} displayName Current name in the picker.
+     * @param {string} heading Visible prompt.
+     * @param {string} [requestName] Original dataset name for a request to the administrator.
+     * @return {void}
+     */
+    function setTarget(displayName, heading, requestName = displayName) {
+        summary.textContent = heading;
+        summary.setAttribute("aria-label", heading.includes(displayName) ? heading : heading + " for " + displayName);
+        field.setAttribute("aria-label", "Access key for " + displayName);
+        request.textContent = "Could you send me a catalog key to " + action + " “" + requestName + "”?";
+        receipt.textContent = "";
+    }
+    setTarget(name, title, datasetName);
     panel.append(summary, label, instructions, entry);
     panel.addEventListener("keydown", event => {
         if (event.key !== "Escape" || event.isComposing || !panel.open) return;
@@ -109,7 +121,7 @@ export function createCatalogResultKeyEntry(doc, id, name, unlock, action = "vie
         panel.open = false;
         summary.focus();
     });
-    return {panel, label, instructions, entry, field, message};
+    return {panel, label, instructions, entry, field, message, setTarget};
 }
 
 /** Supply Catalog key and retry controls without passing credentials into a calculation draft.
@@ -137,17 +149,23 @@ export function createAnalysisAccessControls(doc, id, unlock, retry) {
      * @returns {void}
      */
     function update(sources) {
+        const previous = current;
         current = sources;
         const failed = [...sources.values()].some(source => source.analysisCheckFailed);
         const checking = [...sources.values()].some(source => source.analysisAccessPending);
         retryButton.hidden = !failed;
-        if (checking || failed || !sources.has(outcomeKey)) {
+        if (checking || failed || !sources.has(outcomeKey) || previous?.get(outcomeKey)?.label !== sources.get(outcomeKey)?.label) {
             outcomeKey = null;
             status.textContent = failed ? "Couldn’t check analysis access." : checking ? "Checking analysis access…" : "";
         }
         for (const [key, entry] of entries) {
             const source = sources.get(key);
-            if (source?.analysisKeyRequired || (source?.analysisAccessPending && entry.panel.open && !entry.field.readOnly)) continue;
+            if (source?.analysisKeyRequired || (source?.analysisAccessPending && entry.panel.open && !entry.field.readOnly)) {
+                if (source.label !== previous.get(key)?.label) {
+                    entry.setTarget(source.label, "Enter analysis key · " + source.label, source.sourceName);
+                }
+                continue;
+            }
             if (entry.panel.contains(doc.activeElement)) status.focus({preventScroll: true});
             entry.panel.remove();
             entries.delete(key);
@@ -170,7 +188,7 @@ export function createAnalysisAccessControls(doc, id, unlock, retry) {
                     next.field.focus({preventScroll: true});
                 }
                 return null;
-            }, "analyze", "Enter analysis key · " + source.label);
+            }, "analyze", "Enter analysis key · " + source.label, source.sourceName);
             entries.set(key, entry);
             element.append(entry.panel);
         }

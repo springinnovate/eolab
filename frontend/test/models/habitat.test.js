@@ -444,6 +444,11 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     assert.equal(choices.length, 2);
     assert.equal(choices[0].textContent, "North, North copy · Mask (2) · Raster mask");
     assert.equal(choices[1].textContent, "South, South copy · Mask (1) · Raster mask");
+    const {stack, habitat_mask: output} = h.view.setup.inputs;
+    for (const field of [output, stack.predictors[0], stack.responses[0]]) {
+        assert.deepEqual(field.source.querySelectorAll("option").filter(option => option.parentElement.label === "Your uploads")
+            .map(option => option.textContent), ["North, North copy · Mask (2)", "South, South copy · Mask (1)"]);
+    }
     edit(controls.source, choices[1].value);
     assert.equal(controls.rasterReason.textContent, "Mask (1) · 2 on map · 1 visible · South, South copy");
     assert.ok(controls.source.getAttribute("aria-describedby").split(" ").includes(controls.rasterReason.id));
