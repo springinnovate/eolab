@@ -165,10 +165,12 @@ test("one-time edit links stay in the dialog and closing returns focus to the sa
 
 test("AskEO-only issuance needs no folder and a rejected refresh cannot hide the issued key", async () => {
     let issued = false;
+    const key = {id: "497e5bc2-28da-4414-afed-8a07b4508c16", recipient: "Team", group_name: null,
+        ask_enabled: true, issued_at: date, expires_at: null, revoked_at: null, active: true};
     const {get, calls} = await page("/admin-eolab#keys", (url, options) => {
         if (options.method === "POST") {
             issued = true;
-            return Response.json({block: "sample-key"});
+            return Response.json({key, block: "sample-key"});
         }
         return url === keys && issued ? Response.json({}, {status: 503}) : Response.json([]);
     });
@@ -182,6 +184,11 @@ test("AskEO-only issuance needs no folder and a rejected refresh cannot hide the
         recipient: "Team", group_name: null, ask_enabled: true, expires_at: null,
     });
     assert.equal(get("credential-value").value, "sample-key");
+    const delivery = get("dialog-description").textContent;
+    assert.ok(delivery.toLowerCase().includes(key.id.slice(0, 8)));
+    assert.match(delivery, /Team/);
+    assert.match(delivery, /AskEO/);
+    assert.match(delivery, /No expiration/);
     get("dismiss").click();
     assert.equal(get("credential-value").value, "");
     assert.match(get("list-status").textContent, /Issued a key for Team/);
@@ -236,6 +243,47 @@ test("key expiry rejects a skipped hour and identifies the chosen occurrence of 
     assert.ok(late.querySelector("small").textContent.includes(secondOffset));
     late.querySelector("button").click();
     assert.ok(get("dialog-description").textContent.includes(secondOffset));
+});
+
+test("matching recipients and grant times stay distinct through key replacement and revocation", async () => {
+    const expires = "2031-09-01T00:00:00Z";
+    const grants = ["c", "d"].map(suffix => ({
+        id: "70d8bbbf-fca5-4efd-8d3f-35343770cd7" + suffix, recipient: "Team", group_name: "grove",
+        ask_enabled: true, issued_at: date, expires_at: expires, revoked_at: null, active: true,
+    }));
+    const replacement = {...grants[0], id: "cb856b8b-e6b8-4e50-9913-12824e17fd11"};
+    const {get, calls} = await page("/admin-eolab#keys", (url, options) => {
+        if (options.method === "POST") return Response.json({key: replacement, block: "one-time-value"});
+        return Response.json(url === keys ? grants : []);
+    });
+    const buttons = get("rows").querySelectorAll("button");
+    assert.notEqual(buttons[0].getAttribute("aria-label"), buttons[1].getAttribute("aria-label"));
+    for (const [index, action] of ["Revoke key", "Replace key"].entries()) {
+        const id = grants[index].id;
+        assert.ok(buttons[index].getAttribute("aria-label").toLowerCase().includes(id));
+        buttons[index].click();
+        assert.ok(get("dialog-description").textContent.toLowerCase().includes(id));
+        get("record-actions").querySelectorAll("button").find(b => b.textContent === action).click();
+        const warning = get("dialog-description").textContent;
+        assert.ok(warning.toLowerCase().includes(id));
+        assert.match(warning, /Team/);
+        assert.match(warning, /grove/);
+        assert.match(warning, /AskEO/);
+        assert.match(warning, /Expires/);
+        assert.match(warning, /every browser|all browsers/);
+        if (index === 0) get("dismiss").click();
+        else get("confirm").onclick();
+    }
+    await setImmediate();
+    assert.deepEqual(calls.filter(c => c.method !== "GET").map(c => c.url), [keys + "/" + grants[1].id + "/replace"]);
+    const delivery = get("dialog-description").textContent;
+    assert.ok(delivery.toLowerCase().includes(replacement.id.slice(0, 8)));
+    assert.match(delivery, /Team/);
+    assert.match(delivery, /grove/);
+    assert.match(delivery, /AskEO/);
+    assert.match(delivery, /Expires/);
+    assert.equal(get("credential-value").value, "one-time-value");
+    assert.ok(get("rows").querySelectorAll("button").every(button => !button.getAttribute("aria-label").includes("one-time-value")));
 });
 
 test("a late folder lookup cannot replace the options in a reopened issue form", async () => {
