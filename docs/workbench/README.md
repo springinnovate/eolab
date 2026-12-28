@@ -29,13 +29,17 @@ The **Checks and limits** column identifies which results came from live CMIP6 d
 
 ### Stage 4 review
 
-**19 of 22 Stage 4 tasks** have passed representative checks on the [merged workbench](https://github.com/springinnovate/eolab/commit/9e2f63bce6b8590005bd1f660d949b230fb1c727). Chrome checked Compare features (D6.1), Feature plot (D7.1), Basin profile (D7.2) and drawing (E2.1). Finding Point 65 across two copies returned the two matching records with measurements of 32 and 40 years. At 960 × 600 the drawing editor left 716 pixels for the map. Cancelling restored the field statistics. Narrow comparison headings still split some words ([#2782](https://github.com/springinnovate/eolab/issues/2782)).
+**22 of 22 Stage 4 tasks** have passed representative checks across the reviewed builds. The [merged workbench at a6cef24c](https://github.com/springinnovate/eolab/commit/a6cef24cc8de90348ef5bb1b1e4594e24c880619) accounts for 20. The [combined preview at 4b162e09](https://github.com/springinnovate/eolab/commit/4b162e09a455f1cecdfa657962a7291a8c0cd8f8) adds the last two checks and restores keyboard focus after category import. Include [#2717](https://github.com/springinnovate/eolab/pull/2717), [#2759](https://github.com/springinnovate/eolab/pull/2759) and [#2808](https://github.com/springinnovate/eolab/pull/2808) to reproduce all three results.
 
-Three checks remain open on that revision.
+| Task | How to repeat the check | Expected result |
+| --- | --- | --- |
+| B4.5 · Import categories | Replace categories from a CSV file and check the legend. | Focus returns to the file input. Categories named Other and No value remain distinct from the fallback entries. |
+| D3.1 · Analyze selected features | Add two copies of the same layer. Choose one, summarize a field, go Back and reorder the copies. | The layer number changes with its position. The selected features stay with the chosen copy. |
+| D6.1 · Compare features | Find Point 65 in the two copies and open the comparison table. | Both records show 32 and 40 years. At 960 × 600 ordinary words stay whole and wide tables scroll horizontally. |
+| E4.1 · Create and join shared layers | Join from a second browser. Remove the layer and add it back both during and after Undo. | The same two contributors and polygons return. Reopening alone keeps the revision and polygon IDs. |
+| E4.2 · Edit shared polygons | Save competing edits in two tabs. In **More actions**, choose **Resume sharing…** and then **Keep copy and resume**. | **Add data → Drawing layers** holds the local edits off the map. The map shows the latest shared version. Reload preserves both and the other contributor’s polygon. |
 
-- **Analyze selected features (D3.1)** still gives two basin copies identical labels. The [previous Test preview](https://github.com/springinnovate/eolab/commit/50de1995ab9a3b1a7d4b6ad345d89666cb2f9057) included [#2759](https://github.com/springinnovate/eolab/pull/2759) for those labels and [#2717](https://github.com/springinnovate/eolab/pull/2717) for category import focus. Both are absent from the merged revision above.
-- **Create and join shared layers (E4.1)** worked with two isolated browser profiles and a disposable PostgreSQL database. Recheck long names ([#2785](https://github.com/springinnovate/eolab/issues/2785)), invitation wording, membership refresh and reopening a layer before and after Undo expires.
-- **Edit shared polygons (E4.2)** preserved each contributor’s geometry and notes when the other contributor edited a polygon. Recheck keyboard focus ([#2784](https://github.com/springinnovate/eolab/issues/2784)), the polygon list after styling and recovery from failed saves. Retrying a lost reply saved the edit once. A conflicting edit from a second tab still needs a recovery choice ([#2797](https://github.com/springinnovate/eolab/issues/2797)).
+Chrome used public Test data for selections and comparisons. The tool check inspected the selected feature IDs before submission. Shared edits used isolated browser profiles with disposable PostgreSQL and controlled responses for failure cases. See **Checks and limits** for the data and revision behind each result.
 
 The Raster calculator copy-name and visibility check belongs to Stage 5 (F2.8). Use [#2667](https://github.com/springinnovate/eolab/pull/2667) when checking the bound variable across a reorder.
 
