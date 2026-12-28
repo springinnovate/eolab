@@ -8,7 +8,7 @@
  */
 
 /**
- * Offer to remember a personal edit or a visitor's first added layer. Published
+ * Explain cookies and offer to remember a personal edit or a visitor's first added layer. Published
  * links use the same decision but never restore personal map or panel settings.
  *
  * @param {Document} document Application page, for the lifetime of the map.
@@ -24,6 +24,12 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
         settings.hidden = stores === null;
         cookies.showModal();
     });
+    for (const selector of ["#settings-cookie-info", "#prompt-cookie-info"]) {
+        document.querySelector(selector).addEventListener("click", () => {
+            settings.hidden = true;
+            cookies.showModal();
+        });
+    }
     if (stores === null) return null;
 
     const browser = document.defaultView;
@@ -156,10 +162,6 @@ export function bindWorkspaceMemory(document, stores, openSettings) {
         };
     }
 
-    document.querySelector("#prompt-cookie-info").addEventListener("click", () => {
-        settings.hidden = true;
-        cookies.showModal();
-    });
     settings.addEventListener("click", () => {
         cookies.close();
         openSettings();

@@ -1103,6 +1103,7 @@
           <section id="settings-panel" role="region" aria-labelledby="settings-heading" tabindex="-1" hidden>
             <header class="map-histogram-toolbar">
               <h2 id="settings-heading">Settings</h2>
+              <button type="button" class="cookies-link" id="settings-cookie-info" aria-haspopup="dialog" aria-controls="cookie-info">How we use cookies</button>
               <button id="close-settings" class="open-view-close" type="button" aria-label="Close Settings">×</button>
             </header>
             <details id="settings-access-keys">
@@ -2662,7 +2663,7 @@
         <h2 id="cookie-heading">How we use cookies</h2>
         <section>
           <h3>Access to your work</h3>
-          <p>Opening a map sets two cookies that last a year. One identifies your browser for uploads, drawings and planning scenarios. The other identifies your private model runs and saved raster layers. EOLab renews both when you return. Saved rasters expire one year after you save them, even if you return.</p>
+          <p>Opening a map sets two cookies. One identifies your browser for uploads, drawings, planning tools and scenarios. The other identifies your private runs and saved rasters. Both renew for a year when you return. Privately saved rasters expire one year after you save them.</p>
         </section>
         <section>
           <h3>Access keys and passwords</h3>
@@ -2670,11 +2671,12 @@
         </section>
         <section>
           <h3>Your workspace</h3>
-          <p>If you turn on <strong>Remember your workspace</strong>, EOLab saves your map view, layers, styles, panel settings and the layers you add to each shared map in this browser. Turn it off in Settings to remove all these saved copies. Your open map stays as it is. Personal drawings stay on this device, including those removed from the map.</p>
+          <p><strong>Remember your workspace</strong> saves your map view, layers, styles, panel settings and additions to shared maps in this browser. Turning it off removes those saved copies. Your open map and personal drawings stay as they are.</p>
         </section>
         <section>
           <h3>Before you clear site data</h3>
-          <p>Download anything you want to keep. Clearing cookies can remove access to private uploads and runs. Clearing all site data can also delete drawings saved only in this browser.</p>
+          <p>Download what you want to keep. Clearing cookies can permanently remove your access to private work and your ability to edit shared drawings and planning tools. It leaves the server copies in place. You’ll need your access keys and map passwords again.</p>
+          <p>Clearing all site data also deletes your saved workspace and drawings stored only in this browser.</p>
         </section>
         <div class="saved-map-view-dialog-actions">
           <button type="button" class="secondary-button" id="cookie-settings">Workspace settings</button>
