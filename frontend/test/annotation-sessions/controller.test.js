@@ -365,12 +365,14 @@ test("a new color chosen during a pending request survives the older reply and r
         const first = controller.setContributorColor("local-0", "#111111");
         await new Promise(resolve => setImmediate(resolve));
         const second = controller.setContributorColor("local-0", "#222222");
+        assert.equal(events.at(-1)[2].colorStatus, "pending");
         assert.equal(JSON.parse([...stored.values()][0])[0].pendingColor, "#222222");
         release(); await Promise.all([first, second]);
         assert.equal(events.filter(e => e[0] === "display").at(-1)[2].contributors[0].color, "#222222");
         await controller.refresh();
         assert.deepEqual(sent, ["#111111", "#222222"]);
         assert.equal(JSON.parse([...stored.values()][0])[0].pendingColor, undefined);
+        assert.equal(events.filter(e => e[0] === "display").at(-1)[2].colorStatus, null);
     } finally { controller.destroy(); }
 });
 
@@ -383,6 +385,8 @@ test("an interrupted color update is retained for reload and retried without aff
         await first.controller.connect("join", "ABCDEFGH", "Rich");
         await first.controller.setContributorColor("local-0", "#123abc");
         assert.match(first.events.at(-1)[2].status, /Offline/);
+        assert.equal(first.events.at(-1)[2].colorStatus, "retrying");
+        assert.deepEqual(first.events.at(-1)[2].contributors.map(person => person.color), ["#123abc", "#FB5607"]);
         const writes = [];
         const restored = setup(async (path, method, body) => {
             if (method === "PATCH") { writes.push([path, body]); return body; }
@@ -394,6 +398,7 @@ test("an interrupted color update is retained for reload and retried without aff
             await restored.controller.start();
             assert.deepEqual(writes, [[`/${ID}/color`, { color: "#123abc" }]]);
             assert.equal(restored.events.filter(e => e[0] === "display").at(-1)[2].contributors[0].color, "#123abc");
+            assert.equal(restored.events.filter(e => e[0] === "display").at(-1)[2].colorStatus, null);
         } finally { restored.controller.destroy(); }
     } finally { first.controller.destroy(); }
 });
