@@ -1071,7 +1071,7 @@ export class ModelsView {
     }
 
     /** Present the selected Data tools page and keep the match count in the library.
-     * Update run history only while the Runs list is visible.
+     * Update run history while visible and before returning focus from its modal dialog.
      * Preserve keyboard focus on a run button when other runs are added or removed.
      * An offered retry remains visible and focusable while its request is in progress.
      * @param {Object} state Controller snapshot.
@@ -1107,7 +1107,8 @@ export class ModelsView {
         if (state.missingModels) libraryStatus = "One of this map’s data tools is unavailable.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);
-        if (state.active && state.page === "runs") this.renderRunHistory(state);
+        const closingClearDialog = this.elements["clear-dialog"].open && !state.clearRunsConfirmation;
+        if (state.page === "runs" && (state.active || closingClearDialog)) this.renderRunHistory(state);
         this.renderClearRunsDialog(state);
         this.renderSetupDecision(state);
         this.elements.yaml.hidden = !state.yaml; this.elements.yaml.textContent = state.yaml ?? "";
@@ -1197,16 +1198,17 @@ export class ModelsView {
         }
     }
 
-    /** Show the finished-run count, confirmation choices and any incomplete deletions.
-     * @param {{active:boolean,page:string,clearRunsConfirmation:import("./controller.js").FinishedRunDeletion|null}} state Current page and deletion request.
+    /** Show the finished-run count and deletion choices above the hidden history panel.
+     * Return focus to the available history control when the decision ends.
+     * @param {{page:string,clearRunsConfirmation:import("./controller.js").FinishedRunDeletion|null}} state Current page and deletion request.
      * @return {void}
      */
     renderClearRunsDialog(state) {
         const dialog = this.elements["clear-dialog"], confirmation = state.clearRunsConfirmation;
-        if (!confirmation || !state.active || state.page !== "runs") {
+        if (!confirmation || state.page !== "runs") {
             if (dialog.open) {
                 dialog.close();
-                if (state.active && state.page === "runs") {
+                if (state.page === "runs") {
                     const trigger = this.elements["clear-runs"];
                     (trigger.disabled ? this.elements.heading : trigger).focus();
                 }
