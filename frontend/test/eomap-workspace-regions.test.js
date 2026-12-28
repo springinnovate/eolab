@@ -240,6 +240,8 @@ test("the left style sheet works alongside the independently retained inspection
     const directory = requireElementRange("workspace-tool-actions");
     const retained = requireElementRange("map-inspection-tabs");
     assert.match(requireElementRange("settings-panel").source, /id="close-settings"/);
+    assert.match(requireElementRange("settings-panel").source, /id="settings-cookie-info"/);
+    assert.match(requireElementRange("settings-cookie-info").source, /aria-controls="cookie-info"/);
     const switcher = requireElementRange("open-panels");
     assert.ok(switcher.start > requireElementRange("map-tool-chooser").end && switcher.end < retained.start);
     assert.match(switcher.source, /aria-controls="open-panels-list"/);

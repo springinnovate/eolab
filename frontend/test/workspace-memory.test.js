@@ -97,6 +97,12 @@ test("only an explicit yes restores the current map and preferences across visit
     assert.equal(find("#workspace-outcome").hidden, false);
     find("#review-workspace-choice").dispatchEvent(new Event("click"));
     assert.deepEqual(opened, ["settings"]);
+    find("#settings-cookie-info").dispatchEvent(new Event("click"));
+    assert.equal(find("#cookie-info").open, true);
+    assert.equal(find("#cookie-settings").hidden, true);
+    find("#cookie-info").close();
+    assert.equal(toggle.checked, true);
+    assert.deepEqual(opened, ["settings"]);
     assert.equal(data.has("fading"), false);
     assert.equal(workspace.fading.write("custom"), true);
     const next = openTab(data);
