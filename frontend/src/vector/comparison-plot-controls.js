@@ -36,11 +36,10 @@ function anchoredDialog(trigger, name) {
 /** Add an independent drag grip and a native range control beneath one chart.
  * @param {HTMLElement} card Plot section receiving the controls.
  * @param {string} field Field used to label the controls.
- * @param {number} initialHeight Last chosen height for this field.
- * @param {(height:number)=>void} onHeight Resize the existing plot without changing its data.
- * @return {void}
+ * @param {(height:number|null)=>void} onHeight Set a manual height or pass null to resume automatic sizing.
+ * @return {(height:number)=>void} Show the rendered height on the slider and its readout.
  */
-export function appendPlotHeightControl(card, field, initialHeight, onHeight) {
+export function appendPlotHeightControl(card, field, onHeight) {
     const doc = card.ownerDocument;
     const grip = doc.createElement("button");
     grip.className = "comparison-plot-grip";
@@ -68,22 +67,15 @@ export function appendPlotHeightControl(card, field, initialHeight, onHeight) {
     strip.append(grip, panel);
     card.append(strip);
 
-    /** Synchronize both input methods and repaint only the chart they control.
+    /** Limit grip drags to the same range as the keyboard slider.
      * @param {number} height Requested SVG height in CSS pixels.
      * @return {void}
      */
     const resize = height => {
-        const value = Math.round(Math.max(COMPARISON_HEIGHT.min, Math.min(COMPARISON_HEIGHT.max, height)));
-        slider.value = String(value);
-        slider.setAttribute("aria-valuetext", value + " pixels");
-        reading.textContent = value + " px";
-        onHeight(value);
+        onHeight(Math.round(Math.max(COMPARISON_HEIGHT.min, Math.min(COMPARISON_HEIGHT.max, height))));
     };
-    slider.value = String(initialHeight);
-    slider.setAttribute("aria-valuetext", initialHeight + " pixels");
-    reading.textContent = initialHeight + " px";
     slider.addEventListener("input", () => resize(Number(slider.value)));
-    reset.addEventListener("click", () => resize(COMPARISON_HEIGHT.initial));
+    reset.addEventListener("click", () => onHeight(null));
     let drag = null;
     let suppressClick = false;
     grip.addEventListener("pointerdown", event => {
@@ -105,6 +97,11 @@ export function appendPlotHeightControl(card, field, initialHeight, onHeight) {
         if (suppressClick && (event.detail !== 0 || event.pointerType)) event.preventDefault();
         suppressClick = false;
     });
+    return height => {
+        slider.value = String(height);
+        slider.setAttribute("aria-valuetext", height + " pixels");
+        reading.textContent = height + " px";
+    };
 }
 
 /** Add a Statistics disclosure for one graph and return the inline region to mount above its SVG.

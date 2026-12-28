@@ -64,13 +64,15 @@ function observations() {
  * @param {(focus:import("../../src/vector/inspection-observation.js").VectorInspectionObservation["focus"])=>boolean}
  * [canZoom] Whether the requested feature can be fitted on the map.
  * @param {import("../../src/feature-field-formats.js").FeatureFieldFormats} [formats] Display settings for the sampled layers.
+ * @param {MediaQueryList} [shortWindow] Current desktop height category and resize events.
  * @return {{controller:VectorTimeSeriesController,documentContext:FakeRasterControlDocument,
  * visibility:{visible:boolean,moveFocus:boolean}[],presentations:({label:string,title:string}|null)[],
  * zoomRequests:import("../../src/vector/inspection-observation.js").VectorInspectionObservation["focus"][]}}
  * Test dock and its recorded interactions.
  */
-function fixture(canZoom = () => true, formats = {}) {
+function fixture(canZoom = () => true, formats = {}, shortWindow) {
   const documentContext = new FakeRasterControlDocument();
+  if (shortWindow) documentContext.defaultView.matchMedia = () => shortWindow;
   const events = new EventTarget();
   documentContext.addEventListener = events.addEventListener.bind(events);
   documentContext.removeEventListener = events.removeEventListener.bind(events);
@@ -250,7 +252,8 @@ test("two measurements share X positions and retain exact rows, distinct labels 
 });
 
 test("Add matches extends the chosen Y fields and each field height survives changes of view and field", () => {
-  const {controller,documentContext:doc} = fixture(), control=name=>compareControl(doc,name);
+  const shortWindow = Object.assign(new EventTarget(), {matches:false});
+  const {controller,documentContext:doc} = fixture(undefined, {}, shortWindow), control=name=>compareControl(doc,name);
   const rows=observations().map((o,i)=>({...o,properties:{year:[2025,2018,2018,null][i],areaForest:[9,3,0,3.25][i],areaWetland:[-6,2,null,4][i]}}));
   controller.setSample({state:"ready",message:"Ready",observations:rows}); controller.open();
   setComparisonY(doc,"year"); control("field-search").value="area"; control("field-search").dispatchEvent(new Event("input"));
@@ -261,11 +264,20 @@ test("Add matches extends the chosen Y fields and each field height survives cha
   height.value="410"; height.dispatchEvent(new Event("input"));
   const wetland=compareChart(doc,"areaWetland").getAttribute("viewBox");
   assert.match(wetland,/ 410$/); assert.equal(compareChart(doc,"areaForest").getAttribute("viewBox"),before);
+  shortWindow.matches = true;
+  shortWindow.dispatchEvent(new Event("change"));
+  const compact = compareChart(doc,"areaForest").getAttribute("viewBox");
+  assert.match(compact,/ 224$/, "the default plot fits the short dock");
+  assert.equal(compareCard(doc,"areaForest").querySelectorAll("input").find(input=>input.type==="range").value,"224");
+  assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),wetland);
   control("values-button").click(); control("plot-button").click();
   assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),wetland);
   setComparisonY(doc,"areaForest"); setComparisonY(doc,"areaForest","areaWetland");
   assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),wetland);
   compareCard(doc,"areaWetland").querySelectorAll("button").find(b=>b.textContent==="Reset height").click();
+  assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),compact);
+  shortWindow.matches = false;
+  shortWindow.dispatchEvent(new Event("change"));
   assert.equal(compareChart(doc,"areaWetland").getAttribute("viewBox"),before);
   controller.destroy();
 });
