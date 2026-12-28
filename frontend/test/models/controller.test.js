@@ -506,6 +506,11 @@ test("Raster calculator restores each saved raster by its own identity even when
     assert.equal(rows.get("a").label.textContent, "Rainfall (2)");
     assert.equal(rows.get("b").label.textContent, "Rainfall (3)");
     assert.deepEqual(capture(), calculation);
+    h.context.rasters = [first, {...first, label: "West", sourceName: "Rainfall"}, {...second, label: "West · Rainfall"}];
+    h.controller.refreshMapLayers();
+    assert.equal(rows.get("a").label.textContent, "West · Rainfall");
+    assert.equal(rows.get("b").label.textContent, "“West · Rainfall”");
+    assert.deepEqual(capture(), calculation);
     h.context.rasters = [second];
     h.controller.refreshMapLayers();
     assert.throws(capture, /Raster a is unavailable/);
@@ -607,7 +612,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
             assert.deepEqual(matches.map(button => button.value), [modelSourceKey(sources[1])], name);
             assert.ok(previewText(matches[0]).includes(sources[1].label));
             assert.ok(previewText(matches[0]).includes(name), "Show the matching name for " + name);
-            assert.match(previewText(matches[0]), /Archive, Reference · Monthly precipitation/);
+            assert.match(previewText(matches[0]), /Archive, Reference · “Monthly precipitation/);
             assert.match(previewText(matches[0]), /2 on map · 1 visible/);
         }
     };
@@ -618,7 +623,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
     june.click();
     editor.find.click();
     assert.equal(doc.activeElement, editor.find);
-    const julyName = "Archive, Reference · " + sources[1].label;
+    const julyName = `Archive, Reference · “${sources[1].label}”`;
     assert.equal(editor.rows.get("a").label.textContent, julyName);
     assert.equal(editor.grid.querySelectorAll("option").find(option => option.value === "a").textContent, "Match a · " + julyName);
     assert.equal(editor.rows.get("b").source.value, modelSourceKey(sources[0]));
@@ -653,7 +658,7 @@ test("Raster calculator assigns search results in choice order and resumes with 
     h.controller.refreshMapLayers();
     assert.equal(search("Reference").length, 0);
     assert.equal(search("Baseline")[0].disabled, false);
-    assert.equal(row.label.textContent, "Archive, Baseline · " + sources[1].label);
+    assert.equal(row.label.textContent, `Archive, Baseline · “${sources[1].label}”`);
     assert.match(row.metadata.textContent, /2 on map · 0 visible/);
     assert.deepEqual(capture(), before);
     archive.visible = true;
