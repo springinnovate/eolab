@@ -369,6 +369,8 @@ export class ModelsView {
 
     /** Build the recipe introduction, inputs and parameters, retaining their DOM identities.
      * Choice parameters preserve string values and checkboxes preserve boolean values.
+     * A cleared number is null. Unfinished numeric text stays in the control and
+     * its native NaN value blocks submission until the user finishes or clears it.
      * Registered setup integrations own any specialized input controls and readiness.
      * @param {Object} draft New draft with validated recipe settings and current parameter values.
      * @return {void}
@@ -428,8 +430,11 @@ export class ModelsView {
             if (choice) { input.required = true; this.options(input, parameter.choices, draft.parameters[name]); }
             else if (parameter.type === "summary_expression") { input.rows = 2; input.maxLength = 4096; input.spellcheck = false; }
             else { input.type = "number"; input.step = "any"; input.required = parameter.type !== "optional_number"; if (parameter.minimum != null) input.min = String(parameter.minimum); }
-            input.addEventListener(choice ? "change" : "input", () => this.handlers.onEdit({parameters: {...this.state.draft.parameters,
-                [name]: choice || parameter.type === "summary_expression" ? input.value : input.value === "" ? null : Number(input.value)}}));
+            input.addEventListener(choice ? "change" : "input", () => {
+                const value = input.type !== "number" ? input.value
+                    : input.value === "" && !input.validity.badInput ? null : input.valueAsNumber;
+                this.handlers.onEdit({parameters: {...this.state.draft.parameters, [name]: value}});
+            });
             parameters[name] = input;
             fields.append(this.field(`models-parameter-${name}`, `${parameter.label}${parameter.unit ? ` (${parameter.unit})` : ""}${parameter.type === "optional_number" ? " — optional" : ""}`, input));
             if (modelHasInput(draft.model, "mask_source") && parameter.type === "optional_number") fields.append(this.element("p", "Straight-line distance from the starting cells. Leave blank for no limit.", "models-help"));
@@ -587,7 +592,7 @@ export class ModelsView {
         return areaReady && !value.selecting && !value.filterEditing;
     }
 
-    /** Update the available comparison and inputs without replacing the field being edited.
+    /** Refresh the setup without overwriting focused fields or unfinished numbers.
      * @param {Object} state Controller snapshot.
      * @return {void}
      */
@@ -617,8 +622,9 @@ export class ModelsView {
             else if (isModelSpatialInput(input.type)) inputsReady = this.renderSpatialInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
         }
         for (const [name, input] of Object.entries(setupControls.parameters)) {
-            if (input.type === "checkbox") input.checked = draft.parameters[name];
-            else if (this.document.activeElement !== input) input.value = draft.parameters[name] ?? "";
+            const value = draft.parameters[name];
+            if (input.type === "checkbox") input.checked = value;
+            else if (this.document.activeElement !== input && !Number.isNaN(value)) input.value = value ?? "";
         }
         const supported = Object.values(draft.model.inputs).every(supportsModelInput);
         setupControls.run.disabled = state.submitting || Boolean(state.pending) || !inputsReady || !supported || !nameReady;
