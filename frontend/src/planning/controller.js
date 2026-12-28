@@ -332,11 +332,19 @@ export class PlanningController {
         } finally { if (!this.destroyed && generation === this.generation) { this.state.saving = false; this.refreshMapLayers(); } }
     }
 
-    /** Render author-owned state, keeping ordinary map settings authoritative. @return {void} */
+    /** Protect incomplete edits as well as changes to saved tool settings. An empty new form has no edits.
+     * @return {void}
+     */
     render() {
         if (this.destroyed) return;
-        try { this.state.dirty = documentFingerprint(this.buildDocument()) !== this.savedFingerprint; }
-        catch { this.state.dirty = this.state.draft !== null; }
+        const draft = this.state.draft;
+        if (!draft?.id) {
+            this.state.dirty = Boolean(draft && (draft.title || draft.aoiKey || draft.parcelKey ||
+                draft.parcelIdField || draft.interventions.length));
+        } else {
+            try { this.state.dirty = documentFingerprint(this.buildDocument()) !== this.savedFingerprint; }
+            catch { this.state.dirty = true; }
+        }
         this.view.render(this.state, this.savedLayers);
     }
 
