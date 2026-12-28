@@ -57,6 +57,21 @@ function rasterChoicesForField(sources, selected) {
     return [...sources, {...selected, available: false}];
 }
 
+/** Describe the map copies of one raster for a menu option and its help text.
+ * @param {Object|null} source Original raster choice or the current selection.
+ * @param {Map<string,{mapNames:string[],visibleCount:number}>} [rasterCopies] Sorted map names and visibility by source.
+ * @return {{names:string,description:string}|null} Alternate map names and a summary including
+ * visibility counts, or null if the raster is unavailable or has fewer than two copies.
+ * @throws {TypeError} If the source identity is invalid.
+ */
+function describeRasterCopies(source, rasterCopies) {
+    if (!source || source.available === false) return null;
+    const copies = rasterCopies?.get(modelSourceKey(source));
+    if (!copies || copies.mapNames.length < 2) return null;
+    const names = [...new Set(copies.mapNames)].filter(name => name !== source.label).join(", ");
+    return {names, description: [describeRasterVisibility(copies), names].filter(Boolean).join(" · ")};
+}
+
 /** Identify an uploaded mask even when its name is no longer available to this browser.
  * @param {Object} source Uploaded raster in the saved invocation.
  * @param {Map<string,string>} [names] Current browser-owned mask names.
@@ -483,6 +498,7 @@ export class ModelsView {
      * @param {{raster:Object|null,copiedFromRun:boolean}} value Selected raster and copied-run provenance.
      * @param {Object} state Controller snapshot supplying shared source choices.
      * @return {boolean} Whether an available raster is selected, or an optional input is unset.
+     * @throws {TypeError} If a raster identity is invalid.
      */
     renderRasterInput(controls, input, value, state) {
         const optional = input.type === "optional_raster";
@@ -495,14 +511,8 @@ export class ModelsView {
             controls.reason.textContent = value.raster.analysisRestriction ?
                 `${value.raster.analysisRestriction}. Choose another input.` : "This raster is no longer available. Choose another input.";
         } else if (value.raster) {
-            const copies = state.draft.rasterCopies?.get(modelSourceKey(value.raster));
-            const details = value.copiedFromRun ? ["From the original run"] : [];
-            if (copies?.mapNames.length > 1) {
-                details.push(describeRasterVisibility(copies));
-                const aliases = [...new Set(copies.mapNames)].filter(name => name !== value.raster.label);
-                if (aliases.length) details.push(aliases.join(", "));
-            }
-            controls.reason.textContent = details.join(" · ");
+            const copies = describeRasterCopies(value.raster, state.draft.rasterCopies);
+            controls.reason.textContent = [value.copiedFromRun && "From the original run", copies?.description].filter(Boolean).join(" · ");
         } else {
             controls.reason.textContent = optional || sources.length ? "" :
                 "Add a raster to Map layers, upload a mask or add a result from View runs.";
@@ -511,12 +521,13 @@ export class ModelsView {
         return optional && !value.raster || Boolean(value.raster) && value.raster.available !== false;
     }
 
-    /** Present ordinary spatial choices, independent of model-specific eligibility controls.
+    /** Present areas and identify raster masks by their map names before and after selection.
      * @param {Object} controls Stable controls for this spatial input.
      * @param {{type:string,label:string}} input Declared area, mask or reference input.
      * @param {Object} value This input's area, filter and selection feedback.
      * @param {Object} state Controller snapshot with source choices and result-history status.
      * @return {boolean} Whether this input has a usable area or raster mask.
+     * @throws {TypeError} If a raster identity is invalid.
      */
     renderSpatialInput(controls, input, value, state) {
         const draft = state.draft;
@@ -540,10 +551,15 @@ export class ModelsView {
         const maskRaster = value.maskRaster;
         if (usesRasterOrVector) {
             const rasters = rasterChoicesForField(draft.sources, maskRaster);
-            areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
-                label: rasterChoiceLabel(source, `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}`) +
-                    (source.available !== false && source.visible === false ? " (hidden on map)" : ""),
-                group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers", disabled: source.available === false})));
+            for (const source of rasters) {
+                const copies = describeRasterCopies(source, draft.rasterCopies);
+                const rasterType = source.kind === "uploadedRaster" ? "Raster mask" : "Raster";
+                const label = [copies?.names, source.label ?? "Previously selected raster", rasterType].filter(Boolean).join(" · ");
+                areaChoices.push({value: `raster:${modelSourceKey(source)}`,
+                    label: rasterChoiceLabel(source, label) + (source.available !== false && source.visible === false ? " (hidden on map)" : ""),
+                    group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
+                    disabled: source.available === false});
+            }
         }
         let selected = value.areaMode;
         if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
@@ -562,8 +578,10 @@ export class ModelsView {
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
             needsBox ? controls.areaDescription.id : "",
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
+        const maskCopies = describeRasterCopies(maskRaster, draft.rasterCopies);
         controls.rasterReason.textContent = maskRaster?.analysisRestriction ? `${maskRaster.analysisRestriction}. Choose another input.` :
-            maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
+            maskRaster?.available === false ? "This raster is no longer available. Choose another input." :
+                maskCopies ? `${maskRaster.label} · ${maskCopies.description}` : "";
         const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
         controls.mapHelp.hidden = needsBox || !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
