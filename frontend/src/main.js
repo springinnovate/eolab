@@ -2781,6 +2781,7 @@ async function initializeCatalog(
             onShare: id => annotationSessions.shareLayer(id),
             onColor: (id, color) => annotationSessions.setContributorColor(id, color),
             onRenameContributor: id => annotationSessions.editContributorName(id),
+            onRecover: id => annotationSessions.requestRecovery(id),
             requestEditing: id => {
                 if (polygonGeometryEditor.key) {
                     mapLayerStackView.setStatus("Finish or cancel the current polygon edit first.");
@@ -2801,6 +2802,7 @@ async function initializeCatalog(
             document,
             saveLocalLayers: () => annotations.saveForSharing(),
             createLayer: (name, collection, options) => annotations.restoreSharedContribution(name, collection, options),
+            recoverLayer: (id, collection, isCurrent) => annotations.recoverSharedContribution(id, collection, isCurrent),
             revealLayer: id => { onRenderingWorkspaceRequested(); mapLayerStackView.revealLayer(`local:annotation:${id}`, true); annotations.revealDrawing(id); },
             removeLayer: id => mapLayerController.removeWithUndo(`local:annotation:${id}`),
             restoreLayer: id => mapLayerController.restorePendingLayer(`local:annotation:${id}`),
