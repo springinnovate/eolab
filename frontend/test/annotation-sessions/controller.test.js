@@ -252,7 +252,8 @@ test("saved-map restoration reuses own unsent edits and preserves unrelated book
 });
 
 test("reopening saved polygons acknowledges only the matching revision and content despite new device IDs", async () => {
-    for (const restore of ["invitation", "join", "bookmark", "note during restore", "reshaped", "stale"]) {
+    for (const restore of ["invitation", "join", "bookmark", "note during restore", "reshaped", "stale",
+        "join after recovery", "join after ordinary upload", "join with older drawings"]) {
         const metadata = snapshot();
         metadata.layers = [{ contributorId: "me", layerId: ID, revision: 3, polygonCount: 1 }];
         const collection = { type: "FeatureCollection", name: metadata.name, features: [{
@@ -269,11 +270,13 @@ test("reopening saved polygons acknowledges only the matching revision and conte
             if (path.includes("/contributors/")) return { revision: 3, collection: structuredClone(collection) };
             return structuredClone(metadata);
         });
-        const revision = restore === "stale" ? 2 : 3;
+        const delayedJoin = restore.startsWith("join ");
+        const cachedRevision = delayedJoin || restore === "stale" ? 2 : 3;
+        const revision = restore === "join after recovery" ? 3 : cachedRevision;
         const key = "eolab-shared-annotation-layers-v1";
-        if (["bookmark", "reshaped", "stale"].includes(restore)) {
-            stored.set(key, JSON.stringify([{ localId: "mine", sessionId: ID, contributorId: "me", revision }]));
-            local.push({ id: "mine", collection: structuredClone(collection) });
+        if (delayedJoin || ["bookmark", "reshaped", "stale"].includes(restore)) {
+            stored.set(key, JSON.stringify([{ localId: "mine", sessionId: ID, contributorId: "me", revision: cachedRevision }]));
+            local.push({ id: "mine", collection: structuredClone(collection), deviceRevision: 8 });
             local[0].collection.features[0].id = "device";
             if (restore === "reshaped") local[0].collection.features[0].geometry.coordinates[0][1][0] = 4;
         }
@@ -287,10 +290,16 @@ test("reopening saved polygons acknowledges only the matching revision and conte
         };
         try {
             await controller.start({ restoreBindings: false, refreshImmediately: false });
-            if (restore === "join") await controller.connect("join", metadata.joinCode, "Rich");
+            if (delayedJoin) {
+                const [bookmark] = JSON.parse(stored.get(key));
+                const updated = {...bookmark, revision: 3};
+                if (restore !== "join after ordinary upload") updated.recoveryDeviceRevision = restore === "join after recovery" ? 8 : 9;
+                stored.set(key, JSON.stringify([updated]));
+            }
+            if (restore === "join" || delayedJoin) await controller.connect("join", metadata.joinCode, "Rich");
             else await controller.openMapReference({ id: ID, joinCode: metadata.joinCode });
             await controller.refresh();
-            if (["invitation", "join", "bookmark"].includes(restore)) {
+            if (["invitation", "join", "bookmark", "join after recovery"].includes(restore)) {
                 assert.deepEqual(writes, [], restore);
                 assert.equal(JSON.parse(stored.get(key))[0].revision, 3);
                 assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, true);
@@ -838,11 +847,12 @@ test("a color save in an older tab cannot erase another tab's sharing pause", as
     const key = "eolab-shared-annotation-layers-v1";
     await controller.connect("join", "ABCDEFGH", "Rich");
     const [bookmark] = JSON.parse(stored.get(key));
+    local[0].deviceRevision = 1;
     const paused = {...bookmark, conflict: true, conflictId: "33333333-3333-4333-8333-333333333333", revision: 2};
     stored.set(key, JSON.stringify([paused]));
     await controller.setContributorColor(local[0].id, "#123456");
     assert.deepEqual(JSON.parse(stored.get(key)), [paused]);
-    const resumed = {...bookmark, conflict: false};
+    const resumed = {...bookmark, conflict: false, recoveryDeviceRevision: 2};
     stored.set(key, JSON.stringify([resumed]));
     await controller.setContributorColor(local[0].id, "#654321");
     assert.deepEqual(JSON.parse(stored.get(key)), [resumed]);
@@ -863,13 +873,38 @@ test("a color save preserves another tab's newer bookmark without using its revi
     const key = "eolab-shared-annotation-layers-v1";
     await controller.connect("join", "ABCDEFGH", "Rich");
     const [bookmark] = JSON.parse(stored.get(key));
-    const newer = {...bookmark, revision: 5, conflict: false};
+    local[0].deviceRevision = 1;
+    const newer = {...bookmark, revision: 5, conflict: false, recoveryDeviceRevision: 2};
     stored.set(key, JSON.stringify([newer]));
     await controller.setContributorColor(local[0].id, "#123456");
     local[0].collection.features.push({properties: {note: "Older tab"}});
     await controller.refresh();
     assert.deepEqual(revisions, [0, 3]);
     assert.deepEqual(JSON.parse(stored.get(key)), [newer]);
+});
+
+test("a new conflict at the last recovery's device revision survives an unrelated layer save", async t => {
+    const other = "22222222-2222-4222-8222-222222222222";
+    const {controller, local, stored} = setup(async (path, method) => {
+        const id = path.startsWith(`/${ID}`) ? ID : other;
+        if (method !== "PUT") return {...snapshot(), id};
+        if (id === ID) throw Object.assign(new Error("Stale"), {status: 409});
+        return {revision: 2};
+    });
+    t.after(() => controller.destroy());
+    const key = "eolab-shared-annotation-layers-v1";
+    const recovered = {localId: "first", sessionId: ID, contributorId: "me", revision: 3, recoveryDeviceRevision: 9};
+    const unrelated = {localId: "second", sessionId: other, contributorId: "me", revision: 1};
+    local.push({id: "first", collection: {features: []}, deviceRevision: 9},
+        {id: "second", collection: {features: []}, deviceRevision: 9});
+    stored.set(key, JSON.stringify([recovered, unrelated]));
+    await controller.start({refreshImmediately: false});
+    stored.set(key, JSON.stringify([{...recovered, revision: 4}, unrelated]));
+    await controller.refresh();
+    const [paused, saved] = JSON.parse(stored.get(key));
+    assert.equal(paused.conflict, true);
+    assert.equal(paused.recoveryDeviceRevision, 9);
+    assert.equal(saved.revision, 2);
 });
 
 test("recovery waits for a blocked sharing pause to be recorded before replacing the drawing", async t => {

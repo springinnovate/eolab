@@ -1446,14 +1446,20 @@ for (const deviceSave of ["pending", "failed"]) {
 
 for (const action of ["rename and add the copy", "delete the copy", "save a private note in another tab",
     "receive conflicting saves in two tabs", "change color between two rejected saves", "load drawings after another tab pauses",
-    "receive a delayed rejection after another tab resumes sharing"]) {
+    "receive a delayed rejection after another tab resumes sharing", "edit after another tab uploads an unsent drawing",
+    "retry a failed refresh with a color change", "load a recovered drawing with a paused startup bookmark",
+    "load a recovered drawing with an unpaused startup bookmark"]) {
     test(`a bookmark retry checks the device copy after I ${action}`, async t => {
         const model = new AnnotationModel();
         const colorDuringUpload = action === "change color between two rejected saves";
         const simultaneous = action === "receive conflicting saves in two tabs" || colorDuringUpload;
         const delayedLoad = action === "load drawings after another tab pauses";
         const lateRejection = action === "receive a delayed rejection after another tab resumes sharing";
-        if (simultaneous || lateRejection) for (let i = 0; i < 30; i++) model.createLayer();
+        const retryColor = action === "retry a failed refresh with a color change";
+        const latestEdit = action === "edit after another tab uploads an unsent drawing" || retryColor;
+        const pausedStartup = action === "load a recovered drawing with a paused startup bookmark";
+        const activeStartup = action === "load a recovered drawing with an unpaused startup bookmark";
+        if (simultaneous || lateRejection || pausedStartup || activeStartup) for (let i = 0; i < 30; i++) model.createLayer();
         const original = model.createLayer();
         const otherTab = action === "save a private note in another tab";
         original.polygons = [{id: "local", name: "Ridge", note: otherTab ? "First note" : "Same note", vertices: [[0,0],[2,0],[1,2]]}];
@@ -1461,32 +1467,33 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
         let revision = 0;
         const shared = exportAnnotationGeoJSON(original);
         shared.features[0].id = "other-tab";
-        shared.features[0].properties.note = "Same note";
-        let sharedRevision = 6;
+        shared.features[0].properties.note = latestEdit ? "Before upload" : "Same note";
+        let sharedRevision = latestEdit ? 5 : 6;
         const sessionId = "11111111-1111-4111-8111-111111111111";
         let bookmarks = JSON.stringify([{localId: original.id, sessionId, contributorId: "me", revision: 5}]);
         let blocked = false;
-        const uploads = [];
+        const uploads = [], displays = [];
         /** Read the bookmark, load device drawings and reopen the shared map reference in startup order.
-         * @param {Promise<void>} [beforeRejection] Hold the response to this tab's stale upload.
-         * @param {Promise<void>} [beforeLoad] Hold the device read after loading this tab's bookmarks.
-         * @param {Promise<void>} [beforeColor] Hold this tab's color response while another tab resumes.
+         * @param {Object} [options] Delays to reproduce overlapping browser operations.
+         * @param {Promise<void>} [options.beforeUpload] Hold this tab's polygon request.
+         * @param {Promise<void>} [options.beforeLoad] Hold the device read after loading this tab's bookmarks.
+         * @param {Promise<void>} [options.beforeColor] Hold this tab's color response while another tab resumes.
+         * @param {(annotations:AnnotationController)=>Promise<void>} [options.beforeRefresh] Wait before returning membership to an attached tab.
          * @return {Promise<{annotations:AnnotationController,sessions:AnnotationSessionsController}>} Restored owners.
          * @throws {Error} If the shared map reference cannot be opened.
          */
-        async function reopen(beforeRejection, beforeLoad, beforeColor) {
+        async function reopen({beforeUpload, beforeLoad, beforeColor, beforeRefresh} = {}) {
             const annotations = controller();
-            let loadedRevision;
             annotations.storage.load = async () => {
                 await beforeLoad;
-                loadedRevision = revision;
+                annotations.storage.revision = revision;
                 return readAnnotationLayers(document);
             };
             annotations.storage.save = async (saved, _reset, isCurrent) => {
-                if (loadedRevision !== revision) throw new Error("Polygons changed in another tab.");
+                if (annotations.storage.revision !== revision) throw new Error("Polygons changed in another tab.");
                 if (isCurrent && !isCurrent()) throw new Error("Stale recovery");
                 document = saved;
-                loadedRevision = ++revision;
+                annotations.storage.revision = ++revision;
             };
             annotations.refreshLayer = () => {};
             annotations.attachLayer = layer => annotations.layers.set(layer.id, {});
@@ -1497,7 +1504,7 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
                 saveLocalLayers: () => annotations.saveForSharing(),
                 createLayer: (...args) => annotations.restoreSharedContribution(...args),
                 recoverLayer: (...args) => annotations.recoverSharedContribution(...args),
-                isLayerOnMap: id => annotations.isLayerOnMap(id), present() {}, revealLayer() {},
+                isLayerOnMap: id => annotations.isLayerOnMap(id), present: (_id, state) => displays.push(state), revealLayer() {},
                 createView: () => ({open() {}, busy() {}, connected() {}, message() {}}),
                 storage: {getItem: () => bookmarks, setItem: (_key, value) => {
                     if (blocked) throw new Error("Bookmark full");
@@ -1507,7 +1514,7 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
                     if (method === "PATCH") { await beforeColor; return body; }
                     if (method === "PUT") {
                         uploads.push({body, sessions});
-                        await beforeRejection;
+                        await beforeUpload;
                         if (body.revision === sharedRevision) {
                             shared.features = structuredClone(body.collection.features);
                             return {revision: ++sharedRevision};
@@ -1515,6 +1522,7 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
                         throw Object.assign(new Error("Stale"), {status: 409});
                     }
                     if (path.includes("/contributors/")) return {revision: sharedRevision, collection: shared};
+                    if (path === `/${sessionId}`) await beforeRefresh?.(annotations);
                     return {id: sessionId, name: original.name, joinCode: "ABCDEFGH", contributorId: "me", contributors: [{id: "me"}],
                         layers: [{layerId: sessionId, contributorId: "me", revision: sharedRevision, polygonCount: 1}]};
                 }},
@@ -1525,9 +1533,73 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
             await sessions.openMapReference({id: sessionId, joinCode: "ABCDEFGH"});
             return {annotations, sessions};
         }
+        if (pausedStartup || activeStartup) {
+            const upload = Promise.withResolvers(), load = Promise.withResolvers();
+            const first = reopen({beforeUpload: upload.promise});
+            await new Promise(setImmediate);
+            if (pausedStartup) { upload.resolve(); await first; }
+            const opening = reopen({beforeLoad: load.promise});
+            await new Promise(setImmediate);
+            upload.resolve();
+            const {sessions, annotations} = await first;
+            sessions.requestRecovery(original.id);
+            await sessions.recover(original.id);
+            if (pausedStartup) {
+                annotations.model.layer(original.id).polygons[0].note = "Shared after recovery";
+                await annotations.save();
+                await sessions.refresh();
+            }
+            const resumed = JSON.parse(bookmarks)[0];
+            assert.equal(resumed.revision, pausedStartup ? 7 : 6);
+            load.resolve();
+            await opening;
+            assert.equal(displays.at(-1).confirmed, true);
+            assert.deepEqual(JSON.parse(bookmarks)[0], resumed);
+            await reopen();
+            assert.equal(displays.at(-1).confirmed, true);
+            assert.equal(uploads.length, pausedStartup ? 2 : 1);
+            assert.equal(document.layers.length, 32);
+            return;
+        }
+        if (latestEdit) {
+            const upload = Promise.withResolvers(), attached = Promise.withResolvers(), refresh = Promise.withResolvers();
+            const first = reopen({beforeUpload: upload.promise});
+            await new Promise(setImmediate);
+            let offline = retryColor;
+            const second = reopen({beforeRefresh: async annotations => {
+                attached.resolve(annotations);
+                if (offline) throw new Error("Offline");
+                await refresh.promise;
+            }});
+            const editing = await attached.promise;
+            if (retryColor) await second;
+            upload.resolve();
+            await first;
+            assert.equal(JSON.parse(bookmarks)[0].revision, 6);
+            editing.model.layer(original.id).polygons[0].note = "Newer device edit";
+            await editing.save();
+            refresh.resolve();
+            const {sessions} = await second;
+            if (retryColor) {
+                offline = false;
+                await sessions.setContributorColor(original.id, "#123456");
+            }
+            assert.equal(displays.at(-1).canRecover, true);
+            editing.model.layer(original.id).polygons[0].note = "Private after rejection";
+            await editing.save();
+            const retry = await reopen();
+            assert.deepEqual(uploads.map(({body}) => [body.revision, body.collection.features[0].properties.note]),
+                [[5, "Same note"], [5, "Newer device edit"]]);
+            assert.equal(displays.at(-1).canRecover, true);
+            retry.sessions.requestRecovery(original.id);
+            await retry.sessions.recover(original.id);
+            assert.deepEqual(document.layers.map(item => item.polygons[0].note), ["Private after rejection", "Same note"]);
+            assert.equal(uploads.length, 2);
+            return;
+        }
         if (lateRejection) {
             const lateReply = Promise.withResolvers();
-            const stale = reopen(lateReply.promise);
+            const stale = reopen({beforeUpload: lateReply.promise});
             await new Promise(setImmediate);
             const current = await reopen();
             assert.equal(uploads.length, 2);
@@ -1546,9 +1618,9 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
         if (simultaneous || delayedLoad) {
             const firstReply = Promise.withResolvers(), secondWait = Promise.withResolvers();
             const oldColorReply = Promise.withResolvers();
-            const firstOpening = reopen(firstReply.promise, undefined, colorDuringUpload ? oldColorReply.promise : undefined);
+            const firstOpening = reopen({beforeUpload: firstReply.promise, beforeColor: colorDuringUpload ? oldColorReply.promise : undefined});
             await new Promise(setImmediate);
-            const secondOpening = simultaneous ? reopen(secondWait.promise) : reopen(undefined, secondWait.promise);
+            const secondOpening = reopen(simultaneous ? {beforeUpload: secondWait.promise} : {beforeLoad: secondWait.promise});
             await new Promise(setImmediate);
             assert.equal(uploads.length, simultaneous ? 2 : 1);
             firstReply.resolve();
@@ -1561,6 +1633,7 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
             blocked = true;
             await recovering.sessions.recover(original.id);
             blocked = false;
+            assert.equal(JSON.parse(bookmarks)[0].recoveryDeviceRevision, undefined);
             const copyId = document.layers[0].id;
             assert.equal(document.layers[0].offMap, true);
             if (delayedLoad) {
@@ -1577,6 +1650,8 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
             await retry.sessions.recover(original.id);
             await retry.sessions.refresh();
             assert.equal(JSON.parse(bookmarks)[0].revision, 6, "recovery must use the saved copy when the device is full");
+            const recoveredRevision = revision;
+            assert.equal(JSON.parse(bookmarks)[0].recoveryDeviceRevision, recoveredRevision);
             assert.equal(uploads.length, simultaneous ? 2 : 1);
             if (simultaneous) {
                 assert.equal(document.layers.length, 32);
@@ -1591,6 +1666,7 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
             assert.equal(uploads.at(-1).body.collection.features[0].properties.note, "Shared after recovery");
             const latest = JSON.parse(bookmarks)[0];
             assert.equal(latest.revision, 7);
+            assert.equal(latest.recoveryDeviceRevision, recoveredRevision);
             if (simultaneous) {
                 oldColorReply.resolve();
                 await (oldColorSave ?? first.sessions.setContributorColor(original.id, "#005599"));
