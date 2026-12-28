@@ -2556,7 +2556,11 @@ test("a raster summary opened for picked polygons submits the same original IDs 
     const source = {key: "view:basins", label: "Basins · Point pick · 2 features", geometryKind: "polygon",
         selection: structuredClone(selected), allSelection: structuredClone(selected), filter: selection.filter,
         scalarFields: [], numericFields: [], featureCounts: {matched: 2, total: 2}};
+    view.elements.query.value = "Raster calculator";
+    view.elements.query.dispatchEvent(new Event("input"));
     await h.controller.openForSelection(source);
+    assert.equal(view.elements.query.value, "", "compatible tools start without a previous library search");
+    assert.equal(view.elements["library-items"].querySelector("strong").textContent, model.title);
     const chooserVisit = h.tabContext.page;
     h.controller.chooseModel(model);
     const setupVisit = h.tabContext.page;
