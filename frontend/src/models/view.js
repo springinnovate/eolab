@@ -58,6 +58,7 @@ function rasterChoicesForField(sources, selected) {
 }
 
 /** Describe the map copies of one raster for a menu option and its help text.
+ * Quote names containing commas or double quotes so each copy stays distinct.
  * @param {Object|null} source Original raster choice or the current selection.
  * @param {Map<string,{mapNames:string[],visibleCount:number}>} [rasterCopies] Sorted map names and visibility by source.
  * @return {{names:string,description:string}|null} Alternate map names and a summary including
@@ -68,7 +69,10 @@ function describeRasterCopies(source, rasterCopies) {
     if (!source || source.available === false) return null;
     const copies = rasterCopies?.get(modelSourceKey(source));
     if (!copies || copies.mapNames.length < 2) return null;
-    const names = [...new Set(copies.mapNames)].filter(name => name !== source.label).join(", ");
+    const names = [...new Set(copies.mapNames)].filter(name => name !== source.label).map(name => {
+        if (/[“”]/.test(name)) return JSON.stringify(name);
+        return /[,"]/.test(name) ? `“${name}”` : name;
+    }).join(", ");
     return {names, description: [describeRasterVisibility(copies), names].filter(Boolean).join(" · ")};
 }
 

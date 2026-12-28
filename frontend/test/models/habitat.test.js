@@ -453,6 +453,16 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     assert.equal(controls.rasterReason.textContent, "Mask (1) · 2 on map · 0 visible · South, South copy");
     assert.equal(controls.source.value, choices[1].value);
     assert.match(controls.maskHint.textContent, /1 marks a reference site/);
+    h.context.rasters.splice(0, 4,
+        {...north, label: 'Basin 1 "West", Basin 2'}, {...north, label: "Basin 3 “East”"},
+        {...south, label: 'Basin 1 "West"'}, {...south, label: "Basin 2, Basin 3 “East”"});
+    h.controller.refreshMapLayers();
+    const basins = controls.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"));
+    assert.deepEqual(basins.map(option => option.textContent), [
+        '“Basin 1 "West", Basin 2”, "Basin 3 “East”" · Mask (2) · Raster mask',
+        '“Basin 1 "West"”, "Basin 2, Basin 3 “East”" · Mask (1) · Raster mask (hidden on map)',
+    ]);
+    assert.equal(controls.rasterReason.textContent, 'Mask (1) · 2 on map · 0 visible · “Basin 1 "West"”, "Basin 2, Basin 3 “East”"');
     assert.equal(h.view.setup.run.disabled, false);
     await h.controller.submit();
     assert.deepEqual(h.requests[0].inputs.references, {kind: "raster", source});
