@@ -95,7 +95,7 @@ function viewFixture(privateEditor = false) {
     "delete", "delete-dialog", "delete-target", "deleted"]) {
     selectors.set(`#published-map-${name}`, element());
   }
-  for (const name of ["dialog", "form", "fields", "layers", "title", "subtitle", "slug", "preview", "status", "excluded-drawings",
+  for (const name of ["dialog", "form", "fields", "layers", "title", "subtitle", "slug", "preview", "status", "excluded-drawings", "unavailable",
     "preview-title", "preview-subtitle", "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
     selectors.set(`#publish-map-${name}`, element());
   }
@@ -183,12 +183,17 @@ test("a publisher can clear all visitor options, enable only Lasso, then select 
   let saved;
   view.bind({onPublish: fields => { saved = fields.visitorControls; }});
   const warning = elements.get("#publish-map-excluded-drawings");
-  await view.showPublicationForm(Promise.resolve([]), [], ["North", "<Park>"]);
+  const omitted = elements.get("#publish-map-unavailable");
+  await view.showPublicationForm(Promise.resolve([]), [], ["North", "<Park>"], null, ["July rain", "Reserve survey"]);
+  assert.equal(omitted.hidden, false);
+  assert.match(omitted.textContent, /July rain.*Reserve survey.*unavailable.*won’t be published/);
   assert.equal(warning.hidden, false);
   assert.match(warning.textContent, /North.*<Park>.*Share layer link/);
   await view.showPublicationForm(Promise.resolve([{id: "clip", title: "Clip"}]));
   assert.equal(warning.hidden, true);
   assert.equal(warning.textContent, "");
+  assert.equal(omitted.hidden, true);
+  assert.equal(omitted.textContent, "");
   const controls = elements.get("#publish-map-visitor-controls");
   const all = controls.querySelector('[data-visitor-group="all"]');
   const inspect = controls.querySelector('[data-visitor-control="inspectAndSelect"]');
