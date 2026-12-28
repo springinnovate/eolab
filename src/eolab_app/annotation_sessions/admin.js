@@ -152,14 +152,27 @@ function start() {
   }
   control('toggle-failures').addEventListener('click', () => showFailures(control('failure-row').hidden));
   control('review-failures').addEventListener('click', () => showFailures(true));
-  control('refresh').addEventListener('click', () => {
-    if (current === 'storage' || current === 'overview') refreshStorage();
-    if (current === 'overview') inventories.forEach(name => refresh(name));
-    else if (current !== 'storage') refresh(current);
-  });
+  control('refresh').addEventListener('click', refreshSection);
   control('issue-key').addEventListener('click', openKeyForm);
   bindDialog();
   inventories.forEach(name => refresh(name));
+}
+
+/** Refresh the visible section and return keyboard focus if disabling Refresh displaced it.
+ * @returns {Promise<void>} Settles after the requested reads, including failed reads.
+ */
+async function refreshSection() {
+  const section = current;
+  const button = control('refresh');
+  const hadFocus = document.activeElement === button;
+  if (section === 'overview') {
+    await Promise.all([refreshStorage(), ...inventories.map(name => refresh(name))]);
+  } else if (section === 'storage') {
+    await refreshStorage();
+  } else {
+    await refresh(section);
+  }
+  if (hadFocus && current === section && document.activeElement === document.body) button.focus();
 }
 
 /** Call an existing admin endpoint using the browser's credentials and same-origin write header.
