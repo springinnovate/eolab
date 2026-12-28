@@ -978,8 +978,8 @@ export class ModelsView {
         return names;
     }
 
-    /** Show matching tools in library order. Keep the user's collapsed topics outside
-     * search and retain focus when discovery returns equivalent recipes.
+    /** Show the current query and matching tools in library order. Preserve the caret
+     * while typing, collapsed topics outside search and focus on equivalent results.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
      * @param {Object|null} [openModel=null] Recipe with an open setup in this workspace.
@@ -987,6 +987,7 @@ export class ModelsView {
      * @return {void}
      */
     renderLibraryItems(library, query, openModel = null, selectionOnly = false) {
+        if (this.elements.query.value !== query) this.elements.query.value = query;
         const search = query.trim().toLowerCase();
         const extra = this.libraryEntry;
         const showExtra = Boolean(extra && !selectionOnly && extra.keywords.includes(search));
