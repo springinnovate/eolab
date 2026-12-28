@@ -1430,7 +1430,7 @@ for (const deviceSave of ["pending", "failed"]) {
         assert.equal(beforeSave.conflict, true);
         assert.equal(beforeSave.revision, 5);
         assert.equal(JSON.parse(bookmarks)[0].conflict, true);
-        assert.match(messages.at(-1), deviceSave === "failed" ? /Device full/ : /layer changed/);
+        assert.match(messages.at(-1), deviceSave === "failed" ? /Device full/ : /drawing changed/);
 
         sessions.requestRecovery(layer.id);
         await sessions.recover(layer.id);
@@ -1441,6 +1441,135 @@ for (const deviceSave of ["pending", "failed"]) {
         assert.ok(reopened.slice(0, 2).every(item => item.offMap));
         assert.equal(JSON.parse(bookmarks)[0].revision, 6);
         assert.deepEqual(uploads, [[5, "First local note"]]);
+    });
+}
+
+for (const action of ["rename and add the copy", "delete the copy", "save a private note in another tab"]) {
+    test(`a bookmark retry checks the device copy after I ${action}`, async t => {
+        const model = new AnnotationModel();
+        const original = model.createLayer();
+        const otherTab = action === "save a private note in another tab";
+        original.polygons = [{id: "local", name: "Ridge", note: otherTab ? "First note" : "Same note", vertices: [[0,0],[2,0],[1,2]]}];
+        let document = model.document();
+        let revision = 0;
+        const shared = exportAnnotationGeoJSON(original);
+        shared.features[0].id = "other-tab";
+        shared.features[0].properties.note = "Same note";
+        let sharedRevision = 6;
+        const sessionId = "11111111-1111-4111-8111-111111111111";
+        let bookmarks = JSON.stringify([{localId: original.id, sessionId, contributorId: "me", revision: 5}]);
+        let blocked = false;
+        const uploads = [];
+        /** Reload both device stores and reattach the same shared drawing.
+         * @return {Promise<{annotations:AnnotationController,sessions:AnnotationSessionsController}>} Restored owners.
+         */
+        async function reopen() {
+            const annotations = controller();
+            annotations.storage.load = async () => readAnnotationLayers(document);
+            let loadedRevision = revision;
+            annotations.storage.save = async (saved, _reset, isCurrent) => {
+                if (loadedRevision !== revision) throw new Error("Polygons changed in another tab.");
+                if (isCurrent && !isCurrent()) throw new Error("Stale recovery");
+                document = saved;
+                loadedRevision = ++revision;
+            };
+            annotations.refreshLayer = () => {};
+            annotations.attachLayer = layer => annotations.layers.set(layer.id, {});
+            annotations.mapLayers = {forgetUnavailableRemoval() {}};
+            annotations.shared.set(original.id, {canContribute: true, polygons: []});
+            const sessions = new AnnotationSessionsController({
+                document: {}, getLayers: () => annotations.sharableLayers(),
+                saveLocalLayers: () => annotations.saveForSharing(),
+                recoverLayer: (...args) => annotations.recoverSharedContribution(...args),
+                isLayerOnMap: id => annotations.isLayerOnMap(id), present() {}, revealLayer() {},
+                createView: () => ({open() {}, busy() {}, connected() {}, message() {}}),
+                storage: {getItem: () => bookmarks, setItem: (_key, value) => {
+                    if (blocked) throw new Error("Bookmark full");
+                    bookmarks = value;
+                }},
+                api: {request: async (path, method, body) => {
+                    if (method === "PATCH") return body;
+                    if (method === "PUT") {
+                        uploads.push(body);
+                        throw Object.assign(new Error("Stale"), {status: 409});
+                    }
+                    if (path.includes("/contributors/")) return {revision: sharedRevision, collection: shared};
+                    return {id: sessionId, name: original.name, joinCode: "ABCDEFGH", contributorId: "me", contributors: [{id: "me"}],
+                        layers: [{layerId: sessionId, contributorId: "me", revision: sharedRevision, polygonCount: 1}]};
+                }},
+            });
+            t.after(() => sessions.destroy());
+            await annotations.load({sharedLayerIds: [original.id]});
+            annotations.attachLayer(annotations.model.layer(original.id));
+            await sessions.start();
+            return {annotations, sessions};
+        }
+        const first = await reopen();
+        first.sessions.destroy();
+        const {annotations, sessions} = await reopen();
+        sessions.requestRecovery(original.id);
+        blocked = true;
+        await sessions.recover(original.id);
+        assert.equal(document.layers.length, 2, "equal names, notes and geometry do not prove a copy exists");
+        const [copy, restored] = readAnnotationLayers(document);
+        assert.equal(copy.offMap, true);
+        assert.deepEqual(copy.polygons, original.polygons);
+        assert.ok(copy.recoveryId);
+        assert.equal(restored.id, original.id);
+        assert.equal(restored.recoveryId, undefined);
+        assert.deepEqual(sessions.getMapReference(original.id), {id: sessionId, joinCode: "ABCDEFGH"});
+        assert.deepEqual(exportAnnotationGeoJSON(copy), {...exportAnnotationGeoJSON(original), name: copy.name});
+        if (otherTab) {
+            blocked = false;
+            const newer = await reopen();
+            newer.annotations.model.layer(original.id).polygons[0].note = "Private in another tab";
+            await newer.annotations.save();
+            await newer.sessions.setContributorColor(original.id, "#123456");
+            await sessions.recover(original.id);
+            assert.equal(JSON.parse(bookmarks)[0].conflict, true, "the stale tab cannot resume the newer drawing");
+            newer.sessions.destroy();
+        } else if (action === "rename and add the copy") {
+            annotations.renameDrawing(copy.id, "My renamed backup");
+            await annotations.saveForSharing();
+            annotations.addPersonalDrawing(annotations.model.layer(copy.id));
+            await annotations.saveForSharing();
+        } else {
+            annotations.model.layers = annotations.model.layers.filter(layer => layer.id !== copy.id);
+            await annotations.save();
+        }
+        sessions.destroy();
+        blocked = false;
+        const retry = await reopen();
+        retry.sessions.requestRecovery(original.id);
+        await retry.sessions.recover(original.id);
+        assert.equal(JSON.parse(bookmarks)[0].revision, 6);
+        assert.equal(uploads.length, 1);
+        if (otherTab) {
+            assert.deepEqual(readAnnotationLayers(document).map(item => item.polygons[0].note),
+                ["Private in another tab", "First note", "Same note"]);
+            return;
+        }
+        assert.equal(document.layers.length, 2);
+        const [personal] = readAnnotationLayers(document);
+        if (action === "rename and add the copy") {
+            assert.equal(personal.id, copy.id);
+            assert.equal(personal.name, "My renamed backup");
+            assert.equal(personal.offMap, undefined);
+            retry.sessions.destroy();
+            sharedRevision++;
+            const conflict = await reopen();
+            conflict.sessions.destroy();
+            const later = await reopen();
+            later.sessions.requestRecovery(original.id);
+            await later.sessions.recover(original.id);
+            const [newCopy, oldCopy] = readAnnotationLayers(document);
+            assert.equal(document.layers.length, 3, "a different conflict needs its own copy");
+            assert.notEqual(newCopy.recoveryId, oldCopy.recoveryId);
+            assert.equal(oldCopy.id, copy.id);
+        } else {
+            assert.notEqual(personal.id, copy.id);
+            assert.equal(personal.offMap, true);
+        }
     });
 }
 

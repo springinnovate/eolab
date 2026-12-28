@@ -369,10 +369,11 @@ export class AnnotationController {
      * @param {string} id Attached drawing to recover.
      * @param {Object} collection Latest authorized GeoJSON for this contributor.
      * @param {()=>boolean} isCurrent Whether the session and saved contribution still match.
+     * @param {{id:string,matchesShared:boolean}} [recovery] Identity of this recovery and whether the saved polygons already match the shared version.
      * @return {Promise<void>} Completion after both versions are saved and the map is refreshed.
      * @throws {Error} If editing, a stale request, invalid polygons or storage prevents recovery.
      */
-    async recoverSharedContribution(id, collection, isCurrent) {
+    async recoverSharedContribution(id, collection, isCurrent, recovery) {
         if (this.model.draft || this.review) throw new Error("Finish or cancel the current polygon before resuming sharing.");
         await this.saveForSharing();
         const layer = this.model.layer(id);
@@ -383,19 +384,25 @@ export class AnnotationController {
         const imported = parseAnnotationGeoJSON(JSON.stringify(collection));
         const staged = new AnnotationModel(this.model.document().layers, this.model.newId);
         const shared = staged.layer(id);
-        const copy = staged.createLayer();
-        const names = new Set(this.model.layers.map(item => item.name));
-        let number = 1;
-        do {
-            const prefix = number === 1 ? "Local edits" : `Local edits ${number}`;
-            copy.name = `${prefix} — ${layer.name}`.slice(0, MAX_ANNOTATION_NAME_LENGTH).trimEnd();
-            number++;
-        } while (names.has(copy.name));
-        Object.assign(copy, { offMap: true, polygons: shared.polygons, filter: structuredClone(shared.filter),
-            style: structuredClone(shared.style), opacity: shared.opacity });
-        shared.polygons = imported.polygons.map(polygon => ({...polygon, id: this.model.newId()}));
+        const hasCopy = recovery?.matchesShared && staged.layers.some(item =>
+            item.recoveryId === recovery.id && this.isPersonalDrawing(item));
+        const copy = hasCopy ? null : staged.createLayer();
+        if (copy) {
+            const names = new Set(this.model.layers.map(item => item.name));
+            let number = 1;
+            do {
+                const prefix = number === 1 ? "Local edits" : `Local edits ${number}`;
+                copy.name = `${prefix} — ${layer.name}`.slice(0, MAX_ANNOTATION_NAME_LENGTH).trimEnd();
+                number++;
+            } while (names.has(copy.name));
+            Object.assign(copy, { offMap: true, recoveryId: recovery?.id, polygons: shared.polygons, filter: structuredClone(shared.filter),
+                style: structuredClone(shared.style), opacity: shared.opacity });
+            shared.polygons = imported.polygons.map(polygon => ({...polygon, id: this.model.newId()}));
+        }
         const document = staged.document();
+        // Even an unchanged retry must not resume over a newer save in another tab.
         await this.storage.save(document, this.resetDrawings, current);
+        if (!copy) return;
         this.publishSavedDrawings(document);
         this.model.layers.unshift(copy);
         layer.polygons = shared.polygons;
