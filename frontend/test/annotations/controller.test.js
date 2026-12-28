@@ -437,6 +437,7 @@ test("opening another tab after reset leaves Undo reset writable until a genuine
     await original.save(drawings.document());
     assert.deepEqual(saved.document.layers, [layer]);
     await assert.rejects(other.save(new AnnotationModel().document()), /another tab/);
+    await assert.rejects(original.save(new AnnotationModel().document(), [], () => false), /changed/);
     assert.deepEqual(saved.document.layers, [layer]);
 });
 
@@ -634,7 +635,11 @@ test("the layer sheet edits the drawing's own appearance without replacing an in
     assert.equal(feedback.hidden, true);
     assert.equal(feedback.textContent, "");
     assert.equal(controls.sharedStatus.textContent, "Polygon conflict");
+    assert.equal(controls.resumeSharing.hidden, true);
+    controls.setCollaboration({...shared, canRecover: true}, []);
+    assert.equal(controls.resumeSharing.hidden, false);
     controls.setCollaboration({canContribute: false, contributors: []}, []);
+    assert.equal(controls.resumeSharing.hidden, true);
     assert.equal(controls.sharedAppearance.hidden, true);
     assert.equal(controls.localAppearance.hidden, false);
     assert.equal(controls.opacity.max, "100");
@@ -1313,6 +1318,49 @@ test("sharing reads the last device-saved polygons while a new save is pending o
     layer.name = "Unsaved layer";
     await annotations.save();
     assert.equal(annotations.sharableLayers()[0].collection.name, "Changed layer");
+});
+
+test("recovery keeps my filtered local drawing off the map and replaces only my contribution after device save", async () => {
+    const annotations = controller();
+    const layer = annotations.model.createLayer();
+    layer.name = "Watersheds";
+    layer.filter = {enabled: true, match: "all", rules: [{field: "name", operator: "contains", value: "Marsh"}]};
+    layer.polygons.push({id: "mine", name: "Ridge", note: "Local note", vertices: [[0,0],[2,0],[1,2]]});
+    const original = structuredClone(layer);
+    const peer = {id: "peer", name: "Marsh", contributor: "Jo"};
+    annotations.layers.set(layer.id, {});
+    annotations.shared.set(layer.id, {canContribute: true, polygons: [peer]});
+    annotations.refreshLayer = () => {};
+    annotations.undoButton = {};
+    await annotations.save();
+    const server = exportAnnotationGeoJSON(layer);
+    server.features[0].properties.note = "Shared note";
+    annotations.model.beginPolygon(layer.id);
+    await assert.rejects(annotations.recoverSharedContribution(layer.id, server, () => true), /Finish or cancel/);
+    assert.ok(annotations.model.draft);
+    annotations.model.cancelPolygon();
+    annotations.storage.save = async () => { throw new Error("Storage full"); };
+    await assert.rejects(annotations.recoverSharedContribution(layer.id, server, () => true), /Storage full/);
+    assert.deepEqual(annotations.model.layers, [original]);
+    let persisted;
+    annotations.storage.save = async document => {
+        assert.deepEqual(annotations.model.layers, [original], "the displayed drawing stays intact until saved");
+        persisted = structuredClone(document);
+    };
+    await annotations.recoverSharedContribution(layer.id, server, () => true);
+    const [copy, restored] = readAnnotationLayers(persisted);
+    assert.ok(annotations.isPersonalDrawing(copy));
+    assert.equal(copy.offMap, true);
+    assert.notEqual(copy.id, layer.id);
+    assert.match(copy.name, /Watersheds/);
+    assert.deepEqual(copy.polygons, original.polygons);
+    assert.deepEqual(copy.filter, original.filter);
+    assert.deepEqual(restored.filter, original.filter);
+    assert.equal(restored.id, layer.id);
+    assert.equal(layer.polygons[0].note, "Shared note");
+    assert.notEqual(layer.polygons[0].id, "mine");
+    assert.deepEqual(annotations.shared.get(layer.id).polygons, [peer]);
+    assert.deepEqual(annotations.sharableLayers().find(saved => saved.id === layer.id).collection, exportAnnotationGeoJSON(layer));
 });
 
 test("restoring a shared contribution exposes it only after successful device saving", async () => {

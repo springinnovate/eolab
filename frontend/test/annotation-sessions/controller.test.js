@@ -602,6 +602,7 @@ test("lost replies retry the same revision; conflicts preserve edits and stop au
         assert.match(warning.status, /Download/);
         assert.doesNotMatch(warning.status, /rejoin|reload/);
         assert.equal(warning.error, true);
+        assert.equal(warning.canRecover, true, "a blocked upload offers recovery alongside Download");
         assert.equal(warning.confirmed, false);
         await controller.refresh();
         assert.equal(events.at(-1)[2].status, warning.status);
@@ -614,6 +615,126 @@ test("lost replies retry the same revision; conflicts preserve edits and stop au
         assert.equal(count, 3); assert.equal(local[0].collection.features.length, 1);
         assert.equal(controller.bindings.get("local").conflict, true);
     } finally { controller.destroy(); }
+});
+
+test("resume sharing reads my current revision, skips the rejected upload and sends only my next edit", async t => {
+    const writes = [];
+    const own = { contributorId: "me", layerId: ID, revision: 4, polygonCount: 1 };
+    const saved = { type: "FeatureCollection", name: "Watersheds", features: [{id: "server", properties: {name: "Server ridge"}}] };
+    const { controller, local, events, stored } = setup(async (path, method, payload) => {
+        if (method === "PUT") {
+            writes.push(structuredClone(payload));
+            if (!payload.revision) throw Object.assign(new Error("Stale"), {status: 409});
+            return {revision: 5};
+        }
+        if (path === "/" + ID) return {...snapshot(), layers: [own]};
+        assert.equal(path, "/" + ID + "/contributors/me/layers/" + ID);
+        return {revision: 4, collection: saved};
+    });
+    t.after(() => controller.destroy());
+    local.push({id: "local", collection: {type: "FeatureCollection", name: "Watersheds", features: []}});
+    bind(controller);
+    const copies = [];
+    controller.recoverLayer = async (id, collection, current) => {
+        assert.equal(current(), true);
+        assert.equal(id, "local");
+        copies.push(local[0].collection);
+        local[0] = {id, collection: structuredClone(collection)};
+        local[0].collection.features[0].id = "local-id";
+    };
+    await controller.refresh();
+    controller.requestRecovery("local");
+    assert.deepEqual(events.at(-1), ["open", "recover", "local", "Watersheds"]);
+    assert.equal(copies.length, 0);
+    await controller.recover("local");
+    assert.equal(copies.length, 1);
+    assert.equal(JSON.parse(stored.get("eolab-shared-annotation-layers-v1"))[0].revision, 4);
+    await controller.refresh();
+    assert.equal(events.at(-1)[2].canRecover, false);
+    assert.equal(writes.length, 1, "recovery must not resubmit either version");
+    local[0].collection.features[0].properties.name = "Edited after recovery";
+    await controller.refresh();
+    assert.deepEqual(writes.map(write => write.revision), [0, 4]);
+    assert.equal(writes.at(-1).collection.features[0].properties.name, "Edited after recovery");
+});
+
+for (const change of ["access", "revision", "drawing", "removed", "session", "closed"]) {
+    test(`recovery cannot replace local edits after a change to ${change}`, async t => {
+        const own = {contributorId: "me", layerId: ID, revision: 3, polygonCount: 0};
+        const data = {revision: 3, collection: {type: "FeatureCollection", name: "Watersheds", features: []}};
+        let replaced = 0, reads = 0, uploads = 0;
+        const {controller, local, stored, events} = setup(async (path, method) => {
+            if (method === "PUT") {
+                uploads++;
+                throw Object.assign(new Error("Stale"), {status: 409});
+            }
+            if (path === "/" + ID) {
+                reads++;
+                return {...snapshot(), contributorId: change === "access" && reads === 3 ? null : "me", layers: [{...own}]};
+            }
+            if (change === "revision") own.revision++;
+            if (change === "drawing") local[0] = structuredClone(local[0]);
+            if (change === "removed") controller.isLayerOnMap = () => false;
+            if (change === "session") bind(controller);
+            if (change === "closed") controller.destroy();
+            return data;
+        });
+        t.after(() => controller.destroy());
+        local.push({id: "local", collection: {name: "Watersheds", features: [{id: "mine"}]}});
+        bind(controller);
+        controller.recoverLayer = async () => { replaced++; };
+        await controller.refresh();
+        controller.requestRecovery("local");
+        await controller.recover("local");
+        assert.equal(uploads, 1);
+        assert.equal(replaced, 0);
+        assert.equal(stored.size, 0);
+        assert.equal(local[0].collection.features[0].id, "mine");
+        if (change !== "closed") assert.equal(events.at(-1)[0], "error");
+    });
+}
+
+test("retrying a failed recovery bookmark keeps a single personal copy and never uploads", async t => {
+    const collection = {type: "FeatureCollection", name: "Watersheds", features: []};
+    let copies = 0, uploads = 0;
+    const {controller, local, events} = setup(async (path, method) => {
+        if (method === "PUT") {
+            uploads++;
+            throw Object.assign(new Error("Stale"), {status: 409});
+        }
+        if (path !== "/" + ID) return {revision: 2, collection};
+        return {...snapshot(), layers: [{layerId: ID, contributorId: "me", revision: 2, polygonCount: 0}]};
+    });
+    t.after(() => controller.destroy());
+    local.push({id: "local", collection: {...collection, features: [{id: "mine"}]}});
+    bind(controller);
+    controller.recoverLayer = async id => { copies++; local[0] = {id, collection}; };
+    const storage = controller.storage;
+    controller.storage = {getItem: storage.getItem, setItem() { throw new Error("Quota exceeded"); }};
+    await controller.refresh();
+    controller.requestRecovery("local");
+    await Promise.all([controller.recover("local"), controller.recover("local")]);
+    assert.match(events.at(-1)[1], /saved.*device.*try again/);
+    assert.equal(controller.bindings.get("local").conflict, true);
+    controller.storage = storage;
+    await controller.recover("local");
+    await controller.refresh();
+    assert.equal(copies, 1);
+    assert.equal(uploads, 1);
+    assert.equal(events.at(-1)[2].confirmed, true);
+});
+
+test("a conflict on a color request never offers to replace polygons", async t => {
+    const {controller, local, events} = setup(async (_path, method) => {
+        if (method === "PATCH") throw Object.assign(new Error("Profile changed"), {status: 409});
+        return snapshot();
+    });
+    t.after(() => controller.destroy());
+    local.push({id: "local", collection: {features: []}});
+    bind(controller);
+    await controller.setContributorColor("local", "#ff0022");
+    assert.equal(events.at(-1)[2].canRecover, false);
+    assert.equal(events.at(-1)[2].status, "Profile changed");
 });
 
 test("a removed map layer stops writes and polling without deleting its shared contents", async () => {
