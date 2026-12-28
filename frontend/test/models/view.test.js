@@ -80,6 +80,36 @@ test("checkbox model parameters submit independent boolean values", () => {
         {upstream: true, downstream: false});
 });
 
+test("an unfinished distance cannot turn into an unlimited calculation when another field changes", () => {
+    const h = fixture();
+    const recipe = {...model, parameters: {cutoff_m: {type: "optional_number", label: "Maximum distance",
+        unit: "m", exclusiveMinimum: 0, default: null}}};
+    const draft = createModelDraft(recipe, {rasters: [raster], area}, "distance");
+    h.state.draft = draft;
+    h.view.render(h.state);
+    const distance = h.view.setup.parameters.cutoff_m;
+    // With "1e" still visible, a number input exposes an empty value. Assigning even "" erases the edit.
+    distance.validity = {badInput: true};
+    Object.defineProperty(distance, "value", {configurable: true, get: () => "", set: () => { distance.validity.badInput = false; }});
+    distance.focus();
+    distance.dispatchEvent(new Event("input"));
+    Object.assign(draft, h.actions.at(-1)[1]);
+    h.view.setup.label.focus();
+    draft.label = "River survey";
+    h.view.render(h.state);
+    assert.equal(distance.validity.badInput, true, "editing the run name must retain the unfinished distance");
+    assert.throws(() => captureModelSubmission(draft, "f".repeat(32)), /Enter a number for Maximum distance/);
+
+    delete distance.value;
+    distance.validity.badInput = false;
+    for (const [text, expected] of [["1e3", 1000], ["", null]]) {
+        distance.value = text;
+        distance.dispatchEvent(new Event("input"));
+        Object.assign(draft, h.actions.at(-1)[1]);
+        assert.equal(captureModelSubmission(draft, "f".repeat(32)).parameters.cutoff_m, expected);
+    }
+});
+
 test("setup and saved runs share a collapsed recipe disclosure with their existing YAML actions", () => {
     const h = fixture();
     for (const [index, recipe] of [model, clipModel].entries()) {
