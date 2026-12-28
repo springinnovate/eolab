@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AnnotationController } from "../../src/annotations/controller.js";
+import { AnnotationSessionsController } from "../../src/annotation-sessions/controller.js";
 import { AnnotationLayerControls } from "../../src/annotations/layer-controls.js";
 import { PointInspectionView } from "../../src/point-inspection-view.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -1362,6 +1363,86 @@ test("recovery keeps my filtered local drawing off the map and replaces only my 
     assert.deepEqual(annotations.shared.get(layer.id).polygons, [peer]);
     assert.deepEqual(annotations.sharableLayers().find(saved => saved.id === layer.id).collection, exportAnnotationGeoJSON(layer));
 });
+
+for (const deviceSave of ["pending", "failed"]) {
+    test(`retrying a recovery bookmark preserves a private note with a ${deviceSave} device save`, async t => {
+        const annotations = controller();
+        const layer = annotations.model.createLayer();
+        layer.polygons = [{id: "ridge", name: "Ridge", note: "First local note", vertices: [[0,0],[2,0],[1,2]]}];
+        annotations.layers.set(layer.id, {});
+        annotations.shared.set(layer.id, {canContribute: true, polygons: []});
+        annotations.refreshLayer = () => {};
+        const documents = [];
+        annotations.storage.save = async document => { documents.push(document); };
+        await annotations.save();
+        const shared = exportAnnotationGeoJSON(layer);
+        shared.features[0].properties.note = "Latest shared note";
+        const sessionId = "11111111-1111-4111-8111-111111111111";
+        let bookmarks = JSON.stringify([{localId: layer.id, sessionId, contributorId: "me", revision: 5}]);
+        const uploads = [], messages = [];
+        const sessions = new AnnotationSessionsController({
+            document: {}, getLayers: () => annotations.sharableLayers(),
+            saveLocalLayers: () => annotations.saveForSharing(),
+            recoverLayer: (...args) => annotations.recoverSharedContribution(...args),
+            isLayerOnMap: id => annotations.isLayerOnMap(id), present() {}, revealLayer() {},
+            createView: () => ({open() {}, busy() {}, connected() {}, message: text => messages.push(text)}),
+            storage: {getItem: () => bookmarks, setItem: (_key, value) => { bookmarks = value; }},
+            api: {request: async (path, method, body) => {
+                if (method === "PUT") {
+                    uploads.push([body.revision, body.collection.features[0].properties.note]);
+                    if (body.revision === 5) throw Object.assign(new Error("Stale"), {status: 409});
+                    return {revision: 7};
+                }
+                if (path.includes("/contributors/")) return {revision: 6, collection: shared};
+                return {id: sessionId, name: layer.name, contributorId: "me", contributors: [{id: "me"}],
+                    layers: [{layerId: sessionId, contributorId: "me", revision: 6, polygonCount: 1}]};
+            }},
+        });
+        t.after(() => sessions.destroy());
+        await sessions.start();
+        const saveBookmark = sessions.storage.setItem;
+        sessions.storage.setItem = () => { throw new Error("Bookmark full"); };
+        sessions.requestRecovery(layer.id);
+        await sessions.recover(layer.id);
+        assert.match(messages.at(-1), /saved.*device.*try again/);
+        sessions.storage.setItem = saveBookmark;
+
+        const saveDocument = annotations.storage.save;
+        const hold = Promise.withResolvers();
+        annotations.storage.save = async document => {
+            if (deviceSave === "failed") throw new Error("Device full");
+            await hold.promise;
+            await saveDocument(document);
+        };
+        layer.polygons[0].note = "Private while paused";
+        const saving = annotations.save();
+        if (deviceSave === "failed") await saving;
+        sessions.requestRecovery(layer.id);
+        const retry = sessions.recover(layer.id);
+        await new Promise(setImmediate);
+        const beforeSave = JSON.parse(bookmarks)[0];
+        hold.resolve();
+        await Promise.all([saving, retry]);
+        annotations.storage.save = saveDocument;
+        if (deviceSave === "failed") await annotations.save();
+        await sessions.refresh();
+        assert.deepEqual(uploads, [[5, "First local note"]]);
+        assert.equal(beforeSave.conflict, true);
+        assert.equal(beforeSave.revision, 5);
+        assert.equal(JSON.parse(bookmarks)[0].conflict, true);
+        assert.match(messages.at(-1), deviceSave === "failed" ? /Device full/ : /layer changed/);
+
+        sessions.requestRecovery(layer.id);
+        await sessions.recover(layer.id);
+        await sessions.refresh();
+        const reopened = readAnnotationLayers(documents.at(-1));
+        assert.deepEqual(reopened.map(item => item.polygons[0].note),
+            ["Private while paused", "First local note", "Latest shared note"]);
+        assert.ok(reopened.slice(0, 2).every(item => item.offMap));
+        assert.equal(JSON.parse(bookmarks)[0].revision, 6);
+        assert.deepEqual(uploads, [[5, "First local note"]]);
+    });
+}
 
 test("restoring a shared contribution exposes it only after successful device saving", async () => {
     const annotations = controller();

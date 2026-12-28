@@ -10,7 +10,7 @@ export class AnnotationSessionsController {
      * @param {Object} options Dependencies and layer callbacks.
      * @param {Document} options.document Browser document.
      * @param {()=>Object[]} options.getLayers Device-saved contributions. Each completed local save replaces the snapshot objects.
-     * @param {()=>Promise<void>} options.saveLocalLayers Save unsaved local polygons before creating or joining a shared layer; reject if polygons could not be loaded or saved.
+     * @param {()=>Promise<void>} options.saveLocalLayers Finish device saves before creating, joining or resuming a shared layer. Reject if polygons could not be loaded or saved.
      * @param {(id:string)=>boolean} options.isLayerOnMap Whether a locally stored layer is currently attached to this map.
      * @param {(name:string,collection:Object,options?:Object)=>Promise<string>} options.createLayer Restore an author's polygons, optionally reusing a device layer.
      * @param {(id:string,collection:Object,isCurrent:()=>boolean)=>Promise<void>} options.recoverLayer Save a personal copy and reopen this contributor's latest polygons together.
@@ -301,7 +301,8 @@ export class AnnotationSessionsController {
 
     /** Resume sharing from the current contributor's server revision without uploading either copy.
      * Keep sharing paused until the device drawings and bookmark are saved. A retry
-     * reuses a saved copy if the drawing still matches the verified contribution.
+     * reuses a saved copy only if the drawing still matches the verified contribution
+     * after any pending device save finishes.
      * Later edits must match that revision even if another tab saves in the meantime.
      * @param {string} localId Drawing confirmed in the recovery dialog.
      * @return {Promise<void>} Completion with failures shown in the dialog for retry.
@@ -348,6 +349,10 @@ export class AnnotationSessionsController {
             if (binding.pending || this.#restoredContributionText(recovery, data) === undefined) {
                 await this.recoverLayer(localId, data.collection, unchanged);
                 binding.pending = null;
+            } else {
+                // The last saved polygons can match while a newer private edit is still unsaved.
+                await this.saveLocalLayers();
+                if (!unchanged()) throw new Error("The layer changed. Cancel and check Map layers before trying again.");
             }
             if (!current()) return;
             const sent = JSON.stringify({...this.getLayers().find(layer => layer.id === localId).collection, name: snapshot.name});
