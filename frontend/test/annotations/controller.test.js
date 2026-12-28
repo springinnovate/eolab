@@ -1444,9 +1444,14 @@ for (const deviceSave of ["pending", "failed"]) {
     });
 }
 
-for (const action of ["rename and add the copy", "delete the copy", "save a private note in another tab"]) {
+for (const action of ["rename and add the copy", "delete the copy", "save a private note in another tab",
+    "receive conflicting saves in two tabs", "change color between two rejected saves", "load drawings after another tab pauses"]) {
     test(`a bookmark retry checks the device copy after I ${action}`, async t => {
         const model = new AnnotationModel();
+        const colorDuringUpload = action === "change color between two rejected saves";
+        const simultaneous = action === "receive conflicting saves in two tabs" || colorDuringUpload;
+        const delayedLoad = action === "load drawings after another tab pauses";
+        if (simultaneous) for (let i = 0; i < 30; i++) model.createLayer();
         const original = model.createLayer();
         const otherTab = action === "save a private note in another tab";
         original.polygons = [{id: "local", name: "Ridge", note: otherTab ? "First note" : "Same note", vertices: [[0,0],[2,0],[1,2]]}];
@@ -1460,13 +1465,20 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
         let bookmarks = JSON.stringify([{localId: original.id, sessionId, contributorId: "me", revision: 5}]);
         let blocked = false;
         const uploads = [];
-        /** Reload both device stores and reattach the same shared drawing.
+        /** Read the bookmark, load device drawings and reopen the shared map reference in startup order.
+         * @param {Promise<void>} [beforeRejection] Hold the response to this tab's stale upload.
+         * @param {Promise<void>} [beforeLoad] Hold the device read after loading this tab's bookmarks.
          * @return {Promise<{annotations:AnnotationController,sessions:AnnotationSessionsController}>} Restored owners.
+         * @throws {Error} If the shared map reference cannot be opened.
          */
-        async function reopen() {
+        async function reopen(beforeRejection, beforeLoad) {
             const annotations = controller();
-            annotations.storage.load = async () => readAnnotationLayers(document);
-            let loadedRevision = revision;
+            let loadedRevision;
+            annotations.storage.load = async () => {
+                await beforeLoad;
+                loadedRevision = revision;
+                return readAnnotationLayers(document);
+            };
             annotations.storage.save = async (saved, _reset, isCurrent) => {
                 if (loadedRevision !== revision) throw new Error("Polygons changed in another tab.");
                 if (isCurrent && !isCurrent()) throw new Error("Stale recovery");
@@ -1480,6 +1492,7 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
             const sessions = new AnnotationSessionsController({
                 document: {}, getLayers: () => annotations.sharableLayers(),
                 saveLocalLayers: () => annotations.saveForSharing(),
+                createLayer: (...args) => annotations.restoreSharedContribution(...args),
                 recoverLayer: (...args) => annotations.recoverSharedContribution(...args),
                 isLayerOnMap: id => annotations.isLayerOnMap(id), present() {}, revealLayer() {},
                 createView: () => ({open() {}, busy() {}, connected() {}, message() {}}),
@@ -1490,7 +1503,9 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
                 api: {request: async (path, method, body) => {
                     if (method === "PATCH") return body;
                     if (method === "PUT") {
-                        uploads.push(body);
+                        uploads.push({body, sessions});
+                        await beforeRejection;
+                        if (body.revision === sharedRevision) return {revision: ++sharedRevision};
                         throw Object.assign(new Error("Stale"), {status: 409});
                     }
                     if (path.includes("/contributors/")) return {revision: sharedRevision, collection: shared};
@@ -1499,10 +1514,56 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
                 }},
             });
             t.after(() => sessions.destroy());
-            await annotations.load({sharedLayerIds: [original.id]});
-            annotations.attachLayer(annotations.model.layer(original.id));
-            await sessions.start();
+            await sessions.start({restoreBindings: false, refreshImmediately: false});
+            await annotations.load({sharedLayerIds: sessions.bookmarkedLayerIds()});
+            await sessions.openMapReference({id: sessionId, joinCode: "ABCDEFGH"});
             return {annotations, sessions};
+        }
+        if (simultaneous || delayedLoad) {
+            const firstReply = Promise.withResolvers(), secondWait = Promise.withResolvers();
+            const firstOpening = reopen(firstReply.promise);
+            await new Promise(setImmediate);
+            const secondOpening = simultaneous ? reopen(secondWait.promise) : reopen(undefined, secondWait.promise);
+            await new Promise(setImmediate);
+            assert.equal(uploads.length, simultaneous ? 2 : 1);
+            firstReply.resolve();
+            const first = await firstOpening;
+            const colorSave = colorDuringUpload ? uploads[1].sessions.setContributorColor(original.id, "#123456") : null;
+            if (simultaneous) secondWait.resolve();
+            const recovering = simultaneous ? await secondOpening : first;
+            await colorSave;
+            recovering.sessions.requestRecovery(original.id);
+            blocked = true;
+            await recovering.sessions.recover(original.id);
+            blocked = false;
+            const copyId = document.layers[0].id;
+            assert.equal(document.layers[0].offMap, true);
+            if (delayedLoad) {
+                recovering.annotations.model.layer(original.id).polygons[0].note = "Private while paused";
+                await recovering.annotations.save();
+                secondWait.resolve();
+            }
+            const retry = delayedLoad ? await secondOpening : await reopen();
+            assert.deepEqual(uploads.map(({body}) => body.collection.features[0].properties.note),
+                simultaneous ? ["Same note", "Same note"] : ["Same note"], "opening a paused drawing must send no polygons");
+            retry.sessions.requestRecovery(original.id);
+            await retry.sessions.recover(original.id);
+            await retry.sessions.refresh();
+            assert.equal(JSON.parse(bookmarks)[0].revision, 6, "recovery must use the saved copy when the device is full");
+            assert.equal(uploads.length, simultaneous ? 2 : 1);
+            if (simultaneous) {
+                assert.equal(document.layers.length, 32);
+                assert.equal(document.layers[0].id, copyId);
+            } else {
+                assert.deepEqual(document.layers.map(item => item.polygons[0].note),
+                    ["Private while paused", "Same note", "Same note"]);
+            }
+            retry.annotations.model.layer(original.id).polygons[0].note = "Shared after recovery";
+            await retry.annotations.save();
+            await retry.sessions.refresh();
+            assert.equal(uploads.at(-1).body.collection.features[0].properties.note, "Shared after recovery");
+            assert.equal(JSON.parse(bookmarks)[0].revision, 7);
+            return;
         }
         const first = await reopen();
         first.sessions.destroy();
