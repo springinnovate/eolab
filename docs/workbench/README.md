@@ -54,7 +54,7 @@ The [merged workbench at c986c3f7](https://github.com/springinnovate/eolab/commi
 | F1.1 · Find a tool | Find Raster calculator. Return to the map and open Data tools for selected features. | The search clears and the compatible tools keep the selection. |
 | F2.1 · Resume a setup | In Downstream statistics enter an unfinished distance such as `1e`, edit the run name and return to the setup. | Run tool points to the invalid distance. Entering `1e3` sets a 1,000 m cutoff. |
 | F2.2 and F2.8 · Choose a raster | Give two copies different names. Hide one, move it above the other and check the bound input. | Both names find the same Raster calculator source. The chosen dataset and number of visible copies stay the same. |
-| F2.3 · Choose an area | Choose Sampling box with no box set. Choose Histogram, click the map, then choose Tools → Resume tool setup. | The setup keeps the name and formula and shows the box size and center used by Run tool. |
+| F2.3 · Choose an area | With polygons selected and no box set, choose Sampling box in Data tools. Open Histogram and choose Sampling box. Click the map, then choose Tools → Resume tool setup. | The setup keeps the name and formula and shows the box size and center used by Run tool. |
 
 The first-use search failure recorded for F1.1 at 808f9388 was fixed in [#2669](https://github.com/springinnovate/eolab/pull/2669). On 5f7b4565, Back restored the Raster calculator search. Opening Data tools for five selected basins cleared it and showed 13 compatible tools. Clearing an unsuccessful search kept all five basins selected. The check also covered topics, related examples and a match in the description of a simulated recipe under Other tools.
 
