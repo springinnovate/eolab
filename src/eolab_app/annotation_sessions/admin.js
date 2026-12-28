@@ -1,6 +1,6 @@
 /** Standalone EOLab administration. Habitat owns its own data and actions. */
 /** @typedef {{id:string, name:string, joinCode:string, deletedAt:string|null, contributorCount:number, polygonCount:number}} AdminSharedLayer */
-/** @typedef {{slug:string, title:string, deletedAt:string|null, hasEditLink:boolean, passwordProtected:boolean, revision:number}} AdminPublishedMap */
+/** @typedef {{slug:string, title:string, deletedAt:string|null, hasEditLink:boolean, passwordProtected:boolean, revision:number, editLinkRevision:number}} AdminPublishedMap */
 /** @typedef {{id:string, group_name:string|null, ask_enabled:boolean, recipient:string, issued_at:string, expires_at:string|null, revoked_at:string|null, active:boolean}} CatalogKey */
 /** @typedef {'keys'|'maps'|'layers'} Inventory */
 /** @typedef {{id:string, name:string, subtitle:string, detail:string, note:string, status:string, manage:()=>void}} Entry */
@@ -956,9 +956,10 @@ async function change(name, url, method, message, payload, reveal) {
  * @param {string} url Selected record's admin URL.
  * @param {string} label Name and stable identifier.
  * @param {boolean} deleted Whether the only available change is restoration.
+ * @param {string} [versions] Query string with the map and private link revisions reviewed.
  * @returns {void}
  */
-function deletionAction(name, url, label, deleted) {
+function deletionAction(name, url, label, deleted, versions = '') {
   const subject = name === 'maps' ? 'map' : 'layer';
   const operation = (deleted ? 'Restore ' : 'Delete ') + subject;
   const impact = name === 'maps'
@@ -966,7 +967,7 @@ function deletionAction(name, url, label, deleted) {
     : (deleted ? 'Contributors will regain access with the same join code.' : 'Contributors will lose access. Local copies are unchanged.');
   action(operation, () => confirmChange(operation, label + '. ' + impact, () => {
     const message = deleted ? 'Restored ' + label + '.' : 'Deleted ' + label + '. Choose Manage to restore it.';
-    change(name, deleted ? url + '/restore' : url, deleted ? 'POST' : 'DELETE', message);
+    change(name, (deleted ? url + '/restore' : url) + versions, deleted ? 'POST' : 'DELETE', message);
   }, !deleted), !deleted);
 }
 
@@ -985,13 +986,15 @@ function manageLayer(layer) {
 }
 
 /** Manage one fixed map URL without granting edit or reset actions to ineligible records.
- * @param {AdminPublishedMap} map Selected map and current revision.
+ * @param {AdminPublishedMap} map Selected map and the map and link revisions shown in the list.
  * @param {string} path Published map path.
  * @returns {void}
  */
 function manageMap(map, path) {
   const slug = encodeURIComponent(map.slug);
   const url = paths.maps + '/' + slug;
+  const versions = '?revision=' + map.revision + '&editLinkRevision=' + map.editLinkRevision;
+  const editLinkUrl = url + '/edit-link' + versions;
   const label = map.title + ' (' + path + ')';
   const status = map.deletedAt ? 'Deleted ' + new Date(map.deletedAt).toLocaleString() : 'Active';
   showDialog(map.title, path + ' · ' + status + (map.passwordProtected ? ' · Map password' : ''));
@@ -1001,7 +1004,7 @@ function manageMap(map, path) {
       link.href = href;
       control('record-actions').append(link);
     }
-    const issue = () => change('maps', url + '/edit-link', 'POST', 'Created a private edit link for ' + label + '.', undefined, result => {
+    const issue = () => change('maps', editLinkUrl, 'POST', 'Created a private edit link for ' + label + '.', undefined, result => {
       const link = new URL(path + '/edit#' + result.editToken, location.origin).href;
       showCredential('Private edit link', 'Share this link privately. Anyone with it can edit or delete ' + label + '.', link);
     });
@@ -1015,12 +1018,12 @@ function manageMap(map, path) {
   if (map.hasEditLink) {
     action('Revoke private edit link', () => confirmChange('Revoke private edit link',
       'The current edit link for ' + label + ' will stop working.',
-      () => change('maps', url + '/edit-link', 'DELETE', 'Revoked the private edit link for ' + label + '.')));
+      () => change('maps', editLinkUrl, 'DELETE', 'Revoked the private edit link for ' + label + '.')));
   }
   if (!map.deletedAt && map.passwordProtected) {
     action('Reset map password', () => openPasswordForm(map, path));
   }
-  deletionAction('maps', url, label, Boolean(map.deletedAt));
+  deletionAction('maps', url, label, Boolean(map.deletedAt), versions);
 }
 
 /** Reveal or mask only the new password in this reset form.
