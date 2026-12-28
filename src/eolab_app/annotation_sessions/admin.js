@@ -189,6 +189,18 @@ async function request(path, method = 'GET', payload) {
  */
 const amount = (count, noun) => count.toLocaleString() + ' ' + noun + (count === 1 ? '' : 's');
 
+/** Show the local deadline and its offset so two occurrences of the same hour are distinct.
+ * @param {string|null} expiresAt Absolute expiration of the proposed or issued key.
+ * @returns {string} Expiration label for the key form, list or details.
+ */
+function keyExpiryLabel(expiresAt) {
+  if (!expiresAt) return 'No expiration';
+  return 'Expires ' + new Date(expiresAt).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
+    timeZoneName: 'shortOffset',
+  });
+}
+
 /** Summarize active and retired permissions without exposing key material.
  * @param {CatalogKey[]} keys Current admin key records.
  * @returns {Snapshot} Counts and rows for the two views of the same list.
@@ -200,7 +212,7 @@ function keySnapshot(keys) {
     active, detail: (keys.length - active - revoked) + ' expired · ' + revoked + ' revoked',
     entries: keys.map(key => {
       const access = [key.group_name, key.ask_enabled && 'AskEO'].filter(Boolean).join(' and ');
-      const expiry = key.expires_at ? 'Expires ' + new Date(key.expires_at).toLocaleString() : 'No expiration';
+      const expiry = keyExpiryLabel(key.expires_at);
       return {
         id: key.id, name: key.recipient, subtitle: expiry, detail: access,
         note: 'Issued ' + new Date(key.issued_at).toLocaleString(),
@@ -1009,7 +1021,7 @@ function revealKey(result) {
 function manageKey(key, access) {
   const label = key.recipient + ' · ' + access + ' · Issued ' + new Date(key.issued_at).toLocaleString();
   showDialog(key.recipient, [access, 'Issued ' + new Date(key.issued_at).toLocaleString(),
-    key.expires_at && 'Expires ' + new Date(key.expires_at).toLocaleString(),
+    keyExpiryLabel(key.expires_at),
     key.revoked_at && 'Revoked ' + new Date(key.revoked_at).toLocaleString()].filter(Boolean).join(' · '));
   if (!key.active) return;
   const url = paths.keys + '/' + key.id;
@@ -1026,6 +1038,7 @@ function manageKey(key, access) {
 async function openKeyForm() {
   returnFocus = 'issue-key';
   showDialog('Issue access key', 'Choose a folder group, allow AskEO or select both.', 'catalog-key-issue');
+  previewKeyExpiry();
   const group = control('key-group');
   const loading = element('option', 'Loading folder groups…');
   group.replaceChildren(loading);
@@ -1047,7 +1060,30 @@ async function openKeyForm() {
   }
 }
 
-/** Submit the selected grant with a local expiration converted to an absolute time.
+/** Preview the exact deadline and reject a local time skipped by a clock change.
+ * @returns {string|null|undefined} UTC deadline, null for no expiration, or undefined for an invalid time.
+ */
+function previewKeyExpiry() {
+  const input = control('key-expiry');
+  const preview = control('key-expiry-preview');
+  input.removeAttribute('aria-invalid');
+  if (!input.value) {
+    preview.textContent = '';
+    return null;
+  }
+  const deadline = new Date(input.value);
+  // Date advances skipped times. The native field still holds the original wall-clock value.
+  if (deadline.getTime() - deadline.getTimezoneOffset() * 60000 !== input.valueAsNumber) {
+    preview.textContent = 'This local time doesn’t exist. Choose another time.';
+    input.setAttribute('aria-invalid', 'true');
+    return undefined;
+  }
+  const expiresAt = deadline.toISOString();
+  preview.textContent = keyExpiryLabel(expiresAt);
+  return expiresAt;
+}
+
+/** Submit the selected grant only when the displayed local deadline is valid.
  * @param {SubmitEvent} event Native key form submission.
  * @returns {void}
  */
@@ -1055,14 +1091,18 @@ function issueKey(event) {
   event.preventDefault();
   const group = control('key-group').value;
   const ask = control('key-ask').checked;
-  const expires = control('key-expiry').value;
+  const expiresAt = previewKeyExpiry();
+  if (expiresAt === undefined) {
+    control('key-expiry').focus();
+    return;
+  }
   if (!group && !ask) {
     control('dialog-status').textContent = 'Choose a folder group or allow AskEO.';
     return;
   }
   const recipient = control('key-recipient').value;
   change('keys', paths.keys, 'POST', 'Issued a key for ' + recipient + '.', {
-    recipient, group_name: group || null, ask_enabled: ask, expires_at: expires ? new Date(expires).toISOString() : null,
+    recipient, group_name: group || null, ask_enabled: ask, expires_at: expiresAt,
   }, revealKey);
 }
 
@@ -1073,6 +1113,7 @@ function bindDialog() {
   control('dismiss').addEventListener('click', () => dialog.close());
   control('toggle-map-password').addEventListener('click', () => setPasswordVisible(control('new-map-password').type === 'password'));
   control('copy-value').addEventListener('click', copyCredential);
+  control('key-expiry').addEventListener('input', previewKeyExpiry);
   control('catalog-key-issue').addEventListener('submit', issueKey);
   dialog.addEventListener('cancel', event => {
     if (saving) event.preventDefault();
