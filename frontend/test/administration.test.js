@@ -174,6 +174,56 @@ test("AskEO-only issuance needs no folder and a rejected refresh cannot hide the
     assert.match(get("list-status").textContent, /Refresh/);
 });
 
+test("key expiry rejects a skipped hour and identifies the chosen occurrence of a repeated hour", async t => {
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    t.after(() => {
+        if (previousZone === undefined) delete process.env.TZ;
+        else process.env.TZ = previousZone;
+    });
+    const grants = [];
+    const {get, calls, document} = await page("/admin-eolab#keys", (url, options) => {
+        if (options.method === "POST") {
+            const key = {...JSON.parse(options.body), id: "e513d827", issued_at: date, active: true};
+            grants.push(key, {...key, id: "becf2091", expires_at: "2031-11-02T09:30:00Z"});
+            return Response.json({key, block: "sample-key"});
+        }
+        return Response.json(url === keys ? grants : []);
+    });
+    get("issue-key").click();
+    await setImmediate();
+    get("key-recipient").value = "Survey team";
+    get("key-ask").checked = true;
+    const expiry = get("key-expiry");
+    // A datetime-local control counts the entered wall-clock minutes without a time-zone offset.
+    Object.defineProperty(expiry, "valueAsNumber", {get: () => Date.parse(expiry.value + "Z")});
+    expiry.value = "2031-03-09T02:30";
+    expiry.dispatchEvent(new Event("input"));
+    get("catalog-key-issue").dispatchEvent(new Event("submit"));
+    await setImmediate();
+    assert.equal(calls.some(call => call.method === "POST"), false, "do not issue a key with a different deadline");
+    assert.equal(document.activeElement, expiry);
+    assert.match(get("key-expiry-preview").textContent, /different|another/i);
+
+    expiry.value = "2031-11-02T01:30";
+    expiry.dispatchEvent(new Event("input"));
+    const preview = get("key-expiry-preview").textContent;
+    const zone = new Intl.DateTimeFormat(undefined, {timeZoneName: "shortOffset"});
+    const [firstOffset, secondOffset] = ["2031-11-02T08:30Z", "2031-11-02T09:30Z"].map(time =>
+        zone.formatToParts(new Date(time)).find(part => part.type === "timeZoneName").value);
+    assert.notEqual(firstOffset, secondOffset);
+    assert.ok(preview.includes(firstOffset));
+    get("catalog-key-issue").dispatchEvent(new Event("submit"));
+    await setImmediate();
+    assert.equal(grants[0].expires_at, "2031-11-02T08:30:00.000Z");
+    get("dismiss").click();
+    const [early, late] = get("rows").children;
+    assert.ok(early.querySelector("small").textContent.includes(preview));
+    assert.ok(late.querySelector("small").textContent.includes(secondOffset));
+    late.querySelector("button").click();
+    assert.ok(get("dialog-description").textContent.includes(secondOffset));
+});
+
 test("a late folder lookup cannot replace the options in a reopened issue form", async () => {
     const first = Promise.withResolvers();
     let reads = 0;
