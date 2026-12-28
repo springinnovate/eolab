@@ -724,6 +724,141 @@ test("retrying a failed recovery bookmark keeps a single personal copy and never
     assert.equal(events.at(-1)[2].confirmed, true);
 });
 
+for (const reopen of ["remembered map", "joined layer", "join code"]) {
+    test(`a failed bookmark keeps local edits private when reopening by ${reopen}`, async t => {
+        const key = "eolab-shared-annotation-layers-v1";
+        const reference = {id: ID, joinCode: "ABCDEFGH"};
+        const own = {layerId: ID, contributorId: "me", revision: 3, polygonCount: 1};
+        const collection = {type: "FeatureCollection", name: "Watersheds", features: [{
+            type: "Feature", id: "server", properties: {name: "Ridge", note: "Shared note"},
+            geometry: {type: "Polygon", coordinates: [[[0, 0], [2, 0], [1, 2], [0, 0]]]},
+        }]};
+        const writes = [], copies = [], colors = [];
+        const unrelated = {localId: "parks", sessionId: "22222222-2222-4222-8222-222222222222",
+            contributorId: "rich", revision: 7, conflict: true};
+        const stored = new Map([[key, JSON.stringify([unrelated, {localId: "mine", sessionId: ID, contributorId: "me", revision: 2}])]]);
+        const local = {id: "mine", collection: structuredClone(collection)};
+        local.collection.features[0].properties.note = "First local note";
+        /** Open a new tab with the last device save and the same contributor and bookmarks.
+         * @param {{id:string,collection:Object}} saved Device-saved contribution.
+         * @return {ReturnType<typeof setup>} New controller, local snapshots and observed display events.
+         */
+        function openTab(saved) {
+            const tab = setup(async (path, method, body) => {
+                if (method === "PUT") {
+                    writes.push(structuredClone(body));
+                    if (body.revision !== own.revision) throw Object.assign(new Error("Stale"), {status: 409});
+                    return {revision: ++own.revision};
+                }
+                if (method === "PATCH") { colors.push(body.color); return body; }
+                if (path.includes("/contributors/")) return {revision: own.revision, collection: structuredClone(collection)};
+                return {...snapshot(), layers: [{...own}]};
+            });
+            t.after(() => tab.controller.destroy());
+            tab.local.push(structuredClone(saved));
+            tab.controller.storage = {getItem: name => stored.get(name), setItem: (name, value) => stored.set(name, value)};
+            tab.controller.recoverLayer = async (id, shared, current) => {
+                assert.equal(current(), true);
+                copies.push(tab.local[0].collection.features[0].properties.note);
+                tab.local[0] = {id, collection: structuredClone(shared)};
+                tab.local[0].collection.features[0].id = "device";
+            };
+            return tab;
+        }
+        const first = openTab(local);
+        await first.controller.start({restoreBindings: false, refreshImmediately: false});
+        await first.controller.openMapReference(reference);
+        assert.equal(first.events.at(-1)[2].canRecover, true);
+        const save = first.controller.storage.setItem;
+        first.controller.storage.setItem = () => { throw new Error("Quota exceeded"); };
+        first.controller.requestRecovery("mine");
+        await first.controller.recover("mine");
+        assert.match(first.events.at(-1)[1], /saved.*device.*try again/);
+        assert.deepEqual(copies, ["First local note"]);
+        first.controller.storage.setItem = save;
+        const edited = reopen !== "join code";
+        if (edited) {
+            // Cancel leaves the device drawing editable while sharing is paused.
+            first.local[0] = structuredClone(first.local[0]);
+            first.local[0].collection.features[0].properties.note = "Private after Cancel";
+            await first.controller.setContributorColor("mine", "#123456");
+            assert.deepEqual(colors, ["#123456"]);
+            assert.equal(first.events.at(-1)[2].canRecover, true);
+        }
+        first.controller.destroy();
+        const next = openTab(first.local[0]);
+        await next.controller.start({restoreBindings: false, refreshImmediately: false});
+        if (reopen === "remembered map") await next.controller.openMapReference(reference);
+        if (reopen === "joined layer") await next.controller.addJoinedLayer(reference);
+        if (reopen === "join code") await next.controller.connect("join", reference.joinCode, "Rich");
+        await next.controller.refresh();
+        assert.deepEqual(writes.map(write => [write.revision, write.collection.features[0].properties.note]),
+            [[2, "First local note"]], "only the original rejected edit reached the server");
+        assert.equal(next.events.at(-1)[2].canRecover, true);
+        assert.equal(JSON.parse(stored.get(key))[1].revision, 2);
+        assert.equal(next.local[0].collection.features[0].properties.note, edited ? "Private after Cancel" : "Shared note");
+        next.controller.requestRecovery("mine");
+        await next.controller.recover("mine");
+        await next.controller.refresh();
+        assert.deepEqual(copies, edited ? ["First local note", "Private after Cancel"] : ["First local note"]);
+        assert.equal(next.local[0].collection.features[0].properties.note, "Shared note");
+        assert.equal(next.events.at(-1)[2].confirmed, true);
+        assert.equal(writes.length, 1);
+        const [stillPaused, resumed] = JSON.parse(stored.get(key));
+        assert.deepEqual(stillPaused, unrelated);
+        assert.equal(resumed.revision, 3);
+        next.controller.destroy();
+        const resumedTab = openTab(next.local[0]);
+        await resumedTab.controller.start({restoreBindings: false, refreshImmediately: false});
+        await resumedTab.controller.openMapReference(reference);
+        resumedTab.local[0].collection.features[0].properties.note = "Deliberate shared edit";
+        await resumedTab.controller.refresh();
+        assert.deepEqual(writes.map(write => [write.revision, write.collection.features[0].properties.note]),
+            [[2, "First local note"], [3, "Deliberate shared edit"]]);
+    });
+}
+
+test("a color save in an older tab cannot erase another tab's sharing pause", async t => {
+    const {controller, local, stored} = setup(async (_path, method, body) => {
+        if (method === "PATCH") return body;
+        if (method === "PUT") return {revision: 3};
+        return snapshot();
+    });
+    t.after(() => controller.destroy());
+    const key = "eolab-shared-annotation-layers-v1";
+    await controller.connect("join", "ABCDEFGH", "Rich");
+    const [bookmark] = JSON.parse(stored.get(key));
+    const paused = {...bookmark, conflict: true, revision: 2};
+    stored.set(key, JSON.stringify([paused]));
+    await controller.setContributorColor(local[0].id, "#123456");
+    assert.deepEqual(JSON.parse(stored.get(key)), [paused]);
+});
+
+test("recovery waits for a blocked sharing pause to be recorded before replacing the drawing", async t => {
+    const {controller, local, stored, events} = setup(async (path, method) => {
+        if (method === "PUT") throw Object.assign(new Error("Stale"), {status: 409});
+        if (path.includes("/contributors/")) return {revision: 3, collection: {features: []}};
+        return {...snapshot(), layers: [{layerId: ID, contributorId: "me", revision: 3, polygonCount: 0}]};
+    });
+    t.after(() => controller.destroy());
+    const key = "eolab-shared-annotation-layers-v1";
+    local.push({id: "mine", collection: {features: [{id: "private"}]}});
+    stored.set(key, JSON.stringify([{localId: "mine", sessionId: ID, contributorId: "me", revision: 2}]));
+    const save = controller.storage.setItem;
+    controller.storage.setItem = () => { throw new Error("Storage blocked"); };
+    let replacements = 0;
+    controller.recoverLayer = async (id, collection) => { replacements++; local[0] = {id, collection}; };
+    await controller.start();
+    controller.requestRecovery("mine");
+    await controller.recover("mine");
+    assert.equal(replacements, 0);
+    assert.match(events.at(-1)[1], /Storage blocked/);
+    controller.storage.setItem = save;
+    await controller.recover("mine");
+    assert.equal(replacements, 1);
+    assert.equal(JSON.parse(stored.get(key))[0].revision, 3);
+});
+
 test("a conflict on a color request never offers to replace polygons", async t => {
     const {controller, local, events} = setup(async (_path, method) => {
         if (method === "PATCH") throw Object.assign(new Error("Profile changed"), {status: 409});
