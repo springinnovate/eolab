@@ -16,6 +16,7 @@ export class ScenarioView {
         this.create = owner.button("Create scenario", () => { void this.workspace.create(this.name.value); });
         this.scenarios = el("select");
         this.open = owner.button("Open scenario", () => { void this.workspace.chooseScenario(this.scenarios.value); });
+        this.pick = owner.button("Select parcel on map", () => this.workspace.toggleMapPick());
         this.parcels = el("select"); this.parcels.size = 6;
         this.parcels.addEventListener("change", () => {
             const row = this.workspace.state.page.rows[this.parcels.selectedIndex];
@@ -40,7 +41,7 @@ export class ScenarioView {
         this.editor = el("fieldset");
         this.editor.append(this.selection, owner.field("scenario-intervention", "Intervention", this.choice), this.save, this.discard);
         this.roster = el("section");
-        this.roster.append(this.current, owner.field("scenario-parcels", "Filtered parcels", this.parcels), this.pagination,
+        this.roster.append(this.current, this.pick, owner.field("scenario-parcels", "Filtered parcels", this.parcels), this.pagination,
             this.previous, this.next, owner.field("scenario-assigned", "Saved parcel assignments", this.assigned), this.locate, this.editor);
         this.root.append(this.back, owner.field("scenario-name", "New scenario name", this.name), this.create,
             owner.field("scenario-list", "Your saved scenarios", this.scenarios), this.open, this.roster, this.status, this.error);
@@ -69,9 +70,10 @@ export class ScenarioView {
 
     /** Present persisted assignment labels, editable draft and current filter scope.
      * @param {import("./scenario-workspace.js").ScenarioState} state Participant-owned workspace state. @param {boolean} dirty Whether Save changes the scenario.
+     * @param {boolean} picking Whether the map is waiting for a click for this scenario.
      * @return {void}
      */
-    render(state, dirty) {
+    render(state, dirty, picking) {
         const {tool, scenarios, scenario, page, selected, assignments, excluded, busy, saving} = state;
         const blocked = busy || saving;
         this.root.setAttribute("aria-busy", String(blocked));
@@ -86,7 +88,9 @@ export class ScenarioView {
         if (this.openScenarioId !== scenario?.id && scenario) { this.scenarios.value = scenario.id; this.name.value = ""; }
         this.openScenarioId = scenario?.id;
         this.roster.hidden = !scenario;
-        this.current.textContent = scenario ? scenario.name + (selected ? "" : " · Select a parcel here or on the map.") : "";
+        this.current.textContent = scenario?.name ?? "";
+        this.pick.textContent = picking ? "Cancel parcel selection" : "Select parcel on map";
+        this.pick.disabled = blocked || dirty;
         const labels = new Map(tool?.interventions.map(item => [item.id, `Intervention “${item.label}”`]) ?? []);
         const parcelLabel = row => [row.properties?.name, row.id.value, labels.get(assignments.get(row.id.value)?.interventionId) ?? "Unassigned"].filter(Boolean).join(" · ");
         this.options(this.parcels, page.rows.map(row => ({value:row.id.value,label:parcelLabel(row)})), selected?.id.value ?? "");
@@ -98,7 +102,7 @@ export class ScenarioView {
             label:[item.parcelId.value, labels.get(item.interventionId), excluded.has(item.parcelId.value) ? "Outside current filter" : ""].filter(Boolean).join(" · ")})), null);
         this.assigned.disabled = this.locate.disabled = blocked || !assignments.size;
         this.editor.hidden = !selected;
-        this.selection.textContent = selected ? `Parcel ${selected.id.value}${excluded.has(selected.id.value) ? " · Outside current filter" : ""}` : "";
+        this.selection.textContent = selected ? `${scenario.name} · Parcel ${selected.id.value}${excluded.has(selected.id.value) ? " · Outside current filter" : ""}` : "";
         const assigned = selected && assignments.has(selected.id.value);
         this.options(this.choice, [{value:"",label:assigned ? "Clear intervention" : "No intervention"},
             ...(tool?.interventions ?? []).map(item => ({value:item.id,label:`Assign “${item.label}”`}))], state.choice ?? "");

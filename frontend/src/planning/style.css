@@ -24,7 +24,7 @@
 .planning-form { display: grid; gap: 14px; }
 .planning-form[hidden], .planning-library[hidden] { display: none; }
 .planning-form fieldset { display: grid; gap: 8px; min-width: 0; padding: 12px; margin: 0; border: 1px solid var(--border-1); border-radius: var(--radius); }
-.planning-form legend { padding: 0 4px; font-weight: 600; }
+.planning-form legend { max-width: 100%; overflow-wrap: anywhere; padding: 0 4px; font-weight: 600; }
 .planning-field { display: grid; gap: 4px; min-width: 0; }
 .planning-field label { font-weight: 600; }
 #planning-panel input, #planning-panel select { width: 100%; min-width: 0; box-sizing: border-box; font: inherit; padding: 7px; color: var(--text-1); background: var(--surface-2); border: 1px solid var(--border-1); border-radius: var(--radius); }
