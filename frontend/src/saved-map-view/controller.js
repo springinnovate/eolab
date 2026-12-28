@@ -217,7 +217,9 @@ export class SavedMapViewController {
         this.thumbnail = thumbnail;
         this.exportArtifact = exportArtifact;
         this.restoreArtifact = restoreArtifact;
-        /** @type {Array<{index:number,layer:Object,origin:string,published?:boolean}>} Unavailable layers retained for the next save or retry. */
+        /** @type {Array<{index:number,publishedIndex?:number,layer:Object,origin:string,published?:boolean}>}
+         * Unavailable layers kept for recovery. The draft insertion index can change while the published position stays fixed.
+         */
         this.unavailableLayers = [];
         this.exportTemporal = exportTemporal;
         this.restoreTemporal = restoreTemporal;
@@ -290,7 +292,8 @@ export class SavedMapViewController {
             if (this.destroyed) return;
             const choices = [];
             const snapshot = this.#snapshotCurrentView({publication: {choices, omitUnavailable: true}});
-            const retained = this.unavailableLayers.map(({index, layer}) => ({index, label: unavailableLayerLabel(layer)}));
+            const retained = this.unavailableLayers.map(({index, publishedIndex, layer}) =>
+                ({index: publishedIndex ?? index, label: unavailableLayerLabel(layer)}));
             const omissions = [...this.editorOmissions, ...retained].sort((left, right) => left.index - right.index);
             this.publication = {snapshot, choices, target, omissions};
             return this.view.showPublicationForm(
@@ -484,7 +487,7 @@ export class SavedMapViewController {
     }
 
     /**
-     * Keep the open editor's heading, raster references and next save in sync with its own map.
+     * Keep the editor’s heading, raster references and layer positions in sync with the new published revision.
      * @param {Object} saved Stored revision of the editor's map.
      * @param {Object} view Submitted layers before the service copied private rasters.
      * @param {Object[]} choices Raster choices available when this view was captured.
@@ -502,6 +505,7 @@ export class SavedMapViewController {
             }
         }
         this.refreshEditorPins();
+        for (const entry of this.unavailableLayers) entry.publishedIndex = entry.index;
         this.editorOmissions = [];
         this.editRevision = saved.revision;
         this.editPasswordProtected = saved.passwordProtected;
@@ -1185,8 +1189,8 @@ export class SavedMapViewController {
      * Saved Custom presentation overrides the source owner's admission default.
      * Private uploads, saved drawings and shared layers must belong to this deployment; their
      * owners enforce browser access before returning a map key.
-     * Track failed, unretained editor layers for review before saving. Layers
-     * deliberately removed during loading stay out of the final order and warning.
+     * Keep published positions for review. In the editor draft, skip layers
+     * that failed without recovery or were deliberately removed during loading.
      *
      * @param {Object} savedMapView Validated saved-map document.
      * @param {number} restoreGeneration Current restoration generation.
@@ -1297,17 +1301,26 @@ export class SavedMapViewController {
             this.mapLegend?.restore(savedMapView.mapLegend ?? { visible: true, collapsed: false });
         }
         this.editorOmissions = [];
+        let skippedInDraft = 0;
         this.unavailableLayers = preparations.flatMap((result, index) => {
-            if (result.key || result.staged || result.removed) return [];
+            if (result.removed) {
+                if (this.editPublishedMap) skippedInDraft++;
+                return [];
+            }
+            if (result.key || result.staged) return [];
             const layer = savedMapView.layers[index];
             const keepSource = (privateStartup && layer.pinId) ||
                 (preserveProtectedSources && (layer.catalogItem || layer.temporalSource || layer.pinId));
             const added = visitor && index < visitor.addedCount;
             if (keepSource || (privateStartup && layer.catalogItem) || added || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId) {
-                return [{index, layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
+                return [{index: index - skippedInDraft, publishedIndex: this.editPublishedMap ? index : undefined,
+                    layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
                     published: Boolean(visitor && !added)}];
             }
-            if (this.editPublishedMap) this.editorOmissions.push({index, label: unavailableLayerLabel(layer)});
+            if (this.editPublishedMap) {
+                this.editorOmissions.push({index, label: unavailableLayerLabel(layer)});
+                skippedInDraft++;
+            }
             return [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
