@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AnnotationController } from "../../src/annotations/controller.js";
+import { exportAnnotationGeoJSON } from "../../src/annotations/geojson.js";
 import { AnnotationModel, readAnnotationLayers } from "../../src/annotations/model.js";
 import { MapLayerController } from "../../src/map-layers/controller.js";
 import { FakeRasterControlDocument } from "../../test-support/raster/fake-controls-document.js";
@@ -115,6 +116,68 @@ test("annotation positions round trip between Catalog layers whichever startup l
         assert.equal(layers.snapshots()[0].key, staged[1].key, "startup order applies only once");
     }
 });
+
+for (const firstAttempt of ["succeeds", "fails", "becomes stale"]) {
+    test(`a late Catalog addition preserves both drawings when recovery ${firstAttempt}`, async () => {
+        const context = fixture();
+        const {annotations, layers, saved, adapter} = context;
+        const model = new AnnotationModel();
+        const layer = model.createLayer();
+        layer.polygons = [{id: "ridge", name: "Ridge", note: "Local", vertices: [[0, 0], [2, 0], [1, 2]]}];
+        const server = exportAnnotationGeoJSON(layer);
+        server.features[0].properties.note = "Shared";
+        loadAnnotations(context, model.document());
+        annotations.restoreLayerOrder();
+        const publication = Promise.withResolvers();
+        const adding = layers.show({collection: "catalog", id: "rain"}, {...adapter, publish: () => publication.promise});
+        const writing = Promise.withResolvers(), commit = Promise.withResolvers();
+        // Use the real save loop and delay the device write or its completion.
+        Object.assign(annotations, {
+            save: AnnotationController.prototype.save, resetDrawings: [],
+            shared: new Map([[layer.id, {canContribute: true}]]), drawingSaveErrors: new Map(),
+            unavailableDrawingSources: new Set(), status: {}, retryButton: {}, refreshLayer: () => layers.render(),
+            storage: {
+                /** Hold the first recovery while the Catalog layer joins the map.
+                 * @param {import("../../src/annotations/model.js").AnnotationDocument} document Staged drawings.
+                 * @param {import("../../src/annotations/model.js").AnnotationLayer[]} _reset Unused Undo reset copy.
+                 * @param {()=>boolean} [isCurrent] Recovery guard checked just before the write.
+                 * @return {Promise<void>} Completion of the simulated transaction.
+                 * @throws {Error} If stale or the transaction fails.
+                 */
+                async save(document, _reset, isCurrent) {
+                    if (isCurrent) {
+                        writing.resolve();
+                        if (firstAttempt === "becomes stale") await commit.promise;
+                        if (!isCurrent()) throw new Error("Drawing changed");
+                    }
+                    await commit.promise;
+                    if (isCurrent && firstAttempt === "fails" && !saved.length) throw new Error("Write failed");
+                    saved.push(document);
+                },
+            },
+        });
+        const recovery = annotations.recoverSharedContribution(layer.id, server, () => true);
+        await writing.promise;
+        publication.resolve({});
+        await adding;
+        commit.resolve();
+        if (firstAttempt !== "succeeds") {
+            await assert.rejects(recovery, firstAttempt === "fails" ? /Write failed/ : /Drawing changed/);
+            assert.deepEqual(readAnnotationLayers(saved.at(-1)), [{...layer, position: 1}]);
+            await annotations.recoverSharedContribution(layer.id, server, () => true);
+        } else await recovery;
+        const reopened = readAnnotationLayers(saved.at(-1));
+        assert.equal(reopened.length, 2);
+        const [copy, shared] = reopened;
+        assert.equal(copy.offMap, true);
+        assert.deepEqual(copy.polygons, layer.polygons);
+        assert.equal(shared.id, layer.id);
+        assert.equal(shared.position, 1);
+        assert.equal(shared.polygons[0].note, "Shared");
+        const contribution = annotations.sharableLayers().find(item => item.id === layer.id);
+        assert.deepEqual(contribution.collection, exportAnnotationGeoJSON(shared));
+    });
+}
 
 test("unavailable Catalog layers clamp saved positions while preserving annotation order", () => {
     const model = new AnnotationModel();
