@@ -9,7 +9,7 @@ export class AnnotationSessionsController {
     /** Connect sharing to annotation editing through composition-supplied callbacks.
      * @param {Object} options Dependencies and layer callbacks.
      * @param {Document} options.document Browser document.
-     * @param {()=>Object[]} options.getLayers Device-saved contributions. Each completed local save replaces the snapshot objects.
+     * @param {()=>{id:string,collection:Object,deviceRevision:number}[]} options.getLayers Device-saved contributions. Each completed local save replaces the snapshot objects.
      * @param {()=>Promise<void>} options.saveLocalLayers Finish device saves before creating or joining a shared layer. Reject if polygons could not be loaded or saved.
      * @param {(id:string)=>boolean} options.isLayerOnMap Whether a locally stored layer is currently attached to this map.
      * @param {(name:string,collection:Object,options?:Object)=>Promise<string>} options.createLayer Restore an author's polygons, optionally reusing a device layer.
@@ -108,7 +108,8 @@ export class AnnotationSessionsController {
 
     /** Persist layer identities, acknowledged revisions and paused uploads for safe reloads.
      * Adopt another tab's pause for the same contribution before allowing further uploads or recovery.
-     * Preserve its newer bookmark without using that revision for this tab's uploads.
+     * A newer server revision never grants this tab permission to upload against it.
+     * Only a recovery of a newer device document supersedes this tab's pause.
      * @param {{localId:string,revision:number}} [recovery] Resume this contribution at its verified revision only if the bookmark write succeeds.
      * @return {void}
      * @throws {Error} If browser storage cannot preserve synchronization state.
@@ -118,25 +119,32 @@ export class AnnotationSessionsController {
         const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
         const inactive = saved.filter(item => !this.bindings.has(item.localId));
         const savedByLayer = new Map(saved.map(item => [item.localId, item]));
+        const deviceRevisions = new Map(this.getLayers().map(layer => [layer.id, layer.deviceRevision]));
         const active = [...this.bindings.values()].map(binding => {
             const { localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode } = binding;
             const bookmark = { localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode };
             const previous = savedByLayer.get(localId);
-            if (recovery?.localId === localId) {
+            const sameContribution = previous?.sessionId === sessionId && previous.contributorId === contributorId;
+            if (sameContribution && Number.isSafeInteger(previous.recoveryDeviceRevision)) {
+                bookmark.recoveryDeviceRevision = previous.recoveryDeviceRevision;
+            }
+            const deviceRevision = deviceRevisions.get(localId);
+            const superseded = bookmark.recoveryDeviceRevision > deviceRevision;
+            if (recovery?.localId === localId && !superseded) {
                 bookmark.revision = recovery.revision;
+                bookmark.recoveryDeviceRevision = deviceRevision;
                 bookmark.conflict = false;
                 delete bookmark.conflictId;
-            } else if (previous?.sessionId === sessionId && previous.contributorId === contributorId &&
-                (previous.conflict || previous.revision > revision)) {
+            } else if (sameContribution && (previous.conflict || superseded)) {
                 bookmark.revision = previous.revision;
                 bookmark.conflict = previous.conflict;
                 bookmark.conflictId = previous.conflictId;
                 if (previous.conflict) {
-                    // A pause at an earlier revision must stay older than its eventual recovery.
-                    binding.revision = Math.min(revision, previous.revision);
                     binding.conflict = true;
                     binding.conflictId = previous.conflictId;
                 }
+            } else if (sameContribution && previous.revision > revision) {
+                bookmark.revision = previous.revision;
             }
             return bookmark;
         });

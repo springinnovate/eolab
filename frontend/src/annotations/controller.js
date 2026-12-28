@@ -193,7 +193,7 @@ export class AnnotationController {
         try {
             this.model.layers = await this.storage.load(id => this.clearedFilterLayerIds.add(id));
             if (this.sourceApi) await this.refreshDrawingSources();
-            this.savedSharingLayers = this.model.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
+            this.publishSavedDrawings(this.model);
             this.sharedLayerIds = new Set(sharedLayerIds);
             if (attachSavedLayers) for (const layer of [...this.model.layers].reverse()) {
                 if (!layer.offMap && !this.sharedLayerIds.has(layer.id)) this.attachLayer(layer);
@@ -407,8 +407,8 @@ export class AnnotationController {
         try {
             // Even an unchanged retry must not resume over a newer save in another tab.
             await this.storage.save(document, this.resetDrawings, current);
-            if (!copy) return;
             this.publishSavedDrawings(document);
+            if (!copy) return;
             this.model.layers.unshift(copy);
             layer.polygons = shared.polygons;
             if (this.model.deleted?.layerId === id) {
@@ -878,8 +878,8 @@ export class AnnotationController {
             cancelPending: () => {} };
     }
 
-    /** Export the most recently device-saved GeoJSON for sharing.
-     * @return {{id:string,collection:Object}[]} Independent saved layer snapshots.
+    /** Return the most recently saved contributions and the device revision they came from.
+     * @return {{id:string,collection:Object,deviceRevision:number}[]} Saved GeoJSON snapshots with local synchronization metadata.
      */
     sharableLayers() {
         const linked = new Set(this.model.layers.filter(layer => layer.drawingSource).map(layer => layer.id));
@@ -1700,13 +1700,15 @@ export class AnnotationController {
         finally { this.savePromise = null; }
     }
 
-    /** Make the latest device-saved polygons available for synchronization.
-     * @param {import("./model.js").AnnotationDocument} document Committed drawings without editing drafts.
+    /** Publish the saved polygons and their device revision together after each load or commit.
+     * @param {{layers:import("./model.js").AnnotationLayer[]}} document Committed drawings without editing drafts.
      * @return {void}
      */
     publishSavedDrawings(document) {
         this.deviceSaveError = null;
-        this.savedSharingLayers = document.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
+        this.savedSharingLayers = document.layers.map(layer => ({
+            id: layer.id, collection: exportAnnotationGeoJSON(layer), deviceRevision: this.storage.revision,
+        }));
     }
 
     /**
