@@ -193,7 +193,7 @@ export class AnnotationController {
         try {
             this.model.layers = await this.storage.load(id => this.clearedFilterLayerIds.add(id));
             if (this.sourceApi) await this.refreshDrawingSources();
-            this.savedSharingLayers = this.model.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
+            this.publishSavedDrawings(this.model);
             this.sharedLayerIds = new Set(sharedLayerIds);
             if (attachSavedLayers) for (const layer of [...this.model.layers].reverse()) {
                 if (!layer.offMap && !this.sharedLayerIds.has(layer.id)) this.attachLayer(layer);
@@ -371,10 +371,11 @@ export class AnnotationController {
      * @param {string} id Attached drawing to recover.
      * @param {Object} collection Latest authorized GeoJSON for this contributor.
      * @param {()=>boolean} isCurrent Whether the session and saved contribution still match.
+     * @param {{id:string,matchesShared:boolean}} [recovery] Identity of this recovery and whether the saved polygons already match the shared version.
      * @return {Promise<void>} Completion after recovery, map refresh and any queued saves.
      * @throws {Error} If editing, a stale request, invalid polygons or storage prevents recovery.
      */
-    async recoverSharedContribution(id, collection, isCurrent) {
+    async recoverSharedContribution(id, collection, isCurrent, recovery) {
         if (this.model.draft || this.review) throw new Error("Finish or cancel the current polygon before resuming sharing.");
         await this.saveForSharing();
         const layer = this.model.layer(id);
@@ -385,23 +386,29 @@ export class AnnotationController {
         const imported = parseAnnotationGeoJSON(JSON.stringify(collection));
         const staged = new AnnotationModel(this.model.document().layers, this.model.newId);
         const shared = staged.layer(id);
-        const copy = staged.createLayer();
-        const names = new Set(this.model.layers.map(item => item.name));
-        let number = 1;
-        do {
-            const prefix = number === 1 ? "Local edits" : `Local edits ${number}`;
-            copy.name = `${prefix} — ${layer.name}`.slice(0, MAX_ANNOTATION_NAME_LENGTH).trimEnd();
-            number++;
-        } while (names.has(copy.name));
-        Object.assign(copy, { offMap: true, polygons: shared.polygons, filter: structuredClone(shared.filter),
-            style: structuredClone(shared.style), opacity: shared.opacity });
-        shared.polygons = imported.polygons.map(polygon => ({...polygon, id: this.model.newId()}));
+        const hasCopy = recovery?.matchesShared && staged.layers.some(item =>
+            item.recoveryId === recovery.id && this.isPersonalDrawing(item));
+        const copy = hasCopy ? null : staged.createLayer();
+        if (copy) {
+            const names = new Set(this.model.layers.map(item => item.name));
+            let number = 1;
+            do {
+                const prefix = number === 1 ? "Local edits" : `Local edits ${number}`;
+                copy.name = `${prefix} — ${layer.name}`.slice(0, MAX_ANNOTATION_NAME_LENGTH).trimEnd();
+                number++;
+            } while (names.has(copy.name));
+            Object.assign(copy, { offMap: true, recoveryId: recovery?.id, polygons: shared.polygons, filter: structuredClone(shared.filter),
+                style: structuredClone(shared.style), opacity: shared.opacity });
+            shared.polygons = imported.polygons.map(polygon => ({...polygon, id: this.model.newId()}));
+        }
         const document = staged.document();
         const queuedSaves = Promise.withResolvers();
         this.savePromise = queuedSaves.promise;
         try {
+            // Even an unchanged retry must not resume over a newer save in another tab.
             await this.storage.save(document, this.resetDrawings, current);
             this.publishSavedDrawings(document);
+            if (!copy) return;
             this.model.layers.unshift(copy);
             layer.polygons = shared.polygons;
             if (this.model.deleted?.layerId === id) {
@@ -871,8 +878,8 @@ export class AnnotationController {
             cancelPending: () => {} };
     }
 
-    /** Export the most recently device-saved GeoJSON for sharing.
-     * @return {{id:string,collection:Object}[]} Independent saved layer snapshots.
+    /** Return the most recently saved contributions and the device revision they came from.
+     * @return {{id:string,collection:Object,deviceRevision:number}[]} Saved GeoJSON snapshots with local synchronization metadata.
      */
     sharableLayers() {
         const linked = new Set(this.model.layers.filter(layer => layer.drawingSource).map(layer => layer.id));
@@ -1693,13 +1700,15 @@ export class AnnotationController {
         finally { this.savePromise = null; }
     }
 
-    /** Make the latest device-saved polygons available for synchronization.
-     * @param {import("./model.js").AnnotationDocument} document Committed drawings without editing drafts.
+    /** Publish the saved polygons and their device revision together after each load or commit.
+     * @param {{layers:import("./model.js").AnnotationLayer[]}} document Committed drawings without editing drafts.
      * @return {void}
      */
     publishSavedDrawings(document) {
         this.deviceSaveError = null;
-        this.savedSharingLayers = document.layers.map(layer => ({ id: layer.id, collection: exportAnnotationGeoJSON(layer) }));
+        this.savedSharingLayers = document.layers.map(layer => ({
+            id: layer.id, collection: exportAnnotationGeoJSON(layer), deviceRevision: this.storage.revision,
+        }));
     }
 
     /**
