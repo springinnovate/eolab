@@ -95,6 +95,7 @@ export class HabitatAdminView {
         this.searchMore = this.button("Load more polygon layers", () => this.handlers.searchMore());
         selection.append(this.field("habitat-source", "Polygon layer", this.source), this.searchMore);
         this.name = this.element("input"); this.name.type = "text"; this.name.maxLength = 80;
+        this.areaNameEdited = false;
         selection.append(this.field("habitat-area-name", "Area name (up to 80 characters)", this.name));
         this.filterSummary = this.element("p");
         this.editFilter = this.button("Edit filter", () => this.openFilter());
@@ -141,7 +142,10 @@ export class HabitatAdminView {
         checks.append(this.retryAll, this.retryAllHelp, this.retryAllStatus, this.bulkHistory);
         this.root.insertBefore(history, selection); this.root.insertBefore(checks, selection);
         this.listen(this.source, "change", () => this.changeSource());
-        this.listen(this.name, "input", () => this.updateAreaControls());
+        this.listen(this.name, "input", () => {
+            this.areaNameEdited = Boolean(this.name.value.trim());
+            this.updateAreaControls();
+        });
         this.listen(this.searchForm, "submit", event => { event.preventDefault(); this.handlers.search(this.query.value); });
     }
 
@@ -190,16 +194,16 @@ export class HabitatAdminView {
      */
     bind(handlers) { this.handlers = handlers; }
 
-    /** Reset the predicate and suggest a valid name when the area name is blank.
+    /** Reset the predicate and update the suggested name for the selected Catalog layer.
      * Use the last nonempty part of a Catalog label, limited to 80 Unicode characters.
-     * Preserve names already entered in the form and the original Catalog source identity.
+     * Keep an entered name until the user clears it.
      * @return {void}
      */
     changeSource() {
         this.filterControls?.destroy(); this.filterControls = null; this.filterHost.replaceChildren(); this.editingFilter = false;
         this.sourceKey = this.source.value; this.filter = structuredClone(EMPTY_VECTOR_FILTER);
         const source = this.sources.find(source => source.key === this.sourceKey);
-        if (!this.name.value.trim() && source) {
+        if (source && !this.areaNameEdited) {
             const label = source.label.split(/[\\/]/).map(part => part.trim()).filter(Boolean).at(-1) || "Area";
             this.name.value = [...label].slice(0, 80).join("");
         }
