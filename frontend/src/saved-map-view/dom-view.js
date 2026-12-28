@@ -596,15 +596,16 @@ export class SavedMapViewDomView {
     showPublicationError(message) { this.publishStatus.textContent = message; }
 
     /**
-     * Show the licenses, offer key entry for blocked layers and collect consent.
+     * Review omitted layers and licenses, offer key entry for blocked layers and collect consent.
      * @param {import("./sharing-dialogs.js").PublicationReview} review Server's current license and operation disclosure.
      * @param {boolean} editing Whether the map already exists.
      * @param {boolean} passwordProtected Whether the saved revision requires a password.
      * @param {()=>Promise<import("./sharing-dialogs.js").PublicationReview>} reviewAgain Recheck the captured map.
+     * @param {string[]} [omittedLayers] Published layers that failed to open and will leave the map on save.
      * @return {Promise<import("./sharing-dialogs.js").SharingDecision>} Access confirmation, public acceptance or cancellation.
      */
-    reviewMapSharing(review, editing, passwordProtected, reviewAgain) {
-        return reviewMapSharing(this.document, review, editing, passwordProtected, this.useAccessKey, reviewAgain);
+    reviewMapSharing(review, editing, passwordProtected, reviewAgain, omittedLayers = []) {
+        return reviewMapSharing(this.document, review, editing, passwordProtected, this.useAccessKey, reviewAgain, omittedLayers);
     }
 
     /**

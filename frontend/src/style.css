@@ -3982,7 +3982,7 @@ div.chart-tooltip {
 }
 @keyframes fade-reload-notice { to { opacity: 0; } }
 
-#shared-map-blockers {
+#shared-map-blockers, #shared-map-omissions {
   border-inline-start: 4px solid var(--status-danger);
   padding: 8px 12px;
   color: var(--status-danger);

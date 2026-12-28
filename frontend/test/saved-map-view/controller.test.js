@@ -518,6 +518,11 @@ test("published drafts ignore personal autosave and write only on explicit save 
 
 for (const keepAvailableLayer of [true, false]) test(`published map saves current layers after restoration failures (available layer: ${keepAvailableLayer})`, async () => {
   const view = createView(), submissions = [], records = [];
+  const omissions = [];
+  view.reviewMapSharing = async (_review, _editing, _protected, _retry, omittedLayers) => {
+    omissions.push(omittedLayers);
+    return omissions.length === 1 ? null : undefined;
+  };
   view.showPublishedMapEditor = (saved, complete) => { view.complete = complete; };
   view.showPublishedMapEditStatus = message => { view.editStatus = message; };
   view.setPublishedMapBusy = () => {};
@@ -543,11 +548,19 @@ for (const keepAvailableLayer of [true, false]) test(`published map saves curren
   assert.equal(view.complete, false);
   assert.equal(submissions.length, 0, "partial restoration must not save automatically");
   await controller.savePublishedMapChanges({ title: "Map", subtitle: "" });
+  assert.equal(submissions.length, 0, "Back must keep the published revision even when no datasets loaded");
+  const missing = [`Layer ${saved.layers.length} · gone`];
+  assert.deepEqual(omissions, [missing]);
+  await controller.savePublishedMapChanges({ title: "Map", subtitle: "" });
+  assert.deepEqual(omissions, [missing, missing], "review the same missing layer again after going back");
   assert.equal(submissions.length, 1);
   assert.equal(submissions[0].slug, "amazon");
   assert.equal(submissions[0].request.revision, 1);
   assert.deepEqual(submissions[0].request.view.layers, keepAvailableLayer ? [{ ...available, isCustom: false }] : []);
   assert.match(view.editStatus, /Saved/);
+  await controller.savePublishedMapChanges({ title: "New heading", subtitle: "" });
+  assert.equal(omissions.length, 2, "do not warn again after saving this revision");
+  assert.equal(submissions[1].request.revision, 2);
 });
 
 test("a protected map retains a missing source until the editor deliberately removes it and confirms public access", async () => {

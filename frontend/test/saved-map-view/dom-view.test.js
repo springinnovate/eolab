@@ -373,6 +373,8 @@ test("sharing review names every blocker beside the action and clears them on th
     ["[data-datasets]", doc.createElement("ul")],
     ["[data-licenses]", doc.createElement("details")],
     ["#shared-map-blockers", doc.createElement("div")],
+    ["#shared-map-omissions", doc.createElement("div")],
+    ["[data-omitted-layers]", doc.createElement("ul")],
     ["#shared-map-blocker-reasons", doc.createElement("ul")],
     ["[data-key-entry]", doc.createElement("div")],
     ["[data-access-key]", doc.createElement("textarea")],
@@ -492,8 +494,18 @@ test("sharing review names every blocker beside the action and clears them on th
   assert.deepEqual(await allowed, { confirmed: true, review_id: "review", password: "test map password" });
 
   const publicReview = {datasets: [], password_required: false, review_id: "public"};
+  const omitted = controls.get("#shared-map-omissions");
+  const partial = view.reviewMapSharing(publicReview, true, false, undefined, ["Layer 2 · Rainfall"]);
+  assert.equal(omitted.hidden, false);
+  assert.deepEqual(controls.get("[data-omitted-layers]").children.map(row => row.textContent), ["Layer 2 · Rainfall"]);
+  assert.match(dialog.getAttribute("aria-describedby"), /shared-map-omissions/);
+  assert.equal(submit.textContent, "Save without missing layers");
+  controls.get("[data-cancel]").onclick();
+  assert.equal(await partial, null);
   const warning = controls.get("[data-remove-password]");
   const removal = view.reviewMapSharing(publicReview, true, true);
+  assert.equal(omitted.hidden, true);
+  assert.doesNotMatch(dialog.getAttribute("aria-describedby"), /shared-map-omissions/);
   assert.equal(warning.hidden, false);
   assert.equal(submit.textContent, "Remove password and save");
   assert.equal(fields.hidden, true);
