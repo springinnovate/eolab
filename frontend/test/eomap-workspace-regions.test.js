@@ -821,9 +821,13 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
     assert.deepEqual(duplicateIdentifiers, []);
 });
 
-test("compact Map layers keeps Lasso actions visible without expanding source details", () => {
+test("compact Map layers keeps Lasso actions and visitor changes visible without expanding source details", () => {
     const closedRows = STYLESHEET.match(/\.raster-layer-row:not\(:has\(\.map-layer-details:not\(\[hidden\]\)\)\)[^}]*}/)?.[0];
     assert.match(closedRows, /\.map-layer-kind:not\(\[data-lasso="active"\], \[data-lasso="available"\]\)/);
+    assert.match(closedRows, /\.map-layer-kind[^\n]*:not\(:has\(\.visitor-layer-change\)\)/,
+        "Keep Added by you and Style changed visible while details are closed");
+    assert.doesNotMatch(STYLESHEET, /\.visitor-layer-change\s*>\s*span\s*\{\s*display:\s*none/,
+        "Keep the full visitor label on narrow sidebars");
     assert.match(closedRows, /\.map-layer-source\s*{\s*display:\s*none/);
     assert.match(closedRows, /\.map-layer-metadata\s*{\s*\.map-layer-kind/,
         "Scope the compact rule to metadata so the Undo row keeps its removal status");
