@@ -5,8 +5,8 @@ import { lassoCount, lassoNames } from './lasso-labels.js';
 import { setMapOverlayVisible } from './map.js';
 
 /** @typedef {"pan"|"pixel"|"box"|"lasso"} MapMode */
-/** @typedef {{rasterValues:boolean,featurePicking:boolean,histogramBox:boolean}} MapPointerActions */
-/** @typedef {MapPointerActions & {lasso:boolean}} MapToolAvailability */
+/** @typedef {{rasterValues:boolean,featurePicking:boolean,histogramBox:boolean,pickParcel?:(position:number[])=>void}} MapPointerActions */
+/** @typedef {Omit<MapPointerActions,"pickParcel"> & {lasso:boolean}} MapToolAvailability */
 /** @typedef {{key:string,label:string,visible:boolean,selection:Object,identity?:string,geometryKind?:string,filterSummary:string,filtered?:boolean}} LassoTarget A retained vector view and its applied filter. */
 
 const LASSO_EDGE = {color:'#192332', weight:2, dashArray:'6 4', fill:false, interactive:false, className:'lasso-boundary'};
@@ -20,6 +20,9 @@ const LAYER_ICONS = {
 export class MapInteractionTools {
     /** @type {boolean} Keep map navigation available while inspection controls and overlays are hidden. */
     #panOnly = false;
+
+    /** @type {{name:string,finish:(position:number[]|null)=>void}|null} The participant's one requested click, never restored by Back. */
+    #parcelPick = null;
 
     /**
      * Activate an allowed starting mode and connect the task directory, keyboard shortcuts and map gestures.
@@ -52,7 +55,7 @@ export class MapInteractionTools {
         this.clearButton = documentContext.querySelector('#clear-lasso-selection');
         this.resumeButton = documentContext.querySelector('#resume-lasso-mode');
         this.container = map.getContainer();
-        /** @type {MapMode} */
+        /** @type {MapMode|"parcel"} The parcel gesture ends on one click or cancellation. */
         this.mode = this.isModeAvailable('pixel') ? 'pixel' : 'pan';
         this.editing = editing;
         this.generation = 0;
@@ -138,6 +141,10 @@ export class MapInteractionTools {
             this.document.querySelector('dialog[open], [popover="auto"]:popover-open')) return;
         event.preventDefault();
         event.stopPropagation();
+        if (event.key === 'Escape' && this.#parcelPick) {
+            this.#activateMode('pan');
+            return;
+        }
         if (event.key === 'Escape' && (this.stroke || this.abort)) {
             this.#cancelLassoWork();
             return;
@@ -178,6 +185,21 @@ export class MapInteractionTools {
         this.#activateMode(mode);
         if (mode === 'pan') this.container.focus({preventScroll: true});
         return true;
+    }
+
+    /** Give the next map click to one named scenario without navigating away from the editor.
+     * @param {string} name Open scenario to identify in the map prompt.
+     * @param {(position:number[]|null)=>void} finish Receive the selected longitude and latitude, or null on cancellation.
+     * @return {(()=>void)|null} Cancel just this request, or null when another editor owns the pointer.
+     */
+    requestParcelPick(name, finish) {
+        if (this.#panOnly || this.editing || this.#parcelPick) return null;
+        const pick = this.#parcelPick = {name, finish};
+        this.#activateMode('parcel');
+        this.container.focus({preventScroll:true});
+        return () => {
+            if (this.#parcelPick === pick) this.#activateMode('pan');
+        };
     }
 
     /** Focus the map and announce the next gesture after an inspection opened from another window.
@@ -235,12 +257,18 @@ export class MapInteractionTools {
 
     /** Show the active map instructions and tell composition which actions can run.
      * An editor keeps the selected mode for later while it owns the pointer.
-     * @param {MapMode} mode Available mode to present, including during drawing suspension.
+     * @param {MapMode|"parcel"} mode Available mode to present, including during drawing suspension.
      * @return {void}
      */
     #activateMode(mode) {
+        if (mode !== 'parcel' && this.#parcelPick) {
+            const {finish} = this.#parcelPick;
+            this.#parcelPick = null;
+            finish(null);
+        }
         if (mode !== this.mode || this.editing) this.#cancelLassoWork();
         this.mode = mode;
+        const pick = this.#parcelPick;
         const { rasterValues, featurePicking } = this.availability;
         this.resumeButton.hidden = mode === 'lasso' || !this.availability.lasso;
         this.resumeButton.disabled = this.editing;
@@ -250,7 +278,7 @@ export class MapInteractionTools {
             button.disabled = this.#panOnly || this.editing || button.hidden;
         }
         this.container.classList.toggle('is-lasso-active', mode === 'lasso' && !this.editing);
-        this.container.classList.toggle('leaflet-crosshair', ['pixel','box','lasso'].includes(mode) && !this.editing);
+        this.container.classList.toggle('leaflet-crosshair', ['pixel','box','lasso','parcel'].includes(mode) && !this.editing);
         if (mode === 'lasso' && !this.editing) {
             if (this.dragWasEnabled === null) this.dragWasEnabled = this.map.dragging.enabled();
             this.map.dragging.disable();
@@ -263,6 +291,8 @@ export class MapInteractionTools {
         this.modeStatus.hidden = !this.editing && mode === 'lasso';
         if (this.editing) {
             this.modeStatus.textContent = 'Editing geometry · Point inspection, sampling and lasso are paused.';
+        } else if (pick) {
+            this.modeStatus.textContent = `Click a parcel · Esc to cancel · ${pick.name}`;
         } else if (mode === 'lasso') {
             this.modeStatus.textContent = '';
         } else if (mode === 'pixel') {
@@ -275,6 +305,12 @@ export class MapInteractionTools {
         }
         this.#renderLasso();
         this.onActionsChange({
+            ...(pick && {pickParcel: position => {
+                if (this.#parcelPick !== pick) return;
+                this.#parcelPick = null;
+                this.#activateMode('pan');
+                pick.finish(position);
+            }}),
             rasterValues: !this.editing && mode === 'pixel' && rasterValues,
             featurePicking: !this.editing && mode === 'pixel' && featurePicking,
             histogramBox: !this.editing && mode === 'box',
@@ -288,7 +324,7 @@ export class MapInteractionTools {
     setEditing(editing) {
         this.editing = editing;
         this.layerSelect.disabled = editing || !this.targets.length;
-        this.#activateMode(this.mode);
+        this.#activateMode(editing && this.#parcelPick ? 'pan' : this.mode);
     }
 
     /** Refresh the lasso picker as layers load, preserving explicit choices, gestures and results.

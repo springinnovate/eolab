@@ -132,6 +132,40 @@ test('sampler keys request the same tasks as their buttons and Escape gives the 
     assert.equal(pressKey(h.document, '1').defaultPrevented, false);
 });
 
+test('a parcel pick owns one click and cannot be restored by a visit or a stale map handler', () => {
+    const h = fixture(), picks = [];
+    assert.equal(h.actions.at(-1).pickParcel, undefined);
+    h.tools.requestMode('lasso');
+    const cancel = h.tools.requestParcelPick('Winter planting', position => picks.push(position));
+    const {pickParcel, ...otherActions} = h.actions.at(-1);
+    assert.deepEqual(otherActions, {rasterValues:false, featurePicking:false, histogramBox:false});
+    assert.equal(h.map.dragEnabled, true);
+    assert.equal(h.document.activeElement, h.container);
+    assert.match(h.modeStatus.textContent, /parcel.*Esc.*Winter planting/);
+    pickParcel([12,5]);
+    assert.equal(h.tools.mode, 'pan');
+    assert.equal(h.actions.at(-1).pickParcel, undefined);
+    assert.equal(h.tools.restoreMode('parcel'), false);
+    h.tools.requestParcelPick('Summer planting', position => picks.push(position));
+    cancel();
+    pickParcel([13,6]);
+    assert.match(h.modeStatus.textContent, /Summer planting/);
+    assert.deepEqual(picks, [[12,5]]);
+    assert.equal(pressKey(h.document, 'Escape').defaultPrevented, true);
+    assert.equal(h.tools.mode, 'pan');
+    assert.deepEqual(h.inspectionRequests, ['lasso']);
+    assert.deepEqual(picks, [[12,5], null]);
+    h.tools.requestParcelPick('Spring', position => picks.push(position));
+    h.tools.requestMode('pixel');
+    assert.equal(h.actions.at(-1).featurePicking, true);
+    assert.equal(picks.length, 3);
+    h.tools.setEditing(true);
+    assert.equal(h.tools.requestParcelPick('Winter', () => {}), null);
+    h.tools.setEditing(false);
+    h.tools.setPanOnly(true);
+    assert.equal(h.tools.requestParcelPick('Winter', () => {}), null);
+});
+
 test('inspection focus explains the active gesture without changing the chosen area or pointer', () => {
     for (const [requested, pointer, hasBox, label, gesture] of [
         ['pixel', 'pixel', false, 'Inspect point', /[Cc]lick the map/],

@@ -2418,6 +2418,7 @@ async function initializeCatalog(
                     read: (query, signal) => readCatalogParcels(source, filter, idField, query, signal)};
             },
             showLocation: (focus, label, zoom) => showFeatureLocation(L, leafletMap, focus, label, zoom),
+            requestParcelPick: (name, finish) => mapInteractionTools.requestParcelPick(name, finish),
         });
         mapInspection.subscribeActiveTool(tool => planning.setActive(tool === "planning"));
         document.querySelector("#data-tools-description").hidden = false;
@@ -2711,8 +2712,11 @@ async function initializeCatalog(
      * @return {void}
      */
     function exploreMap(event) {
-        if (!mapLayerEditing && !drawingEditing && planning?.selectAt([event.latlng.lng, event.latlng.lat])) return;
-        const { rasterValues, featurePicking, histogramBox } = mapPointerActions;
+        const { rasterValues, featurePicking, histogramBox, pickParcel } = mapPointerActions;
+        if (pickParcel) {
+            pickParcel([event.latlng.lng, event.latlng.lat]);
+            return;
+        }
         if (!rasterValues && !featurePicking && !histogramBox) return;
         const point = {longitude: event.latlng.lng, latitude: event.latlng.lat};
         const validPosition = isCanonicalWgs84Position(point);
