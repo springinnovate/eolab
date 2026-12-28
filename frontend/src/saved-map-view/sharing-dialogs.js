@@ -82,10 +82,12 @@ function showPublicationReview(doc, dialog, review, editing, passwordProtected) 
     const hasBlockers = layersByReason.size > 0;
     const needsConsent = review.password_required && !hasBlockers;
     const removePassword = passwordProtected && !review.password_required && !hasBlockers;
+    const omittingLayers = !form.querySelector("#shared-map-omissions").hidden;
     form.querySelector("#shared-map-review-heading").textContent = removePassword
-        ? "Remove the map password?" : "Review datasets shared by this map";
+        ? "Remove the map password?" : omittingLayers ? "Save without missing layers?" : "Review datasets shared by this map";
     form.querySelector("[data-remove-password]").hidden = !removePassword;
-    dialog.setAttribute("aria-describedby", removePassword ? "shared-map-password-warning" : "shared-map-blocker-reasons");
+    const description = removePassword ? "shared-map-password-warning" : "shared-map-blocker-reasons";
+    dialog.setAttribute("aria-describedby", omittingLayers ? `shared-map-omissions ${description}` : description);
     blockerNotice.hidden = !hasBlockers;
     const licenses = form.querySelector("[data-licenses]");
     licenses.hidden = !review.datasets.length;
@@ -96,12 +98,13 @@ function showPublicationReview(doc, dialog, review, editing, passwordProtected) 
     password.required = needsConsent && !passwordProtected;
     form.querySelector("[data-password-label]").textContent = passwordProtected
         ? "Map password (leave blank to keep the current password)" : "Map password";
-    submit.textContent = removePassword ? "Remove password and save" : editing ? "Save map" : "Publish map";
+    submit.textContent = removePassword ? "Remove password and save" :
+        omittingLayers ? "Save without missing layers" : editing ? "Save map" : "Publish map";
     submit.disabled = hasBlockers;
 }
 
 /**
- * Keep the draft open while the publisher registers keys and reviews current terms.
+ * Keep omissions visible while the publisher registers keys and reviews current terms.
  * Only explicit submission can confirm the latest review or remove a password.
  * @param {Document} doc Authoring page.
  * @param {PublicationReview} initialReview Server decision for the captured map.
@@ -109,9 +112,10 @@ function showPublicationReview(doc, dialog, review, editing, passwordProtected) 
  * @param {boolean} passwordProtected Whether the destination already requires a password.
  * @param {(block:string)=>Promise<string|null>} useAccessKey Register a key and return any browser warning.
  * @param {()=>Promise<PublicationReview>} reviewAgain Request fresh permissions for exactly the captured map.
+ * @param {string[]} [omittedLayers] Position and label of each missing layer the save would remove.
  * @return {Promise<SharingDecision>} Confirmation, undefined for public access or null on cancel.
  */
-export function reviewMapSharing(doc, initialReview, editing, passwordProtected, useAccessKey, reviewAgain) {
+export function reviewMapSharing(doc, initialReview, editing, passwordProtected, useAccessKey, reviewAgain, omittedLayers = []) {
     const dialog = doc.querySelector("#shared-map-review");
     const form = dialog.querySelector("form");
     const submit = form.querySelector('button[type="submit"]');
@@ -120,6 +124,12 @@ export function reviewMapSharing(doc, initialReview, editing, passwordProtected,
     const retry = form.querySelector("[data-recheck]");
     const status = form.querySelector("[data-key-status]");
     const {password, confirmed} = form.elements;
+    form.querySelector("#shared-map-omissions").hidden = omittedLayers.length === 0;
+    form.querySelector("[data-omitted-layers]").replaceChildren(...omittedLayers.map(label => {
+        const row = doc.createElement("li");
+        row.textContent = label;
+        return row;
+    }));
     let review = initialReview;
     let active = true;
     showPublicationReview(doc, dialog, review, editing, passwordProtected);
