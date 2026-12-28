@@ -152,10 +152,12 @@ export class AnnotationSessionsView {
      */
     message(text) { this.status.textContent = text; }
 
-    /** Keep the dialog open while a request is pending.
+    /** Prevent dismissal and repeat submissions while keeping focus inside the pending form.
+     * Move focus off the submit button before disabling it so the name can be corrected after a rejection.
      * @param {boolean} busy Whether a request is pending. @return {void}
      */
     busy(busy) {
+        if (busy && this.dialog.open && this.document.activeElement === this.submit) this.name.input.focus();
         this.submit.disabled = this.cancel.disabled = busy;
         for (const {add, reveal} of this.layerButtons) add.disabled = reveal.disabled = busy;
         this.dialog.oncancel = busy ? event => event.preventDefault() : null;
