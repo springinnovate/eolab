@@ -145,7 +145,7 @@ test("overview distinguishes unavailable, empty, deleted and active records and 
 test("one-time edit links stay in the dialog and closing returns focus to the same refreshed record", async () => {
     const {get, calls, document} = await page("/admin-eolab#maps", (url, options) => {
         if (options.method === "POST") return Response.json({editToken: "sample-token"});
-        return Response.json(url === maps ? [{slug: "north", title: "Flood exposure"}] : []);
+        return Response.json(url === maps ? [{slug: "north", title: "Flood exposure", revision: 7, editLinkRevision: 4}] : []);
     });
     get("rows").querySelector("button").click();
     const actions = get("record-actions");
@@ -153,7 +153,7 @@ test("one-time edit links stay in the dialog and closing returns focus to the sa
     actions.querySelector("button").click();
     await setImmediate();
     const write = calls.find(c => c.method === "POST");
-    assert.equal(write.url, maps + "/north/edit-link");
+    assert.equal(write.url, maps + "/north/edit-link?revision=7&editLinkRevision=4");
     assert.equal(write.headers["X-EOLab-Admin"], "1");
     assert.equal(write.credentials, "same-origin");
     assert.equal(write.cache, "no-store");
@@ -578,4 +578,32 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
     get("refresh").click();
     await setImmediate();
     assert.equal(get("cleanup").hidden, true);
+});
+
+test("a stale map confirmation preserves the server error until the administrator can refresh", async () => {
+    const message = "The map changed. Refresh the map list before trying again.";
+    const map = {slug: "north", title: "Flood exposure", revision: 7, editLinkRevision: 4};
+    const {get, calls, document} = await page("/admin-eolab#maps", (url, options) => {
+        if (options.method === "DELETE") return Response.json({detail: message}, {status: 409});
+        return Response.json(url === maps ? [{...map}] : []);
+    });
+    get("rows").querySelector("button").click();
+    const actions = get("record-actions");
+    actions.querySelectorAll("button").find(button => button.textContent === "Delete map").click();
+    get("confirm").onclick();
+    await setImmediate();
+    assert.deepEqual(calls.filter(c => c.method === "DELETE").map(c => c.url), [
+        maps + "/north?revision=7&editLinkRevision=4",
+    ]);
+    assert.equal(get("dialog-status").textContent, message);
+    assert.equal(document.activeElement, get("dismiss"));
+    get("dismiss").click();
+    Object.assign(map, {deletedAt: date, revision: 8});
+    get("refresh").click();
+    await setImmediate();
+    get("rows").querySelector("button").click();
+    actions.querySelectorAll("button").find(button => button.textContent === "Restore map").click();
+    get("confirm").onclick();
+    await setImmediate();
+    assert.equal(calls.find(c => c.method === "POST").url, maps + "/north/restore?revision=8&editLinkRevision=4");
 });

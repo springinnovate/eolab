@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import (
     AnyHttpUrl,
+    BaseModel,
     Field,
     StringConstraints,
     TypeAdapter,
@@ -514,7 +515,8 @@ class PublishedMapSummary(TypedDict):
         deletedAt: When the map was hidden, or None for an active map.
         hasEditLink: Whether a private edit link has been issued and is not revoked.
         passwordProtected: Whether visitors need a map password.
-        revision: Version to confirm when resetting the map password.
+        revision: Map revision to confirm before changing access or availability.
+        editLinkRevision: Nonsecret version of the private link, independent of map content.
     """
 
     slug: str
@@ -523,6 +525,19 @@ class PublishedMapSummary(TypedDict):
     hasEditLink: bool
     passwordProtected: bool
     revision: int
+    editLinkRevision: int
+
+
+class MapAdminRevision(BaseModel):
+    """Identify the map and private link versions reviewed in Published maps.
+
+    Attributes:
+        revision: Changes when the map is edited, hidden, restored or given a new password.
+        editLinkRevision: Changes only on private link issue, replacement or revocation.
+    """
+
+    revision: int = Field(ge=1)
+    editLinkRevision: int = Field(ge=1)
 
 
 class UpdateSavedMap(CreateSavedMap):
