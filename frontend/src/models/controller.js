@@ -283,15 +283,15 @@ export class ModelsController {
             source.geometryKind === "polygon" && ["summary_area", "clip_area", "explicit_area"].includes(input.type));
     }
 
-    /** Choose a compatible data tool or open its setup with a fixed map selection.
+    /** Start an unfiltered list of compatible tools or open a setup for a fixed map selection.
      * @param {import("./vector-input.js").VectorInputSource} source Layer identity, captured membership and available fields.
      * @param {string|null} [recipeId=null] Specific installed recipe to prepare, or null to browse compatible tools.
      * @return {Promise<void>} Completes when the chooser or the requested setup is ready.
      */
     async openForSelection(source, recipeId = null) {
         const selection = structuredClone(source);
-        this.navigate("library", selection);
         this.state.query = "";
+        this.navigate("library", selection);
         const request = ++this.#setupRequest;
         await this.open();
         if (this.librarySelection !== selection || this.state.page !== "library" || request !== this.#setupRequest) return;
