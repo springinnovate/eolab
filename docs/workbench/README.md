@@ -43,11 +43,11 @@ Chrome used public Test data for selections and comparisons. The tool check insp
 
 ### Stage 4 integration
 
-The [merged workbench at c986c3f7](https://github.com/springinnovate/eolab/commit/c986c3f7f82f937eaf72525f2e6739839f765783) includes [#2717](https://github.com/springinnovate/eolab/pull/2717) and [#2759](https://github.com/springinnovate/eolab/pull/2759). That brings Stage 4 to **21 of 22** on that revision. The last check, E4.2, passed with [#2808](https://github.com/springinnovate/eolab/pull/2808). [#2809](https://github.com/springinnovate/eolab/pull/2809) records the Stage 4 results.
+The [merged workbench at 760e4036](https://github.com/springinnovate/eolab/commit/760e40362136b112972875158954bee59b035dc3) includes all 22 Stage 4 checks and the shared drawing corrections in [#2827](https://github.com/springinnovate/eolab/pull/2827), [#2828](https://github.com/springinnovate/eolab/pull/2828) and [#2831](https://github.com/springinnovate/eolab/pull/2831). Recovery waits for a save in progress, stays paused if the recovery bookmark fails and works when another drawing still needs a retry.
 
 ### Stage 5 review
 
-**14 of 31 Stage 5 tasks** have passed representative checks across the reviewed builds. The [Data tools preview at 5f7b4565](https://github.com/springinnovate/eolab/commit/5f7b45652fcc433fc8c6b5945fe40767c6ded896) includes [#2814](https://github.com/springinnovate/eolab/pull/2814), [#2815](https://github.com/springinnovate/eolab/pull/2815), [#2816](https://github.com/springinnovate/eolab/pull/2816) and [#2818](https://github.com/springinnovate/eolab/pull/2818).
+**31 of 31 Stage 5 tasks** passed representative checks across the merged workbench and the [combined preview at 98f5c81d](https://github.com/springinnovate/eolab/commit/98f5c81d47ee541f42f781871de1c8dae9e3f5ff). The first 14 passed on earlier builds. The merged workbench includes the additional raster name and Sampling box corrections in [#2830](https://github.com/springinnovate/eolab/pull/2830) and [#2829](https://github.com/springinnovate/eolab/pull/2829). The remaining 17 checks include the finished-run dialog in [#2840](https://github.com/springinnovate/eolab/pull/2840) and the time series choices in [#2841](https://github.com/springinnovate/eolab/pull/2841).
 
 | Task | Check | Expected result |
 | --- | --- | --- |
@@ -58,11 +58,26 @@ The [merged workbench at c986c3f7](https://github.com/springinnovate/eolab/commi
 
 The first-use search failure recorded for F1.1 at 808f9388 was fixed in [#2669](https://github.com/springinnovate/eolab/pull/2669). On 5f7b4565, Back restored the Raster calculator search. Opening Data tools for five selected basins cleared it and showed 13 compatible tools. Clearing an unsuccessful search kept all five basins selected. The check also covered topics, related examples and a match in the description of a simulated recipe under Other tools.
 
-For F2.5–F2.9, Chrome submitted calculations to a local Processing worker with disposable PostgreSQL. The downloads were checked against a 100 × 100 raster and three known polygons. The CSV, GeoPackage and GeoTIFF results are recorded in **Checks and limits**. The browser checks used controlled source data. Other tool requests were intercepted before submission.
+For F2.5–F2.9, Chrome submitted calculations to a local Processing worker with disposable PostgreSQL. The downloads were checked against a 100 × 100 raster and three known polygons.
+
+For F2.4 and F2.10–F3.3, Chrome used controlled Catalog entries, real local calculations and known inputs. Checks included missing observations, valid pixel counts, catchment area, runoff volume, model weights and downloaded values. The nine environmental checks ran on the same files as 760e4036 and again with the combined frontend at 98f5c81d. The ecosystem runs used a prepared local cache. For runs and files, two isolated sessions exercised failed requests, cancellation, expiry, ownership and deletion. See **Checks and limits** for the measured results and the limits of the Test data.
+
+### Stage 6 review
+
+**4 of 4 Planning tasks** passed representative checks on [98f5c81d](https://github.com/springinnovate/eolab/commit/98f5c81d47ee541f42f781871de1c8dae9e3f5ff). These checks used separate owner and participant sessions with temporary PostgreSQL and controlled map data at 960 × 600 and 1440 × 900. The preview includes [#2838](https://github.com/springinnovate/eolab/pull/2838), [#2839](https://github.com/springinnovate/eolab/pull/2839) and [#2842](https://github.com/springinnovate/eolab/pull/2842).
+
+| Task | Check | Expected result |
+| --- | --- | --- |
+| H1.1 · Resume editing | Change an intervention, go to Your planning tools and choose New planning tool. | Keep editing restores the change. Escape leaves Resume editing available. While edits are pending, Open scenarios uses a new tab. |
+| H2.1 · Link a drawing | Choose a drawing for the area or parcels. Read the note before saving. | The note explains that people with the scenarios link can read the latest saved polygons, including those hidden by filters. |
+| H3.1 · Open scenarios | Open a saved tool from a different browser. | The participant sees the latest definition. Only the owner can edit the tool. Scenarios stay private. |
+| H4.1 · Assign an intervention | With Inspect point active, click a parcel. Then choose Select parcel on map and click it again. | Only the second click selects the parcel. Saving uses the named scenario and exact parcel ID. Clearing a choice differs from choosing an intervention named Unassigned. |
+
+The inventory counts the checks on the named revisions. To reproduce the complete Stage 5 and 6 results on the migration branch, include the five code changes in the combined preview.
 
 ## Review the production frontend
 
-Check the [site version](https://test.ecoshard.org/healthz) before using [EOLab Test](https://test.ecoshard.org/). The combined checks used [2b858208](https://github.com/springinnovate/eolab/commit/2b8582088e9f7b7e9c8cf26fe2e1b1a07311779b), which has the same files as the #2556 merge. For a stable comparison pin the revision of this guide and [the baseline](https://github.com/springinnovate/eolab/commit/e8d7d7c2c6b0af4bdd2cd12b8618f65ccc9ec968) locally. The earlier [reference snapshot](https://github.com/springinnovate/eolab/commit/ff454a6e6963644ade5f6b9bcda91740a0f09bbd) preserves the agreed design and original inventory before the frontend edits.
+Check the [site version](https://test.ecoshard.org/healthz) before using [EOLab Test](https://test.ecoshard.org/). The earlier #2556 comparison used [2b858208](https://github.com/springinnovate/eolab/commit/2b8582088e9f7b7e9c8cf26fe2e1b1a07311779b), which has the same files as the #2556 merge. For a stable comparison pin the revision of this guide and [the baseline](https://github.com/springinnovate/eolab/commit/e8d7d7c2c6b0af4bdd2cd12b8618f65ccc9ec968) locally. The earlier [reference snapshot](https://github.com/springinnovate/eolab/commit/ff454a6e6963644ade5f6b9bcda91740a0f09bbd) preserves the agreed design and original inventory before the frontend edits.
 
 1. Choose **Add data → Catalog** and add `test-gradient.tif`. Zoom to the layer. With details closed, click the layer name and check that no panel opens. Choose **Histogram** and click the map. Compare the blue sample with the dashed pointer preview. Choose **Sampling box** and change **Box width** by typing, moving the slider or pressing Alt while scrolling. Drag **Mid** on the visible percentile bar. The rank and estimate should update while the label stays in place.
 2. Under **More actions**, duplicate the raster and rename one copy. Move between the names with ↑ and ↓. Pin the style target, change the inspected copy and check both names before editing. Choose **2D**, switch rows, swap axes and choose **Compare side by side**. A duplicate produces a diagonal in the joint plot. Two different datasets are still needed to check alignment across grids.
