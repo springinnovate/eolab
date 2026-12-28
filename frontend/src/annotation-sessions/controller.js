@@ -4,6 +4,11 @@ import { AnnotationSessionsView } from "./view.js";
 
 const STORAGE_KEY = "eolab-shared-annotation-layers-v1";
 
+/** @typedef {{localId:string,sessionId:string,contributorId:string|null,revision:number,joinCode?:string,
+ *     conflict?:boolean,conflictId?:string,pendingColor?:string,recoveryDeviceRevision?:number}} SharedLayerBookmark
+ * Private connection and recovery state for one device drawing.
+ */
+
 /** Keep each attached shared layer synchronized without transferring another author's edit rights. */
 export class AnnotationSessionsController {
     /** Connect sharing to annotation editing through composition-supplied callbacks.
@@ -34,6 +39,23 @@ export class AnnotationSessionsController {
             retryList: () => this.showYourLayers(), reveal: revealLayer, remove: removeLayer, addLayer: reference => this.addJoinedLayer(reference) });
     }
 
+    /** Read the browser's sharing bookmarks before startup or restoring a saved drawing.
+     * @return {SharedLayerBookmark[]} Valid bookmarks for this browser.
+     * @throws {Error} If storage is blocked or the bookmark list cannot be read.
+     */
+    #readBookmarks() {
+        const storage = this.storage ?? globalThis.localStorage;
+        const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
+        if (!Array.isArray(saved)) throw new Error("Invalid shared-layer bookmarks.");
+        return saved.filter(item => {
+            if (!item || !/^[\da-f-]{36}$/i.test(item.sessionId) || typeof item.localId !== "string" || !Number.isSafeInteger(item.revision) || item.revision < 0) return false;
+            if (item.conflict !== undefined && typeof item.conflict !== "boolean") return false;
+            if (item.conflict && !/^[\da-f-]{36}$/i.test(item.conflictId)) return false;
+            if (item.pendingColor !== undefined && !/^#[\da-f]{6}$/i.test(item.pendingColor)) return false;
+            return true;
+        });
+    }
+
     /** Restore bindings only for layers still on this map, then resume synchronization.
      * @param {Object} [options] Startup policy.
      * @param {boolean} [options.restoreBindings=true] Activate private bookmarks; false waits for explicit saved-map references.
@@ -42,14 +64,7 @@ export class AnnotationSessionsController {
      */
     async start({ restoreBindings = true, refreshImmediately = true } = {}) {
         try {
-            const storage = this.storage ?? globalThis.localStorage;
-            const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
-            if (!Array.isArray(saved)) throw new Error("Invalid shared-layer bookmarks.");
-            for (const item of saved) {
-                if (!item || !/^[\da-f-]{36}$/i.test(item.sessionId) || typeof item.localId !== "string" || !Number.isSafeInteger(item.revision) || item.revision < 0) continue;
-                if (item.conflict !== undefined && typeof item.conflict !== "boolean") continue;
-                if (item.conflict && !/^[\da-f-]{36}$/i.test(item.conflictId)) continue;
-                if (item.pendingColor !== undefined && !/^#[\da-f]{6}$/i.test(item.pendingColor)) continue;
+            for (const item of this.#readBookmarks()) {
                 this.savedBindings.push(item);
                 if (restoreBindings && this.isLayerOnMap(item.localId)) this.bindings.set(item.localId, { ...item, remote: new Map(), retryDelay: 5000 });
             }
@@ -61,6 +76,28 @@ export class AnnotationSessionsController {
      * @return {string[]} Local layer IDs with saved sharing bookmarks.
      */
     bookmarkedLayerIds() { return this.savedBindings.map(binding => binding.localId); }
+
+    /** Find the contributor's bookmark for the drawing actually loaded on this device.
+     * Startup reads bookmarks before drawings. A newer recovery can replace that initial
+     * bookmark only when the loaded drawing already includes the recovered document.
+     * @param {string} sessionId Shared layer being opened.
+     * @param {string|null} contributorId Contributor identified by the server.
+     * @return {SharedLayerBookmark|undefined} Matching bookmark, or undefined for a new drawing.
+     * @throws {Error} If the matching bookmark cannot be checked in browser storage.
+     */
+    #bookmarkForDrawing(sessionId, contributorId) {
+        const layers = this.getLayers();
+        const cached = this.savedBindings.find(item => item.sessionId === sessionId && item.contributorId === contributorId &&
+            layers.some(layer => layer.id === item.localId));
+        if (!cached) return;
+        const latest = this.#readBookmarks().find(item => item.localId === cached.localId &&
+            item.sessionId === sessionId && item.contributorId === contributorId);
+        const drawing = layers.find(layer => layer.id === cached.localId);
+        if (Number.isSafeInteger(latest?.recoveryDeviceRevision) &&
+            latest.recoveryDeviceRevision > (cached.recoveryDeviceRevision ?? 0) &&
+            latest.recoveryDeviceRevision <= drawing.deviceRevision) return latest;
+        return cached;
+    }
 
     /** List this browser's memberships on demand without opening or synchronizing them.
      * The read can be dismissed; only its original dialog opening receives the result.
@@ -205,7 +242,7 @@ export class AnnotationSessionsController {
         const restored = await this.#restoreRemovedContribution(snapshot);
         if (this.closed || !isCurrent()) return null;
         if (restored !== null) { await this.refresh(); return restored; }
-        const bookmark = this.savedBindings.find(binding => binding.sessionId === reference.id && binding.contributorId === snapshot.contributorId && this.getLayers().some(layer => layer.id === binding.localId));
+        const bookmark = this.#bookmarkForDrawing(reference.id, snapshot.contributorId);
         const own = snapshot.layers.find(layer => layer.contributorId === snapshot.contributorId);
         const data = own ? await this.api.request(`${path}/contributors/${own.contributorId}/layers/${own.layerId}`)
             : { revision: 0, collection: { type: "FeatureCollection", name: snapshot.name, features: [] } };
@@ -266,8 +303,7 @@ export class AnnotationSessionsController {
                 if (restored !== null) { this.view.connected(); this.revealLayer(restored); await this.refresh(); return; }
             }
             const own = snapshot.layers.find(layer => layer.contributorId === snapshot.contributorId);
-            const bookmark = this.savedBindings.find(item => item.sessionId === snapshot.id && item.contributorId === snapshot.contributorId
-                && this.getLayers().some(layer => layer.id === item.localId));
+            const bookmark = this.#bookmarkForDrawing(snapshot.id, snapshot.contributorId);
             const data = own ? await this.api.request(`/${snapshot.id}/contributors/${own.contributorId}/layers/${own.layerId}`)
                 : { revision: 0, collection: { type: "FeatureCollection", name: snapshot.name, features: [] } };
             if (this.closed) return;

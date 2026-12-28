@@ -252,7 +252,8 @@ test("saved-map restoration reuses own unsent edits and preserves unrelated book
 });
 
 test("reopening saved polygons acknowledges only the matching revision and content despite new device IDs", async () => {
-    for (const restore of ["invitation", "join", "bookmark", "note during restore", "reshaped", "stale"]) {
+    for (const restore of ["invitation", "join", "bookmark", "note during restore", "reshaped", "stale",
+        "join after recovery", "join after ordinary upload", "join with older drawings"]) {
         const metadata = snapshot();
         metadata.layers = [{ contributorId: "me", layerId: ID, revision: 3, polygonCount: 1 }];
         const collection = { type: "FeatureCollection", name: metadata.name, features: [{
@@ -269,11 +270,13 @@ test("reopening saved polygons acknowledges only the matching revision and conte
             if (path.includes("/contributors/")) return { revision: 3, collection: structuredClone(collection) };
             return structuredClone(metadata);
         });
-        const revision = restore === "stale" ? 2 : 3;
+        const delayedJoin = restore.startsWith("join ");
+        const cachedRevision = delayedJoin || restore === "stale" ? 2 : 3;
+        const revision = restore === "join after recovery" ? 3 : cachedRevision;
         const key = "eolab-shared-annotation-layers-v1";
-        if (["bookmark", "reshaped", "stale"].includes(restore)) {
-            stored.set(key, JSON.stringify([{ localId: "mine", sessionId: ID, contributorId: "me", revision }]));
-            local.push({ id: "mine", collection: structuredClone(collection) });
+        if (delayedJoin || ["bookmark", "reshaped", "stale"].includes(restore)) {
+            stored.set(key, JSON.stringify([{ localId: "mine", sessionId: ID, contributorId: "me", revision: cachedRevision }]));
+            local.push({ id: "mine", collection: structuredClone(collection), deviceRevision: 8 });
             local[0].collection.features[0].id = "device";
             if (restore === "reshaped") local[0].collection.features[0].geometry.coordinates[0][1][0] = 4;
         }
@@ -287,10 +290,16 @@ test("reopening saved polygons acknowledges only the matching revision and conte
         };
         try {
             await controller.start({ restoreBindings: false, refreshImmediately: false });
-            if (restore === "join") await controller.connect("join", metadata.joinCode, "Rich");
+            if (delayedJoin) {
+                const [bookmark] = JSON.parse(stored.get(key));
+                const updated = {...bookmark, revision: 3};
+                if (restore !== "join after ordinary upload") updated.recoveryDeviceRevision = restore === "join after recovery" ? 8 : 9;
+                stored.set(key, JSON.stringify([updated]));
+            }
+            if (restore === "join" || delayedJoin) await controller.connect("join", metadata.joinCode, "Rich");
             else await controller.openMapReference({ id: ID, joinCode: metadata.joinCode });
             await controller.refresh();
-            if (["invitation", "join", "bookmark"].includes(restore)) {
+            if (["invitation", "join", "bookmark", "join after recovery"].includes(restore)) {
                 assert.deepEqual(writes, [], restore);
                 assert.equal(JSON.parse(stored.get(key))[0].revision, 3);
                 assert.equal(events.filter(event => event[0] === "display").at(-1)[2].confirmed, true);

@@ -1447,7 +1447,8 @@ for (const deviceSave of ["pending", "failed"]) {
 for (const action of ["rename and add the copy", "delete the copy", "save a private note in another tab",
     "receive conflicting saves in two tabs", "change color between two rejected saves", "load drawings after another tab pauses",
     "receive a delayed rejection after another tab resumes sharing", "edit after another tab uploads an unsent drawing",
-    "retry a failed refresh with a color change"]) {
+    "retry a failed refresh with a color change", "load a recovered drawing with a paused startup bookmark",
+    "load a recovered drawing with an unpaused startup bookmark"]) {
     test(`a bookmark retry checks the device copy after I ${action}`, async t => {
         const model = new AnnotationModel();
         const colorDuringUpload = action === "change color between two rejected saves";
@@ -1456,7 +1457,9 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
         const lateRejection = action === "receive a delayed rejection after another tab resumes sharing";
         const retryColor = action === "retry a failed refresh with a color change";
         const latestEdit = action === "edit after another tab uploads an unsent drawing" || retryColor;
-        if (simultaneous || lateRejection) for (let i = 0; i < 30; i++) model.createLayer();
+        const pausedStartup = action === "load a recovered drawing with a paused startup bookmark";
+        const activeStartup = action === "load a recovered drawing with an unpaused startup bookmark";
+        if (simultaneous || lateRejection || pausedStartup || activeStartup) for (let i = 0; i < 30; i++) model.createLayer();
         const original = model.createLayer();
         const otherTab = action === "save a private note in another tab";
         original.polygons = [{id: "local", name: "Ridge", note: otherTab ? "First note" : "Same note", vertices: [[0,0],[2,0],[1,2]]}];
@@ -1529,6 +1532,34 @@ for (const action of ["rename and add the copy", "delete the copy", "save a priv
             await annotations.load({sharedLayerIds: sessions.bookmarkedLayerIds()});
             await sessions.openMapReference({id: sessionId, joinCode: "ABCDEFGH"});
             return {annotations, sessions};
+        }
+        if (pausedStartup || activeStartup) {
+            const upload = Promise.withResolvers(), load = Promise.withResolvers();
+            const first = reopen({beforeUpload: upload.promise});
+            await new Promise(setImmediate);
+            if (pausedStartup) { upload.resolve(); await first; }
+            const opening = reopen({beforeLoad: load.promise});
+            await new Promise(setImmediate);
+            upload.resolve();
+            const {sessions, annotations} = await first;
+            sessions.requestRecovery(original.id);
+            await sessions.recover(original.id);
+            if (pausedStartup) {
+                annotations.model.layer(original.id).polygons[0].note = "Shared after recovery";
+                await annotations.save();
+                await sessions.refresh();
+            }
+            const resumed = JSON.parse(bookmarks)[0];
+            assert.equal(resumed.revision, pausedStartup ? 7 : 6);
+            load.resolve();
+            await opening;
+            assert.equal(displays.at(-1).confirmed, true);
+            assert.deepEqual(JSON.parse(bookmarks)[0], resumed);
+            await reopen();
+            assert.equal(displays.at(-1).confirmed, true);
+            assert.equal(uploads.length, pausedStartup ? 2 : 1);
+            assert.equal(document.layers.length, 32);
+            return;
         }
         if (latestEdit) {
             const upload = Promise.withResolvers(), attached = Promise.withResolvers(), refresh = Promise.withResolvers();
