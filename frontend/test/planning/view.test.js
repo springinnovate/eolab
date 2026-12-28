@@ -63,6 +63,65 @@ test("saved tool feedback follows the current list request and stays out of the 
     controller.destroy();
 });
 
+test("library choices protect unfinished names and interventions until the author discards them", async () => {
+    const document = new SummaryControlDocument(), loads = [];
+    document.body = document.createElement("body");
+    const view = new PlanningView(document);
+    const api = {list: async () => [{id: "wetland", title: "Wetland restoration"}],
+        get: async id => { loads.push(id); throw new Error("Temporarily unavailable"); }};
+    const controller = new PlanningController({view, api, getLayerChoices: () => [], onClose() {}, newId: () => "plant"});
+    view.create.click();
+    controller.editTitle("Forest plan");
+    controller.addIntervention();
+    controller.editIntervention("plant", "Native trees");
+    view.back.click();
+    await new Promise(setImmediate);
+    view.create.click();
+    assert.equal(controller.state.draft.title, "Forest plan");
+    assert.equal(view.replacement.open, true);
+    assert.equal(view.replacement.parentNode, document.body);
+    view.keepEditing.click();
+    assert.equal(controller.state.page, "editor");
+    assert.equal(controller.state.draft.interventions[0].label, "Native trees");
+    view.back.click();
+    await new Promise(setImmediate);
+    view.tools.children[0].click();
+    assert.deepEqual(loads, []);
+    assert.match(view.replaceMessage.textContent, /Forest plan.*Wetland restoration/);
+    view.replacement.close();
+    view.resume.click();
+    assert.equal(controller.state.draft.title, "Forest plan");
+    view.back.click();
+    await new Promise(setImmediate);
+    view.tools.children[0].click();
+    view.discard.click();
+    await new Promise(setImmediate);
+    assert.deepEqual(loads, ["wetland"]);
+    assert.equal(controller.state.draft.title, "Forest plan");
+    view.create.click();
+    view.discard.click();
+    assert.equal(controller.state.draft.title, "");
+    assert.deepEqual(controller.state.draft.interventions, []);
+    assert.equal(controller.state.dirty, false);
+    controller.destroy();
+});
+
+test("participant links keep unsaved work in its tab and retain their original destination", () => {
+    const view = new PlanningView(new SummaryControlDocument()), state = editorState();
+    view.addScenarioView(() => {});
+    state.page = "library";
+    state.library = [{id: "wetland", title: "Wetland restoration"}];
+    for (const dirty of [true, false]) {
+        state.dirty = dirty;
+        view.render(state, new Map());
+        const link = view.tools.children[0].children[1];
+        assert.equal(link.href, "/?planningTool=wetland");
+        assert.equal(link.target === "_blank", dirty);
+        assert.equal(link.getAttribute("aria-label").includes("new tab"), dirty);
+        assert.equal(link.textContent.includes("new tab"), dirty);
+    }
+});
+
 test("real shell controls expose linked role filters and preserve intervention input focus while typing", () => {
     const document = new SummaryControlDocument(), view = new PlanningView(document), events = [];
     view.bind({onOpen: () => events.push("open"), onClose: () => events.push("close"), onFilter: role => events.push(role), onIntervention: (...values) => events.push(values), onSave: () => events.push("save")});

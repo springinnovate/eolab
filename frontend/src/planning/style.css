@@ -45,4 +45,12 @@
 
 .planning-form fieldset[hidden], .planning-form section[hidden] { display: none; }
 .planning-form select[size] { min-height: 7rem; }
+
+.planning-replacement {
+  width: min(28rem, 90vw); padding: 20px; overflow-wrap: anywhere;
+  color: var(--text-1); background: var(--surface-2); border: 1px solid var(--border-1); border-radius: var(--radius);
+}
+.planning-replacement::backdrop { background: rgb(0 0 0 / 35%); }
+.planning-replacement h2 { margin: 0; font-size: 1.1rem; }
+.planning-replacement .planning-actions { justify-content: end; margin: 16px 0 0; }
 .planning-form > section { min-width: 0; display: grid; gap: 8px; }
