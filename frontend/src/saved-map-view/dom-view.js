@@ -184,6 +184,7 @@ export class SavedMapViewDomView {
         this.publishForm = documentContext.querySelector("#publish-map-form");
         this.publishFields = documentContext.querySelector("#publish-map-fields");
         this.excludedDrawings = documentContext.querySelector("#publish-map-excluded-drawings");
+        this.unavailableForPublication = documentContext.querySelector("#publish-map-unavailable");
         this.publishTitle = documentContext.querySelector("#publish-map-title");
         this.publishSubtitle = documentContext.querySelector("#publish-map-subtitle");
         this.publishSlug = documentContext.querySelector("#publish-map-slug");
@@ -447,10 +448,17 @@ export class SavedMapViewDomView {
      * @param {Object[]} [choices] Captured raster rows, including unchecked private pins.
      * @param {string[]} [excludedDrawings] Names of drawings that will stay on this device.
      * @param {import("./api-client.js").PublishedMapSettings|null} [target] Existing map with a fixed shared URL.
+     * @param {string[]} [unavailableLayers] Names kept for recovery but omitted from this publication.
      * @return {Promise<void>} Completion after the model list settles.
      */
-    showPublicationForm(modelRequest, choices = [], excludedDrawings = [], target = null) {
+    showPublicationForm(modelRequest, choices = [], excludedDrawings = [], target = null, unavailableLayers = []) {
         this.destinationDialog.close();
+        this.unavailableForPublication.hidden = !unavailableLayers.length;
+        this.unavailableForPublication.textContent = unavailableLayers.length
+            ? unavailableLayers.map(name => `“${name}”`).join(", ") +
+              (unavailableLayers.length === 1 ? " is" : " are") +
+              " unavailable and won’t be published. To include an unavailable layer, cancel and try opening it again."
+            : "";
         this.excludedDrawings.hidden = !excludedDrawings.length;
         this.excludedDrawings.textContent = excludedDrawings.length
             ? excludedDrawings.map(name => `“${name}”`).join(", ") +

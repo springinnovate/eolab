@@ -2849,6 +2849,7 @@
           <p>Visitors see the latest saved polygons in linked drawings, including those hidden by filters. Only the browser that created a personal drawing can edit it.</p>
           <p>On collaborative layers, visitors can join and edit their own polygons.</p>
           <p id="publish-map-excluded-drawings" class="models-help" hidden></p>
+          <p id="publish-map-unavailable" class="models-help" hidden></p>
           <section id="publish-map-layers" class="publication-layers" aria-label="Layers to publish" hidden></section>
           <fieldset id="publish-map-visitor-controls" class="visitor-control-options"></fieldset>
           <p id="publish-map-target"></p>
@@ -2868,7 +2869,7 @@
         </div>
         <p id="publish-map-status" role="status" aria-live="polite"></p>
         <div class="saved-map-view-dialog-actions">
-          <button id="publish-map-submit" type="submit">Review and publish</button>
+          <button id="publish-map-submit" type="submit" aria-describedby="publish-map-unavailable">Review and publish</button>
           <button id="publish-map-close" type="button" class="secondary-button">Cancel</button>
         </div>
       </form>
