@@ -108,6 +108,7 @@ export class AnnotationSessionsController {
 
     /** Persist layer identities, acknowledged revisions and paused uploads for safe reloads.
      * Adopt another tab's pause for the same contribution before allowing further uploads or recovery.
+     * Preserve its newer bookmark without using that revision for this tab's uploads.
      * @param {{localId:string,revision:number}} [recovery] Resume this contribution at its verified revision only if the bookmark write succeeds.
      * @return {void}
      * @throws {Error} If browser storage cannot preserve synchronization state.
@@ -116,19 +117,26 @@ export class AnnotationSessionsController {
         const storage = this.storage ?? globalThis.localStorage;
         const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
         const inactive = saved.filter(item => !this.bindings.has(item.localId));
-        const paused = new Map(saved.filter(item => item.conflict).map(item => [item.localId, item]));
+        const savedByLayer = new Map(saved.map(item => [item.localId, item]));
         const active = [...this.bindings.values()].map(binding => {
             const { localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode } = binding;
             const bookmark = { localId, sessionId, contributorId, revision, conflict, conflictId, pendingColor, joinCode };
-            const previous = paused.get(localId);
+            const previous = savedByLayer.get(localId);
             if (recovery?.localId === localId) {
                 bookmark.revision = recovery.revision;
                 bookmark.conflict = false;
                 delete bookmark.conflictId;
-            } else if (previous?.sessionId === sessionId && previous.contributorId === contributorId) {
-                const pause = {revision: previous.revision, conflict: true, conflictId: previous.conflictId};
-                Object.assign(binding, pause);
-                Object.assign(bookmark, pause);
+            } else if (previous?.sessionId === sessionId && previous.contributorId === contributorId &&
+                (previous.conflict || previous.revision > revision)) {
+                bookmark.revision = previous.revision;
+                bookmark.conflict = previous.conflict;
+                bookmark.conflictId = previous.conflictId;
+                if (previous.conflict) {
+                    // A pause at an earlier revision must stay older than its eventual recovery.
+                    binding.revision = Math.min(revision, previous.revision);
+                    binding.conflict = true;
+                    binding.conflictId = previous.conflictId;
+                }
             }
             return bookmark;
         });
