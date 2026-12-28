@@ -47,6 +47,7 @@ export class AnnotationSessionsController {
             if (!Array.isArray(saved)) throw new Error("Invalid shared-layer bookmarks.");
             for (const item of saved) {
                 if (!item || !/^[\da-f-]{36}$/i.test(item.sessionId) || typeof item.localId !== "string" || !Number.isSafeInteger(item.revision) || item.revision < 0) continue;
+                if (item.conflict !== undefined && typeof item.conflict !== "boolean") continue;
                 if (item.pendingColor !== undefined && !/^#[\da-f]{6}$/i.test(item.pendingColor)) continue;
                 this.savedBindings.push(item);
                 if (restoreBindings && this.isLayerOnMap(item.localId)) this.bindings.set(item.localId, { ...item, remote: new Map(), retryDelay: 5000 });
@@ -104,17 +105,41 @@ export class AnnotationSessionsController {
         finally { this.connecting = false; this.view.busy(false); }
     }
 
-    /** Persist layer identities and acknowledged revisions for safe reloads.
+    /** Persist layer identities, acknowledged revisions and paused uploads for safe reloads.
+     * @param {{localId:string,revision:number}} [recovery] Resume this contribution at its verified revision only if the bookmark write succeeds.
      * @return {void}
      * @throws {Error} If browser storage cannot preserve synchronization state.
      */
-    saveBindings() {
+    saveBindings(recovery) {
         const storage = this.storage ?? globalThis.localStorage;
-        const inactive = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]").filter(item => !this.bindings.has(item.localId));
-        const active = [...this.bindings.values()].map(({ localId, sessionId, contributorId, revision, pendingColor, joinCode }) => ({ localId, sessionId, contributorId, revision, pendingColor, joinCode }));
+        const saved = JSON.parse(storage.getItem(STORAGE_KEY) ?? "[]");
+        const inactive = saved.filter(item => !this.bindings.has(item.localId));
+        const paused = new Map(saved.filter(item => item.conflict).map(item => [item.localId, item]));
+        const active = [...this.bindings.values()].map(({ localId, sessionId, contributorId, revision, conflict, pendingColor, joinCode }) => {
+            const bookmark = { localId, sessionId, contributorId, revision, conflict, pendingColor, joinCode };
+            const previous = paused.get(localId);
+            if (recovery?.localId === localId) {
+                bookmark.revision = recovery.revision;
+                bookmark.conflict = false;
+            } else if (previous?.sessionId === sessionId && previous.contributorId === contributorId) {
+                // A color save in another tab cannot acknowledge this paused contribution.
+                bookmark.revision = previous.revision;
+                bookmark.conflict = true;
+            }
+            return bookmark;
+        });
         const bookmarks = [...inactive, ...active];
         storage.setItem(STORAGE_KEY, JSON.stringify(bookmarks));
         this.savedBindings = bookmarks;
+    }
+
+    /** Keep an existing bookmark from reopening a rejected contribution for automatic upload.
+     * @param {string} localId Paused drawing whose bookmark may still allow uploads.
+     * @return {void}
+     * @throws {Error} If browser storage cannot record the pause.
+     */
+    #saveSharingPause(localId) {
+        if (this.savedBindings.some(item => item.localId === localId && !item.conflict)) this.saveBindings();
     }
 
     /** Export only the invitation for a shared layer, never polygons or private identity.
@@ -275,8 +300,9 @@ export class AnnotationSessionsController {
     }
 
     /** Resume sharing from the current contributor's server revision without uploading either copy.
-     * Recheck membership after reading the polygons. A later edit still has to match
-     * the revision of that exact collection, even if another tab saves in the meantime.
+     * Keep sharing paused until the device drawings and bookmark are saved. A retry
+     * reuses a saved copy if the drawing still matches the verified contribution.
+     * Later edits must match that revision even if another tab saves in the meantime.
      * @param {string} localId Drawing confirmed in the recovery dialog.
      * @return {Promise<void>} Completion with failures shown in the dialog for retry.
      */
@@ -315,21 +341,22 @@ export class AnnotationSessionsController {
             const snapshot = await readMembership();
             const own = snapshot.layers.find(layer => layer.contributorId === contributorId && layer.layerId === sessionId);
             if (own?.revision !== data.revision) throw new Error("The shared polygons changed again. Try again to open the latest version.");
-            // A failed bookmark write can leave both drawings safely committed already.
-            if (this.#restoredContributionText(binding, data) === undefined) {
+            // Retry a failed pause write before changing either drawing on the device.
+            this.#saveSharingPause(localId);
+            // A failed bookmark can leave both drawings committed at the verified revision.
+            const recovery = {localId, revision: data.revision, snapshot};
+            if (binding.pending || this.#restoredContributionText(recovery, data) === undefined) {
                 await this.recoverLayer(localId, data.collection, unchanged);
+                binding.pending = null;
             }
             if (!current()) return;
-            binding.snapshot = snapshot;
-            binding.revision = data.revision;
-            binding.pending = null;
-            binding.sent = JSON.stringify({...this.getLayers().find(layer => layer.id === localId).collection, name: snapshot.name});
-            try { this.saveBindings(); }
+            const sent = JSON.stringify({...this.getLayers().find(layer => layer.id === localId).collection, name: snapshot.name});
+            try { this.saveBindings(recovery); }
             catch {
                 this.view.message("Both versions are saved on this device. Allow browser storage and try again to resume sharing.");
                 return;
             }
-            binding.conflict = false;
+            Object.assign(binding, recovery, {sent, conflict: false});
             binding.nextAttempt = 0;
             binding.retryDelay = 5000;
             this.recoveryTarget = null;
@@ -533,10 +560,16 @@ export class AnnotationSessionsController {
             } catch (error) {
                 if (this.closed) return;
                 const revisionConflict = uploadingPolygons && error.status === 409;
-                if (revisionConflict) binding.conflict = true;
+                let status = error.message;
+                if (revisionConflict) {
+                    binding.conflict = true;
+                    status = "";
+                    try { this.#saveSharingPause(id); }
+                    catch (storageError) { status = storageError.message; }
+                }
                 binding.nextAttempt = Date.now() + binding.retryDelay;
                 binding.retryDelay = Math.min(binding.retryDelay * 2, 30000);
-                this.display(binding, revisionConflict ? "" : error.message, true);
+                this.display(binding, status, true);
             }
         }
     }
