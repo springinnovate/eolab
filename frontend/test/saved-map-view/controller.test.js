@@ -351,22 +351,23 @@ test("missing raster and GeoJSON results stay in the personal workspace and out 
   assert.deepEqual((await publication.publish(controller)).layers, []);
 });
 
-test("live unavailable results retain only identities and definitions in the next saved view", async () => {
+test("live unavailable results keep their definitions in the personal workspace only", async () => {
   const saved = emptySavedMap(0, 0, 2), view = createView();
   const fields = [{version: 1, name: "Scaled", expression: "'score' * 2", numericText: false}];
   const layers = ["a", "b"].map(id => ({runArtifact: {jobId: "c".repeat(32), artifactId: id.repeat(32), layerName: "results"},
     visible: true, opacity: 1, calculatedFields: fields, style: {kind: "vector", definition: {}}}));
   const records = layers.map((layer, index) => ({entry: {key: String(index), label: `Result ${index}`, item: null, isCustom: true}, layer}));
-  const publication = createNamedMapFixture();
-  const controller = createController({ ...publication.author, view, viewerVersion: "1", viewerOrigin: saved.viewer.origin,
+  const publication = createNamedMapFixture(), storage = createStorage();
+  const controller = createController({ ...publication.author, view, storage, viewerVersion: "1", viewerOrigin: saved.viewer.origin,
     viewport: {snapshot: () => saved.viewport}, mapLayers: {retainedRecords: records}, exportArtifact: record => record.layer});
   for (const key of ["0", "1"]) {
     controller.retainUnavailableLayer(key);
     records.splice(records.findIndex(record => record.entry.key === key), 1);
   }
   assert.match(view.result.details[0], /Result 1.*remain saved/);
-  const copied = await publication.publish(controller);
-  assert.deepEqual(copied.layers, layers.map(layer => ({...layer, isCustom: true})));
+  controller.flushWorkspace();
+  assert.deepEqual(JSON.parse(storage.read()).layers, layers.map(layer => ({...layer, isCustom: true})));
+  assert.deepEqual((await publication.publish(controller)).layers, []);
   assert.equal(records.length, 0);
 });
 
@@ -586,6 +587,7 @@ test("a protected map retains a missing source until the editor deliberately rem
       getForEditing: async () => ({title: "Map", subtitle: "", revision: 1, passwordProtected: true,
         view: {...original, layers: [missing]}}),
       review: async snapshot => snapshot.layers.length ? protectedReview : publicReview,
+      async create(request) { view.copy = request.view; return request; },
       async update(slug, request) {
         submissions.push(request);
         return {...request, slug, revision: request.revision + 1, passwordProtected: request.view.layers.length > 0};
@@ -598,6 +600,9 @@ test("a protected map retains a missing source until the editor deliberately rem
   });
   await controller.openNamedMap();
   assert.equal(view.error, null);
+  await controller.openPublicationDialog();
+  await controller.publishMap({ title: "Copy", subtitle: "", slug: "amazon-copy" });
+  assert.deepEqual(view.copy.layers, [], "Publish map must omit unavailable layers even from the editor");
   const edit = { title: "New title", subtitle: "" };
   await controller.savePublishedMapChanges(edit);
   assert.equal(submissions.length, 1, view.editStatus);
@@ -810,21 +815,88 @@ test("a shared view can replace a different protected map or publish a new indep
   assert.equal(reviews.length, 3, "a new public map has no password to remove");
 });
 
-test("replacing the open editor's map advances its revision for the next direct save", async () => {
+for (const mixed of [false, true]) test(`replacing the open editor's map reviews omissions and keeps them out of the next save (mixed: ${mixed})`, async () => {
   const original = emptySavedMap(10, 20, 6), view = createView();
-  const fixture = createNamedMapFixture(original);
+  const layers = [drawingDefinition("Reserve survey")], reviews = [];
+  if (mixed) layers.push({catalogItem: {collection: "c", id: "gone"}, customName: "Extra view",
+    visible: false, opacity: 0.5, style: {kind: "vector", definition: {}}});
+  const fixture = createNamedMapFixture({...original, layers});
+  view.showPublicationForm = (_models, _choices, _drawings, _target, omitted) => { view.omitted = omitted; };
+  view.reviewMapSharing = async (_review, _editing, _protected, _retry, omitted) => {
+    reviews.push(omitted);
+    return reviews.length === 1 ? null : undefined;
+  };
   const controller = createController({...fixture.editor, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
+    catalogItems: {async get() { throw new Error("Catalog temporarily unavailable"); }},
+    stageDrawing: async () => { throw new Error("Drawing temporarily unavailable"); },
     viewport: {snapshot: () => original.viewport, restore() {}},
     catalogVisualization: {clear() {}}, mapLayers: {retainedRecords: [], commitStaged() {}}});
   await controller.restoreStartupView();
+  assert.equal(view.unavailableCount, 1);
   view.handlers.onOpenPublication();
   assert.equal(view.choosingDestination, true);
   await view.handlers.onChooseDestination(`${original.viewer.origin}/maps/survey/edit#${"a".repeat(64)}`);
   await controller.publishMap({title: "New survey", subtitle: "", slug: "survey"});
+  assert.equal(fixture.record.revision, 1, "Back must keep every original layer, even when none opened");
+  assert.deepEqual(fixture.record.view.layers, layers);
+  const names = layers.map(layer => layer.customName);
+  assert.deepEqual(view.omitted, names);
+  const missing = names.map((name, i) => `Layer ${i + 1} · ${name}`);
+  assert.deepEqual(reviews, [missing]);
+  await controller.publishMap({title: "New survey", subtitle: "", slug: "survey"});
   assert.equal(fixture.record.revision, 2);
   assert.equal(fixture.record.title, "New survey");
+  assert.deepEqual(fixture.record.view.layers, []);
   await fixture.saveEdits(controller);
   assert.equal(fixture.record.revision, 3);
+  assert.deepEqual(fixture.record.view.layers, []);
+  assert.deepEqual(reviews, [missing, missing], "only the two attempts to replace the map need the warning");
+  assert.equal(view.unavailableCount, 0);
+});
+
+for (const removal of ["none", "missing", "loaded", "only loaded"]) test(`mixed failures keep original positions for review and draft order for saving (remove ${removal})`, async () => {
+  const original = emptySavedMap(10, 20, 6), view = createView(), records = [], reviews = [];
+  const available = {catalogItem: {collection: "c", id: "available"}, visible: true, opacity: 1,
+    style: {kind: "vector", definition: {}}};
+  const gone = {...available, catalogItem: {collection: "c", id: "gone"}};
+  const drawings = [drawingDefinition("North"), drawingDefinition("South")];
+  const removeLoaded = removal.endsWith("loaded");
+  const layers = [drawings[0], gone, drawings[1]];
+  if (removeLoaded) layers.unshift({...available, catalogItem: {collection: "c", id: "first"}});
+  if (removal !== "only loaded") layers.push(available);
+  const fixture = createNamedMapFixture({...original, layers});
+  view.reviewMapSharing = async (_review, _editing, _protected, _retry, omitted) => {
+    reviews.push(omitted);
+    return reviews.length === 2 ? undefined : null;
+  };
+  const controller = createController({...fixture.editor, view, viewerVersion: "1", viewerOrigin: original.viewer.origin,
+    stageDrawing: async () => { throw new Error("Unavailable"); },
+    viewport: {snapshot: () => original.viewport, restore() {}},
+    mapLayers: {retainedRecords: records, commitStaged(staged) { records.push(...staged.map(layer => layer.record)); },
+      setLegendIncluded() {}},
+    catalogItems: {async get(item) { if (item.id === "gone") throw new Error("Unavailable"); return item; }},
+    catalogVisualization: {clear() {}, prepare: async item => item,
+      async stage(item, presentation) { return {record: {entry: {item, ...presentation},
+        adapter: {applySavedState() {}, exportSavedState: () => available.style}}}; }},
+  });
+  await controller.restoreStartupView();
+  if (removal === "missing") controller.removeUnavailableLayer(0);
+  if (removeLoaded) records.shift();
+  const link = `${original.viewer.origin}/maps/survey/edit#${"a".repeat(64)}`;
+  await controller.openPublicationDialog(link);
+  await controller.publishMap({title: "Survey", subtitle: "", slug: "survey"});
+  const missing = removeLoaded ? "Layer 3 · gone" : "Layer 2 · gone";
+  assert.deepEqual(reviews[0], removeLoaded ? ["Layer 2 · North", missing, "Layer 4 · South"] :
+    removal === "missing" ? [missing, "Layer 3 · South"] : ["Layer 1 · North", missing, "Layer 3 · South"]);
+  assert.equal(fixture.record.revision, 1);
+  view.handlers.onClosePublication();
+  const saved = await fixture.saveEdits(controller);
+  assert.deepEqual(reviews[1], [missing]);
+  const kept = removal === "missing" ? [drawings[1]] : drawings;
+  assert.deepEqual(saved.layers, removal === "only loaded" ? kept : [...kept, {...available, isCustom: false}]);
+  await controller.openPublicationDialog(link);
+  await controller.publishMap({title: "Survey", subtitle: "", slug: "survey"});
+  assert.deepEqual(reviews[2], kept.map((layer, i) => `Layer ${i + 1} · ${layer.customName}`));
 });
 
 test("named URLs take precedence over private state and restore the published basemap", async () => {
@@ -2162,15 +2234,20 @@ test("remembered private raster copies reopen in order and expire only when rese
   assert.deepEqual(expired, [...originals.map(({pin}) => pin.pinId), "f".repeat(32)]);
 });
 
-test("an unavailable private copy stays out of publication and can be removed separately", async () => {
+test("unavailable workspace layers stay out of publication and can be removed separately", async () => {
   const view = createView(), timers = createTimers(), initial = emptySavedMap(0, 0, 2);
   const style = {kind: "raster", appearanceVersion: 1, mode: "continuous",
     continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
   const layers = ["a", "b"].map(id => ({pinId: id.repeat(32), visible: false, opacity: 0.4, isCustom: true, style}));
+  layers.push({catalogItem: {collection: "rasters", id: "elevation"}, visible: true, opacity: 1, style},
+    drawingDefinition("Reserve survey"));
   const storage = createStorage(serializeSavedMapView({...initial, layers}));
   const records = [], removed = [], reviewed = [];
+  view.showPublicationForm = (_models, _choices, _drawings, _target, unavailable) => { view.omitted = unavailable; };
   const controller = createController({view, storage, viewerVersion: "1", viewerOrigin: initial.viewer.origin,
     viewport: {snapshot: () => initial.viewport, restore() {}}, catalogVisualization: {clear() {}},
+    catalogItems: {async get() { throw new Error("Catalog temporarily unavailable"); }},
+    stageDrawing: async () => { throw new Error("Drawing temporarily unavailable"); },
     mapLayers: {retainedRecords: records, commitStaged(staged) { records.push(...staged.map(value => value.record)); },
       setCustomLayer() {}, setLegendIncluded() {}},
     pinForRecord: record => record.pin, removePin: id => removed.push(id),
@@ -2187,8 +2264,9 @@ test("an unavailable private copy stays out of publication and can be removed se
   assert.equal(view.result.loaded, 1);
   assert.deepEqual(JSON.parse(storage.read()).layers, layers);
   await controller.openPublicationDialog();
-  await controller.publishMap({title: "Rain", slug: "rain", selectedLayers: layers.map(layer => layer.pinId)});
+  await controller.publishMap({title: "Rain", slug: "rain", selectedLayers: [layers[0].pinId, layers[1].pinId]});
   assert.deepEqual(reviewed, [[{...layers[1], visible: true}]]);
+  assert.deepEqual(view.omitted, ["Saved raster", "elevation", "Reserve survey"]);
   controller.removeUnavailableLayer(0);
   timers.runOnly();
   assert.deepEqual(removed, [layers[0].pinId]);
