@@ -310,16 +310,21 @@ export class AnnotationSessionsController {
         catch { this.display(binding, `Join code: ${binding.snapshot.joinCode}`); }
     }
 
-    /** Publish shared-layer identity, contributor presentation and synchronization status.
+    /** Show contributors and save progress without hiding a blocked polygon upload.
      * The public sessionId identifies the same shared layer across browsers for exports.
-     * @param {Object} binding Shared-layer synchronization state.
-     * @param {string} status User-facing save status.
-     * @param {boolean} [error=false] Whether attention is required.
+     * @param {{localId:string,sessionId:string,contributorId:string|null,conflict?:boolean,pendingColor?:string,nextAttempt?:number,
+     *     remote:Map<string,{collection:Object}>,snapshot?:{name:string,joinCode:string,contributorId:string|null,
+     *     contributors:Array<{id:string,name:string,color:string}>,layers:Array<{contributorId:string,polygonCount:number}>}}} binding Current session for this drawing.
+     * @param {string} actionStatus Outcome of the current action, or empty for the polygon conflict alone.
+     * @param {boolean} [actionError=false] Whether the current action needs attention.
      * @param {boolean} [confirmed=false] Whether the server acknowledged the latest saved polygons.
      * @return {void}
      */
-    display(binding, status, error = false, confirmed = false) {
+    display(binding, actionStatus, actionError = false, confirmed = false) {
         const snapshot = binding.snapshot;
+        const conflict = "Another tab changed this layer. Polygon edits stay on this device only. Choose Download to keep a copy.";
+        const status = binding.conflict ? [conflict, actionStatus].filter(Boolean).join(" ") : actionStatus;
+        const error = actionError || !!binding.conflict;
         this.present(binding.localId, { sessionId: binding.sessionId, name: snapshot?.name, contributors: snapshot?.contributors.map(person => ({
             ...person, own: person.id === snapshot.contributorId,
             color: person.id === snapshot.contributorId ? binding.pendingColor ?? person.color : person.color,
@@ -433,14 +438,14 @@ export class AnnotationSessionsController {
                 if (own) own.polygonCount = collection.features.length;
                 else snapshot.layers.push({ contributorId: snapshot.contributorId, polygonCount: collection.features.length });
                 const confirmed = !binding.conflict && binding.sent === text && this.getLayers().find(layer => layer.id === id) === saved;
-                this.display(binding, binding.conflict ? "Changed in another tab. Download your local edits before rejoining." :
-                    confirmed ? "Saved" : "Saving…", !!binding.conflict, confirmed);
+                this.display(binding, binding.conflict ? "" : confirmed ? "Saved" : "Saving…", false, confirmed);
             } catch (error) {
                 if (this.closed) return;
-                if (error.status === 409) binding.conflict = true;
+                const revisionConflict = error.status === 409;
+                if (revisionConflict) binding.conflict = true;
                 binding.nextAttempt = Date.now() + binding.retryDelay;
                 binding.retryDelay = Math.min(binding.retryDelay * 2, 30000);
-                this.display(binding, error.message, true);
+                this.display(binding, revisionConflict ? "" : error.message, true);
             }
         }
     }

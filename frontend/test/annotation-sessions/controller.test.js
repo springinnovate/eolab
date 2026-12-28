@@ -577,7 +577,8 @@ test("a delayed reply cannot confirm an intervening polygon or rename", async ()
 
 test("lost replies retry the same revision; conflicts preserve edits and stop automatic writes", async () => {
     let count = 0; const writes = [];
-    const { controller, local } = setup(async (_path, method, body) => {
+    const { controller, local, events } = setup(async (_path, method, body) => {
+        if (method === "PATCH") return body;
         if (method !== "PUT") return snapshot();
         writes.push(structuredClone(body)); count++;
         if (count === 1) throw new Error("Network interrupted");
@@ -590,7 +591,21 @@ test("lost replies retry the same revision; conflicts preserve edits and stop au
         local[0].collection.features.push({ id: "new" });
         await controller.refresh();
         assert.deepEqual(writes[0], writes[1]);
-        await controller.refresh(); await controller.refresh();
+        await controller.refresh();
+        const warning = events.at(-1)[2];
+        assert.match(warning.status, /this device only/);
+        assert.match(warning.status, /Download/);
+        assert.doesNotMatch(warning.status, /rejoin|reload/);
+        assert.equal(warning.error, true);
+        assert.equal(warning.confirmed, false);
+        await controller.refresh();
+        assert.equal(events.at(-1)[2].status, warning.status);
+        await controller.setContributorColor("local", "#228855");
+        const savingColor = events.at(-2)[2];
+        assert.match(savingColor.status, /Saving color/);
+        assert.ok(savingColor.status.includes(warning.status));
+        assert.equal(savingColor.error, true);
+        assert.equal(events.at(-1)[2].status, warning.status);
         assert.equal(count, 3); assert.equal(local[0].collection.features.length, 1);
         assert.equal(controller.bindings.get("local").conflict, true);
     } finally { controller.destroy(); }
