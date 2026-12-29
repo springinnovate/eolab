@@ -96,6 +96,7 @@ function viewFixture(privateEditor = false) {
     selectors.set(`#published-map-${name}`, element());
   }
   for (const name of ["dialog", "form", "fields", "layers", "title", "subtitle", "slug", "preview", "status", "excluded-drawings", "unavailable",
+    "access", "scroll", "link-preview", "drawings", "personal", "collaborative", "included",
     "preview-title", "preview-subtitle", "submit", "close", "result", "url", "open", "copy", "edit-link", "open-editor", "copy-editor"]) {
     selectors.set(`#publish-map-${name}`, element());
   }
@@ -103,6 +104,9 @@ function viewFixture(privateEditor = false) {
   for (const selector of ["#publish-map-visitor-controls", "#published-map-visitor-controls"]) {
     const controls = element();
     const summary = element(), modelList = element(), modelStatus = element();
+    controls.id = selector.slice(1);
+    controls.form = controls;
+    modelList.replaceWith = replacement => { controls.toolChoices = replacement; };
     controls.ownerDocument = documentContext;
     const inputs = new Map(Object.keys(VISITOR_CONTROL_PARENTS).map(id => [id, { ...element(), checked: false, dataset: { visitorControl: id } }]));
     const panels = new Map(["catalog", "mapContents"].map(id => [id, { checked: false, dataset: { visitorPanelOpen: id } }]));
@@ -178,11 +182,46 @@ test("a publisher can inspect every cutoff before selecting a saved heat map", a
   const {view, elements} = viewFixture();
   const cutoffDetails = "Rain (mm) ≥ 10 · Slope ≤ 25";
   await view.showPublicationForm(Promise.resolve([]), [
-    {id: "flood", name: "Heat map", privatePin: true, detail: "At least 1 of 2 matching rasters", pin: {cutoffDetails}},
+    {id: "flood", inclusion: "optional", name: "Heat map", privatePin: true, detail: "At least 1 of 2 matching rasters", pin: {cutoffDetails}},
   ]);
   const list = elements.get("#publish-map-layers").children[1];
   assert.equal(list.children[0].children[0].checked, false);
   assert.equal(list.children[1]?.children[1].textContent, cutoffDetails);
+  const count = elements.get("#publish-map-layers").children[0].children[0];
+  assert.equal(count?.textContent, "0 of 1 included");
+  const input = list.children[0].children[0];
+  input.checked = true;
+  input.dispatch("change");
+  assert.equal(count.textContent, "1 of 1 included");
+  assert.match(elements.get("#publish-map-layers").children[2].textContent, /static copy/);
+});
+
+test("Publish map names automatic and excluded sources and limits access notices to those present", async () => {
+  const {view, elements} = viewFixture();
+  const field = name => elements.get("#publish-map-" + name);
+  const sites = {name: "Team sites", inclusion: "automatic", detail: "Drawing", drawing: "collaborative", hidden: true};
+  const mask = {name: "My mask", inclusion: "optional", id: "mask", detail: "Private raster mask"};
+  const upload = {name: "Wetlands", inclusion: "automatic", detail: "Polygons", privateFile: "upload"};
+  const result = {name: "Daily rainfall", inclusion: "excluded", detail: "Raster"};
+  await view.showPublicationForm(Promise.resolve([]), [sites, mask, upload, result]);
+  const [heading, list] = field("layers").children;
+  const count = heading.children[0];
+  assert.equal(count.textContent, "3 of 4 included");
+  assert.equal(list.children[0].children[1].textContent, "Team sites");
+  assert.match(list.children[0].children[1].children[0].textContent, /Included automatically.*Hidden/);
+  assert.match(list.children[3].children[1].children[0].textContent, /Private result.*Not published/);
+  const checkbox = list.children[1].children[0];
+  checkbox.checked = false;
+  checkbox.dispatch("change");
+  assert.equal(count.textContent, "2 of 4 included");
+  assert.equal(field("drawings").hidden, false);
+  assert.equal(field("collaborative").hidden, false);
+  assert.equal(field("personal").hidden, true);
+  assert.match(list.children[2].children[1].children[0].textContent, /name and style.*uploaded file stays private/);
+  await view.showPublicationForm(Promise.resolve([]), [result]);
+  assert.equal(field("drawings").hidden, true);
+  assert.equal(field("collaborative").hidden, true);
+  assert.equal(field("included").hidden, true);
 });
 
 test("a publisher can clear all visitor options, enable only Lasso, then select its group or everything", async () => {
@@ -196,7 +235,9 @@ test("a publisher can clear all visitor options, enable only Lasso, then select 
   assert.match(omitted.textContent, /July rain.*Reserve survey.*unavailable.*won’t be published/);
   assert.equal(warning.hidden, false);
   assert.match(warning.textContent, /North.*<Park>.*Share layer link/);
+  assert.equal(elements.get("#publish-map-layers").children[0]?.children[0]?.textContent, "0 of 4 included");
   await view.showPublicationForm(Promise.resolve([{id: "clip", title: "Clip"}]));
+  assert.equal(elements.get("#publish-map-layers").children[0].children[0].textContent, "No layers on the map");
   assert.equal(warning.hidden, true);
   assert.equal(warning.textContent, "");
   assert.equal(omitted.hidden, true);
@@ -207,9 +248,13 @@ test("a publisher can clear all visitor options, enable only Lasso, then select 
   const lasso = controls.querySelector('[data-visitor-control="lasso"]');
   const submit = () => elements.get("#publish-map-form").dispatch("submit", {preventDefault() {}});
   assert.equal(all.checked, true);
+  assert.equal(controls.querySelector("[data-visitor-summary]").textContent, "13 of 13 on");
+  assert.equal(elements.get("#publish-map-access").open, false);
+  assert.equal(controls.toolChoices.open, false);
   controls.toggle(all);
   submit();
   assert.ok(Object.values(saved.choices).every(value => !value));
+  assert.equal(controls.querySelector("[data-visitor-summary]").textContent, "0 of 13 on");
   assert.deepEqual(saved.initialPanels, {catalog: false, mapContents: false});
   assert.deepEqual(saved.modelIds, []);
   controls.toggle(lasso);
