@@ -1157,12 +1157,13 @@ export class MapLayerStackView {
      */
     #showSelection() {
         if (!this.allowRemoval) return;
+        const count = this.selectedKeys.size;
+        this.list.classList.toggle("has-multiple-selected-layers", count > 1);
         for (const [key, entry] of this.details) {
             const selected = this.selectedKeys.has(key);
             entry.name.setAttribute("aria-pressed", String(selected));
             this.layerRows.get(key).row.classList.toggle("is-selected", selected);
         }
-        const count = this.selectedKeys.size;
         if (this.removeSelected) {
             this.removeSelected.disabled = count === 0;
             this.removeSelected.textContent = count ? `Remove ${count}` : "Remove";

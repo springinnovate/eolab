@@ -1497,8 +1497,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 }
 
 .raster-layer-row.is-just-added {
-  box-shadow: inset 3px 0 var(--brand);
-  background: var(--surface-selected);
+  background: color-mix(in srgb, var(--status-success) 10%, var(--surface-2));
 }
 .raster-layer-row.is-just-added .map-layer-kind { color: var(--brand-hover); font-weight: 600; }
 .raster-layer-row.is-just-added .map-layer-kind:not([data-lasso="active"], [data-lasso="available"]):not(:has(.visitor-layer-change))::after { content: " · Just added"; }
@@ -8468,13 +8467,21 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #raster-layer-list .raster-layer-row.is-current { box-shadow: inset 3px 0 var(--brand); }
 #raster-layer-list .raster-layer-row.is-current .raster-layer-name { font-weight: 600; color: var(--brand-press); }
 #raster-layer-list .raster-layer-row.is-selected { background: var(--surface-selected); }
-/* Mark the reading edge. The left bar still identifies the current layer,
-   and only a check mark denotes membership in a removal selection. */
+/* Inspection adds a right edge independently of the selected row's fill. */
 #raster-layer-list .raster-layer-row.is-inspected {
-  background: linear-gradient(var(--brand), var(--brand)) right / 3px 100% no-repeat var(--surface-selected);
+  background-image: linear-gradient(var(--brand), var(--brand));
+  background-position: right;
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
 }
 #raster-layer-list .is-inspected [data-layer-action="details"] { color: var(--brand-hover); }
-#raster-layer-list .raster-layer-name[aria-pressed="true"]::before { content: "✓"; margin-right: 3px; color: var(--brand-press); }
+#raster-layer-list.has-multiple-selected-layers .raster-layer-name[aria-pressed="true"]::before {
+  content: "✓" / ""; margin-right: 3px; color: var(--brand-press);
+}
+@media (forced-colors: active) {
+  #raster-layer-list .is-selected .raster-layer-name { text-decoration: underline; }
+  #raster-layer-list .raster-layer-row.is-inspected { border-inline-end: 3px solid CanvasText; }
+}
 #raster-layer-list .raster-layer-name:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 #map-layers-remove:enabled { color: var(--status-danger); }
 @media (pointer: fine) {

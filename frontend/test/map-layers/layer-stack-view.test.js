@@ -513,9 +513,17 @@ test("range, toggle and Delete target listed copies without following focus into
   view.render(layers, null);
   const [a,b,c,d,e] = view.list.children.map(row => actionControl(row, "name"));
   const footer = doc.querySelector("#map-layers-remove");
+  const multiple = "has-multiple-selected-layers";
+  assert.equal(view.list.classList.contains(multiple), false);
   a.dispatchEvent(new Event("click"));
+  assert.equal(view.list.classList.contains(multiple), false);
+  assert.equal(a.getAttribute("aria-pressed"), "true");
+  assert.equal(footer.textContent, "Remove 1");
   b.dispatchEvent(interactionEvent("click", {ctrlKey: true}));
+  assert.equal(view.list.classList.contains(multiple), true);
+  assert.equal(footer.textContent, "Remove 2");
   d.dispatchEvent(interactionEvent("click", {shiftKey: true}));
+  assert.equal(view.list.classList.contains(multiple), true);
   assert.deepEqual(subjects, ["a"]);
   assert.equal(doc.activeElement, d);
   assert.equal(a.getAttribute("aria-current"), "true");
@@ -534,10 +542,26 @@ test("range, toggle and Delete target listed copies without following focus into
   e.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
   assert.deepEqual(batches, [["b","d","e"], ["b","d","e"]]);
   e.dispatchEvent(interactionEvent("keydown", {key:"Escape"}));
+  assert.equal(view.list.classList.contains(multiple), false);
   e.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
   assert.equal(footer.disabled, true);
   assert.equal(batches.length, 2);
   assert.deepEqual(subjects, ["a"]);
+
+  a.dispatchEvent(new Event("click"));
+  b.dispatchEvent(interactionEvent("click", {ctrlKey: true}));
+  const search = doc.querySelector("#find-map-layer");
+  search.value = "b";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(view.list.classList.contains(multiple), false);
+  assert.equal(footer.getAttribute("aria-label"), "Remove 1 selected layer from map");
+  search.value = "";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(view.list.classList.contains(multiple), false);
+  assert.equal(a.getAttribute("aria-pressed"), "false");
+  assert.equal(b.getAttribute("aria-current"), "false");
+  assert.equal(b.getAttribute("aria-pressed"), "true");
+  assert.equal(view.list.children[1].classList.contains("is-selected"), true);
 });
 
 test("Shift arrows skip filtered rows, preserve anchor across redraw and respect explicit deselection", () => {
@@ -556,7 +580,9 @@ test("Shift arrows skip filtered rows, preserve anchor across redraw and respect
   assert.equal(doc.activeElement, c);
   assert.deepEqual(subjects, ["rain A"]);
   assert.equal(b.getAttribute("aria-pressed"), "false");
+  assert.equal(view.list.classList.contains("has-multiple-selected-layers"), true);
   c.dispatchEvent(interactionEvent("keydown", {key:" ", ctrlKey:true}));
+  assert.equal(view.list.classList.contains("has-multiple-selected-layers"), false);
   c.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
   assert.deepEqual(removed, []);
   a.focus();
@@ -608,6 +634,7 @@ test("shared viewer omits removal but retains included-layer interaction tools",
   view.render(LAYERS.map(layer => ({...layer, canAddView: true})), LAYERS[0].key);
   const list = documentContext.querySelector("#raster-layer-list");
   assert.equal(documentContext.querySelector("#map-layers-remove").hidden, true);
+  assert.equal(list.classList.contains("has-multiple-selected-layers"), false);
   const name = actionControl(list.children[0], "name");
   name.dispatchEvent(new Event("click"));
   name.dispatchEvent(interactionEvent("keydown", {key:"Delete"}));
@@ -881,8 +908,13 @@ test("layer sources stay visible independently of names, view keys and map visib
   assert.equal(actionControl(rows[3], "menu-remove").getAttribute("aria-description"), null);
   assert.equal(actionControl(rows[3], "menu-remove").textContent, "Remove from map");
   assert.equal(actionControl(rows[4], "menu-remove").textContent, "Remove from map");
+  const names = rows.map(row => actionControl(row, "name"));
+  names[0].dispatchEvent(new Event("click"));
+  names.at(-1).dispatchEvent(interactionEvent("click", {shiftKey: true}));
   view.render(layers.map(layer => ({...layer, visible: !layer.visible})), null);
   assert.deepEqual(sources(), expected);
+  assert.equal(view.list.classList.contains("has-multiple-selected-layers"), true);
+  for (const row of view.list.children) assert.equal(actionControl(row, "name").getAttribute("aria-pressed"), "true");
 });
 
 test("full names stay on the card while More actions preserves disclosure and utility focus through refresh and reorder", () => {
