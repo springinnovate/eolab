@@ -93,18 +93,26 @@ button.series-profile.is-active .series-distance { visibility: visible; }
 #raster-series-box-controls, #raster-series-vector-area:not([hidden]) { margin-top: 5px; }
 #raster-series-results:not([hidden]), #raster-series-status:not(:empty) { margin-top: 10px; }
 #raster-series-ranges label { display: flex; align-items: center; gap: 0.4rem; font-size: var(--font-size-support); }
-#raster-series-reading:not([hidden]) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.7rem; }
-.raster-series-readout { flex: 1 1 8rem; min-width: 0; }
-.raster-series-readout p { margin: 0; font-variant-numeric: tabular-nums; line-height: 1.1; }
+#raster-series-reading:not([hidden]) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; margin-top: 0.7rem;
+}
+.raster-series-readout { display: contents; }
+.raster-series-readout p {
+  grid-column: 1 / -1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 7px;
+  margin: 0; font-variant-numeric: tabular-nums;
+}
 .raster-series-run-controls { font-size: var(--font-size-support); }
-#raster-series-number { font-size: clamp(1.9rem, 3.2vw, 3rem); font-weight: 600; }
+#raster-series-number { font-size: 21px; font-weight: 600; line-height: 1.25; }
+#raster-series-reading:not(.is-message) #raster-series-number { max-width: 100%; overflow-x: auto; white-space: nowrap; }
 #raster-series-reading.is-message #raster-series-number { font-size: 1rem; }
-#raster-series-unit { font-size: 1rem; color: var(--text-2); }
+#raster-series-unit { font-size: 14px; color: var(--text-2); }
 #raster-series-method, #raster-series-observation, #raster-series-empty { display: block; color: var(--text-2); font-size: var(--font-size-support); }
-#raster-series-locator { flex: 0 1 9rem; min-width: 0; max-width: 47%; margin: 0; }
+#raster-series-method { grid-row: 2; align-self: end; }
+#raster-series-observation { grid-row: 3; align-self: start; overflow-wrap: anywhere; }
+#raster-series-locator { grid-column: 2; grid-row: 2 / 4; width: min(126px, 43cqi); min-width: 0; margin: 0; }
 #raster-series-locator-map { height: 5.9rem; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface-4); isolation: isolate; }
 #raster-series-reading > .leaflet-control-attribution {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
   position: static;
   z-index: auto;
   padding: 0;

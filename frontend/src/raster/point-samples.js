@@ -27,6 +27,7 @@ const POINT_SAMPLE_CONCURRENCY = 2;
  * @property {"loading"|"value"|"nodata"|"outside"|"error"} state Result state.
  * @property {number|null} value Finite sampled value only in value state.
  * @property {string} unit Display unit of the sampled band, or empty when dimensionless or unspecified.
+ * @property {Readonly<{variable:string,period:string}>} [measurement] Variable and interval captured from the selected temporal raster.
  * @property {string} errorMessage Failure detail only in error state.
  */
 
@@ -165,6 +166,7 @@ export class RasterPointSamplesController {
         this.participants = normalized;
         this.results = normalized.map(({key, label, axis, item}) => ({
             key, label, axis, unit: getRasterBandDisplayUnit(item),
+            ...(item.measurement && {measurement: item.measurement}),
             state: "loading", value: null, errorMessage: "",
         }));
         const generation = this.generation;

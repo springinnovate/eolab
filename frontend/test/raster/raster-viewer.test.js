@@ -6971,9 +6971,10 @@ function temporalItem() {
 
 /** Exercise temporal rows through the real retained-layer and analysis owners.
  * @param {Object} [dependencies={}] Boundary replacements for the tested behavior.
+ * @param {Object} [configuration={}] Viewer callbacks, including Inspect point.
  * @return {Object} Ordinary viewer fixture plus captured temporal controls.
  */
-function temporalFixture(dependencies = {}) {
+function temporalFixture(dependencies = {}, configuration = {}) {
     const temporalViews = [];
     let restoreTemporal;
     const fixture = visibleLayerFixture(undefined, {
@@ -6986,7 +6987,7 @@ function temporalFixture(dependencies = {}) {
         },
         publishRaster: async raster => ({layerName: `eolab:${raster.source.variable}-${raster.source.time}`, bbox: raster.bbox}),
         ...dependencies,
-    }, {}, {restoreRemovedLayer: (snapshot, isCurrent) => restoreTemporal(snapshot, isCurrent)});
+    }, configuration, {restoreRemovedLayer: (snapshot, isCurrent) => restoreTemporal(snapshot, isCurrent)});
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
     const restoreSource = main.slice(main.indexOf("async function restoreRemovedTemporal("),
         main.indexOf("savedMapViewController = new SavedMapViewController({"));
@@ -7660,12 +7661,15 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     item.properties["eolab:time_labels"] = "calendar_day";
     item.properties["cube:variables"].rain["eolab:time_support"] = "accumulation";
     let times = [time];
+    const document = new FakeRasterControlDocument(), point = new PointInspectionView(document, {});
     const h = temporalFixture({getTemporalItem: async () => item,
+        samplePixel: async () => ({inBounds: true, value: 4.913936138153076}),
         loadTimes: async (_item, _variable, month) => {
             months.push(month);
             return {months: ["2024-02"], month, times};
         },
-        temporalControlsFactory: handlers => new TemporalControlsView(handlers, new FakeRasterControlDocument())});
+        temporalControlsFactory: handlers => new TemporalControlsView(handlers, new FakeRasterControlDocument())},
+    {onPointInspection: snapshot => point.setRasterSample(snapshot)});
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item, {variable: "rain", time});
     assert.deepEqual(months, ["2024-02"]);
@@ -7674,6 +7678,19 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     assert.equal(row.entry.label, "Weather · Rain (total, 29 Feb 2024)");
     assert.deepEqual(h.mapLayers.snapshots()[0].observationPeriod, {periodMode: "days",
         startTime: "2024-02-29T00:00", endTime: "2024-03-01T00:00"});
+    const position = {lng: 10, lat: 20};
+    point.setAvailability({rasterValues: true, featurePicking: false});
+    point.begin(position, false);
+    h.viewer.exploreAt(position, {histogram: false, inspectPoint: true});
+    await flushPromises();
+    const [variable, date, reading, source] = document.querySelector("#point-raster-results").children[0].children;
+    assert.equal(variable.textContent, "Rain");
+    assert.equal(date.textContent, "29 Feb 2024 · Total");
+    assert.equal(reading.children[0].textContent, "4.913936138153076");
+    assert.equal(reading.children.at(-1).textContent, "m");
+    assert.equal(source.children[0].textContent, "Source and variable");
+    assert.equal(source.children[1].textContent, row.entry.label);
+    assert.equal(document.querySelector("#point-pin-raster").textContent, "4.913936138153076 m");
     times = [];
     await h.viewer.refreshTemporalLayers();
     const saved = row.state.temporal.controls.time.children[0];

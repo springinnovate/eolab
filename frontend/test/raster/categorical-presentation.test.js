@@ -119,11 +119,14 @@ test("presented pixel values keep their units when a style changes and discard s
     });
     assert.deepEqual(resolvedKeys, ["raster-0", "raster-1"]);
     assert.deepEqual(result.samples.slice(0, 2).map(sample => sample.displayValue), ["Forest (7) %", "7"]);
+    assert.deepEqual(result.samples.slice(0, 2).map(sample => sample.numberText), [undefined, "7"]);
     assert.ok(result.samples.slice(2).every(sample => !Object.hasOwn(sample, "displayValue")));
     assert.deepEqual(result.samples.slice(2).map(sample => sample.state), ["nodata", "outside", "loading", "error"]);
     assert.equal(result.omittedCount, 3);
     const continuous = presentRasterPixelSnapshot(result, () => null);
     assert.deepEqual(continuous.samples.slice(0, 2).map(sample => sample.displayValue), ["7 %", "7"]);
+    assert.equal(continuous.samples[0].numberText, "7");
+    assert.equal(presentRasterPixelSnapshot(continuous, categoryStyle).samples[0].numberText, undefined);
     assert.ok(continuous.samples.slice(2).every(sample => !Object.hasOwn(sample, "displayValue")));
     assert.deepEqual(continuous.samples.map(sample => sample.value), result.samples.map(sample => sample.value));
     assert.equal(presentRasterPixelSnapshot(null, () => assert.fail("No sample to resolve")), null);
