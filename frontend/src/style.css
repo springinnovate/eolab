@@ -316,6 +316,18 @@ select:hover:not(:disabled) {
     grid-template-areas: "view metric" "first last";
   }
 }
+/* Leave room for seconds and AM/PM in both native time fields. */
+@container timeline (592px <= width < 670px) {
+  #temporal-scrubber[data-range=true] .timeline-controls:has([type=datetime-local]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: "view metric" "first last";
+  }
+}
+@container timeline (300px <= width < 416px) {
+  #temporal-scrubber[data-range=true] .timeline-controls:where(:has([type=datetime-local])) {
+    grid-template-areas: "view metric" "first first" "last last";
+  }
+}
 @container timeline (width < 540px) {
   #temporal-scrubber .timeline-picker-fields { grid-template-columns: minmax(0, 1fr); }
 }
