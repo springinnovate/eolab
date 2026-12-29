@@ -14,7 +14,7 @@ Read **Checks and limits** alongside the status. A verified row covers the named
 
 ### Desktop review
 
-At [ae2d4b6f](https://github.com/springinnovate/eolab/commit/ae2d4b6f619841cfaa27089750bc7f7445736174) on `ui-refactor-1`, **128 of 128 application tasks** have representative checks across the revisions named in the CSV. The inventory records 38 redesigned tasks and 90 verified with their existing presentation. The separate load testbench X1.1 still needs an external run.
+At [11d72f40](https://github.com/springinnovate/eolab/commit/11d72f40af649f038da9f57a5df1bd1e714e5e6b) on `ui-refactor-1`, **128 of 128 application tasks** have representative checks across the revisions named in the CSV. The inventory records 44 redesigned tasks and 84 verified with their existing presentation. X1.1 is the only pending row.
 
 | Task | Merged change | What to check |
 | --- | --- | --- |
@@ -23,18 +23,22 @@ At [ae2d4b6f](https://github.com/springinnovate/eolab/commit/ae2d4b6f619841cfaa2
 | F2.1 · [#2888](https://github.com/springinnovate/eolab/pull/2888) | Data tools | The diagram fits in the title bar and the first input is visible at 960 × 600. |
 | B1.5 · [#2891](https://github.com/springinnovate/eolab/pull/2891) | Map layers | A single selected layer has shading and a counted Remove action. Checkmarks identify a group. |
 | A3.3, B1.1 and D2.1 · [#2892](https://github.com/springinnovate/eolab/pull/2892) | Lasso features | Start Lasso on the toolbar. Use a layer name or the picker to switch targets. Each layer keeps its own selected features. |
+| H4.1 · [#2895](https://github.com/springinnovate/eolab/pull/2895) and [#2900](https://github.com/springinnovate/eolab/pull/2900) | Planning | Select a parcel and save an intervention. The parcel and Save stay together. A missed pick leaves the prior parcel selected and explains the miss beside the button. |
+| F2.1 · [#2896](https://github.com/springinnovate/eolab/pull/2896) | Data tools | Select part of a run name, open View runs and return through Resume tool setup or Open views. The field, selected text and scroll position return together. |
+| B8.1–B8.3 · [#2897](https://github.com/springinnovate/eolab/pull/2897) | Timeline | Keep the variable, date and playback visible beside Inspect point. Use Options for Time range, Step, Speed and Save to Map layers. |
+| B5.1 · [#2898](https://github.com/springinnovate/eolab/pull/2898) | Desktop dialogs | In Edit units and field names, check the layer name and changed cells together. At 960 × 600 the preview fits eight full rows. |
+| C2.1 and C6.5 · [#2899](https://github.com/springinnovate/eolab/pull/2899) | Raster readings | Read the full value and unit with Timeline open. Compare the reading beside the Raster statistics locator with the CSV. |
+| J5.2–J5.4 · [#2901](https://github.com/springinnovate/eolab/pull/2901) | Publish map | Deselect a raster. The count drops by one. The automatically included vector stays in the license review. Expand Visitor access to check the enabled options. Cancel before publishing. |
 
-The merged files match [the build checked on Test](https://github.com/springinnovate/eolab/commit/a86ee970b19f636aafb1ea8f078731c965766588). Switching between 118 restoration points and 240 basins restored each selection without another read.
+The first five changes through [ae2d4b6f](https://github.com/springinnovate/eolab/commit/ae2d4b6f619841cfaa27089750bc7f7445736174) matched [the earlier Test build](https://github.com/springinnovate/eolab/commit/a86ee970b19f636aafb1ea8f078731c965766588). Switching between 118 restoration points and 240 basins restored each selection without another read.
 
-### Remaining desktop work
+The last seven changes are merged. The files at [11d72f40](https://github.com/springinnovate/eolab/commit/11d72f40af649f038da9f57a5df1bd1e714e5e6b) match [the combined Test build](https://github.com/springinnovate/eolab/commit/64bc06762a520c6d14369c78a4ceaf55c2a9fd0e). Chrome checks at 960 × 600, 1366 × 768 and 1440 × 900 used public Test data with simulated map rendering. Planning saves used an isolated database. The public license review ran on Test without publishing. Checks of replacement and protected maps used isolated responses.
 
-- **Planning** · Keep the parcel, intervention and Save together ([#2881](https://github.com/springinnovate/eolab/issues/2881)). Make a missed selection visible beside the control ([#2844](https://github.com/springinnovate/eolab/issues/2844)).
-- **Timeline and raster readings** · Keep playback compact and the variable visible ([#2879](https://github.com/springinnovate/eolab/issues/2879)). Keep exact numbers and units together in Inspect point and Raster statistics ([#2882](https://github.com/springinnovate/eolab/issues/2882)).
-- **Data tools** · After View runs, resume a long setup at the last editing position ([#2883](https://github.com/springinnovate/eolab/issues/2883)).
-- **Publish map** · Identify automatic inclusions and simplify visitor settings ([#2884](https://github.com/springinnovate/eolab/issues/2884)).
-- **Desktop layout** · Review compact spacing and controls in dialogs and complex tool panels ([#2885](https://github.com/springinnovate/eolab/issues/2885)).
+### Before merging into main
 
-Track the ERA5 hourly date lookup ([#2845](https://github.com/springinnovate/eolab/issues/2845)) and the PostgreSQL cancellation test ([#2876](https://github.com/springinnovate/eolab/issues/2876)) separately. Neither changes the task count.
+The eight stages cover several builds. Run CI and the production frontend build on the combined changes from `ui-refactor-1` and `main`, then check that same revision on Test. Include a saved workspace, a raster reading and download, resuming a setup, and a publication review. Use disposable data to check saved-map administration and the Habitat changes from `main`.
+
+X1.1 covers a separate load utility. The ERA5 hourly date lookup ([#2845](https://github.com/springinnovate/eolab/issues/2845)) and the timing of a PostgreSQL cancellation test ([#2876](https://github.com/springinnovate/eolab/issues/2876)) remain open separately. Neither changes the application task count.
 
 ### Stage 1–3 coverage
 
