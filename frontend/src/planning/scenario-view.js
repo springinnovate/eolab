@@ -9,9 +9,11 @@ export class ScenarioView {
         this.owner = owner;
         const el = (tag, text) => owner.element(tag, text);
         this.root = el("section");
-        this.root.className = "planning-form";
+        this.root.className = "planning-form scenario-form";
         this.root.hidden = true;
         this.back = owner.button("Your planning tools", () => { if (this.workspace.canNavigate()) leave(); });
+        this.back.className = "task-back";
+        this.back.hidden = true;
         this.name = el("input"); this.name.type = "text"; this.name.maxLength = 160;
         this.create = owner.button("Create scenario", () => { void this.workspace.create(this.name.value); });
         this.scenarios = el("select");
@@ -32,25 +34,43 @@ export class ScenarioView {
         this.next = owner.button("Next parcels", () => { void this.workspace.page(this.workspace.state.page.nextOffset); });
         this.pagination = el("p");
         this.assigned = el("select");
-        this.locate = owner.button("Open assigned parcel", () => {
+        this.locate = owner.button("Open", () => {
             const item = this.workspace.state.assignments.get(this.assigned.value);
             if (item) void this.workspace.select(item.parcelId);
         });
+        this.locate.setAttribute("aria-label", "Open assigned parcel");
         this.selection = el("legend");
         this.choice = el("select");
         this.choice.addEventListener("change", () => this.workspace.edit(this.choice.value || null));
         this.save = owner.button("Save intervention", () => { void this.workspace.save(); });
         this.discard = owner.button("Discard change", () => this.workspace.discard());
-        this.status = el("p"); this.status.setAttribute("role", "status");
+        this.save.classList.add("scenario-save");
+        this.status = owner.element("p", "", "scenario-feedback"); this.status.setAttribute("role", "status");
         this.error = el("p"); this.error.className = "planning-error"; this.error.setAttribute("role", "alert");
-        this.current = el("p"); this.current.className = "planning-help";
+        this.switcher = el("details"); this.switcher.open = true;
+        this.summary = el("summary", "Scenario ");
+        this.current = el("strong"); this.current.id = "scenario-current";
+        this.summary.append(this.current);
+        const scenarios = owner.element("div", "", "scenario-switch");
+        scenarios.append(owner.field("scenario-list", "Your saved scenarios", this.scenarios), this.open,
+            owner.field("scenario-name", "New scenario name", this.name), this.create);
+        this.switcher.append(this.summary, scenarios);
         this.editor = el("fieldset");
+        this.editor.setAttribute("aria-describedby", this.current.id);
         this.editor.append(this.selection, owner.field("scenario-intervention", "Intervention", this.choice), this.save, this.discard);
-        this.roster = el("section");
-        this.roster.append(this.current, this.pick, owner.field("scenario-parcels", "Filtered parcels", this.parcels), this.pagination,
-            this.previous, this.next, owner.field("scenario-assigned", "Saved parcel assignments", this.assigned), this.locate, this.editor);
-        this.root.append(this.back, owner.field("scenario-name", "New scenario name", this.name), this.create,
-            owner.field("scenario-list", "Your saved scenarios", this.scenarios), this.open, this.roster, this.status, this.error);
+        this.roster = owner.element("section", "", "scenario-selection");
+        this.roster.append(this.pick, this.editor);
+        const roster = owner.field("scenario-parcels", "Filtered parcels", this.parcels);
+        roster.classList.add("scenario-parcels");
+        this.count = el("span");
+        roster.children[0].append(this.count);
+        this.pages = owner.element("div", "", "scenario-pages");
+        this.pages.append(this.previous, this.next);
+        const assigned = owner.element("div", "", "scenario-assignments");
+        assigned.append(owner.field("scenario-assigned", "Saved parcel assignments", this.assigned), this.locate);
+        this.lists = el("section");
+        this.lists.append(roster, this.pagination, this.pages, assigned);
+        this.root.append(this.switcher, this.roster, this.status, this.error, this.lists);
         owner.panel.append(this.root);
     }
 
@@ -58,7 +78,8 @@ export class ScenarioView {
     bind(workspace) { this.workspace = workspace; }
 
     /** Preserve focus and selection while updating a select's actual rows.
-     * @param {HTMLSelectElement} select Existing control. @param {{value:string,label:string}[]} entries Ordered choices.
+     * @param {HTMLSelectElement} select Existing control.
+     * @param {{value:string,label:string,title?:string}[]} entries Ordered choices with optional intervention detail.
      * @param {string|null} value Selected value, or null to retain it. @return {void}
      */
     options(select, entries, value) {
@@ -66,7 +87,10 @@ export class ScenarioView {
         const signature = JSON.stringify(entries);
         if (signature !== select.dataset.options) {
             select.replaceChildren(...entries.map(entry => {
-                const option = this.owner.element("option", entry.label); option.value = entry.value; return option;
+                const option = this.owner.element("option", entry.label);
+                option.value = entry.value;
+                option.title = entry.title ?? entry.label;
+                return option;
             }));
             select.dataset.options = signature;
         }
@@ -91,9 +115,16 @@ export class ScenarioView {
         this.create.disabled = this.name.disabled = !tool || blocked;
         this.open.disabled = this.scenarios.disabled = !scenarios.length || blocked;
         this.options(this.scenarios, scenarios.map(item => ({value:item.id,label:item.name})), null);
-        if (this.openScenarioId !== scenario?.id && scenario) { this.scenarios.value = scenario.id; this.name.value = ""; }
-        this.openScenarioId = scenario?.id;
-        this.roster.hidden = !scenario;
+        this.summary.hidden = this.roster.hidden = this.lists.hidden = !scenario;
+        if (this.openScenarioId !== scenario?.id) {
+            if (scenario) { this.scenarios.value = scenario.id; this.name.value = ""; }
+            this.switcher.open = !scenario;
+            this.openScenarioId = scenario?.id;
+            // The create/open action lost focus when disabled and is now inside a closed disclosure.
+            if (scenario && !this.root.hidden && this.owner.document.activeElement === this.owner.document.body) {
+                this.summary.focus();
+            }
+        }
         this.current.textContent = scenario?.name ?? "";
         this.pickButton.textContent = picking ? "Cancel parcel selection" : "Select parcel on map";
         this.pickButton.disabled = blocked || dirty;
@@ -102,17 +133,36 @@ export class ScenarioView {
             if (state.pickMessage && !this.root.hidden) this.pick.scrollIntoView({block: "nearest"});
         }
         const labels = new Map(tool?.interventions.map(item => [item.id, `Intervention “${item.label}”`]) ?? []);
-        const parcelLabel = row => [row.properties?.name, row.id.value, labels.get(assignments.get(row.id.value)?.interventionId) ?? "Unassigned"].filter(Boolean).join(" · ");
-        this.options(this.parcels, page.rows.map(row => ({value:row.id.value,label:parcelLabel(row)})), selected?.id.value ?? "");
+        const shortLabels = new Map(tool?.interventions.map(({id, label}) =>
+            [id, label.toLowerCase() === "unassigned" ? labels.get(id) : label]) ?? []);
+        /** Keep a readable row in the narrow panel and the full intervention description on hover.
+         * @param {string} value Parcel ID as stored by the tool.
+         * @param {string} [name] Parcel name, if supplied by the source.
+         * @return {{value:string,label:string,title:string}} Saved assignment or unassigned parcel.
+         */
+        const parcelOption = (value, name) => {
+            const intervention = assignments.get(value)?.interventionId;
+            const subject = name ? `${name} · ${value}` : value;
+            const scope = excluded.has(value) ? " · Outside current filter" : "";
+            return {value, label: `${subject} · ${shortLabels.get(intervention) ?? "Unassigned"}${scope}`,
+                title: `${subject} · ${labels.get(intervention) ?? "Unassigned"}${scope}`};
+        };
+        this.options(this.parcels, page.rows.map(row => parcelOption(row.id.value, row.properties?.name)), selected?.id.value ?? "");
         this.parcels.disabled = blocked || !page.rows.length;
         this.pagination.textContent = page.rows.length ? `Parcels ${page.offset + 1}–${page.offset + page.rows.length}` : "No parcels in the current filter.";
+        const singlePage = page.offset === 0 && page.nextOffset === null;
+        this.pages.hidden = singlePage;
+        this.pagination.hidden = singlePage && page.rows.length > 0;
+        this.count.textContent = this.pagination.hidden ? String(page.rows.length) : "";
         this.previous.disabled = blocked || page.offset === 0;
         this.next.disabled = blocked || page.nextOffset === null;
-        this.options(this.assigned, [...assignments.values()].map(item => ({value:item.parcelId.value,
-            label:[item.parcelId.value, labels.get(item.interventionId), excluded.has(item.parcelId.value) ? "Outside current filter" : ""].filter(Boolean).join(" · ")})), null);
+        this.options(this.assigned, assignments.size ? [...assignments.keys()].map(id => parcelOption(id)) :
+            [{value:"", label:"None saved"}], null);
         this.assigned.disabled = this.locate.disabled = blocked || !assignments.size;
         this.editor.hidden = !selected;
-        this.selection.textContent = selected ? `${scenario.name} · Parcel ${selected.id.value}${excluded.has(selected.id.value) ? " · Outside current filter" : ""}` : "";
+        const parcel = selected?.properties?.name ? `${selected.properties.name} · ${selected.id.value}` :
+            selected ? `Parcel ${selected.id.value}` : "";
+        this.selection.textContent = selected && excluded.has(selected.id.value) ? `${parcel} · Outside current filter` : parcel;
         const assigned = selected && assignments.has(selected.id.value);
         this.options(this.choice, [{value:"",label:assigned ? "Clear intervention" : "No intervention"},
             ...(tool?.interventions ?? []).map(item => ({value:item.id,label:`Assign “${item.label}”`}))], state.choice ?? "");
@@ -120,6 +170,7 @@ export class ScenarioView {
         this.choice.disabled = blocked;
         this.save.disabled = this.discard.disabled = blocked || !dirty;
         this.error.textContent = state.error; this.error.hidden = !state.error;
+        this.status.classList.toggle("scenario-unsaved", dirty && !blocked);
         this.status.textContent = saving ? "Saving…" : busy ? "Loading…" : dirty ? "Unsaved change" : state.message;
     }
 }
