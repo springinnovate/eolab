@@ -14,7 +14,7 @@ Read **Checks and limits** alongside the status. A verified row covers the named
 
 ### Desktop review
 
-At [fbf8ea34](https://github.com/springinnovate/eolab/commit/fbf8ea344e763abbc770740bbf3761395f77d0b7) on `ui-refactor-1`, **128 of 128 application tasks** have representative checks across the revisions named in the CSV. The inventory records 37 redesigned tasks and 91 verified with their existing presentation. The separate load testbench X1.1 still needs an external run.
+At [ae2d4b6f](https://github.com/springinnovate/eolab/commit/ae2d4b6f619841cfaa27089750bc7f7445736174) on `ui-refactor-1`, **128 of 128 application tasks** have representative checks across the revisions named in the CSV. The inventory records 38 redesigned tasks and 90 verified with their existing presentation. The separate load testbench X1.1 still needs an external run.
 
 | Task | Merged change | What to check |
 | --- | --- | --- |
@@ -22,8 +22,9 @@ At [fbf8ea34](https://github.com/springinnovate/eolab/commit/fbf8ea344e763abbc77
 | H3.1 · [#2887](https://github.com/springinnovate/eolab/pull/2887) | Planning | Reloading an unchanged participant link reuses its parcel layer. Personal edits stay separate. |
 | F2.1 · [#2888](https://github.com/springinnovate/eolab/pull/2888) | Data tools | The diagram fits in the title bar and the first input is visible at 960 × 600. |
 | B1.5 · [#2891](https://github.com/springinnovate/eolab/pull/2891) | Map layers | A single selected layer has shading and a counted Remove action. Checkmarks identify a group. |
+| A3.3, B1.1 and D2.1 · [#2892](https://github.com/springinnovate/eolab/pull/2892) | Lasso features | Start Lasso on the toolbar. Use a layer name or the picker to switch targets. Each layer keeps its own selected features. |
 
-**Lasso preview** · The Test build at [a86ee970](https://github.com/springinnovate/eolab/commit/a86ee970b19f636aafb1ea8f078731c965766588) also included [#2892](https://github.com/springinnovate/eolab/pull/2892). That PR was still open at this checkpoint. A3.3 and D2.1 retain the merged routes. In the preview, the toolbar, layer name and picker agreed on one target. Switching between 118 restoration points and 240 basins restored each selection without another read.
+The merged files match [the build checked on Test](https://github.com/springinnovate/eolab/commit/a86ee970b19f636aafb1ea8f078731c965766588). Switching between 118 restoration points and 240 basins restored each selection without another read.
 
 ### Remaining desktop work
 
