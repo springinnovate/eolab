@@ -363,6 +363,21 @@ test("Models navigation retains an unfinished setup and focuses actual model and
         assert.equal(setup.label.value, "My unfinished analysis");
         assert.equal(setup.parameters.summary.value, "mean(a)");
     }
+    const {panel} = view.elements;
+    doc.defaultView.requestAnimationFrame = queueMicrotask;
+    panel.getBoundingClientRect = () => ({top: 20, bottom: 380, height: 360});
+    let labelTop = 440;
+    setup.label.getBoundingClientRect = () => ({top: labelTop - panel.scrollTop, height: 28, bottom: labelTop - panel.scrollTop + 28});
+    panel.scrollTop = 200;
+    setup.label.focus();
+    view.elements.setup.dispatchEvent(new Event("focusin"));
+    openers.runs.click();
+    panel.scrollTop = 0;
+    openers.setup.click();
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 200, "Resume restores the setup independently of View runs");
+    assert.equal(doc.activeElement, setup.label);
+
     openers.library.click();
     view.elements["library-items"].querySelector("button").click();
     assert.equal(view.setup.label.value, "My unfinished analysis", "Choosing an open tool resumes its inputs");
@@ -379,16 +394,40 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(h.tabContext.label, saved.label);
     assert.equal(view.run.title.tabIndex, -1);
     const runVisit = h.tabContext.page;
+    panel.scrollTop = 5;
+    labelTop += 48; // Narrower panel wraps the instructions above the run name.
     setupVisit.restore();
+    view.elements["setup-heading"].focus();
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 248, "Open views restores the field at its earlier offset");
+    assert.equal(doc.activeElement, setup.label);
     assert.equal(h.controller.state.draft, draft);
     assert.equal(view.setup, setup);
     assert.equal(draft.label, "My unfinished analysis");
     assert.equal(draft.parameters.summary, "mean(a)");
+
+    openers.library.click();
+    openers.setup.click();
+    setup.parameters.summary.focus();
+    await Promise.resolve();
+    assert.equal(doc.activeElement, setup.parameters.summary, "An explicit focus change takes precedence");
+
+    panel.scrollTop = 0;
+    panel.dispatchEvent(new Event("scroll"));
+    openers.library.click();
+    panel.scrollTop = 60;
+    openers.setup.click();
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(doc.activeElement, view.elements["setup-heading"], "An editor scrolled out of view stays behind");
     runVisit.restore();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(h.controller.state.selectedRun, saved.jobId);
     assert.equal(view.run.title.textContent, saved.name);
     h.controller.chooseModel(model);
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(doc.activeElement, view.elements["setup-heading"]);
     assert.equal(setupVisit.available(), false, "Choosing a new setup must retire the earlier draft");
     assert.equal(runVisit.available(), true);
     openers.library.click();

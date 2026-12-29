@@ -234,6 +234,8 @@ export class ModelsView {
     bind(handlers) {
         this.handlers = handlers;
         this.listeners = [...["library", "runs", "setup"].map((page, index) => [this.openers[index], "click", () => this.#openPage(page)]),
+            [this.elements.setup, "focusin", () => this.#rememberSetupPosition()],
+            [this.elements.panel, "scroll", () => this.#rememberSetupPosition()],
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
             [this.elements["show-all-tools"], "click", () => {
                 this.elements.query.value = "";
@@ -253,6 +255,44 @@ export class ModelsView {
                 this.focusPage();
             }]];
         for (const [node, event, callback] of this.listeners) node.addEventListener(event, callback);
+    }
+
+    /** Keep the last visible editor and its position with this form when the shared panel scrolls.
+     * @return {void}
+     */
+    #rememberSetupPosition() {
+        if (!this.state?.active || this.state.page !== "setup" || !this.setup) return;
+        const {panel, setup} = this.elements;
+        const bounds = panel.getBoundingClientRect();
+        if (!bounds.height) return;
+        const field = setup.contains(this.document.activeElement) ? this.document.activeElement : this.setup.position?.field;
+        const rect = field?.getBoundingClientRect();
+        const visible = rect && rect.bottom > bounds.top && rect.top < bounds.bottom;
+        this.setup.position = {scroll: panel.scrollTop, field: visible ? field : null,
+            offset: visible ? rect.top - bounds.top : 0};
+    }
+
+    /** Reposition the same editor after reflow, leaving validation and explicit focus changes alone.
+     * @return {void}
+     */
+    #restoreSetupPosition() {
+        const setup = this.setup;
+        if (!setup?.position) return;
+        const {panel} = this.elements;
+        const {scroll, field, offset} = setup.position;
+        const rect = field?.getBoundingClientRect();
+        if (!rect?.height) {
+            panel.scrollTop = scroll;
+            return;
+        }
+        const bounds = panel.getBoundingClientRect();
+        const top = Math.min(offset, bounds.height - rect.height);
+        panel.scrollTop += rect.top - bounds.top - Math.max(0, top);
+        // Wait for the navigation click to finish bubbling. The dock focuses the heading on its way up.
+        this.document.defaultView.requestAnimationFrame(() => {
+            if (this.setup === setup && this.state.active && this.state.page === "setup" &&
+                this.document.activeElement === this.elements["setup-heading"]) field.focus({preventScroll: true});
+        });
     }
 
     /** Navigate from the tool directory and focus the destination heading.
@@ -1136,6 +1176,8 @@ export class ModelsView {
      * @return {void}
      */
     render(state) {
+        const resumeSetup = state.active && state.page === "setup" &&
+            (!this.state?.active || this.state.page !== "setup") && this.setup?.id === state.draft?.id;
         this.state = state;
         for (const page of ["library", "setup", "runs", "run"]) this.elements[page].hidden = state.page !== page;
         const setupTitle = state.draft?.model.title ?? "";
@@ -1169,6 +1211,7 @@ export class ModelsView {
         if (state.page === "runs" && (state.active || closingClearDialog)) this.renderRunHistory(state);
         this.renderClearRunsDialog(state);
         this.renderSetupDecision(state);
+        if (resumeSetup) this.#restoreSetupPosition();
         this.elements.yaml.hidden = !state.yaml; this.elements.yaml.textContent = state.yaml ?? "";
     }
 
