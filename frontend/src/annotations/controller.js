@@ -725,8 +725,8 @@ export class AnnotationController {
             },
         };
         if (layer.drawingSource) controls.setDrawingSource(layer.drawingSource.canEdit);
-        return {source: {key, ...drawingLayerNames(layer),
-            isCustom: true, visible: layer.visible, opacity: layer.opacity}, adapter};
+        return {source: {key, ...drawingLayerNames(layer), workspaceBinding: layer.workspaceBinding,
+            isCustom: true, visible: layer.visible, opacity: layer.opacity, legendIncluded: layer.legendIncluded}, adapter};
     }
 
     /** Describe the layer's polygon colors for the neutral Map layers legend.
@@ -1327,7 +1327,8 @@ export class AnnotationController {
     }
 
     /**
-     * Remember annotation positions in the full stack, including hidden Catalog layers.
+     * Remember drawing positions in the full stack and legend choices for bound views.
+     * Both come from map snapshots even when the workspace itself is not saved.
      * Ignore intermediate positions during Undo reset. At startup, only an explicit
      * reorder can replace the device's saved positions before all layers are loaded.
      * @param {Object[]} snapshots Complete top-first map-layer snapshots.
@@ -1343,6 +1344,10 @@ export class AnnotationController {
             const position = positions.get(`local:annotation:${layer.id}`);
             if (position === undefined) continue;
             if (position !== layer.position) { layer.position = position; changed = true; }
+            if (layer.workspaceBinding && layer.legendIncluded !== snapshots[position].legendIncluded) {
+                layer.legendIncluded = snapshots[position].legendIncluded;
+                changed = true;
+            }
         }
         if (changed) {
             this.model.layers = order;
@@ -1540,10 +1545,11 @@ export class AnnotationController {
     /** Prepare a detached view of the latest linked drawing, preserving original polygon IDs.
      * @param {Object} definition Portable drawing reference and local appearance/filter.
      * @param {()=>boolean} isCurrent Whether the requesting workflow still wants this view.
-     * @return {Promise<{key:string,record:Object,layer:Object}|null>} Ordinary staged layer, or null after cancellation.
+     * @param {string|null} [existingKey] Existing matching view to refresh at commit without adding a copy.
+     * @return {Promise<{key:string,record:Object,layer:Object}|{key:string,refresh:()=>void}|null>} Staged layer, retained view refresh or null after cancellation.
      * @throws {Error} If reading, validation or local edits prevent restoration; commit rechecks edits and revisions.
      */
-    async stageDrawingLayer(definition, isCurrent) {
+    async stageDrawingLayer(definition, isCurrent, existingKey = null) {
         if (!this.loaded) throw new Error("Wait for your saved drawings to open.");
         if (this.savePromise) await this.savePromise;
         const peers = this.model.layers.filter(layer => layer.drawingSource?.id === definition.drawingLayerId);
@@ -1555,15 +1561,29 @@ export class AnnotationController {
             name: definition.customName, visible: definition.visible, opacity: definition.opacity, style: definition.appearance,
         });
         layer.filter = annotationFilterRules(definition.filter ?? layer.filter);
+        if (definition.workspaceBinding) {
+            layer.workspaceBinding = definition.workspaceBinding;
+            layer.legendIncluded = definition.legendIncluded !== false;
+        }
+        /** Apply the authorized revision only after every view is ready. @return {void}
+         * @throws {Error} If an edit, a newer revision or storage limits prevent the update.
+         */
+        const commitSource = () => {
+            if (this.model.layers.some(peer => peer.drawingSource?.id === record.id && this.drawingHasLocalChanges(peer))) {
+                throw new Error("This drawing has local changes. Finish or cancel the polygon before reopening this drawing.");
+            }
+            if (existingKey) this.model.checkDrawingStorage(layer, true, false);
+            else this.model.checkLayerAddition(layer, true);
+            this.acceptDrawingSource(record);
+        };
+        if (existingKey) {
+            return {key: existingKey, refresh: () => { commitSource(); void this.save(); }};
+        }
         this.model.checkLayerAddition(layer, true);
         const {source, adapter} = this.createLayerAttachment(layer);
         const register = adapter.added, discard = adapter.discardStaged;
         adapter.added = () => {
-            if (this.model.layers.some(peer => peer.drawingSource?.id === record.id && this.drawingHasLocalChanges(peer))) {
-                throw new Error("This drawing has local changes. Finish or cancel the polygon before reopening this drawing.");
-            }
-            this.model.checkLayerAddition(layer, true);
-            this.acceptDrawingSource(record);
+            commitSource();
             this.model.layers.unshift(layer);
             this.savedDrawingContents.set(layer.id, serializeDrawingContent(record.collection));
             register();

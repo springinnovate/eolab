@@ -91,6 +91,7 @@ function normalizeCustomLayerName(value) {
  * @property {boolean} isCustom Whether the captured layer has Custom layer presentation.
  * @property {boolean} [isDuplicate] This view was created by duplicating another layer.
  * @property {string} [filterViewId] Identity used by spatial filters that reference this view.
+ * @property {string} [workspaceBinding] Private reference for reopening this particular view.
  * @property {string|null} [customName] Map-specific layer name, or null for its source name.
  * @property {number} index Top-first insertion position among live layers, adjusted as other removal cards change.
  * @property {boolean} visible Previous visibility.
@@ -228,7 +229,7 @@ export class MapLayerController {
      * createState, createLayer and snapshot, plus optional lifecycle callbacks.
      * Providing sourceName enables the standard name editor, preserving custom names
      * when the owner later updates its source name.
-     * @param {{key:string,label:string,isCustom?:boolean,isDuplicate?:boolean,sourceName?:string,nameSuffix?:string,customName?:string|null,group?:Object,visible?:boolean,opacity?:number,publication?:Object,canAddView?:boolean}} source Local presentation and optional publication. A nameSuffix keeps selection details visible after renaming. canAddView opts into independent restoration of the same source. isCustom defaults to true for owner-created layers. Temporal Catalog owners explicitly supply false.
+     * @param {{key:string,label:string,isCustom?:boolean,isDuplicate?:boolean,sourceName?:string,nameSuffix?:string,customName?:string|null,group?:Object,visible?:boolean,opacity?:number,publication?:Object,canAddView?:boolean,workspaceBinding?:string,legendIncluded?:boolean}} source Local presentation and optional publication. A nameSuffix keeps selection details visible after renaming. canAddView opts into independent restoration of the same source. isCustom defaults to true for owner-created layers. Temporal Catalog owners explicitly supply false.
      * @param {Object} adapter Owner's rendering and presentation methods.
      * @return {Object} Retained record.
      * @throws {Error} If the identity is duplicated or construction fails.
@@ -286,6 +287,7 @@ export class MapLayerController {
         const {entry} = stack.addLocal(source.key, source.label, retentionOrder);
         const record = {entry, adapter, publication: source.publication ?? null, state: null, error: null,
             canAddView: source.canAddView === true, isDuplicate: source.isDuplicate === true};
+        if (source.workspaceBinding) record.workspaceBinding = source.workspaceBinding;
         try {
             entry.isCustom = source.isCustom ?? true;
             if (source.sourceName !== undefined) {
@@ -295,6 +297,7 @@ export class MapLayerController {
                 entry.label = (entry.customName ?? entry.sourceName) + (entry.nameSuffix ?? "");
             }
             if (source.group) entry.group = source.group;
+            entry.legendIncluded = source.legendIncluded !== false;
             stack.setVisible(entry.key, source.visible ?? true);
             stack.setOpacity(entry.key, source.opacity ?? 1);
             record.state = adapter.createState({entry, source, publication: record.publication});
@@ -997,6 +1000,7 @@ export class MapLayerController {
             key, label: entry.label, customName: entry.customName ?? null, isCustom: entry.isCustom,
             ...(record.isDuplicate ? {isDuplicate: true} : {}),
             ...(record.filterViewId ? {filterViewId: record.filterViewId} : {}),
+            ...(record.workspaceBinding ? {workspaceBinding: record.workspaceBinding} : {}),
             index: this.stack.entries.findIndex(candidate => candidate.key === key),
             visible: entry.visible, opacity: entry.opacity,
             ...(entry.legendIncluded === false ? {legendIncluded: false} : {}),
@@ -1023,6 +1027,7 @@ export class MapLayerController {
             record.entry.isCustom = snapshot.isCustom;
             record.isDuplicate = snapshot.isDuplicate === true;
             if (snapshot.filterViewId) record.filterViewId = snapshot.filterViewId;
+            if (snapshot.workspaceBinding) record.workspaceBinding = snapshot.workspaceBinding;
             if (snapshot.fieldFormats) record.fieldFormats = snapshot.fieldFormats;
             this.render();
         }
@@ -1047,6 +1052,7 @@ export class MapLayerController {
             snapshot.isCustom = true;
             snapshot.isDuplicate = true;
             delete snapshot.filterViewId;
+            delete snapshot.workspaceBinding;
             await this.restoreLayerSnapshot(snapshot, isCurrent);
             if (!isCurrent()) return null;
             this.view.announceStatus?.(`Created a copy of ${snapshot.label}.`);
@@ -1355,6 +1361,7 @@ export class MapLayerController {
         record.entry = entry;
         if (previous.fieldFormats) record.fieldFormats = previous.fieldFormats;
         if (previous.filterViewId) record.filterViewId = previous.filterViewId;
+        if (previous.workspaceBinding) record.workspaceBinding = previous.workspaceBinding;
         this.records.set(key, record);
         previous.adapter.removed?.(previous);
         record.adapter.added?.(record, {fitToBounds: false});

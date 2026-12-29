@@ -45,7 +45,10 @@ function loadAnnotations({ annotations, layers, adapter }, document) {
     annotations.loaded = true;
 }
 
-test("standard layer rename and restore stay in sync with saved drawings and their controls", () => {
+/** Connect the real drawing and map controls without starting a browser.
+ * @return {Object} Owners with in-memory storage, map and controls.
+ */
+function controlsFixture() {
     const {annotations, layers, saved} = fixture();
     const labels = [];
     Object.assign(annotations, {
@@ -55,6 +58,27 @@ test("standard layer rename and restore stay in sync with saved drawings and the
         map: { getPane() {} }, labelLayout: {register() {}, schedule() {}},
         leaflet: { DomUtil: { create: () => ({style: {}}) }, svg() {}, featureGroup: () => ({ addTo() {} }) },
     });
+    return {annotations, layers, saved, labels};
+}
+
+test("a bound drawing reopens with its legend choice after a device-only reload", () => {
+    const {annotations, layers, saved} = controlsFixture();
+    const layer = annotations.model.createLayer();
+    layer.workspaceBinding = "survey:parcels";
+    layer.drawingSource = {id: "11111111-1111-4111-8111-111111111111", sourceName: layer.name,
+        revision: 1, canEdit: false, pending: false};
+    layer.legendIncluded = false;
+    annotations.attachLayer(layer);
+    annotations.loaded = true;
+    annotations.restoreLayerOrder();
+    assert.equal(layers.snapshots()[0].legendIncluded, false);
+    layers.setLegendIncluded(`local:annotation:${layer.id}`, true);
+    const [reopened] = readAnnotationLayers(saved.at(-1));
+    assert.equal(reopened.legendIncluded, true);
+});
+
+test("standard layer rename and restore stay in sync with saved drawings and their controls", () => {
+    const {annotations, layers, saved, labels} = controlsFixture();
     const layer = annotations.model.createLayer();
     const key = `local:annotation:${layer.id}`;
     const original = layer.name;
