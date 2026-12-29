@@ -45,6 +45,7 @@
 
 .planning-form fieldset[hidden], .planning-form section[hidden] { display: none; }
 .planning-form select[size] { min-height: 7rem; }
+.planning-map-pick button { width: 100%; }
 
 .planning-replacement {
   width: min(28rem, 90vw); padding: 20px; overflow-wrap: anywhere;
