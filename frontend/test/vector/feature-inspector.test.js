@@ -292,6 +292,10 @@ test("the Feature inspector previews names and actual values before formatting t
     ["ratio", "ratio", "Ratio", "1.23456789", "1.23456789"],
   ]);
   assert.equal(rows.children[3].children[4].children[0]?.textContent, "Number, 1 decimal place, ha");
+  assert.deepEqual(rows.children.map(row => row.children.filter(cell => cell.classList.contains("is-changed"))
+    .map(cell => cell.textContent)), [
+    ["Habitat area", area], ["Annual cost", cost], ["0 sites"], ["No value"], ["<b>Site code</b>"], ["Ratio"],
+  ], "Only proposed changes get emphasis, even when a missing value hides a format change");
   assert.deepEqual(formats, {});
   assert.ok(attributeValues().includes("1234.56"));
   assert.deepEqual(attributeNames().slice(1), fields);
