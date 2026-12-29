@@ -733,7 +733,9 @@ test("supporting analysis controls preserve native buttons, clear names and disc
     assert.match(hidePanel, /aria-controls="map-inspection" aria-expanded="true"/);
     assert.match(hidePanel, /<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide panel<\/span>/s);
     const timeline = requireElementRange("temporal-scrubber").source;
-    assert.match(timeline, /data-timeline="close"[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide timeline<\/span>/s);
+    assert.match(timeline, /data-timeline="close"[^>]*aria-label="Hide timeline"[^>]*>\s*<svg [^>]*aria-hidden="true"[^>]*>.*?<\/svg>\s*<span>Hide<\/span>/s);
+    assert.match(timeline, /data-timeline="options"[^>]*aria-expanded="false" aria-controls="timeline-options"/);
+    assert.match(timeline, /id="timeline-options"[^>]* hidden>/);
     const placeSearch = requireElementRange("map-place-search").source;
     assert.match(placeSearch, /<button [^>]*map-panel-collapse[^>]*aria-label="Close place search"[^>]*>\s*<svg [^>]*aria-hidden="true"/);
     for (const id of ["map-find-place", "toggle-place-search"]) {
