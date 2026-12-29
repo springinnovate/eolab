@@ -52,7 +52,6 @@ export class FeatureSelectionAnalysis {
         this.inspectHelp = get("inspect-feature-help");
         this.homeButton = get("open-features");
         this.homeContext = get("selected-feature-context");
-        this.returnButton = get("show-lasso-selection");
         this.drawButton = get("draw-another-lasso");
         this.clearLasso = get("clear-lasso-results");
         this.attributes = get("feature-attribute-actions");
@@ -189,7 +188,7 @@ export class FeatureSelectionAnalysis {
         }
         this.summaryScope.textContent = label;
         this.homeButton.hidden = !ready;
-        this.returnButton.hidden = this.clearLasso.hidden = !lasso;
+        this.clearLasso.hidden = !lasso;
         this.homeContext.textContent = ready ? label : "";
         this.drawButton.hidden = !access.lasso;
         this.attributes.hidden = !ready;

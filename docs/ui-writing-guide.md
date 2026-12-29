@@ -197,8 +197,10 @@ and **Zoom to filtered features** for their extent. Distinguish **Apply
 filter** to a layer from **Use filter** for the next analysis area. Name
 what will change when both are possible.
 
-Use **Lasso active** to mark the target layer. Show the selected total
-separately from the matches on the last lasso. For **Add** and **Remove**,
+Name the same layer in the Lasso picker and the map status. Mark its
+row with the Lasso icon and the accessible description **Lasso active**.
+Keep other layers' selected counts visible while using Lasso. Show the
+selected total separately from the matches on the last lasso. For **Add** and **Remove**,
 give the number that changed, as in “2 matched · 1 added · 1 already selected.”
 Give counts for features fully inside the lasso when available. Use
 **Inspect one feature** for a single member, **Analyze selected features**

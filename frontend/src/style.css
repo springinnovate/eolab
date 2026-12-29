@@ -1500,7 +1500,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   background: color-mix(in srgb, var(--status-success) 10%, var(--surface-2));
 }
 .raster-layer-row.is-just-added .map-layer-kind { color: var(--brand-hover); font-weight: 600; }
-.raster-layer-row.is-just-added .map-layer-kind:not([data-lasso="active"], [data-lasso="available"]):not(:has(.visitor-layer-change))::after { content: " · Just added"; }
+.raster-layer-row.is-just-added .map-layer-kind:not(.has-lasso-count):not(:has(.visitor-layer-change))::after { content: " · Just added"; }
 @media (prefers-reduced-motion: no-preference) {
   .raster-layer-row.is-just-added { animation: layer-arrival 280ms ease-out; }
   @keyframes layer-arrival { from { transform: translateX(10px); } }
@@ -1603,19 +1603,29 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .visitor-layer-change { color: var(--brand-hover); font-weight: 600; white-space: nowrap; }
 .visitor-layer-change.is-restyled { color: #814707; }
 .raster-layer-row .map-layer-kind.is-private-pin { color: var(--brand); font-weight: 600; }
-.raster-layer-row.is-lasso-target {
-  background: light-dark(#eaf2eb, #1b342a); box-shadow: inset 3px 0 light-dark(#28634a, #a2d3ae);
+#app {
+  --lasso-ink: light-dark(#165f64, #9ce1dc);
+  --lasso-tint: light-dark(#dbefec, #123936);
 }
-.map-layer-title .map-layer-kind[data-lasso="active"] {
-  font: 600 11.5px/16px var(--font-sans); color: light-dark(#28634a, #a2d3ae); white-space: normal;
+#raster-layer-list .raster-layer-row.is-lasso-target.is-current {
+  box-shadow: inset 3px 0 var(--lasso-ink);
 }
-.map-layer-kind[data-lasso="active"]::before {
-  content: ""; display: inline-block; width: 14px; height: 14px; vertical-align: -3px; margin-right: 4px;
+#raster-layer-list .raster-layer-row.is-lasso-target .raster-layer-name {
+  position: relative; padding-left: 19px; color: var(--lasso-ink);
+}
+.is-lasso-target .raster-layer-name::after {
+  content: ""; position: absolute; width: 16px; height: 16px; left: 0; top: 50%; transform: translateY(-50%);
   background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M6 16C-1 13 2 3 12 3s13 12 3 14l-4 .5M8 19c1 3 9 3 9 0'/%3E%3Ccircle cx='8' cy='17' r='2.5'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.map-layer-kind button {
-  font: 500 11.5px/16px var(--font-sans); color: var(--brand-hover); text-decoration: underline;
-  border: 0; background: transparent; padding: 0 2px; cursor: pointer;
+.map-layer-title .map-layer-kind.has-lasso-count {
+  font: 500 12px/17px var(--font-sans); color: var(--text-2); white-space: normal; padding-bottom: 3px;
+}
+.has-lasso-count::before {
+  content: ""; display: inline-block; vertical-align: 1px; width: 6px; height: 6px;
+  margin-inline: 1px 5px; background: #ffe12e; border-radius: 50%; box-shadow: 0 0 0 1px #192332;
+}
+@media (forced-colors: active) {
+  .is-lasso-target .raster-layer-name::after { forced-color-adjust: none; background: ButtonText; }
 }
 .layer-eye, .layer-hide-all, .histogram-hidden-eye { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M3 3l18 18M2 12s3-6 10-6c6 0 10 6 10 6s-3 6-10 6S2 12 2 12z'/%3E%3C/svg%3E"); }
 .layer-eye:checked, .layer-show-all, #show-histogram-layer::before { --layer-eye-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7'%3E%3Cpath d='M2 12s3-6 10-6 10 6 10 6-3 6-10 6S2 12 2 12z'/%3E%3Ccircle cx='12' cy='12' r='2.6'/%3E%3C/svg%3E"); }
@@ -8014,13 +8024,16 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #lasso-task-page, #map-inspection .is-lasso-selection {
   padding: 4px 10px 10px; gap: 0; grid-template-columns: minmax(0, 1fr);
 }
+.lasso-heading { display: none; font: 600 14px/1.25 var(--font-sans); }
+#map-inspection[data-active-tool="lasso"] .lasso-heading { display: block; }
+#map-inspection[data-active-tool="lasso"] .map-tools-header { min-height: 37px; }
 .lasso-target { position: relative; min-width: 0; }
 .lasso-layer-face {
   display: flex; align-items: center; gap: 8px; min-height: 34px; width: 100%; padding: 4px 7px;
-  border: 1px solid color-mix(in srgb, var(--brand) 32%, var(--border-2)); border-radius: var(--radius);
-  background: var(--surface-selected); color: var(--brand-hover);
+  border: 1px solid color-mix(in srgb, var(--lasso-ink) 55%, var(--border-2)); border-radius: 2px;
+  background: var(--lasso-tint); color: var(--lasso-ink);
 }
-#lasso-layer-name { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text-1); font: 600 14px/16px var(--font-sans); }
+#lasso-layer-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 600 13px/18px var(--font-sans); }
 #lasso-layer { position: absolute; inset: 0; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .lasso-target:hover .lasso-layer-face { border-color: var(--brand-hover); }
 .lasso-target:focus-within .lasso-layer-face { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
@@ -8038,11 +8051,13 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   background: var(--surface-selected); font-weight: 600; box-shadow: inset 0 -2px var(--brand);
 }
 #lasso-task-page #sampler-pan { font-weight: 400; color: var(--text-2); margin-left: auto; }
-.lasso-instructions { display: flex; gap: 8px; align-items: flex-start; padding: 5px 7px 6px; font: 400 12px/16px var(--font-sans); color: var(--text-2); }
-.lasso-instructions > svg { color: light-dark(#28634a, #a2d3ae); }
+.lasso-instructions { padding: 7px 0; font: 400 12px/16px var(--font-sans); color: var(--text-2); }
 #lasso-instruction { font-size: 13px; font-weight: 500; color: var(--text-1); }
 #lasso-selection-status:not(.visually-hidden) { padding: 2px 7px 6px; font-size: 12px; }
-.lasso-result { padding: 2px 6px 5px; font: 400 11.5px/16px var(--font-sans); font-variant-numeric: tabular-nums; }
+.lasso-result {
+  padding: 3px 7px 5px; font: 400 12px/16px var(--font-sans); font-variant-numeric: tabular-nums;
+  border-left: 3px solid var(--lasso-ink); background: color-mix(in srgb, var(--lasso-tint) 55%, var(--surface-1));
+}
 .lasso-result > div { display: flex; align-items: center; gap: 8px; min-height: 29px; flex-wrap: wrap; }
 .lasso-result button { margin-left: auto; padding-inline: 4px; }
 #lasso-count, .is-lasso-selection .task-scope strong { font: 600 14px/16px var(--font-sans); }
@@ -8172,6 +8187,9 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app :is(#workbench-commands > button, #open-panels, #visible-layers-only, #toggle-layer-details, .workbench-legend,
   #pin-layer-style, #expand-inspection):is([aria-pressed="true"],[aria-expanded="true"]) {
   color: var(--brand-hover); border-color: color-mix(in srgb, var(--brand) 50%, var(--border-3)); background: var(--surface-selected);
+}
+#app #workbench-commands > [data-task-mode="lasso"][aria-pressed="true"] {
+  color: var(--lasso-ink); background: var(--lasso-tint); border-color: var(--lasso-ink);
 }
 #workbench-commands [hidden], #workbench-status [hidden], .workbench-legend[hidden], #map-layers-toolbar[hidden],
 #workspace-tool-actions .outside-search, .raster-layer-row[hidden], #layer-style-editor [hidden] { display: none; }
@@ -8494,14 +8512,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #raster-layer-list .raster-layer-name { font: 400 var(--font-size-support)/1.3 var(--font-sans); }
   #raster-layer-list .map-layer-title { padding-block: 0; min-height: 0; }
   .raster-layer-row:not(:has(.map-layer-details:not([hidden]))) .map-layer-metadata {
-    .map-layer-kind:not([data-lasso="active"], [data-lasso="available"]):not(:has(.visitor-layer-change)),
+    .map-layer-kind:not(.has-lasso-count):not(:has(.visitor-layer-change)),
     .map-layer-source { display: none; }
-  }
-  .map-layer-kind[data-lasso="active"], .map-layer-kind[data-lasso="available"] button {
-    min-height: 24px; align-content: center;
-  }
-  @container layer-metadata (width < 150px) {
-    .map-layer-kind[data-lasso="active"]::before { content: none; }
   }
   #raster-layer-list [data-layer-action="remove"] { display: none; }
 }
@@ -8631,6 +8643,12 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
       #control-panel { min-width: 0; }
     }
   }
+}
+@media (min-width: 960px) and (max-width: 1139px) {
+  #workbench-commands { padding-inline: 7px; gap: 2px; }
+  #workbench-commands > button, #workbench-commands #open-panels { padding-inline: 5px; gap: 4px; }
+  #workbench-commands .panel-identity { min-width: 0; flex-direction: column; align-items: flex-start; gap: 0; }
+  #workbench-commands #app-title, #workbench-commands #app-subtitle { max-width: 100%; line-height: 17px; }
 }
 @media (max-width: 959px) {
   #workbench-commands { padding-inline: 4px; gap: 1px; }
