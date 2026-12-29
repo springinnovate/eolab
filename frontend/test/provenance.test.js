@@ -95,6 +95,7 @@ test("Back from a resumed source returns to the same available run after switchi
     const document = new FakeRasterControlDocument();
     document.mountOpenViews(readFileSync(new URL("../index.html", import.meta.url), "utf8"), "map-inspection-tabs");
     document.querySelector("#catalog-item-inspector").hidden = true;
+    document.querySelector("#models-setup-heading").hidden = true;
     document.querySelector("#map-tool-chooser").isConnected = true;
     const dock = new MapInspectionController({documentContext: document, onToolRequest: () => pane.suspend()});
     t.after(() => dock.destroy());

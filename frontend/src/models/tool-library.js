@@ -3,7 +3,7 @@
 /**
  * @typedef {{id:string, version:string, title:string, description:string}} LibraryRecipe
  * @typedef {{id:string, version:string, name:string, result:string, keywords:string, caption:string,
- *     inputs:string, output:string, caution?:string, related?:string}} ToolGuide
+ *     inputs:string, output:string, brief?:string, caution?:string, related?:string}} ToolGuide
  * @typedef {{model:LibraryRecipe, guide?:ToolGuide}} ToolChoice
  */
 
@@ -14,6 +14,7 @@ const topics = new Map([
     ["Raster & polygon calculations", [
         {
             id: "raster-summary", version: "1.1.0", name: "One statistic for the whole area",
+            brief: "Combine selected polygons before calculating one value for the area.",
             result: "Combine all selected polygons",
             keywords: "raster summary aggregate total statistics polygons pixels one value combine area population sum average mean",
             related: "polygon-raster-statistics",
@@ -48,6 +49,7 @@ const topics = new Map([
         },
         {
             id: "raster-clip", version: "1.1.0", name: "Clip a raster",
+            brief: "Save a GeoTIFF with the original pixel values and grid.",
             result: "Save only the selected area as a GeoTIFF",
             keywords: "crop cut mask download smaller extract geotiff crop image pixels subset",
             caption: "The dashed box selects a piece of the raster. The smaller raster keeps the same pixel values and resolution.",
@@ -78,6 +80,7 @@ const topics = new Map([
     ["Water", [
         {
             id: "polygon-flow-area", version: "1.0.0", name: "Trace water flow",
+            brief: "Use a DEM with square cells. The map excludes the starting cells.",
             result: "Upstream land and downstream paths",
             keywords: "watershed watersheds catchment hydrology drainage basins water flow river paths elevation flow direction stream",
             related: "downstream-beneficiaries",
@@ -87,6 +90,7 @@ const topics = new Map([
         },
         {
             id: "invest-sdr", version: "1.0.0", name: "Sediment delivery (InVEST SDR)",
+            brief: "Use the full catchment and a projected DEM with square cells and elevations in metres.",
             result: "Annual erosion, export and deposition",
             keywords: "soil loss sediment delivery ratio deposition trapping retention erosion export USLE RKLS D8 streams",
             caption: "Soil erodes on the slope. Some settles downslope in the gold area and the rest reaches the stream.",
@@ -206,11 +210,11 @@ export function toolDiagram(doc, guide, large = false) {
     return svg;
 }
 
-/** Explain an installed tool directly above its inputs. Related examples can be
- * inspected without switching recipes or discarding a draft.
+/** Build the illustrated explanation for this installed version. The setup
+ * uses the same guide for its heading, brief instruction and visible cautions.
  * @param {import("./view.js").ModelsView} ui Setup element builders.
  * @param {LibraryRecipe} model The draft's selected recipe.
- * @return {{root:HTMLElement, related?:HTMLDetailsElement, alternative?:ToolGuide}} Setup introduction and optional comparison.
+ * @return {{root:HTMLElement, guide?:ToolGuide, related?:HTMLDetailsElement, alternative?:ToolGuide}} Matching guide or the installed description alone.
  */
 export function buildToolIntroduction(ui, model) {
     const guides = [...topics.values()].flat();
@@ -222,15 +226,14 @@ export function buildToolIntroduction(ui, model) {
     figure.append(toolDiagram(ui.document, guide, true), ui.element("figcaption", guide.caption));
     root.append(figure, ui.element("h3", "What you’ll need"), ui.element("p", guide.inputs),
         ui.element("h3", "What you’ll get"), ui.element("p", guide.output));
-    if (guide.caution) root.append(ui.element("h3", "Interpreting the estimates"), ui.element("p", guide.caution));
     const full = ui.element("details");
     full.append(ui.element("summary", "Full tool description"), description);
     root.append(full);
     const alternative = guides.find(item => item.id === guide.related);
-    if (!alternative) return {root};
+    if (!alternative) return {root, guide};
     const related = ui.element("details");
     related.append(ui.element("summary", "See also · " + alternative.name), toolDiagram(ui.document, alternative, true),
         ui.element("p", alternative.caption), ui.element("p", alternative.output));
     root.append(related);
-    return {root, related, alternative};
+    return {root, guide, related, alternative};
 }

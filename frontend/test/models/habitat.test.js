@@ -222,7 +222,7 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     assert.equal(h.view.elements["setup-heading"].textContent, "Ecosystem Condition");
     assert.equal(h.view.setup.fields.getAttribute("aria-labelledby"), "models-setup-heading");
     assert.equal(h.view.setup.label.value, "Ecosystem Condition");
-    const names = h.view.setup.fields.children.at(-2);
+    const names = h.view.setup.names.previews;
     const collection = names.querySelector("details");
     assert.equal(collection.querySelector("summary").textContent, "Observed minus expected · 3 map layers");
     assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["Growing cycles", "NDVI 95th percentile", "NDVI median"]);
@@ -759,7 +759,7 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await chooseVector(h, "references", h.context.vectors[1], "South");
     setCheckbox(stack.bandGroups.predictor.controls.get("d20").checkbox, false);
     setCheckbox(stack.bandGroups.response.controls.get("d04").checkbox, false);
-    const collection = h.view.setup.fields.children.at(-2).querySelector("details");
+    const collection = h.view.setup.names.previews.querySelector("details");
     assert.equal(collection.querySelector("summary").textContent, "Observed minus expected · 2 map layers");
     assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["NDVI 95th percentile", "NDVI median"]);
     const weight = stack.bandGroups.predictor.controls.get("d25").weight;
