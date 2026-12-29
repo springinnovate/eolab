@@ -25,6 +25,7 @@ from eolab_app.routes.saved_maps import (
 )
 from eolab_app.saved_maps.models import (
     CreateSavedMap,
+    MapAdminRevision,
     SavedMapError,
     SharedLayerDefinition,
     UpdateSavedMap,
@@ -498,6 +499,7 @@ def test_shared_map_publication_and_viewer_permissions(
             "title": candidate["title"],
             "deletedAt": None,
             "hasEditLink": True,
+            "editLinkRevision": 1,
             "passwordProtected": True,
             "revision": restored.json()["revision"],
         }
@@ -576,7 +578,8 @@ def test_shared_map_publication_and_viewer_permissions(
                 view_rule != "disabled"
             )
 
-        assert author.delete(admin_url, **admin).status_code == 204
+        current = {"revision": updated["revision"], "editLinkRevision": 1}
+        assert author.delete(admin_url, params=current, **admin).status_code == 204
         deleted = {**reset, "revision": updated["revision"] + 1}
         assert author.post(reset_url, json=deleted, **admin).status_code == 404
 
@@ -745,6 +748,7 @@ def test_private_edit_link_checks_map_access_and_revision(
     assert (
         client.post(
             admin_url + "/restore",
+            params={"revision": 3, "editLinkRevision": 1},
             auth=("admin", "test-admin-password"),
             headers={"X-EOLab-Admin": "1"},
         ).status_code
@@ -756,7 +760,7 @@ def test_private_edit_link_checks_map_access_and_revision(
 
 
 def test_admin_can_replace_and_revoke_private_edit_links(store: SavedMapStore) -> None:
-    """Invalidate open editors after replacement or revocation, including across Undo.
+    """Keep current links usable across stale admin changes, deletion and restoration.
 
     Args:
         store: Empty disposable PostgreSQL store.
@@ -775,11 +779,18 @@ def test_admin_can_replace_and_revoke_private_edit_links(store: SavedMapStore) -
     admin = {"auth": ("admin", password), "headers": {"X-EOLab-Admin": "1"}}
     opened = client.get(editor_url, headers=old_headers).json()
     assert opened == created
-    replacement = client.post(admin_url + "/edit-link", **admin)
+    link_url = admin_url + "/edit-link"
+    reviewed = {"revision": 1, "editLinkRevision": 1}
+    replacement = client.post(link_url, params=reviewed, **admin)
     assert replacement.status_code == 200
     assert replacement.headers["cache-control"] == "no-store"
     new_headers = {"Authorization": f"Bearer {replacement.json()['editToken']}"}
     assert new_headers != old_headers
+    for method in ("POST", "DELETE"):
+        stale = client.request(method, link_url, params=reviewed, **admin)
+        assert stale.status_code == 409
+        assert "Refresh" in stale.json()["detail"]
+        assert client.get(editor_url, headers=new_headers).json() == opened
     assert client.get(editor_url, headers=old_headers).status_code == 403
     assert (
         client.delete(editor_url + "?revision=1", headers=old_headers).status_code
@@ -796,15 +807,21 @@ def test_admin_can_replace_and_revoke_private_edit_links(store: SavedMapStore) -
     assert client.get(editor_url, headers=new_headers).json() == opened
     assert client.get(url).json() == opened
 
-    assert client.delete(admin_url, **admin).status_code == 204
+    current = {"revision": 1, "editLinkRevision": 2}
+    assert client.delete(admin_url, params=reviewed, **admin).status_code == 409
+    assert client.delete(admin_url, params=current, **admin).status_code == 204
     assert client.get(editor_url, headers=new_headers).status_code == 403
-    assert client.post(admin_url + "/restore", **admin).status_code == 204
+    deleted = {**current, "revision": 2}
+    assert client.post(admin_url + "/restore", params=deleted, **admin).status_code == 204
     assert client.get(editor_url, headers=new_headers).json() == {
         **opened,
         "revision": 3,
     }
-    assert client.delete(admin_url + "/edit-link", **admin).status_code == 204
-    assert client.delete(admin_url + "/edit-link", **admin).status_code == 204
+    restored = {**current, "revision": 3}
+    assert client.delete(link_url, params=current, **admin).status_code == 409
+    assert client.delete(link_url, params=restored, **admin).status_code == 204
+    revoked = {**restored, "editLinkRevision": 3}
+    assert client.delete(link_url, params=revoked, **admin).status_code == 204
     assert client.get(editor_url, headers=new_headers).status_code == 403
     assert (
         client.delete(editor_url + "?revision=3", headers=new_headers).status_code
@@ -818,6 +835,16 @@ def test_admin_can_replace_and_revoke_private_edit_links(store: SavedMapStore) -
     )
     assert client.get(url).json() == {**opened, "revision": 3}
     assert client.get(admin_url, **admin).json() == {**opened, "revision": 3}
+    # Two administrators chose Create while no link was active.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [
+            pool.submit(client.post, link_url, params=revoked, **admin) for _ in range(2)
+        ]
+    responses = [attempt.result() for attempt in attempts]
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    created_again = next(response for response in responses if response.status_code == 200)
+    latest = {"Authorization": f"Bearer {created_again.json()['editToken']}"}
+    assert client.get(editor_url, headers=latest).json() == {**opened, "revision": 3}
 
 
 def test_admin_edit_preserves_identity_and_checks_revision(
@@ -852,6 +879,7 @@ def test_admin_edit_preserves_identity_and_checks_revision(
             "title": original.title,
             "deletedAt": None,
             "hasEditLink": True,
+            "editLinkRevision": 1,
             "passwordProtected": False,
             "revision": 1,
         }
@@ -915,6 +943,7 @@ def test_admin_edit_preserves_identity_and_checks_revision(
             "title": "Corrected map",
             "deletedAt": None,
             "hasEditLink": True,
+            "editLinkRevision": 1,
             "passwordProtected": False,
             "revision": 2,
         }
@@ -1037,10 +1066,13 @@ def test_admin_delete_and_restore_preserve_map_and_reserve_url(
     client.auth = ("admin", "test-admin-password-561")
     url = "/api/admin/saved-maps/amazon-priorities"
     changes = {**map_request(), "revision": 1}
-    assert client.delete(url).status_code == 204
+    first = {"revision": 1, "editLinkRevision": 1}
+    assert client.delete(url, params=first).status_code == 204
     deleted = client.get("/api/admin/saved-maps").json()[0]
     assert deleted["deletedAt"] is not None
-    assert client.delete(url).status_code == 204
+    hidden = {**first, "revision": 2}
+    assert client.delete(url, params=hidden).status_code == 204
+    assert client.post(url + "/restore", params=first).status_code == 409
     assert client.get("/api/admin/saved-maps").json()[0] == deleted
     assert client.get(BASE + "/amazon-priorities").status_code == 404
     assert client.get(url).status_code == 404
@@ -1057,19 +1089,23 @@ def test_admin_delete_and_restore_preserve_map_and_reserve_url(
     restarted = SavedMapStore(store.conninfo)
     restarted.initialize_schema()
     assert restarted.list_published_maps()[0]["deletedAt"] is not None
-    assert client.post(url + "/restore").status_code == 204
+    assert client.post(url + "/restore", params=hidden).status_code == 204
     restored = client.get(BASE + "/amazon-priorities").json()
     assert restored == {
         **original.model_dump(mode="json", exclude_unset=True, exclude={"editToken"}),
         "revision": 3,
     }
-    assert client.post(url + "/restore").status_code == 204
+    active = {**first, "revision": 3}
+    assert client.post(url + "/restore", params=active).status_code == 204
+    assert client.get(BASE + "/amazon-priorities").json() == restored
+    assert client.delete(url, params=first).status_code == 409
     assert client.get(BASE + "/amazon-priorities").json() == restored
     assert client.get("/api/admin/saved-maps").json()[0]["deletedAt"] is None
     assert client.put(url, json=changes).status_code == 409
     assert client.put(url, json={**changes, "revision": 3}).status_code == 200
-    assert client.delete("/api/admin/saved-maps/missing").status_code == 404
-    assert client.post("/api/admin/saved-maps/missing/restore").status_code == 404
+    missing = "/api/admin/saved-maps/missing"
+    assert client.delete(missing, params=first).status_code == 404
+    assert client.post(missing + "/restore", params=first).status_code == 404
 
 
 def test_additive_schema_changes_preserve_existing_maps(store: SavedMapStore) -> None:
@@ -1083,15 +1119,19 @@ def test_additive_schema_changes_preserve_existing_maps(store: SavedMapStore) ->
         cursor.execute("ALTER TABLE saved_maps.maps DROP COLUMN subtitle")
         cursor.execute("ALTER TABLE saved_maps.maps DROP COLUMN deleted_at")
         cursor.execute("ALTER TABLE saved_maps.maps DROP COLUMN edit_token_digest")
+        cursor.execute("ALTER TABLE saved_maps.maps DROP COLUMN edit_link_revision")
     store.initialize_schema()
     assert store.get_saved_map("amazon-priorities").subtitle == ""
     assert store.list_published_maps()[0]["deletedAt"] is None
     assert store.list_published_maps()[0]["hasEditLink"] is False
+    assert store.list_published_maps()[0]["editLinkRevision"] == 1
     legacy = store.get_saved_map("amazon-priorities")
     with pytest.raises(SavedMapError) as no_link:
         store.get_saved_map(legacy.slug, edit_token="0" * 64)
     assert no_link.value.status == 403
-    edit_token = store.issue_edit_token(legacy.slug)
+    edit_token = store.issue_edit_token(
+        legacy.slug, MapAdminRevision(revision=legacy.revision, editLinkRevision=1)
+    )
     assert store.get_saved_map(legacy.slug, edit_token=edit_token) == legacy
     request = map_request("with-subtitle")
     request["subtitle"] = "Explore habitat"
@@ -1453,7 +1493,9 @@ def test_source_revision_migration_cli_and_deleted_maps(
     capsys.readouterr()
     assert migrate_main([*arguments, "--apply", "--expected-revision", "4"]) == 0
     assert json.loads(capsys.readouterr().out)["applied"] is True
-    store.set_map_deleted(before["slug"], deleted=True)
+    store.set_map_deleted(
+        before["slug"], MapAdminRevision(revision=5, editLinkRevision=1), deleted=True
+    )
     deleted = migration_record(store, before["slug"])
     assert migrate_main(arguments) == 1
     assert "not found" in capsys.readouterr().err

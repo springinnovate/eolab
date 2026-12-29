@@ -24,7 +24,7 @@ test("version five shares drawing view definitions with the server without copyi
     value => { value.layers[1].appearance.labels = "true"; },
     value => { value.layers[1].filter = []; },
     value => { value.layers[1].filter = {excess: "x".repeat(8192)}; },
-    ...["features", "geometry", "credential", "revision", "canEdit", "browserHash", "catalogItem", "uploadId"]
+    ...["features", "geometry", "credential", "revision", "canEdit", "browserHash", "catalogItem", "uploadId", "workspaceBinding"]
       .map(field => value => { value.layers[1][field] = "not part of a portable drawing"; }),
   ]) {
     const invalid = structuredClone(fixture); mutate(invalid);

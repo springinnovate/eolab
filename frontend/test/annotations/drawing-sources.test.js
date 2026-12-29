@@ -202,6 +202,28 @@ test("unrelated conflicts do not block local sharing or restoring a removed draw
     assert.equal(h.layer.drawingSource.pending, true);
 });
 
+test("a pending linked drawing does not invalidate a different contribution during recovery", async () => {
+    const h = await independentDrawings({linkSecond: false});
+    h.server.record.revision = 2;
+    h.layer.polygons[0].note = "Pending linked edit";
+    h.other.polygons[0].note = "Keep privately";
+    h.controller.shared.set(h.other.id, {canContribute: true, polygons: []});
+    await h.controller.save();
+    const saved = h.controller.sharableLayers().find(layer => layer.id === h.other.id);
+    const latest = structuredClone(saved.collection);
+    latest.features[0].properties.note = "Newer shared edit";
+    const writes = h.calls.length;
+
+    await h.controller.recoverSharedContribution(h.other.id, latest, () => h.controller.sharableLayers().includes(saved));
+
+    assert.equal(h.other.polygons[0].note, "Newer shared edit");
+    assert.equal(h.saved.at(-1).layers.find(layer => layer.offMap).polygons[0].note, "Keep privately");
+    assert.equal(h.layer.polygons[0].note, "Pending linked edit");
+    assert.equal(h.layer.drawingSource.pending, true);
+    assert.match(h.controller.status.textContent, /changed in another tab/);
+    assert.equal(h.calls.length, writes, "recovering another layer should not retry the linked edit");
+});
+
 test("a shared device-write failure blocks every remote source until device saving succeeds", async () => {
     const h = await independentDrawings();
     h.layer.polygons[0].note = "A needs saving";
@@ -390,7 +412,7 @@ test("reopening uses latest polygons in independent views while preserving IDs a
     const h = fixture(); await h.controller.ensureDrawingSource(h.key);
     h.server.record.revision = 2;
     h.server.record.collection.features[0].properties.note = "Changed remotely";
-    const view = definition(h);
+    const view = {...definition(h), workspaceBinding: "survey:parcels", legendIncluded: false};
     view.filter = {enabled: true, match: "all", rules: [{field: "note", operator: "eq", value: "Changed remotely"}]};
     const key = await restoreDrawing(h.controller, view, () => true);
     assert.notEqual(key, h.key);
@@ -401,6 +423,9 @@ test("reopening uses latest polygons in independent views while preserving IDs a
     assert.deepEqual(h.layer.filter.rules, []);
     assert.equal(restored.filter.enabled, true);
     assert.equal(restored.name, "Independent view");
+    const [device] = readAnnotationLayers(h.saved.at(-1));
+    assert.equal(device.workspaceBinding, view.workspaceBinding);
+    assert.equal(device.legendIncluded, false);
     assert.doesNotThrow(() => readAnnotationLayers(h.controller.model.document()));
     restored.polygons[0].note = "Changed in this view";
     await h.controller.save();
@@ -453,6 +478,22 @@ test("drawing commit rechecks the current collection layer limit", async () => {
     assert.equal(h.controller.model.layers.length, 32);
 });
 
+test("refreshing a retained view rechecks source access without using another device slot", async () => {
+    const h = fixture();
+    await h.controller.ensureDrawingSource(h.key);
+    while (h.controller.model.layers.length < 32) h.controller.model.createLayer();
+    h.server.record.revision++;
+    h.server.record.canEdit = false;
+    h.server.record.collection.features[0].properties.note = "Updated by the owner";
+    const refresh = await h.controller.stageDrawingLayer(definition(h), () => true, h.key);
+    assert.equal(h.layer.drawingSource.revision, 1);
+    refresh.refresh();
+    await h.controller.save();
+    assert.equal(h.controller.model.layers.length, 32);
+    assert.equal(h.layer.drawingSource.canEdit, false);
+    assert.equal(h.layer.polygons[0].note, "Updated by the owner");
+});
+
 test("opening a revision checks storage for every clean view that will receive it", async () => {
     const h = fixture();
     await h.controller.ensureDrawingSource(h.key);
@@ -471,6 +512,7 @@ test("drawing commit rejects edits or newer acknowledgements made after preparat
     for (const change of ["draft", "pending", "saved"]) {
         const h = fixture(); await h.controller.ensureDrawingSource(h.key);
         const staged = await h.controller.stageDrawingLayer(definition(h), () => true);
+        const retained = await h.controller.stageDrawingLayer(definition(h), () => true, h.key);
         if (change === "draft") {
             h.controller.model.beginPolygon(h.layer.id, "parcel-a");
             h.controller.model.draft.polygon.note = "Unfinished note";
@@ -481,6 +523,7 @@ test("drawing commit rejects edits or newer acknowledgements made after preparat
         }
         assert.throws(() => h.controller.mapLayers.restoreStagedLayer(staged, 0),
             change === "saved" ? /changed while it was opening/ : /local changes/);
+        assert.throws(() => retained.refresh(), change === "saved" ? /changed while it was opening/ : /local changes/);
         staged.record.adapter.discardStaged();
         assert.deepEqual(h.controller.model.layers, [h.layer]);
         if (change === "draft") assert.equal(h.controller.model.draft.polygon.note, "Unfinished note");

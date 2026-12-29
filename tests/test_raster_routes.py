@@ -199,6 +199,8 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
         {"histogramRange": [2, 1]},
         {"histogramRange": [0, 1], "categoryValues": [1]},
         {"histogramFilter": "nonzero", "categoryValues": [1]},
+        {"includeSpatialPattern": True, "categoryValues": [1]},
+        {"includeSpatialPattern": "true"},
         {"histogramFilter": {"direction": "below", "value": "0.25"}},
         {"histogramFilter": {"direction": "above", "value": True}},
         {"histogramFilter": {"direction": "outside", "value": 1}},
@@ -229,7 +231,8 @@ def test_raster_routes_translate_application_errors_at_http_boundary() -> None:
     ],
     ids=[
         "browser-path", "reversed-histogram-range", "categorical-histogram-range",
-        "categorical-filter", "text-cutoff", "boolean-cutoff", "unknown-direction",
+        "categorical-filter", "categorical-pattern", "text-pattern",
+        "text-cutoff", "boolean-cutoff", "unknown-direction",
         "nested-source-window", "mixed-area-union",
     ],
 )

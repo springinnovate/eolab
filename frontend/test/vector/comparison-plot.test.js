@@ -66,12 +66,23 @@ test("field plots align X coordinates across separate Y scales, retain exact wid
   marks[1][1].dispatchEvent(new Event("focus"));
   const tooltip = charts[1].parentElement.children.find(child => child.classList.contains("chart-tooltip"));
   assert.equal(tooltip.textContent, exactLabel);
+  const height = Number(charts[1].getAttribute("viewBox").split(" ")[3]);
+  for (const mark of [marks[1][0], marks[1][2]]) {
+    mark.dispatchEvent(new Event("focus"));
+    const y = Number(mark.getAttribute("cy"));
+    assert.equal(tooltip.style.top, 100 * y / height + "%", "the reading follows the plotted height");
+    assert.equal(tooltip.classList.contains("above-point"), y > height / 2);
+    assert.equal(tooltip.textContent, mark.getAttribute("aria-label"));
+  }
   marks[1][1].dispatchEvent(new Event("click"));
   assert.deepEqual(selected, [[1,"Limit"]]);
   view.select(1);
   assert.equal(marks[1][1].getAttribute("aria-pressed"), "true");
   assert.equal(view.focusSelected(1, "Area"), true);
   assert.equal(doc.activeElement, marks[1][1]);
+  charts[1].dispatchEvent(new Event("focusin"));
+  assert.equal(tooltip.scrollRequests.at(-1)?.block, "nearest");
+  assert.equal(marks[1][1].scrollRequests.at(-1)?.block, "nearest");
 
   const box = charts.map(c => c.getAttribute("viewBox"));
   const slider = area.querySelectorAll("input").find(input => input.type === "range");

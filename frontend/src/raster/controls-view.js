@@ -29,6 +29,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * onHistogramPercentiles Updates percentile inspection and optional rescaling for one view.
  * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onHistogramFilter"]} onHistogramFilter Choose the values used by one histogram.
  * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onLoadHistogramRange"]} onLoadHistogramRange Recount the displayed raster and area.
+ * @property {import("./histogram-controls-view.js").RasterHistogramHandlers["onLoadHistogramPattern"]} onLoadHistogramPattern Locate the displayed histogram bins.
  * @property {() => void} onRetryStatistics Retries raster statistics.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster selected from the histogram summaries.
@@ -41,6 +42,7 @@ import { RasterStyleHistogramView } from "./style-histogram-view.js";
  * @property {(mode: string) => void} onBivariateModeChange Changes explicit
  * overlay/bivariate mode.
  * @property {(axis:"x"|"y",key:string) => void} onBivariateAxisChange Choose a layer for one axis, keeping the other axis and sampling area.
+ * @property {()=>void} onShowBivariateLayers Show the hidden map copies assigned to the paused comparison.
  * @property {(paletteName: string) => void} onBivariatePaletteChange Changes
  * the coordinated two-axis palette.
  * @property {() => Promise<Object|null>} onBivariateSwapAxes Return the statistics for the swapped reference grid, or null if unavailable.
@@ -101,16 +103,33 @@ export class RasterControlsView {
         this.#histogramView.enableActiveRasterActions();
     }
 
+    /** Follow the inspected copy's name and visibility without changing the histogram sample.
+     * @param {{key:string,label:string,hidden:boolean}|null} layer Inspected copy and whether showing it can restore its histogram.
+     * @return {void}
+     */
+    inspectHistogram(layer) {
+        this.#histogramView.inspectHistogram(layer);
+    }
+
+    /** Pause optional grid reads when the workbench hides the histogram.
+     * @param {boolean} active Whether the inspector is showing histogram results.
+     * @return {void}
+     */
+    setHistogramActive(active) {
+        this.#histogramView.setActive(active);
+    }
+
     /**
      * Show applicable raster histograms or the reason the sampling box is empty.
      *
      * @param {Object[]} summaries Presentation-ready histogram summaries.
      * @param {string|null} activeKey Active retained raster key, or null.
      * @param {boolean} [allOutsideBox=false] Every participating source missed the box.
+     * @param {number} [omitted=0] Eligible copies beyond the automatic sampling limit.
      * @return {void}
      */
-    renderLayerHistograms(summaries, activeKey, allOutsideBox = false) {
-        this.#histogramView.renderLayerHistograms(summaries, activeKey, allOutsideBox);
+    renderLayerHistograms(summaries, activeKey, allOutsideBox = false, omitted = 0) {
+        this.#histogramView.renderLayerHistograms(summaries, activeKey, allOutsideBox, omitted);
     }
 
     /**

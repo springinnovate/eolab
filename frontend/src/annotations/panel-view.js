@@ -5,7 +5,7 @@ export class AnnotationPanelView {
      * Layer owners supply their retained controls; this view never edits polygon data.
      * @param {Object} options Presentation dependencies.
      * @param {Document} options.document Browser document.
-     * @param {()=>void} options.onOpen Reveal the panel in the existing map-tool container.
+     * @param {(layerRequested:boolean)=>void} options.onOpen Reveal the panel. True for a layer request, false for a status or action result.
      * @param {()=>void} options.onClose Hide the panel without discarding controls.
      */
     constructor({ document, onOpen, onClose }) {
@@ -93,15 +93,23 @@ export class AnnotationPanelView {
     showLayer(key) {
         if (!this.layers.has(key)) return;
         if (this.selectedKey !== key) this.displayLayerControls(key);
-        this.show();
+        this.#reveal(true);
     }
 
-    /** Reveal polygon controls or an action error, focusing the visible selector or heading.
+    /** Reveal a status or action result without requesting another layer.
      * Keep the selected layer and any unfinished text.
      * @return {void}
      */
     show() {
-        this.onOpen();
+        this.#reveal(false);
+    }
+
+    /** Open the polygon panel and focus its visible selector or heading.
+     * @param {boolean} layerRequested Whether the user asked to see a specific layer.
+     * @return {void}
+     */
+    #reveal(layerRequested) {
+        this.onOpen(layerRequested);
         (this.layerField.hidden ? this.title : this.selector).focus({ preventScroll: true });
     }
 }

@@ -24,12 +24,25 @@ test("saved basemaps expose provider IDs and unavailable providers report a fall
     assert.equal(calls.basemap.options.referrerPolicy, "strict-origin");
     await choose(control, "none");
     assert.equal(calls.event, "basemapchange");
-    for (const id of ["carto", "maptiler-streets"]) {
-        assert.match(await control.restore(id), /unavailable|not configured/);
+    for (const [id, name] of [["carto", "Light (CARTO)"], ["maptiler-streets", "Street map"]]) {
+        const warning = await control.restore(id);
+        assert.match(warning, /unavailable|not configured/);
         assert.equal(control.snapshot(), "detailed");
+        assert.equal(control.snapshot({preferred: true}), id);
+        const status = control.root.querySelector("p");
+        assert.equal(status.hidden, false);
+        assert.equal(status.textContent, warning);
+        assert.ok(warning.includes(name) && warning.includes("Default basemap"));
+        assert.doesNotMatch(warning, /test-key/);
+        const select = control.root.querySelector("select");
+        assert.notEqual(select.value, "detailed", "the displayed fallback must remain an explicit choice");
+        assert.equal(select.children.filter(option => option.disabled).length, 1);
+        assert.deepEqual([...map.attributions.keys()], [configured.attribution]);
     }
     await control.restore("none");
     assert.equal(control.snapshot(), "none");
+    assert.equal(control.root.querySelector("p").hidden, true);
+    assert.equal(control.root.querySelector("select").children.some(option => option.disabled), false);
     control.remove();
 });
 
@@ -149,12 +162,47 @@ test("satellite loads only when selected, preserves overlays, and removes its at
     assert.deepEqual([...map.attributions.keys()], ["Data source"]);
 });
 
+test("Retry requests only failed tiles for each active background and leaves map data alone", async () => {
+    const { leaflet, leafletMap: map, calls, document } = createLeafletDouble();
+    const overlay = leaflet.geoJSON(geometry, { attribution: "Data source" }).addTo(map);
+    map.setView([12, 34], 7);
+    const viewport = calls.setView;
+    const control = addBasemapControl(leaflet, map, { ...configured, carto, maptiler, maptilerStreets }, bounds);
+    const status = control.root.querySelector("p"), retry = control.root.querySelector("button");
+    for (const id of ["detailed", "carto", "maptiler", "maptiler-streets"]) {
+        if (id !== "detailed") await choose(control, id);
+        const tiles = calls.layers.at(-1);
+        const visible = { src: "placeholder" }, discarded = { src: "placeholder" };
+        tiles.fire("tileerror", { tile: visible, coords: { z: 7, x: 76, y: 59 } });
+        assert.equal(status.hidden, false, id);
+        assert.doesNotMatch(status.textContent, /test-key|https:|quota/);
+        assert.equal(retry.hidden, false);
+        tiles.fire("tileerror", { tile: discarded, coords: { z: 7, x: 75, y: 59 } });
+        tiles.fire("tileunload", { tile: discarded });
+        retry.focus();
+        retry.click();
+        assert.match(visible.src, /\/7\/76\/59\./);
+        assert.equal(discarded.src, "placeholder");
+        assert.equal(status.hidden, true);
+        assert.equal(retry.hidden, true);
+        assert.equal(document.activeElement, control.root.querySelector("select"));
+        assert.equal(control.snapshot(), id);
+        assert.deepEqual([...map.attached], [overlay, tiles]);
+        assert.equal(calls.setView, viewport);
+        tiles.fire("tileerror", { tile: visible, coords: { z: 7, x: 76, y: 59 } });
+        assert.equal(retry.hidden, false);
+        tiles.fire("tileunload", { tile: visible });
+        assert.equal(retry.hidden, true);
+    }
+    control.remove();
+});
+
 test("satellite tile failures are visible only for the active background and allow switching away", async () => {
     const { leaflet, leafletMap: map, calls } = createLeafletDouble();
     const control = addBasemapControl(leaflet, map, { ...configured, maptiler }, bounds);
     await choose(control, "maptiler");
     const satellite = calls.layers.at(-1), status = control.root.children[1];
-    satellite.fire("tileerror");
+    satellite.fire("tileerror", { tile: {}, coords: { z: 5, x: 10, y: 12 } });
     assert.equal(status.hidden, false);
     assert.match(status.textContent, /satellite tiles could not load/);
     assert.doesNotMatch(status.textContent, /test-key/);
@@ -193,7 +241,7 @@ test("Street map loads on demand and restores from a saved map", async () => {
     const restoredMap = parseSavedMapView(serializeSavedMapView(savedMap));
 
     const status = control.root.querySelector("p");
-    streets.fire("tileerror");
+    streets.fire("tileerror", { tile: {}, coords: { z: 5, x: 10, y: 12 } });
     assert.equal(status.hidden, false);
     assert.match(status.textContent, /street map tiles could not load/);
     assert.doesNotMatch(status.textContent, /test-key/);
@@ -230,7 +278,7 @@ test("late outline responses cannot replace None or a removed map control", asyn
     }
 });
 
-test("outline load failure shows a retryable message and leaves None selected", async () => {
+test("outline load failure displays None while retaining Country outlines for retry", async () => {
     const { leaflet, leafletMap: map } = createLeafletDouble();
     let fail = true;
     const control = addBasemapControl(leaflet, map, configured, bounds, async () => {
@@ -238,12 +286,16 @@ test("outline load failure shows a retryable message and leaves None selected", 
         return { ok: true, json: async () => geometry };
     });
     await choose(control, "outlines");
-    assert.equal(control.root.querySelector("select").value, "none");
+    assert.equal(control.snapshot(), "none");
+    assert.equal(control.snapshot({preferred: true}), "outlines");
+    assert.notEqual(control.root.querySelector("select").value, "none", "None must remain an explicit choice");
+    assert.match(control.root.children[1].textContent, /Country outlines.*None/);
     assert.match(control.root.children[1].textContent, /unavailable.*retry/);
     assert.equal(map.attached.size, 0);
     fail = false;
     await choose(control, "outlines");
     assert.equal(map.attached.size, 1);
+    assert.equal(control.snapshot(), "outlines");
     assert.equal(control.root.children[1].hidden, true);
     control.remove();
 });

@@ -80,6 +80,36 @@ test("checkbox model parameters submit independent boolean values", () => {
         {upstream: true, downstream: false});
 });
 
+test("an unfinished distance cannot turn into an unlimited calculation when another field changes", () => {
+    const h = fixture();
+    const recipe = {...model, parameters: {cutoff_m: {type: "optional_number", label: "Maximum distance",
+        unit: "m", exclusiveMinimum: 0, default: null}}};
+    const draft = createModelDraft(recipe, {rasters: [raster], area}, "distance");
+    h.state.draft = draft;
+    h.view.render(h.state);
+    const distance = h.view.setup.parameters.cutoff_m;
+    // With "1e" still visible, a number input exposes an empty value. Assigning even "" erases the edit.
+    distance.validity = {badInput: true};
+    Object.defineProperty(distance, "value", {configurable: true, get: () => "", set: () => { distance.validity.badInput = false; }});
+    distance.focus();
+    distance.dispatchEvent(new Event("input"));
+    Object.assign(draft, h.actions.at(-1)[1]);
+    h.view.setup.label.focus();
+    draft.label = "River survey";
+    h.view.render(h.state);
+    assert.equal(distance.validity.badInput, true, "editing the run name must retain the unfinished distance");
+    assert.throws(() => captureModelSubmission(draft, "f".repeat(32)), /Enter a number for Maximum distance/);
+
+    delete distance.value;
+    distance.validity.badInput = false;
+    for (const [text, expected] of [["1e3", 1000], ["", null]]) {
+        distance.value = text;
+        distance.dispatchEvent(new Event("input"));
+        Object.assign(draft, h.actions.at(-1)[1]);
+        assert.equal(captureModelSubmission(draft, "f".repeat(32)).parameters.cutoff_m, expected);
+    }
+});
+
 test("setup and saved runs share a collapsed recipe disclosure with their existing YAML actions", () => {
     const h = fixture();
     for (const [index, recipe] of [model, clipModel].entries()) {
@@ -246,7 +276,7 @@ test("tool rows and run cards retain native buttons and focus without rewriting 
 test("Data tools counts and finds Planning and only marks resumable setups as open", () => {
     const doc = new SummaryControlDocument();
     const section = doc.createElement("details");
-    const view = new ModelsView(doc, {libraryEntry: {section, keywords: "planning land use parcels"}});
+    const view = new ModelsView(doc, {libraryEntry: {section, name: "Planning", keywords: "planning land use parcels"}});
     const library = [model];
     view.renderLibraryItems([
         {...model, id: "habitat-condition"},
@@ -258,6 +288,7 @@ test("Data tools counts and finds Planning and only marks resumable setups as op
         ["Raster & polygon calculations", "Time series", "Water", "Ecosystems"]);
     assert.deepEqual(view.elements["library-items"].children.map(topic => topic.open), [true, true, true, true]);
     view.renderLibraryItems(library, "PARCEL");
+    assert.deepEqual(view.findToolNames(library, "PARCEL"), ["Planning"]);
     assert.equal(section.hidden, false);
     assert.equal(view.elements["library-count"].textContent, "1 tool");
     view.renderLibraryItems(library, "", model);
@@ -371,6 +402,9 @@ test("a combined area and separate polygons have distinct examples and respect t
     assert.deepEqual(choices.map(node => node.querySelector("use").getAttribute("href").split("#")[1]),
         [combined.id, separate.id]);
     assert.equal(choices[1].querySelector("small").textContent, "CSV with one row per polygon");
+    const shortcut = SUMMARY_MARKUP.split('id="feature-polygon-means"')[1].split("</button>")[0];
+    assert.equal(shortcut.match(/<strong>([^<]+)<\/strong>/)[1], choices[1].querySelector("strong").textContent);
+    assert.match(shortcut, /<small>Summarize a raster in one CSV row per selected polygon\.<\/small>/);
     topic.open = false; topic.dispatchEvent(new Event("toggle"));
     h.state.query = "polygon"; h.view.render(h.state);
     assert.equal(items.querySelector("details").open, true);
@@ -379,7 +413,13 @@ test("a combined area and separate polygons have distinct examples and respect t
 
     h.state.page = "setup"; h.view.render(h.state);
     const {fields, label} = h.view.setup;
-    const [description, comparison] = fields.querySelectorAll("details");
+    const [guide, description, comparison] = fields.querySelectorAll("details");
+    assert.equal(guide.querySelector("summary").textContent, "Tool guide");
+    assert.equal(Boolean(guide.open), false);
+    assert.match(fields.querySelector("p").textContent, /[Cc]ombine.*polygons.*one value/);
+    assert.equal(h.view.elements["setup-heading"].querySelector("use").getAttribute("href"),
+        choices[0].querySelector("use").getAttribute("href"));
+    guide.open = true;
     assert.equal(description.querySelector("p").textContent, combined.description);
     assert.match(fields.querySelector("figcaption").textContent, /12, 18 and 12.*42/);
     assert.equal(comparison.hidden, false);
@@ -387,6 +427,7 @@ test("a combined area and separate polygons have distinct examples and respect t
     comparison.open = true;
     h.state.library = [combined]; h.view.render(h.state);
     assert.equal(comparison.hidden, true);
+    assert.equal(guide.open, true);
     assert.equal(h.doc.activeElement, label);
     assert.equal(h.view.setup.fields, fields);
     assert.equal(h.view.elements["library-count"].hidden, true);
@@ -416,6 +457,7 @@ test("tool rows describe their task and the description remains searchable and v
     h.state.page = "setup"; h.view.render(h.state);
     assert.equal(h.view.elements.setup.hidden, false);
     assert.equal(h.view.setup.fields.children[0].textContent, recipe.description);
+    assert.equal(h.view.elements["setup-heading"].querySelector("svg"), null, "another version has no borrowed artwork");
 });
 
 test("run renewal and deletion have explicit scope, confirmation and busy feedback", () => {
@@ -751,8 +793,23 @@ test("area choices use histogram terminology and follow the map without Update c
     assert.deepEqual(labels(), ["Choose an area…", "Entire raster", "Visible map area", "Sampling box"]);
     assert.equal(h.view.setup.bounds, undefined); assert.equal(h.view.setup.updateArea, undefined);
     assert.match(h.view.setup.inputs.area.mapHelp.textContent, /Raster histogram to move the box/);
+    const box = h.view.setup.inputs.area;
+    h.state.draft.inputs.area.area = null;
+    h.state.draft.inputs.area.selectionError = "Choose Histogram on the toolbar.";
+    h.view.render(h.state);
+    assert.equal(h.view.setup.run.disabled, true);
+    assert.equal(box.areaDescription.textContent, "Choose Histogram on the toolbar.");
+    assert.equal(box.mapHelp.hidden, true, "Do not suggest moving a box that has not been set");
+    assert.ok(box.areaDescription.id);
+    assert.equal(box.source.getAttribute("aria-describedby"), box.areaDescription.id);
+    h.state.draft.inputs.area.area = area;
+    h.state.draft.inputs.area.selectionError = "";
+    h.view.render(h.state);
+    assert.equal(box.mapHelp.hidden, false);
+    assert.match(box.areaDescription.textContent, /Sampling box/);
     h.state.draft.inputs.area.areaOrigin = "run"; h.state.draft.inputs.area.areaMode = "captured"; h.view.render(h.state);
     assert.equal(labels().at(-1), "Area from original run"); assert.match(h.view.setup.inputs.area.mapHelp.textContent, /Uses the original area/);
+    assert.ok(!box.source.getAttribute("aria-describedby")?.includes(box.areaDescription.id));
     h.state.draft = createModelDraft(model, {rasters: [raster]}, "no-selected-area"); h.view.render(h.state);
     assert.ok(labels().includes("Sampling box"));
     assert.equal(h.view.setup.inputs.area.source.value, "whole");
@@ -864,6 +921,34 @@ test("clip setup shows supported areas and no summary formula", () => {
     h.state.draft = createModelDraft(installed, {rasters: [raster], area}, "installed-clip");
     h.view.render(h.state);
     assert.match(h.view.setup.introduction.root.querySelector("p").textContent, /visible map area, a sampling box or selected polygons/);
+    const {fields, names, run} = h.view.setup;
+    assert.match(fields.querySelector("p").textContent, /GeoTIFF.*original pixel values and grid/);
+    assert.deepEqual(fields.querySelectorAll("h3").filter(node => node.parentElement === fields)
+        .map(node => node.textContent), ["Inputs", "Output"]);
+    assert.equal(names.previews.querySelector("summary").textContent, "Output names and files");
+    assert.equal(Boolean(names.previews.open), false);
+    assert.equal(names.previews.contains(run), false);
+    assert.equal(run.disabled, false);
+});
+
+test("water setups keep scientific constraints and warnings outside the collapsed guide", () => {
+    const h = fixture();
+    const flow = {...model, id: "polygon-flow-area", title: "Upstream and downstream area"};
+    h.state.draft = createModelDraft(flow, {rasters: [raster], area}, "flow");
+    h.view.render(h.state);
+    assert.match(h.view.setup.fields.querySelector("p").textContent, /square cells.*excludes the starting cells/);
+    const storm = {...model, id: "outlet-storm-runoff", title: "Compare storm runoff upstream of a selected outlet"};
+    h.state.draft = createModelDraft(storm, {rasters: [raster], area}, "storm");
+    h.view.render(h.state);
+    const {fields, run} = h.view.setup;
+    const caution = fields.querySelectorAll("p").find(node => node.textContent.includes("local gauges"));
+    assert.ok(caution && !caution.closest("details"));
+    assert.match(caution.textContent, /water that reaches the intake/);
+    assert.equal(fields.contains(run), true);
+    assert.match(h.view.elements["setup-heading"].querySelector("use").getAttribute("href"), /#outlet-storm-runoff$/);
+    h.state.page = "runs";
+    h.view.render(h.state);
+    assert.equal(h.view.elements["setup-heading"].hidden, true);
 });
 
 test("clip results offer a GeoTIFF with dimensions and expire correctly", () => {

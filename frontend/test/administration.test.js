@@ -120,18 +120,32 @@ test("overview distinguishes unavailable, empty, deleted and active records and 
     navigate("#overview");
     assert.equal(get("maps-detail").textContent, "1 password-protected · 1 deleted map");
     unavailable = true;
+    get("refresh").focus();
     get("refresh").click();
+    // Browsers drop focus when the active button becomes disabled.
+    if (get("refresh").disabled) h.document.activeElement = h.document.body;
     await setImmediate();
+    assert.ok(h.document.activeElement === get("refresh"), "Keep keyboard retry available after a failed read");
     assert.match(get("maps-detail").textContent, /out of date/);
     navigate("#maps");
     assert.equal(get("rows").children.length, 2);
     assert.equal(get("rows").querySelector("button").disabled, true);
+    unavailable = false;
+    get("refresh").focus();
+    get("refresh").click();
+    if (get("refresh").disabled) h.document.activeElement = h.document.body;
+    await setImmediate();
+    assert.ok(h.document.activeElement === get("refresh"), "Return to the initiating control after retry");
+    get("refresh").click();
+    navigate("#layers");
+    await setImmediate();
+    assert.ok(h.document.activeElement === get("page-title"), "Keep focus on the new heading after navigation");
 });
 
 test("one-time edit links stay in the dialog and closing returns focus to the same refreshed record", async () => {
     const {get, calls, document} = await page("/admin-eolab#maps", (url, options) => {
         if (options.method === "POST") return Response.json({editToken: "sample-token"});
-        return Response.json(url === maps ? [{slug: "north", title: "Flood exposure"}] : []);
+        return Response.json(url === maps ? [{slug: "north", title: "Flood exposure", revision: 7, editLinkRevision: 4}] : []);
     });
     get("rows").querySelector("button").click();
     const actions = get("record-actions");
@@ -139,7 +153,7 @@ test("one-time edit links stay in the dialog and closing returns focus to the sa
     actions.querySelector("button").click();
     await setImmediate();
     const write = calls.find(c => c.method === "POST");
-    assert.equal(write.url, maps + "/north/edit-link");
+    assert.equal(write.url, maps + "/north/edit-link?revision=7&editLinkRevision=4");
     assert.equal(write.headers["X-EOLab-Admin"], "1");
     assert.equal(write.credentials, "same-origin");
     assert.equal(write.cache, "no-store");
@@ -151,10 +165,12 @@ test("one-time edit links stay in the dialog and closing returns focus to the sa
 
 test("AskEO-only issuance needs no folder and a rejected refresh cannot hide the issued key", async () => {
     let issued = false;
+    const key = {id: "497e5bc2-28da-4414-afed-8a07b4508c16", recipient: "Team", group_name: null,
+        ask_enabled: true, issued_at: date, expires_at: null, revoked_at: null, active: true};
     const {get, calls} = await page("/admin-eolab#keys", (url, options) => {
         if (options.method === "POST") {
             issued = true;
-            return Response.json({block: "sample-key"});
+            return Response.json({key, block: "sample-key"});
         }
         return url === keys && issued ? Response.json({}, {status: 503}) : Response.json([]);
     });
@@ -168,10 +184,106 @@ test("AskEO-only issuance needs no folder and a rejected refresh cannot hide the
         recipient: "Team", group_name: null, ask_enabled: true, expires_at: null,
     });
     assert.equal(get("credential-value").value, "sample-key");
+    const delivery = get("dialog-description").textContent;
+    assert.ok(delivery.toLowerCase().includes(key.id.slice(0, 8)));
+    assert.match(delivery, /Team/);
+    assert.match(delivery, /AskEO/);
+    assert.match(delivery, /No expiration/);
     get("dismiss").click();
     assert.equal(get("credential-value").value, "");
     assert.match(get("list-status").textContent, /Issued a key for Team/);
     assert.match(get("list-status").textContent, /Refresh/);
+});
+
+test("key expiry rejects a skipped hour and identifies the chosen occurrence of a repeated hour", async t => {
+    const previousZone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    t.after(() => {
+        if (previousZone === undefined) delete process.env.TZ;
+        else process.env.TZ = previousZone;
+    });
+    const grants = [];
+    const {get, calls, document} = await page("/admin-eolab#keys", (url, options) => {
+        if (options.method === "POST") {
+            const key = {...JSON.parse(options.body), id: "e513d827", issued_at: date, active: true};
+            grants.push(key, {...key, id: "becf2091", expires_at: "2031-11-02T09:30:00Z"});
+            return Response.json({key, block: "sample-key"});
+        }
+        return Response.json(url === keys ? grants : []);
+    });
+    get("issue-key").click();
+    await setImmediate();
+    get("key-recipient").value = "Survey team";
+    get("key-ask").checked = true;
+    const expiry = get("key-expiry");
+    // A datetime-local control counts the entered wall-clock minutes without a time-zone offset.
+    Object.defineProperty(expiry, "valueAsNumber", {get: () => Date.parse(expiry.value + "Z")});
+    expiry.value = "2031-03-09T02:30";
+    expiry.dispatchEvent(new Event("input"));
+    get("catalog-key-issue").dispatchEvent(new Event("submit"));
+    await setImmediate();
+    assert.equal(calls.some(call => call.method === "POST"), false, "do not issue a key with a different deadline");
+    assert.equal(document.activeElement, expiry);
+    assert.match(get("key-expiry-preview").textContent, /different|another/i);
+
+    expiry.value = "2031-11-02T01:30";
+    expiry.dispatchEvent(new Event("input"));
+    const preview = get("key-expiry-preview").textContent;
+    const zone = new Intl.DateTimeFormat(undefined, {timeZoneName: "shortOffset"});
+    const [firstOffset, secondOffset] = ["2031-11-02T08:30Z", "2031-11-02T09:30Z"].map(time =>
+        zone.formatToParts(new Date(time)).find(part => part.type === "timeZoneName").value);
+    assert.notEqual(firstOffset, secondOffset);
+    assert.ok(preview.includes(firstOffset));
+    get("catalog-key-issue").dispatchEvent(new Event("submit"));
+    await setImmediate();
+    assert.equal(grants[0].expires_at, "2031-11-02T08:30:00.000Z");
+    get("dismiss").click();
+    const [early, late] = get("rows").children;
+    assert.ok(early.querySelector("small").textContent.includes(preview));
+    assert.ok(late.querySelector("small").textContent.includes(secondOffset));
+    late.querySelector("button").click();
+    assert.ok(get("dialog-description").textContent.includes(secondOffset));
+});
+
+test("matching recipients and grant times stay distinct through key replacement and revocation", async () => {
+    const expires = "2031-09-01T00:00:00Z";
+    const grants = ["c", "d"].map(suffix => ({
+        id: "70d8bbbf-fca5-4efd-8d3f-35343770cd7" + suffix, recipient: "Team", group_name: "grove",
+        ask_enabled: true, issued_at: date, expires_at: expires, revoked_at: null, active: true,
+    }));
+    const replacement = {...grants[0], id: "cb856b8b-e6b8-4e50-9913-12824e17fd11"};
+    const {get, calls} = await page("/admin-eolab#keys", (url, options) => {
+        if (options.method === "POST") return Response.json({key: replacement, block: "one-time-value"});
+        return Response.json(url === keys ? grants : []);
+    });
+    const buttons = get("rows").querySelectorAll("button");
+    assert.notEqual(buttons[0].getAttribute("aria-label"), buttons[1].getAttribute("aria-label"));
+    for (const [index, action] of ["Revoke key", "Replace key"].entries()) {
+        const id = grants[index].id;
+        assert.ok(buttons[index].getAttribute("aria-label").toLowerCase().includes(id));
+        buttons[index].click();
+        assert.ok(get("dialog-description").textContent.toLowerCase().includes(id));
+        get("record-actions").querySelectorAll("button").find(b => b.textContent === action).click();
+        const warning = get("dialog-description").textContent;
+        assert.ok(warning.toLowerCase().includes(id));
+        assert.match(warning, /Team/);
+        assert.match(warning, /grove/);
+        assert.match(warning, /AskEO/);
+        assert.match(warning, /Expires/);
+        assert.match(warning, /every browser|all browsers/);
+        if (index === 0) get("dismiss").click();
+        else get("confirm").onclick();
+    }
+    await setImmediate();
+    assert.deepEqual(calls.filter(c => c.method !== "GET").map(c => c.url), [keys + "/" + grants[1].id + "/replace"]);
+    const delivery = get("dialog-description").textContent;
+    assert.ok(delivery.toLowerCase().includes(replacement.id.slice(0, 8)));
+    assert.match(delivery, /Team/);
+    assert.match(delivery, /grove/);
+    assert.match(delivery, /AskEO/);
+    assert.match(delivery, /Expires/);
+    assert.equal(get("credential-value").value, "one-time-value");
+    assert.ok(get("rows").querySelectorAll("button").every(button => !button.getAttribute("aria-label").includes("one-time-value")));
 });
 
 test("a late folder lookup cannot replace the options in a reopened issue form", async () => {
@@ -196,6 +308,45 @@ test("the direct Habitat entry offers the same navigation without requesting unr
     const links = get("sections").querySelectorAll("a");
     assert.deepEqual(links.map(link => link.hash), ["#overview", "#storage", "#keys", "", "#maps", "#layers"]);
     assert.equal(links.find(link => link.getAttribute("aria-current") === "page").textContent, "Habitat inputs");
+});
+
+test("leaving a layer confirmation retires its action and focuses the requested section", async () => {
+    const {get, calls, document, navigate} = await page("/admin-eolab#layers", url => Response.json(url === layers
+        ? [{id: "a", name: "Delta", polygonCount: 3, contributorCount: 2}] : []));
+    get("rows").querySelector("button").click();
+    get("record-actions").children.find(button => button.textContent === "Delete layer").click();
+    assert.equal(get("confirm").hidden, false);
+    navigate("#maps");
+    assert.equal(get("management").open, false);
+    assert.equal(get("confirm").onclick, null);
+    assert.equal(get("page-title").textContent, "Published maps");
+    assert.ok(document.activeElement === get("page-title"));
+    navigate("#layers");
+    assert.equal(get("management").open, false);
+    assert.ok(calls.every(call => call.method === "GET"));
+});
+
+test("a section change waits for a pending write and its one-time credential", async () => {
+    const write = Promise.withResolvers();
+    const {get, calls, document, navigate} = await page("/admin-eolab#maps", (url, options) => {
+        if (options.method === "POST") return write.promise;
+        return Response.json(url === maps
+            ? [{slug: "north", title: "North", revision: 4, editLinkRevision: 1}] : []);
+    });
+    get("rows").querySelector("button").click();
+    get("record-actions").querySelector("button").click();
+    navigate("#layers");
+    assert.equal(get("page-title").textContent, "Published maps");
+    write.resolve(Response.json({editToken: "sample-token"}));
+    await setImmediate();
+    navigate("#keys");
+    assert.equal(get("page-title").textContent, "Published maps");
+    assert.equal(get("credential-value").value, "https://example.test/maps/north/edit#sample-token");
+    get("dismiss").click();
+    assert.equal(get("credential-value").value, "");
+    assert.equal(get("page-title").textContent, "Catalog access keys");
+    assert.ok(document.activeElement === get("page-title"));
+    assert.equal(calls.filter(call => call.method === "POST").length, 1);
 });
 
 test("a completed scan can still have whole files copying, waiting, failed or skipped", async () => {
@@ -427,4 +578,32 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
     get("refresh").click();
     await setImmediate();
     assert.equal(get("cleanup").hidden, true);
+});
+
+test("a stale map confirmation preserves the server error until the administrator can refresh", async () => {
+    const message = "The map changed. Refresh the map list before trying again.";
+    const map = {slug: "north", title: "Flood exposure", revision: 7, editLinkRevision: 4};
+    const {get, calls, document} = await page("/admin-eolab#maps", (url, options) => {
+        if (options.method === "DELETE") return Response.json({detail: message}, {status: 409});
+        return Response.json(url === maps ? [{...map}] : []);
+    });
+    get("rows").querySelector("button").click();
+    const actions = get("record-actions");
+    actions.querySelectorAll("button").find(button => button.textContent === "Delete map").click();
+    get("confirm").onclick();
+    await setImmediate();
+    assert.deepEqual(calls.filter(c => c.method === "DELETE").map(c => c.url), [
+        maps + "/north?revision=7&editLinkRevision=4",
+    ]);
+    assert.equal(get("dialog-status").textContent, message);
+    assert.equal(document.activeElement, get("dismiss"));
+    get("dismiss").click();
+    Object.assign(map, {deletedAt: date, revision: 8});
+    get("refresh").click();
+    await setImmediate();
+    get("rows").querySelector("button").click();
+    actions.querySelectorAll("button").find(button => button.textContent === "Restore map").click();
+    get("confirm").onclick();
+    await setImmediate();
+    assert.equal(calls.find(c => c.method === "POST").url, maps + "/north/restore?revision=8&editLinkRevision=4");
 });

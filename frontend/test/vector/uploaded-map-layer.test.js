@@ -122,7 +122,7 @@ test("uploaded polygons use ordinary vector styling, filtering and local removal
         main.indexOf("const dataSources = initializeDataSources(", main.indexOf("function removeDeletedUpload(")));
     const callbacks = new Function(
         "mapLayerController", "vectorMapLayerAdapter", "getUpload",
-        `${callbacksSource}; return {restoreUploadedVector, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys};`
+        `${callbacksSource}; return {restoreUploadedVector, restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys, getUploadedMapCopies};`
     )(controller, adapter, async id => { assert.equal(id, UPLOAD.id); return UPLOAD; });
     restoreUploadedVector = callbacks.restoreUploadedVector;
     const {restoreSavedUpload, removeDeletedUpload, getUploadedLayerKeys} = callbacks;
@@ -201,6 +201,12 @@ test("uploaded polygons use ordinary vector styling, filtering and local removal
     assert.deepEqual(adapter.exportFilterState(reopened), filter);
     const thirdKey = await restoreSavedUpload({...saved, customName: "Third wetlands"}, () => true);
     assert.deepEqual(new Set(getUploadedLayerKeys(UPLOAD.id)), new Set([reopeningKey, secondKey, thirdKey]));
+    const copies = callbacks.getUploadedMapCopies().get(UPLOAD.id);
+    assert.deepEqual(copies.map(copy => copy.key), controller.snapshots().map(layer => layer.key));
+    assert.deepEqual(copies.find(copy => copy.key === secondKey), {key: secondKey, label: "Other wetlands", visible: true, canRemove: true});
+    assert.deepEqual(copies.find(copy => copy.key === thirdKey), {key: thirdKey, label: "Third wetlands", visible: true, canRemove: true});
+    const visitorCopies = callbacks.getUploadedMapCopies(key => key === secondKey).get(UPLOAD.id);
+    assert.deepEqual(visitorCopies.filter(copy => copy.canRemove).map(copy => copy.key), [secondKey]);
     controller.removeWithUndo(secondKey);
     removeDeletedUpload(UPLOAD.id);
     await controller.undoLayerRemoval();

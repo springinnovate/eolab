@@ -1,3 +1,6 @@
+/** Identify each popover independently when several distributions are displayed. */
+let nextPopover = 0;
+
 /** Create a light-dismiss dialog and the text button that anchors it to a histogram.
  * @param {Document} doc Owning document.
  * @param {string} caption Visible action.
@@ -12,6 +15,10 @@ export function createHistogramPopover(doc, caption, name) {
     trigger.setAttribute("aria-haspopup", "dialog");
     const panel = doc.createElement("div");
     panel.popover = "auto";
+    panel.id = "histogram-popover-" + ++nextPopover;
+    trigger.setAttribute("aria-controls", panel.id);
+    trigger.setAttribute("aria-expanded", "false");
+    panel.addEventListener("beforetoggle", event => trigger.setAttribute("aria-expanded", String(event.newState === "open")));
     panel.className = "histogram-popover";
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-label", name);

@@ -67,7 +67,7 @@ export function formatRangeDescription({metric, start, end}, axis, first, last) 
  * @param {{variable:string,time?:string}} selection Selected variable and exact observation when available.
  * @param {string} [start] Inclusive start of an explicit interval.
  * @param {string} [range] Statistic and dates for a calculated range replacing this observation.
- * @return {{sourceName:string,nameSuffix:string}} Name parts for the map layer and rename preview.
+ * @return {{sourceName:string,nameSuffix:string,measurement:Readonly<{variable:string,period:string}>}} Map name parts and the variable and time shown with a point reading.
  */
 export function getTemporalNameParts(item, selection, start, range) {
     const variables = item.properties["cube:variables"];
@@ -76,25 +76,29 @@ export function getTemporalNameParts(item, selection, start, range) {
     const extreme = support === "minimum" || support === "maximum" ? support : "";
     const period = observationDisplayPeriod(item.properties["eolab:time_labels"], variable);
     let timeLabel = extreme ? " (" + extreme + ")" : "";
+    let readingPeriod = "";
     if (range) {
-        timeLabel = " (" + (extreme ? extreme + ", " : "") + range + ")";
+        readingPeriod = (extreme ? extreme + ", " : "") + range;
+        timeLabel = " (" + readingPeriod + ")";
     } else if (selection.time) {
-        const prefix = extreme ? extreme + ", " : support === "accumulation" ? "total, " : support === "mean_rate" ? "mean value, " :
-            hasExclusiveEnd(period) ? "period, " : "snapshot at ";
+        const statistic = extreme || (support === "accumulation" ? "total" : support === "mean_rate" ? "mean value" :
+            hasExclusiveEnd(period) ? "period" : "snapshot");
         const date = period === "explicit" || period === "ending" ? formatExplicitInterval(start, selection.time) :
             formatCubeDate(hasExclusiveEnd(period) ? observationDate(selection.time, period) : selection.time, period);
-        timeLabel = " (" + prefix + date + ")";
+        timeLabel = " (" + statistic + (statistic === "snapshot" ? " at " : ", ") + date + ")";
+        readingPeriod = date + " · " + statistic[0].toUpperCase() + statistic.slice(1);
     }
     // Fit the editable name in the same 160 characters allowed by Rename.
     const base = [...getCubeBaseName(item)];
     const sourceName = base.length > 160 ? base.slice(0, 159).join("").trimEnd() + "…" : base.join("");
-    if (Object.keys(variables).length === 1) return {sourceName, nameSuffix: timeLabel};
+    const description = variable?.description ?? selection.variable;
+    const measurement = Object.freeze({variable: description, period: readingPeriod});
+    if (Object.keys(variables).length === 1) return {sourceName, nameSuffix: timeLabel, measurement};
     // A calculation label has 512 UTF-16 units. Keep room for a full custom name,
     // the separator, a copy number and the complete time description.
     const maxCustomNameUnits = 2 * 160;
     const maxCopyNumberUnits = (" #" + Number.MAX_SAFE_INTEGER).length;
     const limit = 512 - maxCustomNameUnits - " · ".length - maxCopyNumberUnits - timeLabel.length;
-    const description = variable?.description ?? selection.variable;
     const variableName = description.length > limit ? description.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, "") + "…" : description;
-    return {sourceName, nameSuffix: " · " + variableName + timeLabel};
+    return {sourceName, nameSuffix: " · " + variableName + timeLabel, measurement};
 }

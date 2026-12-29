@@ -37,7 +37,7 @@ export function datasetViewRestriction(item) {
  * @property {(item:Object)=>string|null} action Current add, adding, reveal or on-map state.
  * @property {(item:Object)=>Promise<void>} add Add without removing a concurrent addition.
  * @property {(item:Object)=>void} reveal Locate the retained view without changing visibility.
- * @property {(item:Object)=>void} open Open the exact Item's Catalog details.
+ * @property {(item:Object,button:HTMLButtonElement)=>void} open Inspect the exact Item and retain the return control.
  * @property {()=>boolean} available Whether this map offers Catalog actions.
  * @property {(item:Object)=>{filename:string,context:string|null,fullTitle:string}} describe Catalog display labels.
  */
@@ -46,9 +46,10 @@ export function datasetViewRestriction(item) {
  * @param {Document} doc Owning document.
  * @param {Map<string,Object>} datasets Catalog Items or their saved identities.
  * @param {SourceDatasetActions} actions Browser-provided Catalog commands.
+ * @param {Map<string,string[]>} [roles] Submitted roles grouped by Catalog identity.
  * @return {{element:HTMLElement,refresh:()=>void}} Source list and map membership refresh.
  */
-export function createSourceDatasets(doc, datasets, actions) {
+export function createSourceDatasets(doc, datasets, actions, roles) {
     const element = doc.createElement("div");
     const heading = doc.createElement("h4");
     heading.textContent = "Source datasets";
@@ -68,18 +69,20 @@ export function createSourceDatasets(doc, datasets, actions) {
         row.className = "provenance-source";
         const duplicate = rows.some(other => other.item !== item && other.filename === filename);
         const detail = !item.properties ? item.collection : duplicate ? item.collection + " / " + item.id : context;
-        const name = [filename, detail].filter(Boolean).join(" · ");
+        const uses = roles?.get(getCatalogItemKey(item));
+        const subject = uses?.length ? uses.join(", ") + " · " + filename : filename;
+        const name = [subject, detail].filter(Boolean).join(" · ");
         const title = doc.createElement("button");
         title.type = "button";
         title.className = "provenance-title";
-        title.textContent = filename;
+        title.textContent = subject;
         title.title = fullTitle;
         if (detail) {
             const caption = doc.createElement("small");
             caption.textContent = detail;
             title.append(caption);
         }
-        title.addEventListener("click", () => actions.open(item));
+        title.addEventListener("click", () => actions.open(item, title));
         const button = doc.createElement("button");
         button.type = "button";
         button.className = "provenance-map";

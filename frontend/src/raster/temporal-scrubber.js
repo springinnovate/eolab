@@ -5,6 +5,18 @@ import {TimelineRange} from "./timeline-range.js";
 /** @typedef {{key:string,label:string,visible:boolean,opacity:number,timeline?:import("./raster-viewer.js").TemporalMapTimeline|null}} TimelineLayer */
 const PLAYBACK_LOOKAHEAD = 5;
 
+/** Lead with the mapped quantity and retain the map name, date and any copy number.
+ * @param {TimelineLayer} layer Visible temporal layer in the selector.
+ * @return {string} Variable-first label with the original selection details.
+ */
+function timelineChoiceLabel(layer) {
+    const {name, variableLabel} = layer.timeline;
+    if (layer.label === variableLabel || layer.label.startsWith(variableLabel + " (")) return layer.label;
+    const prefix = name + " · " + variableLabel;
+    const source = layer.label.startsWith(prefix) ? name + layer.label.slice(prefix.length) : layer.label;
+    return variableLabel + " · " + source;
+}
+
 /** Own the map timeline, including the user's preview and the lifetime of buffered frames. */
 export class TemporalScrubber {
     /** @type {boolean} Hide both timeline controls while another display owns the map. */
@@ -67,8 +79,13 @@ export class TemporalScrubber {
             }
             this.#render();
         }, options);
+        c.options.addEventListener("click", () => {
+            this.picker.close();
+            this.#showOptions(c.settings.hidden);
+        }, options);
         c.jump.addEventListener("click", () => {
             if (!c.picker.hidden) { this.picker.close(true); return; }
+            this.#showOptions(false);
             this.pause();
             this.#render();
             const drawn = this.#drawn();
@@ -106,12 +123,17 @@ export class TemporalScrubber {
         }, options);
         root.addEventListener("keydown", event => {
             event.stopPropagation();
-            if (event.key === "Escape" && !c.picker.hidden) this.picker.close(true);
+            if (event.key !== "Escape") return;
+            if (!c.picker.hidden) this.picker.close(true);
+            else if (!c.settings.hidden) {
+                this.#showOptions(false);
+                c.options.focus();
+            }
         }, options);
         root.ownerDocument.addEventListener("pointerdown", event => {
-            // Keep the date and close buttons under the pointer until their own click fires.
-            if (!c.picker.hidden && !c.picker.contains(event.target) &&
-                !c.jump.contains(event.target) && !c.close.contains(event.target)) this.picker.close();
+            // Keep the header and date controls under the pointer until their own click fires.
+            if (!c.picker.hidden && !c.picker.contains(event.target) && !c.jump.contains(event.target) &&
+                !c.layer.contains(event.target) && !c.close.contains(event.target) && !c.options.contains(event.target)) this.picker.close();
         }, options);
         root.ownerDocument.addEventListener("visibilitychange", () => {
             if (root.ownerDocument.hidden) { this.pause(); this.#render(); }
@@ -198,6 +220,15 @@ export class TemporalScrubber {
         this.actions.openButton.hidden = true;
     }
 
+    /** Toggle the secondary controls without interrupting a playing observation.
+     * @param {boolean} visible Whether to show source details, map view, timing and saving.
+     * @return {void}
+     */
+    #showOptions(visible) {
+        this.controls.settings.hidden = !visible;
+        this.controls.options.setAttribute("aria-expanded", String(visible));
+    }
+
     /** Toggle the timeline on request and move focus to the newly visible button.
      * @param {boolean} expanded Whether to show the player or its map-corner button.
      * @return {void}
@@ -236,9 +267,10 @@ export class TemporalScrubber {
         }
         if (!this.expanded) { this.#render(); return; }
         const c = this.controls;
-        setOptions(c.layer, this.layers.map(layer => [layer.key, layer.label]));
+        setOptions(c.layer, this.layers.map(layer => [layer.key, timelineChoiceLabel(layer)]));
         c.layer.value = this.layer.key;
         c.layer.title = this.layer.label;
+        c.source.textContent = this.layer.label;
         if (next.axis && (changedAxis || this.tickWidth !== c.rail.clientWidth)) this.#ticks();
         this.#render();
     }

@@ -25,7 +25,7 @@
   .comparison-origin { flex-wrap: wrap; gap: 0 5px; }
 }
 .comparison-axes {
-  display: flex; align-items: center; gap: clamp(8px, 3cqi, 17px);
+  display: flex; flex-wrap: wrap; align-items: baseline; column-gap: clamp(8px, 3cqi, 17px);
   margin: 5px 0 0; padding-block: 4px; border-block: 1px solid var(--border-1);
 }
 .comparison-axes > div { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
@@ -35,12 +35,31 @@
   padding: 2px 4px 2px 0; font-size: var(--font-size-ui); text-decoration-style: dotted;
 }
 .comparison-choice::after { content: "▾"; padding-inline-start: 3px; font-size: .77em; }
+#vector-time-series .comparison-axes .comparison-choice {
+  display: block; text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
 .comparison-style { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0 1px; }
 .comparison-style .histogram-bar-height-scale { width: fit-content; font-size: var(--font-size-support); }
 .comparison-style[hidden], .comparison-reading[hidden] { display: none; }
 #vector-time-series-row-range-label { margin: 4px 0; font-size: var(--font-size-support); }
 #vector-time-series > #vector-time-series-results {
-  flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none;
+  /* Let the dock scroll too when wrapped axis names would crowd out the results. */
+  flex: 1 1 auto; min-height: 10rem; overflow: auto; overflow-anchor: none;
+}
+/* In a short dock, keep the field, sample count and both axes in view together. */
+#vector-time-series.compact-comparison:not([hidden]) { padding: 4px 8px; }
+#vector-time-series.compact-comparison .histogram-task-header { margin: 0; }
+.compact-comparison .comparison-origin { flex-wrap: nowrap; }
+.compact-comparison .comparison-axes { margin: 0; padding-block: 1px; }
+.compact-comparison .comparison-style { padding: 3px 0 0; }
+.compact-comparison .comparison-plot { padding-top: 3px; }
+.compact-comparison .comparison-plot-heading { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0; }
+.compact-comparison .comparison-plot-title { grid-column: 1 / -1; }
+.compact-comparison .comparison-plot-count { order: 0; }
+.compact-comparison .comparison-plot-statistics { margin: 0; }
+.compact-comparison .comparison-plot-mean-choices label { min-height: 24px; }
+#vector-time-series.compact-comparison .secondary-button {
+  min-height: 24px; padding: 2px 6px; border-radius: 2px;
 }
 .comparison-picker { width: min(19rem, calc(100vw - 16px)); }
 .comparison-picker > :is(label,strong) { display: block; font-weight: 600; }
@@ -91,9 +110,14 @@
 .comparison-find input { max-width: 16rem; }
 .comparison-find span { margin-inline-start: auto; }
 .comparison-table { overflow: auto; font-size: var(--font-size-ui); }
-.comparison-table :is(th, td) { text-align: end; padding: 5px 7px; border-color: var(--border-2); }
+.comparison-table :is(th, td) {
+  text-align: end; padding: 5px 7px; border-color: var(--border-2);
+  /* Size columns for whole words, but wrap long identifiers within half the panel. */
+  overflow-wrap: break-word; max-width: 50cqi;
+}
 .comparison-table :is(th, td):first-child { text-align: start; }
 .comparison-table :is(th, td) button {
+  max-width: 100%;
   border: 0; margin: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
 }
 .comparison-table tbody tr { cursor: pointer; }
@@ -101,7 +125,6 @@
 .comparison-table thead button { color: var(--brand-hover); }
 @container comparison (max-width: 360px) {
   .comparison-reading-actions { max-width: 12rem; }
-  .comparison-axes { gap: 8px; }
 }
 @media (pointer: coarse) {
   .comparison-choices label, .comparison-choices button, #vector-time-series .comparison-style button,

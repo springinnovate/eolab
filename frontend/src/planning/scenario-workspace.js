@@ -9,9 +9,10 @@
  * @typedef {{offset?:number,limit?:number,locate?:ParcelId|number[]}} ParcelQuery
  * @typedef {{version:string,read:(query:ParcelQuery,signal:AbortSignal)=>Promise<ParcelPage>}} ParcelSource
  * @typedef {{parcelId:ParcelId,interventionId:string}} Assignment
+ * @typedef {(name:string, finish:(position:number[]|null)=>void)=>(()=>void)|null} RequestParcelPick Request one WGS84 map click for a scenario. A cancelled request receives null.
  * @typedef {{tool:import("./api.js").PlanningRecord|null,scenarios:Scenario[],scenario:Scenario|null,
  * assignments:Map<string,Assignment>,excluded:Set<string>,page:ParcelPage,selected:ParcelRow|null,
- * choice:string|null,busy:boolean,saving:boolean,error:string,message:string}} ScenarioState
+ * choice:string|null,busy:boolean,saving:boolean,error:string,message:string,pickMessage:string}} ScenarioState
  */
 
 const PAGE_SIZE = 25;
@@ -22,20 +23,23 @@ export class ScenarioWorkspace {
      * @param {Object} options Workspace dependencies.
      * @param {import("./api.js").PlanningApiClient} options.api Scenario persistence.
      * @param {import("./scenario-view.js").ScenarioView} options.view Participant controls.
-     * @param {(layers:Object[],current:()=>boolean)=>Promise<Object[]>} options.restoreLayers Restore ordinary map layers.
+     * @param {(layers:Object[],current:()=>boolean,toolId:string)=>Promise<Object[]>} options.restoreLayers Reopen this tool’s ordinary map layers.
      * @param {(key:string,idField:string)=>ParcelSource|null} options.getSource Read live filtered parcels.
      * @param {(focus:ParcelFocus,label:string,zoom:boolean)=>()=>void} options.showLocation Present one parcel on the map.
+     * @param {RequestParcelPick} options.requestParcelPick Ask the map for one click, or receive null while the map is unavailable.
      */
-    constructor({api, view, restoreLayers, getSource, showLocation}) {
-        Object.assign(this, {api, view, restoreLayers, getSource, showLocation});
+    constructor({api, view, restoreLayers, getSource, showLocation, requestParcelPick}) {
+        Object.assign(this, {api, view, restoreLayers, getSource, showLocation, requestParcelPick});
         /** @type {ScenarioState} Original parcel and acknowledged owner-specific choices. */
         this.state = {tool:null, scenarios:[], scenario:null, assignments:new Map(), excluded:new Set(),
-            page:{rows:[],offset:0,nextOffset:null}, selected:null, choice:null, busy:false, saving:false, error:"", message:""};
+            page:{rows:[],offset:0,nextOffset:null}, selected:null, choice:null, busy:false, saving:false, error:"", message:"", pickMessage:""};
         this.key = null;
         this.version = null;
         this.active = false;
         this.abort = null;
         this.removeMarker = null;
+        /** @type {(()=>void)|null} Cancel this scenario's pending map click. */
+        this.cancelMapPick = null;
         view.bind(this);
     }
 
@@ -50,7 +54,7 @@ export class ScenarioWorkspace {
      */
     render(zoom = false) {
         const {selected, assignments, tool, excluded} = this.state;
-        this.view.render(this.state, this.dirty);
+        this.view.render(this.state, this.dirty, !!this.cancelMapPick);
         const assignment = selected && assignments.get(selected.id.value);
         const intervention = tool?.interventions.find(item => item.id === assignment?.interventionId);
         const name = intervention?.label.toLowerCase() === "unassigned" ? `Intervention “${intervention.label}”` :
@@ -78,10 +82,12 @@ export class ScenarioWorkspace {
      * @return {Promise<void>} Settled operation and rendered status.
      */
     async read(action) {
+        this.cancelMapPick?.();
         this.abort?.abort();
         const request = new AbortController();
         this.abort = request;
         this.state.busy = true;
+        this.state.pickMessage = "";
         this.state.error = "";
         this.render();
         try { await action(request.signal); }
@@ -103,7 +109,7 @@ export class ScenarioWorkspace {
         await this.read(async signal => {
             const tool = await this.api.definition(toolId, signal);
             signal.throwIfAborted();
-            const layers = await this.restoreLayers(tool.layers, () => !signal.aborted);
+            const layers = await this.restoreLayers(tool.layers, () => !signal.aborted, tool.id);
             signal.throwIfAborted();
             const parcelLayer = layers.find(layer => layer.id === tool.parcelLayerId);
             const unavailable = layers.find(layer => !layer.key);
@@ -118,6 +124,7 @@ export class ScenarioWorkspace {
 
     /** Cancel source reads and remove the temporary map selection on teardown. @return {void} */
     destroy() {
+        this.cancelMapPick?.();
         this.abort?.abort();
         this.active = false;
         this.removeMarker?.();
@@ -129,6 +136,7 @@ export class ScenarioWorkspace {
      */
     async create(name) {
         if (!name.trim() || !this.canNavigate() || !this.state.tool) return;
+        this.cancelMapPick?.();
         this.state.saving = true;
         this.state.error = "";
         this.render();
@@ -197,7 +205,7 @@ export class ScenarioWorkspace {
      * @return {void}
      */
     sourcesChanged() {
-        if (!this.active || !this.state.scenario || this.state.saving) return;
+        if ((!this.active && !this.cancelMapPick) || !this.state.scenario || this.state.saving) return;
         const source = this.getSource(this.key, this.state.tool.parcelIdField);
         const version = source?.version ?? null;
         if (version === this.version) return;
@@ -219,6 +227,30 @@ export class ScenarioWorkspace {
         });
     }
 
+    /** Request one map click for the open scenario, or cancel it without changing the selected parcel.
+     * @return {void}
+     */
+    toggleMapPick() {
+        if (this.cancelMapPick) {
+            this.cancelMapPick();
+            return;
+        }
+        const {scenario, tool, busy} = this.state;
+        if (!this.active || !scenario || busy || !this.canNavigate()) return;
+        this.state.pickMessage = "";
+        if (!this.getSource(this.key, tool.parcelIdField)) {
+            this.state.error = "The parcel layer is unavailable. Reopen the planning tool.";
+        } else {
+            this.cancelMapPick = this.requestParcelPick(scenario.name, position => {
+                this.cancelMapPick = null;
+                if (position) return this.select(position);
+                this.render();
+            });
+            this.state.error = this.cancelMapPick ? "" : "Finish editing on the map or exit Heat map mode to select a parcel.";
+        }
+        this.render();
+    }
+
     /** Select the same original parcel from the list, a map click, or a saved assignment.
      * @param {import("./api.js").ParcelId|number[]} target Typed ID or WGS84 position. @return {Promise<void>}
      */
@@ -236,7 +268,11 @@ export class ScenarioWorkspace {
         const {rows, offset} = await source.read({locate:target}, signal);
         signal.throwIfAborted();
         let row = rows[0];
-        if (!row && Array.isArray(target)) { this.state.message = "No parcel at that location."; return; }
+        if (!row && Array.isArray(target)) {
+            this.state.message = "";
+            this.state.pickMessage = "No parcel at that location.";
+            return;
+        }
         if (!row) {
             row = {id:target,properties:{},focus:null};
             this.state.excluded.add(target.value);
@@ -260,7 +296,9 @@ export class ScenarioWorkspace {
      */
     edit(choice) {
         if (this.state.saving || !this.state.selected) return;
+        this.cancelMapPick?.();
         this.state.choice = choice;
+        this.state.pickMessage = "";
         this.state.error = "";
         this.state.message = "";
         this.render();

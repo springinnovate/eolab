@@ -44,7 +44,7 @@ export class PlanningView {
         this.message = this.element("p", "", "planning-help"); this.message.setAttribute("role", "status");
         this.library = this.element("div", "", "planning-library");
         const libraryActions = this.element("div", "", "planning-actions");
-        this.create = this.button("New planning tool", () => this.callbacks.onNew());
+        this.create = this.button("New planning tool", () => this.requestEditor(null));
         this.retryLibrary = this.button("Retry loading saved tools", () => this.callbacks.onRetryLibrary());
         this.resume = this.button("Resume editing", () => this.callbacks.onResume());
         libraryActions.append(this.create, this.retryLibrary, this.resume);
@@ -60,10 +60,12 @@ export class PlanningView {
         this.create.classList.add("planning-primary");
         this.library.append(this.element("p", "Choose an area, its parcels and the actions people can assign to them. Each scenario keeps its own choices.", "planning-help"),
             libraryActions, this.element("h3", "Your planning tools"), this.tools);
+        this.navigation = this.element("nav", "", "planning-path");
+        this.navigation.setAttribute("aria-label", "Planning");
         if (onDataTools) {
             const directory = this.button("Data tools", onDataTools);
             directory.className = "task-back";
-            this.panel.append(directory);
+            this.navigation.append(directory);
         }
         this.form = this.element("form", "", "planning-form");
         this.back = this.button("Your planning tools", () => this.callbacks.onLibrary());
@@ -95,14 +97,66 @@ export class PlanningView {
         this.saveButton = this.element("button", "Save planning tool", "planning-action planning-primary"); this.saveButton.type = "submit";
         this.saveStatus = this.element("span", "", "planning-help");
         const saveActions = this.element("div", "", "planning-actions"); saveActions.append(this.saveButton, this.saveStatus);
-        const saveHelp = this.element("p", "Anyone with the scenarios link can open the latest saved tool. " +
-            "Use this browser to edit it. Participants’ scenarios stay private.", "planning-help");
-        saveHelp.id = "planning-save-help";
-        this.saveButton.setAttribute("aria-describedby", saveHelp.id);
-        this.form.append(this.back, this.field("planning-title", "Planning tool name", this.title), areaGroup, interventions, saveHelp, saveActions);
+        this.saveHelp = this.element("p", "", "planning-help");
+        this.saveHelp.id = "planning-save-help";
+        this.saveButton.setAttribute("aria-describedby", this.saveHelp.id);
+        this.form.append(this.back, this.field("planning-title", "Planning tool name", this.title), areaGroup, interventions, this.saveHelp, saveActions);
         this.form.addEventListener("submit", event => { event.preventDefault(); this.callbacks.onSave(); });
-        this.panel.append(header, this.error, this.message, this.library, this.form);
+        this.replacement = this.element("dialog", "", "planning-replacement");
+        const question = this.element("h2", "Discard unsaved changes?");
+        question.id = "planning-replace-question";
+        this.replaceMessage = this.element("p");
+        this.replaceMessage.id = "planning-replace-message";
+        this.replacement.setAttribute("aria-labelledby", question.id);
+        this.replacement.setAttribute("aria-describedby", this.replaceMessage.id);
+        this.keepEditing = this.button("Keep editing", () => {
+            this.replacement.close();
+            this.callbacks.onResume();
+            this.focusTitle();
+        });
+        this.discard = this.button("", () => {
+            const tool = this.pendingTool;
+            this.replacement.close();
+            this.openEditor(tool);
+        });
+        const decisions = this.element("div", "", "planning-actions");
+        decisions.append(this.keepEditing, this.discard);
+        this.replacement.append(question, this.replaceMessage, decisions);
+        this.replacement.addEventListener("cancel", event => {
+            event.preventDefault();
+            this.replacement.close();
+            this.resume.focus();
+        });
+        this.panel.append(this.navigation, header, this.error, this.message, this.library, this.form);
         this.openListener = () => this.callbacks.onOpen();
+    }
+
+    /** Ask before replacing the retained draft from either library entry point.
+     * @param {import("./api.js").PlanningSummary|null} tool Saved choice, or null for a new tool.
+     * @return {void}
+     */
+    requestEditor(tool) {
+        if (!this.unsavedTitle) {
+            this.openEditor(tool);
+            return;
+        }
+        this.pendingTool = tool;
+        this.replaceMessage.textContent = `You’ll lose your edits to “${this.unsavedTitle}” if you ` +
+            (tool ? `open “${tool.title}”.` : "start a new planning tool.");
+        this.discard.textContent = tool ? "Discard and open" : "Discard and start new";
+        // The inspector is hidden while a modal is open, so it cannot host the decision.
+        this.document.body.append(this.replacement);
+        this.replacement.showModal();
+        this.keepEditing.focus();
+    }
+
+    /** Open the chosen editor once there are no edits left to protect.
+     * @param {import("./api.js").PlanningSummary|null} tool Saved choice, or null for a new tool.
+     * @return {void}
+     */
+    openEditor(tool) {
+        if (tool) void this.callbacks.onLoad(tool.id);
+        else this.callbacks.onNew();
     }
 
     /** Add participant controls to the existing Planning panel.
@@ -111,6 +165,7 @@ export class PlanningView {
      */
     addScenarioView(leave) {
         this.participantView = new ScenarioView(this, leave);
+        this.navigation.append(this.participantView.back);
         return this.participantView;
     }
 
@@ -157,7 +212,8 @@ export class PlanningView {
         control.value = selected;
     }
 
-    /** Show saved-tool request feedback in the library and preserve the editor's text inputs and intervention identities.
+    /** Show library feedback and explain what saving the selected layers will share.
+     * Preserve the editor's text inputs and intervention identities across updates.
      * @param {import("./controller.js").PlanningState} state Planning-owned view state.
      * @param {Map<string,Object>} savedLayers Saved definitions retained for unavailable role labels.
      * @return {void}
@@ -166,7 +222,11 @@ export class PlanningView {
         const busy = state.saving || state.loading, draft = state.draft;
         this.panel.setAttribute("aria-busy", String(busy));
         this.library.hidden = state.page !== "library"; this.form.hidden = state.page !== "editor" || !draft;
-        if (this.participantView) this.participantView.root.hidden = state.page !== "participant";
+        if (this.participantView) {
+            const participant = state.page === "participant";
+            this.participantView.root.hidden = this.participantView.back.hidden = !participant;
+            this.panel.classList.toggle("planning-participant", participant);
+        }
         if (state.page === "participant") {
             this.error.hidden = this.message.hidden = true;
             return;
@@ -183,19 +243,25 @@ export class PlanningView {
         this.message.textContent = state.loading ? "Opening planning tool and its map layers…"
             : refreshingList ? "Loading saved planning tools…" : state.message;
         this.message.hidden = !this.message.textContent;
-        this.create.disabled = state.saving;
+        this.unsavedTitle = state.dirty ? draft.title.trim() || "New planning tool" : null;
+        this.create.disabled = busy;
         this.retryLibrary.hidden = !libraryError;
         this.retryLibrary.disabled = state.saving;
         this.resume.hidden = !draft; this.resume.disabled = busy;
         this.tools.setAttribute("aria-busy", String(libraryStatus.phase === "loading"));
         this.tools.replaceChildren(...state.library.map(tool => {
-            const button = this.button(tool.title, () => this.callbacks.onLoad(tool.id)); button.disabled = state.saving;
+            const button = this.button(tool.title, () => this.requestEditor(tool)); button.disabled = busy;
             button.setAttribute("class", "planning-tool");
             if (!this.participantView) return button;
             const row = this.element("div", "", "planning-actions");
-            const link = this.element("a", "Open scenarios");
+            const destination = state.dirty ? " in a new tab" : "";
+            const link = this.element("a", "Open scenarios" + destination);
             link.href = `/?planningTool=${encodeURIComponent(tool.id)}`;
-            link.setAttribute("aria-label", `Open scenarios for ${tool.title}`);
+            link.setAttribute("aria-label", `Open scenarios for ${tool.title}${destination}`);
+            if (state.dirty) {
+                link.target = "_blank";
+                link.rel = "noopener";
+            }
             row.append(button, link);
             return row;
         }));
@@ -214,6 +280,11 @@ export class PlanningView {
             button.disabled = busy || !choice;
         }
         const automaticIds = !!parcels?.builtInId;
+        this.saveHelp.textContent = (aoi?.builtInId || parcels?.builtInId
+            ? "Saving links the drawings you selected. Anyone with the scenarios link can open the tool and see the " +
+                "latest saved polygons, including those hidden by filters. Only the browser that created a drawing can edit it. "
+            : "Anyone with the scenarios link can open the latest saved tool. ") +
+            "Use this browser to edit the tool. Participants’ scenarios stay private.";
         this.options(this.idField, automaticIds ? [{value: parcels.builtInId, label: "Polygon ID (automatic)"}]
             : (parcels?.idFields ?? []).map(field => ({value: field.name, label: field.name})), draft.parcelIdField, "Choose a parcel ID field…");
         this.idHelp.textContent = automaticIds
@@ -253,8 +324,10 @@ export class PlanningView {
     /** Focus the newly appended intervention's name. @return {void} */
     focusLastIntervention() { [...this.interventionRows.values()].at(-1)?.input.focus(); }
 
-    /** Detach the Planning entry point and its tab's close action. @return {void} */
+    /** Dismiss any unfinished choice and detach the Planning entry point and tab actions. @return {void} */
     destroy() {
+        this.replacement.close();
+        this.replacement.remove();
         this.openButton.removeEventListener("click", this.openListener);
         this.close.removeEventListener("click", this.callbacks.onClose);
     }

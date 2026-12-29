@@ -1,5 +1,6 @@
 /** Manage browser keys and the Catalog permissions of retained items. */
 import { getCatalogItemKey } from "./catalog-item-identity.js";
+import {catalogPermission} from "./catalog-permissions.js";
 
 const sessionPath = "/api/catalog/access-session";
 let pendingChange = Promise.resolve();
@@ -24,18 +25,23 @@ export class CatalogAnalysisAccess {
     /** Describe analysis availability across every dataset used by a raster.
      * @param {Object|null} item Retained Catalog item, absent for derived or local data.
      * @param {{collection:string,id:string}[]} [contributors] Catalog identities retained with the source.
-     * @return {{available?:false,analysisRestriction?:string}} Restrictions for a model input, empty when allowed.
+     * @return {{available?:false,analysisRestriction?:string,analysisKeyRequired?:true,analysisCheckFailed?:true,analysisAccessPending?:true}} Restrictions for a model input, empty when allowed.
      */
     choice(item, contributors = []) {
+        let restriction = {};
         for (const source of item ? [item, ...contributors] : contributors) {
             const access = this.#access.has(source) ? this.#access.get(source) :
                 source === item ? item.properties?.["eolab:license-access"] : {};
-            if (!access || access.allowed?.analyze) continue;
-            const analysisRestriction = access.analyze === "disabled" ? "Analysis disabled" :
-                access.analyze === "key_required" ? "Access key required for analysis" : "Analysis unavailable";
-            return {available: false, analysisRestriction};
+            const state = catalogPermission(access, "analyze");
+            if (state === "disabled") return {available: false, analysisRestriction: "Analysis disabled"};
+            if (state === "unknown") restriction = access.pending
+                ? {available: false, analysisRestriction: "Checking access…", analysisAccessPending: true}
+                : {available: false, analysisRestriction: "Analysis unavailable", analysisCheckFailed: true};
+            if (state === "key" && !restriction.analysisRestriction) {
+                restriction = {available: false, analysisRestriction: "Access key required for analysis", analysisKeyRequired: true};
+            }
         }
-        return {};
+        return restriction;
     }
 
     /** Check newly retained dataset references without interrupting other map inputs.
@@ -71,14 +77,14 @@ export class CatalogAnalysisAccess {
     async #check(items, read) {
         const {signal} = this.#request;
         await Promise.all(items.map(async item => {
-            this.#access.set(item, {});
+            this.#access.set(item, {pending: true});
             const key = getCatalogItemKey(item);
             try {
                 if (!this.#pending.has(key)) this.#pending.set(key, read(item, signal));
                 const current = await this.#pending.get(key);
                 if (!signal.aborted) this.#access.set(item, current.properties["eolab:license-access"] ?? null);
             } catch {
-                // Keep a failed lookup unavailable until the next Catalog refresh.
+                if (!signal.aborted) this.#access.set(item, {});
             } finally {
                 if (!signal.aborted) this.#pending.delete(key);
             }
@@ -87,35 +93,39 @@ export class CatalogAnalysisAccess {
 }
 
 /**
- * Send catalog cookie changes in order across same-origin tabs or, without Web Locks, within this page.
+ * Serialize each Catalog change and its prerequisite checks across tabs, or within this page without Web Locks.
+ * @template Result
+ * @param {()=>Promise<Result>} applyChange Operation to start after preceding cookie changes have finished.
+ * @returns {Promise<Result>} Outcome of the queued operation.
+ * @throws {Error} If the operation fails.
+ */
+function queueCatalogChange(applyChange) {
+    const locks = globalThis.navigator?.locks;
+    if (locks) return locks.request("eolab-catalog-access", applyChange);
+    const change = pendingChange.then(applyChange);
+    pendingChange = change.then(() => {}, () => {});
+    return change;
+}
+
+/**
+ * Send a Catalog session change while holding the browser's write lock.
  * @param {string} path Same-origin catalog session endpoint.
  * @param {"POST"|"DELETE"} method Requested change.
  * @param {string} [block] Complete pasted key for redemption.
  * @returns {Promise<Response>} Successful response after the browser processes any cookie change.
  * @throws {Error} If the server rejects the request or cannot be reached.
  */
-function changeCatalogAccess(path, method, block) {
-    /** Apply a queued change.
-     * @returns {Promise<Response>} Successful session response.
-     * @throws {Error} If the server rejects the request or cannot be reached.
-     */
-    async function sendChange() {
-        const response = await fetch(path, {
-            method, cache: "no-store",
-            headers: {"X-EOLab-Catalog": "1", ...(block === undefined ? {} : {"Content-Type": "application/json"})},
-            body: block === undefined ? undefined : JSON.stringify({block}),
-        });
-        if (!response.ok) {
-            const error = await response.json().catch(() => null);
-            throw new Error(typeof error?.detail === "string" ? error.detail : "Couldn’t change Catalog access.");
-        }
-        return response;
+async function sendCatalogChange(path, method, block) {
+    const response = await fetch(path, {
+        method, cache: "no-store",
+        headers: {"X-EOLab-Catalog": "1", ...(block === undefined ? {} : {"Content-Type": "application/json"})},
+        body: block === undefined ? undefined : JSON.stringify({block}),
+    });
+    if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(typeof error?.detail === "string" ? error.detail : "Couldn’t change Catalog access.");
     }
-    const locks = globalThis.navigator?.locks;
-    if (locks) return locks.request("eolab-catalog-access", sendChange);
-    const change = pendingChange.then(sendChange);
-    pendingChange = change.catch(() => {});
-    return change;
+    return response;
 }
 
 /**
@@ -126,7 +136,7 @@ function changeCatalogAccess(path, method, block) {
  * @throws {Error} If the initial key exchange fails.
  */
 export async function redeemCatalogKey(block) {
-    const response = await changeCatalogAccess(sessionPath, "POST", block);
+    const response = await queueCatalogChange(() => sendCatalogChange(sessionPath, "POST", block));
     const {id:keyId} = await response.json();
     const access = await getBrowserKeyAccess().catch(() => null);
     if (!access) return {keyId, access, warning: "Key accepted. Couldn’t check which permissions this browser saved."};
@@ -141,7 +151,7 @@ export async function redeemCatalogKey(block) {
  * @throws {Error} If the request fails.
  */
 export async function rememberCatalogAccess() {
-    await changeCatalogAccess(sessionPath + "/remember", "POST");
+    await queueCatalogChange(() => sendCatalogChange(sessionPath + "/remember", "POST"));
 }
 
 /**
@@ -150,18 +160,47 @@ export async function rememberCatalogAccess() {
  * @throws {Error} If the request fails.
  */
 export async function forgetCatalogAccess() {
-    await changeCatalogAccess(sessionPath, "DELETE");
+    await queueCatalogChange(() => sendCatalogChange(sessionPath, "DELETE"));
+}
+
+/** The selected key and the permissions this browser would lose by removing it.
+ * @typedef {{key:BrowserKey, losesGroup:boolean, losesAsk:boolean}} KeyRemoval
+ */
+
+/**
+ * Identify permissions that no other active key would retain after this removal.
+ * @param {BrowserKey} key Active key under review.
+ * @param {BrowserKey[]} keys All active keys in the same permissions snapshot.
+ * @returns {KeyRemoval} The decision to display and recheck at confirmation.
+ */
+export function reviewKeyRemoval(key, keys) {
+    const remaining = keys.filter(other => other.id !== key.id);
+    return {
+        key,
+        losesGroup: key.group_name !== null && !remaining.some(other => other.group_name === key.group_name),
+        losesAsk: key.ask_enabled && !remaining.some(other => other.ask_enabled),
+    };
 }
 
 /**
- * Forget one key in this browser, leaving its other keys and all other browsers alone.
- * @param {string} keyId Public ID from this browser's active keys.
- * @returns {Promise<BrowserKeyAccess>} Remaining keys and permissions after removal.
- * @throws {Error} If the change fails or the remaining permissions cannot be read.
+ * Forget a key in this browser only if it still has the reviewed effect after earlier changes finish.
+ * @param {KeyRemoval} review Key and permission losses confirmed by the visitor.
+ * @returns {Promise<{outcome:"removed"|"missing"|"changed", access:BrowserKeyAccess}>} Current access and whether
+ * the removal succeeded, the key is no longer active or its effects need another review.
+ * @throws {Error} If checking permissions or removing the key fails.
  */
-export async function forgetBrowserKey(keyId) {
-    const response = await changeCatalogAccess(sessionPath + "/keys/" + encodeURIComponent(keyId), "DELETE");
-    return response.json();
+export function forgetBrowserKey(review) {
+    return queueCatalogChange(async () => {
+        const access = await getBrowserKeyAccess();
+        const key = access.keys.find(current => current.id === review.key.id);
+        if (!key) return {outcome: "missing", access};
+        const current = reviewKeyRemoval(key, access.keys);
+        if (current.losesGroup !== review.losesGroup || current.losesAsk !== review.losesAsk) {
+            return {outcome: "changed", access};
+        }
+        const response = await sendCatalogChange(sessionPath + "/keys/" + encodeURIComponent(key.id), "DELETE");
+        return {outcome: "removed", access: await response.json()};
+    });
 }
 
 /**

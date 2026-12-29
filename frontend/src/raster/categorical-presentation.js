@@ -15,7 +15,9 @@ import { formatRasterValue } from "./value-format.js";
  * @property {number|null} value Finite sampled value only in value state.
  * @property {string} unit Display unit of the sampled band, or empty when dimensionless or unspecified.
  * @property {string} errorMessage Failure detail only in error state.
+ * @property {string} [numberText] Exact digits of a continuous reading for separate number and unit elements.
  * @property {string} [displayValue] Complete text for a presented value, including any category label and unit.
+ * @property {Readonly<{variable:string,period:string}>} [measurement] Temporal variable and interval for the sampled observation.
  */
 
 /**
@@ -110,11 +112,12 @@ export function buildCategoricalRasterLegend(style) {
 export function presentRasterPixelSnapshot(snapshot, resolveStyle) {
     if (snapshot === null) return null;
     const samples = snapshot.samples.map((sample) => {
-        const { displayValue: _previousDisplayValue, ...result } = sample;
+        const { displayValue: _previousDisplayValue, numberText: _previousNumberText, ...result } = sample;
         if (sample.state === "value") {
             const style = resolveStyle(sample.key);
             const category = style?.categories.find((row) => row.value === sample.value);
-            const text = style === null ? sample.value : `${category?.label ?? "Unmapped"} (${formatExactRasterCode(sample.value)})`;
+            const text = style === null ? String(sample.value) : `${category?.label ?? "Unmapped"} (${formatExactRasterCode(sample.value)})`;
+            if (style === null) result.numberText = text;
             result.displayValue = formatRasterValue(text, sample.unit);
         }
         return Object.freeze(result);

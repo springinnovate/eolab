@@ -8,7 +8,7 @@ import { createSourceDatasets } from "../provenance.js";
 import { describeCompletionEstimate, describeModelProgress, describeStageCounts } from "../processing/presentation.js";
 import { renderModelResult, updateModelFileActions, describeAreaStatistic, describeSeriesCalculations } from "./result-view.js";
 import { modelSourceKey, describeModelFilter, modelSupportsArea, modelHasInput, captureModelRaster, isModelSpatialInput } from "./inputs.js";
-import { rasterChoiceLabel } from "./raster-input.js";
+import { describeRasterVisibility, rasterChoiceLabel, rasterCopyNames, rasterInputName } from "./raster-input.js";
 import { TemporalModelInputsView } from "./temporal-view.js";
 import { buildOutputNames } from "./output-names.js";
 import { getModelSetupIntegration } from "./model-setup.js";
@@ -57,6 +57,39 @@ function rasterChoicesForField(sources, selected) {
     return [...sources, {...selected, available: false}];
 }
 
+/** Show the current map names and visibility below a selected raster.
+ * @param {Object|null} source Original raster choice or the current selection.
+ * @param {Map<string,{mapNames:string[],visibleCount:number}>} [rasterCopies] Sorted map names and visibility by source.
+ * @return {string} Description of multiple views, or an empty string for a missing or single view.
+ * @throws {TypeError} If the source identity is invalid.
+ */
+function describeRasterCopies(source, rasterCopies) {
+    if (!source || source.available === false) return "";
+    const copies = rasterCopies?.get(modelSourceKey(source));
+    if (!copies || copies.mapNames.length < 2) return "";
+    return [describeRasterVisibility(copies), rasterCopyNames(source, copies.mapNames)].filter(Boolean).join(" · ");
+}
+
+/** Identify a raster in a raster-only field or alongside other kinds of area.
+ * @param {Object} source Current or previously selected raster choice.
+ * @param {Map<string,{mapNames:string[],visibleCount:number}>} [rasterCopies] Map views keyed by original source.
+ * @param {boolean} [spatial] Include the raster type and prefix its key in a mixed area selector.
+ * @return {{value:string,label:string,group:string,disabled:boolean}} Choice with visibility and access warnings.
+ * @throws {TypeError} If the raster identity is invalid.
+ */
+function rasterOption(source, rasterCopies, spatial = false) {
+    const key = modelSourceKey(source);
+    const name = rasterInputName(source, rasterCopies?.get(key)?.mapNames);
+    const type = source.kind === "uploadedRaster" ? "Raster mask" : "Raster";
+    const hidden = source.available !== false && source.visible === false;
+    return {
+        value: spatial ? `raster:${key}` : key,
+        label: rasterChoiceLabel(source, spatial ? `${name} · ${type}` : name) + (hidden ? " (hidden on map)" : ""),
+        group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
+        disabled: source.available === false,
+    };
+}
+
 /** Identify an uploaded mask even when its name is no longer available to this browser.
  * @param {Object} source Uploaded raster in the saved invocation.
  * @param {Map<string,string>} [names] Current browser-owned mask names.
@@ -64,6 +97,37 @@ function rasterChoicesForField(sources, selected) {
  */
 function savedMaskName(source, names) {
     return names?.get(source.uploadId) ?? `Mask ending in ${source.uploadId.slice(-8)} (name unavailable)`;
+}
+
+/** Group submitted raster roles beside the single link for each original Catalog dataset.
+ * @param {Object} invocation Saved definition and actual input bindings for the producing run.
+ * @return {Map<string,string[]>} Catalog identities with their roles in definition and formula order.
+ * @throws {TypeError} If a recorded Catalog reference is invalid.
+ */
+export function calculationSourceRoles(invocation) {
+    const roles = new Map();
+    /** Keep the role of each use, including multiple observations from the same dataset.
+     * @param {Object|null} source Submitted raster or omitted optional input.
+     * @param {string} label Input label or formula alias.
+     * @return {void}
+     */
+    function addRole(source, label) {
+        if (!source?.collectionId) return;
+        const key = temporalDatasetKey(source);
+        if (!roles.has(key)) roles.set(key, []);
+        roles.get(key).push(label);
+    }
+    for (const [name, input] of Object.entries(invocation.model.definition.inputs)) {
+        const value = invocation.inputs[name];
+        if (input.type === "raster_formula") {
+            for (const layer of value.layers) addRole(layer.source, "Raster " + layer.alias);
+        } else if (input.type === "raster" || input.type === "optional_raster") {
+            addRole(value, input.label);
+        } else if (value?.kind === "raster") {
+            addRole(value.source, input.label);
+        }
+    }
+    return roles;
 }
 
 /** Describe a recorded raster input in run and layer details.
@@ -123,18 +187,21 @@ export class ModelsView {
      * @param {Document} [documentContext=globalThis.document] Owning document.
      * @param {Object} [dependencies={}] Registered model presentation dependencies.
      * @param {import("../provenance.js").SourceDatasetActions} [dependencies.sourceActions] Open and add the original datasets.
-     * @param {{section:HTMLDetailsElement,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
+     * @param {(id:string)=>{element:HTMLElement,update:(sources:Map<string,Object>)=>void}} [dependencies.analysisControls] Optional permission controls for raster inputs.
+     * @param {{section:HTMLDetailsElement,name:string,keywords:string}|null} [dependencies.libraryEntry] Optional workspace tool offered outside selection-specific setup.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve descriptions from the saved model definition.
      */
-    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions} = {}) {
+    constructor(documentContext = globalThis.document, {getSetupIntegration = getModelSetupIntegration, libraryEntry = null, sourceActions, analysisControls} = {}) {
         this.sourceActions = sourceActions;
+        this.analysisControls = analysisControls;
         this.libraryEntry = libraryEntry;
         this.document = documentContext; this.listeners = []; this.runCards = new Map();
         this.getSetupIntegration = getSetupIntegration;
         this.deletionNotices = new Map(); this.waitStarted = null; this.waitTimer = null;
         this.elements = Object.fromEntries(["page", "heading", "back", "setup-heading", "close", "library", "setup", "run", "runs", "error", "feedback-home", "feedback", "recovery", "recovery-message", "submission-elapsed", "recover", "query",
             "panel", "library-items", "library-count", "library-status", "show-all-tools", "runs-list", "runs-status", "more", "refresh-runs", "clear-runs", "clear-dialog",
-            "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions"]
+            "clear-progress", "clear-error", "keep-runs", "confirm-clear", "yaml", "deletions",
+            "replace-dialog", "replace-warning", "keep-setup", "discard-setup"]
             .map(name => [name, documentContext.querySelector(`#models-${name}`)]));
         this.resumeLabel = documentContext.querySelector("#resume-model-label");
         this.selectionSource = documentContext.querySelector("#models-selected-source");
@@ -166,11 +233,9 @@ export class ModelsView {
      */
     bind(handlers) {
         this.handlers = handlers;
-        this.listeners = [...["library", "runs", "setup"].map((page, index) => [this.openers[index], "click", () => {
-            handlers.onPage(page);
-            handlers.onOpen();
-            this.focusPage(page);
-        }]),
+        this.listeners = [...["library", "runs", "setup"].map((page, index) => [this.openers[index], "click", () => this.#openPage(page)]),
+            [this.elements.setup, "focusin", () => this.#rememberSetupPosition()],
+            [this.elements.panel, "scroll", () => this.#rememberSetupPosition()],
             [this.elements.close, "click", handlers.onClose], [this.elements.query, "input", () => handlers.onQuery(this.elements.query.value)],
             [this.elements["show-all-tools"], "click", () => {
                 this.elements.query.value = "";
@@ -181,12 +246,73 @@ export class ModelsView {
             [this.elements["clear-runs"], "click", handlers.onClearRuns], [this.elements["confirm-clear"], "click", handlers.onConfirmClearRuns],
             [this.elements["keep-runs"], "click", handlers.onKeepRuns],
             [this.elements["clear-dialog"], "cancel", event => { event.preventDefault(); handlers.onKeepRuns(); }],
+            [this.elements["replace-dialog"], "cancel", event => { event.preventDefault(); handlers.onSetupDecision(false); }],
+            [this.elements["keep-setup"], "click", () => handlers.onSetupDecision(false)],
+            [this.elements["discard-setup"], "click", () => handlers.onSetupDecision(true)],
             [this.elements.more, "click", handlers.onMore], [this.elements.recover, "click", handlers.onRetry],
             [this.elements.back, "click", () => {
                 handlers.onPage(this.state.page === "setup" ? "library" : "runs");
                 this.focusPage();
             }]];
         for (const [node, event, callback] of this.listeners) node.addEventListener(event, callback);
+    }
+
+    /** Keep the last visible editor and its position with this form when the shared panel scrolls.
+     * @return {void}
+     */
+    #rememberSetupPosition() {
+        if (!this.state?.active || this.state.page !== "setup" || !this.setup) return;
+        const {panel, setup} = this.elements;
+        const bounds = panel.getBoundingClientRect();
+        if (!bounds.height) return;
+        const field = setup.contains(this.document.activeElement) ? this.document.activeElement : this.setup.position?.field;
+        const rect = field?.getBoundingClientRect();
+        const visible = rect && rect.bottom > bounds.top && rect.top < bounds.bottom;
+        this.setup.position = {scroll: panel.scrollTop, field: visible ? field : null,
+            offset: visible ? rect.top - bounds.top : 0};
+    }
+
+    /** Reposition the same editor after reflow, leaving validation and explicit focus changes alone.
+     * @return {void}
+     */
+    #restoreSetupPosition() {
+        const setup = this.setup;
+        if (!setup?.position) return;
+        const {panel} = this.elements;
+        const {scroll, field, offset} = setup.position;
+        const rect = field?.getBoundingClientRect();
+        if (!rect?.height) {
+            panel.scrollTop = scroll;
+            return;
+        }
+        const bounds = panel.getBoundingClientRect();
+        const top = Math.min(offset, bounds.height - rect.height);
+        panel.scrollTop += rect.top - bounds.top - Math.max(0, top);
+        // Wait for the navigation click to finish bubbling. The dock focuses the heading on its way up.
+        this.document.defaultView.requestAnimationFrame(() => {
+            if (this.setup === setup && this.state.active && this.state.page === "setup" &&
+                this.document.activeElement === this.elements["setup-heading"]) field.focus({preventScroll: true});
+        });
+    }
+
+    /** Navigate from the tool directory and focus the destination heading.
+     * @param {"library"|"setup"|"runs"} page Destination of the chosen command.
+     * @return {void}
+     */
+    #openPage(page) {
+        this.handlers.onPage(page);
+        this.handlers.onOpen();
+        this.focusPage(page);
+    }
+
+    /** Open the regular library with the directory's current search text.
+     * @param {string} query Text to show in the library search field.
+     * @return {void}
+     */
+    openLibrarySearch(query) {
+        this.elements.query.value = query;
+        this.handlers.onQuery(query);
+        this.#openPage("library");
     }
 
     /** Focus a visible page destination: the setup, run, library or history heading.
@@ -307,6 +433,7 @@ export class ModelsView {
         const filterHost = this.element("div", "", "models-filter-editor"); filterHost.id = `models-${name}-filter-editor`;
         vectorGroup.append(selectionCard, filterHost);
         const areaDescription = this.element("p", "", "models-help"); areaDescription.setAttribute("role", "status");
+        areaDescription.id = `models-${name}-area-description`;
         const mapHelp = this.element("p", "", "models-help");
         group.append(vectorGroup, areaDescription, mapHelp);
         if (input.type === "mask_source") group.append(this.element("p", "Flow starts from all selected polygons or positive cells together, including those hidden on the map.", "models-help"));
@@ -314,18 +441,46 @@ export class ModelsView {
             filterDescription, vectorStatus, mapFilterStatus, filterHost, areaDescription, mapHelp};
     }
 
+    /** Put the illustrated guide behind a native disclosure without hiding the setup's instructions.
+     * @param {ReturnType<typeof buildToolIntroduction>} introduction Guide for this recipe version.
+     * @return {HTMLDetailsElement} Keyboard-operable guide with the matching diagram and full description.
+     */
+    buildSetupGuide(introduction) {
+        const details = this.element("details", "", "models-guide");
+        const summary = this.element("summary", "Tool guide");
+        const book = this.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        book.setAttribute("viewBox", "0 0 20 20"); book.setAttribute("aria-hidden", "true");
+        const path = this.document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", "M10 5Q6 2 2 4V16Q6 14 10 17Q14 14 18 16V4Q14 2 10 5V17");
+        book.append(path); summary.append(book);
+        details.append(summary, introduction.root);
+        return details;
+    }
+
     /** Build the recipe introduction, inputs and parameters, retaining their DOM identities.
      * Choice parameters preserve string values and checkboxes preserve boolean values.
+     * A cleared number is null. Unfinished numeric text stays in the control and
+     * its native NaN value blocks submission until the user finishes or clears it.
      * Registered setup integrations own any specialized input controls and readiness.
      * @param {Object} draft New draft with validated recipe settings and current parameter values.
      * @return {void}
      */
     buildSetup(draft) {
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
-        const form = this.element("form", "", "models-form");
-        const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
+        const calculator = draft.model.id === "raster-calculator";
         const introduction = buildToolIntroduction(this, draft.model);
-        fields.append(introduction.root);
+        const {guide} = introduction;
+        const heading = this.elements["setup-heading"];
+        heading.replaceChildren();
+        heading.textContent = draft.model.title;
+        if (guide) heading.append(toolDiagram(this.document, guide));
+        const form = this.element("form", "", calculator ? "models-form models-calculator" : "models-form models-setup");
+        const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
+        if (!calculator) {
+            if (guide) fields.append(this.element("p", guide.brief ?? guide.output, "models-brief"), this.buildSetupGuide(introduction));
+            else fields.append(introduction.root);
+            fields.append(this.element("h3", "Inputs", "models-section"));
+        }
         const temporal = draft.temporal ? new TemporalModelInputsView({element: this.element.bind(this), field: this.field.bind(this),
             button: this.button.bind(this), options: this.options.bind(this), document: this.document}, this.handlers,
             Object.values(draft.model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type)).label) : null;
@@ -344,6 +499,7 @@ export class ModelsView {
             if (owned) inputs[name] = owned;
             else if (handler) {
                 inputs[name] = handler.buildView({element: this.element.bind(this), field: this.field.bind(this),
+                    analysisControls: this.analysisControls,
                     options: this.options.bind(this), describeFilter: describeModelFilter}, this.handlers, name, input);
                 fields.append(inputs[name].root);
             }
@@ -352,6 +508,7 @@ export class ModelsView {
         }
         if (temporal) fields.append(temporal.reductionRoot);
         const parameters = {};
+        let checks = null;
         for (const [name, parameter] of Object.entries(draft.model.parameters)) {
             if (parameter.type === "boolean") {
                 const input = this.element("input");
@@ -362,16 +519,24 @@ export class ModelsView {
                 parameters[name] = input;
                 const field = this.field("models-parameter-" + name, parameter.label, input);
                 field.classList.add("models-boolean");
-                fields.append(field);
+                if (!checks) {
+                    checks = this.element("div", "", "models-checks");
+                    fields.append(checks);
+                }
+                checks.append(field);
                 continue;
             }
+            checks = null;
             const choice = parameter.type === "choice";
             const input = this.element(choice ? "select" : parameter.type === "summary_expression" ? "textarea" : "input");
             if (choice) { input.required = true; this.options(input, parameter.choices, draft.parameters[name]); }
             else if (parameter.type === "summary_expression") { input.rows = 2; input.maxLength = 4096; input.spellcheck = false; }
             else { input.type = "number"; input.step = "any"; input.required = parameter.type !== "optional_number"; if (parameter.minimum != null) input.min = String(parameter.minimum); }
-            input.addEventListener(choice ? "change" : "input", () => this.handlers.onEdit({parameters: {...this.state.draft.parameters,
-                [name]: choice || parameter.type === "summary_expression" ? input.value : input.value === "" ? null : Number(input.value)}}));
+            input.addEventListener(choice ? "change" : "input", () => {
+                const value = input.type !== "number" ? input.value
+                    : input.value === "" && !input.validity.badInput ? null : input.valueAsNumber;
+                this.handlers.onEdit({parameters: {...this.state.draft.parameters, [name]: value}});
+            });
             parameters[name] = input;
             fields.append(this.field(`models-parameter-${name}`, `${parameter.label}${parameter.unit ? ` (${parameter.unit})` : ""}${parameter.type === "optional_number" ? " — optional" : ""}`, input));
             if (modelHasInput(draft.model, "mask_source") && parameter.type === "optional_number") fields.append(this.element("p", "Straight-line distance from the starting cells. Leave blank for no limit.", "models-help"));
@@ -381,11 +546,42 @@ export class ModelsView {
         const run = this.button(runLabel, () => {}, "models-primary"); run.type = "submit";
         const names = buildOutputNames({element: this.element.bind(this), button: this.button.bind(this)},
             draft.model, label => this.handlers.onEdit({label}));
-        fields.append(names.root, run); form.append(fields);
+        form.append(fields);
+        /** @type {{select: HTMLSelectElement, value: HTMLSpanElement}[]} Top-level fields with a wrapped native selection. */
+        const choices = [];
+        if (calculator) {
+            names.root.append(names.previews);
+            fields.append(names.root, run);
+            const details = this.element("details", "", "models-details");
+            details.append(this.element("summary", "Calculator guide"), introduction.root);
+            form.append(details);
+        } else {
+            // As in the calculator, the native selector stays in charge of focus and interaction.
+            const rows = ":scope > .models-field, :scope > :is(.models-spatial-input, .models-vector) > .models-field";
+            for (const row of fields.querySelectorAll(rows)) {
+                row.classList.add("models-input-row");
+                const select = row.querySelector("select");
+                if (!select) continue;
+                const value = this.element("span", "", "models-choice-value");
+                value.setAttribute("aria-hidden", "true");
+                row.append(value);
+                choices.push({select, value});
+            }
+            if (guide?.caution) {
+                const caution = this.element("div", "", "models-caution");
+                caution.append(this.element("h3", "Interpreting the estimates"), this.element("p", guide.caution));
+                fields.append(caution);
+            }
+            const submit = this.element("div", "", "models-submit");
+            submit.append(names.previews, run);
+            fields.append(this.element("h3", "Output", "models-section"), names.root, submit);
+        }
         form.addEventListener("submit", event => { event.preventDefault(); this.handlers.onSubmit(); });
         const details = this.recipeDetails();
         this.elements.setup.replaceChildren(form, details.root);
-        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal, introduction};
+        // Focusing the dock heading no longer scrolls a new setup back to its first input.
+        if (this.state.page === "setup") this.elements.panel.scrollTop = 0;
+        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal, introduction, choices};
     }
 
     /** Provide an inline location for the independently owned vector filter editor.
@@ -408,25 +604,25 @@ export class ModelsView {
         return {root, preview, model, run, message};
     }
 
-    /** Refresh one raster chooser, showing help only for an unresolved or copied input.
+    /** Refresh one raster chooser with its availability, map copies and original run context.
      * @param {Object} controls Stable controls for this raster input.
      * @param {{type:string,label:string}} input Declared raster input.
      * @param {{raster:Object|null,copiedFromRun:boolean}} value Selected raster and copied-run provenance.
      * @param {Object} state Controller snapshot supplying shared source choices.
      * @return {boolean} Whether an available raster is selected, or an optional input is unset.
+     * @throws {TypeError} If a raster identity is invalid.
      */
     renderRasterInput(controls, input, value, state) {
         const optional = input.type === "optional_raster";
         const sources = rasterChoicesForField(state.draft.sources, value.raster);
-        this.options(controls.source, [{value: "", label: optional ? "None" : "Choose a raster…"}, ...sources.map(source => ({value: modelSourceKey(source),
-            group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers",
-            disabled: source.available === false,
-            label: rasterChoiceLabel(source) + (source.available !== false && source.visible === false ? " (hidden on map)" : "")}))], value.raster ? modelSourceKey(value.raster) : "");
+        this.options(controls.source, [{value: "", label: optional ? "None" : "Choose a raster…"},
+            ...sources.map(source => rasterOption(source, state.draft.rasterCopies))], value.raster ? modelSourceKey(value.raster) : "");
         if (value.raster?.available === false) {
             controls.reason.textContent = value.raster.analysisRestriction ?
                 `${value.raster.analysisRestriction}. Choose another input.` : "This raster is no longer available. Choose another input.";
         } else if (value.raster) {
-            controls.reason.textContent = value.copiedFromRun ? "From the original run" : "";
+            const copies = describeRasterCopies(value.raster, state.draft.rasterCopies);
+            controls.reason.textContent = [value.copiedFromRun && "From the original run", copies].filter(Boolean).join(" · ");
         } else {
             controls.reason.textContent = optional || sources.length ? "" :
                 "Add a raster to Map layers, upload a mask or add a result from View runs.";
@@ -435,12 +631,13 @@ export class ModelsView {
         return optional && !value.raster || Boolean(value.raster) && value.raster.available !== false;
     }
 
-    /** Present ordinary spatial choices, independent of model-specific eligibility controls.
+    /** Present areas and identify raster masks by their map names before and after selection.
      * @param {Object} controls Stable controls for this spatial input.
      * @param {{type:string,label:string}} input Declared area, mask or reference input.
      * @param {Object} value This input's area, filter and selection feedback.
      * @param {Object} state Controller snapshot with source choices and result-history status.
      * @return {boolean} Whether this input has a usable area or raster mask.
+     * @throws {TypeError} If a raster identity is invalid.
      */
     renderSpatialInput(controls, input, value, state) {
         const draft = state.draft;
@@ -464,10 +661,7 @@ export class ModelsView {
         const maskRaster = value.maskRaster;
         if (usesRasterOrVector) {
             const rasters = rasterChoicesForField(draft.sources, maskRaster);
-            areaChoices.push(...rasters.map(source => ({value: `raster:${modelSourceKey(source)}`,
-                label: rasterChoiceLabel(source, `${source.label ?? "Previously selected raster"} · ${source.kind === "uploadedRaster" ? "Raster mask" : "Raster"}`) +
-                    (source.available !== false && source.visible === false ? " (hidden on map)" : ""),
-                group: source.kind === "uploadedRaster" ? "Your uploads" : source.kind === "runArtifact" ? "Completed runs" : "Map layers", disabled: source.available === false})));
+            for (const source of rasters) areaChoices.push(rasterOption(source, draft.rasterCopies, true));
         }
         let selected = value.areaMode;
         if (value.areaMode === "vector") selected = value.vectorKey ? `vector:${value.vectorKey}` : "";
@@ -482,13 +676,17 @@ export class ModelsView {
         const selectedVector = value.areaMode === "vector" ? value.vectors.find(source => source.key === value.vectorKey) : null;
         controls.sourceOrigin.textContent = selectedVector?.originLabels?.label ?? "";
         controls.sourceOrigin.hidden = !controls.sourceOrigin.textContent;
+        const needsBox = value.areaMode === "samplingArea" && !value.area;
         controls.source.setAttribute("aria-describedby", [controls.choiceHint?.id ?? "", controls.sourceOrigin.hidden ? "" : controls.sourceOrigin.id,
+            needsBox ? controls.areaDescription.id : "",
             rasterActive ? `${controls.rasterReason.id} ${controls.maskHint.id}` : ""].filter(Boolean).join(" "));
+        const maskCopies = describeRasterCopies(maskRaster, draft.rasterCopies);
         controls.rasterReason.textContent = maskRaster?.analysisRestriction ? `${maskRaster.analysisRestriction}. Choose another input.` :
-            maskRaster?.available === false ? "This raster is no longer available. Choose another input." : "";
+            maskRaster?.available === false ? "This raster is no longer available. Choose another input." :
+                maskCopies ? `${maskRaster.label} · ${maskCopies}` : "";
         const rasterReady = Boolean(maskRaster) && maskRaster.available !== false;
         controls.vectorGroup.hidden = value.areaMode !== "vector";
-        controls.mapHelp.hidden = !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
+        controls.mapHelp.hidden = needsBox || !["viewport", "samplingArea", "mapPolygons", "captured"].includes(value.areaMode);
         let capturedHelp = "Uses the original area even if you move the map.";
         if (value.capturedArea?.kind === "polygonArea") {
             capturedHelp = "Choose the drawing again if its polygons have expired.";
@@ -524,14 +722,17 @@ export class ModelsView {
         return areaReady && !value.selecting && !value.filterEditing;
     }
 
-    /** Update the available comparison and inputs without replacing the field being edited.
+    /** Refresh the setup without overwriting focused fields or unfinished numbers.
      * @param {Object} state Controller snapshot.
      * @return {void}
      */
     renderSetup(state) {
         const draft = state.draft;
         if (!draft) {
-            if (this.setup) this.elements.setup.replaceChildren();
+            if (this.setup) {
+                this.elements.setup.replaceChildren();
+                this.elements["setup-heading"].replaceChildren();
+            }
             this.setup = null;
             return;
         }
@@ -551,8 +752,13 @@ export class ModelsView {
             else if (isModelSpatialInput(input.type)) inputsReady = this.renderSpatialInput(setupControls.inputs[name], input, draft.inputs[name], state) && inputsReady;
         }
         for (const [name, input] of Object.entries(setupControls.parameters)) {
-            if (input.type === "checkbox") input.checked = draft.parameters[name];
-            else if (this.document.activeElement !== input) input.value = draft.parameters[name] ?? "";
+            const value = draft.parameters[name];
+            if (input.type === "checkbox") input.checked = value;
+            else if (this.document.activeElement !== input && !Number.isNaN(value)) input.value = value ?? "";
+        }
+        for (const {select, value} of setupControls.choices) {
+            const label = select.selectedOptions[0]?.textContent ?? "";
+            if (value.textContent !== label) value.textContent = label;
         }
         const supported = Object.values(draft.model.inputs).every(supportsModelInput);
         setupControls.run.disabled = state.submitting || Boolean(state.pending) || !inputsReady || !supported || !nameReady;
@@ -761,6 +967,7 @@ export class ModelsView {
     /** Describe the captured inputs and parameters in both run and raster details.
      * @param {Object} invocation Authorized saved model definition and effective inputs.
      * @param {Object} state Source datasets, available runs and private input names for display.
+     * @param {boolean} [state.multiline] Put formula input roles on separate lines in the inspector.
      * @return {HTMLDListElement} A new definition list for this result.
      */
     createCalculationSettings(invocation, state) {
@@ -823,7 +1030,7 @@ export class ModelsView {
             }
             const handler = getModelInputHandler(input);
             const description = handler ? handler.describe(value, input, {
-                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames,
+                describeFilter: describeModelFilter, vectorInputNames: invocation.vectorInputNames, multiline: state.multiline,
                 describeRaster: source => source.kind === "uploadedRaster" ? savedMaskName(source, state.maskNames) : describeModelRaster(source, state),
             }) :
                 input.type === "optional_raster" ? value ? describeModelRaster(value, state) : "None" :
@@ -882,8 +1089,21 @@ export class ModelsView {
         }
     }
 
-    /** Show matching tools in library order. Keep the user's collapsed topics outside
-     * search and retain focus when discovery returns equivalent recipes.
+    /** List matching library choices for the tool directory without changing the visible search.
+     * @param {Object[]} library Recipes offered on this map.
+     * @param {string} query Directory search text.
+     * @return {string[]} Names in library order, including any workspace tool.
+     */
+    findToolNames(library, query) {
+        const search = query.trim().toLowerCase();
+        const groups = groupToolChoices(library, search);
+        const names = [...groups.values()].flat().map(({model, guide}) => guide?.name ?? model.title);
+        if (this.libraryEntry?.keywords.includes(search)) names.push(this.libraryEntry.name);
+        return names;
+    }
+
+    /** Show the current query and matching tools in library order. Preserve the caret
+     * while typing, collapsed topics outside search and focus on equivalent results.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
      * @param {Object|null} [openModel=null] Recipe with an open setup in this workspace.
@@ -891,6 +1111,7 @@ export class ModelsView {
      * @return {void}
      */
     renderLibraryItems(library, query, openModel = null, selectionOnly = false) {
+        if (this.elements.query.value !== query) this.elements.query.value = query;
         const search = query.trim().toLowerCase();
         const extra = this.libraryEntry;
         const showExtra = Boolean(extra && !selectionOnly && extra.keywords.includes(search));
@@ -948,13 +1169,15 @@ export class ModelsView {
     }
 
     /** Present the selected Data tools page and keep the match count in the library.
-     * Update run history only while the Runs list is visible.
+     * Update run history while visible and before returning focus from its modal dialog.
      * Preserve keyboard focus on a run button when other runs are added or removed.
      * An offered retry remains visible and focusable while its request is in progress.
      * @param {Object} state Controller snapshot.
      * @return {void}
      */
     render(state) {
+        const resumeSetup = state.active && state.page === "setup" &&
+            (!this.state?.active || this.state.page !== "setup") && this.setup?.id === state.draft?.id;
         this.state = state;
         for (const page of ["library", "setup", "runs", "run"]) this.elements[page].hidden = state.page !== page;
         const setupTitle = state.draft?.model.title ?? "";
@@ -970,7 +1193,6 @@ export class ModelsView {
         this.elements.page.setAttribute("aria-label", {library: "Data tools", setup: setupTitle,
             runs: "View runs", run: "Run details"}[state.page]);
         this.elements["setup-heading"].hidden = state.page !== "setup";
-        this.elements["setup-heading"].textContent = setupTitle;
         const pageError = state.page === "runs" ? state.historyError : state.libraryError;
         const error = state.error || (state.page === "setup" ? "" : pageError || state.observationError) || "";
         this.elements.error.textContent = error; this.elements.error.hidden = !error;
@@ -985,8 +1207,11 @@ export class ModelsView {
         if (state.missingModels) libraryStatus = "One of this map’s data tools is unavailable.";
         this.elements["library-status"].textContent = state.loading ? "Loading data tools…" : libraryStatus;
         this.renderSetup(state); this.renderSubmissionStatus(state); this.renderRun(state);
-        if (state.active && state.page === "runs") this.renderRunHistory(state);
+        const closingClearDialog = this.elements["clear-dialog"].open && !state.clearRunsConfirmation;
+        if (state.page === "runs" && (state.active || closingClearDialog)) this.renderRunHistory(state);
         this.renderClearRunsDialog(state);
+        this.renderSetupDecision(state);
+        if (resumeSetup) this.#restoreSetupPosition();
         this.elements.yaml.hidden = !state.yaml; this.elements.yaml.textContent = state.yaml ?? "";
     }
 
@@ -1055,16 +1280,36 @@ export class ModelsView {
         this.elements["clear-runs"].disabled = Boolean(state.historyLoading || (!state.nextCursor && !state.runs.some(job => !ACTIVE_JOB_STATES.has(job.status))));
     }
 
-    /** Show the finished-run count, confirmation choices and any incomplete deletions.
-     * @param {{active:boolean,page:string,clearRunsConfirmation:import("./controller.js").FinishedRunDeletion|null}} state Current page and deletion request.
+    /** Explain what would be discarded and focus the safe choice, even when opened from outside Data tools.
+     * @param {{replacementTarget?:string,draft:Object|null}} state Proposed destination and retained inputs.
+     * @return {void}
+     */
+    renderSetupDecision({replacementTarget, draft}) {
+        const dialog = this.elements["replace-dialog"];
+        if (!replacementTarget) {
+            if (dialog.open) dialog.close();
+            return;
+        }
+        const name = draft.label.trim() || draft.model.title;
+        this.elements["replace-warning"].textContent =
+            `Opening ${replacementTarget} will discard the inputs and run name for “${name}”.`;
+        if (!dialog.open) {
+            dialog.showModal();
+            this.elements["keep-setup"].focus();
+        }
+    }
+
+    /** Show the finished-run count and deletion choices above the hidden history panel.
+     * Return focus to the available history control when the decision ends.
+     * @param {{page:string,clearRunsConfirmation:import("./controller.js").FinishedRunDeletion|null}} state Current page and deletion request.
      * @return {void}
      */
     renderClearRunsDialog(state) {
         const dialog = this.elements["clear-dialog"], confirmation = state.clearRunsConfirmation;
-        if (!confirmation || !state.active || state.page !== "runs") {
+        if (!confirmation || state.page !== "runs") {
             if (dialog.open) {
                 dialog.close();
-                if (state.active && state.page === "runs") {
+                if (state.page === "runs") {
                     const trigger = this.elements["clear-runs"];
                     (trigger.disabled ? this.elements.heading : trigger).focus();
                 }
@@ -1094,6 +1339,7 @@ export class ModelsView {
     destroy() {
         clearInterval(this.waitTimer);
         if (this.elements["clear-dialog"].open) this.elements["clear-dialog"].close();
+        if (this.elements["replace-dialog"].open) this.elements["replace-dialog"].close();
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
         for (const [node, event, callback] of this.listeners) node.removeEventListener(event, callback);
     }

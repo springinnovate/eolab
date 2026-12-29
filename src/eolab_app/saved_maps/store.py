@@ -26,6 +26,7 @@ from eolab_app.saved_maps.sharing_grants import (
 from eolab_app.saved_maps.models import (
     CreateSavedMap,
     INVALID_MAP_EDIT_LINK,
+    MapAdminRevision,
     PublishedMapSummary,
     PublishedSavedMap,
     SavedMap,
@@ -421,11 +422,12 @@ class SavedMapStore:
             )
 
     def list_published_maps(self) -> list[PublishedMapSummary]:
-        """List active and deleted maps for administration without loading documents.
+        """List active and deleted maps with the versions required for administration.
 
         Returns:
-            Map identities, revisions, deletion times and password and edit-link
-            status, ordered by title and URL name.
+            Map identities, content and private link revisions, deletion times and
+            password and link status, ordered by title and URL name. Excludes
+            documents, credentials and their digests.
 
         Raises:
             SavedMapError: If storage is unavailable.
@@ -433,6 +435,7 @@ class SavedMapStore:
         with self.transaction() as cursor:
             cursor.execute(
                 'SELECT slug, title, revision, deleted_at AS "deletedAt", '
+                'edit_link_revision AS "editLinkRevision", '
                 'workshop_password IS NOT NULL AS "passwordProtected", '
                 'edit_token_digest IS NOT NULL AS "hasEditLink" '
                 "FROM saved_maps.maps ORDER BY lower(title), slug"
@@ -476,45 +479,87 @@ class SavedMapStore:
                 (password_verifier(password), slug),
             )
 
-    def issue_edit_token(self, slug: str) -> str:
-        """Issue a new private edit token for an active map and invalidate the old one.
+    @staticmethod
+    def _lock_reviewed_map(
+        cursor: psycopg.Cursor[dict[str, Any]], slug: str, reviewed: MapAdminRevision
+    ) -> dict[str, Any]:
+        """Lock the map for an admin change only if both reviewed versions still match.
 
         Args:
-            slug: Fixed URL name of the map selected by a site administrator.
+            cursor: Transaction that will apply this change before releasing the lock.
+            slug: Fixed URL name of the selected map.
+            reviewed: Map and private link revisions shown to the administrator.
 
         Returns:
-            New token. Its digest replaces the previous digest without changing
-            the map document or revision.
+            Current revisions, deletion time and whether the map has an edit link.
 
         Raises:
-            SavedMapError: If the map is absent, deleted, or storage is unavailable.
+            SavedMapError: If the map is missing or either version changed.
         """
-        edit_token = token_hex(32)
-        with self.transaction() as cursor:
-            cursor.execute(
-                "UPDATE saved_maps.maps SET edit_token_digest=%s WHERE slug=%s AND deleted_at IS NULL",
-                (_map_edit_token_digest(edit_token), slug),
+        cursor.execute(
+            "SELECT revision, edit_link_revision, deleted_at, "
+            "edit_token_digest IS NOT NULL AS has_edit_link "
+            "FROM saved_maps.maps WHERE slug=%s FOR UPDATE",
+            (slug,),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise SavedMapError(404, "Saved map not found.")
+        if (
+            row["revision"] != reviewed.revision
+            or row["edit_link_revision"] != reviewed.editLinkRevision
+        ):
+            raise SavedMapError(
+                409,
+                "This map or its private edit link changed. No changes were made. "
+                "Refresh the map list before trying again.",
             )
-            if cursor.rowcount == 0:
-                raise SavedMapError(404, "Saved map not found.")
-        return edit_token
+        return row
 
-    def revoke_edit_token(self, slug: str) -> None:
-        """Invalidate a map's private edit link, including for a deleted map.
+    def issue_edit_token(self, slug: str, reviewed: MapAdminRevision) -> str:
+        """Issue a private edit token for the reviewed map and invalidate the previous one.
 
         Args:
             slug: Fixed URL name of the map selected by a site administrator.
+            reviewed: Versions of the map and private link the administrator reviewed.
+
+        Returns:
+            New token. Only the private link revision advances, preserving viewer sessions.
 
         Raises:
-            SavedMapError: If the map does not exist or storage is unavailable.
+            SavedMapError: If the map is missing, deleted, stale or cannot be updated.
         """
         with self.transaction() as cursor:
+            row = self._lock_reviewed_map(cursor, slug, reviewed)
+            if row["deleted_at"] is not None:
+                raise SavedMapError(404, "Saved map not found.")
+            edit_token = token_hex(32)
             cursor.execute(
-                "UPDATE saved_maps.maps SET edit_token_digest=NULL WHERE slug=%s",
+                "UPDATE saved_maps.maps SET edit_token_digest=%s, "
+                "edit_link_revision=edit_link_revision+1 WHERE slug=%s",
+                (_map_edit_token_digest(edit_token), slug),
+            )
+        return edit_token
+
+    def revoke_edit_token(self, slug: str, reviewed: MapAdminRevision) -> None:
+        """Invalidate the reviewed private link, including for a deleted map.
+
+        Args:
+            slug: Fixed URL name of the map selected by a site administrator.
+            reviewed: Versions of the map and private link the administrator reviewed.
+
+        Raises:
+            SavedMapError: If the map is missing, stale or cannot be updated.
+        """
+        with self.transaction() as cursor:
+            row = self._lock_reviewed_map(cursor, slug, reviewed)
+            if not row["has_edit_link"]:
+                return
+            cursor.execute(
+                "UPDATE saved_maps.maps SET edit_token_digest=NULL, "
+                "edit_link_revision=edit_link_revision+1 WHERE slug=%s",
                 (slug,),
             )
-            if cursor.rowcount == 0:
-                raise SavedMapError(404, "Saved map not found.")
 
     def migrate_source_revisions(
         self, slug: str, *, apply: bool = False, expected_revision: int | None = None
@@ -639,29 +684,26 @@ class SavedMapStore:
                 )
             self._set_locked_map_deleted(cursor, slug, deleted=True)
 
-    def set_map_deleted(self, slug: str, *, deleted: bool) -> None:
-        """Hide or restore a published map for a site administrator.
+    def set_map_deleted(
+        self, slug: str, reviewed: MapAdminRevision, *, deleted: bool
+    ) -> None:
+        """Hide or restore the map and private link reviewed by a site administrator.
 
         Actual state changes advance the revision so an older editor cannot save
-        over a restored map. Repeated requests for the same state do nothing.
+        over a restored map. Requesting the current state at its current versions does nothing.
         Deleted maps keep their URL reserved and still count toward site capacity.
         Referenced shared layers and their polygons are never modified.
 
         Args:
             slug: Fixed URL name of the map.
+            reviewed: Versions of the map and private link the administrator reviewed.
             deleted: True to hide the map; False to restore it.
 
         Raises:
-            SavedMapError: If the map does not exist or storage is unavailable.
+            SavedMapError: If the map is missing, stale or cannot be updated.
         """
         with self.transaction() as cursor:
-            cursor.execute(
-                "SELECT deleted_at FROM saved_maps.maps WHERE slug=%s FOR UPDATE",
-                (slug,),
-            )
-            row = cursor.fetchone()
-            if row is None:
-                raise SavedMapError(404, "Saved map not found.")
+            row = self._lock_reviewed_map(cursor, slug, reviewed)
             if (row["deleted_at"] is not None) == deleted:
                 return
             self._set_locked_map_deleted(cursor, slug, deleted=deleted)

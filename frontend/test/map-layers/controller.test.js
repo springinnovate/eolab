@@ -651,7 +651,7 @@ test("controller forwards authoritative Items to composition callbacks", async (
         leafletMap: createMap(),
         view,
         onItemZoom: item => { received.push(["zoom", item]); return true; },
-        onLayerInfo: layer => received.push(["info", layer.item]),
+        onLayerInfo: (layer, focus) => received.push(["info", layer.item, focus]),
     });
     const item = catalogItem("navigation");
     const key = getCatalogItemKey(item);
@@ -660,12 +660,13 @@ test("controller forwards authoritative Items to composition callbacks", async (
     view.handlers.onZoom(key);
     assert.equal(controller.zoomToLayer(key), true);
     assert.equal(controller.zoomToLayer("missing"), false);
-    view.handlers.onInfo(controller.snapshots()[0]);
+    const navigation = {opener: () => null, keepFocus: true};
+    view.handlers.onInfo(controller.snapshots()[0], navigation);
 
     assert.deepEqual(received, [
         ["zoom", item],
         ["zoom", item],
-        ["info", item],
+        ["info", item, navigation],
     ]);
 });
 
@@ -1149,7 +1150,7 @@ test("local layers keep their identity and survive Catalog clearing and restorat
     const record = controller.addLocal({key: "local:annotation:one", label: "Workshop"}, local);
     assert.equal(record.entry.item, null);
     view.handlers.onZoom(record.entry.key);
-    view.handlers.onInfo(controller.snapshots()[0]);
+    view.handlers.onInfo(controller.snapshots()[0], {opener: () => null, keepFocus: false});
     assert.deepEqual(information, [[null, record.entry.key]]);
     assert.equal(inspected, 0);
     view.handlers.onSourceInfo(record.entry.key);
@@ -1543,6 +1544,148 @@ test("restoring from Add data keeps focus there while a Map layers Undo can focu
     assert.deepEqual(focus.at(-1), {key, action: "remove"});
 });
 
+test("one Undo restores nonadjacent copies in order around an independent removal", async () => {
+    const {controller, adapter, view, finalized} = undoFixture();
+    for (const id of ["a","b","c","d","e"]) await controller.show(catalogItem(id), adapter);
+    const original = controller.snapshots().map(layer => layer.key);
+    const [e,d,c,b,a] = original;
+    controller.getRecord(b).state.color = "green";
+    controller.removeWithUndo(c);
+    const other = view.latestRemoval;
+    const changes = [];
+    controller.onLayersChange = layers => changes.push(layers.map(layer => layer.key));
+    assert.equal(controller.removeLayersWithUndo([b,d]), true);
+    assert.deepEqual(changes, [[e,a]]);
+    assert.equal(view.cards.length, 2);
+    await controller.undoLayerRemoval(view.latestRemoval);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [e,d,b,a]);
+    assert.equal(controller.getRecord(b).state.color, "green");
+    await controller.undoLayerRemoval(other);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), original);
+    assert.deepEqual(finalized, []);
+});
+
+test("reopening one removed key leaves the rest of the Undo batch and independent cards alone", async () => {
+    const {controller, adapter, view, finalized} = undoFixture();
+    for (const id of ["a","b","c","d"]) await controller.show(catalogItem(id), adapter);
+    const original = controller.snapshots().map(layer => layer.key);
+    const [d,c,b,a] = original;
+    controller.removeWithUndo(c);
+    const other = view.latestRemoval;
+    controller.removeLayersWithUndo([b,d]);
+    const batch = view.latestRemoval;
+    assert.equal(await controller.restorePendingLayer(b), true);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [b,a]);
+    assert.deepEqual(batch.slots.map(slot => slot.snapshot.key), [d]);
+    assert.equal(await controller.restorePendingLayer(b), false);
+    await controller.undoLayerRemoval(batch);
+    await controller.undoLayerRemoval(other);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), original);
+    assert.deepEqual(finalized, []);
+});
+
+test("a superseded reopen cannot fall through to adding a replacement", async () => {
+    const fixture = undoFixture();
+    const {controller, adapter} = fixture;
+    const item = catalogItem("a"), key = getCatalogItemKey(item);
+    await controller.show(item, adapter);
+    controller.removeWithUndo(key);
+    const waiting = Promise.withResolvers();
+    fixture.beforeRestore = () => waiting.promise;
+    const restoring = controller.restorePendingLayer(key);
+    controller.clear();
+    waiting.resolve();
+    await assert.rejects(restoring, /Could not restore/);
+    assert.deepEqual(controller.snapshots(), []);
+});
+
+test("reject a stale, duplicated or protected batch before detaching any layer", async () => {
+    const {controller, adapter, view} = undoFixture();
+    for (const id of ["a","b"]) await controller.show(catalogItem(id), adapter);
+    const [b,a] = controller.snapshots().map(layer => layer.key);
+    for (const keys of [[b,"missing"],[a,a],[]]) assert.equal(controller.removeLayersWithUndo(keys), false);
+    controller.removalBlocker = key => key === a ? "Save the geometry edit." : null;
+    assert.equal(controller.removeLayersWithUndo([b,a]), false);
+    assert.equal(controller.removeWithUndo(a), false);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [b,a]);
+    controller.removalBlocker = () => null;
+    const capture = adapter.exportSavedState;
+    adapter.exportSavedState = record => {
+        if (record.entry.key === a) throw new Error("Finish editing.");
+        return capture(record);
+    };
+    assert.equal(controller.removeLayersWithUndo([b,a]), false);
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [b,a]);
+    assert.equal(view.latestRemoval, undefined);
+});
+
+test("a batch is recoverable across the deadline and only unclaimed copies reach cleanup", async t => {
+    t.mock.timers.enable({apis:["Date","setTimeout"]});
+    const fixture = undoFixture();
+    const {controller, adapter, view, finalized} = fixture;
+    for (const id of ["a","b","c"]) await controller.show(catalogItem(id), adapter);
+    const keys = controller.snapshots().map(layer => layer.key);
+    assert.equal(controller.removeLayersWithUndo(keys, keys[1]), true);
+    assert.equal(view.cards.length, 1);
+    assert.equal(view.cards[0].label, "3 layers");
+    assert.equal(controller.snapshots().length, 0);
+    const loading = Promise.withResolvers();
+    fixture.beforeRestore = () => loading.promise;
+    t.mock.timers.tick(3999);
+    const restoring = controller.undoLayerRemoval();
+    controller.forgetUnavailableRemoval(snapshot => snapshot.key === keys[1]);
+    t.mock.timers.tick(2000);
+    loading.resolve();
+    await restoring;
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [keys[0], keys[2]]);
+    assert.deepEqual(finalized, [keys[1]]);
+    assert.deepEqual(view.cards, []);
+    const releases = [];
+    controller.onRemovalFinalized = (snapshot, pending) =>
+        releases.push([snapshot.key, pending.map(member => member.key)]);
+    controller.removeLayersWithUndo([keys[0],keys[2]]);
+    t.mock.timers.tick(4000);
+    assert.deepEqual(releases, [[keys[0],[keys[2]]],[keys[2],[]]]);
+    assert.deepEqual(view.cards, []);
+});
+
+test("failed batch members retry independently without reattaching successful copies", async () => {
+    const fixture = undoFixture();
+    const {controller, adapter, view} = fixture;
+    for (const id of ["a","b","c"]) await controller.show(catalogItem(id), adapter);
+    const keys = controller.snapshots().map(layer => layer.key);
+    controller.removeLayersWithUndo(keys);
+    let attempts = 0;
+    fixture.beforeRestore = async () => {
+        if (++attempts === 2) throw new Error("Source unavailable");
+    };
+    await controller.undoLayerRemoval();
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), [keys[0], keys[2]]);
+    assert.match(view.cards[0].error, /Source unavailable/);
+    assert.equal(view.cards[0].label, "undo b");
+    await controller.undoLayerRemoval();
+    assert.deepEqual(controller.snapshots().map(layer => layer.key), keys);
+    assert.equal(attempts, 4);
+    assert.deepEqual(view.cards, []);
+});
+
+test("reset cancels the entire pending batch including later attachments", async () => {
+    const fixture = undoFixture();
+    const {controller, adapter, view} = fixture;
+    for (const id of ["a","b"]) await controller.show(catalogItem(id), adapter);
+    const keys = controller.snapshots().map(layer => layer.key);
+    controller.removeLayersWithUndo(keys);
+    const waiting = Promise.withResolvers();
+    fixture.beforeRestore = () => waiting.promise;
+    const undo = controller.undoLayerRemoval();
+    controller.clear();
+    waiting.resolve();
+    await undo;
+    assert.deepEqual(controller.snapshots(), []);
+    assert.deepEqual(view.cards, []);
+    assert.deepEqual(fixture.finalized, keys);
+});
+
 test("each explicit removal stays undoable, including the final layer, across internal removals", async () => {
     const { controller, view, adapter } = undoFixture();
     for (const id of ["a", "b", "c"]) await controller.show(catalogItem(id), adapter);
@@ -1752,9 +1895,9 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     const end = source.indexOf("onOrderChange:", start);
     const observer = new Function("mapLegend", "layerStyleEditor", "mapFeatureHover", "savedMapViewController",
         "refreshCatalogMapAction", "annotations", "rasterSeries", "rasterVisualization", "vectorFeatureInspector",
-        "vectorFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
+        "vectorFilterControls", "modelFilterControls", "vectorFieldCalculator", "summarySampling", "models", "mapInspection",
         "temporalDatasets", "planning", "timeline", "refreshSpatialFilters", "mapInteractionTools", "rasterClips", "polygonGeometryEditor",
-        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess",
+        "uploadsDialog", "annotationSessions", "CatalogAnalysisAccess", "showInspectionKey", "inspectedRaster", "catalogPaneControls",
         `${source.slice(source.indexOf("const analysisAccess ="), source.indexOf("const temporalDatasets ="))}
         let rasterClickSelected = true, featureAnalysis = null, heatMap = null; return ({${source.slice(start, end)}}).onLayersChange;`)(
         { update: layers => calls.push(["legend", layers]) }, { refresh: () => calls.push(["style"]) },
@@ -1765,6 +1908,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         () => calls.push(["catalog"]), { observeLayerOrder: () => calls.push(["annotations-order"]) },
         { updateAvailableRasters: () => calls.push(["series"]) }, { syncVisibleLayers: () => calls.push(["raster-analysis"]) },
         { syncVisibleLayers: () => calls.push(["vector-analysis"]) }, { refresh: () => calls.push(["filter"]) },
+        { refresh: () => calls.push(["model-filter"]) },
         { refresh: () => calls.push(["fields"]) },
         { refresh: () => calls.push(["summary"]) }, { refreshMapLayers: () => calls.push(["models"]) },
         { setClickResult() {}, closeHistogram() { calls.push(["histogram-close"]); } }, () => [],
@@ -1772,7 +1916,7 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
         { setLayers: layers => timelineLayers.push(layers) },
         () => calls.push(["spatial-filters"]), { refresh: () => calls.push(["map-tools"]) },
         { syncLayerDownloads: () => calls.push(["downloads"]) }, edit,
-        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess,
+        { syncMapActions: () => calls.push(["uploads"]) }, { syncLibrary: () => calls.push(["shared-layers"]) }, CatalogAnalysisAccess, () => {}, null, {refreshLayer() {}},
     );
     const map = createMap();
     controller = new MapLayerController({ leafletMap: map, view, onLayersChange: observer,
@@ -1798,6 +1942,9 @@ test("opacity updates preserve rows and send rendering, owner persistence and co
     assert.deepEqual(ownerSaves, [[key, 0.4], [key, 0], [key, 0.75]], "annotation-style persistence hooks still run");
     assert.deepEqual(plans.map(layers => layers.find(layer => layer.layerName === "eolab:top")?.opacity), [0.4, undefined, 0.75]);
     assert.equal(controller.getLeafletLayer(key).opacity, 0.75);
+    calls.length = 0;
+    controller.reorder(key, 1);
+    assert.ok(calls.some(([name]) => name === "model-filter"), "reordering refreshes inline polygon positions");
     calls.length = 0;
     controller.setVisible(key, false);
     for (const name of ["catalog", "uploads", "shared-layers", "annotations-order", "series", "raster-analysis", "vector-analysis", "filter", "fields", "summary", "models", "planning", "downloads", "spatial-filters", "map-tools"]) {

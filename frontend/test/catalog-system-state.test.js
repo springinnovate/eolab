@@ -70,8 +70,9 @@ test("search errors point to the recovery actions that are present in the Catalo
   const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.match(markup, /id="catalog-search"/);
   assert.match(markup, /id="retry-catalog-page"[^>]*>Retry/);
-  assert.match(source, /Couldn’t search the Catalog\. Edit your search to try again\./);
-  assert.match(source, /Couldn’t load more results.*Retry/);
+  assert.match(markup, /id="retry-catalog-search"[^>]*>Retry search/);
+  assert.match(source, /Couldn’t search the Catalog\.[\s\S]*?retrySearchButton.hidden = false/);
+  assert.match(source, /Couldn’t load more results\.[\s\S]*?retryPageButton.hidden = false/);
   assert.match(source, /Search for this dataset again to check access\./);
   assert.doesNotMatch(source, /catalogSummaryElement.textContent = catalogError|load more results.*catalogError/);
 });

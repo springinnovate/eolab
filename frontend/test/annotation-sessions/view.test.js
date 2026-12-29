@@ -50,7 +50,8 @@ function setup() {
     const document = createDocument();
     const calls = [];
     const view = new AnnotationSessionsView(document, { connect: (...args) => calls.push(args), rename: (...args) => calls.push(["rename", ...args]),
-        remove: id => calls.push(["remove", id]), reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
+        recover: id => calls.push(["recover", id]), remove: id => calls.push(["remove", id]),
+        reveal: id => calls.push(["reveal", id]), addLayer: layer => calls.push(["add", layer]) });
     return { view, document, calls };
 }
 
@@ -169,6 +170,7 @@ for (const mutation of ["create", "join", "rename", "add"]) {
                 if (mutation === "rename") controller.editContributorName("local");
                 else document.querySelector(`#${mutation}-shared-annotation-layer`).dispatchEvent(new Event("click"));
                 view.layerName.input.value = "New layer"; view.code.input.value = "ABCDEFGH"; view.name.input.value = "Richard";
+                view.submit.focus();
                 view.form.dispatchEvent(new Event("submit", { cancelable: true }));
             }
             await Promise.resolve();
@@ -195,6 +197,7 @@ for (const mutation of ["create", "join", "rename", "add"]) {
             assert.equal(feedback.textContent, "Mutation unavailable");
             assert.equal(view.cancel.disabled, false);
             assert.equal(view.dialog.open, mutation !== "add");
+            if (mutation !== "add") assert.equal(document.activeElement, view.name.input);
             assert.equal(added.length, mutation === "rename" ? 1 : 0);
         });
     }
@@ -265,6 +268,15 @@ test("create and join ask for a real display name and only the relevant connecti
     view.form.dispatchEvent(new Event("submit", { cancelable: true }));
     assert.deepEqual(calls[0], ["create", "Watersheds", "Maria", null]);
     view.connected(); assert.equal(view.dialog.open, false);
+    view.open("create", "creek", "Meadow survey");
+    assert.equal(view.heading.textContent, "Invite contributors");
+    assert.equal(view.submit.textContent, "Share drawing");
+    view.layerName.input.value = "Creek survey";
+    assert.match(view.help.textContent, /Meadow survey.*Drawing layers.*Shared layers/);
+    assert.match(view.help.textContent, /saved polygons.*notes.*hidden/);
+    assert.match(view.help.textContent, /join code.*join/);
+    view.cancel.dispatchEvent(new Event("click"));
+    assert.equal(calls.length, 1, "cancel leaves the drawing personal");
     view.open("join");
     assert.equal(view.heading.textContent, "Join shared layer");
     assert.equal(view.layerName.input.disabled, true);
@@ -277,12 +289,39 @@ test("create and join ask for a real display name and only the relevant connecti
 test("failed joins retain values and pending connections cannot dismiss the dialog", () => {
     const { view } = setup(); view.open("join");
     view.name.input.value = "Rich"; view.busy(true);
+    assert.equal(view.document.activeElement, view.code.input, "Enter in a field keeps focus there");
     let prevented = false; view.dialog.oncancel({ preventDefault() { prevented = true; } });
     assert.equal(prevented, true); assert.equal(view.cancel.disabled, true);
     view.message("That name is already used"); view.busy(false);
     assert.equal(view.dialog.open, true); assert.equal(view.name.input.value, "Rich");
     assert.equal(view.status.textContent, "That name is already used");
     assert.equal(view.submit.disabled, false);
+});
+
+test("recovery offers Cancel first and explains the editable personal copy before resuming", () => {
+    const {view, document, calls} = setup();
+    view.open("recover", "id", "Wetland survey");
+    assert.match(view.heading.textContent, /Resume sharing/);
+    assert.match(view.help.textContent, /Wetland survey/);
+    assert.match(view.help.textContent, /Drawing layers/);
+    assert.match(view.help.textContent, /hidden/);
+    assert.equal(document.activeElement, view.cancel);
+    assert.ok([view.layerName, view.code, view.name].every(field => field.hidden && field.input.disabled));
+    view.dialog.requestClose();
+    assert.deepEqual(calls, []);
+    view.open("recover", "id", "Wetland survey");
+    view.form.dispatchEvent(new Event("submit", {cancelable: true}));
+    assert.deepEqual(calls, [["recover", "id"]]);
+    view.submit.focus();
+    view.busy(true);
+    view.dialog.requestClose();
+    assert.equal(view.dialog.open, true);
+    assert.equal(document.activeElement, view.heading);
+    view.busy(false);
+    view.connected();
+    view.open("join");
+    assert.equal(view.name.input.disabled, false);
+    assert.equal(view.name.hidden, false);
 });
 
 test("changing your name prefills only the name and saves to the chosen layer", () => {

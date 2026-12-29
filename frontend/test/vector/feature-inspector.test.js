@@ -271,6 +271,8 @@ test("the Feature inspector previews names and actual values before formatting t
   const rows = control("#vector-field-format-rows");
   const apply = control("#apply-vector-field-formats");
   const status = control("#vector-field-format-status");
+  const unchanged = control("#vector-field-format-unchanged");
+  const showAll = control("#vector-field-format-all");
   const area = new Intl.NumberFormat(undefined, {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(1234.56) + " ha";
   const cost = new Intl.NumberFormat(undefined, {style: "currency", currency: "USD"}).format(-18450);
   const input = "field,display_name,format,decimals,unit,currency\narea_ha,Habitat area,number,1,ha,\nannual_cost,Annual cost,currency,,,USD\ncount,,number,0,sites,\nmissing,,number,1,ha,\ncode,<b>Site code</b>,,,,\nratio,Ratio,,,,";
@@ -289,6 +291,11 @@ test("the Feature inspector previews names and actual values before formatting t
     ["code", "code", "<b>Site code</b>", "001", "001"],
     ["ratio", "ratio", "Ratio", "1.23456789", "1.23456789"],
   ]);
+  assert.equal(rows.children[3].children[4].children[0]?.textContent, "Number, 1 decimal place, ha");
+  assert.deepEqual(rows.children.map(row => row.children.filter(cell => cell.classList.contains("is-changed"))
+    .map(cell => cell.textContent)), [
+    ["Habitat area", area], ["Annual cost", cost], ["0 sites"], ["No value"], ["<b>Site code</b>"], ["Ratio"],
+  ], "Only proposed changes get emphasis, even when a missing value hides a format change");
   assert.deepEqual(formats, {});
   assert.ok(attributeValues().includes("1234.56"));
   assert.deepEqual(attributeNames().slice(1), fields);
@@ -304,9 +311,27 @@ test("the Feature inspector previews names and actual values before formatting t
   assert.equal(observed.properties.count, 0);
   assert.deepEqual(observed.properties, fixtureValues);
 
+  const oneEdit = input.replace("Ratio", "Response ratio");
+  file.files = [new File([oneEdit], "single-change.csv")];
+  file.dispatchEvent(new Event("change"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "1 field will change.");
+  assert.deepEqual(rows.children.map(row => row.children[0].textContent), ["ratio"]);
+  assert.equal(unchanged.hidden, true);
+  showAll.checked = true;
+  showAll.dispatchEvent(new Event("change"));
+  assert.equal(unchanged.hidden, false);
+  assert.deepEqual(unchanged.children.map(row => row.children[0].textContent), fields.slice(0, -1));
+  control("#cancel-vector-field-formats").click();
+  assert.equal(unchanged.children.length, 0);
+  assert.equal(formats.ratio.displayName, "Ratio");
+
   file.files = [new File(["field,display_name,format,decimals,unit,currency\narea_ha,,number,1,ha,"], "reset-names.csv")];
   file.dispatchEvent(new Event("change"));
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "6 fields will change. 5 will return to defaults.");
+  assert.equal(rows.children[1].children[2].children[0]?.textContent, "Returns to defaults");
+  assert.equal(showAll.checked, false);
   assert.deepEqual(rows.children[0].children.map(cell => cell.textContent),
     ["area_ha", "Habitat area", "area_ha", area, area]);
   control("#cancel-vector-field-formats").dispatchEvent(new Event("click"));
@@ -318,6 +343,19 @@ test("the Feature inspector previews names and actual values before formatting t
   assert.deepEqual(attributeNames().slice(1), fields);
   assert.equal(attributeValues()[1], area);
   assert.deepEqual(formats, {area_ha: {format: "number", decimals: 1, unit: "ha"}});
+
+  file.files = [new File(["field,display_name,format,decimals,unit,currency\narea_ha,,number,1,ha,"], "no-change.csv")];
+  file.dispatchEvent(new Event("change"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "No field settings will change.");
+  assert.equal(unchanged.hidden, false);
+  assert.deepEqual(unchanged.children.map(row => row.children[0].textContent), fields);
+
+  file.files = [new File(["field,display_name,format,decimals,unit,currency\narea_ha,,,,,"], "defaults.csv")];
+  file.dispatchEvent(new Event("change"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(status.textContent, "1 field will return to defaults.");
+  assert.deepEqual(rows.children.map(row => row.children[0].textContent), ["area_ha"]);
 
   const pending = Promise.withResolvers();
   file.files = [{size: input.length, arrayBuffer: () => pending.promise}];
@@ -352,7 +390,9 @@ test("a point layer opens just its own attributes and plots, and the neighboring
     return {ok: true, json: async () => ({type: "FeatureCollection", features: names.map((name, index) => ({
       type: "Feature", id: layer + "." + (index + 1), geometry: null, properties: {name, rank: index + 3},
     }))})};
-  });
+  }, {getFieldDisplay: key => key === "catalog|parcels" ? {
+    fields: ["name", "rank"], formats: {name: {displayName: "Parcel"}, rank: {displayName: "Parcel"}},
+  } : null});
   h.targets.push({...h.targets[0], sourceId: "streams", label: "Streams",
     publication: {...h.targets[0].publication, layerName: "eolab:streams"}});
   const position = {lng: 5, lat: 5};
@@ -366,6 +406,8 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   assert.equal(h.controller.selectPointLayer("catalog|parcels", {lng: 6, lat: 5}), false);
   assert.equal(h.controller.selectPointLayer("catalog|parcels", position), true);
   assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.properties.name), ["North", "South"]);
+  assert.deepEqual(h.documentContext.querySelector("#vector-feature-attributes").children.slice(2).map(cell => cell.textContent),
+    ["Parcel (name)", "North", "Parcel (rank)", "3"]);
   assert.equal(h.documentContext.querySelector("#open-vector-time-series").disabled, false);
   assert.equal(requested.length, 2);
   const original = h.sampleChanges.at(-1), points = [];
@@ -374,17 +416,28 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   const older = h.controller.inspect(inspectionEvent(30, 40, 4, 3), background);
   const newer = h.controller.inspect(inspectionEvent(50, 60, 6, 7), background);
   assert.equal(h.sampleChanges.at(-1), original, "Starting another point must keep the selected parcel values");
+  h.targets[1] = {...h.targets[1], label: "Pending streams"};
+  h.controller.syncVisibleLayers();
   delayed.pop()();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(points.at(-1).state, "loading");
+  assert.equal(points.at(-1).observations[0].layerLabel, "Pending streams");
   assert.deepEqual(h.controller.pointAttributes("streams", {lng: 6, lat: 7}, 0), [
     {name: "name", value: "Creek"}, {name: "rank", value: "3"}, {name: "Feature ID", value: "eolab:streams.1"},
   ]);
   assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), false);
+  h.targets[1] = {...h.targets[1], label: "Wetland streams"};
+  h.controller.syncVisibleLayers();
+  assert.equal(points.at(-1).state, "loading");
+  assert.equal(points.at(-1).observations[0].layerLabel, "Wetland streams");
   delayed.pop()();
   await newer;
   assert.deepEqual(points.at(-1).position, {lng: 6, lat: 7});
   assert.equal(points.at(-1).observations.length, 3);
+  assert.equal(points.at(-1).observations[2].layerLabel, "Wetland streams");
+  assert.deepEqual(h.controller.pointAttributes("catalog|parcels", {lng: 6, lat: 7}, 0).slice(0, 2), [
+    {name: "Parcel (name)", value: "North"}, {name: "Parcel (rank)", value: "3"},
+  ]);
   assert.deepEqual(h.currentObservationChanges.at(-1).properties.name, "North");
   delayed.forEach(finish => finish());
   await older;
@@ -392,6 +445,7 @@ test("a point layer opens just its own attributes and plots, and the neighboring
   assert.equal(h.controller.selectPointLayer("streams", {lng: 4, lat: 3}), false);
   assert.equal(h.controller.selectPointLayer("streams", {lng: 6, lat: 7}), true);
   assert.equal(h.currentObservationChanges.at(-1).properties.name, "Creek");
+  assert.equal(h.currentObservationChanges.at(-1).layerLabel, "Wetland streams");
   holdReads = false;
   const selected = h.sampleChanges.at(-1), previous = h.wmsHighlights.at(-1);
   await h.controller.inspect(inspectionEvent(1, 2, 3, 4), {onPointSample: sample => points.push(sample)});
@@ -424,7 +478,7 @@ test("choose a line at a junction and inspect another location without replacing
   const inspect = x => {
     const event = inspectionEvent(x, 20, x / 10, 5);
     page.begin(event.latlng, true);
-    return h.controller.inspect(event, {onPointSample: sample => page.setFeatureSample(sample)});
+    return h.controller.inspect(event, {onPointSample: (sample, options) => page.setFeatureSample(sample, options)});
   };
   await inspect(10);
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Red");
@@ -438,6 +492,14 @@ test("choose a line at a junction and inspect another location without replacing
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Blue");
   h.documentContext.querySelector("#point-analyze-layer").click();
   assert.equal(h.currentObservationChanges.at(-1).featureId, "roads.Blue");
+  const highlightCount = h.wmsHighlights.length;
+  h.targets[0] = {...h.targets[0], label: "Town roads"};
+  h.controller.syncVisibleLayers();
+  assert.equal(h.documentContext.querySelector("#point-feature-layer").textContent, "Town roads");
+  assert.equal(h.documentContext.querySelector("#point-feature-name").textContent, "Blue");
+  assert.equal(h.documentContext.querySelector("#point-analyze-layer").getAttribute("aria-label"), "Analyze 2 features in this layer · Town roads");
+  assert.match(h.documentContext.querySelector("#point-feature-results").children[0].querySelector("button").getAttribute("aria-label"), /Closest · Town roads/);
+  assert.equal(h.wmsHighlights.length, highlightCount);
   const selected = h.sampleChanges.at(-1);
   await inspect(20);
   assert.equal(h.wmsHighlights.at(-1).options.featureid, "roads.Green");
@@ -642,6 +704,7 @@ test("renaming Lasso layers refreshes active and restored status without another
       await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
     }
     const completedReads = reads;
+    assert.equal(h.selectionHistory.canUndoLasso, false, "A different copy's Lasso is not the prior edit on this layer");
     h.controller.setDetailsActive(true);
     original.label = h.targets[0].label = "Renamed parcels";
     h.controller.syncVisibleLayers();
@@ -762,13 +825,21 @@ test("empty and failed Lasso replacements never leave stale attributes in plots"
   let reads = 0;
   const h = createFixture(async () => {
     reads++;
+    if (outcome === "offline") throw new TypeError("Failed to fetch");
+    if (outcome === "gateway") return new Response("Service unavailable", {status: 502});
+    if (typeof outcome === "number") return Response.json({detail: "Draw the area again."}, {status: outcome});
     if (outcome === "error") return Response.json({detail: "This result has expired."}, {status: 410});
     if (outcome === "empty") return Response.json({matched: 0, featureIds: [], features: [], geometry: null});
     return Response.json({matched: 2, featureIds: ["1", "2"], geometry: null,
       features: [{id: "1", properties: {rank: 1}}, {id: "2", properties: {rank: 2}}]});
   });
   t.after(() => h.controller.destroy());
-  const select = () => h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal);
+  /** Submit a stroke for the current sample layer and await its published result.
+   * @param {"replace"|"add"|"remove"} [operation] How to apply the matches.
+   * @return {Promise<void>} Resolves when selection is published.
+   * @throws {Error} If the sample read fails.
+   */
+  const select = operation => h.controller.inspectSelection(h.selectionTargets[0], lassoPolygon, new AbortController().signal, operation);
   await select();
   outcome = "empty";
   await select();
@@ -791,11 +862,39 @@ test("empty and failed Lasso replacements never leave stale attributes in plots"
   assert.equal(next.disabled, true);
   previous.dispatchEvent(new Event("click"));
   assert.equal(reads, 2, "History in Features restores both selections without another read");
+  const completed = h.displays.at(-1);
+  const history = h.selectionNavigation.at(-1);
+  for (const failure of [503, "offline", "gateway", 408, 429]) {
+    outcome = failure;
+    for (const operation of ["replace", "add", "remove"]) {
+      await assert.rejects(select(operation), /Draw the area again/);
+      assert.deepEqual(h.displays.at(-1), completed);
+      assert.equal(h.sampleChanges.at(-1).state, "ready");
+      assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.featureId), ["1", "2"]);
+      assert.deepEqual(h.selectionNavigation.at(-1), history);
+    }
+  }
   outcome = "error";
   await assert.rejects(select(), /expired/);
   assert.equal(h.sampleChanges.at(-1).failedLayers, 1);
   assert.equal(h.sampleChanges.at(-1).observations.length, 0);
   assert.equal(h.displays.at(-1), null);
+  outcome = 503;
+  await assert.rejects(select(), /Draw the area again/);
+  assert.equal(h.displays.at(-1), null, "A later retry cannot revive a selection that expired");
+  h.controller.activateLasso(h.selectionTargets[0]);
+  assert.equal(h.displays.at(-1).count, 0);
+  await assert.rejects(select(), /Draw the area again/);
+  assert.equal(h.sampleChanges.at(-1).observations.length, 0, "Returning to a blank copy must not restore expired data");
+  assert.deepEqual(h.selectionHistory.lassoCounts, {});
+  for (const failure of [403, 404, 409, 422]) {
+    outcome = "ready";
+    await select();
+    outcome = failure;
+    await assert.rejects(select(), /Draw the area again/);
+    assert.equal(h.displays.at(-1), null, "An unavailable source cannot be treated as a temporary outage");
+    assert.equal(h.sampleChanges.at(-1).observations.length, 0);
+  }
   h.controller.navigateSelection("previous");
   assert.equal(h.currentObservationChanges.at(-1).featureId, "1");
   h.selectionTargets[0].selection.filter = {rules: [{field: "rank", operator: "gt", value: 5}]};
@@ -830,6 +929,182 @@ test("Lasso history distinguishes empty views and exact native membership within
     assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.featureId), ["1", lastId]);
   }
   assert.equal(h.selectionNavigation.at(-1).canPrevious, false);
+});
+
+test("Lasso switches restore each copy's own selection, undo and redo without editing history", async t => {
+  const big = "9007199254740993";
+  const batches = [["1", big], ["3"], ["4"], ["5"], ["6"]];
+  const h = createFixture(async () => {
+    const ids = batches.shift();
+    return Response.json({matched: ids.length, featureIds: ids,
+      features: ids.map(id => ({id, properties: {name: id}})),
+      geometry: {type: "FeatureCollection", features: ids.map(id => ({type: "Feature", id,
+        properties: {}, geometry: lassoPolygon}))}});
+  });
+  t.after(() => h.controller.destroy());
+  const original = h.selectionTargets[0];
+  const copy = {...original, key: "view-2"};
+  h.selectionTargets.push(copy);
+  const signal = new AbortController().signal;
+  /** Apply the next batch of native IDs to one copy.
+   * @param {{key:string, label:string, selection:Object, visible:boolean}} target Retained map layer.
+   * @param {"add"|"replace"} [operation] Membership change requested by this stroke.
+   * @return {Promise<void>} Resolves once the display and analysis sample have updated.
+   */
+  const pick = (target, operation) => h.controller.inspectSelection(target, lassoPolygon, signal, operation);
+  h.controller.activateLasso(original);
+  assert.equal(h.selectionHistory.entries.length, 0);
+  await pick(original);
+  const first = h.selectionHistory.currentId;
+  h.controller.showResult(1);
+  const sample = h.sampleChanges.at(-1);
+  const firstHistory = h.selectionHistory.entries;
+  h.controller.activateLasso(copy);
+  assert.deepEqual(h.selectionHistory.entries, firstHistory);
+  assert.equal(h.selectionHistory.canUndoLasso, false);
+  assert.equal(h.displays.at(-1).count, 0);
+  assert.equal(h.displays.at(-1).key, copy.key);
+  assert.equal(h.sampleChanges.at(-1), sample);
+  assert.equal(h.controller.selectedLassoKey, original.key);
+  await pick(copy, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, ["3"]);
+  const second = h.selectionHistory.currentId;
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[original.key]: 2, [copy.key]: 1});
+  assert.ok(Object.isFrozen(h.selectionHistory.lassoCounts));
+  h.controller.navigateLasso("previous");
+  assert.equal(h.displays.at(-1).key, copy.key);
+  assert.equal(h.displays.at(-1).count, 0);
+  assert.equal(h.selectionHistory.canUndoLasso, false);
+  const before = h.selectionHistory.entries;
+  h.controller.activateLasso(original);
+  assert.equal(h.selectionHistory.currentId, first);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, big);
+  assert.deepEqual(h.displays.at(-1).geometry.features.map(f => f.id), ["1", big]);
+  assert.equal(h.selectionHistory.canRedoLasso, false);
+  h.controller.activateLasso(copy);
+  assert.deepEqual(h.selectionHistory.entries, before);
+  assert.equal(h.selectionHistory.canRedoLasso, true);
+  h.controller.navigateLasso("next");
+  assert.equal(h.selectionHistory.currentId, second);
+  h.controller.activateLasso(original);
+  await pick(original, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, ["1", big, "4"]);
+  h.controller.navigateLasso("previous");
+  assert.equal(h.selectionHistory.currentId, first);
+  h.controller.activateLasso(copy);
+  await pick(copy, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, ["3", "5"]);
+  h.controller.activateLasso(original);
+  assert.equal(h.selectionHistory.canRedoLasso, true, "Editing another copy preserves this copy's Redo");
+  await pick(original);
+  assert.equal(h.selectionHistory.canRedoLasso, false);
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[original.key]: 1, [copy.key]: 2});
+  h.controller.resetLasso(original);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.activateLasso(copy);
+  h.controller.navigateLasso("previous");
+  assert.equal(h.selectionHistory.currentId, second);
+  h.controller.activateLasso(original);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.navigateLasso("previous");
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "6");
+  h.controller.navigateSelection(second);
+  assert.equal(h.displays.at(-1).key, copy.key);
+  assert.equal(h.controller.selectedLassoKey, copy.key);
+  assert.equal(h.selectionHistory.canRedoLasso, true);
+  assert.equal(batches.length, 0);
+  original.label = h.targets[0].label = "Renamed original";
+  h.controller.syncVisibleLayers();
+  h.controller.activateLasso(original);
+  assert.equal(h.displays.at(-1).label, original.label);
+  assert.equal(h.currentObservationChanges.at(-1).layerLabel, original.label);
+  copy.selection = {...copy.selection, filter: {rules: [{field: "name", value: "5"}]}};
+  h.controller.syncVisibleLayers();
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[original.key]: 1});
+  h.controller.activateLasso(copy);
+  assert.equal(h.displays.at(-1).count, 0);
+  copy.label = "Filtered copy";
+  h.controller.syncVisibleLayers();
+  assert.equal(h.displays.at(-1).label, copy.label);
+  h.selectionTargets.shift();
+  h.controller.syncVisibleLayers();
+  assert.deepEqual(h.selectionHistory.lassoCounts, {});
+  assert.equal(h.controller.selectedLassoKey, null);
+  assert.equal(h.displays.at(-1).key, copy.key);
+});
+
+test("Lasso on a blank copy leaves the displayed click intact through cancellation", async t => {
+  let release;
+  const h = createFixture(async url => {
+    if (url.endsWith("/lasso")) return new Promise(resolve => {
+      release = () => resolve(Response.json({matched: 0, featureIds: [], features: [], geometry: null}));
+    });
+    return Response.json({type: "FeatureCollection", features: [
+      {type: "Feature", id: "parcels.1", properties: {rank: 1}, geometry: null},
+    ]});
+  });
+  t.after(() => h.controller.destroy());
+  await h.controller.inspect(inspectionEvent(12, 24));
+  const prior = h.sampleChanges.at(-1);
+  const click = h.selectionHistory.currentId;
+  const target = h.selectionTargets[0];
+  h.controller.activateLasso(target);
+  assert.equal(h.controller.selectedLassoKey, null);
+  assert.equal(h.sampleChanges.at(-1), prior);
+  const abort = new AbortController();
+  const reading = h.controller.inspectSelection(target, lassoPolygon, abort.signal);
+  abort.abort();
+  release();
+  await assert.rejects(reading, {name:"AbortError"});
+  assert.deepEqual(h.sampleChanges.at(-1).observations, prior.observations);
+  assert.equal(h.selectionHistory.currentId, click);
+  assert.equal(h.displays.at(-1).key, target.key);
+  assert.equal(h.displays.at(-1).count, 0);
+  assert.equal(h.selectionHistory.entries.length, 1);
+  const other = {...target, key: "second"};
+  h.selectionTargets.push(other);
+  const late = h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
+  h.controller.activateLasso(other);
+  release();
+  await assert.rejects(late, {name:"AbortError"});
+  assert.equal(h.displays.at(-1).key, other.key);
+  assert.equal(h.selectionHistory.currentId, click);
+  assert.deepEqual(h.sampleChanges.at(-1).observations, prior.observations);
+});
+
+test("retained Lasso sets share the history limit and survive an unrelated filter sample", async t => {
+  let id = 0;
+  const h = createFixture(async () => {
+    const featureId = String(++id);
+    return Response.json({matched: 1, featureIds: [featureId], geometry: null,
+      features: [{id: featureId, properties: {rank: id}}]});
+  });
+  t.after(() => h.controller.destroy());
+  const first = h.selectionTargets[0];
+  const second = {...first, key: "copy"};
+  h.selectionTargets.push(second);
+  const signal = new AbortController().signal;
+  for (const target of [first, second]) {
+    h.controller.activateLasso(target);
+    await h.controller.inspectSelection(target, lassoPolygon, signal);
+  }
+  h.controller.activateLasso(first);
+  await h.controller.inspectSelection(first, null, signal);
+  const filter = h.selectionHistory.currentId;
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[first.key]: 1, [second.key]: 1});
+  h.controller.activateLasso(second);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "2");
+  h.controller.navigateSelection(filter);
+  assert.equal(h.sampleChanges.at(-1).method, "filter");
+  h.controller.activateLasso(first);
+  for (let i = 0; i < 21; ++i) await h.controller.inspectSelection(first, lassoPolygon, signal);
+  assert.equal(h.selectionHistory.entries.length, 20);
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[first.key]: 1});
+  h.controller.activateLasso(second);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.clearSelection();
+  assert.deepEqual(h.selectionHistory.lassoCounts, {});
+  assert.equal(h.selectionHistory.entries.length, 0);
 });
 
 test("invalidated Lasso history keeps earlier and later selections on their own sides", async t => {
@@ -1007,6 +1282,26 @@ test("attribute formatting is bounded and excludes the geometry field", () => {
     { name: "habitat", value: "wetland" },
     { name: "rank", value: "2" },
   ]);
+  const elapsed = {displayName: "Elapsed time", format: "number", unit: "years"};
+  assert.deepEqual(vectorFeatureAttributes({ id: "sites.65", properties: {
+    earliest: 32, latest: 40, count: 5, total: 7, id: 65, region: "West", geometry: 123,
+  } }, null, {
+    earliest: elapsed, latest: elapsed, total: {displayName: "count"}, id: {displayName: "Feature ID"},
+    region: {displayName: "Region"}, geometry: {displayName: "Region"},
+  }), [
+    { name: "Feature ID", value: "sites.65" },
+    { name: "Elapsed time (earliest)", value: "32 years" },
+    { name: "Elapsed time (latest)", value: "40 years" },
+    { name: "count", value: "5" },
+    { name: "count (total)", value: "7" },
+    { name: "Feature ID (id)", value: "65" },
+    { name: "Region", value: "West" },
+  ]);
+  const labels = vectorFeatureAttributes({properties: {first: 1, second: 2, "Time (first)": 3}}, null, {
+    first: {displayName: "Time"}, second: {displayName: "Time"},
+  }).map(field => field.name);
+  assert.equal(new Set(labels).size, 3, "A generated label must not hide a literal source field");
+  assert.equal(labels[2], "Time (first)");
 });
 
 test("identified features use a filtered WMS highlight without geometry", async () => {
@@ -1958,10 +2253,13 @@ test("paging away from a feature without bounds clears obsolete zoom failure tex
 
 test("repeated lassos change exact membership, retain the filter and undo a clear", async t => {
   const big = "9007199254740993";
-  const batches = [["2", big], ["2", "5"], ["2", "9"], ["5"], []];
+  const batches = [
+    [["2", big], 1], [["2", "5"], 1], [["2", "9"], 1], [["5"], 1], [[], 0],
+    [["7"], 0], [["7"]], [[], 0],
+  ];
   const h = createFixture(async () => {
-    const ids = batches.shift();
-    return Response.json({featureIds: ids, matched: ids.length, fullyInside: Math.min(1, ids.length),
+    const [ids, fullyInside] = batches.shift();
+    return Response.json({featureIds: ids, matched: ids.length, fullyInside,
       features: ids.map(id => ({id, properties: {name: "Road " + id}})),
       geometry: {type: "FeatureCollection", features: ids.map(id => ({type: "Feature", id,
         properties: {}, geometry: {type: "LineString", coordinates: [[0, 0], [1, 1]]}}))}});
@@ -1975,9 +2273,11 @@ test("repeated lassos change exact membership, retain the filter and undo a clea
   await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
   assert.deepEqual(h.sampleChanges.at(-1).selection.filter, {...target.selection.filter, featureIds: ["2", big, "5"]});
   assert.match(h.displays.at(-1).report, /1 added/);
+  assert.equal(h.displays.at(-1).report, "2 matched (1 fully inside) · 1 added · 1 already selected");
   await h.controller.inspectSelection(target, lassoPolygon, signal, "remove");
   assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, [big, "5"]);
   assert.deepEqual(h.displays.at(-1).geometry.features.map(f => f.id), [big, "5"]);
+  assert.equal(h.displays.at(-1).report, "2 matched (1 fully inside) · 1 removed · 1 outside selection");
   assert.equal(target.selection.filter.featureIds, undefined);
   h.controller.resetLasso(target);
   assert.equal(h.displays.at(-1).count, 0);
@@ -1989,4 +2289,10 @@ test("repeated lassos change exact membership, retain the filter and undo a clea
   assert.equal(h.displays.at(-1).report, "1 fully inside");
   await h.controller.inspectSelection(target, lassoPolygon, signal, "replace");
   assert.equal(h.displays.at(-1).report, "0 matched");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
+  assert.equal(h.displays.at(-1).report, "1 matched (0 fully inside) · 1 added");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "remove");
+  assert.equal(h.displays.at(-1).report, "1 matched · 1 removed");
+  await h.controller.inspectSelection(target, lassoPolygon, signal, "add");
+  assert.equal(h.displays.at(-1).report, "0 matched · 0 added");
 });

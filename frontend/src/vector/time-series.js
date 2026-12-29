@@ -210,6 +210,9 @@ export class VectorTimeSeriesController {
         const {signal} = this.abort;
         const element = suffix => documentContext.querySelector("#vector-time-series-" + suffix);
         this.panel = documentContext.querySelector("#vector-time-series");
+        // In the narrower comparison dock, the source and axis labels use an extra row each.
+        this.shortWindow = documentContext.defaultView?.matchMedia?.(
+            "(height < 720px), (width < 1280px) and (height < 768px)");
         this.heading = element("heading");
         this.context = element("context");
         this.source = element("source");
@@ -254,6 +257,9 @@ export class VectorTimeSeriesController {
         this.display = null;
 
         this.plotPanel = new VectorPlotPanel(documentContext, "vector-time-series", () => this.render());
+        this.shortWindow?.addEventListener("change", () => {
+            if (this.plotPanel.values.hidden) this.render();
+        }, {signal});
         this.plots = new ComparisonPlotsView({documentContext, host:this.plotPanel.plot, describeStatisticsSource,
             onSelect:(index, field) => this.#select(index, field), onZoom:() => this.#zoom()});
         this.values = new ComparisonValues(documentContext, (index, field) => this.#select(index, field), () => {
@@ -413,6 +419,7 @@ export class VectorTimeSeriesController {
 
     /**
      * Draw only the active result view. Orders and source display metadata are reused across pages.
+     * Numeric table searches match published row numbers without searching the WMS layer prefix.
      * @param {boolean} [followSelected=false] Show the page containing the current observation after an explicit jump or sort.
      * @return {void}
      */
@@ -457,6 +464,8 @@ export class VectorTimeSeriesController {
         this.fieldButton.textContent = yFields.length ? this.display.fieldLabel(yFields[0]) + (yFields.length > 1 ? " +" + (yFields.length - 1) : "") : "Choose fields";
         this.fieldButton.title = yFields.map(field => this.display.fieldLabel(field)).join(", ");
         const showPlot = this.plotPanel.values.hidden;
+        const compactPlot = showPlot && this.shortWindow?.matches;
+        this.panel.classList.toggle("compact-comparison", Boolean(compactPlot));
         this.styleRow.hidden = !showPlot;
         const canConnect = xField !== null && this.ordered.xScale === "numeric";
         if (!canConnect) this.wantConnected = false;
@@ -468,9 +477,12 @@ export class VectorTimeSeriesController {
         let ordered = this.ordered;
         const query = this.find.value.trim().toLocaleLowerCase();
         if (!showPlot && query) {
-            ordered = {...ordered, orderedRows:ordered.orderedRows.filter(({observation, sourceIndex}) =>
-                [this.labels[sourceIndex], String(observation.featureId ?? ""), observation.layerLabel]
-                    .some(value => value.toLocaleLowerCase().includes(query)))};
+            const numericQuery = /^-?\d+$/.test(query);
+            ordered = {...ordered, orderedRows:ordered.orderedRows.filter(({observation, sourceIndex}) => {
+                const id = numericQuery ? observation.publishedRowNumber ?? observation.featureId : observation.featureId;
+                return [this.labels[sourceIndex], String(id ?? ""), observation.layerLabel]
+                    .some(value => value.toLocaleLowerCase().includes(query));
+            })};
         }
         const visibleCount = ordered.orderedRows.length;
         const first = this.firstRow < visibleCount ? this.firstRow : 0;
@@ -483,7 +495,7 @@ export class VectorTimeSeriesController {
         if (showPlot) {
             this.values.clear();
             this.plots.render({plots:page.plots, observations:this.observations, xScale:page.xScale,
-                rangeCount:page.rows.length,
+                rangeCount:page.rows.length, compactPlot,
                 xLabel:xField === null ? "Feature order" : this.display.fieldLabel(xField),
                 connected:this.wantConnected, descending:direction === "descending", width:this.plotPanel.width || undefined,
                 labelFeature:(_observation, index) => this.labels[index], ...this.display});

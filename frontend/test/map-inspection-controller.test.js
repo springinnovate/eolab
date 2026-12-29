@@ -26,6 +26,7 @@ function fixture(configureDocument = () => {}) {
     const vectorTimeSeries = doc.querySelector("#vector-time-series");
     const vectorFeatureProfile = doc.querySelector("#vector-feature-profile");
     doc.querySelector("#map-inspection-context").hidden = true;
+    doc.querySelector("#catalog-item-inspector").hidden = true;
     doc.querySelector("#models-panel").hidden = true;
     doc.querySelector("#planning-panel").hidden = true;
     doc.querySelector("#settings-panel").hidden = true;
@@ -45,13 +46,15 @@ function fixture(configureDocument = () => {}) {
     const markup = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     doc.mountOpenViews(markup, "map-inspection-tabs");
     configureDocument(doc);
+    const toolRequests = [];
     const layouts = [];
     const controller = new MapInspectionController({
+        onToolRequest: () => toolRequests.push("show"),
         documentContext: doc, onLayoutChange: layout => layouts.push(layout),
     });
     doc.querySelector("#open-raster-series-dock").addEventListener("click", () => controller.showRasterSeries());
     return {
-        layouts,
+        layouts, toolRequests,
         toolActions, mapToolsButton, toolbar,
         doc,
         histogram,
@@ -93,8 +96,14 @@ test("Choose a tool is the initial home and survives background results, page vi
     assert.equal(h.toolActions.hidden, false);
     h.minimizeButton.dispatchEvent(new Event("click"));
     assert.equal(h.expandButton.hidden, false);
+    assert.equal(h.doc.querySelector("#folded-tool-name").textContent, "Choose a tool");
     h.expandButton.dispatchEvent(new Event("click"));
     assert.equal(h.toolActions.hidden, false);
+    h.controller.showHistogram();
+    h.minimizeButton.click();
+    assert.equal(h.doc.querySelector("#folded-tool-name").textContent, "Raster histogram");
+    h.expandButton.click();
+    assert.equal(h.controller.activeTool, "histogram");
     h.controller.destroy();
 });
 
@@ -250,6 +259,74 @@ test("an empty toolbar can collapse and restore with focus on its visible button
     assert.equal(h.panels.hidden, true);
     assert.equal(h.doc.activeElement, h.minimizeButton);
     h.controller.destroy();
+});
+
+test("Find a tool offers first-use Data tools results alongside matching commands and renamed setups", async t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    const input = h.doc.querySelector("#find-tool"), match = h.doc.querySelector("#open-matching-data-tools");
+    const status = h.doc.querySelector("#no-matching-tools"), title = h.doc.querySelector("#matching-data-tools-name");
+    const settings = h.doc.querySelector("#open-settings"), resume = h.doc.querySelector("#resume-model-setup");
+    settings.textContent = "Settings";
+    resume.hidden = true;
+    h.toolActions.querySelectorAll = () => [settings, resume];
+    const opened = [];
+    h.controller.setDataToolSearch(async query => ["calculator", "Raster calculator"].includes(query)
+        ? ["Raster calculator"] : [], query => opened.push(query));
+    for (const query of ["calculator", "Raster calculator"]) {
+        input.value = query;
+        input.dispatchEvent(new Event("input"));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(status.hidden, true);
+        assert.equal(match.hidden, false);
+        assert.equal(title.textContent, "Raster calculator");
+        assert.equal(settings.classList.contains("outside-search"), true);
+        match.click();
+        resume.hidden = false;
+        resume.textContent = "Resume tool setup · Forest changes";
+    }
+    assert.deepEqual(opened, ["calculator", "Raster calculator"]);
+    for (const [query, command] of [["settings", settings], ["forest", resume]]) {
+        input.value = query;
+        await h.controller.filterCommands();
+        assert.equal(command.classList.contains("outside-search"), false);
+        assert.equal(status.hidden, true);
+        assert.equal(match.hidden, true);
+    }
+    assert.deepEqual(h.toolRequests, []);
+});
+
+test("Find a tool ignores superseded results and distinguishes failed discovery from no matches", async t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    const input = h.doc.querySelector("#find-tool"), match = h.doc.querySelector("#open-matching-data-tools");
+    const status = h.doc.querySelector("#no-matching-tools");
+    const pending = Promise.withResolvers();
+    h.controller.setDataToolSearch(async query => {
+        if (query === "earlier") return pending.promise;
+        if (query === "offline") throw new Error("Service unavailable");
+        return query === "raster" ? ["Raster calculator", "Clip a raster"] : [];
+    }, assert.fail);
+    input.value = "earlier";
+    const search = h.controller.filterCommands();
+    assert.doesNotMatch(status.textContent, /No matching tools/);
+    input.value = "nothing installed";
+    await h.controller.filterCommands();
+    pending.resolve(["Late tool"]);
+    await search;
+    assert.equal(status.hidden, false);
+    assert.equal(status.textContent, "No matching tools");
+    assert.equal(match.hidden, true);
+    input.value = "offline";
+    await h.controller.filterCommands();
+    assert.equal(status.hidden, false);
+    assert.match(status.textContent, /Data tools/);
+    input.value = "raster";
+    await h.controller.filterCommands();
+    assert.equal(h.doc.querySelector("#matching-data-tools-name").textContent, "2 matching tools");
+    assert.equal(match.hidden, false);
+    h.controller.showToolActions();
+    assert.equal(match.hidden, true);
 });
 
 test("Choose a tool focuses a command directly without opening a submenu", () => {
@@ -517,6 +594,28 @@ test("distributions remain reachable before a click and after empty or failed ar
     h.controller.destroy();
 });
 
+test("Open views lists a named workspace inspection without replacing the histogram or reopening the dock", t => {
+    const h = fixture();
+    t.after(() => h.controller.destroy());
+    h.controller.showHistogram();
+    const details = h.doc.querySelector("#map-inspection-tab-details");
+    h.controller.setDetailsTitle("Canopy");
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.equal(details.textContent, "Canopy");
+    assert.equal(h.doc.querySelector("#open-panels-count").textContent, "2");
+    const requests = h.toolRequests.length;
+    h.doc.querySelector("#expand-inspection").click();
+    assert.equal(h.toolRequests.length, requests + 1, "expansion makes room for the histogram");
+    h.minimizeButton.click();
+    h.controller.setDetailsTitle("Renamed");
+    assert.equal(details.textContent, "Renamed");
+    assert.equal(h.controller.minimized, true);
+    h.controller.setDetailsTitle(null);
+    assert.ok(details.hidden);
+    assert.equal(h.doc.querySelector("#open-panels-count").textContent, "1");
+    assert.equal(h.controller.activeTool, "histogram");
+});
+
 test("Open views lists only opened work and restores the original layer editor", t => {
     const h = fixture();
     t.after(() => h.controller.destroy());
@@ -529,7 +628,7 @@ test("Open views lists only opened work and restores the original layer editor",
     h.controller.showHistogram();
     h.controller.showHistogram();
     assert.equal(count.textContent, "2", "Reopening the histogram keeps a single panel");
-    assert.equal(toggle.getAttribute("aria-label"), "Panels 2");
+    assert.equal(toggle.getAttribute("aria-label"), "Open views (2)");
     assert.equal(h.doc.querySelector("#histogram-open").hidden, false);
     assert.equal(popup.hidden, true);
     toggle.click();
@@ -732,6 +831,65 @@ test("Back reopens the retained statistics panel and explicit Close returns to i
     h.controller.hideRasterSeries();
     assert.equal(statistics.hidden, true);
     assert.equal(h.histogram.getAttribute("data-map-inspection-active"), "true");
+    h.controller.destroy();
+});
+
+test("a hidden dock pauses Raster statistics and restores only the retained, unminimized tool", () => {
+    let notifyResize;
+    let width = 360;
+    const h = fixture(doc => {
+        doc.querySelector("#map-inspection").getBoundingClientRect = () => ({width});
+        doc.defaultView.ResizeObserver = class {
+            /** @param {ResizeObserverCallback} callback Capture changes to the dock's layout. */
+            constructor(callback) { notifyResize = callback; }
+            /** @return {void} Layout changes are delivered explicitly. */
+            observe() {}
+            /** @return {void} No native observations to release. */
+            disconnect() {}
+        };
+    });
+    const activity = [];
+    h.controller.subscribeActiveTool(tool => activity.push(tool));
+    h.controller.showRasterSeries();
+    width = 0;
+    notifyResize();
+    assert.deepEqual(activity, ["home", "raster-series", null], "Add data must pause new calculations");
+    assert.equal(h.controller.activeTool, "raster-series");
+    assert.equal(h.doc.querySelector("#raster-series").hidden, false, "the sample stays open");
+    const late = [];
+    h.controller.subscribeActiveTool(tool => late.push(tool));
+    notifyResize();
+    width = 480;
+    notifyResize();
+    assert.deepEqual(late, [null, "raster-series"]);
+    h.minimizeButton.click();
+    width = 0;
+    notifyResize();
+    width = 360;
+    notifyResize();
+    assert.deepEqual(late, [null, "raster-series", null], "closing Catalog respects Hide panel");
+    h.controller.destroy();
+});
+
+test("a histogram link reveals the same plot without reactivating its selection or overriding Hide panel", () => {
+    const h = fixture();
+    let width = 360;
+    h.root.getBoundingClientRect = () => ({width});
+    h.controller.onToolRequest = () => { width = 360; };
+    const visible = [], linked = [];
+    h.controller.subscribeActiveTool(tool => visible.push(tool));
+    h.controller.subscribeActiveTool(tool => linked.push(tool), {includeHidden: true});
+    h.controller.showHistogram(2);
+    width = 0;
+    h.controller.syncVisibility();
+    h.controller.revealSelectedTool();
+    assert.deepEqual(visible, ["home", "histogram", null, "histogram"]);
+    assert.deepEqual(linked, ["home", "histogram"], "keep the existing button and its keyboard focus");
+    h.minimizeButton.click();
+    width = 0;
+    h.controller.revealSelectedTool();
+    assert.equal(width, 0);
+    assert.equal(linked.at(-1), null);
     h.controller.destroy();
 });
 
@@ -1357,6 +1515,8 @@ test("a box click opens the loading histogram over another task and Back returns
         mapPointerActions: {histogramBox: true}, visitorAvailability: {rasterValues: false},
         isCanonicalWgs84Position, rasterSeries: {usesMapSamplingBox: true},
         latestHistogramPresentation: {state: "loading"},
+        inspectedRaster: {key: "rain", label: "Rain", hidden: false},
+        updateRasterSeriesArea() {},
         rasterVisualization: {exploreAt: () => {
             h.controller.showHistogram(null, {activate: false});
             return true;
@@ -1367,6 +1527,16 @@ test("a box click opens the loading histogram over another task and Back returns
         ${handler}
         return exploreMap;`)(...Object.values(dependencies));
     const back = h.doc.querySelector("#map-task-back");
+    h.controller.showPlanning();
+    const picks = [];
+    dependencies.mapPointerActions.pickParcel = position => picks.push(position);
+    exploreMap({latlng: {lat: 22, lng: 78}});
+    assert.deepEqual(picks, [[78, 22]]);
+    assert.equal(h.controller.activeTool, "planning");
+    delete dependencies.mapPointerActions.pickParcel;
+    exploreMap({latlng: {lat: 23, lng: 79}});
+    assert.equal(h.controller.activeTool, "histogram");
+    assert.equal(picks.length, 1);
     h.controller.showFilter("Counties");
     for (const hidden of [false, true]) {
         if (hidden) h.minimizeButton.click();
@@ -1383,6 +1553,16 @@ test("a box click opens the loading histogram over another task and Back returns
     h.controller.showRasterSeries();
     exploreMap({latlng: {lat: 24, lng: 80}});
     assert.equal(h.controller.activeTool, "raster-series", "placing the statistics box must keep its calculation active");
+    h.controller.showHistogram();
+    dependencies.rasterVisualization.exploreAt = () => false;
+    dependencies.rasterVisualization.selectSamplingBox = () => null;
+    dependencies.inspectedRaster.hidden = true;
+    exploreMap({latlng: {lat: 24, lng: 80}});
+    assert.equal(h.controller.activeTool, "histogram", "Keep Show layer reachable when no raster can be sampled");
+    dependencies.inspectedRaster.hidden = false;
+    exploreMap({latlng: {lat: 24, lng: 80}});
+    assert.equal(h.histogram.hidden, true, "Without a recoverable hidden copy, close the empty result");
+    assert.equal(h.controller.activeTool, "raster-series");
     h.controller.destroy();
 });
 
@@ -1394,6 +1574,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     const composition = main.slice(main.indexOf("    let activeSamplingTool ="),
         main.indexOf("    const calculationRequests ="));
     const modes = [], selectedAreas = [];
+    let histogramActive;
     let boxVisible = true;
     const viewer = {
         useHistogramBox: () => true,
@@ -1404,7 +1585,8 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
         "leafletMap", "visitorAvailability", "mapInteractionTools", "rasterVisualization", "latestHistogramPresentation",
         "readLocalVectorInput", "releasePolygonSamplingArea", "annotations", "processingApi",
         `${composition}\nreturn [presentSamplingContext, histogramAreaPicker];`)(h.doc,
-        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox)}, h.controller,
+        {setSamplingAreaContext: (context, placingBox) => view.setAreaContext(context, placingBox),
+            setHistogramActive: active => { histogramActive = active; }}, h.controller,
         HistogramAreaPicker, {on() {}}, {histogramBox: true}, {restoreMode: mode => modes.push(mode)}, viewer, {},
         readLocalVectorInput, () => {}, {exportVectorLayer: () => ({features: [
             {id: "east", geometry: {type: "Polygon", coordinates: [[[4, 0], [5, 0], [5, 1], [4, 0]]]}},
@@ -1413,11 +1595,13 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     view.setSampleWindowSize(200, 14000);
     view.setSamplingAreaMode("wholeRaster", "Whole raster");
     h.controller.inspectAreaHistogram(false);
+    assert.equal(histogramActive, false);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-placement-controls"));
     assert.equal(view.mapBoxControls.hidden, false);
     assert.equal(view.isSamplingBoxSelected(), false, "opening placement does not commit an area");
     view.setSamplingAreaMode("selectedArea", "Sampling box");
     h.controller.showHistogram(1);
+    assert.equal(histogramActive, true);
     assert.equal(editor.parentElement, h.doc.querySelector("#histogram-result-controls"));
     assert.equal(boxVisible, true);
     h.mapToolsButton.click();
@@ -1428,8 +1612,10 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     assert.equal(boxVisible, true);
     h.minimizeButton.click();
     assert.equal(boxVisible, false);
+    assert.equal(histogramActive, false);
     h.expandButton.click();
     assert.equal(boxVisible, true);
+    assert.equal(histogramActive, true);
     presentContext("raster-series", {source: "Temperature", scope: "Reference polygons", usesSamplingBox: false});
     h.controller.showRasterSeries();
     assert.equal(editor.parentElement, h.doc.querySelector("#raster-series-box-controls"));
@@ -1451,6 +1637,7 @@ test("one sidebar editor follows the active sampling task and keeps each task's 
     const selection = {itemId: "counties", filter: {featureIds: ["3", "11"]}};
     picker.setChoices([{key: "counties", label: "Counties", count: 2, read: async () => selection}]);
     await picker.openPolygons("counties");
+    assert.equal(histogramActive, true, "a polygon histogram stays active with no sampling box");
     assert.equal(modes.at(-1), "pan");
     assert.equal(boxVisible, false);
     assert.deepEqual(selectedAreas, [{selection, label: "Counties · 2 polygons combined"}]);
@@ -1492,8 +1679,15 @@ test("Planning retains its place while ordinary layer filters are edited", () =>
 
 test("Data tools keeps the open setup reachable across View runs and another editor", () => {
     const h = fixture(), models = h.doc.querySelector("#models-panel"), tab = h.doc.querySelector("#map-inspection-tab-models");
+    const title = h.doc.querySelector("#models-setup-heading");
+    title.hidden = true;
     let resumed = false;
-    const setup = {key: "setup:1", label: "Clip a raster", detail: "Unfinished setup · Rainfall", restore: () => { resumed = true; }};
+    const setup = {key: "setup:1", label: "Clip a raster", detail: "Unfinished setup · Rainfall",
+        available: () => true, restore: () => {
+            resumed = true;
+            title.hidden = false;
+            h.controller.setToolPage("models", setup, setup);
+        }};
     h.controller.setToolPage("models", {key: "runs", label: "Runs", available: () => true, restore: () => {}}, setup);
     h.controller.showModels();
     assert.equal(tab.textContent, "Clip a raster");
@@ -1519,6 +1713,10 @@ test("Data tools keeps the open setup reachable across View runs and another edi
     tab.focus();
     h.controller.hideFilter();
     assert.equal(h.doc.activeElement, tab, "focus stays on the surviving tab");
+    h.controller.showToolActions();
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(h.controller.activeTool, "models");
+    assert.ok(h.doc.activeElement === title, "Back returns focus to the setup heading in the dock header");
     h.controller.destroy();
 });
 

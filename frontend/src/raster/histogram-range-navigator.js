@@ -165,7 +165,10 @@ export class HistogramRangeNavigator {
         actions.append(this.reset, done);
         this.rangePanel.append(heading);
         if (axis) this.rangePanel.append(ticks);
-        this.rangePanel.append(fields, actions);
+        const hint = doc.createElement("p");
+        hint.className = "histogram-range-hint";
+        hint.textContent = "The plot updates as you edit. The sample stays the same.";
+        this.rangePanel.append(fields, hint, actions);
         this.status = doc.createElement("p");
         this.status.className = "histogram-range-status";
         this.status.setAttribute("role", "status");
@@ -174,12 +177,15 @@ export class HistogramRangeNavigator {
             const toggle = doc.createElement("button");
             toggle.type = "button";
             toggle.className = "histogram-text-action histogram-zoom-toggle";
-            toggle.textContent = "Hide zoom controls";
-            toggle.setAttribute("aria-expanded", "true");
+            this.track.hidden = true;
+            toggle.textContent = "Zoom";
+            toggle.setAttribute("aria-label", "Zoom controls");
+            this.track.id = this.rangePanel.id + "-track";
+            toggle.setAttribute("aria-controls", this.track.id);
+            toggle.setAttribute("aria-expanded", "false");
             toggle.addEventListener("click", () => {
                 this.track.hidden = !this.track.hidden;
                 toggle.setAttribute("aria-expanded", String(!this.track.hidden));
-                toggle.textContent = this.track.hidden ? "Show zoom controls" : "Hide zoom controls";
             });
             this.root.append(ticks, this.rangePanel, this.status, toggle);
         }

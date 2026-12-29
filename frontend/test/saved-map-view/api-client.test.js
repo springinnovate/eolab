@@ -29,6 +29,9 @@ test("one-layer links exchange only shareable settings with the same-site servic
   assert.ok(calls.every(({options}) => options.credentials === "same-origin" && options.redirect === "error"));
   await assert.rejects(client.getLinkedLayer("incomplete"), /full link/);
   await assert.rejects(client.createLayerLink({uploadId: id}), /catalog layer or a drawing/);
+  const bound = {...layer, workspaceBinding: "survey:parcels"};
+  await assert.rejects(client.createLayerLink(bound));
+  await assert.rejects(client.create({...mapFields, view: {...view, layers: [bound]}}));
   await assert.rejects(client.createLayerLink({...layer, filter: {rules: [{operator: "intersects", layerId: id}]}}), /Publish map/);
   assert.equal(calls.length, 2);
 });

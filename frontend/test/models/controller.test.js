@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { ModelsView } from "../../src/models/view.js";
+import { ModelsView, calculationSourceRoles } from "../../src/models/view.js";
+import { createSourceDatasets, loadSourceDatasets } from "../../src/provenance.js";
 import { CatalogAnalysisAccess } from "../../src/catalog-access-client.js";
+import { createAnalysisAccessControls } from "../../src/catalog-result-key.js";
 import { SummaryControlDocument, SUMMARY_MARKUP } from "../../test-support/processing/summary-document.js";
 import { ModelsController } from "../../src/models/controller.js";
 import { getModelInputHandler } from "../../src/models/input-handlers.js";
@@ -62,6 +64,87 @@ test("a tool recommendation opens the available version for editing and rechecks
     assert.equal(h.controller.state.draft.model.version, model.version);
     recipes.splice(recipes.indexOf(model), 1);
     await assert.rejects(h.controller.openRecipeVersion(model.id, model.version), /unavailable/);
+    assert.deepEqual(h.submitted, []);
+});
+
+test("changing tools asks before losing a named formula, including when returning from another view", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const nextVersion = {...model, version: "2.0.0", definitionSha256: "b".repeat(64)};
+    const recipes = [model, clipModel, nextVersion];
+    const h = fixture({discoverModels: async () => recipes}, view);
+    t.after(() => h.controller.destroy());
+    await h.controller.openRecipeVersion(clipModel.id, clipModel.version);
+    await h.controller.openRecipeVersion(model.id, model.version);
+    const setup = view.setup;
+    setup.label.value = "Heat exposure in Gabon";
+    setup.label.dispatchEvent(new Event("input"));
+    setup.parameters.summary.value = "mean(a)";
+    setup.parameters.summary.dispatchEvent(new Event("input"));
+    await h.controller.openRecipeVersion(model.id, model.version);
+    assert.equal(view.setup.label.value, "Heat exposure in Gabon");
+    assert.equal(view.setup.parameters.summary.value, "mean(a)");
+    await h.controller.openRecipeVersion(clipModel.id, clipModel.version);
+    assert.equal(view.setup.label.value, "Heat exposure in Gabon");
+    const dialog = view.elements["replace-dialog"];
+    assert.equal(dialog.open, true);
+    assert.equal(view.document.activeElement, view.elements["keep-setup"]);
+    assert.match(view.elements["replace-warning"].textContent, /Heat exposure in Gabon/);
+    assert.ok(view.elements["replace-warning"].textContent.includes(clipModel.title));
+    dialog.dispatchEvent(new Event("cancel", {cancelable: true}));
+    assert.equal(dialog.open, false);
+    view.elements.close.click();
+    await h.controller.openRecipeVersion(model.id, model.version);
+    assert.equal(view.setup.parameters.summary.value, "mean(a)");
+    await h.controller.openRecipeVersion(model.id, nextVersion.version);
+    assert.match(view.elements["replace-warning"].textContent, /2\.0\.0/);
+    view.elements["keep-setup"].click();
+    assert.equal(h.controller.state.draft.model.version, model.version);
+    await h.controller.showRun(job().jobId);
+    view.run.duplicate.click();
+    assert.equal(dialog.open, true);
+    view.elements["keep-setup"].click();
+    h.controller.navigate("library");
+    const clip = view.elements["library-items"].querySelectorAll("button")
+        .find(button => button.getAttribute("aria-label") === clipModel.title);
+    clip.click();
+    assert.equal(dialog.open, true);
+    assert.equal(view.setup.parameters.summary.value, "mean(a)");
+    view.elements["discard-setup"].click();
+    assert.equal(dialog.open, false);
+    assert.equal(h.controller.state.draft.model.id, clipModel.id);
+    assert.equal(view.document.activeElement, view.elements["setup-heading"]);
+    assert.deepEqual(h.submitted, []);
+});
+
+test("an earlier recommendation cannot replace a later edit, tool choice or restricted target", async t => {
+    const view = new ModelsView(new SummaryControlDocument());
+    const recipes = [model, clipModel];
+    const h = fixture({discoverModels: async () => recipes}, view);
+    t.after(() => h.controller.destroy());
+    await h.controller.openRecipeVersion(model.id, model.version);
+    let release;
+    h.api.discoverModels = () => new Promise(resolve => { release = resolve; });
+    const stale = h.controller.openRecipeVersion(clipModel.id, clipModel.version);
+    view.setup.parameters.summary.value = "mean(";
+    view.setup.parameters.summary.dispatchEvent(new Event("input"));
+    release(recipes);
+    await stale;
+    assert.equal(h.controller.state.draft.model.id, model.id);
+    assert.equal(view.setup.parameters.summary.value, "mean(");
+    const first = h.controller.openRecipeVersion(clipModel.id, clipModel.version);
+    const last = h.controller.openRecipeVersion(model.id, model.version);
+    release(recipes);
+    await Promise.all([first, last]);
+    assert.equal(view.setup.parameters.summary.value, "mean(");
+    assert.ok(!view.elements["replace-dialog"].open);
+    const switching = h.controller.openRecipeVersion(clipModel.id, clipModel.version);
+    release(recipes);
+    await switching;
+    assert.equal(view.elements["replace-dialog"].open, true);
+    h.controller.setAllowedModelIds([model.id]);
+    assert.equal(view.elements["replace-dialog"].open, false);
+    view.elements["discard-setup"].click();
+    assert.equal(view.setup.parameters.summary.value, "mean(");
     assert.deepEqual(h.submitted, []);
 });
 
@@ -280,6 +363,21 @@ test("Models navigation retains an unfinished setup and focuses actual model and
         assert.equal(setup.label.value, "My unfinished analysis");
         assert.equal(setup.parameters.summary.value, "mean(a)");
     }
+    const {panel} = view.elements;
+    doc.defaultView.requestAnimationFrame = queueMicrotask;
+    panel.getBoundingClientRect = () => ({top: 20, bottom: 380, height: 360});
+    let labelTop = 440;
+    setup.label.getBoundingClientRect = () => ({top: labelTop - panel.scrollTop, height: 28, bottom: labelTop - panel.scrollTop + 28});
+    panel.scrollTop = 200;
+    setup.label.focus();
+    view.elements.setup.dispatchEvent(new Event("focusin"));
+    openers.runs.click();
+    panel.scrollTop = 0;
+    openers.setup.click();
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 200, "Resume restores the setup independently of View runs");
+    assert.equal(doc.activeElement, setup.label);
+
     openers.library.click();
     view.elements["library-items"].querySelector("button").click();
     assert.equal(view.setup.label.value, "My unfinished analysis", "Choosing an open tool resumes its inputs");
@@ -296,16 +394,40 @@ test("Models navigation retains an unfinished setup and focuses actual model and
     assert.equal(h.tabContext.label, saved.label);
     assert.equal(view.run.title.tabIndex, -1);
     const runVisit = h.tabContext.page;
+    panel.scrollTop = 5;
+    labelTop += 48; // Narrower panel wraps the instructions above the run name.
     setupVisit.restore();
+    view.elements["setup-heading"].focus();
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 248, "Open views restores the field at its earlier offset");
+    assert.equal(doc.activeElement, setup.label);
     assert.equal(h.controller.state.draft, draft);
     assert.equal(view.setup, setup);
     assert.equal(draft.label, "My unfinished analysis");
     assert.equal(draft.parameters.summary, "mean(a)");
+
+    openers.library.click();
+    openers.setup.click();
+    setup.parameters.summary.focus();
+    await Promise.resolve();
+    assert.equal(doc.activeElement, setup.parameters.summary, "An explicit focus change takes precedence");
+
+    panel.scrollTop = 0;
+    panel.dispatchEvent(new Event("scroll"));
+    openers.library.click();
+    panel.scrollTop = 60;
+    openers.setup.click();
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(doc.activeElement, view.elements["setup-heading"], "An editor scrolled out of view stays behind");
     runVisit.restore();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(h.controller.state.selectedRun, saved.jobId);
     assert.equal(view.run.title.textContent, saved.name);
     h.controller.chooseModel(model);
+    await Promise.resolve();
+    assert.equal(panel.scrollTop, 0);
+    assert.equal(doc.activeElement, view.elements["setup-heading"]);
     assert.equal(setupVisit.available(), false, "Choosing a new setup must retire the earlier draft");
     assert.equal(runVisit.available(), true);
     openers.library.click();
@@ -320,17 +442,41 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     const first = {kind: "uploadedRaster", uploadId: "75bdc2b7-dcc1-420a-b9b1-ed9db35e789d"};
     const second = {kind: "uploadedRaster", uploadId: "a2bdc2b7-dcc1-420a-b9b1-ed9db35e7881"};
     const dataset = {collectionId: "canopy", itemId: "canopy-2020"};
-    const definition = {...model, parameters: {}, inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
-        mask: {type: "optional_raster", label: "Output mask"}}};
+    const definition = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
+        inputs: {calculation: {type: "raster_formula", label: "Input rasters"},
+            mask: {type: "optional_raster", label: "Output mask"}}};
     const saved = {model: {...definition, definition}, datasets: [["canopy", "canopy-2020"]], parameters: {}, inputs: {
         calculation: {expression: "b - a", grid: {kind: "match", alias: "a"}, layers: [
             {alias: "a", source: dataset, resampling: "nearest"}, {alias: "b", source: first, resampling: "mean"}]},
         mask: second}};
+    const uploads = [{kind: "raster", id: first.uploadId, name: "Wetlands", created_at: "2026-12-01T00:00:00Z"},
+        {kind: "raster", id: second.uploadId, name: "Forests", created_at: "2026-12-02T00:00:00Z"}];
+    const reads = [];
     const h = fixture({readModelInvocation: async () => structuredClone(saved)}, view, {
-        listUploads: async () => ({uploads: [{...first, kind: "raster", id: first.uploadId, name: "Wetlands"},
-            {...second, kind: "raster", id: second.uploadId, name: "Forests"}]}),
+        listUploads: async signal => { reads.push(signal); return {uploads}; },
     });
     t.after(() => h.controller.destroy());
+    const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
+    const start = main.indexOf("    async function showLayerProvenance(");
+    const bindings = {document: view.document, processingApi: h.api, processingJobs: h.jobs,
+        models: h.controller, modelsView: view, getCatalogItem: h.controller.getCatalogItem,
+        loadSourceDatasets, createSourceDatasets, calculationSourceRoles,
+        sourceActions: {describe: item => ({filename: item.id}), available: () => false, action: () => null}};
+    const showLayer = new Function(...Object.keys(bindings), "let layerSources;" +
+        main.slice(start, main.indexOf("\n    }", start) + 6) + "return showLayerProvenance;")(...Object.values(bindings));
+    /** Read the visible calculation settings without opening the run.
+     * @param {AbortSignal} [signal] Lifetime of the open layer details.
+     * @return {Promise<string>} Layer provenance.
+     */
+    const layerSummary = async (signal = new AbortController().signal) => {
+        const section = view.document.createElement("section");
+        await showLayer(section, job().jobId, null, signal);
+        return previewText(section);
+    };
+    const {signal} = new AbortController();
+    assert.match(await layerSummary(signal), /b = Wetlands.*Output mask.*Forests/s);
+    assert.equal(reads.length, 1, "Both masks come from one browser-owned inventory");
+    assert.equal(reads[0], signal);
     const summary = async () => {
         await h.controller.showRun(job().jobId);
         await new Promise(resolve => setImmediate(resolve));
@@ -342,7 +488,19 @@ test("saved formulas distinguish reversed bindings and masks no longer on the ma
     const [a, b] = saved.inputs.calculation.layers;
     [a.source, b.source] = [b.source, a.source];
     assert.match(await summary(), /a = Wetlands.*b = canopy \/ canopy-2020/);
+    uploads[1].name = uploads[0].name;
+    const duplicates = await layerSummary();
+    assert.ok(duplicates.includes(`a = Wetlands · uploaded ${new Date(uploads[0].created_at).toLocaleString()}`));
+    assert.ok(duplicates.includes(`Output mask · Wetlands · uploaded ${new Date(uploads[1].created_at).toLocaleString()}`));
+    uploads[1].created_at = uploads[0].created_at;
+    uploads.reverse();
+    for (const text of [await layerSummary(), await summary()]) {
+        assert.match(text, /a = Wetlands · uploaded .*?\(1\).*Output mask · Wetlands · uploaded .*?\(2\)/s);
+    }
+    uploads.shift();
+    assert.match(await layerSummary(), /a = Wetlands.*Output mask · Mask ending in b35e7881/s);
     h.controller.listUploads = async () => { throw new Error("Unavailable"); };
+    assert.match(await layerSummary(), /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/s);
     const missing = await summary();
     assert.match(missing, /a = Mask ending in b35e789d.*Output mask.*Mask ending in b35e7881/);
     assert.ok(!missing.includes("Wetlands"));
@@ -375,12 +533,22 @@ test("Raster calculator restores each saved raster by its own identity even when
     assert.deepEqual(capture(), calculation);
     assert.equal(h.controller.state.draft.sources.length, 2);
     assert.deepEqual(h.controller.state.draft.sources.map(source => source.label), ["Rainfall (2)", "Rainfall (1)"]);
+    const rows = view.setup.inputs.calculation.rows;
+    assert.equal(rows.get("a").label.textContent, "Rainfall (1)");
+    assert.equal(rows.get("b").label.textContent, "Rainfall (2)");
     assert.match(settings, /a = Rainfall \(1\)/);
     assert.match(settings, /b = Rainfall \(2\)/);
     h.context.rasters = [first, second, {...raster, label: "Rainfall (1)"}];
     h.controller.refreshMapLayers();
     assert.deepEqual(h.controller.state.draft.sources.map(source => source.label),
         ["Rainfall (2)", "Rainfall (3)", "Rainfall (1)"]);
+    assert.equal(rows.get("a").label.textContent, "Rainfall (2)");
+    assert.equal(rows.get("b").label.textContent, "Rainfall (3)");
+    assert.deepEqual(capture(), calculation);
+    h.context.rasters = [first, {...first, label: "West", sourceName: "Rainfall"}, {...second, label: "West · Rainfall"}];
+    h.controller.refreshMapLayers();
+    assert.equal(rows.get("a").label.textContent, "West · Rainfall");
+    assert.equal(rows.get("b").label.textContent, "“West · Rainfall”");
     assert.deepEqual(capture(), calculation);
     h.context.rasters = [second];
     h.controller.refreshMapLayers();
@@ -395,13 +563,176 @@ test("Raster calculator restores each saved raster by its own identity even when
     assert.match(absent, /b = Saved raster ending in bbbbbbbb/);
 });
 
+const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
+    outputs: {raster: {source: "calculate.raster", role: "result", presentation: "map"}},
+    outputFiles: {raster: {label: "Calculated raster", mediaType: "image/tiff", multipleFiles: false}}, inputs: {
+    calculation: {type: "raster_formula", label: "Input rasters"},
+    area: {type: "explicit_area", label: "Analysis area"},
+}};
+
+test("Directory search uses available Data tools, opens the filtered library and preserves a renamed setup", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc);
+    let discoveries = 0;
+    const h = fixture({discoverModels: async () => {
+        discoveries++;
+        return [calculator, clipModel, {...model, inputs: {source: {type: "unknown"}}}];
+    }}, view);
+    t.after(() => h.controller.destroy());
+    h.context.rasters = [];
+    const queries = ["calculator", "Raster calculator", "Combine layers with a formula"];
+    assert.deepEqual(await Promise.all(queries.map(query => h.controller.findToolNames(query))),
+        queries.map(() => ["Raster calculator"]));
+    assert.deepEqual(await h.controller.findToolNames("Raster summary"), []);
+    assert.deepEqual(await h.controller.findToolNames("unrelated"), []);
+    assert.equal(discoveries, 1);
+    assert.equal(h.controller.state.draft, null);
+    view.openLibrarySearch("Raster calculator");
+    await h.controller.libraryRead;
+    assert.equal(view.elements.query.value, "Raster calculator");
+    assert.equal(doc.activeElement, view.elements.heading);
+    const results = view.elements["library-items"];
+    assert.deepEqual(results.querySelectorAll("strong").map(title => title.textContent), ["Raster calculator"]);
+    results.querySelector("button").click();
+    h.controller.editDraft({label: "Forest changes"});
+    const draft = h.controller.state.draft;
+    assert.equal(draft.model.id, calculator.id);
+    assert.deepEqual(await h.controller.findToolNames("calculator"), ["Raster calculator"]);
+    assert.deepEqual(await h.controller.findToolNames("Raster clip"), ["Raster clip"]);
+    view.openLibrarySearch("Raster clip");
+    await h.controller.libraryRead;
+    assert.equal(h.controller.state.page, "library");
+    assert.deepEqual(results.querySelectorAll("strong").map(title => title.textContent), ["Raster clip"]);
+    assert.equal(h.controller.state.draft, draft);
+    assert.equal(draft.label, "Forest changes");
+    assert.deepEqual(h.submitted, []);
+    h.controller.setAllowedModelIds([calculator.id]);
+    assert.deepEqual(await h.controller.findToolNames("Raster clip"), []);
+    assert.deepEqual(await h.controller.findToolNames("calculator"), ["Raster calculator"]);
+    h.controller.setAllowedModelIds([]);
+    assert.deepEqual(await h.controller.findToolNames("calculator"), []);
+});
+
+test("Raster calculator assigns search results in choice order and resumes with the live viewport", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc);
+    const h = fixture({discoverModels: async () => [calculator]}, view);
+    t.after(() => h.controller.destroy());
+    const sources = ["june", "july", "august"].map(itemId => ({...raster, itemId,
+        label: "Monthly precipitation anomaly for the lower floodplain in 2025 · " + itemId}));
+    const reference = {...sources[1], sourceName: sources[1].label, label: "Reference"};
+    const archive = {...reference, label: "Archive", visible: false};
+    h.context.rasters = [sources[0], reference, archive, sources[2]];
+    h.context.viewportBounds = {west: -10, south: -5, east: 10, north: 5};
+    await h.controller.open();
+    h.controller.chooseModel(calculator);
+    const heading = view.elements["setup-heading"];
+    const diagram = heading.querySelector(".models-diagram");
+    assert.ok(diagram, "the calculator heading shows its tool diagram");
+    assert.equal(diagram.getAttribute("aria-hidden"), "true");
+    assert.match(diagram.querySelector("use").getAttribute("href"), /#raster-calculator$/);
+    assert.equal(heading.textContent, calculator.title);
+    const editor = view.setup.inputs.calculation;
+    editor.find.click();
+    assert.equal(doc.activeElement, editor.search);
+    /** Filter the live picker and return its result buttons in map order.
+     * @param {string} name Dataset or map layer name to look for.
+     * @return {HTMLButtonElement[]} Current results.
+     */
+    const search = name => {
+        editor.search.value = name;
+        editor.search.dispatchEvent(new Event("input"));
+        return editor.matches.children;
+    };
+    /** Verify that either copy and the dataset identify one July input.
+     * @return {void}
+     */
+    const checkJuly = () => {
+        for (const name of ["july", "Reference", "Archive"]) {
+            const matches = search(name);
+            assert.deepEqual(matches.map(button => button.value), [modelSourceKey(sources[1])], name);
+            assert.ok(previewText(matches[0]).includes(sources[1].label));
+            assert.ok(previewText(matches[0]).includes(name), "Show the matching name for " + name);
+            assert.match(previewText(matches[0]), /Archive, Reference · “Monthly precipitation/);
+            assert.match(previewText(matches[0]), /2 on map · 1 visible/);
+        }
+    };
+    checkJuly();
+    const [june, july] = search("JU");
+    assert.equal(editor.matches.children.length, 2);
+    july.click();
+    june.click();
+    editor.find.click();
+    assert.equal(doc.activeElement, editor.find);
+    const julyName = `Archive, Reference · “${sources[1].label}”`;
+    assert.equal(editor.rows.get("a").label.textContent, julyName);
+    assert.equal(editor.grid.querySelectorAll("option").find(option => option.value === "a").textContent, "Match a · " + julyName);
+    assert.equal(editor.rows.get("b").source.value, modelSourceKey(sources[0]));
+    editor.formula.value = "max(0, a - b) * (a >= 4e-2)";
+    editor.formula.dispatchEvent(new Event("input"));
+    editor.formula.selectionStart = 7;
+    editor.grid.value = "b";
+    editor.grid.dispatchEvent(new Event("change"));
+    h.controller.chooseArea("area", "viewport");
+    const row = editor.rows.get("a");
+    row.method.value = "bilinear";
+    row.method.dispatchEvent(new Event("change"));
+    /** Capture the calculation exactly as Run tool would submit it.
+     * @return {Object} Formula, grid and input rasters.
+     * @throws {Error} If the draft is incomplete or no longer eligible.
+     */
+    const capture = () => captureModelSubmission(h.controller.state.draft, "copy-check").inputs.calculation;
+    const before = capture();
+    assert.equal(before.layers[0].resampling, "bilinear");
+    assert.match(row.metadata.textContent, /2 on map · 1 visible/);
+    h.context.rasters = [sources[0], archive, reference, sources[2]];
+    h.controller.refreshMapLayers();
+    assert.equal(row.label.textContent, julyName);
+    assert.equal(row.source.value, modelSourceKey(sources[1]));
+    assert.match(row.metadata.textContent, /2 on map · 1 visible/);
+    assert.equal(row.method.value, "bilinear");
+    assert.deepEqual(capture(), before);
+    editor.find.click();
+    checkJuly();
+    reference.label = "Baseline";
+    reference.visible = false;
+    h.controller.refreshMapLayers();
+    assert.equal(search("Reference").length, 0);
+    assert.equal(search("Baseline")[0].disabled, false);
+    assert.equal(row.label.textContent, `Archive, Baseline · “${sources[1].label}”`);
+    assert.match(row.metadata.textContent, /2 on map · 0 visible/);
+    assert.deepEqual(capture(), before);
+    archive.visible = true;
+    h.controller.refreshMapLayers();
+    assert.match(row.metadata.textContent, /2 on map · 1 visible/);
+    h.context.rasters = [sources[0], archive, sources[2]];
+    h.controller.refreshMapLayers();
+    assert.equal(search("Baseline").length, 0);
+    assert.equal(search("july")[0].value, modelSourceKey(archive));
+    assert.equal(search("Archive")[0].value, modelSourceKey(archive));
+    assert.doesNotMatch(row.metadata.textContent, /2 on map|Hidden on map/);
+    assert.deepEqual(capture(), before);
+    editor.find.click();
+    const visit = h.tabContext.setup;
+    h.controller.setActive(false);
+    h.context.rasters = [sources[2], {...sources[0], label: "June", visible: false}, sources[1]];
+    h.context.viewportBounds = {west: 1, south: 2, east: 3, north: 4};
+    h.controller.setActive(true);
+    visit.restore();
+    assert.deepEqual(heading.querySelectorAll(".models-diagram"), [diagram]);
+    assert.equal(view.setup.inputs.calculation, editor);
+    assert.equal(editor.formula.selectionStart, 7);
+    assert.match(editor.rows.get("b").metadata.textContent, /Hidden on map/);
+    assert.equal(h.submitted.length, 0);
+    h.context.viewportBounds.west = 0;
+    await h.controller.submit();
+    assert.equal(h.submitted.length, 1);
+    const {calculation, area: submittedArea} = h.submitted[0].inputs;
+    assert.deepEqual(calculation.layers.map(({alias, source}) => [alias, source.itemId]), [["a", "july"], ["b", "june"]]);
+    assert.deepEqual(calculation.grid, {kind: "match", alias: "b"});
+    assert.equal(calculation.expression, "max(0, a - b) * (a >= 4e-2)");
+    assert.deepEqual(submittedArea, {kind: "selectedArea", selectedBounds: h.context.viewportBounds});
+});
+
 test("Raster calculator keeps formula aliases and captures the chosen output grid", async t => {
-    const calculator = {...model, id: "raster-calculator", title: "Raster calculator", parameters: {},
-        outputs: {raster: {source: "calculate.raster", role: "result", presentation: "map"}},
-        outputFiles: {raster: {label: "Calculated raster", mediaType: "image/tiff", multipleFiles: false}}, inputs: {
-        calculation: {type: "raster_formula", label: "Input rasters"},
-        area: {type: "explicit_area", label: "Analysis area"},
-    }};
     const doc = new SummaryControlDocument(), view = new ModelsView(doc);
     const h = fixture({discoverModels: async () => [calculator]}, view);
     t.after(() => h.controller.destroy());
@@ -435,13 +766,34 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const standardized = "(a - area_mean(a)) / area_stdev(a) + area_sum(b) / area_count(b)";
     change(editor.formula, standardized, "input");
     assert.equal(capture().expression, standardized);
+    for (const partial of ["a +", "max(a, )", "(a - b", "a - b)"]) {
+        change(editor.formula, partial, "input");
+        assert.equal(view.setup.run.disabled, true, partial);
+        assert.equal(editor.formula.getAttribute("aria-invalid"), "true");
+        assert.equal(editor.formula.value, partial);
+    }
+    change(editor.formula, standardized, "input");
+    assert.equal(editor.formula.getAttribute("aria-invalid"), "false");
     change(editor.grid, "custom-grid");
     change(editor.crs, "EPSG:6933", "input");
+    change(editor.cellWidth, "0", "input");
+    assert.equal(editor.cellWidth.getAttribute("aria-invalid"), "true");
+    assert.equal(view.setup.run.disabled, true);
+    change(editor.cellWidth, "-30", "input");
+    change(editor.grid, "a");
+    assert.equal(view.setup.run.disabled, false);
+    assert.equal(editor.cellWidth.disabled, true, "a hidden invalid number must not block native form submission");
+    change(editor.grid, "custom-grid");
+    assert.equal(editor.cellWidth.disabled, false);
+    assert.equal(editor.cellWidth.value, "-30");
+    assert.equal(view.setup.run.disabled, true);
     change(editor.cellWidth, "30", "input");
     change(editor.cellHeight, "60", "input");
     assert.deepEqual(capture().grid, {kind: "custom", crs: "EPSG:6933", pixelSize: [30, 60]});
     editor.rows.get("b").remove.dispatchEvent(new Event("click"));
     assert.match(editor.status.textContent, /unknown variable, b/);
+    assert.equal(editor.formula.value, standardized);
+    assert.equal(editor.formula.getAttribute("aria-invalid"), "true");
     assert.equal(view.setup.run.disabled, true);
     editor.add.dispatchEvent(new Event("click"));
     assert.deepEqual([...editor.rows.keys()], ["a", "c"]);
@@ -479,6 +831,11 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
     const handler = getModelInputHandler(calculator.inputs.calculation);
     const description = handler.describe(saved, calculator.inputs.calculation, {describeRaster: source => source.itemId});
     assert.match(description, /a = population \(Raster pyramid\)/);
+    const lines = handler.describe(saved, calculator.inputs.calculation,
+        {describeRaster: source => source.itemId, multiline: true}).split("\n");
+    assert.equal(lines[0], saved.expression);
+    assert.equal(lines[2], "a = population (Raster pyramid)");
+    assert.match(lines[3], /^c = /);
     const restored = handler.createDraft(calculator.inputs.calculation, h.context);
     handler.restore(restored, saved);
     editor.render(restored);
@@ -496,7 +853,10 @@ test("Raster calculator keeps formula aliases and captures the chosen output gri
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis when a key changes during setup`, async t => {
-    const view = new ModelsView(new SummaryControlDocument());
+    const document = new SummaryControlDocument();
+    const view = new ModelsView(document, {analysisControls: id => createAnalysisAccessControls(document, id,
+        async () => { await permissions.refresh([item], async () => unlocked); h.controller.refreshMapLayers(); return null; },
+        () => refresh())});
     const h = fixture({}, view);
     t.after(() => { h.controller.destroy(); h.jobs.destroy(); });
     const access = {analyze: "disabled", downloads: "disabled", allowed: {view: true, analyze: false}};
@@ -520,12 +880,17 @@ for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis
     assert.equal(control.value, "", "Do not suggest a restricted raster");
     assert.equal(option().disabled, true);
     assert.match(option().textContent, /Analysis disabled/);
+    if (type === "raster_formula") {
+        editor.find.click();
+        assert.equal(editor.matches.children[0].disabled, true);
+    }
 
     const grant = refresh();
     const unlocked = {properties: {"eolab:license-access": {...access, allowed: {view: true, analyze: true, downloads: false}}}};
     finish(unlocked);
     await grant;
     assert.equal(option().disabled, false);
+    if (type === "raster_formula") assert.equal(editor.matches.children[0].disabled, false);
     control.value = modelSourceKey(raster);
     control.dispatchEvent(new Event("change"));
     assert.equal(view.setup.run.disabled, false);
@@ -539,8 +904,49 @@ for (const type of ["raster", "raster_formula"]) test(`${type} rechecks analysis
     late(unlocked);
     await previous;
     assert.equal(option().disabled, true);
+    if (type === "raster_formula") assert.equal(editor.matches.children[0].disabled, true);
     assert.equal(view.setup.run.disabled, true);
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "revoked"));
+    assert.equal(permissions.choice(item).analysisKeyRequired, undefined);
+    const guarded = refresh();
+    finish({properties: {"eolab:license-access": {...access, analyze: "key_required"}}});
+    await guarded;
+    assert.equal(permissions.choice(item).analysisKeyRequired, true);
+    assert.equal(control.value, modelSourceKey(raster));
+    if (type === "raster_formula") {
+        const panel = editor.access.element.querySelector("details");
+        assert.match(panel.querySelector("summary").textContent, /Enter analysis key/);
+        editor.formula.value = "a * 2";
+        editor.formula.dispatchEvent(new Event("input"));
+        const field = panel.querySelector("textarea");
+        field.value = "example";
+        panel.open = true;
+        field.focus();
+        const renamed = {...raster, sourceName: raster.label, ...permissions.choice(item)};
+        h.controller.getContext = () => ({...h.context, rasters: [{...renamed, label: "Valley"}, {...renamed, label: "Hill"}]});
+        h.controller.refreshMapLayers();
+        assert.equal(document.activeElement, field);
+        assert.equal(panel.open, true);
+        assert.equal(field.value, "example");
+        assert.equal(panel.querySelector("summary").textContent, "Enter analysis key · Hill, Valley · Population");
+        assert.equal(field.getAttribute("aria-label"), "Access key for Hill, Valley · Population");
+        assert.equal(panel.querySelectorAll("p")[1].textContent, "Could you send me a catalog key to analyze “Population”?");
+        assert.match(option().textContent, /^Hill, Valley · Population .*key/i);
+        h.controller.getContext = () => ({...h.context, rasters: [{...raster, ...permissions.choice(item)}]});
+        panel.querySelector("form").dispatchEvent(new Event("submit", {cancelable: true}));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(field.value, "");
+        assert.equal(editor.formula.value, "a * 2");
+        assert.equal(editor.access.element.querySelector("details"), null);
+        assert.match(editor.access.element.firstElementChild.textContent, /Analysis allowed/);
+    } else {
+        const restore = refresh();
+        finish(unlocked);
+        await restore;
+    }
+    assert.equal(view.setup.inputs.source, editor);
+    assert.equal(control.value, modelSourceKey(raster));
+    assert.equal(view.setup.run.disabled, false);
 });
 
 test("a restored raster rechecks analysis on all contributing datasets after their views are removed", async t => {
@@ -594,6 +1000,7 @@ test("a restored raster rechecks analysis on all contributing datasets after the
     h.controller.refreshMapLayers();
     assert.equal(view.setup.run.disabled, true);
     assert.match(choice().textContent, /Analysis unavailable/);
+    assert.equal(permissions.choice(null, items).analysisCheckFailed, true);
 });
 
 for (const type of ["raster", "raster_formula"]) test(`${type} observes deletion of a selected completed-run input`, async t => {
@@ -877,6 +1284,16 @@ test("refresh and map changes preserve the analysis interval; Use this month rep
     await h.controller.chooseTemporalVariable("temperature");
     const draft = h.controller.state.draft;
     const controls = view.setup.temporal;
+    const names = () => controls.dataset.children.slice(1).map(option => option.textContent);
+    assert.deepEqual(names(), ["Weather observations (1)", "Weather observations (2)"]);
+    h.context.temporalDatasets[0] = {...temporalDataset, mapNames: ["Upland, west", "Ridge", "Ridge"]};
+    h.context.temporalDatasets[1].mapNames = ["Meadow"];
+    h.context.temporalDatasets.reverse();
+    h.controller.refreshMapLayers();
+    await h.controller.loadTemporalDates(undefined, true);
+    assert.deepEqual(names(), ["Meadow · Weather observations", "Ridge, “Upland, west” · Weather observations"]);
+    assert.equal(controls.dataset.value, modelSourceKey(temporalDataset));
+    h.context.temporalDatasets.reverse();
     h.context.temporalDatasets[1] = {...h.context.temporalDatasets[1], available: false, analysisRestriction: "Access key required for analysis"};
     h.controller.refreshMapLayers();
     assert.equal(controls.dataset.children[2].disabled, true);
@@ -1418,7 +1835,9 @@ test("clearing finished runs counts older pages and retries only unconfirmed del
     h.controller.setActive(true); h.controller.navigate("runs"); await new Promise(setImmediate);
     const controls = view.elements;
     assert.equal(controls["clear-runs"].disabled, false, "older pages can contain finished runs");
-    controls["clear-runs"].click(); await new Promise(setImmediate);
+    controls["clear-runs"].click();
+    h.controller.setActive(false); // The modal hides the inspector while history is loading.
+    await new Promise(setImmediate);
     assert.equal(controls["clear-dialog"].open, true);
     assert.equal(doc.activeElement, controls["keep-runs"]);
     assert.equal(controls["clear-progress"].textContent, "5 finished runs will be deleted.");
@@ -1430,10 +1849,12 @@ test("clearing finished runs counts older pages and retries only unconfirmed del
     assert.equal(mapOutputs.size, 0);
     assert.equal(controls["clear-progress"].textContent, "Deleted 4 of 5 finished runs.");
     assert.match(controls["clear-error"].textContent, /Offline/);
+    assert.equal(controls["clear-dialog"].open, true);
     assert.equal(controls["confirm-clear"].textContent, "Retry deletion");
     controls["confirm-clear"].click(); await new Promise(setImmediate);
     assert.deepEqual(deleted.slice(5), [runs[4].jobId]);
     assert.equal(controls["clear-dialog"].open, false);
+    h.controller.setActive(true);
     assert.equal(controls["runs-status"].textContent, "Deleted 5 finished runs and their results.");
     assert.deepEqual(h.controller.state.runs.map(run => run.status).sort(), ["cancelling", "queued", "ready"]);
     assert.equal(controls.more.hidden, true);
@@ -1453,15 +1874,29 @@ test("Keep, Escape and an incomplete history read send no deletions", async t =>
     assert.equal(controls["clear-dialog"].open, false);
     assert.equal(doc.activeElement, controls["clear-runs"]);
 
+    const leavingHistory = view.handlers.onClearRuns();
+    h.controller.setActive(false);
+    h.controller.navigate("library");
+    await leavingHistory;
+    assert.equal(controls["clear-dialog"].open, false);
+    await view.handlers.onConfirmClearRuns();
+    assert.equal(deletes, 0);
+
+    h.controller.setActive(true);
+    h.controller.navigate("runs");
+    await new Promise(setImmediate);
     const older = Promise.withResolvers();
     h.api.listModelRuns = async cursor => cursor ? older.promise : {jobs: [ready], nextCursor: "older"};
     const checking = view.handlers.onClearRuns(); await new Promise(setImmediate);
+    h.controller.setActive(false);
+    assert.equal(controls["clear-dialog"].open, true);
     assert.equal(controls["confirm-clear"].disabled, true);
     await view.handlers.onConfirmClearRuns();
     controls["clear-dialog"].dispatchEvent(new Event("cancel", {cancelable: true}));
     older.resolve({jobs: [], nextCursor: null}); await checking;
     assert.equal(controls["clear-dialog"].open, false);
     assert.equal(doc.activeElement, controls["clear-runs"]);
+    h.controller.setActive(true);
     h.api.listModelRuns = async cursor => {
         if (cursor) throw new Error("History unavailable");
         return {jobs: [ready], nextCursor: "older"};
@@ -1480,7 +1915,10 @@ test("Keep, Escape and an incomplete history read send no deletions", async t =>
         assert.deepEqual(ids.sort(), [ready.jobId, pruned.jobId]);
         return {jobs: [{...ready, status: "deleted"}], unavailableJobIds: [pruned.jobId]};
     };
-    await view.handlers.onClearRuns();
+    const emptyHistory = view.handlers.onClearRuns();
+    h.controller.setActive(false);
+    await emptyHistory;
+    assert.equal(doc.activeElement, controls.heading);
     h.jobs.notify();
     assert.equal(controls["runs-status"].textContent, "There are no finished runs to delete.");
     assert.deepEqual(h.controller.state.runs, []);
@@ -1660,6 +2098,46 @@ test("multiple visible rasters require a choice and suggestions come from the ma
     draft = createModelDraft(factors, {rasters: [raster, hidden]}, "sdr");
     assert.equal(draft.inputs.dem.raster.itemId, "population");
     assert.equal(draft.inputs.erosivity.raster, null);
+});
+
+test("a hidden copy never changes the suggested raster or the chosen source on reorder", async t => {
+    const doc = new SummaryControlDocument(), view = new ModelsView(doc);
+    const h = fixture({}, view);
+    t.after(() => h.controller.destroy());
+    const reference = {...raster, sourceName: raster.label, label: "Reference"};
+    const archive = {...reference, label: "Archive", visible: false};
+    const rainfall = {...raster, itemId: "rainfall", label: "Rainfall"};
+    h.context.rasters = [rainfall, reference, archive];
+    await h.controller.loadLibrary();
+    h.controller.chooseModel(model);
+    const {source, reason} = view.setup.inputs.raster;
+    assert.equal(source.value, "", "Two different datasets are visible");
+    source.value = modelSourceKey(reference);
+    source.dispatchEvent(new Event("change"));
+    const draft = h.controller.state.draft;
+    const expected = captureModelSubmission(draft, "summary").inputs;
+    assert.deepEqual(expected.raster, {collectionId: raster.collectionId, itemId: raster.itemId});
+    source.focus();
+    for (const copies of [[reference, archive], [archive, reference]]) {
+        h.context.rasters = [rainfall, ...copies];
+        h.controller.refreshMapLayers();
+        assert.equal(doc.activeElement, source);
+        assert.equal(source.value, modelSourceKey(reference));
+        assert.equal(draft.inputs.raster.raster.label, "Population");
+        assert.equal(source.querySelectorAll("option").find(option => option.value === source.value).textContent,
+            "Archive, Reference · Population");
+        assert.equal(reason.textContent, "2 on map · 1 visible · Archive, Reference");
+        assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
+    }
+    h.context.rasters = [rainfall, {...reference, visible: false}, archive];
+    h.controller.refreshMapLayers();
+    assert.match(reason.textContent, /2 on map · 0 visible/);
+    assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
+    h.context.rasters = [rainfall, archive];
+    h.controller.refreshMapLayers();
+    assert.equal(reason.hidden, true);
+    assert.equal(draft.inputs.raster.raster.label, "Archive");
+    assert.deepEqual(captureModelSubmission(draft, "summary").inputs, expected);
 });
 
 test("named raster and vector controls preserve distinct inputs through refresh, submission and duplication", async () => {
@@ -2179,6 +2657,7 @@ test("map box follows clicks and resizing; a cleared selection cannot run the pr
     h.context.area = null; h.controller.refreshMapArea();
     assert.equal(h.controller.state.draft.inputs.area.area, null);
     assert.match(h.controller.state.draft.inputs.area.selectionError, /Click the map/);
+    assert.match(h.controller.state.draft.inputs.area.selectionError, /Histogram.*Sampling box.*Click the map.*Tools.*Resume tool setup/);
     await h.controller.submit(); assert.equal(h.submitted.length, 0);
     h.context.area = structuredClone(area); h.controller.refreshMapArea();
     assert.equal(h.controller.state.draft.inputs.area.selectionError, "");
@@ -2210,7 +2689,11 @@ test("a raster summary opened for picked polygons submits the same original IDs 
     const source = {key: "view:basins", label: "Basins · Point pick · 2 features", geometryKind: "polygon",
         selection: structuredClone(selected), allSelection: structuredClone(selected), filter: selection.filter,
         scalarFields: [], numericFields: [], featureCounts: {matched: 2, total: 2}};
+    view.elements.query.value = "Raster calculator";
+    view.elements.query.dispatchEvent(new Event("input"));
     await h.controller.openForSelection(source);
+    assert.equal(view.elements.query.value, "", "compatible tools start without a previous library search");
+    assert.equal(view.elements["library-items"].querySelector("strong").textContent, model.title);
     const chooserVisit = h.tabContext.page;
     h.controller.chooseModel(model);
     const setupVisit = h.tabContext.page;
@@ -2219,8 +2702,18 @@ test("a raster summary opened for picked polygons submits the same original IDs 
     assert.equal(h.tabContext.page.key, chooserVisit.key);
     setupVisit.restore();
     assert.equal(h.controller.state.page, "setup");
+    view.setup.label.value = "Northern basins";
+    view.setup.label.dispatchEvent(new Event("input"));
     await h.controller.openForSelection(source, model.id);
     assert.equal(h.controller.state.page, "setup");
+    assert.equal(view.setup.label.value, "Northern basins");
+    const different = structuredClone(source);
+    different.selection.filter.featureIds = ["17", "42"];
+    await h.controller.openForSelection(different, model.id);
+    assert.equal(view.elements["replace-dialog"].open, true);
+    view.elements["keep-setup"].click();
+    setupVisit.restore();
+    assert.equal(view.setup.label.value, "Northern basins");
     assert.match(view.setup.inputs.area.areaDescription.textContent, /Basins · Point pick · 2 features/);
     const selectedOption = view.setup.inputs.area.source.children.find(option => option.value === "captured");
     assert.equal(selectedOption.textContent, "Selected polygons (2)");

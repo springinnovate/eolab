@@ -97,10 +97,17 @@ test("long Catalog labels can be added with their suggested names and original s
     }
 });
 
-test("choosing another Catalog layer preserves an entered area name", () => {
+test("choosing another Catalog layer updates the suggested area name and preserves an entered name", () => {
     const h = fixture();
     h.state.sources.push({...h.state.sources[0], key: "other", label: "Folder/Other polygons.shp"});
     h.view.render(h.state);
+    h.view.source.value = "areas"; h.view.source.dispatchEvent(new Event("change"));
+    click(h.view.addArea);
+    assert.deepEqual(h.actions.at(-1), ["addArea", "Country polygons", "areas", selection.filter]);
+    h.view.source.value = "other"; h.view.source.dispatchEvent(new Event("change"));
+    click(h.view.addArea);
+    assert.deepEqual(h.actions.at(-1), ["addArea", "Other polygons.shp", "other", selection.filter]);
+    h.view.source.value = "areas"; h.view.source.dispatchEvent(new Event("change"));
     h.view.name.value = "Central India corridor"; h.view.name.dispatchEvent(new Event("input"));
     h.view.source.value = "other"; h.view.source.dispatchEvent(new Event("change"));
     assert.equal(h.view.name.value, "Central India corridor");

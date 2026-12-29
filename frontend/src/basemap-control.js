@@ -33,8 +33,8 @@ const ERROR_TILE_URL = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/200
  * @param {BasemapConfiguration} configuration Browser-safe tile settings.
  * @param {number[][]} bounds Canonical single-world bounds.
  * @param {typeof fetch} [fetchAsset=globalThis.fetch] Static outline asset reader.
- * @return {Object} Leaflet control with snapshot()/restore(id) for provider IDs;
- * removing it cancels loading and removes its background.
+ * @return {Object} Leaflet control with restore(id) and snapshot({preferred}) for provider IDs.
+ * Removing it cancels loading and removes its background.
  */
 export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsset = globalThis.fetch) {
     const paneName = "eolab-basemap-pane";
@@ -48,9 +48,9 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         { id: "maptiler", label: "Satellite (MapTiler)", tiles: configuration.maptiler },
         { id: "detailed", label: baseName, tiles: configuration },
         { id: "maptiler-streets", label: "Street map", tiles: configuration.maptilerStreets },
-    ].filter(option => option.tiles);
+    ];
     const options = [
-        ...tileOptions,
+        ...tileOptions.filter(option => option.tiles),
         { id: "outlines", label: "Country outlines" },
         { id: "none", label: "None" },
     ];
@@ -58,8 +58,14 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     const layers = new Map();
     let activeLayer = null;
     let pending = null;
+    /** @type {{preferred:string,effective:string,option:HTMLOptionElement,warning:string}|null} */
+    let fallback = null;
     let select, status;
     const control = leaflet.control({ position: "bottomright" });
+    /** @type {HTMLButtonElement} Retry action for missing tiles in the current background. */
+    let retry;
+    /** @type {Map<HTMLImageElement, string>} Tile requests still needed after Leaflet shows its error image. */
+    const failedTiles = new Map();
 
     /**
      * Create one single-world tile background from its configured provider.
@@ -82,19 +88,52 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
     }
 
     /**
-     * Report failed tiles on the active MapTiler background without exposing its URL or key.
+     * Retain a failed image's request for retry while it is still on this map.
+     * @param {{tile:HTMLImageElement,coords:{x:number,y:number,z:number}}} event Leaflet tile failure.
      * @return {void}
      */
-    function reportMapTilerTileError() {
-        const name = select.value === "maptiler" ? "Satellite" : "Street map";
+    function reportTileError({ tile, coords }) {
+        failedTiles.set(tile, activeLayer.getTileUrl(coords));
+        if (!retry.hidden) return;
+        const id = control.snapshot();
+        const name = id === "maptiler" ? "satellite" : id === "maptiler-streets" ? "street map" : "basemap";
         status.hidden = false;
-        status.textContent = `Some ${name.toLowerCase()} tiles could not load. Choose another basemap, or select ${name} again to retry. Check the MapTiler key, allowed domains and quota if this continues.`;
+        status.textContent = `Some ${name} tiles could not load.`;
+        retry.hidden = false;
     }
 
-    /** Detach the active background and its tile error listener. @return {void} */
+    /** Dismiss the tile warning once no failed requests remain. @return {void} */
+    function clearTileFailures() {
+        failedTiles.clear();
+        if (retry.hidden) return;
+        if (retry.ownerDocument.activeElement === retry) select.focus();
+        retry.hidden = true;
+        status.textContent = "";
+        status.hidden = true;
+    }
+
+    /**
+     * Stop offering a retry for images that Leaflet removed during a pan or zoom.
+     * @param {{tile:HTMLImageElement}} event Removed tile.
+     * @return {void}
+     */
+    function forgetRemovedTile({ tile }) {
+        if (failedTiles.delete(tile) && !failedTiles.size) clearTileFailures();
+    }
+
+    /** Replace only failed placeholders, leaving loaded tiles and map layers in place. @return {void} */
+    function retryFailedTiles() {
+        for (const [tile, url] of failedTiles) tile.src = url;
+        clearTileFailures();
+    }
+
+    /** Detach the background and release its failed images and listeners. @return {void} */
     function removeActiveBasemap() {
         if (!activeLayer) return;
-        activeLayer.off("tileerror", reportMapTilerTileError);
+        activeLayer.off("tileerror", reportTileError);
+        activeLayer.off("tileunload", forgetRemovedTile);
+        activeLayer.off("tileabort", forgetRemovedTile);
+        clearTileFailures();
         map.removeLayer(activeLayer);
         activeLayer = null;
     }
@@ -135,8 +174,7 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
                     }));
                 } catch {
                     if (request.signal.aborted) return;
-                    select.value = "none";
-                    status.textContent = "Country outlines unavailable. Select them again to retry.";
+                    showFallback("outlines", "Country outlines", "none");
                     return;
                 } finally {
                     if (pending === request) {
@@ -152,32 +190,73 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         activeLayer = layers.get(id);
         status.textContent = "";
         status.hidden = true;
-        if (isMapTiler) {
-            activeLayer.on("tileerror", reportMapTilerTileError);
+        if (id !== "outlines") {
+            activeLayer.on("tileerror", reportTileError);
+            activeLayer.on("tileunload", forgetRemovedTile);
+            activeLayer.on("tileabort", forgetRemovedTile);
         }
         activeLayer.addTo(map);
     }
 
-    /** Apply the dropdown's selected background. @return {void} */
+    /** Show the unavailable choice separately so the user can explicitly pick the fallback.
+     * @param {string} preferred Requested background to remember.
+     * @param {string} label Name of the unavailable background.
+     * @param {"detailed"|"none"} effective Background currently on the map.
+     * @return {void}
+     */
+    function showFallback(preferred, label, effective) {
+        const displayed = effective === "none" ? "None" : baseName;
+        const option = select.ownerDocument.createElement("option");
+        option.disabled = true;
+        option.value = "";
+        const shortLabel = {carto: "Light", maptiler: "Satellite"}[preferred] ?? label;
+        option.textContent = `${shortLabel} → ${displayed}`;
+        select.append(option);
+        select.value = "";
+        const warning = `${label} unavailable. Showing ${displayed}.` +
+            (preferred === "outlines" ? " Select Country outlines to retry." : "");
+        fallback = {preferred, effective, option, warning};
+        status.textContent = warning;
+        status.hidden = false;
+    }
+
+    /** Retire the temporary option when the user chooses a background or opens another map.
+     * @return {void}
+     */
+    function clearFallback() {
+        fallback?.option.remove();
+        fallback = null;
+    }
+
+    /** Replace the saved choice with the user's explicit selection. @return {void} */
     function applySelectedBasemap() {
+        clearFallback();
         void selectBasemap(select.value);
         map.fire("basemapchange");
     }
 
-    /** Read the selected provider ID without including URLs or keys. @return {string} Provider ID. */
-    control.snapshot = () => select.value;
+    /** Return a provider ID without including URLs or keys.
+     * @param {{preferred?:boolean}} [options] Keep the requested ID for a personal workspace.
+     * @return {string} Displayed ID by default, or the preferred ID across a temporary fallback.
+     */
+    control.snapshot = ({preferred = false} = {}) => {
+        if (!fallback) return select.value;
+        return preferred ? fallback.preferred : fallback.effective;
+    };
 
     /**
-     * Restore a saved provider, or use the default with a visible warning if unavailable.
+     * Restore a saved background and explain a temporary fallback beside the selector.
      * @param {string} id Saved provider ID.
      * @return {Promise<string|null>} Warning for an unavailable provider, otherwise null.
      */
     control.restore = async function restore(id) {
+        clearFallback();
         const available = options.some(option => option.id === id);
-        const warning = available ? null : "Saved basemap unavailable. Showing " + baseName + ".";
-        select.value = warning ? "detailed" : id;
-        await selectBasemap(select.value);
-        return warning;
+        select.value = available ? id : "detailed";
+        const loading = selectBasemap(select.value);
+        if (!available) showFallback(id, tileOptions.find(option => option.id === id)?.label ?? "Saved basemap", "detailed");
+        await loading;
+        return fallback?.preferred === id ? fallback.warning : null;
     };
 
     /**
@@ -206,7 +285,14 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
         status = doc.createElement("p");
         status.setAttribute("role", "status");
         status.hidden = true;
-        root.append(select, status);
+        retry = doc.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.setAttribute("aria-label", "Retry failed basemap tiles");
+        retry.className = "secondary-button";
+        retry.hidden = true;
+        retry.addEventListener("click", retryFailedTiles);
+        root.append(select, status, retry);
         leaflet.DomEvent.disableClickPropagation(root);
         leaflet.DomEvent.disableScrollPropagation(root);
         root.addEventListener("keydown", stopMapKeys);
@@ -217,9 +303,11 @@ export function addBasemapControl(leaflet, map, configuration, bounds, fetchAsse
 
     /** Release pending work, listeners, and the active background. @return {void} */
     control.onRemove = function onRemove() {
+        clearFallback();
         pending?.abort();
         pending = null;
         select.removeEventListener("change", applySelectedBasemap);
+        retry.removeEventListener("click", retryFailedTiles);
         control.getContainer().removeEventListener("keydown", stopMapKeys);
         removeActiveBasemap();
         layers.clear();

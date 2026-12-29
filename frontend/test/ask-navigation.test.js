@@ -122,6 +122,30 @@ test("a footnote keeps its own answer and reading position while another answer 
     navigation.destroy();
 });
 
+test("returning to an expanded result restores its answer and precise reading position", () => {
+    const {doc, get, transcript, navigation, addAnswer} = mountConversation();
+    const first = addAnswer(670);
+    const disclosure = doc.createElement("details"), button = doc.createElement("button");
+    disclosure.open = true;
+    disclosure.append(button);
+    first.append(disclosure);
+    button.getBoundingClientRect = () => ({top:first.getBoundingClientRect().top + 465});
+    navigation.finish();
+    transcript.scrollTop = 405;
+    transcript.dispatchEvent(new Event("scroll"));
+    const restore = navigation.captureReference(button);
+    addAnswer(490);
+    navigation.finish();
+    assert.equal(get("index").textContent, "Answer 2 of 2");
+    assert.equal(restore(), button);
+    assert.equal(get("index").textContent, "Answer 1 of 2");
+    assert.equal(transcript.scrollTop, 405);
+    assert.equal(disclosure.open, true);
+    disclosure.replaceChildren();
+    assert.equal(restore(), null);
+    navigation.destroy();
+});
+
 test("scrolling up pauses live text and following again includes final actions without taking tool focus", () => {
     const {doc, get, transcript, navigation, addAnswer} = mountConversation();
     const tool = doc.querySelector("#histogram-area-box");

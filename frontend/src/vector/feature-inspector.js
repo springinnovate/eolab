@@ -3,7 +3,7 @@
 import { getFeatureInfoViewport } from "./feature-info-viewport.js";
 import { getVectorFilterExtent } from "./api.js";
 import { isNumericFeatureValue } from "./inspection-observation.js";
-import { applyLasso, readSelectedFeatures } from "./lasso.js";
+import { applyLasso, readSelectedFeatures, RetryableLassoError } from "./lasso.js";
 import { DEFAULT_FIELD_FORMATS } from "../feature-field-formats.js";
 import { setMapOverlayVisible } from "../map.js";
 import { VectorFeatureFieldDisplay } from "./feature-field-display.js";
@@ -51,9 +51,10 @@ const MAX_SELECTION_HISTORY_ENTRIES = 20;
 /**
  * @typedef {{id:number,clickIdentity:string|null,results:InspectedVectorFeature[],position:InspectionPosition|null,
  * context:FeatureSelectionContext,display:FeatureSelectionDisplay|null,
- * resultIndex:number,state:"ready"|"empty",message:string,failedLayers:number}} FeatureSelection
- * A completed inspection with its last highlighted feature.
- * @typedef {{canPrevious:boolean,canNext:boolean,canUndoLasso:boolean,canRedoLasso:boolean,entries:ReadonlyArray<{id:number,label:string}>,currentId:number|null}} FeatureSelectionNavigation
+ * resultIndex:number,state:"ready"|"empty",message:string,failedLayers:number,currentLasso?:boolean}} FeatureSelection
+ * A completed inspection with its last highlighted feature. Each copy marks its retained Lasso entry in this history.
+ * @typedef {{canPrevious:boolean,canNext:boolean,canUndoLasso:boolean,canRedoLasso:boolean,lassoCounts:Readonly<Record<string,number>>,
+ * entries:ReadonlyArray<{id:number,label:string}>,currentId:number|null}} FeatureSelectionNavigation
  * Newest-first choices for the history menu. An unfinished or invalidated selection has no current saved ID.
  */
 
@@ -126,8 +127,9 @@ function focusForFeatureBounds(bounds) {
 /**
  * Return one immutable observation for point inspection and analysis.
  *
- * A shape family lets the point page offer line choices. Full geometry and
- * nested attributes stay in the inspector.
+ * The shape family supports line choices. Published row numbers let charts
+ * identify map features without changing the source ID used to highlight them.
+ * Full geometry and nested attributes stay in the inspector.
  *
  * @param {InspectedVectorFeature} result Selected feature and optional click context.
  * @return {Readonly<import("./inspection-observation.js").VectorInspectionObservation>} Scalar fields, identity and map focus.
@@ -145,10 +147,16 @@ export function vectorInspectionObservation({ feature, target, inspectionPositio
             properties[name] = value;
         }
     }
+    const publication = target.publication?.layerName;
+    const row = publication && typeof feature.id === "string" && feature.id.match(/^(.+)\.(-?\d+)$/);
+    // A WMS ID can omit the workspace prefix of its layer name.
+    const publishedRowNumber = row && (publication === row[1] || publication.endsWith(":" + row[1]))
+        ? row[2] : null;
     return Object.freeze({
         sourceId: target.sourceId,
         layerLabel: target.label,
         ...(target.geometryKind && {geometryKind: target.geometryKind}),
+        ...(publishedRowNumber && {publishedRowNumber}),
         featureId: typeof feature.id === "string" || typeof feature.id === "number"
             ? feature.id
             : null,
@@ -221,7 +229,8 @@ export function formatVectorFeatureAttribute(value, format) {
 }
 
 /**
- * Format the fields shown in Features. Lasso supplies original scalar attributes.
+ * Format attributes for Inspect point and feature details. Identify colliding
+ * display names with their source fields. Lasso supplies original scalar attributes.
  * Map clicks can also supply WMS geometry fields, which are omitted from the list.
  *
  * @param {{id?:string|number|null,properties:Record<string,unknown>}} feature Original or WMS feature properties and ID.
@@ -233,13 +242,30 @@ export function formatVectorFeatureAttribute(value, format) {
 export function vectorFeatureAttributes(
     feature, primaryGeometry = null, formats = DEFAULT_FIELD_FORMATS, selectionKind = "click"
 ) {
-    const attributes = Object.entries(feature.properties)
-        .filter(([name]) => selectionKind === "lasso" || (name !== primaryGeometry && !WMS_GEOMETRY_FIELDS.has(name)))
-        .map(([name, value]) => {
-            const format = Object.hasOwn(formats, name) ? formats[name] : undefined;
-            return {name: format?.displayName ?? name, value: formatVectorFeatureAttribute(value, format)};
-        });
-    if (typeof feature.id === "string" || typeof feature.id === "number") {
+    const hasId = typeof feature.id === "string" || typeof feature.id === "number";
+    const labels = new Set(hasId ? ["Feature ID"] : []);
+    const repeated = new Set();
+    const fields = Object.entries(feature.properties)
+        .filter(([name]) => selectionKind === "lasso" || (name !== primaryGeometry && !WMS_GEOMETRY_FIELDS.has(name)));
+    const attributes = fields.map(([field, value]) => {
+        const format = Object.hasOwn(formats, field) ? formats[field] : undefined;
+        const name = format?.displayName ?? field;
+        if (labels.has(name)) repeated.add(name);
+        labels.add(name);
+        return {name, value: formatVectorFeatureAttribute(value, format)};
+    });
+    for (const [index, attribute] of attributes.entries()) {
+        if (!repeated.has(attribute.name)) continue;
+        const [field] = fields[index];
+        if (attribute.name === field && !(hasId && field === "Feature ID")) continue;
+        const qualified = `${attribute.name} (${field})`;
+        // A source field or another label can already use the qualified text.
+        let label = qualified;
+        for (let suffix = 2; labels.has(label); suffix++) label = `${qualified} (${suffix})`;
+        labels.add(label);
+        attribute.name = label;
+    }
+    if (hasId) {
         attributes.unshift({
             name: "Feature ID",
             value: formatVectorFeatureAttribute(feature.id),
@@ -248,12 +274,30 @@ export function vectorFeatureAttributes(
     return attributes;
 }
 
+/** Update only the display names on retained hits, keeping the captured source and feature.
+ * @param {InspectedVectorFeature[]} results Hits from one click or feature selection.
+ * @param {Map<string,string>} names Current map copy names by source ID.
+ * @return {boolean} Whether any displayed name changed.
+ */
+function updateHitLabels(results, names) {
+    let changed = false;
+    for (const result of results) {
+        const label = names.get(result.target.sourceId);
+        if (label !== undefined && label !== result.target.label) {
+            result.target = {...result.target, label};
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 /** The point page follows its WMS sources until the map changes or a newer point replaces it.
  * @typedef {Object} MapPointInspection
  * @property {string} signature Visible source and map filter identities at the click.
  * @property {InspectionPosition} position Coordinates of this click.
  * @property {InspectedVectorFeature[]} results Hits available for field previews while other layers load.
  * @property {AbortController|null} controller Active read, or null after completion.
+ * @property {()=>void} [refreshLabels] Republish only the current point's labels after a layer rename.
  * @property {(state:import("./inspection-observation.js").VectorInspectionSample["state"],results:InspectedVectorFeature[],message:string,failedLayers?:number)=>void} publish Display this point's latest outcome.
  */
 
@@ -285,6 +329,8 @@ export class VectorFeatureInspectorController {
     #selectionContext = null;
     /** @type {FeatureSelectionDisplay|null} Optional display retained with the active selection. */
     #selectionDisplay = null;
+    /** @type {Omit<FeatureSelection,"id">|null} Unsaved first stroke's starting point, independent of the sample in Analyze. */
+    #blankLasso = null;
 
     /**
      * Connect click and Lasso acquisition to one feature selection and its history.
@@ -583,22 +629,32 @@ export class VectorFeatureInspectorController {
         this.fieldDisplay.refreshLayer(this.getFieldDisplay);
         const retainedTargets = this.getSelectionTargets();
         const visibleTargets = this.visibleTargets();
-        const targets = [...retainedTargets.map(target => ({sourceId: target.key, label: target.label})), ...visibleTargets];
-        if (this.#refreshResultNames(targets)) {
+        const names = new Map([
+            ...retainedTargets.map(target => [target.key, target.label]),
+            ...visibleTargets.map(target => [target.sourceId, target.label]),
+        ]);
+        const visibleSignature = this.#targetSignature(visibleTargets);
+        if (this.#mapPoint && this.#mapPoint.signature !== visibleSignature) {
+            this.#invalidateMapPoint("The visible layers or filters changed. Click the map to inspect again.");
+        }
+        // The selection and the full point can share hits. Detect a rename before updating either.
+        const point = this.#mapPoint;
+        const pointLabelsChanged = point?.results.some(({target}) => names.get(target.sourceId) !== target.label);
+        if (this.#refreshResultNames(names)) {
             if (this.results.length) this.showResult(this.resultIndex, "labels");
             if (this.lastSample) {
                 let message = this.lastSample.message;
                 if (this.#selectionDisplay !== null) {
-                    this.onSelectionDisplayChange(this.#selectionDisplay);
+                    this.onSelectionDisplayChange(this.#blankLasso?.display ?? this.#selectionDisplay);
                     message = formatLassoSelectionStatus(this.#selectionDisplay);
                     this.status.textContent = message;
                 }
                 this.#publishSample(this.lastSample.state, this.results, message, this.lastSample.failedLayers, "labels");
             }
         }
-        const visibleSignature = this.#targetSignature(visibleTargets);
-        if (this.#mapPoint && this.#mapPoint.signature !== visibleSignature) {
-            this.#invalidateMapPoint("The visible layers or filters changed. Click the map to inspect again.");
+        if (pointLabelsChanged) {
+            updateHitLabels(point.results, names);
+            point.refreshLabels();
         }
         const retainedSignatures = new Map(retainedTargets.map(target => [target.key, target.identity ?? JSON.stringify(target.selection)]));
         /** Check saved acquisition context against the sources from this layer refresh.
@@ -614,13 +670,25 @@ export class VectorFeatureInspectorController {
             return retained;
         });
         this.#selectionHistoryIndex = retainedIndex;
+        if (this.#blankLasso && !isCurrent(this.#blankLasso.context)) {
+            this.#blankLasso = null;
+            this.onSelectionDisplayChange(null);
+        } else if (this.#blankLasso) {
+            const {display, context} = this.#blankLasso;
+            const label = names.get(display.key);
+            if (label !== display.label) {
+                display.label = context.label = label;
+                this.#blankLasso.message = formatLassoSelectionStatus(display);
+                this.onSelectionDisplayChange(display);
+            }
+        }
         if (this.#selectionContext !== null && !isCurrent(this.#selectionContext)) {
             this.#cancelInspection();
             this.clearResults();
             this.#selectionContext = null;
             this.#inspectionPosition = null;
             this.#selectionDisplay = null;
-            this.onSelectionDisplayChange(null);
+            this.onSelectionDisplayChange(this.#blankLasso?.display ?? null);
             this.status.textContent = "The selected layer or filter changed. Select the features again.";
             this.#publishSample("invalidated", [], this.status.textContent);
         }
@@ -724,31 +792,75 @@ export class VectorFeatureInspectorController {
     }
 
     /** Restore the preceding completed selection after cancelling a replacement.
-     * Keep forward history available when no earlier completed selection remains.
+     * Skip a Lasso invalidated by a failed source read, keeping manual history navigation available.
      * @return {void}
      */
     #restoreCompletedSelection() {
-        if (this.#selectionHistoryIndex >= 0) {
+        const saved = this.#selectionHistory[this.#selectionHistoryIndex];
+        if (saved && (!saved.display || saved.currentLasso)) {
             this.#restoreSelection(this.#selectionHistoryIndex);
             return;
         }
         this.#selectionContext = null;
         this.#inspectionPosition = null;
         this.#selectionDisplay = null;
-        this.onSelectionDisplayChange(null);
+        this.onSelectionDisplayChange(this.#blankLasso?.display ?? null);
         this.clearResults();
         const message = "Feature inspection cancelled.";
         this.status.textContent = message;
         this.#publishSample("empty", [], message);
     }
 
+    /** Return the copy behind the current analysis sample, even when the map targets a blank copy.
+     * @return {string|null} The selected Lasso layer, or null for a different acquisition or unavailable result.
+     */
+    get selectedLassoKey() {
+        return this.lastSample?.method === "lasso" && this.lastSample.state === "ready" ? this.lastSample.sourceId : null;
+    }
+
+    /** Restore a copy's saved Lasso without starting a read, committing a clear or dropping Redo.
+     * A copy with no selection changes only the map display. Its first successful edit makes the
+     * empty starting state available for Undo, leaving an unrelated plotted sample intact until then.
+     * @param {VectorSelectionTarget} target Eligible copy chosen in Map layers or the Lasso picker.
+     * @return {void}
+     */
+    activateLasso(target) {
+        const {key, label} = target;
+        const signature = target.identity ?? JSON.stringify(target.selection);
+        const index = this.#selectionHistory.findIndex(entry => entry.currentLasso &&
+            entry.display.key === key && entry.context.signature === signature);
+        const interrupted = this.abortController !== null;
+        this.#cancelInspection();
+        this.#blankLasso = null;
+        if (index >= 0) {
+            if (this.#selectionHistory[index].results !== this.results) {
+                this.#restoreSelection(index);
+                return;
+            }
+        } else {
+            const display = {key, label, count: 0, polygon: null, geometry: null};
+            this.#blankLasso = {
+                context: {kind: "lasso", key, label, signature, selection: structuredClone(target.selection)},
+                display, results: [], resultIndex: 0, clickIdentity: null, position: null,
+                state: "empty", message: formatLassoSelectionStatus(display), failedLayers: 0,
+            };
+            if (interrupted) {
+                this.#restoreCompletedSelection();
+                return;
+            }
+        }
+        this.onSelectionDisplayChange(this.#blankLasso?.display ?? this.#selectionDisplay);
+        this.#publishSelectionNavigation();
+    }
+
     /**
-     * Start a fresh set on a layer or clear it, preserving completed sets for Undo.
-     * @param {VectorSelectionTarget} target Source chosen in the layer list or lasso dropdown.
+     * Clear one layer's selected features, preserving its completed set for Undo.
+     * @param {VectorSelectionTarget} target Active Lasso copy.
      * @return {void}
      */
     resetLasso(target) {
         this.#cancelInspection();
+        this.#blankLasso = null;
         this.clearResults();
         this.#inspectionPosition = null;
         this.#selectionContext = {kind: "lasso", key: target.key, label: target.label,
@@ -761,8 +873,8 @@ export class VectorFeatureInspectorController {
     /**
      * Apply a gesture to the current view or read every row of a layer filter.
      * This acquisition is independent of map-click picking and WMS publication.
-     * Cancelling restores the previous completed selection; a failed read publishes
-     * an error with no partial attributes and leaves completed history available.
+     * Cancellation restores the last completed selection. A temporary Lasso failure keeps
+     * the current set on the same view. Failed reads never publish partial attributes.
      * @param {VectorSelectionTarget} target Captured retained source and predicate.
      * @param {Object|null} polygon Closed WGS84 lasso, or null to select everything matching this layer filter.
      * @param {AbortSignal} signal Gesture owner's cancellation signal.
@@ -775,7 +887,8 @@ export class VectorFeatureInspectorController {
         signal.throwIfAborted();
         const previous = this.#selectionHistory[this.#selectionHistoryIndex];
         const signature = target.identity ?? JSON.stringify(target.selection);
-        const sameView = polygon && previous?.display?.key === target.key && previous.context.signature === signature;
+        const editingCurrentLasso = polygon && previous?.display?.key === target.key && previous.context.signature === signature &&
+            previous.results === this.results;
         const generation = this.#cancelInspection();
         const abort = new AbortController();
         this.abortController = abort;
@@ -800,7 +913,7 @@ export class VectorFeatureInspectorController {
                 await readSelectedFeatures(target.selection, polygon, abort.signal, this.fetchImplementation);
             abort.signal.throwIfAborted();
             if (polygon) {
-                const prior = sameView && operation !== "replace" ?
+                const prior = editingCurrentLasso && operation !== "replace" ?
                     {features: previous.results.map(row => row.feature), geometry: previous.display.geometry} :
                     {features: [], geometry: null};
                 selected = applyLasso(target.selection, prior, selected, operation);
@@ -813,11 +926,14 @@ export class VectorFeatureInspectorController {
             }
         } catch (error) {
             if (generation === this.requestGeneration && error.name !== "AbortError") {
-                if (sameView && operation !== "replace") {
+                if ((editingCurrentLasso || (polygon && this.#blankLasso?.display.key === target.key)) &&
+                    (operation !== "replace" || error instanceof RetryableLassoError)) {
                     this.#restoreCompletedSelection();
                     throw error;
                 }
                 this.clearResults();
+                if (editingCurrentLasso) previous.currentLasso = false;
+                this.#blankLasso = null;
                 this.#selectionDisplay = null;
                 this.onSelectionDisplayChange(null);
                 this.status.textContent = error.message;
@@ -868,8 +984,8 @@ export class VectorFeatureInspectorController {
      * @param {Object} event Leaflet map-click event.
      * @param {Object} [options] Presentation of this point while another selection or task is in use.
      * @param {boolean} [options.keepSelection=false] Preserve selected rows on a foreground task.
-     * @param {(sample:import("./inspection-observation.js").VectorInspectionSample)=>void} [options.onPointSample]
-     * Receive progress and results for this point, including cancellation and subsequent source changes.
+     * @param {(sample:import("./inspection-observation.js").VectorInspectionSample,options:{rename:boolean})=>void} [options.onPointSample]
+     * Receive point results and cancellations. A rename refreshes the same hits without changing the active one.
      * @return {Promise<boolean>} Whether visible vector targets were inspected.
      */
     async inspect(event, {keepSelection = false, onPointSample} = {}) {
@@ -893,8 +1009,16 @@ export class VectorFeatureInspectorController {
                     this.#drawFeatureHighlight(results[0].target, results[0].feature, true);
                 }
             }
-            onPointSample(Object.freeze({method: "click", sourceId: null, selection: null, position, state, message, failedLayers,
-                observations: Object.freeze(results.map(vectorInspectionObservation))}));
+            /** Show this click's current layer names without repeating its read or selection effects.
+             * @param {boolean} rename Whether only the names changed on the same hits.
+             * @return {void}
+             */
+            const showPoint = rename => onPointSample(Object.freeze({
+                method: "click", sourceId: null, selection: null, position, state, message, failedLayers,
+                observations: Object.freeze(results.map(vectorInspectionObservation)),
+            }), {rename});
+            point.refreshLabels = () => showPoint(true);
+            showPoint(false);
         }} : null;
         this.#mapPoint = point;
         if (!pointOnly) {
@@ -1011,11 +1135,16 @@ export class VectorFeatureInspectorController {
             message = failure instanceof VectorFeatureInfoError ? failure.message :
                 failure ? "Vector inspection failed. Click the map to retry." : "No vector feature was found at that location.";
         }
-        point?.publish(state, results, message, failures.length);
-        if (pointOnly) return;
+        const names = new Map(this.visibleTargets().map(target => [target.sourceId, target.label]));
+        if (pointOnly) {
+            updateHitLabels(results, names);
+            point.publish(state, results, message, failures.length);
+            return;
+        }
         const previouslySelected = this.results[this.resultIndex];
         this.results = results;
-        this.#refreshResultNames(this.visibleTargets());
+        this.#refreshResultNames(names);
+        point?.publish(state, results, message, failures.length);
         if (count) this.showResult(point ? 0 : Math.max(0, results.indexOf(previouslySelected)));
         this.#updateTimeSeriesAction(count);
         this.status.textContent = message;
@@ -1061,6 +1190,7 @@ export class VectorFeatureInspectorController {
      */
     #clearSelectionHistory() {
         this.#completedPoint = null;
+        this.#blankLasso = null;
         this.#selectionHistory = [];
         this.#selectionHistoryIndex = -1;
         this.#inspectionPosition = null;
@@ -1083,8 +1213,8 @@ export class VectorFeatureInspectorController {
 
     /**
      * Save a completed result and publish it to the current plots and inspector.
-     * A different selection drops forward entries. An unsuccessful read with no
-     * features leaves the prior selections available.
+     * A new Lasso edit replaces only that copy's forward edits. Clicks and filters
+     * branch together, leaving Lasso edits available. Failed reads never commit a selection.
      *
      * @param {"ready"|"empty"} state Completed result state.
      * @param {string} message Status for the completed inspection.
@@ -1100,16 +1230,25 @@ export class VectorFeatureInspectorController {
                 context: this.#selectionContext, display: this.#selectionDisplay,
             };
             const previous = this.#selectionHistory[this.#selectionHistoryIndex];
-            const replace = sameFeatureSelection(previous, completed);
-            const selection = {...completed, id: replace ? previous.id : this.#nextSelectionId++};
-            if (selection.context.kind === "click" && !selection.context.key) this.#completedPoint = selection;
-            if (replace) {
-                this.#selectionHistory[this.#selectionHistoryIndex] = selection;
+            const firstStroke = completed.display && this.#blankLasso?.display.key === completed.display.key &&
+                this.#blankLasso.context.signature === completed.context.signature;
+            if (!firstStroke && sameFeatureSelection(previous, completed)) {
+                this.#selectionHistory[this.#selectionHistoryIndex] = {...completed, id: previous.id};
             } else {
-                this.#selectionHistory.splice(this.#selectionHistoryIndex + 1, this.#selectionHistory.length, selection);
-                if (this.#selectionHistory.length > MAX_SELECTION_HISTORY_ENTRIES) this.#selectionHistory.shift();
+                // Only Lasso entries have display keys. Clicks and filters share the ordinary branch.
+                this.#selectionHistory = this.#selectionHistory.filter((entry, index) =>
+                    index <= this.#selectionHistoryIndex || entry.display?.key !== completed.display?.key);
+                if (firstStroke && completed.results.length) {
+                    this.#selectionHistory.push({...this.#blankLasso, id: this.#nextSelectionId++});
+                }
+                this.#selectionHistory.push({...completed, id: this.#nextSelectionId++});
+                this.#selectionHistory = this.#selectionHistory.slice(-MAX_SELECTION_HISTORY_ENTRIES);
                 this.#selectionHistoryIndex = this.#selectionHistory.length - 1;
             }
+            this.#blankLasso = null;
+            const selection = this.#selectionHistory[this.#selectionHistoryIndex];
+            if (selection.context.kind === "click" && !selection.context.key) this.#completedPoint = selection;
+            this.#retainLasso(selection);
         }
         this.onSelectionDisplayChange(this.#selectionDisplay);
         this.#publishSample(state, this.results, message, failedLayers);
@@ -1195,6 +1334,43 @@ export class VectorFeatureInspectorController {
         return index + 1 < this.#selectionHistory.length ? index + 1 : -1;
     }
 
+    /** Mark the retained Lasso entry on its own map copy without keeping a second result cache.
+     * @param {FeatureSelection} selection Completed or restored history entry.
+     * @return {void}
+     */
+    #retainLasso(selection) {
+        if (!selection.display) return;
+        for (const entry of this.#selectionHistory) {
+            if (entry.display?.key === selection.display.key) entry.currentLasso = entry === selection;
+        }
+    }
+
+    /** Find an adjacent edit on the displayed Lasso copy, skipping click, filter and other copies' results.
+     * @param {"previous"|"next"} direction Undo or Redo.
+     * @return {number} Index of the requested edit, or -1 when unavailable.
+     */
+    #lassoEditIndex(direction) {
+        const current = this.#selectionHistory[this.#selectionHistoryIndex];
+        if (this.#blankLasso || !current?.currentLasso || current.results !== this.results) return -1;
+        const step = direction === "previous" ? -1 : 1;
+        for (let i = this.#selectionHistoryIndex + step; i >= 0 && i < this.#selectionHistory.length; i += step) {
+            const entry = this.#selectionHistory[i];
+            if (entry.display?.key === current.display.key && entry.context.signature === current.context.signature) return i;
+        }
+        return -1;
+    }
+
+    /** Undo or redo the displayed Lasso set without switching map copies.
+     * @param {"previous"|"next"} direction Undo or Redo.
+     * @return {void}
+     */
+    navigateLasso(direction) {
+        const index = this.#lassoEditIndex(direction);
+        if (index < 0) return;
+        this.#cancelInspection();
+        this.#restoreSelection(index, {cancelGesture:true});
+    }
+
     /**
      * Publish the current and saved selections, including readable labels and available directions.
      * @return {void}
@@ -1209,8 +1385,10 @@ export class VectorFeatureInspectorController {
         }).reverse();
         const current = this.#selectionHistory[this.#selectionHistoryIndex];
         const navigation = Object.freeze({
-            canUndoLasso: !!current?.display && !!this.#selectionHistory[this.#selectionHistoryIndex - 1]?.display,
-            canRedoLasso: !!current?.display && !!this.#selectionHistory[this.#selectionHistoryIndex + 1]?.display,
+            canUndoLasso: this.#lassoEditIndex("previous") >= 0,
+            canRedoLasso: this.#lassoEditIndex("next") >= 0,
+            lassoCounts: Object.freeze(Object.fromEntries(this.#selectionHistory
+                .filter(entry => entry.currentLasso).map(({display}) => [display.key, display.count]))),
             canPrevious: this.#adjacentSelectionIndex("previous") >= 0,
             canNext: this.#adjacentSelectionIndex("next") >= 0,
             entries: Object.freeze(entries),
@@ -1232,7 +1410,7 @@ export class VectorFeatureInspectorController {
     navigateSelection(destination) {
         if (typeof destination === "number") {
             const index = this.#selectionHistory.findIndex(selection => selection.id === destination);
-            if (index < 0 || this.#selectionHistory[index].results === this.results) return;
+            if (index < 0 || (!this.#blankLasso && this.#selectionHistory[index].results === this.results)) return;
             this.#cancelInspection();
             this.#restoreSelection(index, {cancelGesture:true});
             return;
@@ -1259,13 +1437,18 @@ export class VectorFeatureInspectorController {
      */
     #restoreSelection(index, options) {
         const selection = this.#selectionHistory[index];
+        if (options?.cancelGesture) this.#blankLasso = null;
+        this.#retainLasso(selection);
         this.#selectionHistoryIndex = index;
         this.#inspectionPosition = selection.position;
         this.#selectionContext = selection.context;
         this.#selectionDisplay = selection.display;
         this.results = selection.results;
-        this.#refreshResultNames([...this.getSelectionTargets().map(target => ({sourceId: target.key, label: target.label})), ...this.visibleTargets()]);
-        this.onSelectionDisplayChange(this.#selectionDisplay, options);
+        this.#refreshResultNames(new Map([
+            ...this.getSelectionTargets().map(target => [target.key, target.label]),
+            ...this.visibleTargets().map(target => [target.sourceId, target.label]),
+        ]));
+        this.onSelectionDisplayChange(this.#blankLasso?.display ?? this.#selectionDisplay, options);
         if (selection.state === "ready") {
             this.showResult(selection.resultIndex);
             this.#updateTimeSeriesAction(this.results.length);
@@ -1282,22 +1465,14 @@ export class VectorFeatureInspectorController {
 
     /**
      * Update saved source labels, selected attributes and optional lasso display labels after a layer rename.
-     * @param {Array<{sourceId:string,label:string}>} targets Current source display names.
+     * @param {Map<string,string>} names Current source display names.
      * @return {boolean} Whether any result name changed.
      */
-    #refreshResultNames(targets) {
-        const names = new Map(targets.map(target => [target.sourceId, target.label]));
+    #refreshResultNames(names) {
         for (const {context} of this.#selectionHistory) {
             if (names.has(context.key)) context.label = names.get(context.key);
         }
-        let changed = false;
-        for (const result of this.results) {
-            const label = names.get(result.target.sourceId);
-            if (label !== undefined && label !== result.target.label) {
-                result.target = { ...result.target, label };
-                changed = true;
-            }
-        }
+        let changed = updateHitLabels(this.results, names);
         if (this.#selectionDisplay !== null && this.#selectionContext?.kind === "lasso") {
             const label = names.get(this.#selectionContext.key);
             if (label !== undefined && this.#selectionDisplay.label !== label) {

@@ -65,6 +65,8 @@ export class VectorFilterControls {
         }
         if (host) {
             this.root.id = `${host.id}-panel`; this.root.className = "vector-filter-inline";
+            // The setup host controls visibility independently of the map panel we cloned.
+            this.root.removeAttribute("aria-hidden");
             this.root.setAttribute("role", "group"); this.root.removeAttribute("aria-labelledby");
             this.root.setAttribute("aria-label", "Filter features");
             this.closeButton.hidden = false;
@@ -132,7 +134,7 @@ export class VectorFilterControls {
     }
 
     /**
-     * Resume the open map filter for this layer or start editing its current filter.
+     * Resume the layer's draft or open its current filter and focus the first visible control.
      * @param {string} key Layer or composed analysis-target identity.
      * @param {Object|null} [action=null] Explicit analysis action supplied by composition.
      * @param {(filter:Object,isCurrent:()=>boolean)=>Promise<Object|null>} action.apply Apply the predicate while this attempt is current.
@@ -152,6 +154,7 @@ export class VectorFilterControls {
             this.opener = this.document.activeElement;
             this.refresh();
             this.inspection.showFilter(target.label);
+            this.enabled.focus();
             return;
         }
         if (this.key !== null) {
@@ -181,7 +184,7 @@ export class VectorFilterControls {
         this.#validate();
         if (this.host) this.root.hidden = false;
         else this.inspection.showFilter(target.label);
-        this.closeButton.focus();
+        (this.host ? this.closeButton : this.enabled).focus();
     }
 
     /** Refresh the layer name, applied state and counts without disrupting typing or activating the panel. @return {void} */

@@ -21,7 +21,7 @@ const chartObservers = new WeakMap();
  * @param {number} percent Share of valid sampled pixels in one bin, from 0 to 100.
  * @return {string} Percentage for the tooltip and accessible name.
  */
-function formatBinShare(percent) {
+export function formatBinShare(percent) {
     const rounded = percent.toFixed(2);
     if (percent > 0 && rounded === "0.00") return "<0.01%";
     if (percent < 100 && rounded === "100.00") return ">99.99%";
@@ -83,6 +83,7 @@ function drawHistogramThresholdMarkers(
  * style thresholds.
  * @param {Object|null} axes Optional resolved x/y display transforms.
  * @param {import("./histogram-statistic-markers.js").HistogramAnnotationOptions|null} annotations Selected sample values and copy action.
+ * @param {((layout:HistogramPlot)=>void)|null} onPlot Receive the new bar geometry after each draw.
  * @return {void}
  */
 function drawRasterHistogramChart(
@@ -94,14 +95,18 @@ function drawRasterHistogramChart(
     valueUnit,
     markers,
     axes,
-    annotations
+    annotations,
+    onPlot
 ) {
     const focusedElement = chart.contains(documentContext.activeElement) ? documentContext.activeElement : null;
     const focusedBin = focusedElement?.getAttribute("data-bin-index");
     const focusedMarker = focusedElement?.getAttribute("data-threshold-id");
     const focusedStatistic = focusedElement?.getAttribute("data-statistic-label");
     const { counts, edges, integerBinWidth } = statistics.histogram;
-    const plot = {left: 36, top: 28, width: width - 42, height: HISTOGRAM_PLOT_HEIGHT, bottom: 28 + HISTOGRAM_PLOT_HEIGHT};
+    // A compact panel can shorten the bars without scaling the text or changing the automatic scale.
+    const plotHeight = Number(documentContext.defaultView?.getComputedStyle?.(chart)
+        .getPropertyValue("--histogram-plot-height")) || HISTOGRAM_PLOT_HEIGHT;
+    const plot = {left: 36, top: 28, width: width - 42, height: plotHeight, bottom: 28 + plotHeight};
     const scales = histogramScales(statistics, plot.width, axes);
     const yTicks = [0, 0.5, 1];
     const yLabels = yTicks.map(fraction => formatHistogramTick(scales.yAxis.valueAt(fraction),
@@ -129,8 +134,8 @@ function drawRasterHistogramChart(
         `${provenance} band 1 histogram with ${counts.length} bins from ` +
         `${statistics.validSampleCount.toLocaleString()} valid values. ` +
         `Values range from ${formatRasterValue(statistics.sampleMinimum, valueUnit)} to ${formatRasterValue(statistics.sampleMaximum, valueUnit)}. ` +
-        `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
-        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` +
+        (statistics.percentiles ? `The 5th, 50th, and 95th percentiles are ${formatRasterValue(statistics.percentiles.p05, valueUnit)}, ` +
+        `${formatRasterValue(statistics.percentiles.p50, valueUnit)}, and ${formatRasterValue(statistics.percentiles.p95, valueUnit)}. ` : "") +
         `Horizontal axis: ${formatRasterLabelWithUnit("Raster value", valueUnit)}${scales.offset === 0 ? "" : `, tick offset ${scales.offset}`}. ` +
         `Vertical axis: percentage of valid sampled pixels, from ${scales.yAxis.minimum} to ${scales.maximumPercent}%. ` +
         `X scale: ${scales.xAxis.scale}; Y scale: ${scales.yAxis.scale}. ` +
@@ -186,7 +191,8 @@ function drawRasterHistogramChart(
             `${formatRasterValue(edges[binIndex + 1], valueUnit)}.`;
         bar.setAttribute("aria-label", binDescription);
         chart.append(bar);
-        bars.push({ binIndex, bar, center: x + barWidth / 2, rangeLabel, share });
+        bars.push({binIndex, bar, center: x + barWidth / 2, rangeLabel, share,
+            left: x, right: x + barWidth, fill: bar.style.fill});
     }
     const {padding, targets} = annotations ? drawHistogramStatisticMarkers(chart, plot, scales.xAxis.position, annotations)
         : {padding:0, targets:[]};
@@ -222,6 +228,7 @@ function drawRasterHistogramChart(
     }
     chart.setAttribute("aria-label", title.textContent);
     chart.removeAttribute("hidden");
+    onPlot?.({top:plot.top, bottom:plot.bottom, bars});
     if (focusedStatistic != null) {
         (targets.find(target => target.getAttribute("data-statistic-label") === focusedStatistic) ?? chart).focus({preventScroll:true});
     } else if (focusedMarker != null) {
@@ -231,6 +238,8 @@ function drawRasterHistogramChart(
         (bars.find(item => String(item.binIndex) === focusedBin)?.bar ?? chart).focus({preventScroll: true});
     }
 }
+
+/** @typedef {{top:number,bottom:number,bars:Array<{bar:SVGRectElement,binIndex:number,left:number,right:number,fill:string}>}} HistogramPlot */
 
 /**
  * Render histogram bars, ticks, raster-value units, and inspection in the chart SVG.
@@ -246,6 +255,7 @@ function drawRasterHistogramChart(
  * Candidate style thresholds drawn over the distribution.
  * @param {Object|null} [axes=null] Optional resolved x/y display transforms.
  * @param {import("./histogram-statistic-markers.js").HistogramAnnotationOptions|null} [annotations=null] Sample values annotated on this histogram.
+ * @param {((layout:HistogramPlot)=>void)|null} [onPlot] Update linked inspection after drawing or resizing.
  * @return {void}
  * @throws {TypeError} If marker identity, value, or color is invalid.
  */
@@ -257,7 +267,8 @@ export function renderRasterHistogramChart(
     valueUnit = "",
     markers = [],
     axes = null,
-    annotations = null
+    annotations = null,
+    onPlot = null
 ) {
     if (
         !Array.isArray(markers) ||
@@ -284,7 +295,8 @@ export function renderRasterHistogramChart(
         valueUnit,
         markers,
         axes,
-        annotations
+        annotations,
+        onPlot
     );
     const Observer = documentContext.defaultView?.ResizeObserver;
     if (!Observer) return;
@@ -304,7 +316,8 @@ export function renderRasterHistogramChart(
             valueUnit,
             markers,
             axes,
-            annotations
+            annotations,
+            onPlot
         );
     });
     chartObservers.set(chart, observer);

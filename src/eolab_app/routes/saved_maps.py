@@ -23,6 +23,7 @@ from eolab_app.saved_maps.models import (
     CreateSavedMap,
     INVALID_MAP_EDIT_LINK,
     LayerLink,
+    MapAdminRevision,
     MapAnnotationLayer,
     MapUploadLayer,
     MapPinnedLayer,
@@ -700,66 +701,74 @@ def create_saved_maps_admin_router(
         return Response(status_code=204)
 
     @router.post("/{slug}/edit-link", response_model=SavedMapEditToken)
-    def issue_map_edit_link(slug: Slug) -> SavedMapEditToken:
+    def issue_map_edit_link(
+        slug: Slug, reviewed: Annotated[MapAdminRevision, Query()]
+    ) -> SavedMapEditToken:
         """Create a private edit link for an active map, replacing any previous link.
 
         Args:
             slug: Fixed URL name of the map selected by the administrator.
+            reviewed: Map and private link revisions from the administrator's list.
 
         Returns:
             New private token to share with the publisher.
 
         Raises:
-            SavedMapError: If the map is absent, deleted, or storage is unavailable.
+            SavedMapError: If the map is missing, deleted, stale or cannot be updated.
         """
-        return SavedMapEditToken(editToken=store.issue_edit_token(slug))
+        return SavedMapEditToken(editToken=store.issue_edit_token(slug, reviewed))
 
     @router.delete("/{slug}/edit-link", status_code=204)
-    def revoke_map_edit_link(slug: Slug) -> Response:
+    def revoke_map_edit_link(
+        slug: Slug, reviewed: Annotated[MapAdminRevision, Query()]
+    ) -> Response:
         """Disable the private edit link while retaining the published map.
 
         Args:
             slug: Fixed URL name of the map selected by the administrator.
+            reviewed: Map and private link revisions from the administrator's list.
 
         Returns:
             Empty success response, including when the link was already revoked.
 
         Raises:
-            SavedMapError: If the map does not exist or storage is unavailable.
+            SavedMapError: If the map is missing, stale or cannot be updated.
         """
-        store.revoke_edit_token(slug)
+        store.revoke_edit_token(slug, reviewed)
         return Response(status_code=204)
 
     @router.delete("/{slug}", status_code=204)
-    def delete_map(slug: Slug) -> Response:
-        """Make a published map unavailable while keeping its configuration for Undo.
+    def delete_map(slug: Slug, reviewed: Annotated[MapAdminRevision, Query()]) -> Response:
+        """Make a published map unavailable while keeping its configuration for restoration.
 
         Args:
             slug: Fixed URL name of the map to hide.
+            reviewed: Map and private link revisions from the administrator's list.
 
         Returns:
             Empty success response, including when already deleted.
 
         Raises:
-            SavedMapError: If the map does not exist or storage is unavailable.
+            SavedMapError: If the map is missing, stale or cannot be updated.
         """
-        store.set_map_deleted(slug, deleted=True)
+        store.set_map_deleted(slug, reviewed, deleted=True)
         return Response(status_code=204)
 
     @router.post("/{slug}/restore", status_code=204)
-    def restore_map(slug: Slug) -> Response:
+    def restore_map(slug: Slug, reviewed: Annotated[MapAdminRevision, Query()]) -> Response:
         """Restore a deleted map at its original URL without changing shared polygons.
 
         Args:
             slug: Fixed URL name of the map to restore.
+            reviewed: Map and private link revisions from the administrator's list.
 
         Returns:
             Empty success response, including when already active.
 
         Raises:
-            SavedMapError: If the map does not exist or storage is unavailable.
+            SavedMapError: If the map is missing, stale or cannot be updated.
         """
-        store.set_map_deleted(slug, deleted=False)
+        store.set_map_deleted(slug, reviewed, deleted=False)
         return Response(status_code=204)
 
     return router

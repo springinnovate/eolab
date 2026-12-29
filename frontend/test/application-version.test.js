@@ -68,7 +68,10 @@ test("the update dialog warns about unsaved work before the required reload", as
     const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
     const dialog = markup.split('id="application-update"')[1].split("</dialog>")[0];
     assert.match(dialog, /aria-describedby="application-update-reason"/);
-    assert.match(dialog.split('id="application-update-reason"')[1].split("</p>")[0], /reload.*unsaved/i);
+    const reason = dialog.split('id="application-update-reason"')[1].split("</p>")[0];
+    assert.match(reason, /reload.*unsaved/i);
+    assert.match(reason, /unfinished tool setups/i);
+    assert.match(reason, /drafts in Planning/);
 });
 
 test("only a new healthy EOLab version blocks the map until a user reloads", async t => {

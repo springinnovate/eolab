@@ -26,6 +26,8 @@
 .has-shared-color .annotation-style-group { margin-top: 0.6rem; }
 .has-shared-color .annotation-style-group + .annotation-style-group { border-top: 1px solid var(--border-1); padding-top: 0.5rem; }
 .annotation-style-group > legend { padding: 0 0.4rem 0.4rem 0; font-weight: 600; }
+.annotation-color-status { font-size: 0.8rem; color: var(--text-3); }
+.annotation-color-status.is-error { color: var(--status-danger); }
 .annotation-layer-controls ul { list-style: none; margin: 0.5rem 0 0; padding: 0; }
 .annotation-layer-controls li + li { border-top: 1px solid #d5d5d5; margin-top: 0.6rem; padding-top: 0.6rem; }
 .annotation-field { display: flex; gap: 0.4rem; align-items: center; margin-bottom: 0.5rem; font-size: 0.85rem; }
@@ -195,9 +197,28 @@
     .annotation-field { flex-wrap: wrap; }
 }
 
+@media (min-width: 900px) and (max-width: 1199px) {
+    .annotation-drawing-header {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto auto;
+        row-gap: 12px;
+    }
+    .annotation-drawing-header strong { grid-column: 2 / 4; white-space: normal; overflow-wrap: anywhere; }
+    .annotation-drawing-header input { grid-column: 2 / -1; }
+    .annotation-drawing-header :is(.annotation-drawing-metric, .annotation-drawing-status) {
+        grid-column: 1 / 3; margin: 0; white-space: normal;
+    }
+    .annotation-drawing-header :is(.annotation-drawing-history, .secondary-button) {
+        grid-column: 3 / -1; justify-self: end;
+    }
+    .annotation-drawing-fields, .annotation-drawing-actions { flex-wrap: wrap; margin-top: 12px; }
+    .annotation-drawing-fields .annotation-drawing-metric { flex-basis: 100%; line-height: inherit; }
+    .annotation-drawing-actions p { flex-basis: 100%; }
+}
+
 @media (max-width: 1199px) {
     #app.is-editing-map-layer #control-panel,
-    #app.is-editing-map-layer #open-panel { visibility: hidden; }
+    #app.is-editing-map-layer .map-panel-left-actions { visibility: hidden; }
     #app.is-editing-map-layer #map { left: 0; transition: none; }
 }
 

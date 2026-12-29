@@ -50,10 +50,18 @@ function composition(fetchImplementation = null) {
     itemId, entry: { key: "catalog|" + itemId, label: itemId, visible: false }, adapter: vectorMapLayerAdapter,
   }));
   const dependencies = {
-    numericInspectorFields, vectorFilterSummary,
+    openLayerFilter: () => assert.fail("Inspecting a chart must not open the layer filter"),
+    numericInspectorFields, vectorFilterSummary, status,
     vectorTargets: new Map(records.map(record => [record.entry.key, {...record.entry, filter: EMPTY_VECTOR_FILTER,
       selection: {...vectorMapLayerAdapter.describeSource(record).selection, filter: EMPTY_VECTOR_FILTER}}])),
-    pointInspection: {setFeatureSample(sample) { status.pointSample = sample; }},
+    pointInspection: {
+      setFeatureSample(sample) { status.pointSample = sample; },
+      /** Record which map copy the point view is asked to refresh.
+       * @param {string} sourceId Key of the formatted map layer.
+       * @return {void}
+       */
+      refreshFieldDisplay(sourceId) { status.updatedPointLayer = sourceId; },
+    },
     savedMapViewController: {scheduleRemember() {status.remembered = true;}},
     vectorMapLayerAdapter,
     mapLayerController: {
@@ -99,7 +107,9 @@ function composition(fetchImplementation = null) {
     appGlobalConfiguration: {wmsUrl: "/wms"},
   };
   const controllers = new Function(...Object.keys(dependencies),
-    `let vectorFeatureInspector, featureAnalysis;\n${source.slice(start, end)}\n` +
+    `let vectorFeatureInspector, featureAnalysis, askSelectionLabel;
+     const askPanel = {refreshSharing: () => { status.sharedSelection = askSelectionLabel; }};
+     ${source.slice(start, end)}\n` +
     "return {inspector: vectorFeatureInspector, profile: vectorFeatureProfile, series: vectorTimeSeries};"
   )(...Object.values(dependencies));
   return {...controllers, records, documentContext, status, mapActions, selectionDirections};
@@ -135,7 +145,10 @@ test("the field editor previews and remembers settings for a hidden layer before
   inspector.openFieldEditor(layer.entry.key);
   const dialog = doc.querySelector("#vector-field-editor");
   assert.equal(dialog.open, true);
-  assert.equal(doc.querySelector("#vector-field-editor-title").textContent, "Edit units and field names for habitat");
+  const markup = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+  assert.match(markup, /aria-labelledby="vector-field-editor-title vector-field-editor-layer"/);
+  assert.match(markup, /<h2 id="vector-field-editor-title">Edit units and field names<\/h2>/);
+  assert.equal(doc.querySelector("#vector-field-editor-layer").textContent, "habitat");
   const input = doc.querySelector("#import-vector-field-formats");
   input.files = [new Blob(["field,display_name,format,decimals,unit,currency\nx,Habitat area,number,1,ha,"])];
   input.dispatchEvent(new Event("change"));
@@ -143,7 +156,9 @@ test("the field editor previews and remembers settings for a hidden layer before
   const row = doc.querySelector("#vector-field-format-rows").children[0];
   assert.deepEqual(row.children.map(cell => cell.textContent), ["x", "x", "Habitat area", "Default", "Number, 1 decimal place, ha"]);
   assert.equal(layer.fieldFormats, undefined);
+  assert.equal(status.updatedPointLayer, undefined);
   doc.querySelector("#apply-vector-field-formats").click();
+  assert.equal(status.updatedPointLayer, layer.entry.key);
   assert.deepEqual(layer.fieldFormats, {x: {displayName: "Habitat area", format: "number", decimals: 1, unit: "ha"}});
   assert.equal(records[1].fieldFormats, undefined);
   assert.equal(status.remembered, true);
@@ -162,6 +177,7 @@ test("inspection composition delivers distinct observations to both chart consum
     state: "ready", message: "Ready", observations,
   }));
   assert.equal(status.pointSample, undefined, "Changing the selected features preserves the last inspected point");
+  assert.equal(status.sharedSelection, "Selected features (2) in Habitat");
   inspector.onCurrentObservationChange(observations[1], {
     position: 2, total: 2, canPrevious: true, canNext: false,
   });
@@ -218,6 +234,46 @@ test("inspection composition delivers distinct observations to both chart consum
   assert.equal(compareValues.children[1].children[1].children[0].getAttribute("aria-pressed"), "true");
   assert.equal(compareControl(documentContext,"label-button").textContent, "habitat.9");
   assert.match(compareControl(documentContext,"source").textContent, /Wetlands/);
+});
+
+test("Compare finds the inspected row number without matching digits in its WMS layer name", t => {
+  const {inspector, profile, series, documentContext: doc, mapActions} = composition();
+  t.after(() => { profile.destroy(); series.destroy(); });
+  const ids = ["sites65.68", "sites65.65", "sites65.65", "eolab:sites65.-7", "sites65.delta", "Estuary.8", "Delta.9", 0];
+  const observations = ids.map((id, i) => vectorInspectionObservation({
+    feature: {id, geometry: null, bbox: [i, 1, i, 1], properties: {x: i, name: i < 3 ? "River" : "Site " + i}},
+    target: {
+      sourceId: i === 2 ? "catalog|watersheds" : "catalog|habitat",
+      label: i === 2 ? "Watersheds" : "Habitat",
+      ...(i < 6 && {publication: {layerName: "eolab:sites65"}}),
+    },
+    inspectionPosition: {lng: 2, lat: 1},
+  }));
+  inspector.onSampleChange({state: "ready", method: "click", message: "Ready", observations});
+  inspector.onTimeSeriesRequested();
+  compareControl(doc, "values-button").click();
+  const table = compareControl(doc, "table-body");
+  const find = compareControl(doc, "find");
+  const labels = () => table.children.map(row => displayedText(row.children[0]));
+  assert.deepEqual(labels(), ["68", "65 · Habitat", "65 · Watersheds", "-7", "sites65.delta", "Estuary.8", "Delta.9", "0"]);
+  assert.deepEqual(series.observations.map(o => o.featureId), ids);
+  find.value = "65";
+  find.dispatchEvent(new Event("input"));
+  assert.deepEqual(labels(), ["65 · Habitat", "65 · Watersheds", "sites65.delta"]);
+  table.children[1].children[0].children[0].click();
+  assert.deepEqual(mapActions.at(-1), {highlight: 2});
+  chooseComparisonField(doc, "label", "name");
+  const rivers = ["River · Habitat · 65", "River · Watersheds · 65"];
+  for (const [query, matches] of [
+    ["sites65.65", rivers],
+    ["river", ["River · Habitat · 68", ...rivers]],
+    ["65", [...rivers, "Site 4"]],
+    ["-7", ["Site 3"]],
+  ]) {
+    find.value = query;
+    find.dispatchEvent(new Event("input"));
+    assert.deepEqual(labels(), matches);
+  }
 });
 
 test("a new inspection replaces the prior chart and communicates partial results", t => {
@@ -560,7 +616,7 @@ test("wide parcel attributes keep their exact values and numeric spacing in both
 });
 
 test("feature plot benchmarks follow the original layer and ignore obsolete results", async t => {
-  const {inspector, profile, series, documentContext} = composition();
+  const {inspector, profile, series, documentContext, records} = composition();
   t.after(() => { profile.destroy(); series.destroy(); });
   const requests = [];
   t.mock.method(globalThis, "fetch", (url, options) => new Promise(resolve => {
@@ -609,6 +665,13 @@ test("feature plot benchmarks follow the original layer and ignore obsolete resu
   assert.equal(requests.length, 2);
   control("values-button").dispatchEvent(new Event("click"));
   assert.equal(control("table-body").children[0].children[2].textContent, "9");
+
+  records[1].fieldFormats = {R1999: {displayName: "Runoff", unit: "mm"}};
+  inspector.onCurrentObservationChange(observation(10, "watersheds"));
+  assert.deepEqual(statistics.querySelectorAll("h5").map(cell => cell.textContent), ["Runoff (R1999)", "R2000"]);
+  assert.deepEqual(statistics.querySelectorAll("dd").map(cell => cell.textContent), ["80 mm", "80"]);
+  assert.equal(control("table-body").children[0].children[2].textContent, "10 mm");
+  assert.equal(requests.length, 2, "display settings reuse the original whole-layer results");
 });
 
 test("each field shows measured selection and separate original-layer statistics beside its plotted values", async t => {

@@ -203,12 +203,34 @@ export class PointInspectionView {
             label.className = "point-source-label";
             value.className = "point-result-value";
             label.textContent = sample.label;
-            if (sample.state === "value") {
+            if (samples.length === 1 && sample.numberText !== undefined) {
+                const number = this.document.createElement("span");
+                number.className = "point-reading-number";
+                number.textContent = sample.numberText;
+                value.append(number);
+                if (sample.unit) {
+                    const unit = this.document.createElement("span");
+                    unit.className = "point-reading-unit";
+                    unit.textContent = sample.unit;
+                    value.append(" ", unit);
+                }
+            } else if (sample.state === "value") {
                 value.textContent = sample.displayValue;
             } else {
                 value.textContent = ({loading: "Reading…", nodata: "No data", outside: "Outside raster", error: sample.errorMessage || "Read failed"})[sample.state];
             }
-            row.append(label, value);
+            if (samples.length === 1 && sample.state === "value" && sample.measurement) {
+                const variable = this.document.createElement("strong"), period = this.document.createElement("span");
+                variable.className = "point-reading-variable";
+                variable.textContent = sample.measurement.variable;
+                period.textContent = sample.measurement.period;
+                const source = this.document.createElement("details"), summary = this.document.createElement("summary");
+                summary.textContent = "Source and variable";
+                source.append(summary, label);
+                row.append(variable, period, value, source);
+            } else {
+                row.append(label, value);
+            }
             return row;
         }));
     }
@@ -243,7 +265,6 @@ export class PointInspectionView {
         this.matches = [];
         this.ready = false;
         this.current = 0;
-        this.fields = [];
         this.analyze.textContent = "";
         this.analyze.removeAttribute("aria-label");
         this.details.hidden = this.choices.hidden = this.analyze.hidden = true;
@@ -255,7 +276,7 @@ export class PointInspectionView {
 
     /** Show matches across all layers in the order returned by the inspector.
      * @param {import("./vector/inspection-observation.js").VectorInspectionSample} sample Original point results.
-     * @param {{rename?:boolean}} [options] Preserve the highlighted row during a layer rename.
+     * @param {{rename?:boolean}} [options] Preserve the highlighted row and expanded attributes during a rename.
      * @return {void}
      */
     setFeatureSample(sample, {rename = false} = {}) {
@@ -263,6 +284,7 @@ export class PointInspectionView {
             sample.position?.lng !== this.position.lng || sample.position?.lat !== this.position.lat) return;
         const position = this.position;
         const active = rename ? this.current : 0;
+        const expanded = rename && this.more.getAttribute("aria-expanded") === "true";
         this.#resetFeatures();
         const {observations, state, failedLayers} = sample;
         const count = observations.length;
@@ -310,7 +332,7 @@ export class PointInspectionView {
             item.append(button);
             return item;
         }));
-        this.#display(active);
+        this.#display(active, expanded);
     }
 
     /** Preview another match without altering the point, its raster values or a saved selection.
@@ -332,12 +354,13 @@ export class PointInspectionView {
 
     /** Show the selected feature and keep its layer-relative analysis action in sync.
      * @param {number} index Index in the current point's ordered matches.
+     * @param {boolean} [expanded=false] Keep the full attribute list open on a label-only refresh.
      * @return {void}
      */
-    #display(index) {
+    #display(index, expanded = false) {
         this.current = index;
         const hit = this.matches[index];
-        const {sourceId, layerLabel, focus} = hit.observation;
+        const {layerLabel, focus} = hit.observation;
         this.name.textContent = hit.title;
         this.layer.textContent = layerLabel;
         this.zoom.hidden = !this.ready || !focus?.bounds;
@@ -347,19 +370,30 @@ export class PointInspectionView {
         this.matches.forEach((_, i) => this.features.children[i].children[0].setAttribute("aria-pressed", String(i === index)));
         this.analyze.textContent = "Analyze " + hit.count + (hit.count === 1 ? " feature" : " features") + " in this layer";
         this.analyze.setAttribute("aria-label", this.analyze.textContent + " · " + layerLabel);
-        this.fields = this.actions.getAttributes(sourceId, this.position, hit.index);
-        this.#showFields(false);
+        this.#showFields(expanded);
     }
 
-    /** Keep the match list near the first fields even for wide source tables.
+    /** Refresh the current hit after its layer's field settings change, even while viewing its details.
+     * @param {string} sourceId Map copy whose settings were applied.
+     * @return {void}
+     */
+    refreshFieldDisplay(sourceId) {
+        if (this.matches[this.current]?.observation.sourceId === sourceId) {
+            this.#showFields(this.more.getAttribute("aria-expanded") === "true");
+        }
+    }
+
+    /** Format the retained hit with the layer's current field names and units.
      * @param {boolean} expanded Whether to show every field.
      * @return {void}
      */
     #showFields(expanded) {
-        this.more.hidden = this.fields.length <= PREVIEW_FIELDS;
+        const {observation, index} = this.matches[this.current];
+        const attributes = this.actions.getAttributes(observation.sourceId, this.position, index);
+        this.more.hidden = attributes.length <= PREVIEW_FIELDS;
         this.more.setAttribute("aria-expanded", String(expanded));
-        this.more.textContent = expanded ? "Show fewer attributes" : "Show all " + this.fields.length + " attributes";
-        const fields = this.fields.length ? this.fields : [{name: "Attributes", value: "No attributes to show."}];
+        this.more.textContent = expanded ? "Show fewer attributes" : "Show all " + attributes.length + " attributes";
+        const fields = attributes.length ? attributes : [{name: "Attributes", value: "No attributes to show."}];
         this.attributes.replaceChildren();
         for (const field of expanded ? fields : fields.slice(0, PREVIEW_FIELDS)) {
             const term = this.document.createElement("dt"), value = this.document.createElement("dd");

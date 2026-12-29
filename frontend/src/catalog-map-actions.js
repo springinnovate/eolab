@@ -146,25 +146,30 @@ export class CatalogMapActionRegistry {
     }
 }
 
+/** @typedef {{key:string,label:string,visible:boolean,position:number}} CatalogCopy Retained copy in drawing order. */
+
 /**
  * State consumed by Catalog result rows and the separate inspector view.
  * @typedef {Object} CatalogMapActionState
  * @property {{kind:"raster"|"vector",metadata:Object|undefined}|null} visualization Current rendering assessment.
  * @property {boolean} supported Whether the Item has a map visualization adapter.
  * @property {boolean} retained Whether the Item is in Map layers, even if hidden.
- * @property {{key:string,label:string,count:number,visible:boolean}|null} removalTarget Topmost matching view and the number of matches.
+ * @property {CatalogCopy[]} copies Matching layers, including hidden copies.
+ * @property {boolean} canRemove Whether the viewer can remove a copy.
  * @property {boolean} canZoom Whether the Item has usable map bounds.
  * @property {boolean} canStyle Whether the visitor can edit this retained Item's appearance.
  * @property {{item:Object,key:string,buttonText:string,statusText:string}|null} pendingAction In-flight action for this composite identity.
- * @property {{message:string,isError:boolean,retained:boolean}|null} feedback Outcome matching current map membership.
+ * @property {{message:string,isError:boolean,retryMap:boolean,retained:boolean}|null} feedback Outcome matching current map membership.
  */
 
 /** Manage Catalog map actions without owning selection, DOM, or map controllers. */
 export class CatalogMapActions {
     #pending = new CatalogMapActionRegistry();
     #assessments = new CatalogVectorAssessmentCache();
-    /** @type {Map<string, {message:string,isError:boolean,retained:boolean}>} */
+    /** @type {Map<string, {message:string,isError:boolean,retryMap:boolean,retained:boolean}>} */
     #feedback = new Map();
+    /** @type {Map<string, CatalogCopy[]>} Latest layer summaries supplied by composition. */
+    #copies = new Map();
 
     /**
      * Connect existing publication and presentation commands through composition.
@@ -174,12 +179,12 @@ export class CatalogMapActions {
      * the current selection when coordinating inspector metadata and analysis.
      *
      * @param {Object} commands Narrow commands supplied by browser composition.
-     * @param {(item:Object)=>{key:string,label:string,count:number,visible:boolean}|null} commands.removalTarget Read the topmost matching view and count.
+     * @param {boolean} commands.allowRemoval Whether this workspace permits removing layers.
      * @param {(item:Object)=>Promise<Object>} commands.prepare Assess a vector or pass through a raster.
      * @param {(item:Object,addition?:import("./map-layers/controller.js").LayerAddition)=>Promise<Object|null>} commands.show Publish a prepared Item or return null on cancellation.
-     * @param {(item:Object)=>void} commands.remove Remove with the existing Undo behavior.
+     * @param {(key:string)=>boolean} commands.remove Remove this exact copy with Undo and report success.
      * @param {(item:Object|null)=>number[][]|null} commands.getBounds Read usable map corners.
-     * @param {(key:string,item:Object)=>void} commands.openStyle Open the editor for a Catalog layer or the first temporal view.
+     * @param {(key:string)=>void} commands.openStyle Open the editor for this copy.
      * @param {()=>boolean} [commands.canEditStyle] Whether the map permits user style changes.
      * @param {(bounds:number[][])=>void} commands.zoomToBounds Fit the viewport using existing map options.
      * @param {(item:Object,visualization:{kind:"raster"|"vector",metadata:Object|undefined}|null)=>void} commands.onPrepared Refresh matching selected details after assessment, before publication.
@@ -191,6 +196,23 @@ export class CatalogMapActions {
     }
 
     /**
+     * Index the current top-first layer list once for all loaded results.
+     * Temporal layers refer to the dataset through their information Item.
+     * @param {Array<{item:?Object,informationItem?:Object,key:string,label:string,visible:boolean}>} layers Layer snapshots.
+     * @return {void}
+     */
+    setLayers(layers) {
+        this.#copies.clear();
+        layers.forEach(({item, informationItem, key, label, visible}, index) => {
+            const source = informationItem ?? item;
+            if (!source) return;
+            const identity = getCatalogItemKey(source);
+            if (!this.#copies.has(identity)) this.#copies.set(identity, []);
+            this.#copies.get(identity).push({key, label, visible, position: index + 1});
+        });
+    }
+
+    /**
      * Describe one Item's action without selecting it or changing map membership.
      *
      * Feedback expires when external removal/restoration changes membership.
@@ -199,16 +221,17 @@ export class CatalogMapActions {
      */
     state(item) {
         const visualization = getCatalogVisualization(item);
-        const removalTarget = item === null ? null : this.commands.removalTarget(item);
-        const retained = removalTarget !== null;
         const key = item === null ? null : getCatalogItemKey(item);
+        const copies = this.#copies.get(key) ?? [];
+        const retained = copies.length > 0;
         let feedback = this.#feedback.get(key) ?? null;
         if (feedback !== null && feedback.retained !== retained) {
             this.#feedback.delete(key);
             feedback = null;
         }
         return {
-            visualization, supported: visualization !== null, retained, removalTarget,
+            visualization, supported: visualization !== null, retained, copies,
+            canRemove: retained && this.commands.allowRemoval,
             canZoom: this.commands.getBounds(item) !== null,
             canStyle: retained && (this.commands.canEditStyle?.() ?? true),
             pendingAction: item === null ? null : this.#pending.get(item),
@@ -238,30 +261,36 @@ export class CatalogMapActions {
     }
 
     /**
-     * Add or remove the requested Item independently of Catalog selection.
-     *
-     * Duplicate requests are ignored while preparation/publication is pending.
-     * Assessment metadata is recorded before onPrepared; ineligible vectors
-     * never publish. Canceled publication produces no success or reveal callback.
-     * Preparation/publication failures become retryable per-Item feedback.
-     * @param {Object|null} item Item requested by a row or inspector control.
-     * @param {Object} [options] Which action the caller offered.
-     * @param {boolean} [options.allowRemoval=true] Set false for an explicit Add
-     * command so a view retained during Item lookup stays on the map.
-     * @param {import("./map-layers/controller.js").LayerAddition} [options.addition] Track a new view and cancel stale preparation.
-     * @return {Promise<void>} Completion after feedback and pending cleanup.
+     * Remove the named copy, keeping the selected dataset available for analysis.
+     * @param {Object} item Catalog source.
+     * @param {string} key Captured layer key, independent of drawing order.
+     * @return {void}
      */
-    async toggle(item, {allowRemoval = true, addition} = {}) {
-        const visualization = getCatalogVisualization(item);
-        if (visualization === null || this.#pending.get(item) !== null) return;
-        const removalTarget = this.commands.removalTarget(item);
-        if (removalTarget !== null) {
-            if (!allowRemoval) return;
-            this.commands.remove(item);
-            this.commands.onRemoved(item, visualization.kind);
-            this.#setFeedback(item, `“${removalTarget.label}” was removed from the map.`);
+    remove(item, key) {
+        const {visualization, copies, canRemove, pendingAction} = this.state(item);
+        if (!visualization || !canRemove || pendingAction) return;
+        const copy = copies.find(layer => layer.key === key);
+        if (!copy) return;
+        if (!this.commands.remove(key)) {
+            this.#setFeedback(item, `Couldn’t remove “${copy.label}”. Check Map layers.`, true);
             return;
         }
+        this.commands.onRemoved(item, visualization.kind);
+        this.#setFeedback(item, `“${copy.label}” was removed from the map.`);
+    }
+
+    /**
+     * Add an available Item once. If another route adds it first, keep that copy.
+     * Assessment updates matching details before publication. Failed requests
+     * leave the action available for another attempt.
+     * @param {Object|null} item Item requested by a row, inspector or source link.
+     * @param {import("./map-layers/controller.js").LayerAddition} [addition] Track a new view and cancel stale preparation.
+     * @return {Promise<void>} Completion after feedback and pending cleanup.
+     */
+    async add(item, addition) {
+        const {visualization, retained, pendingAction: existingAction} = this.state(item);
+        const access = item?.properties?.["eolab:license-access"];
+        if (!visualization || retained || existingAction || (access && !access.allowed?.view)) return;
 
         this.#feedback.delete(getCatalogItemKey(item));
         const pendingAction = this.#pending.begin(
@@ -271,7 +300,7 @@ export class CatalogMapActions {
         this.commands.onChange();
         try {
             const preparedItem = await this.commands.prepare(item);
-            if (addition?.signal.aborted || (!allowRemoval && this.commands.removalTarget(item))) return;
+            if (addition?.signal.aborted || this.#copies.has(pendingAction.key)) return;
             if (visualization.kind === "vector") {
                 this.#assessments.record(item, preparedItem);
             }
@@ -291,32 +320,36 @@ export class CatalogMapActions {
             if (addition?.signal.aborted) return;
             this.#setFeedback(item, formatCatalogVisualizationReason(
                 item, error.message
-            ), true);
+            ), true, true);
         } finally {
             if (this.#pending.finish(pendingAction)) this.commands.onChange();
         }
     }
 
     /**
-     * Open the editor for a Catalog layer or its first temporal view without changing selection.
-     * @param {Object|null} item Item requested by a row or inspector shortcut.
+     * Open style for the chosen copy while it still belongs to the source.
+     * @param {Object|null} item Catalog source.
+     * @param {string} key Chosen layer key.
      * @return {void}
      */
-    style(item) {
-        if (this.commands.canEditStyle?.() === false || item === null || this.commands.removalTarget(item) === null ||
-            this.#pending.get(item) !== null) return;
-        this.commands.openStyle(getCatalogItemKey(item), item);
+    style(item, key) {
+        const {canStyle, pendingAction, copies} = this.state(item);
+        if (canStyle && !pendingAction && copies.some(layer => layer.key === key)) {
+            this.commands.openStyle(key);
+        }
     }
 
     /**
-     * Fit a retained, nonpending Item's bounds without changing map membership.
-     * @param {Object|null} item Item requested by a row or inspector shortcut.
+     * Fit the source extent while the requested layer is still on the map.
+     * @param {Object|null} item Catalog source.
+     * @param {string} [key] Specific copy for a copy-scoped command.
      * @return {boolean} Whether usable retained Item bounds were fitted.
      */
-    zoom(item) {
+    zoom(item, key) {
         const bounds = this.commands.getBounds(item);
-        if (bounds === null || this.commands.removalTarget(item) === null ||
-            this.#pending.get(item) !== null) return false;
+        if (!bounds || !item || this.#pending.get(item)) return false;
+        const copies = this.#copies.get(getCatalogItemKey(item));
+        if (!copies?.some(copy => key === undefined || copy.key === key)) return false;
         this.commands.zoomToBounds(bounds);
         return true;
     }
@@ -326,11 +359,12 @@ export class CatalogMapActions {
      * @param {Object} item Item whose action completed.
      * @param {string} message Accessible result or error text.
      * @param {boolean} [isError=false] Whether to display failure feedback.
+     * @param {boolean} [retryMap=false] The display request failed after a supported action.
      * @return {void}
      */
-    #setFeedback(item, message, isError = false) {
+    #setFeedback(item, message, isError = false, retryMap = false) {
         this.#feedback.set(getCatalogItemKey(item), {
-            message, isError, retained: this.commands.removalTarget(item) !== null,
+            message, isError, retryMap, retained: this.#copies.has(getCatalogItemKey(item)),
         });
         this.commands.onChange();
     }

@@ -337,12 +337,14 @@ export class PolygonGeometryEditor {
     }
 
     /**
-     * Give Delete to the hovered or focused vertex while the edit is active.
+     * Give Delete to the hovered or focused vertex only during map interaction.
      * @param {KeyboardEvent} event Document key press.
      * @return {void}
      */
     handleKey(event) {
         if (!this.session?.draft || event.key !== "Delete" || event.repeat || this.dragging ||
+            event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+            (event.target !== this.document?.body && !this.container.contains(event.target)) ||
             event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
         const focused = event.target?.closest?.(".vector-geometry-handle");
         const vertex = this.hovered ?? (focused ? this.selected : null);

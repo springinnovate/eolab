@@ -222,7 +222,7 @@ test("Habitat starts with all datasets selected in collapsed role groups", async
     assert.equal(h.view.elements["setup-heading"].textContent, "Ecosystem Condition");
     assert.equal(h.view.setup.fields.getAttribute("aria-labelledby"), "models-setup-heading");
     assert.equal(h.view.setup.label.value, "Ecosystem Condition");
-    const names = h.view.setup.fields.children.at(-2);
+    const names = h.view.setup.names.previews;
     const collection = names.querySelector("details");
     assert.equal(collection.querySelector("summary").textContent, "Observed minus expected · 3 map layers");
     assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["Growing cycles", "NDVI 95th percentile", "NDVI median"]);
@@ -436,6 +436,38 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     assert.equal(controls.sourceOrigin.textContent, "");
     assert.equal(controls.sourceOrigin.hidden, true);
     assert.doesNotMatch(controls.source.getAttribute("aria-describedby"), /source-origin/);
+    const south = {...mask, sourceName: "Mask", label: "South", visible: true};
+    const north = {...south, uploadId: "f7c85228-d9a7-4782-a09d-5c318890cd82", label: "North"};
+    h.context.rasters.splice(-1, 1, north, {...north, label: "North copy"}, south, {...south, label: "South copy", visible: false});
+    h.controller.refreshMapLayers();
+    const choices = controls.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"));
+    assert.equal(choices.length, 2);
+    assert.equal(choices[0].textContent, "North, North copy · Mask (2) · Raster mask");
+    assert.equal(choices[1].textContent, "South, South copy · Mask (1) · Raster mask");
+    const {stack, habitat_mask: output} = h.view.setup.inputs;
+    for (const field of [output, stack.predictors[0], stack.responses[0]]) {
+        assert.deepEqual(field.source.querySelectorAll("option").filter(option => option.parentElement.label === "Your uploads")
+            .map(option => option.textContent), ["North, North copy · Mask (2)", "South, South copy · Mask (1)"]);
+    }
+    edit(controls.source, choices[1].value);
+    assert.equal(controls.rasterReason.textContent, "Mask (1) · 2 on map · 1 visible · South, South copy");
+    assert.ok(controls.source.getAttribute("aria-describedby").split(" ").includes(controls.rasterReason.id));
+    south.visible = false;
+    h.context.rasters.reverse();
+    h.controller.refreshMapLayers();
+    assert.equal(controls.rasterReason.textContent, "Mask (1) · 2 on map · 0 visible · South, South copy");
+    assert.equal(controls.source.value, choices[1].value);
+    assert.match(controls.maskHint.textContent, /1 marks a reference site/);
+    h.context.rasters.splice(0, 4,
+        {...north, label: 'Basin 1 "West", Basin 2'}, {...north, label: "Basin 3 “East”"},
+        {...south, label: 'Basin 1 "West"'}, {...south, label: "Basin 2, Basin 3 “East”"});
+    h.controller.refreshMapLayers();
+    const basins = controls.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"));
+    assert.deepEqual(basins.map(option => option.textContent), [
+        '“Basin 1 "West", Basin 2”, "Basin 3 “East”" · Mask (2) · Raster mask',
+        '“Basin 1 "West"”, "Basin 2, Basin 3 “East”" · Mask (1) · Raster mask (hidden on map)',
+    ]);
+    assert.equal(controls.rasterReason.textContent, 'Mask (1) · 2 on map · 0 visible · “Basin 1 "West"”, "Basin 2, Basin 3 “East”"');
     assert.equal(h.view.setup.run.disabled, false);
     await h.controller.submit();
     assert.deepEqual(h.requests[0].inputs.references, {kind: "raster", source});
@@ -444,8 +476,9 @@ test("uploaded raster reference sites keep their origin in choices, saved runs a
     assert.ok(saved.every(text => !text.includes("undefined")));
     await h.controller.duplicateRun(); await settle();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "copied-upload").inputs.references, {kind: "raster", source});
-    h.context.rasters = h.context.rasters.filter(value => value !== mask); h.controller.refreshMapLayers();
+    h.context.rasters = h.context.rasters.filter(value => value.uploadId !== source.uploadId); h.controller.refreshMapLayers();
     assert.equal(h.view.setup.run.disabled, true);
+    assert.match(h.view.setup.inputs.references.rasterReason.textContent, /no longer available/);
     assert.equal(h.controller.state.draft.inputs.references.maskRaster.available, false);
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "removed-upload"), /no longer available/);
     h.controller.destroy();
@@ -726,7 +759,7 @@ test("Earth Engine runs capture and duplicate dataset choices, year, area and re
     await chooseVector(h, "references", h.context.vectors[1], "South");
     setCheckbox(stack.bandGroups.predictor.controls.get("d20").checkbox, false);
     setCheckbox(stack.bandGroups.response.controls.get("d04").checkbox, false);
-    const collection = h.view.setup.fields.children.at(-2).querySelector("details");
+    const collection = h.view.setup.names.previews.querySelector("details");
     assert.equal(collection.querySelector("summary").textContent, "Observed minus expected · 2 map layers");
     assert.deepEqual(collection.querySelectorAll("li").map(previewText), ["NDVI 95th percentile", "NDVI median"]);
     const weight = stack.bandGroups.predictor.controls.get("d25").weight;

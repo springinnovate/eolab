@@ -10,13 +10,14 @@ test("whole-layer statistics keep their layer and field when another selection a
     const get = document.getElementById = id => document.querySelector("#" + id);
     const filter = {enabled: true, match: "all", rules: [{field: "kind", operator: "eq", value: "forest"}]};
     const layers = ["Parcels", "Streams"].map((label, i) => ({
-        key: label, label, geometryKind: i ? "line" : "polygon", numericFields: [{name: "area"}], filter,
+        key: label, label, geometryKind: i ? "line" : "polygon", numericFields: [{name: "area"}, {name: "width"}], filter,
         selection: {collectionId: "vectors", itemId: label, assetKey: "data", layerName: label, filter},
     }));
     const requests = [], filtered = [], analyses = [], polygonChoices = [], layerChoices = [];
     t.mock.method(globalThis, "fetch", async (_url, options) => {
-        requests.push(JSON.parse(options.body));
-        return Response.json([{field: "area", count: 11, mean: 10, minimum: 0, maximum: 100}]);
+        const request = JSON.parse(options.body);
+        requests.push(request);
+        return Response.json([{field: request.fields[0], count: 11, mean: 10, minimum: 0, maximum: 100}]);
     });
     let access = resolveVisitorControls();
     const analysis = new FeatureSelectionAnalysis({documentContext: document, getAvailability: () => access,
@@ -69,4 +70,46 @@ test("whole-layer statistics keep their layer and field when another selection a
     assert.equal(get("vector-filter-analysis").hidden, true);
     assert.deepEqual(polygonChoices.at(-1), []);
     assert.deepEqual(layerChoices.at(-1), [], "a published map can withhold histogram access");
+
+    access = resolveVisitorControls();
+    analysis.setActivePage("vector-statistics");
+    const layer = get("vector-statistics-layer"), field = get("vector-statistics-field");
+    field.value = "width";
+    field.dispatchEvent(new Event("change"));
+    const reads = requests.length;
+    analysis.setTargets([layers[1]]);
+    await nextTurn();
+    assert.equal(requests.length, reads, "removal must not read a different layer");
+    assert.equal(layer.value, "");
+    assert.equal(field.disabled, true);
+    assert.deepEqual(values("vector-statistics-result"), []);
+    assert.match(get("vector-statistics-scope").textContent, /unavailable/);
+    await analysis.inspectFilter();
+    assert.deepEqual(filtered, [layers[0]]);
+
+    analysis.setTargets([]);
+    assert.equal(layer.disabled, true);
+    analysis.setTargets([layers[1]]);
+    assert.equal(requests.length, reads);
+    analysis.setTargets([layers[1], layers[0]]);
+    assert.equal(layer.value, "Parcels");
+    assert.equal(field.value, "width");
+    assert.deepEqual(requests.at(-1), {source: {...layers[0].selection, filter: {}}, fields: ["width"]});
+
+    analysis.setTargets([layers[1], {...layers[0], numericFields: [{name: "area"}]}]);
+    assert.equal(field.value, "", "deleting a calculated field must not substitute another field");
+    assert.equal(requests.length, reads + 1);
+    assert.match(get("vector-statistics-result").textContent, /unavailable/);
+    assert.equal(get("select-filtered-features").disabled, false, "the layer still supports selection");
+    analysis.setTargets(layers);
+    assert.equal(field.value, "width");
+    assert.deepEqual(requests.at(-1).fields, ["width"]);
+
+    analysis.setTargets([layers[1]]);
+    layer.value = "Streams";
+    layer.dispatchEvent(new Event("change"));
+    analysis.setTargets(layers);
+    assert.equal(layer.value, "Streams", "Undo must respect a deliberate replacement");
+    await analysis.inspectFilter();
+    assert.deepEqual(filtered, [layers[0], layers[1]]);
 });

@@ -76,6 +76,8 @@ class ActionElement extends EventTarget {
   getAttribute(name) { return this.attributes.get(name) ?? null; }
   /** Attach child controls. @param {...ActionElement} children Nodes to append. @return {void} */
   append(...children) { this.children.push(...children); }
+  /** Replace the copy choices. @param {...ActionElement} children Choices. @return {void} */
+  replaceChildren(...children) { this.children = children; }
   /** No popover is opened by this action-owner fixture. @return {boolean} Whether a selector matches. */
   matches() { return false; }
   /** The real browser closes the layer-actions disclosure before dispatching the command. @return {void} */
@@ -91,11 +93,12 @@ class ActionElement extends EventTarget {
  * @param {(item:Object)=>Promise<Object>} [options.prepare] Preparation boundary.
  * @param {(item:Object)=>Promise<Object|null>} [options.show] Publication boundary.
  * @param {Object[]} [options.retained=[]] Initially retained Items.
+ * @param {boolean} [options.allowRemoval=true] Whether this visitor can remove layers.
  * @param {()=>boolean} [options.canEditStyle] Whether the map permits Style shortcuts.
  * @return {Object} Actions, rendered controls, callback records and external lifecycle helpers.
  */
 function harness({ selectedItem = null, prepare = async (item) => item,
-  show = async () => ({ layerName: "eolab:test" }), retained = [], canEditStyle = () => true } = {}) {
+  show = async () => ({ layerName: "eolab:test" }), retained = [], allowRemoval = true, canEditStyle = () => true } = {}) {
   const calls = [], transitions = [];
   const state = { selectedItem, resultViews: new Map() };
   const stack = new MapLayerStack();
@@ -111,14 +114,16 @@ function harness({ selectedItem = null, prepare = async (item) => item,
   const zoomButton = new ActionElement("button"), onMap = new ActionElement("span");
   const actionContainer = new ActionElement("div"), actionStatus = new ActionElement("p");
   const status = new ActionElement("p");
-  const elements = { container: actionContainer, toggle: layerButton, style: styleButton,
+  const copy = Object.assign(new ActionElement("select"), {ownerDocument: documentContext});
+  const elements = { container: actionContainer, toggle: layerButton, copy, style: styleButton,
     zoom: zoomButton, onMap, actionStatus, layerStatus: status };
   const visualization = {
-    removalTarget: (item) => stack.removalTarget(item),
-    /** Record removal and its Undo policy. @param {Object} item Removed source. @param {boolean} allowUndo User-removal flag. @return {void} */
-    remove(item, allowUndo) {
-      calls.push(["remove", item.id, allowUndo]);
-      stack.remove(stack.findLayerKey(item));
+    /** Remove only the named view. @param {string} key Map layer key. @returns {boolean} Success. */
+    remove(key) {
+      calls.push(["remove", stack.get(key).item.id, true]);
+      stack.remove(key);
+      actions.setLayers(stack.entries);
+      return true;
     },
     /** Record preparation and defer to the test boundary. @param {Object} item Requested Item. @return {Promise<Object>} Prepared Item. */
     async prepare(item) { calls.push(["prepare", item.id]); return prepare(item); },
@@ -127,21 +132,23 @@ function harness({ selectedItem = null, prepare = async (item) => item,
       calls.push(["show", item.id]);
       const publication = await show(item);
       if (publication !== null) retain(item);
+      actions.setLayers(stack.entries);
       return publication;
     },
   };
   /** Refresh actual row and inspector views from the action owner's current state. @return {void} */
   const refresh = () => {
+    actions.setLayers(stack.entries);
     for (const row of state.resultViews.values()) row.update(actions.state(row.item));
     renderCatalogMapAction(elements, state.selectedItem, actions.state(state.selectedItem));
   };
   const actions = new CatalogMapActions({
-    removalTarget: visualization.removalTarget,
+    allowRemoval,
     prepare: visualization.prepare,
     show: visualization.show,
-    remove: item => visualization.remove(item, true),
+    remove: visualization.remove,
     getBounds: getCatalogItemMapBounds,
-    openStyle: (key, item) => calls.push(["style", key, item]),
+    openStyle: key => calls.push(["style", key, stack.get(key).item]),
     canEditStyle,
     zoomToBounds: bounds => calls.push(["zoom", bounds, { padding: [24, 24], maxZoom: 9 }]),
     onPrepared: (item, currentVisualization) => {
@@ -158,18 +165,22 @@ function harness({ selectedItem = null, prepare = async (item) => item,
     onChange: refresh,
   });
   let lastAction = null;
-  layerButton.addEventListener("click", () => { lastAction = actions.toggle(state.selectedItem); });
-  styleButton.addEventListener("click", () => actions.style(state.selectedItem));
-  zoomButton.addEventListener("click", () => actions.zoom(state.selectedItem));
+  layerButton.addEventListener("click", () => {
+    if (layerButton.dataset.action === "remove") actions.remove(state.selectedItem, copy.dataset.layerKey);
+    else lastAction = actions.add(state.selectedItem);
+  });
+  styleButton.addEventListener("click", () => actions.style(state.selectedItem, copy.dataset.layerKey));
+  zoomButton.addEventListener("click", () => actions.zoom(state.selectedItem, copy.dataset.layerKey));
   /** Add a real result row to the current search presentation. @param {Object} item Catalog Item. @return {Object} Row and native action controls. */
   const addRow = (item) => {
     const view = createCatalogResultView({
       item, id: getCatalogItemKey(item), documentContext,
       presentation: { filename: item.id, fullTitle: item.id, accessibleLabel: `More details: ${item.id}` },
       onReveal: key => calls.push(["reveal", key]),
-      onMapAction: requested => { lastAction = actions.toggle(requested); },
-      onStyle: requested => actions.style(requested),
-      onZoom: requested => actions.zoom(requested),
+      onAdd: requested => { lastAction = actions.add(requested); },
+      onRemove: (requested, key) => actions.remove(requested, key),
+      onStyle: (requested, key) => actions.style(requested, key),
+      onZoom: (requested, key) => actions.zoom(requested, key),
       onDetails: () => {},
     });
     const actionRow = view.element.children.find(child => child.className === "catalog-result-actions");
@@ -178,7 +189,7 @@ function harness({ selectedItem = null, prepare = async (item) => item,
     const removeButton = menu.children.find(child => child.className === "catalog-result-remove");
     const rowZoomButton = menu.children.find(child => child.className === "catalog-result-zoom");
     const rowStyleButton = menu.children.find(child => child.className === "catalog-result-style");
-    const reveal = actionRow.children.find(child => child.className === "catalog-result-reveal");
+    const reveal = view.element.children.find(child => child.className === "catalog-result-reveal");
     const row = { ...view, addButton, removeButton, reveal, zoomButton: rowZoomButton, styleButton: rowStyleButton,
       /** Record and render row state. @param {Object} value Current action state. @return {void} */
       update(value) { this.state = value; view.update(value, true); } };
@@ -189,8 +200,8 @@ function harness({ selectedItem = null, prepare = async (item) => item,
   const row = selectedItem === null ? null : addRow(selectedItem);
   refresh();
   return {
-    run: (item = state.selectedItem) => actions.toggle(item), actions, stack,
-    refresh, style: item => actions.style(item), zoom: item => actions.zoom(item),
+    run: (item = state.selectedItem) => actions.add(item), actions, stack, copy,
+    refresh, style: item => actions.style(item, item && getCatalogItemKey(item)), zoom: item => actions.zoom(item),
     addRow, row, state, calls, transitions, layerButton, styleButton, zoomButton,
     onMap, actionContainer, actionStatus, status,
     /** Read the latest control-triggered action. @return {Promise<void>|null} Latest action dispatched by a native control. */
@@ -202,7 +213,7 @@ function harness({ selectedItem = null, prepare = async (item) => item,
      */
     retainExternally(item, presentation) { retain(item, presentation); refresh(); },
     /** Simulate removal outside Catalog actions. @param {Object} item Source removed outside Catalog. @return {void} */
-    removeExternally(item) { visualization.remove(item, false); refresh(); },
+    removeExternally(item) { stack.remove(stack.findLayerKey(item)); refresh(); },
   };
 }
 
@@ -216,12 +227,12 @@ test("catalog publication and map feedback retain live regions", () => {
 
 test("empty startup state does not access map membership or uninitialized feature commands", () => {
   const commands = Object.fromEntries([
-    "removalTarget", "prepare", "show", "remove", "openStyle", "zoomToBounds",
+    "prepare", "show", "remove", "openStyle", "zoomToBounds",
     "onPrepared", "onRemoved", "onChange",
   ].map(name => [name, () => { throw new Error(`Startup must not call ${name}`); }]));
   const actions = new CatalogMapActions({ ...commands, getBounds: getCatalogItemMapBounds });
   assert.deepEqual(actions.state(null), {
-    visualization: null, supported: false, retained: false, removalTarget: null, canZoom: false, canStyle: false,
+    visualization: null, supported: false, retained: false, copies: [], canRemove: false, canZoom: false, canStyle: false,
     pendingAction: null, feedback: null,
   });
 });
@@ -309,8 +320,14 @@ test("Style is absent before adding and after removal, and stale or busy request
 });
 
 test("disabled Catalog row and details shortcuts cannot open a retained layer's style", () => {
-  const item = raster("locked"), h = harness({ selectedItem: item, retained: [item], canEditStyle: () => false });
+  const item = raster("locked"), h = harness({
+    selectedItem: item, retained: [item], allowRemoval: false, canEditStyle: () => false,
+  });
   const row = h.addRow(item);
+  assert.equal(row.removeButton.hidden, true);
+  assert.equal(h.layerButton.hidden, true);
+  h.actions.remove(item, getCatalogItemKey(item));
+  assert.equal(h.actions.state(item).retained, true);
   assert.equal(row.styleButton.hidden, true);
   assert.equal(h.styleButton.hidden, true);
   row.styleButton.dispatchEvent(new Event("click"));
@@ -334,8 +351,11 @@ test("pending row Add needs no selection, disables only its Item, and prevents d
   await attempt;
   assert.equal(row.state.pendingAction, null);
   assert.equal(row.state.retained, true);
+  row.addButton.dispatchEvent(new Event("click"));
+  await h.lastAction;
+  assert.equal(row.state.retained, true, "a stale Add cannot remove a retained copy");
   // An exact lookup can finish after a different control has already added this Item.
-  await h.actions.toggle({ ...item }, { allowRemoval: false });
+  await h.actions.add({ ...item });
   assert.equal(row.state.retained, true);
   assert.deepEqual(h.calls, [["prepare", "pending"], ["show", "pending"]]);
   assert.equal(h.state.selectedItem, null);
@@ -380,13 +400,13 @@ test("inspector and row Add retain Catalog until Show in Map layers is chosen", 
   assert.equal(h.state.selectedItem.id, "inspector");
   assert.equal(h.calls.some(([call]) => call === "reveal"), false);
   row.reveal.dispatchEvent(new Event("click"));
-  assert.deepEqual(h.calls.at(-1), ["reveal", row.state.removalTarget.key]);
+  assert.deepEqual(h.calls.at(-1), ["reveal", row.state.copies[0].key]);
 });
 
 test("row removal skips assessment and updates row and matching inspector", async () => {
   const item = raster("retained");
   const h = harness({ selectedItem: item, retained: [item] });
-  await h.run();
+  h.layerButton.dispatchEvent(new Event("click"));
   assert.equal(h.calls.some(([call]) => call === "prepare" || call === "show"), false);
   assert.equal(h.layerButton.textContent, "Add to map");
   assert.equal(h.layerButton.classList.contains("catalog-add-action"), true);
@@ -402,7 +422,7 @@ test("removing an unselected raster or a vector preserves analysis selection and
   for (const item of [raster("unselected"), vector("vector")]) {
     const selected = raster("selected");
     const h = harness({ selectedItem: selected, retained: [item] });
-    await h.run(item);
+    h.actions.remove(item, getCatalogItemKey(item));
     assert.deepEqual(h.calls, [["remove", item.id, true]]);
     assert.equal(h.state.selectedItem, selected);
     assert.equal(h.transitions[0][0], "removed");
@@ -411,36 +431,45 @@ test("removing an unselected raster or a vector preserves analysis selection and
   }
 });
 
-test("row and inspector name the current topmost view and report its pre-removal name", async () => {
-  const item = raster("rain"), h = harness({ selectedItem: item, retained: [item] });
+test("copy commands retain the chosen key through rename and reorder and reject a missing copy", () => {
+  const item = raster("rain"), h = harness({selectedItem: item, retained: [item]});
   const originalKey = getCatalogItemKey(item), copyKey = "local:view:rain-copy";
   h.retainExternally(item, {key: copyKey, label: "Dry season"});
+  h.stack.get(originalKey).visible = false;
+  h.refresh();
+  assert.match(h.row.reveal.getAttribute("aria-label"), /2 on map · 1 visible/);
+  assert.equal(h.copy.hidden, false);
+  assert.equal(h.layerButton.disabled, true);
+  assert.equal(h.styleButton.disabled, true);
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", copyKey]);
-  assert.equal(h.layerButton.textContent, "Remove top layer “Dry season”");
-  assert.equal(h.row.removeButton.textContent, h.layerButton.textContent);
-  assert.equal(h.row.removeButton.getAttribute("aria-label"), "Remove top layer “Dry season”: rain");
-  h.stack.get(originalKey).label = "Wet season";
+  h.copy.value = copyKey;
+  h.stack.get(originalKey).label = h.stack.get(copyKey).label = "Wet season";
   h.stack.moveTo(originalKey, 0);
   h.refresh();
-  assert.equal(h.layerButton.textContent, "Remove top layer “Wet season”");
-  assert.equal(h.row.removeButton.textContent, h.layerButton.textContent);
-  h.stack.get(copyKey).label = "Wet season";
-  h.refresh();
-  assert.equal(h.layerButton.textContent, "Remove top layer “Wet season”", "identical names still identify stack position");
+  assert.deepEqual(h.copy.children.slice(1).map(option => option.textContent),
+    ["1. Wet season · Hidden", "2. Wet season · Visible"]);
   h.row.reveal.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["reveal", originalKey]);
-  h.row.removeButton.dispatchEvent(new Event("click"));
-  await h.lastAction;
-  assert.equal(h.stack.get(originalKey), null);
-  assert.ok(h.stack.get(copyKey));
-  h.row.reveal.dispatchEvent(new Event("click"));
-  assert.deepEqual(h.calls.at(-1), ["reveal", copyKey]);
-  assert.equal(h.layerButton.textContent, "Remove from map");
+  h.styleButton.dispatchEvent(new Event("click"));
+  assert.deepEqual(h.calls.at(-1), ["style", copyKey, item]);
+  h.layerButton.dispatchEvent(new Event("click"));
+  assert.equal(h.stack.get(copyKey), null);
+  assert.ok(h.stack.get(originalKey));
   assert.equal(h.row.removeButton.textContent, "Remove from map");
   assert.equal(h.actionStatus.textContent, "“Wet season” was removed from the map.");
-  h.layerButton.dispatchEvent(new Event("click"));
-  await h.lastAction;
+  h.actions.remove(item, copyKey);
+  h.actions.style(item, copyKey);
+  assert.equal(h.calls.filter(([call]) => call === "style").length, 1);
+  assert.ok(h.stack.get(originalKey), "a stale command cannot target the surviving layer");
+  assert.equal(h.copy.hidden, false, "keep the copy choice after the selected copy disappears");
+  assert.equal(h.copy.dataset.layerKey, "");
+  assert.equal(h.layerButton.disabled, true);
+  h.copy.value = originalKey;
+  h.refresh();
+  assert.equal(h.layerButton.disabled, false);
+  assert.equal(h.copy.dataset.layerKey, originalKey);
+  h.row.removeButton.dispatchEvent(new Event("click"));
   assert.equal(h.layerButton.textContent, "Add to map");
   assert.equal(h.row.state.retained, false);
   assert.equal(h.calls.filter(([call]) => call === "remove").every(([, , undo]) => undo), true);
@@ -472,6 +501,7 @@ test("preparation and publication errors are local and retryable", async () => {
     const item = raster(boundary), row = h.addRow(item), other = h.addRow(vector("unrelated"));
     await h.run(item);
     assert.equal(row.state.feedback.message, "Service unavailable");
+    assert.equal(row.state.feedback.retryMap, true);
     assert.equal(row.state.feedback.isError, true);
     assert.equal(row.state.retained, false);
     assert.equal(row.state.pendingAction, null);
@@ -612,14 +642,18 @@ test("temporal Catalog controls explain which view they remove and pass the data
   await attempt;
   assert.equal(h.layerButton.textContent, "Remove from map");
   assert.equal(h.row.removeButton.textContent, "Remove from map");
-  assert.match(h.row.removeButton.getAttribute("aria-label"), /^Remove from map:/);
+  assert.match(h.row.removeButton.getAttribute("aria-label"), /^Remove from map for 1. ERA5/);
   assert.equal(h.onMap.hidden, false);
   assert.doesNotMatch(h.status.textContent, /on the map/);
   h.row.reveal.dispatchEvent(new Event("click"));
-  assert.deepEqual(h.calls.at(-1), ["reveal", h.row.state.removalTarget.key]);
+  assert.deepEqual(h.calls.at(-1), ["reveal", h.row.state.copies[0].key]);
   h.styleButton.dispatchEvent(new Event("click"));
   assert.deepEqual(h.calls.at(-1), ["style", getCatalogItemKey(item), item]);
   h.row.removeButton.dispatchEvent(new Event("click"));
   await h.lastAction;
   assert.equal(h.actionStatus.textContent, "“ERA5” was removed from the map.");
+
+  h.actions.setLayers([{key: "temporal", label: "May", visible: false, informationItem: item, item: raster("observation")}]);
+  assert.deepEqual(h.actions.state(item).copies, [{key: "temporal", label: "May", visible: false, position: 1}]);
+  assert.equal(h.actions.state(raster("observation")).retained, false);
 });

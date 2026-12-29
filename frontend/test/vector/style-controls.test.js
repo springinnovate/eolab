@@ -211,9 +211,15 @@ test("vector CSV preview replaces a complete ordered editable table through exis
     await previewVectorCsv(fixture, 'value,label,color,opacity\nZ,"<b>Last first</b>",#0000FF,.25\nA,First last,#FF0000,0');
     const csv = fixture.controls.categoryCsv.controls;
     assert.equal(csv.apply.disabled, false);
+    const firstRow = csv.rows.children[0];
+    assert.deepEqual(Array.from(firstRow.children, cell => cell.textContent), ["1", "Z", "<b>Last first</b>", "#0000ff", "0.25"]);
+    assert.equal(firstRow.style.getPropertyValue("--category-color"), "#0000ff");
+    assert.equal(csv.rows.children[1].children[4].textContent, "0");
     assert.equal(csv.rows.children[0].children[2].textContent, "<b>Last first</b>");
     assert.equal(fixture.applied.length, 0);
+    csv.apply.focus();
     csv.apply.dispatchEvent(new Event("click")); await settleStyle(fixture);
+    assert.equal(fixture.documentContext.activeElement, csv.file);
     const table = fixture.applied[0].categorical;
     assert.deepEqual(table.rules.map(rule => rule.value.value), ["Z", "A"]);
     assert.equal(table.rules[0].color, "#0000ff"); assert.equal(table.rules[0].opacity, 0.25);
@@ -318,6 +324,7 @@ test("field, target, mode, cancellation and closing invalidate outstanding vecto
         fixture.chooseMode("categories");
         await nextTurn(); await settleStyle(fixture); fixture.applied.length = 0;
         const csv = fixture.controls.categoryCsv.controls; let complete;
+        csv.root.open = true;
         csv.file.files = [{ name: "slow.csv", size: 45, arrayBuffer: () => new Promise(resolve => { complete = resolve; }) }];
         csv.file.dispatchEvent(new Event("change"));
         if (transition === "close") fixture.controls.hide();
@@ -328,6 +335,8 @@ test("field, target, mode, cancellation and closing invalidate outstanding vecto
         complete(new TextEncoder().encode("value,label,color\nA,Wrong field,#000000").buffer);
         await nextTurn();
         assert.equal(csv.preview.hidden, true); assert.equal(csv.apply.disabled, true);
+        if (transition === "target") assert.equal(csv.root.open, false);
+        if (transition === "cancel") assert.equal(csv.root.open, true);
         assert.equal(fixture.controls.categoryTable, null);
         fixture.controls.destroy();
     }
@@ -576,6 +585,30 @@ test("label settings retain controls, values and toggle focus through off/on cyc
     assert.equal(fixture.documentContext.activeElement, fixture.controls.labelEnabled);
     await settleStyle(fixture);
     assert.deepEqual(fixture.applied[2].label, savedLabel);
+
+    const {strokeWidth, labelHaloWidth, labelMinimumZoom, status} = fixture.controls;
+    for (const [input, name] of [
+        [strokeWidth, /Outline width/],
+        [labelHaloWidth, /halo width/],
+        [labelMinimumZoom, /minimum zoom/],
+    ]) {
+        const valid = input.value;
+        input.value = "";
+        input.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(fixture.applied.length, 3, "an empty field must leave the map unchanged");
+        assert.match(status.textContent, name);
+        assert.equal(input.value, "", "allow an unfinished edit");
+        input.value = valid;
+        input.dispatchEvent(new Event("input"));
+    }
+    for (const input of [strokeWidth, labelHaloWidth, labelMinimumZoom]) {
+        input.value = "0";
+        input.dispatchEvent(new Event("input"));
+    }
+    await settleStyle(fixture);
+    assert.equal(fixture.applied[3].strokeWidth, 0);
+    assert.deepEqual(fixture.applied[3].label, {...savedLabel, haloWidth: 0, minimumZoom: 0});
     fixture.controls.destroy();
 });
 
@@ -684,6 +717,29 @@ test("vector category controls preserve colors as the bounded limit changes", as
     assert.equal(fixture.applied[0].categorical.rules[0].color, "#123456");
     assert.equal(fixture.applied[0].categorical.otherColor, "#9ca3af");
     assert.equal(fixture.applied[0].categorical.missingColor, "#d1d5db");
+
+    const {categoryLimit, categoryList, categoryStatus} = fixture.controls;
+    for (const draft of ["", "3.2", "0", "51"]) {
+        categoryLimit.value = draft;
+        categoryLimit.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(fixture.applied.length, 1, "keep the previous limit while editing");
+        assert.equal(categoryLimit.value, draft);
+        assert.equal(categoryLimit.getAttribute("aria-invalid"), "true");
+        assert.equal(fixture.controls.categoryRegenerate.disabled, true);
+        assert.match(categoryStatus.textContent, /whole number.*1.*50/);
+        assert.equal(categoryList.children.length, 4);
+        assert.equal(categoryList.children[0].children[0].value, "#123456");
+    }
+    for (const limit of [1, 50]) {
+        categoryLimit.value = String(limit);
+        categoryLimit.dispatchEvent(new Event("input"));
+        await settleStyle(fixture);
+        assert.equal(categoryLimit.getAttribute("aria-invalid"), null);
+        assert.equal(fixture.controls.categoryRegenerate.disabled, false);
+        assert.equal(fixture.applied.at(-1).categorical.limit, limit);
+        assert.equal(fixture.applied.at(-1).categorical.rules[0].color, "#123456");
+    }
     fixture.controls.destroy();
 });
 
@@ -907,7 +963,7 @@ for (const mode of ["categories", "graduated"]) {
 }
 
 test("graduated controls classify, palette, and optionally style missing values", async () => {
-    const fixture = styleFixture();
+    const fixture = styleFixture(new SummaryControlDocument());
     fixture.controls.show(fixture.target("polygon", {
         geometryKind: "polygon",
         fillColor: "#a855f7",
@@ -957,6 +1013,25 @@ test("graduated controls classify, palette, and optionally style missing values"
         missingColor: "#abcdef",
     });
     assert.equal(fixture.applied[0].categorical, null);
+
+    const restore = fixture.documentContext.querySelector("#vector-graduated-restore");
+    const actions = fixture.documentContext.querySelector("#vector-graduated-restore-controls");
+    assert.equal(actions.hidden, false);
+    assert.match(fixture.documentContext.querySelector("#vector-graduated-restore-note").textContent, /replace/i);
+    restore.click();
+    await settleStyle(fixture);
+    assert.deepEqual(fixture.applied[1].graduated, {
+        ...fixture.applied[0].graduated,
+        rules: [
+            { minimum: null, maximum: 1, color: "#440154" },
+            { minimum: 1, maximum: 2, color: "#21918c" },
+            { minimum: 2, maximum: null, color: "#fde725" },
+        ],
+    });
+    assert.deepEqual([...fixture.controls.graduatedList.children].map(row => row.children[2].textContent),
+        ["4", "3", "2"]);
+    assert.equal(actions.hidden, true);
+    assert.equal(fixture.documentContext.activeElement, fixture.controls.graduatedList.children[0].children[1].children[1]);
     fixture.controls.destroy();
 });
 
@@ -996,6 +1071,10 @@ test("graduated controls reject incomplete or non-increasing custom breaks", asy
     firstBoundary.dispatchEvent(new Event("input"));
     assert.equal(fixture.clock.pendingCount(), 1);
     assert.equal(firstBoundary.getAttribute("aria-invalid"), null);
+    fixture.controls.graduatedClassCount.value = "4";
+    fixture.controls.graduatedClassCount.dispatchEvent(new Event("change"));
+    assert.equal(fixture.documentContext.querySelector("#vector-graduated-restore-controls").hidden, true,
+        "do not offer the previous bounds while the next classification loads");
     fixture.controls.destroy();
 });
 
@@ -1032,6 +1111,43 @@ test("graduated controls retain exact applied breaks when reopened", async () =>
         "2.75",
     );
     assert.match(fixture.controls.graduatedStatus.textContent, /Using custom ranges/);
+    fixture.controls.destroy();
+});
+
+test("restoring a collapsed suggestion requires a palette if the saved colors no longer fit", async () => {
+    const fixture = styleFixture();
+    const target = fixture.target("polygon", {
+        ...csvPolygonStyle(),
+        graduated: {
+            field: "value", method: "quantile", classCount: 2, palette: "blues",
+            rules: [
+                {minimum: null, maximum: 1, color: "#123456"},
+                {minimum: 1, maximum: null, color: "#654321"},
+            ],
+            missingColor: null,
+        },
+    });
+    target.explicitRules = true;
+    const summary = await target.classify("value", "quantile", 2);
+    target.classify = async () => ({
+        ...summary, actualClassCount: 1, classes: [{minimum: null, maximum: null, count: 9}],
+    });
+    fixture.controls.show(target);
+    await nextTurn();
+    const restore = fixture.documentContext.querySelector("#vector-graduated-restore");
+    const palette = fixture.controls.graduatedPalette;
+    assert.equal(palette.value, "custom");
+    assert.equal(restore.disabled, true);
+    assert.match(fixture.documentContext.querySelector("#vector-graduated-restore-note").textContent,
+        /Choose a palette/);
+    palette.value = "viridis";
+    palette.dispatchEvent(new Event("change"));
+    assert.equal(restore.disabled, false);
+    restore.click();
+    await settleStyle(fixture);
+    const {classCount, method, palette: appliedPalette, rules} = fixture.applied[0].graduated;
+    assert.deepEqual([classCount, method, appliedPalette, rules.length], [2, "quantile", "viridis", 1]);
+    assert.equal(fixture.documentContext.activeElement, fixture.controls.graduatedMethod);
     fixture.controls.destroy();
 });
 

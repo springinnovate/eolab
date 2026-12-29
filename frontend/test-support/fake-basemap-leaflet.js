@@ -155,7 +155,17 @@ export function createLeafletDouble() {
         const result = { kind, data, options,
             on: (type, handler) => events.addEventListener(type, handler),
             off: (type, handler) => events.removeEventListener(type, handler),
-            fire: type => events.dispatchEvent(new Event(type)),
+            /** Dispatch a layer event with optional tile details.
+             * @param {string} type Event name.
+             * @param {Object} [details] Additional Leaflet event properties.
+             * @return {boolean} Whether the event was accepted.
+             */
+            fire: (type, details = {}) => events.dispatchEvent(Object.assign(new Event(type), details)),
+            /** Expand the tile coordinates in this fixture's URL template.
+             * @param {{z:number,x:number,y:number}} coords Tile address.
+             * @return {string} Resolved tile URL.
+             */
+            getTileUrl: ({z, x, y}) => data.replace("{z}", z).replace("{x}", x).replace("{y}", y),
             addTo(map) {
             if (!map.attached.has(this) && options.attribution) {
                 map.attributions.set(options.attribution, (map.attributions.get(options.attribution) ?? 0) + 1);

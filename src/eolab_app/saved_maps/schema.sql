@@ -17,6 +17,7 @@ ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS subtitle text NOT NULL DEFA
 ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS revision bigint NOT NULL DEFAULT 1;
 ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS edit_token_digest bytea;
+ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS edit_link_revision bigint NOT NULL DEFAULT 1;
 ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS workshop_password text;
 ALTER TABLE saved_maps.maps ADD COLUMN IF NOT EXISTS workshop_grants jsonb NOT NULL DEFAULT '[]';
 

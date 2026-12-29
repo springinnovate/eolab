@@ -1,6 +1,6 @@
 /** Standalone EOLab administration. Habitat owns its own data and actions. */
 /** @typedef {{id:string, name:string, joinCode:string, deletedAt:string|null, contributorCount:number, polygonCount:number}} AdminSharedLayer */
-/** @typedef {{slug:string, title:string, deletedAt:string|null, hasEditLink:boolean, passwordProtected:boolean, revision:number}} AdminPublishedMap */
+/** @typedef {{slug:string, title:string, deletedAt:string|null, hasEditLink:boolean, passwordProtected:boolean, revision:number, editLinkRevision:number}} AdminPublishedMap */
 /** @typedef {{id:string, group_name:string|null, ask_enabled:boolean, recipient:string, issued_at:string, expires_at:string|null, revoked_at:string|null, active:boolean}} CatalogKey */
 /** @typedef {'keys'|'maps'|'layers'} Inventory */
 /** @typedef {{id:string, name:string, subtitle:string, detail:string, note:string, status:string, manage:()=>void}} Entry */
@@ -80,13 +80,28 @@ const states = {keys: {loading: false}, maps: {loading: false}, layers: {loading
 /** @type {Inventory[]} */
 const inventories = ['keys', 'maps', 'layers'];
 
-/** Show the selected section, reuse its records and track whether storage is visible.
+/** Read the requested administration section, including Back and Forward navigation.
+ * @returns {Inventory|'overview'|'storage'} Section selected by this page's URL.
+ */
+function requestedSection() {
+  return location.hash === '#storage' ? 'storage'
+    : inventories.find(name => '#' + name === location.hash) ?? 'overview';
+}
+
+/** Show the requested section after the active record dialog has closed.
+ * Retire old actions on navigation. Keep a form, pending write or credential with its original list until dismissal.
  * @param {boolean} [focusHeading] Move focus after navigating within this page.
  * @returns {void}
  */
 function showSection(focusHeading = false) {
-  current = location.hash === '#storage' ? 'storage'
-    : inventories.find(name => '#' + name === location.hash) ?? 'overview';
+  const requested = requestedSection();
+  if (dialog?.open) {
+    if (requested !== current && !saving && (!control('record-actions').hidden || !control('confirm').hidden)) {
+      dialog.close();
+    }
+    return;
+  }
+  current = requested;
   for (const link of links) {
     const selected = habitatPage ? !link.hash : link.hash === '#' + current;
     if (selected) {
@@ -152,21 +167,34 @@ function start() {
   }
   control('toggle-failures').addEventListener('click', () => showFailures(control('failure-row').hidden));
   control('review-failures').addEventListener('click', () => showFailures(true));
-  control('refresh').addEventListener('click', () => {
-    if (current === 'storage' || current === 'overview') refreshStorage();
-    if (current === 'overview') inventories.forEach(name => refresh(name));
-    else if (current !== 'storage') refresh(current);
-  });
+  control('refresh').addEventListener('click', refreshSection);
   control('issue-key').addEventListener('click', openKeyForm);
   bindDialog();
   inventories.forEach(name => refresh(name));
+}
+
+/** Refresh the visible section and return keyboard focus if disabling Refresh displaced it.
+ * @returns {Promise<void>} Settles after the requested reads, including failed reads.
+ */
+async function refreshSection() {
+  const section = current;
+  const button = control('refresh');
+  const hadFocus = document.activeElement === button;
+  if (section === 'overview') {
+    await Promise.all([refreshStorage(), ...inventories.map(name => refresh(name))]);
+  } else if (section === 'storage') {
+    await refreshStorage();
+  } else {
+    await refresh(section);
+  }
+  if (hadFocus && current === section && document.activeElement === document.body) button.focus();
 }
 
 /** Call an existing admin endpoint using the browser's credentials and same-origin write header.
  * @param {string} path Site-relative admin API URL.
  * @param {string} [method] HTTP method.
  * @param {object} [payload] JSON fields for admin writes.
- * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|string[]|{block:string}|{editToken:string}|null>} List, one-time credential or empty result.
+ * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|string[]|{key:CatalogKey,block:string}|{editToken:string}|null>} List, one-time credential or empty result.
  * @throws {Error} When the server or connection rejects the request.
  */
 async function request(path, method = 'GET', payload) {
@@ -189,6 +217,30 @@ async function request(path, method = 'GET', payload) {
  */
 const amount = (count, noun) => count.toLocaleString() + ' ' + noun + (count === 1 ? '' : 's');
 
+/** Show the local deadline and its offset so two occurrences of the same hour are distinct.
+ * @param {string|null} expiresAt Absolute expiration of the proposed or issued key.
+ * @returns {string} Expiration label for the key form, list or details.
+ */
+function keyExpiryLabel(expiresAt) {
+  if (!expiresAt) return 'No expiration';
+  return 'Expires ' + new Date(expiresAt).toLocaleString(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit',
+    timeZoneName: 'shortOffset',
+  });
+}
+
+/** Identify a key by its public ID even when a recipient has identical grants.
+ * @param {CatalogKey} key Public metadata from the list or issuance response.
+ * @param {string} [displayId] Unique prefix within the inventory, or the full ID at delivery and on a collision.
+ * @returns {{reference:string,access:string,expiry:string,description:string}} Row fields and dialog summary without the secret.
+ */
+function keyDetails(key, displayId = key.id) {
+  const reference = 'Key ID ' + displayId.toUpperCase();
+  const access = [key.group_name && 'Folder group “' + key.group_name + '”', key.ask_enabled && 'AskEO'].filter(Boolean).join(' and ');
+  const expiry = keyExpiryLabel(key.expires_at);
+  return {reference, access, expiry, description: [reference, access, expiry].join(' · ')};
+}
+
 /** Summarize active and retired permissions without exposing key material.
  * @param {CatalogKey[]} keys Current admin key records.
  * @returns {Snapshot} Counts and rows for the two views of the same list.
@@ -196,16 +248,21 @@ const amount = (count, noun) => count.toLocaleString() + ' ' + noun + (count ===
 function keySnapshot(keys) {
   const active = keys.filter(key => key.active).length;
   const revoked = keys.filter(key => key.revoked_at).length;
+  const prefixCounts = new Map();
+  for (const {id} of keys) {
+    const prefix = id.slice(0, 8);
+    prefixCounts.set(prefix, (prefixCounts.get(prefix) ?? 0) + 1);
+  }
   return {
     active, detail: (keys.length - active - revoked) + ' expired · ' + revoked + ' revoked',
     entries: keys.map(key => {
-      const access = [key.group_name, key.ask_enabled && 'AskEO'].filter(Boolean).join(' and ');
-      const expiry = key.expires_at ? 'Expires ' + new Date(key.expires_at).toLocaleString() : 'No expiration';
+      const prefix = key.id.slice(0, 8);
+      const {reference, access, expiry, description} = keyDetails(key, prefixCounts.get(prefix) === 1 ? prefix : key.id);
       return {
-        id: key.id, name: key.recipient, subtitle: expiry, detail: access,
+        id: key.id, name: key.recipient, subtitle: reference + ' · ' + expiry, detail: access,
         note: 'Issued ' + new Date(key.issued_at).toLocaleString(),
         status: key.active ? 'Active' : key.revoked_at ? 'Revoked' : 'Expired',
-        manage: () => manageKey(key, access),
+        manage: () => manageKey(key, description),
       };
     }),
   };
@@ -899,9 +956,10 @@ async function change(name, url, method, message, payload, reveal) {
  * @param {string} url Selected record's admin URL.
  * @param {string} label Name and stable identifier.
  * @param {boolean} deleted Whether the only available change is restoration.
+ * @param {string} [versions] Query string with the map and private link revisions reviewed.
  * @returns {void}
  */
-function deletionAction(name, url, label, deleted) {
+function deletionAction(name, url, label, deleted, versions = '') {
   const subject = name === 'maps' ? 'map' : 'layer';
   const operation = (deleted ? 'Restore ' : 'Delete ') + subject;
   const impact = name === 'maps'
@@ -909,7 +967,7 @@ function deletionAction(name, url, label, deleted) {
     : (deleted ? 'Contributors will regain access with the same join code.' : 'Contributors will lose access. Local copies are unchanged.');
   action(operation, () => confirmChange(operation, label + '. ' + impact, () => {
     const message = deleted ? 'Restored ' + label + '.' : 'Deleted ' + label + '. Choose Manage to restore it.';
-    change(name, deleted ? url + '/restore' : url, deleted ? 'POST' : 'DELETE', message);
+    change(name, (deleted ? url + '/restore' : url) + versions, deleted ? 'POST' : 'DELETE', message);
   }, !deleted), !deleted);
 }
 
@@ -928,13 +986,15 @@ function manageLayer(layer) {
 }
 
 /** Manage one fixed map URL without granting edit or reset actions to ineligible records.
- * @param {AdminPublishedMap} map Selected map and current revision.
+ * @param {AdminPublishedMap} map Selected map and the map and link revisions shown in the list.
  * @param {string} path Published map path.
  * @returns {void}
  */
 function manageMap(map, path) {
   const slug = encodeURIComponent(map.slug);
   const url = paths.maps + '/' + slug;
+  const versions = '?revision=' + map.revision + '&editLinkRevision=' + map.editLinkRevision;
+  const editLinkUrl = url + '/edit-link' + versions;
   const label = map.title + ' (' + path + ')';
   const status = map.deletedAt ? 'Deleted ' + new Date(map.deletedAt).toLocaleString() : 'Active';
   showDialog(map.title, path + ' · ' + status + (map.passwordProtected ? ' · Map password' : ''));
@@ -944,7 +1004,7 @@ function manageMap(map, path) {
       link.href = href;
       control('record-actions').append(link);
     }
-    const issue = () => change('maps', url + '/edit-link', 'POST', 'Created a private edit link for ' + label + '.', undefined, result => {
+    const issue = () => change('maps', editLinkUrl, 'POST', 'Created a private edit link for ' + label + '.', undefined, result => {
       const link = new URL(path + '/edit#' + result.editToken, location.origin).href;
       showCredential('Private edit link', 'Share this link privately. Anyone with it can edit or delete ' + label + '.', link);
     });
@@ -958,12 +1018,12 @@ function manageMap(map, path) {
   if (map.hasEditLink) {
     action('Revoke private edit link', () => confirmChange('Revoke private edit link',
       'The current edit link for ' + label + ' will stop working.',
-      () => change('maps', url + '/edit-link', 'DELETE', 'Revoked the private edit link for ' + label + '.')));
+      () => change('maps', editLinkUrl, 'DELETE', 'Revoked the private edit link for ' + label + '.')));
   }
   if (!map.deletedAt && map.passwordProtected) {
     action('Reset map password', () => openPasswordForm(map, path));
   }
-  deletionAction('maps', url, label, Boolean(map.deletedAt));
+  deletionAction('maps', url, label, Boolean(map.deletedAt), versions);
 }
 
 /** Reveal or mask only the new password in this reset form.
@@ -993,28 +1053,28 @@ function openPasswordForm(map, path) {
   };
 }
 
-/** Show a newly issued key once, without copying it into the list or browser storage.
- * @param {{block:string}} result Admin key issuance response.
+/** Show the new key once alongside the recipient and permissions actually issued.
+ * @param {{key:CatalogKey,block:string}} result Admin issuance or replacement response.
  * @returns {void}
  */
 function revealKey(result) {
-  showCredential('Access key', 'Copy this key now and send it privately to the recipient. It is shown once.', result.block);
+  const details = keyDetails(result.key);
+  showCredential('Access key', result.key.recipient + ' · ' + details.description +
+    '. Copy this key now and send it privately to the recipient. It is shown once.', result.block);
 }
 
-/** Offer replacement and revocation only for active grants.
+/** Identify the selected key and confirm how replacement or revocation affects its users.
  * @param {CatalogKey} key Selected recipient's key.
- * @param {string} access Granted folder group and AskEO access.
+ * @param {string} description Public key ID, access and expiration shown in the inventory.
  * @returns {void}
  */
-function manageKey(key, access) {
-  const label = key.recipient + ' · ' + access + ' · Issued ' + new Date(key.issued_at).toLocaleString();
-  showDialog(key.recipient, [access, 'Issued ' + new Date(key.issued_at).toLocaleString(),
-    key.expires_at && 'Expires ' + new Date(key.expires_at).toLocaleString(),
+function manageKey(key, description) {
+  showDialog(key.recipient, [description, 'Issued ' + new Date(key.issued_at).toLocaleString(),
     key.revoked_at && 'Revoked ' + new Date(key.revoked_at).toLocaleString()].filter(Boolean).join(' · '));
   if (!key.active) return;
   const url = paths.keys + '/' + key.id;
-  const warning = label + '. Access from this key will end.';
-  action('Replace key', () => confirmChange('Replace key', warning,
+  const warning = key.recipient + ' · ' + description + '. This key will stop working in every browser.';
+  action('Replace key', () => confirmChange('Replace key', warning + ' The new key keeps the same access and expiration.',
     () => change('keys', url + '/replace', 'POST', 'Replaced the key for ' + key.recipient + '.', undefined, revealKey)));
   action('Revoke key', () => confirmChange('Revoke key', warning,
     () => change('keys', url, 'DELETE', 'Revoked the key for ' + key.recipient + '.')), true);
@@ -1026,6 +1086,7 @@ function manageKey(key, access) {
 async function openKeyForm() {
   returnFocus = 'issue-key';
   showDialog('Issue access key', 'Choose a folder group, allow AskEO or select both.', 'catalog-key-issue');
+  previewKeyExpiry();
   const group = control('key-group');
   const loading = element('option', 'Loading folder groups…');
   group.replaceChildren(loading);
@@ -1047,7 +1108,30 @@ async function openKeyForm() {
   }
 }
 
-/** Submit the selected grant with a local expiration converted to an absolute time.
+/** Preview the exact deadline and reject a local time skipped by a clock change.
+ * @returns {string|null|undefined} UTC deadline, null for no expiration, or undefined for an invalid time.
+ */
+function previewKeyExpiry() {
+  const input = control('key-expiry');
+  const preview = control('key-expiry-preview');
+  input.removeAttribute('aria-invalid');
+  if (!input.value) {
+    preview.textContent = '';
+    return null;
+  }
+  const deadline = new Date(input.value);
+  // Date advances skipped times. The native field still holds the original wall-clock value.
+  if (deadline.getTime() - deadline.getTimezoneOffset() * 60000 !== input.valueAsNumber) {
+    preview.textContent = 'This local time doesn’t exist. Choose another time.';
+    input.setAttribute('aria-invalid', 'true');
+    return undefined;
+  }
+  const expiresAt = deadline.toISOString();
+  preview.textContent = keyExpiryLabel(expiresAt);
+  return expiresAt;
+}
+
+/** Submit the selected grant only when the displayed local deadline is valid.
  * @param {SubmitEvent} event Native key form submission.
  * @returns {void}
  */
@@ -1055,14 +1139,18 @@ function issueKey(event) {
   event.preventDefault();
   const group = control('key-group').value;
   const ask = control('key-ask').checked;
-  const expires = control('key-expiry').value;
+  const expiresAt = previewKeyExpiry();
+  if (expiresAt === undefined) {
+    control('key-expiry').focus();
+    return;
+  }
   if (!group && !ask) {
     control('dialog-status').textContent = 'Choose a folder group or allow AskEO.';
     return;
   }
   const recipient = control('key-recipient').value;
   change('keys', paths.keys, 'POST', 'Issued a key for ' + recipient + '.', {
-    recipient, group_name: group || null, ask_enabled: ask, expires_at: expires ? new Date(expires).toISOString() : null,
+    recipient, group_name: group || null, ask_enabled: ask, expires_at: expiresAt,
   }, revealKey);
 }
 
@@ -1073,13 +1161,15 @@ function bindDialog() {
   control('dismiss').addEventListener('click', () => dialog.close());
   control('toggle-map-password').addEventListener('click', () => setPasswordVisible(control('new-map-password').type === 'password'));
   control('copy-value').addEventListener('click', copyCredential);
+  control('key-expiry').addEventListener('input', previewKeyExpiry);
   control('catalog-key-issue').addEventListener('submit', issueKey);
   dialog.addEventListener('cancel', event => {
     if (saving) event.preventDefault();
   });
   dialog.addEventListener('close', () => {
     clearDialog();
-    focusRecord();
+    if (requestedSection() !== current) showSection(true);
+    else focusRecord();
   });
   window.addEventListener('pagehide', () => {
     if (dialog.open) dialog.close();

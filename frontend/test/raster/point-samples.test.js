@@ -201,7 +201,7 @@ test("point-value helpers format values and decode the Catalog basename", () => 
 });
 
 
-test("described raster labels use curated titles with catalog identity URLs", () => {
+test("Catalog identity URLs use curated raster titles or guarded filenames", () => {
   const item = {
     ...MOUNTED_GEOTIFF_ITEM,
     properties: { "eolab:metadata": { version: 1, title: "Forest recovery v1.2" } },
@@ -209,4 +209,16 @@ test("described raster labels use curated titles with catalog identity URLs", ()
   };
   assert.equal(getRasterDisplayName(item), "Forest recovery v1.2");
   assert.equal(getRasterDisplayStem(item), "Forest recovery v1.2");
+
+  const guarded = {
+    ...item,
+    properties: { title: "survey/Forest cover 25%.tif" },
+    assets: { data: {
+      ...item.assets.data,
+      title: "survey/Forest cover 25%.tif",
+      "eolab:access": { kind: "guarded" },
+    } },
+  };
+  assert.equal(getRasterDisplayName(guarded), "Forest cover 25%.tif");
+  assert.equal(getRasterDisplayStem(guarded), "Forest cover 25%");
 });

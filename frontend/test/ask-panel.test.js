@@ -18,26 +18,111 @@ function browserAccess(groups, ask) {
     return {groups, ask_enabled:ask, keys};
 }
 
-test("AskEO opens with guidance and separate controls for sending and resizing", async () => {
+test("AskEO presents examples and a sharing disclosure before Send, with a route back to tools", async () => {
     const markup = await readFile(new URL("../index.html", import.meta.url), "utf8");
     const launcher = markup.match(/<button id="open-ask-eolab"[\s\S]*?<\/button>/)?.[0];
     assert.match(launcher, /<strong>AskEO<\/strong>/);
-    assert.match(markup, /id="ask-eolab-heading">AskEO<\/span>/);
-    const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-move"[\s\S]*?<\/header>/)?.[0];
-    assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-minimize"/);
+    const header = markup.match(/<header[^>]*>\s*<button[^>]*id="ask-back-tools"[\s\S]*?<\/header>/)?.[0];
+    assert.match(header, /<h2 id="ask-eolab-heading"[^>]*>AskEO<\/h2>/);
+    assert.match(header, /id="ask-manage-keys"[^>]*aria-label="Manage access keys"[\s\S]*id="ask-size"[\s\S]*id="ask-minimize"/);
     assert.match(markup, /id="ask-unlock"[^>]*>Enter access key<\/button>/);
     const jumps = markup.match(/id="ask-edge-nav"[^>]*>([\s\S]*?)<\/div>/)?.[1];
     assert.match(jumps, /id="ask-start"[\s\S]*>Jump to start of answer<\/span>/);
     assert.match(jumps, /id="ask-end"[\s\S]*>Jump to end of answer<\/span>/);
     assert.match(markup, /id="catalog-key-title">AskEO access<\/h2>/);
     const greeting = markup.match(/<div id="ask-greeting"[^>]*>([\s\S]*?)<\/div>/)?.[1];
-    assert.ok(greeting?.trim());
-    assert.doesNotMatch(greeting, /<button\b/);
+    assert.match(greeting, /<h3[^>]*>What would you like to map, measure, or compare\?<\/h3>/);
+    assert.equal(greeting.match(/<button[^>]*data-ask-example[^>]*>/g).length, 2);
+    const form = markup.match(/<form id="ask-form"[\s\S]*?<\/form>/)?.[0];
+    assert.match(form, /<details id="ask-sharing"[\s\S]*?What’s shared with OpenAI[\s\S]*?id="ask-sharing-summary"[\s\S]*?id="ask-sharing-details"/);
     const send = markup.match(/<button id="ask-send"[\s\S]*?<\/button>/)?.[0];
     assert.match(send, /type="submit"/);
     assert.match(send, /aria-label="Send question"/);
     assert.match(send, /<svg aria-hidden="true"/);
-    assert.match(markup, /<button id="ask-resize" type="button"[^>]*aria-label="Resize AskEO with the arrow keys"/);
+});
+
+/** Collect the rendered paragraphs and layer names from the fake document.
+ * @param {import("../test-support/raster/fake-controls-document.js").FakeRasterControlElement} node Disclosure or child.
+ * @returns {string} Text in reading order, including labels.
+ */
+function sharingText(node) {
+    return [node.textContent, ...node.children.map(sharingText)].join(" ");
+}
+
+test("examples only fill the draft and the sharing preview follows the exact submitted map", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const example = get("heat-example"), second = get("flood-example");
+    for (const button of [example, second]) button.setAttribute("data-ask-example", "");
+    example.textContent = "What can I compare?";
+    second.textContent = "Which flood datasets cover this area?";
+    const question = get("ask-question"), sharing = get("ask-sharing");
+    const summary = get("ask-sharing-summary"), details = get("ask-sharing-details");
+    const sent = [], reply = Promise.withResolvers();
+    let current = {layers:["Heat <b>index</b>", "Clouds"], area:"Visible map area (west, south, east, north) 5, 0, 10, 8",
+        catalog:true, histogram:true, inspect_point:false, run_models:true, model_ids:[]};
+    let authorized = true;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => current,
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true,authorized});
+            sent.push(JSON.parse(options.body));
+            return reply.promise;
+        },
+    });
+    context.after(() => panel.destroy());
+    get("ask-back-tools").focus();
+    panel.setActive(true);
+    await nextEvent();
+    assert.equal(doc.activeElement, question);
+    question.value = "My draft";
+    question.dispatchEvent(new Event("input"));
+    assert.ok(example.hidden && second.hidden);
+    second.click();
+    assert.equal(question.value, "My draft");
+    question.value = "";
+    question.dispatchEvent(new Event("input"));
+    assert.ok(!example.hidden && !second.hidden);
+    example.click();
+    assert.equal(question.value, example.textContent);
+    assert.ok(example.hidden && second.hidden);
+    assert.equal(doc.activeElement, question);
+    assert.deepEqual(sent, []);
+    assert.match(summary.textContent, /2 layers/);
+    await toggle(sharing);
+    assert.match(sharingText(details), /OpenAI/);
+    assert.ok(sharingText(details).includes(current.area));
+    assert.deepEqual(details.querySelectorAll("li").map(item => item.textContent), current.layers);
+    assert.equal(details.querySelector("b"), null);
+    assert.match(sharingText(details), /Catalog.*Raster histogram/);
+    assert.doesNotMatch(sharingText(details), /Inspect point|Data tools/);
+    current = {...current,area:"Visible map area (west, south, east, north) 10, 2, 15, 10"};
+    panel.refreshSharing();
+    assert.ok(sharingText(details).includes(current.area));
+    current = {...current,layers:["Parks"],area:"Selected features (2) in Parks",catalog:false,
+        histogram:false,inspect_point:true,model_ids:null};
+    panel.refreshDatasets();
+    assert.ok(sharingText(details).includes(current.area));
+    assert.match(sharingText(details), /Inspect point.*Data tools/);
+    assert.doesNotMatch(sharingText(details), /Visible map area|Clouds|Raster histogram|Catalog/);
+    assert.match(summary.textContent, /1 layer\b/);
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    assert.deepEqual(sent, [{question:example.textContent, workspace:current, history:[]}]);
+    current = {...current,area:"Visible map area (west, south, east, north) 8, 1, 13, 9",layers:[]};
+    panel.refreshSharing();
+    await toggle(sharing);
+    await toggle(sharing);
+    assert.ok(sharingText(details).includes(sent[0].workspace.area));
+    assert.doesNotMatch(sharingText(details), /Visible map area/);
+    reply.resolve(new Response('{"type":"done","answer":"Use Parks.","references":[]}\n'));
+    await nextEvent();
+    assert.ok(sharingText(details).includes(current.area));
+    assert.match(sharingText(details), /2 recent messages/);
+    assert.doesNotMatch(sharingText(details), /Parks/);
+    authorized = false;
+    await panel.refreshAccess();
+    assert.equal(summary.textContent, "");
+    assert.equal(details.children.length, 0);
 });
 
 /** Exercise the key form, answer copying and map actions against deterministic same-origin replies.
@@ -65,12 +150,15 @@ async function exerciseConversation(context) {
         workspace: () => workspace,
         unlock: initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
         datasetAction: () => action,
+        addLayer: async (selected, opacity) => {
+            assert.equal(opacity, undefined);
+            mapActions.push([selected, "add"]);
+            action = "reveal";
+            return () => true;
+        },
         openReference: async (selected, button, requested) => {
             if (requested === "open") opened.push(selected);
-            else {
-                mapActions.push([selected, requested]);
-                action = "reveal";
-            }
+            else mapActions.push([selected, requested]);
         },
         request: async (url, options) => {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:hasKey});
@@ -226,6 +314,9 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
     const action = batch.querySelector("button");
     assert.equal(action.textContent, "Add all to map");
     assert.match(action.getAttribute("aria-label"), /6 layers from answer 1/);
+    const choices = answer.querySelectorAll("input");
+    assert.equal(choices.length, 6, "Only the cited datasets belong to this batch");
+    assert.ok(choices.every(input => input.checked && input.type === "checkbox"));
     assert.deepEqual(added, []);
     action.click();
     action.click();
@@ -235,11 +326,28 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
     assert.equal(batch.querySelector("span").textContent, "3 added · 1 already on map · 2 unavailable");
     assert.ok(batch.querySelectorAll("li").some(row => row.textContent === "protected — Enter an access key."));
     assert.equal(action.textContent, "Undo");
+    assert.ok(choices.every(input => input.disabled));
     action.click();
     assert.deepEqual(removed, ["sites", "rain", "height"]);
     assert.equal(action.textContent, "Add all to map");
+    assert.ok(choices.every(input => !input.disabled));
+    for (const input of choices) input.checked = false;
+    choices[0].dispatchEvent(new Event("change"));
+    assert.equal(action.disabled, true);
+    for (const index of [1, 2, 4]) choices[index].checked = true;
+    choices[1].dispatchEvent(new Event("change"));
+    assert.equal(action.textContent, "Add selected to map");
+    added.length = removed.length = 0;
+    action.click();
+    await nextEvent();
+    assert.deepEqual(added, [["rain", 1]]);
+    assert.equal(batch.querySelector("span").textContent, "1 added · 1 already on map · 1 unavailable");
+    assert.equal(batch.querySelectorAll("li").length, 3);
+    action.click();
+    assert.deepEqual(removed, ["rain"]);
     for (const changed of [false, true]) {
         if (changed) panel.resetContext();
+        if (changed) assert.equal(answer.querySelectorAll("input").length, 0);
         visible.push("Existing layer");
         added.length = 0;
         get("ask-question").value = "Add those layers.";
@@ -247,6 +355,57 @@ test("Add all uses that answer's datasets, keeps existing layers and reports par
         await nextEvent();
         assert.deepEqual(added, changed ? [] : [["height", 0.5], ["rain", 1/3], ["sites", 0.8]]);
     }
+});
+
+test("choosing two of three citations keeps duplicate titles distinct and Stop leaves only new copies to undo", async context => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const references = ["may", "june", "july"].map(id => ({kind:"dataset",collection:"rain",id,title:"Rainfall"}));
+    const added = [], removed = [];
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({catalog:true,layers:[]}),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
+            new Response(JSON.stringify({type:"done",answer:"Compare [1] with [3]. See also [2].",references}) + "\n"),
+        layerKind: () => "raster", datasetAction: () => "add",
+        addLayer: async (ref, opacity, signal) => {
+            added.push([ref.id, opacity]);
+            if (ref.id === "may") await new Promise(resolve => signal.addEventListener("abort", resolve, {once:true}));
+            signal.throwIfAborted();
+            return () => { removed.push(ref.id); return true; };
+        },
+    });
+    context.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which months should I compare?";
+    get("ask-form").dispatchEvent(new Event("submit", {cancelable:true}));
+    await nextEvent();
+    const answer = get("ask-transcript").children[1];
+    const batch = answer.children.find(child => child.className === "ask-map-batch");
+    const [action, stop] = batch.querySelectorAll("button");
+    const choices = answer.querySelectorAll("input");
+    assert.deepEqual(choices.map(input => input.getAttribute("aria-label")),
+        [1, 2, 3].map(number => "Select Rainfall [" + number + "] to add to the map, answer 1"));
+    choices[1].checked = false;
+    choices[1].dispatchEvent(new Event("change"));
+    assert.equal(action.textContent, "Add selected to map");
+    assert.equal(batch.querySelector("span").textContent, "2 of 3 datasets selected");
+    action.focus();
+    action.click();
+    await nextEvent();
+    assert.equal(doc.activeElement, stop);
+    assert.equal(batch.querySelector("span").textContent, "Adding layer 2 of 2…");
+    assert.ok(choices.every(input => input.disabled));
+    assert.deepEqual(added, [["july", 1], ["may", 0.5]]);
+    stop.click();
+    await nextEvent();
+    assert.equal(batch.querySelector("span").textContent, "Stopped. 1 added");
+    assert.equal(doc.activeElement, action);
+    assert.equal(action.textContent, "Undo");
+    action.click();
+    assert.deepEqual(removed, ["july"]);
+    assert.equal(action.textContent, "Add selected to map");
+    assert.deepEqual(choices.map(input => input.checked), [true, false, true]);
 });
 
 test("only the completed proposal runs, stopping during a lookup or when the map changes", async context => {
@@ -281,6 +440,7 @@ test("only the completed proposal runs, stopping during a lookup or when the map
         const answer = get("ask-transcript").children.at(-1);
         const batch = answer.children.find(child => child.className === "ask-map-batch");
         const [action, stop] = batch.querySelectorAll("button");
+        assert.equal(answer.querySelectorAll("input").length, 0);
         assert.equal(stop.textContent, "Stop adding");
         assert.equal(stop.hidden, false);
         if (changeMap) panel.resetContext();
@@ -304,7 +464,7 @@ test("a disabled site or failed access check offers neither key entry nor manage
         new Response(null,{status:503}),
         Response.json({enabled:false,authorized:false}),
     ];
-    const panel = initializeAskPanel(doc, {request:async () => responses.shift()});
+    const panel = initializeAskPanel(doc, {workspace:() => ({layers:[]}), request:async () => responses.shift()});
     context.after(() => panel.destroy());
     panel.setActive(true);
     await nextEvent();
@@ -536,6 +696,10 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
         await nextEvent();
     }
     for (let i = 1; i <= 7; i++) await send("Question " + i);
+    await toggle(get("ask-sharing"));
+    const disclosure = get("ask-sharing-details");
+    assert.match(sharingText(disclosure), /12 recent messages/);
+    assert.match(sharingText(disclosure), /Catalog search filters/);
     const earlier = get("ask-transcript").children[1];
     const results = earlier.querySelector("details");
     await toggle(results);
@@ -568,6 +732,8 @@ test("Ask remembers only recent dataset positions and drops a late answer on map
     assert.equal(earlier.children[3].querySelector("button").getAttribute("aria-disabled"), "true");
     assert.equal(earlier.children[3].querySelectorAll("button")[1].hidden, true);
     assert.equal(get("ask-transcript").children.length, 14);
+    assert.match(sharingText(disclosure), /No previous messages/);
+    assert.doesNotMatch(sharingText(disclosure), /Catalog search filters/);
     assert.match(get("ask-context").textContent, /map changed.*name the dataset again/i);
     panel.setActive(false);
     panel.setActive(true);
@@ -600,6 +766,12 @@ test("expand current matches outside the citations, page through groups and keep
         workspace: () => ({catalog:true,layers:[]}),
         datasetAction: () => action,
         openReference: async (ref, button, operation) => opened.push([ref.id, operation]),
+        addLayer: async (ref, opacity, signal) => {
+            await nextEvent();
+            signal.throwIfAborted();
+            opened.push([ref.id, "add"]);
+            return () => true;
+        },
         request: async (url, options) => {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized:true});
             if (url.endsWith("/messages")) return new Response(JSON.stringify({
@@ -709,8 +881,16 @@ test("expand current matches outside the citations, page through groups and keep
     await toggle(scopes[1]);
     assert.equal(scopes[1].querySelector("button").textContent, "Depth (time series · 1)");
     assert.equal(scopes[1].querySelector("small")?.textContent, "Geographic extent · Worldwide");
+    action = "add";
+    panel.refreshDatasets();
+    const layerAlert = map.parentElement.querySelector("p");
+    map.click();
+    assert.equal(map.textContent, "Adding…");
     panel.resetContext();
     assert.equal(answer.querySelector("details"), null);
+    await nextEvent();
+    assert.deepEqual(opened, [["56","open"],["56","add"]], "a late addition must not change the replacement map");
+    assert.equal(layerAlert.textContent, "");
     panel.destroy();
 });
 
@@ -879,6 +1059,8 @@ test("same-title datasets keep their answer numbers on each accessible action", 
 test("Ask keeps a question ready to retry after gateway, network and invalid stream replies", async () => {
     const doc = new FakeRasterControlDocument();
     const get = id => doc.querySelector("#" + id);
+    const example = get("flood-example");
+    example.setAttribute("data-ask-example", "");
     let reply;
     const panel = initializeAskPanel(doc, {
         workspace: () => ({layers:[]}),
@@ -901,6 +1083,7 @@ test("Ask keeps a question ready to retry after gateway, network and invalid str
         assert.match(message, /try (sending .*|)again/i);
         assert.doesNotMatch(message, /JSON|fetch|token|html/i);
         assert.equal(get("ask-question").value, "Where is the river?");
+        assert.equal(example.hidden, true);
         assert.equal(get("ask-send").disabled, false);
         assert.equal(get("ask-transcript").children.length, 0);
     }
@@ -1000,7 +1183,7 @@ test("a blocked clipboard offers the selected answer and never restores a forgot
     const get = id => doc.querySelector("#" + id);
     const late = Promise.withResolvers();
     const panel = initializeAskPanel(doc, {
-        workspace: () => ({}),
+        workspace: () => ({layers:[]}),
         request: async url => url.endsWith("/status") ? Response.json({enabled:true,authorized:true}) :
             new Response(JSON.stringify({type:"done",answer:"**Storm** rainfall [1]",references:[
                 {kind:"browser", id:"point", title:"Inspect point"},
@@ -1046,7 +1229,7 @@ test("Ask explains a folder-only grant and accepts another key without losing fo
     const panel = initializeAskPanel(doc, {
         unlock:initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
         datasetAction:() => null,
-        workspace:() => ({}), openReference:async () => {},
+        workspace:() => ({layers:[]}), openReference:async () => {},
     });
     panel.setActive(true);
     await nextEvent();
@@ -1165,7 +1348,7 @@ test("forgetting keys clears this tab's Ask turns only after success, including 
         if (forgotten) panel.clearConversation();
         return panel.refreshAccess();
     });
-    const panel = initializeAskPanel(doc, {workspace: () => ({}), unlock:open});
+    const panel = initializeAskPanel(doc, {workspace: () => ({layers:[]}), unlock:open});
     context.after(() => panel.destroy());
     panel.setActive(true);
     await nextEvent();

@@ -6,6 +6,7 @@ import { createModelInputMaps, getModelSetupIntegration } from "./model-setup.js
 import { ProcessingRequestError } from "../processing/api.js";
 import { createModelDraft, captureModelSubmission, modelRunNameError, describeModelFilter, modelSourceKey, modelAreaInput, modelViewportArea, isRunRasterAvailable, getModelRasterFields, getModelRasterSources, isModelSpatialInput } from "./inputs.js";
 import { getTemporalStatistics, temporalDatasetKey } from "./temporal-inputs.js";
+import { rasterInputName } from "./raster-input.js";
 import { getModelInputHandler, supportsModelInput } from "./input-handlers.js";
 import { eligibleVectorSources } from "./vector-input.js";
 import { snapTemporalHour } from "../temporal-period.js";
@@ -47,6 +48,15 @@ export class ModelsController {
      */
     #runActions = new Map();
 
+    /** @type {boolean} User edits since the last new setup or accepted run. */
+    #setupEdited = false;
+    /** @type {number} Latest setup choice or edit, including while discovery is pending. */
+    #setupRequest = 0;
+    /** @type {import("./vector-input.js").VectorInputSource|null} Original map binding, if explicitly supplied. */
+    #setupSelection = null;
+    /** @type {{target:string,model:Object,revision:number,open:()=>void}|null} Replacement awaiting a decision. */
+    #replacement = null;
+
     /** Connect the Models view to API transport and composed catalog inputs.
      * @param {Object} dependencies Component dependencies.
      * @param {Object} dependencies.api Processing API client.
@@ -76,7 +86,7 @@ export class ModelsController {
      * @param {(job:Object)=>void} [dependencies.onRunChange] Notify composition of authoritative run availability and expiry.
      * @param {(jobId:string)=>Object[]} [dependencies.captureRunLayers] Capture display state through composition before deletion.
      * @param {(layers:Object[],isCurrent:()=>boolean)=>Promise<void>} [dependencies.restoreRunLayers] Restore captured displays through their existing owners.
-     * @param {()=>Promise<{uploads:{id:string,kind:string,name:string,created_at:string}[]}>} [dependencies.listUploads] Browser-owned upload metadata for naming saved raster masks.
+     * @param {(signal?:AbortSignal)=>Promise<{uploads:{id:string,kind:string,name:string,created_at:string}[]}>} [dependencies.listUploads] Browser-owned upload metadata for naming saved raster masks.
      * @param {Object} [dependencies.clock=globalThis] Timeout scheduler for deletion notices.
      * @param {()=>string} [dependencies.newId] Generate draft and request identities.
      * @param {(model:Object)=>import("./model-setup.js").ModelSetupIntegration|null} [dependencies.getSetupIntegration] Resolve the installed setup adapter.
@@ -113,19 +123,22 @@ export class ModelsController {
         this.tracked = new Set(); this.destroyed = false;
         this.unsubscribe = jobs.subscribe(() => this.observeJobs());
         view.bind({onOpen: () => this.open(), onClose: () => {
+            this.#setupRequest += 1;
             this.state.setupOpen = false;
             if (this.state.page === "setup") onClose();
             this.render();
         }, onPage: page => this.navigate(page),
             onQuery: query => { this.state.query = query; this.render(); }, onChoose: model => this.#openSetup(model),
+            onSetupDecision: discard => this.#decideReplacement(discard),
             onEdit: change => this.editDraft(change), onInput: (name, change) => this.editInput(name, change),
-            onSetupAction: (action, value) => {
+            onSetupAction: (action, value, editsSetup = false) => {
                 if (!this.state.draft || this.state.submitting) return;
+                if (editsSetup) this.#markSetupEdited();
                 this.state.error = ""; return this.setupSession?.action(action, value);
             },
             onArea: (name, mode) => this.chooseArea(name, mode),
-            onTemporalDataset: key => void this.chooseTemporalDataset(key),
-            onTemporalVariable: variable => void this.chooseTemporalVariable(variable),
+            onTemporalDataset: key => { this.#markSetupEdited(); void this.chooseTemporalDataset(key); },
+            onTemporalVariable: variable => { this.#markSetupEdited(); void this.chooseTemporalVariable(variable); },
             onTemporalMonth: month => void this.loadTemporalDates(month),
             onRetryTemporalDataset: () => void this.loadTemporalDates(undefined, true),
             onUseTemporalMonth: () => this.useTemporalMonth(),
@@ -139,7 +152,10 @@ export class ModelsController {
             onKeepRuns: () => {
                 if (!this.state.clearRunsConfirmation?.deleting) { this.state.clearRunsConfirmation = null; this.render(); }
             },
-            onCancel: () => void this.cancelRun(), onDuplicate: () => void this.duplicateRun(), onYaml: () => void this.showYaml(),
+            onCancel: () => void this.cancelRun(), onDuplicate: () => {
+                const model = this.state.invocation?.model;
+                if (model) this.#requestReplacement(model, `a copy of “${this.state.invocation.label}”`, () => void this.duplicateRun());
+            }, onYaml: () => void this.showYaml(),
             onRename: label => this.renameRun(label),
             onRenew: () => void this.renewRun(), onDelete: () => this.requestRunDeletion(), onConfirmDelete: () => void this.deleteRun(),
             onUndoDelete: id => void this.resolveDeletion(id, true), onDismissDelete: id => void this.resolveDeletion(id, false),
@@ -268,20 +284,21 @@ export class ModelsController {
             source.geometryKind === "polygon" && ["summary_area", "clip_area", "explicit_area"].includes(input.type));
     }
 
-    /** Choose a compatible data tool or open its setup with a fixed map selection.
+    /** Start an unfiltered list of compatible tools or open a setup for a fixed map selection.
      * @param {import("./vector-input.js").VectorInputSource} source Layer identity, captured membership and available fields.
      * @param {string|null} [recipeId=null] Specific installed recipe to prepare, or null to browse compatible tools.
      * @return {Promise<void>} Completes when the chooser or the requested setup is ready.
      */
     async openForSelection(source, recipeId = null) {
         const selection = structuredClone(source);
-        this.navigate("library", selection);
         this.state.query = "";
+        this.navigate("library", selection);
+        const request = ++this.#setupRequest;
         await this.open();
-        if (this.librarySelection !== selection || this.state.page !== "library") return;
+        if (this.librarySelection !== selection || this.state.page !== "library" || request !== this.#setupRequest) return;
         if (recipeId) {
             const model = this.state.library.find(item => item.id === recipeId && this.selectionInput(item, selection));
-            if (model) this.chooseModel(model);
+            if (model) this.#openSetup(model);
             else this.state.error = "This data tool is unavailable on this map.";
         }
         this.render();
@@ -298,18 +315,17 @@ export class ModelsController {
     /** Open the selected installed version's normal editable setup from a recommendation.
      * @param {string} id Installed recipe identifier.
      * @param {string} version Exact version recommended to the visitor.
-     * @return {Promise<void>} Completes after the available recipe opens in Data tools.
+     * @return {Promise<void>} Completes after opening, asking before replacement or yielding to a later choice.
      * @throws {Error} If discovery failed or this map no longer offers the version.
      */
     async openRecipeVersion(id, version) {
+        const request = ++this.#setupRequest, revision = this.revision;
         await this.loadLibrary();
+        if (this.destroyed || request !== this.#setupRequest) return;
         if (this.state.libraryError) throw new Error(this.state.libraryError);
         const recipe = this.state.library.find(item => item.id === id && item.version === version);
         if (!recipe) throw new Error("This version of the data tool is unavailable on this map.");
-        this.librarySelection = null;
-        this.#openSetup(recipe);
-        this.onOpen();
-        this.view.focusPage();
+        if (revision === this.revision) this.#openSetup(recipe, true);
     }
 
     /** Change visibility and refresh a map-linked setup without changing server work.
@@ -317,6 +333,7 @@ export class ModelsController {
      * @return {void}
      */
     setActive(active) {
+        if (this.state.active && !active) this.#setupRequest += 1;
         this.state.active = active;
         if (!active) this.closeVectorFilter();
         if (active) { this.refreshMapLayers(); this.refreshMapArea(); }
@@ -332,6 +349,18 @@ export class ModelsController {
     async listSetupModels() {
         return (await this.api.discoverModels()).filter(model =>
             Object.values(model.inputs).every(supportsModelInput));
+    }
+
+    /** Find tools offered by this map without navigating or selecting a setup.
+     * @param {string} query Text entered in the tool directory.
+     * @return {Promise<string[]>} Matching library names in display order.
+     * @throws {Error} If discovery failed and the directory cannot determine matches.
+     */
+    async findToolNames(query) {
+        if (this.allowedModelIds?.size === 0) return [];
+        if (!this.installedModels || this.libraryRead || this.state.libraryError) await this.loadLibrary();
+        if (this.state.libraryError) throw new Error(this.state.libraryError);
+        return this.view.findToolNames(this.state.library, query);
     }
 
     /** Load installed recipes whose inputs this setup form can edit.
@@ -373,6 +402,9 @@ export class ModelsController {
      * @return {void}
      */
     #discardSetup() {
+        this.#setupEdited = false;
+        this.#setupSelection = null;
+        this.#replacement = null;
         this.setupSession?.dispose();
         this.setupSession = null;
         this.closeVectorFilter();
@@ -383,17 +415,63 @@ export class ModelsController {
         this.state.setupOpen = false;
     }
 
-    /** Resume the same open recipe unless the caller supplied a new feature selection.
-     * @param {Object} model Installed recipe chosen by the user.
+    /** Protect user input against both a pending recommendation and future replacements.
      * @return {void}
      */
-    #openSetup(model) {
+    #markSetupEdited() {
+        this.#setupEdited = true;
+        this.#setupRequest += 1;
+        this.#replacement = null;
+    }
+
+    /** Ask before replacing edited inputs, leaving their session intact until the user agrees.
+     * @param {Object} model Exact installed recipe requested for the new setup.
+     * @param {string} target Destination shown alongside the current run name.
+     * @param {()=>void} open Open the new setup without submitting it.
+     * @return {void}
+     */
+    #requestReplacement(model, target, open) {
+        this.#setupRequest += 1;
+        if (!this.#setupEdited) return open();
+        this.#replacement = {target, model, revision: this.revision, open};
+        this.render();
+    }
+
+    /** Close the prompt before moving focus to an explicitly approved replacement.
+     * @param {boolean} discard Whether the user chose to discard their setup.
+     * @return {void}
+     */
+    #decideReplacement(discard) {
+        const replacement = this.#replacement;
+        this.#replacement = null;
+        this.render();
+        if (discard && replacement) replacement.open();
+    }
+
+    /** Resume the same recipe unless the caller supplied a different feature selection.
+     * @param {Object} model Installed recipe chosen by the user.
+     * @param {boolean} [recommended=false] Open Data tools after following a recommendation from outside the library.
+     * @return {void}
+     */
+    #openSetup(model, recommended = false) {
         const draft = this.state.draft;
-        if (!this.librarySelection && this.state.setupOpen &&
-            draft.model.id === model.id && draft.model.version === model.version) {
+        const source = recommended ? null : this.librarySelection;
+        const sameBinding = !source || source.key === this.#setupSelection?.key &&
+            JSON.stringify(source.selection) === JSON.stringify(this.#setupSelection.selection);
+        if (sameBinding && (this.state.setupOpen || this.#setupEdited) &&
+            draft.model.id === model.id && draft.model.version === model.version &&
+            draft.model.definitionSha256 === model.definitionSha256) {
             this.navigate("setup");
+            if (recommended) this.onOpen();
             this.view.focusPage();
-        } else this.chooseModel(model);
+            return;
+        }
+        const target = `${model.title} ${model.version}` + (source ? ` for ${source.label}` : "");
+        this.#requestReplacement(model, target, () => {
+            this.librarySelection = source;
+            this.chooseModel(model);
+            if (recommended) { this.onOpen(); this.view.focusPage(); }
+        });
     }
 
     /** Create a draft with independent manual areas and load model-specific Catalog choices.
@@ -406,6 +484,7 @@ export class ModelsController {
         this.#discardSetup();
         const context = this.inputContext();
         const source = this.librarySelection;
+        this.#setupSelection = source;
         const input = source && this.selectionInput(model, source);
         const handler = input && getModelInputHandler(input[1]);
         this.state.draft = createModelDraft(model, context, this.newId(), this.getSetupIntegration(model));
@@ -459,6 +538,7 @@ export class ModelsController {
      */
     editInput(name, change) {
         if (!this.state.draft || this.state.submitting) return;
+        this.#markSetupEdited();
         const input = this.state.draft.inputs[name];
         if ("raster" in change) input.copiedFromRun = false;
         Object.assign(input, change);
@@ -484,6 +564,7 @@ export class ModelsController {
      */
     editDraft(change) {
         if (!this.state.draft || this.state.submitting) return;
+        this.#markSetupEdited();
         Object.assign(this.state.draft, change);
         if (change.reduction?.reducer === "precipitation_total") {
             const temporal = this.state.draft.temporal;
@@ -595,6 +676,7 @@ export class ModelsController {
      */
     chooseArea(name, mode) {
         const draft = this.state.draft; if (!draft || this.state.submitting) return;
+        this.#markSetupEdited();
         const input = draft.inputs[name];
         if (input.filterEditing) this.closeVectorFilter();
         this.vectorSelectionRequests.get(name)?.abort(); this.vectorSelectionRequests.delete(name); input.selecting = false;
@@ -626,7 +708,7 @@ export class ModelsController {
                 } else {
                     const kinds = input.areaMode === "samplingArea" ? ["selectedArea", "samplingBox"] : ["polygonArea"];
                     if (!kinds.includes(context.area?.kind)) throw new Error(input.areaMode === "samplingArea"
-                        ? "Click the map to choose a sampling box for this analysis."
+                        ? "Open Histogram on the toolbar and choose Sampling box. Click the map to set the box, then choose Tools → Resume tool setup. If Histogram is unavailable, choose another area."
                         : "Choose a drawing on the map for this analysis.");
                     input.area = modelAreaInput(context.area);
                     input.areaDescription = input.areaMode === "samplingArea" ? "Sampling box" : "Drawn polygons";
@@ -739,6 +821,7 @@ export class ModelsController {
                 filter: structuredClone(input.area?.selection?.filter ?? source.filter), isCurrent: () => isCurrent() && this.state.active,
                 apply: candidate => {
                     if (!isCurrent()) throw new Error("This tool setup changed. Open its filter again.");
+                    this.#markSetupEdited();
                     return this.selectVectorFeatures(name, key, candidate);
                 },
                 complete: () => { if (isCurrent()) { input.filterEditing = false; this.render(); } },
@@ -757,29 +840,47 @@ export class ModelsController {
         } finally { input.filterOpening = false; this.render(); }
     }
 
-    /** Offer each raster in Map layers once, including hidden and restricted layers.
+    /** Offer each raster once and count it as visible when any map copy is visible.
+     * Name time series by dataset, including map aliases but excluding the displayed observation.
      * Number identical names by original identity so reordering the map preserves the choices.
      * A restored layer can precede its run's history page. When the run is known,
      * use its status and expiry without adding its other files to the picker.
-     * @return {Object} Current map inputs with one choice per available raster.
+     * @return {Object} Map inputs, eligible rasters and their sorted layer names and visible counts keyed by source.
      * @throws {TypeError} If a map raster has an invalid identity.
      */
     inputContext() {
         const context = this.getContext();
         const rasters = new Map();
+        const rasterCopies = new Map();
         for (const source of context.rasters ?? []) {
             const key = modelSourceKey(source);
-            if (source.kind !== "runArtifact") {
-                rasters.set(key, source);
-                continue;
+            let choice = source;
+            if (source.kind === "runArtifact") {
+                if (this.unavailableRunIds.has(source.jobId)) continue;
+                const run = this.runSnapshots.get(source.jobId);
+                if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
+                if (run) choice = {...source, expiresAt: run.expiresAt};
             }
-            if (this.unavailableRunIds.has(source.jobId)) continue;
-            const run = this.runSnapshots.get(source.jobId);
-            if (run && !isRunRasterAvailable(run, source.artifactId)) continue;
-            rasters.set(key, run ? {...source, expiresAt: run.expiresAt} : source);
+            rasters.set(key, choice);
+            if (!rasterCopies.has(key)) rasterCopies.set(key, {mapNames: [], visibleCount: 0});
+            const copies = rasterCopies.get(key);
+            copies.mapNames.push(source.label);
+            if (source.visible) copies.visibleCount++;
+        }
+        for (const [key, {mapNames, visibleCount}] of rasterCopies) {
+            if (mapNames.length === 1) continue;
+            mapNames.sort();
+            const source = rasters.get(key);
+            rasters.set(key, {...source, label: source.sourceName || mapNames[0], visible: visibleCount > 0});
         }
         for (const [key, label] of getNumberedRasterLabels(rasters)) rasters.set(key, {...rasters.get(key), label});
-        return {...context, rasters: [...rasters.values()]};
+        const temporalDatasets = new Map();
+        for (const dataset of context.temporalDatasets ?? []) {
+            const names = [dataset.label, ...(dataset.mapNames ?? [])].sort();
+            temporalDatasets.set(temporalDatasetKey(dataset), {...dataset, label: rasterInputName(dataset, names)});
+        }
+        for (const [key, label] of getNumberedRasterLabels(temporalDatasets)) temporalDatasets.get(key).label = label;
+        return {...context, rasters: [...rasters.values()], rasterCopies, temporalDatasets: [...temporalDatasets.values()]};
     }
 
     /** Look up current input names for calculation settings in run and layer details.
@@ -812,6 +913,7 @@ export class ModelsController {
             }
         }
         draft.sources = structuredClone(context.rasters ?? []);
+        draft.rasterCopies = context.rasterCopies;
         for (const {state, field, optional} of getModelRasterFields(draft)) {
             const selected = state[field];
             state[field] = draft.sources.find(source => selected && modelSourceKey(source) === modelSourceKey(selected)) ?? null;
@@ -891,7 +993,10 @@ export class ModelsController {
             this.state.submissionWait = null;
             this.discardVectorInputs(attachmentIds);
             this.#finishRecovery(recoveryKey);
-            if (!retry && this.state.draft === draft) this.state.setupOpen = false;
+            if (!retry && this.state.draft === draft) {
+                this.state.setupOpen = false;
+                this.#setupEdited = false;
+            }
             this.rememberRun(job); this.jobs.accept(job);
             if (revision === this.revision) await this.showRun(job.jobId);
         } catch (error) {
@@ -1163,7 +1268,7 @@ export class ModelsController {
         void this.loadRunDatasetLabels(revision);
     }
 
-    /** Load Catalog and private input names without changing the saved calculation.
+    /** Update the open run with Catalog and private input names as they arrive.
      * @param {Object} invocation Run setup with distinct source identities.
      * @param {number} revision Navigation revision that opened this run.
      * @return {Promise<void>} Completion of upload naming. Catalog titles load independently.
@@ -1174,31 +1279,44 @@ export class ModelsController {
             this.state.sourceDatasets = items;
             this.render();
         });
+        const names = await this.loadMaskNames(invocation.inputs);
+        if (revision !== this.revision || this.destroyed || !names.size) return;
+        this.state.maskNames = names;
+        this.render();
+    }
+
+    /** Look up this browser's available raster masks for run or layer details.
+     * @param {Object} inputs Saved calculation inputs, including formula and habitat layers.
+     * @param {AbortSignal} [signal] Cancel an upload inventory read when layer details close.
+     * @return {Promise<Map<string,string>>} Display names by upload ID. Missing entries keep the saved ID suffix.
+     */
+    async loadMaskNames(inputs, signal) {
         const ids = new Set();
-        for (const value of Object.values(invocation.inputs)) {
+        for (const value of Object.values(inputs)) {
             const rows = [value, ...(value?.layers ?? []), ...(value?.predictors ?? []), ...(value?.responses ?? [])];
             for (const row of rows) {
                 const source = row?.source ?? row;
                 if (source?.kind === "uploadedRaster") ids.add(source.uploadId);
             }
         }
-        if (!ids.size || !this.listUploads) return;
+        if (!ids.size || !this.listUploads) return new Map();
         try {
-            const {uploads} = await this.listUploads();
-            if (revision !== this.revision || this.destroyed) return;
+            const {uploads} = await this.listUploads(signal);
             const masks = uploads.filter(file => file.kind === "raster");
-            const names = new Map();
+            const choices = new Map();
             for (const file of masks) {
                 if (!ids.has(file.id)) continue;
                 const repeated = masks.some(other => other.id !== file.id && other.name === file.name);
-                names.set(file.id, repeated ? `${file.name} · uploaded ${new Date(file.created_at).toLocaleString()}` : file.name);
+                const label = repeated ? `${file.name} · uploaded ${new Date(file.created_at).toLocaleString()}` : file.name;
+                choices.set(file.id, {label});
             }
-            this.state.maskNames = names;
+            // Two uploads can have the same name and displayed timestamp.
+            const numbered = getNumberedRasterLabels(choices);
+            return new Map([...choices].map(([id, {label}]) => [id, numbered.get(id) ?? label]));
         } catch {
-            // The run and its saved inputs remain available after an upload expires.
-            return;
+            // Unavailable private names must not hide the rest of the saved calculation.
+            return new Map();
         }
-        this.render();
     }
 
     /** Add optional display names after the saved run's exact inputs are visible.
@@ -1488,11 +1606,16 @@ export class ModelsController {
     }
 
     /** Present the map's allowed recipes, session-owned runs and the selected run's action feedback.
+     * The deletion dialog hides the inspector while it counts finished runs. Leaving the
+     * history page cancels an unconfirmed request, but hiding the inspector keeps it open.
      * @return {void}
      */
     render() {
         if (this.destroyed) return;
-        if ((!this.state.active || this.state.page !== "runs") && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
+        if (this.#replacement && (this.#replacement.revision !== this.revision || !this.#canSetUp(this.#replacement.model))) {
+            this.#replacement = null;
+        }
+        if (this.state.page !== "runs" && !this.state.clearRunsConfirmation?.deleting) this.state.clearRunsConfirmation = null;
         const job = this.runSnapshots.get(this.state.selectedRun);
         const {draft, setupOpen} = this.state;
         this.onPageLocation(this.#pageLocation(job), setupOpen ? {
@@ -1505,6 +1628,7 @@ export class ModelsController {
         const missingSetup = Boolean(savedModel && !this.#findSetupVersion(savedModel));
         const action = this.state.page === "run" ? this.#runActions.get(this.state.selectedRun) : null;
         this.view.render({...this.state,
+            replacementTarget: this.#replacement?.target,
             library: this.librarySelection ? this.state.library.filter(model => this.selectionInput(model, this.librarySelection)) : this.state.library,
             selectionLabel: this.librarySelection?.label,
             actionBusy: Boolean(action?.pending), renamingRun: action?.pending === "rename" ? this.state.selectedRun : null,

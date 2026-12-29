@@ -29,6 +29,17 @@ export function getCatalogSearchTokenRange(value, caretPosition) {
 }
 
 /**
+ * Check whether choosing this filter completes the token being edited.
+ * @param {Object} filter Parser-owned filter.
+ * @param {string} token Lowercase token at the caret.
+ * @return {boolean} True for a field, value or keyword prefix.
+ */
+function matchesFilter(filter, token) {
+    return [filter.field, filter.token, filter.value, ...(filter.keywords ?? [])]
+        .some(candidate => candidate?.startsWith(token)) || token.startsWith(filter.token);
+}
+
+/**
  * Return relevant filters without repeating fields already present elsewhere.
  *
  * A recognized prefix narrows the list. Ordinary literal search text keeps
@@ -68,12 +79,7 @@ export function getCatalogSearchSuggestions(
     if (normalizedToken === "") {
         return availableFilters;
     }
-    const matches = availableFilters.filter((filter) =>
-        [filter.field, filter.token, filter.value ?? "", ...filter.keywords]
-            .filter(Boolean)
-            .some((candidate) => candidate.startsWith(normalizedToken)) ||
-        normalizedToken.startsWith(filter.token)
-    );
+    const matches = availableFilters.filter(filter => matchesFilter(filter, normalizedToken));
     return matches.length > 0 ? matches : availableFilters;
 }
 
@@ -90,10 +96,12 @@ export function applyCatalogSearchSuggestion(value, caretPosition, filter) {
     const range = getCatalogSearchTokenRange(value, caretPosition);
     const suffix = value.slice(range.end);
     const separator = suffix === "" && !filter.token.endsWith(":") ? " " : "";
-    const inserted = filter.token + separator;
+    const complete = matchesFilter(filter, range.text.toLowerCase());
+    const start = complete ? range.start : range.end;
+    const inserted = (complete ? "" : " ") + filter.token + separator;
     return {
-        value: value.slice(0, range.start) + inserted + suffix,
-        caretPosition: range.start + inserted.length
+        value: value.slice(0, start) + inserted + suffix,
+        caretPosition: start + inserted.length
     };
 }
 
@@ -139,16 +147,29 @@ export class CatalogSearchSuggestions {
             "#catalog-search-suggestion-list"
         );
         const closeButton = documentContext.querySelector("#close-catalog-search-filters");
-        if ([this.catalog, this.input, this.panel, this.list, closeButton].includes(null)) {
+        this.trigger = documentContext.querySelector("#catalog-filters");
+        if ([this.catalog, this.input, this.panel, this.list, closeButton, this.trigger].includes(null)) {
             throw new Error("Catalog search suggestions require their markup");
         }
         this.activeIndex = -1;
         this.visibleFilters = [];
+        this.waitingForValue = false;
 
         this.input.setAttribute("aria-expanded", "false");
-        this.input.addEventListener("focus", () => this.open());
-        this.input.addEventListener("click", () => this.open());
-        this.input.addEventListener("input", () => this.open());
+        this.trigger.addEventListener("click", () => {
+            this.input.focus({preventScroll: true});
+            if (!this.panel.hidden) this.close();
+            else this.open(true);
+        });
+        this.input.addEventListener("input", event => {
+            this.waitingForValue = false;
+            if (event.isComposing) return;
+            const token = getCatalogSearchTokenRange(this.input.value, this.input.selectionStart).text.toLowerCase();
+            const incomplete = token && this.filters.some(filter =>
+                filter.token.startsWith(token) && (filter.token !== token || !filter.searchImmediately));
+            if (incomplete) this.open();
+            else this.close();
+        });
         this.input.addEventListener("keydown", (event) => {
             this.handleKeydown(event);
         });
@@ -160,7 +181,8 @@ export class CatalogSearchSuggestions {
             if (event.key === "Escape") this.handleKeydown(event);
         });
         this.catalog.addEventListener("focusout", (event) => {
-            if (!this.catalog.contains(event.relatedTarget)) {
+            if (event.relatedTarget !== this.input && event.relatedTarget !== this.trigger &&
+                !this.panel.contains(event.relatedTarget)) {
                 this.close();
             }
         });
@@ -173,12 +195,18 @@ export class CatalogSearchSuggestions {
         this.document.addEventListener("scroll", () => this.#positionSuggestions(), true);
     }
 
-    /** Show the available filters for the token at the search caret. @return {void} */
-    open() {
+    /**
+     * Offer completions at the caret or another filter after the final field.
+     * @param {boolean} [fromButton=false] The Filters button can extend a query without a trailing space.
+     * @return {void}
+     */
+    open(fromButton = false) {
+        const {value, selectionStart} = this.input;
+        const caret = selectionStart ?? value.length;
+        const append = fromButton && caret === value.length &&
+            /^[a-z]+:.+/i.test(getCatalogSearchTokenRange(value, caret).text);
         this.visibleFilters = getCatalogSearchSuggestions(
-            this.input.value,
-            this.input.selectionStart ?? this.input.value.length,
-            this.filters
+            append ? value + " " : value, append ? caret + 1 : caret, this.filters
         );
         if (this.visibleFilters.length === 0) {
             this.close();
@@ -188,12 +216,14 @@ export class CatalogSearchSuggestions {
         this.render();
         this.panel.hidden = false;
         this.panel.showPopover();
+        this.trigger.setAttribute("aria-expanded", "true");
         this.input.setAttribute("aria-expanded", "true");
         this.#positionSuggestions();
     }
 
     /** Close suggestions and remove the active-descendant relationship. @return {void} */
     close() {
+        this.trigger.setAttribute("aria-expanded", "false");
         this.panel.hidePopover();
         this.panel.hidden = true;
         this.activeIndex = -1;
@@ -202,21 +232,28 @@ export class CatalogSearchSuggestions {
     }
 
     /**
-     * Align the popover with the search field, eight pixels to the right of
-     * the whole Catalog. Hide it when its search field leaves the viewport.
+     * Keep the list beside Catalog where it fits. Use the space below the
+     * input on phones unless there is too little room for a choice.
      * @return {void}
      */
     #positionSuggestions() {
         if (this.panel.hidden) return;
-        const { innerHeight } = this.document.defaultView;
+        const {innerWidth, innerHeight} = this.document.defaultView;
         const anchor = this.input.getBoundingClientRect();
         if (anchor.bottom <= 0 || anchor.top >= innerHeight) {
             this.close();
             return;
         }
-        this.panel.style.left = `${this.catalog.getBoundingClientRect().right + 8}px`;
-        this.panel.style.top = `${anchor.top}px`;
-        this.panel.style.maxHeight = `${Math.max(0, innerHeight - anchor.top - 8)}px`;
+        const width = this.panel.getBoundingClientRect().width;
+        const side = this.catalog.getBoundingClientRect().right + 8;
+        const beside = side + width <= innerWidth - 8;
+        const above = !beside && innerHeight - anchor.bottom < 140 && anchor.top > innerHeight - anchor.bottom;
+        const left = beside ? side : Math.max(8, Math.min(anchor.left, innerWidth - width - 8));
+        const top = beside ? Math.max(8, anchor.top) : anchor.bottom + 4;
+        this.panel.style.left = `${left}px`;
+        this.panel.style.top = above ? "auto" : `${top}px`;
+        this.panel.style.bottom = above ? `${innerHeight - anchor.top + 4}px` : "auto";
+        this.panel.style.maxHeight = `${above ? anchor.top - 12 : innerHeight - top - 8}px`;
     }
 
     /**
@@ -264,7 +301,7 @@ export class CatalogSearchSuggestions {
     }
 
     /**
-     * Insert a filter and keep the picker ready for the next choice. Completed
+     * Insert a filter and leave focus in the query. Completed
      * filters run the usual search. A field prefix waits for its value.
      *
      * @param {Object} filter Parser-owned filter description.
@@ -282,6 +319,7 @@ export class CatalogSearchSuggestions {
             update.caretPosition
         );
         this.input.focus();
+        this.waitingForValue = !filter.searchImmediately;
         if (filter.searchImmediately) {
             this.input.dispatchEvent(new Event("input", { bubbles: true }));
         } else {
@@ -297,6 +335,7 @@ export class CatalogSearchSuggestions {
      * @return {void}
      */
     handleKeydown(event) {
+        if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
         if (event.key === "Escape" && !this.panel.hidden) {
             event.preventDefault();
             event.stopPropagation();
@@ -305,6 +344,11 @@ export class CatalogSearchSuggestions {
             return;
         }
         if (!["ArrowDown", "ArrowUp", "Enter"].includes(event.key)) {
+            return;
+        }
+        if (event.key === "Enter" && this.waitingForValue && this.activeIndex === -1) {
+            this.input.dispatchEvent(new Event("input", {bubbles: true}));
+            this.close();
             return;
         }
         if (this.panel.hidden) {
@@ -319,6 +363,7 @@ export class CatalogSearchSuggestions {
         if (event.key === "Enter") {
             const selectedFilter = this.visibleFilters[this.activeIndex];
             if (selectedFilter === undefined) {
+                this.close();
                 return;
             }
             event.preventDefault();

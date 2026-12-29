@@ -5,6 +5,7 @@ import { FakeRasterControlDocument } from "../../test-support/raster/fake-contro
 import { createFakeResizeObservers } from "../../test-support/raster/fakes.js";
 import {
   buildVectorFeatureProfile,
+  FEATURE_PROFILE_TITLE_NONE,
   numericFeatureFields,
   suggestFeatureProfileFields,
   suggestFeatureProfileTitle,
@@ -35,10 +36,16 @@ function observation(overrides = {}) {
 
 /** Build a feature-profile controller and capture its map and presentation callbacks.
  * @param {FakeRasterControlDocument} [documentContext] Test document with optional browser layout support.
- * @param {Object} [formats] Inspector display settings indexed by attribute.
- * @return {Object} Controller, controls, and recorded callback arguments.
+ * @param {import("../../src/feature-field-formats.js").FeatureFieldFormats} [formats] Display settings by attribute.
+ * @param {import("../../src/vector/plot-statistics.js").DescribeStatisticsSource} [describeStatisticsSource]
+ * Supply the original layer and numeric fields for whole-layer references.
+ * @return {{controller:VectorFeatureProfileController, documentContext:FakeRasterControlDocument,
+ * visibility:Array<{visible:boolean,moveFocus:boolean}>, presentations:Array<{label:string,title:string}|null>,
+ * navigationRequests:Array<"previous"|"next">,
+ * featureZoomRequests:Array<import("../../src/vector/inspection-observation.js").VectorInspectionObservation["focus"]>}}
+ * Controller, controls and recorded callback arguments.
  */
-function fixture(documentContext = new FakeRasterControlDocument(), formats = {}) {
+function fixture(documentContext = new FakeRasterControlDocument(), formats = {}, describeStatisticsSource) {
   const events = new EventTarget();
   documentContext.addEventListener = events.addEventListener.bind(events);
   documentContext.removeEventListener = events.removeEventListener.bind(events);
@@ -54,7 +61,7 @@ function fixture(documentContext = new FakeRasterControlDocument(), formats = {}
   const navigationRequests = [];
   const featureZoomRequests = [];
   const controller = new VectorFeatureProfileController({
-    documentContext, getFieldDisplay: () => ({formats}),
+    documentContext, describeStatisticsSource, getFieldDisplay: () => ({formats}),
     onVisibilityChange: (visible, moveFocus) => {
       visibility.push({ visible, moveFocus });
       documentContext.querySelector("#vector-feature-profile").hidden = !visible;
@@ -130,6 +137,24 @@ test("basin measurements use the current source cohort and retain exact identifi
   assert.equal(values.get("PFAF_ID"), "0014");
   assert.equal(values.get("label"), "Upper basin");
   assert.equal(values.get("DIST_SINK"), "0 km");
+  const search = el("values-search");
+  search.value = "DIST_SINK";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(el("value-detail").textContent, "");
+  assert.equal(el("show-field").hidden, true);
+  search.value = "";
+  search.dispatchEvent(new Event("input"));
+  assert.equal(el("value-detail").textContent, "Sub-basin area · SUB_AREA · 20");
+  assert.equal(el("show-field").hidden, false);
+  search.value = "sink";
+  search.dispatchEvent(new Event("input"));
+  const sink = el("values-rows").querySelector("button");
+  assert.equal(sink.textContent, "DIST_SINK");
+  sink.click();
+  assert.equal(el("value-detail").textContent, "Distance to downstream sink · DIST_SINK · 0");
+  assert.equal(el("show-field").hidden, false);
+  el("show-field").click();
+  assert.equal(el("current-key").textContent, "This basin 0 km");
   controller.destroy();
 });
 
@@ -149,7 +174,17 @@ test("one-feature pickers open above the result and exact values follow the insp
   doc.querySelector("#vector-feature-profile-values-button").dispatchEvent(new Event("click"));
   const table=doc.querySelector("#vector-feature-profile-table-body");
   assert.equal(table.children[0].children[2].textContent,"0.123456789");
+  const title=doc.querySelector("#vector-feature-profile-title-field");
+  const heading=doc.querySelector("#vector-feature-profile-heading");
+  title.value=FEATURE_PROFILE_TITLE_NONE;
+  title.dispatchEvent(new Event("change"));
+  assert.equal(heading.hidden,true);
   controller.setCurrentObservation(next,{position:2,total:2,canPrevious:true,canNext:false});
+  assert.equal(heading.hidden,true);
+  assert.match(doc.querySelector("#vector-feature-profile-features-button").textContent,/corridors.shp · other/);
+  title.value="name";
+  title.dispatchEvent(new Event("change"));
+  assert.equal(heading.hidden,false);
   assert.equal(doc.querySelector("#vector-feature-profile-heading").textContent,"Site B");
   assert.equal(doc.querySelector("#vector-feature-profile-values").hidden,false);
   assert.equal(table.children[0].children[2].textContent,"0");
@@ -776,4 +811,30 @@ test("unavailable feature location leaves the chart usable with a readable expla
   zoom.click();
   assert.equal(status.textContent, selectFields + " " + unavailable);
   h.controller.destroy();
+});
+
+test("a basin reference arriving after Tab keeps focus distinct from the active measurement", async t => {
+  const layer = {
+    selection: {collectionId: "basins", itemId: "level6", assetKey: "data", layerName: "watersheds"},
+    fields: [{name: "SUB_AREA"}, {name: "UP_AREA"}],
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json([
+    {field: "SUB_AREA", count: 2, minimum: 10, mean: 15, maximum: 20},
+    {field: "UP_AREA", count: 2, minimum: 30, mean: 35, maximum: 40},
+  ]));
+  const {controller, documentContext: doc} = fixture(undefined, {}, () => layer);
+  t.after(() => controller.destroy());
+  controller.setCurrentObservation(observation({
+    properties: {HYBAS_ID: 12, PFAF_ID: 34, SUB_AREA: 10, UP_AREA: 30, DIST_SINK: null, DIST_MAIN: null},
+  }));
+  controller.open();
+  const el = name => doc.querySelector("#basin-" + name);
+  el("layer-reference").click();
+  assert.equal(el("status").textContent, "Reading whole-layer statistics…");
+  el("rows").querySelectorAll("button")[1].focus();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(el("status").textContent, "");
+  assert.equal(el("mean-key").textContent, "Layer mean 15 km²");
+  assert.equal(el("rows").children[1].children[2].textContent, "35 km²");
+  assert.ok(doc.activeElement === el("rows").querySelectorAll("button")[1], "Keep focus on Upstream area");
 });

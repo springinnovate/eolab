@@ -2,17 +2,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { MapLayerStyleEditor } from '../../src/map-layers/style-editor.js';
+import { VectorFilterControls } from '../../src/vector/filter-controls.js';
+import { EMPTY_VECTOR_FILTER } from '../../src/vector/filter.js';
 import { describeVectorLabels, normalizeVectorStyle, vectorStyleLegend } from '../../src/vector/style.js';
 import { MapInspectionController } from '../../src/map-inspection-controller.js';
 import { FakeRasterControlDocument } from '../../test-support/raster/fake-controls-document.js';
 
 /** Build connected style and histogram panels with inspectable layer edits.
  * @param {()=>boolean} [canEditStyle] Current map's user style setting.
+ * @param {(key:string)=>void} [onFilterRequested] Open the named map copy's filter.
  * @return {Object} Editor, inspection dock, map layers and observed actions.
  */
-function fixture(canEditStyle = () => true) {
+function fixture(canEditStyle = () => true, onFilterRequested) {
     const doc = new FakeRasterControlDocument();
     const root = doc.mountLayerStyleSheet();
+    doc.querySelector('#app').append(root);
     const histogram = doc.querySelector('#map-histogram-panel');
     histogram.hidden = true;
     doc.mountOpenViews(readFileSync(new URL('../../index.html', import.meta.url), 'utf8'), 'map-inspection-tabs');
@@ -47,7 +51,7 @@ function fixture(canEditStyle = () => true) {
     const drawings = new Map();
     const vectorTarget = {key: 'b', style: {label: null}};
     const editor = new MapLayerStyleEditor({ documentContext: doc, canEditStyle, describeVectorLabels,
-        onTargetChange: key => openedTargets.push(key),
+        onTargetChange: key => openedTargets.push(key), onFilterRequested,
         getDrawingAppearance: key => drawings.get(key) ?? null,
         mapLayers: {
             snapshots: () => layers,
@@ -68,6 +72,52 @@ function fixture(canEditStyle = () => true) {
         vectorStyleEvents, openedTargets, rasterTargets, drawings, vectorTarget,
         setLayers(value) { layers = value; } };
 }
+
+test('a raster swatch opens a visible sheet when Catalog just hid the histogram or its placement controls', () => {
+    const h = fixture();
+    h.layers[0].datasetKind = 'raster';
+    const mapLayerController = {snapshots: () => h.layers};
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    const binding = main.slice(main.indexOf('mapLayerController.onStyle ='), main.indexOf('/** Keep the histogram and header'));
+    new Function('document', 'mapInspection', 'mapLayerController', 'layerStyleEditor', `
+        const histogramHeaders = new Set(["histogram", "histogram-placement"]);
+        let activeSamplingTool;
+        mapInspection.subscribeActiveTool(tool => { activeSamplingTool = tool; });
+        ${binding}
+    `)(h.doc, h.inspection, mapLayerController, h.editor);
+    let width = 360;
+    h.surface.getBoundingClientRect = () => ({width});
+    for (const [sample, slot] of [[false, '#placement-style'], [true, '#inspected-style']]) {
+        width = 360;
+        h.inspection.inspectAreaHistogram(sample);
+        mapLayerController.onStyle('a');
+        assert.equal(h.root.parentElement, h.doc.querySelector(slot));
+        width = 0;
+        mapLayerController.onStyle('a');
+        assert.equal(h.editor.docked, false, 'the swatch must work before the next resize notification');
+        assert.equal(h.root.hidden, false);
+        assert.equal(h.doc.activeElement, h.doc.querySelector('#close-layer-style'));
+    }
+    h.editor.destroy();
+    h.inspection.destroy();
+});
+
+test('following the current raster leaves a dismissed style editor closed', () => {
+    const h = fixture();
+    const host = h.doc.createElement('div');
+    h.editor.inspect('a', host, {openIfClosed: true});
+    assert.equal(h.root.hidden, false);
+    h.editor.close();
+    h.editor.inspect('a', host);
+    assert.equal(h.root.hidden, true);
+    h.editor.open('a', {host, focus: false});
+    assert.equal(h.root.hidden, false);
+    const separate = fixture();
+    separate.editor.open('b');
+    separate.editor.close();
+    separate.editor.inspect('a', separate.doc.createElement('div'));
+    assert.equal(separate.root.hidden, true, 'Changing rows must not reopen a dismissed standalone editor');
+});
 
 test('one editor keeps its layer identity through reorder and persists opacity on close', () => {
     const h = fixture();
@@ -135,6 +185,13 @@ test('renaming a layer updates its sheet without changing the active tool or key
     assert.equal(h.editor.title.textContent, 'Human impact');
     assert.equal(h.inspection.activeTool, activeTool);
     assert.equal(h.doc.activeElement, focused);
+    h.editor.open('b');
+    h.layers[1].label = 'Restoration sites with an extended label that wraps across multiple lines · copy 2';
+    h.editor.refresh();
+    assert.equal(h.editor.title.textContent, h.layers[1].label);
+    assert.equal(h.editor.title.title, h.layers[1].label);
+    h.editor.open('a');
+    assert.equal(h.editor.title.title, '');
     h.editor.destroy();
 });
 
@@ -215,6 +272,8 @@ test('the style samples preserve point size, line ranges and missing labels with
     const circle = preview.querySelector('circle');
     assert.equal(circle.getAttribute('r'), '18');
     assert.equal(circle.getAttribute('stroke-width'), '8');
+    assert.ok(parseFloat(preview.querySelector('svg').parentElement.style.minWidth) >= 44,
+        'The entire point and outline must fit beside the caption');
     assert.equal(preview.querySelector('small'), null);
 
     const label = {field: 'length_km', fontFamily: 'Serif', fontSize: 16, fontWeight: 'normal', fontColor: '#203014',
@@ -283,6 +342,48 @@ test('only a swatch toggles its sheet; reopening retains the draft until another
     assert.equal(h.doc.activeElement, h.styleButtons[1]);
     assert.equal(h.inspection.activeTool, 'histogram');
     assert.equal(h.histogram.hidden, false);
+    h.editor.destroy();
+    h.inspection.destroy();
+});
+
+test('Filter features leaves the vector sheet and keeps the same copy ready to style again', () => {
+    const mapLayerController = {};
+    const h = fixture(undefined, key => mapLayerController.onFilter(key));
+    h.root.append(h.editor.filterButton);
+    const filter = new VectorFilterControls({
+        documentContext: h.doc, inspection: h.inspection,
+        getTarget: key => key === 'b' ? {label: 'b.gpkg', fields: [], filter: EMPTY_VECTOR_FILTER, status: ''} : null,
+    });
+    const main = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
+    const binding = main.slice(main.indexOf('mapLayerController.onEditFieldDisplay ='), main.indexOf('mapLayerController.onZoomFiltered ='));
+    new Function('mapLayerController', 'layerStyleEditor', 'vectorFilterControls', binding)(mapLayerController, h.editor, filter);
+    h.styleButtons[1].isConnected = true;
+    h.styleButtons[1].focus();
+    h.editor.toggle('b');
+    h.editor.opacity.value = '65';
+    h.editor.opacity.dispatchEvent(new Event('input'));
+    h.editor.filterButton.focus();
+    h.editor.filterButton.click();
+    assert.equal(h.inspection.activeTool, 'filter');
+    assert.equal(filter.title.textContent, 'b.gpkg');
+    assert.equal(h.root.hidden, true, 'the style popover must not cover the active filter');
+    assert.equal(h.openedTargets.at(-1), null);
+    filter.close();
+    assert.equal(h.doc.activeElement, h.styleButtons[1]);
+    h.editor.toggle('b');
+    assert.equal(h.editor.opacity.value, '65');
+    assert.deepEqual(h.rasterTargets, ['b'], 'the same style target was retained');
+    const menuFilter = h.doc.createElement('button');
+    menuFilter.isConnected = true;
+    menuFilter.focus();
+    mapLayerController.onFilter('b');
+    assert.equal(h.root.hidden, true, 'the layer menu must also reveal the filter');
+    filter.close();
+    assert.equal(h.doc.activeElement, menuFilter, 'Esc returns to the menu command that opened the filter');
+    h.editor.open('a', {host: h.histogram});
+    mapLayerController.onFilter('b');
+    assert.equal(h.root.hidden, false, 'docked raster controls do not cover the filter');
+    filter.destroy();
     h.editor.destroy();
     h.inspection.destroy();
 });

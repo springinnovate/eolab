@@ -15,11 +15,12 @@ export class VectorCategoryCsvImport {
         this.replace = null;
         /** Read the selected bounded file. @return {void} */
         this.onFile = () => { void this.#read(); };
-        /** Replace the complete preview through the vector owner. @return {void} */
+        /** Replace the categories and return focus to the file input. @return {void} */
         this.onApply = () => {
             if (!this.enabled || this.table === null || this.controls.apply.disabled) return;
             this.replace(this.table);
             this.cancel();
+            this.controls.file.focus();
         };
         /** Discard pending work and restore file-control focus. @return {void} */
         this.onCancel = () => { this.cancel(); this.controls.file.focus(); };
@@ -47,9 +48,14 @@ export class VectorCategoryCsvImport {
         this.controls.file.disabled = !enabled;
     }
 
-    /** Invalidate a preview/read while preserving the owner's style. @return {void} */
-    cancel() {
+    /** Discard the preview or pending file read without changing the layer style.
+     * @param {Object} [options] How to leave the file picker.
+     * @param {boolean} [options.collapse=false] Close the disclosure for a new layer. Keep it open for keyboard focus after an import or cancellation.
+     * @return {void}
+     */
+    cancel({collapse = false} = {}) {
         this.generation += 1;
+        if (collapse) this.controls.root.open = false;
         this.table = null;
         this.controls.file.value = "";
         this.controls.status.textContent = "";
@@ -98,6 +104,7 @@ export class VectorCategoryCsvImport {
             this.controls.summary.textContent = `${file.name}: ${this.table.rules.length} categories will replace the table for ${field.name}.`;
             this.controls.rows.replaceChildren(...this.table.rules.map((rule, index) => {
                 const row = this.document.createElement("tr");
+                row.style.setProperty("--category-color", rule.color);
                 for (const value of [index + 1, rule.value.value, rule.label, rule.color, rule.opacity]) {
                     const cell = this.document.createElement("td"); cell.textContent = String(value); row.append(cell);
                 }

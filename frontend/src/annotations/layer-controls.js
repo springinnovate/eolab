@@ -60,6 +60,7 @@ export class AnnotationLayerControls {
      * @param {()=>void} actions.share Share this layer in a session.
      * @param {(color:string)=>void} actions.color Save your shared polygon color.
      * @param {()=>void} actions.renameContributor Open your shared-layer name for editing.
+     * @param {()=>void} actions.recover Offer to keep a personal copy and resume sharing.
      * @param {(id:string)=>void} actions.zoomToContributor Fit the map to a contributor's saved polygons in this layer.
      */
     constructor(document, layer, actions) {
@@ -92,10 +93,13 @@ export class AnnotationLayerControls {
         this.renameContributor.hidden = true;
         this.members.append(this.renameContributor);
         this.sharedStatus = document.createElement("span"); this.sharedStatus.className = "shared-annotation-status"; this.sharedStatus.setAttribute("role", "status");
-        this.cardActions.append(this.draw, this.download, this.members, this.sharedStatus);
-        this.share = this.button("Invite contributors", actions.share);
+        this.resumeSharing = this.button("Resume sharing…", () => actions.recover());
+        this.resumeSharing.setAttribute("aria-haspopup", "dialog");
+        this.resumeSharing.hidden = true;
+        this.cardActions.append(this.draw, this.download, this.resumeSharing, this.members, this.sharedStatus);
+        this.share = this.button("Invite contributors…", actions.share);
         this.share.dataset.layerCommandIcon = "share";
-        this.share.title = "Create a shared layer so other contributors can see and add polygons.";
+        this.share.title = "Share this drawing so others can see and add polygons.";
         buttons.append(this.share);
         this.root.append(buttons);
         this.appearance = document.createElement("div");
@@ -127,6 +131,12 @@ export class AnnotationLayerControls {
             this.styleInputs[key] = input;
             (key === "color" ? this.sharedAppearance : this.localAppearance).append(wrapper);
         }
+        this.colorStatus = document.createElement("span");
+        this.colorStatus.className = "annotation-color-status";
+        this.colorStatus.id = `annotation-color-status-${layer.id}`;
+        this.colorStatus.hidden = true;
+        this.sharedAppearance.append(this.colorStatus);
+        this.styleInputs.color.setAttribute("aria-describedby", this.colorStatus.id);
         const opacity = this.createLabeledInput("Layer opacity (%)", "range", layer.opacity * 100, value => {
             if (!this.appearance.hidden) {
                 this.showOpacity(Number(value) / 100);
@@ -245,12 +255,20 @@ export class AnnotationLayerControls {
         }
     }
 
+    /** Check whether detaching this drawing needs a separate download decision.
+     * @return {boolean} True when saved polygons have no other durable copy.
+     */
+    needsRemovalDecision() {
+        return !this.collaborating && this.layer.polygons.length > 0 &&
+            (!this.layer.drawingSource || Boolean(this.layer.drawingSource.pending));
+    }
+
     /** Offer a GeoJSON download before discarding saved polygons that only exist on this device.
      * @param {()=>void} remove Use the map’s ordinary removal and Undo flow.
      * @return {void}
      */
     requestRemoval(remove) {
-        if (this.collaborating || !this.layer.polygons.length || (this.layer.drawingSource && !this.layer.drawingSource.pending)) {
+        if (!this.needsRemovalDecision()) {
             remove();
             return;
         }
@@ -338,10 +356,11 @@ export class AnnotationLayerControls {
         this.refresh();
     }
 
-    /** Show contributor details and separate shared color from local appearance controls.
+    /** Refresh shared details and appearance controls without interrupting keyboard navigation.
      * Peer polygons remain read-only; local opacity affects everyone's polygons only on this map.
-     * @param {Object} data Contributor list, code and sharing status supplied by composition.
-     * @param {Object[]} polygons Other contributors' polygons, never editable here.
+     * @param {{canContribute:boolean,canRecover:boolean,code:string,status:string,error:boolean,colorStatus:"pending"|"retrying"|null,contributors:Array<{
+     *     id:string,name:string,color:string,polygonCount:number,own:boolean}>}} data Current shared layer and contributors.
+     * @param {Array<{name:string,note:string,contributor:string}>} polygons Saved polygons from other contributors.
      * @return {void}
      */
     setCollaboration(data, polygons) {
@@ -360,14 +379,20 @@ export class AnnotationLayerControls {
         colorInput.parentElement.querySelector("span").textContent = "Your polygon color";
         colorInput.value = data.contributors.find(person => person.own)?.color ?? this.layer.style.color;
         colorInput.parentElement.title = "Changes the color of your polygons for everyone.";
+        this.showColorStatus(data.colorStatus);
         this.members.hidden = false;
         this.renameContributor.hidden = !data.contributors.some(person => person.own);
         if (this.share.parentElement !== this.cardActions) this.cardActions.insertBefore(this.share, this.members);
         this.share.title = data.code ? `Copy join code: ${data.code}` : "Copy this layer's join code";
         this.sharedStatus.textContent = data.status;
         this.sharedStatus.classList.toggle("is-error", !!data.error);
+        if (data.canRecover && this.resumeSharing.hidden) this.cardActions.insertBefore(this.sharedStatus, this.resumeSharing);
+        if (!data.canRecover && !this.resumeSharing.hidden) this.cardActions.append(this.sharedStatus);
+        this.resumeSharing.hidden = !data.canRecover;
         const people = JSON.stringify(data.contributors);
         if (this.peopleSignature !== people) {
+            const previous = [...this.memberList.querySelectorAll("button")];
+            const focusedIndex = previous.findIndex(button => button === this.document.activeElement);
             this.peopleSignature = people;
             this.members.querySelector("summary").textContent = `${data.contributors.length} ${data.contributors.length === 1 ? "contributor" : "contributors"}`;
             this.memberList.replaceChildren(...data.contributors.map(person => {
@@ -377,12 +402,23 @@ export class AnnotationLayerControls {
                 swatch.style.backgroundColor = person.color;
                 swatch.setAttribute("aria-hidden", "true");
                 const zoom = this.button("Zoom to", () => this.actions.zoomToContributor(person.id));
+                zoom.dataset.contributorId = person.id;
                 zoom.classList.add("annotation-contributor-zoom");
                 zoom.setAttribute("aria-label", `Zoom to ${person.name}'s polygons in ${this.layer.name}`);
                 zoom.disabled = person.polygonCount === 0;
                 zoom.title = zoom.disabled ? "No polygons to zoom to" : "Zoom to all saved polygons from this contributor";
                 row.append(swatch, `${person.name}${person.own ? " (you)" : ""} · ${person.polygonCount} ${person.polygonCount === 1 ? "polygon" : "polygons"}`, zoom); return row;
             }));
+            if (focusedIndex >= 0) {
+                const buttons = [...this.memberList.querySelectorAll("button")];
+                const focusedId = previous[focusedIndex].dataset.contributorId;
+                const index = buttons.findIndex(button => button.dataset.contributorId === focusedId);
+                const start = index < 0 ? focusedIndex : index;
+                const target = buttons.slice(start).find(button => !button.disabled)
+                    ?? buttons.slice(0, start).findLast(button => !button.disabled)
+                    ?? this.members.querySelector("summary");
+                target.focus({ preventScroll: true });
+            }
         }
         if (!this.remotePolygons) { this.remotePolygons = this.details("Other contributors' polygons"); this.root.append(this.remotePolygons); }
         if (this.receivedPolygons !== polygons) {
@@ -394,6 +430,17 @@ export class AnnotationLayerControls {
             this.remotePolygons.replaceChildren(this.remotePolygons.querySelector("summary"), list);
             this.remotePolygons.hidden = polygons.length === 0;
         }
+    }
+
+    /** Describe an unconfirmed color beside its field without duplicating the layer's live announcements.
+     * @param {"pending"|"retrying"|null} status Progress of this contributor's color change.
+     * @return {void}
+     */
+    showColorStatus(status) {
+        this.colorStatus.textContent = status === "retrying" ? "Color not shared yet. EOLab will retry."
+            : status === "pending" ? "Saving your color…" : "";
+        this.colorStatus.hidden = !this.colorStatus.textContent;
+        this.colorStatus.classList.toggle("is-error", status === "retrying");
     }
 
     /** Bring the drawing action into view after the user connects to a session.

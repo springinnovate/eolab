@@ -21,6 +21,15 @@ const LONG_LABEL_NOTE = "Labels may overlap to keep names visible.";
 const VECTOR_STYLE_DEBOUNCE_MILLISECONDS = 450;
 const DEFAULT_NO_VALUE_COLOR = "#d1d5db";
 
+/**
+ * Return editable bounds for the current classification, leaving the final range open.
+ * @param {import("./style.js").VectorNumericClassification} summary Current field and method results.
+ * @return {string[]} Exact upper bounds in increasing order.
+ */
+function suggestedUpperBounds(summary) {
+    return summary.classes.slice(0, -1).map(({ maximum }) => String(maximum));
+}
+
 /** A complete valid style and the retained layer that will apply it.
  * @typedef {{target:{key:string,apply:(style:Object)=>Promise<Object>},style:ReturnType<typeof normalizeVectorStyle>}} VectorStyleEdit
  */
@@ -72,6 +81,9 @@ export class VectorStyleControls {
         this.graduatedPalette = documentContext.querySelector("#vector-graduated-palette");
         this.graduatedStatus = documentContext.querySelector("#vector-graduated-status");
         this.graduatedList = documentContext.querySelector("#vector-graduated-list");
+        this.restoreControls = documentContext.querySelector("#vector-graduated-restore-controls");
+        this.restoreNote = documentContext.querySelector("#vector-graduated-restore-note");
+        this.restoreRanges = documentContext.querySelector("#vector-graduated-restore");
         this.categoryNoValueSlot = documentContext.querySelector("#vector-category-no-value-slot");
         this.graduatedNoValueSlot = documentContext.querySelector("#vector-graduated-no-value-slot");
         this.noValueStyle = documentContext.querySelector("#vector-no-value-style");
@@ -204,6 +216,15 @@ export class VectorStyleControls {
             this.#recordStyleChange(true);
             void this.#loadGraduated().then(() => this.#scheduleStyleApply());
         };
+        /** Replace custom bounds with the current field's suggested ranges and counts. @return {void} */
+        this.onRestoreRanges = () => {
+            if (!this.#graduatedSummaryMatchesControls()) return;
+            this.graduatedBreakValues = suggestedUpperBounds(this.graduatedSummary);
+            if (this.graduatedPalette.value !== "custom") this.graduatedColors = null;
+            this.#renderGraduated();
+            this.#recordStyleChange();
+            (this.graduatedBoundaryInputs[0] ?? this.graduatedMethod).focus();
+        };
         /** Repaint current ranges after the palette changes. @return {void} */
         this.onGraduatedPaletteChange = () => {
             this.graduatedPaletteName = this.graduatedPalette.value;
@@ -239,6 +260,7 @@ export class VectorStyleControls {
         this.graduatedMethod.addEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedClassCount.addEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedPalette.addEventListener("change", this.onGraduatedPaletteChange);
+        this.restoreRanges.addEventListener("click", this.onRestoreRanges);
         this.noValueSeparate.addEventListener("change", this.onNoValueInput);
         this.noValueColor.addEventListener("input", this.onNoValueInput);
         for (const input of this.symbolInputs) {
@@ -270,7 +292,7 @@ export class VectorStyleControls {
         const changedTarget = this.target?.key !== target.key;
         const changedFields = JSON.stringify(this.labelFields) !== JSON.stringify(target.fields);
         if (changedTarget) {
-            this.categoryCsv.cancel();
+            this.categoryCsv.cancel({collapse: true});
             this.generation += 1;
             this.editRevision += 1;
             this.#cancelDebouncedApply();
@@ -360,6 +382,7 @@ export class VectorStyleControls {
                 color: classifiedStyle.missingColor ?? DEFAULT_NO_VALUE_COLOR,
             });
         }
+        this.categoryLimit.removeAttribute("aria-invalid");
         if (categorical !== null) {
             this.categoryField.value = categorical.field;
             this.categoryLimit.value = String(categorical.limit);
@@ -457,6 +480,7 @@ export class VectorStyleControls {
         this.graduatedMethod.removeEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedClassCount.removeEventListener("change", this.onGraduatedClassificationChange);
         this.graduatedPalette.removeEventListener("change", this.onGraduatedPaletteChange);
+        this.restoreRanges.removeEventListener("click", this.onRestoreRanges);
         this.noValueSeparate.removeEventListener("change", this.onNoValueInput);
         this.noValueColor.removeEventListener("input", this.onNoValueInput);
         for (const input of this.symbolInputs) {
@@ -539,6 +563,7 @@ export class VectorStyleControls {
      * Build one normalized complete style from the current form.
      *
      * @return {Object} Complete validated vector style.
+     * @throws {TypeError|RangeError} If active style fields are incomplete or invalid.
      */
     #completeStyleState() {
         return normalizeVectorStyle({
@@ -548,8 +573,8 @@ export class VectorStyleControls {
                 ? null : Number(this.fillOpacity.value) / 100,
             strokeColor: this.strokeColor.value,
             strokeOpacity: Number(this.strokeOpacity.value) / 100,
-            strokeWidth: Number(this.strokeWidth.value),
-            pointSize: this.pointGroup.hidden ? null : Number(this.pointSize.value),
+            strokeWidth: this.strokeWidth.valueAsNumber,
+            pointSize: this.pointGroup.hidden ? null : this.pointSize.valueAsNumber,
             categorical: this.selectedColorMode === "categories"
                 ? this.#categoricalState() : null,
             graduated: this.selectedColorMode === "graduated"
@@ -686,12 +711,6 @@ export class VectorStyleControls {
             this.categorySummary = summary;
             this.categoryLimit.max = String(summary.maximumLimit);
             this.categoryLimit.setAttribute("max", String(summary.maximumLimit));
-            const currentLimit = Number(this.categoryLimit.value);
-            this.categoryLimit.value = String(
-                Number.isInteger(currentLimit)
-                    ? Math.min(summary.maximumLimit, Math.max(1, currentLimit))
-                    : summary.defaultLimit
-            );
             for (const [index, entry] of summary.values.entries()) {
                 const key = categoryValueKey(entry.value);
                 if (!this.categoryColors.has(key)) {
@@ -766,7 +785,7 @@ export class VectorStyleControls {
                 seeded.classCount === requestedClassCount;
             this.graduatedBreakValues = preserveSeed
                 ? [...seeded.breakValues]
-                : summary.classes.slice(0, -1).map(({ maximum }) => String(maximum));
+                : suggestedUpperBounds(summary);
             this.graduatedRuleSeed = null;
             this.graduatedClassCount.min = String(summary.minimumClassCount);
             this.graduatedClassCount.max = String(summary.maximumClassCount);
@@ -950,12 +969,9 @@ export class VectorStyleControls {
         if (summary === null || summary.field !== this.categoryField.value) {
             throw new TypeError("Wait for current category values before applying.");
         }
-        const limit = Math.min(
-            summary.maximumLimit,
-            Math.max(1, Number(this.categoryLimit.value)),
-        );
-        if (!Number.isInteger(limit)) {
-            throw new TypeError("Choose a whole-number category limit.");
+        const limit = this.#readCategoryLimit();
+        if (limit === null) {
+            throw new TypeError("Enter a valid category count to update the map.");
         }
         const selectedValues = summary.values.slice(0, limit);
         const hasOther = this.#hasOtherCategories(selectedValues.length);
@@ -1000,8 +1016,9 @@ export class VectorStyleControls {
         this.mode.disabled = false;
         this.categoryField.disabled = disabled;
         this.categoryLimit.disabled = disabled || !categorical || this.categoryTable !== null;
-        this.categoryRegenerate.disabled =
-            disabled || !categorical || (!this.categorySummary?.values.length && this.categoryTable === null);
+        const canRegenerate = this.categoryTable !== null ||
+            (this.categorySummary?.values.length && this.#readCategoryLimit() !== null);
+        this.categoryRegenerate.disabled = disabled || !categorical || !canRegenerate;
         for (const input of this.categoryColorInputs) input.disabled = disabled;
         const field = this.categoryFields.find(entry => entry.name === this.categoryField.value) ?? null;
         if (categorical) this.#renderNoValueStyle(this.categoryNoValueSlot, field?.name ?? "");
@@ -1024,6 +1041,17 @@ export class VectorStyleControls {
         this.graduatedMethod.disabled = disabled || !graduated;
         this.graduatedClassCount.disabled = disabled || !graduated;
         this.graduatedPalette.disabled = unavailable || !graduated;
+        this.restoreControls.hidden = disabled || !graduated || !this.#graduatedSummaryMatchesControls() ||
+            this.graduatedSummary.actualClassCount === 0 || this.graduatedColors?.length === 0 ||
+            this.#graduatedUsesSuggestedRanges();
+        if (!this.restoreControls.hidden) {
+            const needsPalette = this.graduatedPalette.value === "custom" &&
+                this.graduatedColors.length !== this.graduatedSummary.actualClassCount;
+            this.restoreRanges.disabled = needsPalette;
+            this.restoreNote.textContent = needsPalette
+                ? "Choose a palette first. The suggested ranges need a different number of colors."
+                : "Restoring replaces your custom bounds and shows feature counts.";
+        }
         for (const input of this.graduatedBoundaryInputs) {
             input.disabled = disabled || !graduated;
         }
@@ -1129,11 +1157,22 @@ export class VectorStyleControls {
     }
 
     /**
-     * Render imported or discovered category rows and any Other fallback.
+     * Read the number of discovered values to color individually.
+     * @return {number|null} A whole number within the current field's limit, or null during an invalid edit.
+     */
+    #readCategoryLimit() {
+        const count = Number(this.categoryLimit.value);
+        return Number.isInteger(count) && count >= 1 && count <= this.categorySummary.maximumLimit
+            ? count : null;
+    }
+
+    /**
+     * Render imported or discovered category rows and keep the previous rows while the count is invalid.
      *
      * @return {void}
      */
     #renderCategories() {
+        this.categoryLimit.removeAttribute("aria-invalid");
         if (this.categoryTable?.field === this.categoryField.value) {
             this.#renderCategoryTable();
             return;
@@ -1144,11 +1183,13 @@ export class VectorStyleControls {
             this.#synchronizeCategoryInputs();
             return;
         }
-        const requestedLimit = Number(this.categoryLimit.value);
-        const limit = Number.isInteger(requestedLimit)
-            ? Math.min(summary.maximumLimit, Math.max(1, requestedLimit))
-            : summary.defaultLimit;
-        this.categoryLimit.value = String(limit);
+        const limit = this.#readCategoryLimit();
+        if (limit === null) {
+            this.categoryLimit.setAttribute("aria-invalid", "true");
+            this.categoryStatus.textContent = `Enter a whole number from 1 to ${summary.maximumLimit}.`;
+            this.#synchronizeCategoryInputs();
+            return;
+        }
         const selectedValues = summary.values.slice(0, limit);
         this.categoryColorInputs = [];
         const rows = selectedValues.map(({ value, count }) => {
@@ -1391,7 +1432,7 @@ export class VectorStyleControls {
             : "";
         const custom = suggested
             ? " Edit an upper bound to use exact custom ranges."
-            : " Using custom ranges. Recalculate ranges to see counts.";
+            : " Using custom ranges.";
         const error = this.#graduatedBreakError();
         if (error !== null) {
             for (const input of this.graduatedBoundaryInputs) {
@@ -1511,7 +1552,7 @@ export class VectorStyleControls {
                 `${summary.scannedFeatureCount} of ${summary.featureCount} features.`;
         const custom = this.#graduatedUsesSuggestedRanges()
             ? " Edit an upper bound to use exact custom ranges."
-            : " Using custom ranges. Recalculate ranges to see counts.";
+            : " Using custom ranges.";
         this.graduatedStatus.textContent = coverage + custom;
     }
 
@@ -1529,13 +1570,13 @@ export class VectorStyleControls {
         return {
             field: this.labelField.value,
             fontFamily: this.labelFontFamily.value,
-            fontSize: Number(this.labelFontSize.value),
+            fontSize: this.labelFontSize.valueAsNumber,
             fontWeight: this.labelFontWeight.value,
             fontColor: this.labelFontColor.value,
             haloColor: this.labelHaloColor.value,
-            haloWidth: Number(this.labelHaloWidth.value),
+            haloWidth: this.labelHaloWidth.valueAsNumber,
             placement: this.labelPlacement.value,
-            minimumZoom: Number(this.labelMinimumZoom.value),
+            minimumZoom: this.labelMinimumZoom.valueAsNumber,
         };
     }
 

@@ -14,12 +14,14 @@ import { createCategoricalRasterHistogram } from "./categorical-histogram-view.j
 import { ContinuousHistogramControls } from "./continuous-histogram-controls.js";
 import { histogramOverviewEdges } from "./histogram-bins.js";
 import { HistogramStatisticsMenu } from "./histogram-statistics-menu.js";
+import { HistogramSpatialPattern } from "./histogram-spatial-pattern.js";
 import { RasterPercentileControlsView } from "./percentile-controls-view.js";
 import { requireRasterControl } from "./required-control.js";
 
 /**
  * @typedef {Object} RasterHistogramHandlers
  * @property {() => void} onRetryStatistics Retries raster statistics.
+ * @property {import("./histogram-spatial-pattern.js").LoadPattern} onLoadHistogramPattern Locate cells of the displayed distribution.
  * @property {(statistics:Object,range:number[],signal:AbortSignal)=>Promise<import("./continuous-histogram-controls.js").HistogramBins>} onLoadHistogramRange Recount the same source and area within numeric limits.
  * @property {(key: string) => void} onSelectHistogram Activates one retained
  * raster whose histogram summary was selected.
@@ -58,10 +60,12 @@ import { requireRasterControl } from "./required-control.js";
  * @property {HTMLElement} root Article owning the chart and actions.
  * @property {HTMLButtonElement|null} button Optional detailed-histogram selection button.
  * @property {SVGSVGElement|null} chart Continuous chart with a resize observer.
+ * @property {HistogramSpatialPattern|null} pattern Optional inspection for a continuous single chart.
  * @property {Object|null} statistics Current distribution shown on the chart.
  * @property {HTMLDivElement|null} toolbar Bar scale and bin width for this distribution.
  * @property {ContinuousHistogramControls|null} axisControls Continuous chart’s bar-height scale and zoom range.
  * @property {HistogramStatisticsMenu|null} statisticsMenu Sample measures and their chart annotation choices.
+ * @property {string} label Layer name in the comparison menus.
  * @property {RasterPercentileControlsView|null} percentileControls Continuous histogram's percentile controls.
  * @property {import("./style.js").RasterStyle|undefined} style Current continuous colors and thresholds.
  * @property {(()=>void)|null} redraw Redraw the chart without replacing its controls.
@@ -91,6 +95,7 @@ export class RasterHistogramControlsView {
             documentContext,
             "#raster-histogram-chart"
         );
+        this.detailFilterHost = requireRasterControl(documentContext, "#raster-histogram-filter");
         this.detailBarHeightHost = requireRasterControl(documentContext, "#raster-histogram-bar-height");
         this.headerStatistics = requireRasterControl(documentContext, "#histogram-header-statistics");
         this.detailStatisticsHost = requireRasterControl(documentContext, "#raster-histogram-statistics-menu");
@@ -112,8 +117,31 @@ export class RasterHistogramControlsView {
         );
         /** @type {Map<string, HistogramSummaryCard>} */
         this.summaryCards = new Map();
+        this.display = documentContext.querySelector("#histogram-display");
+        this.overview = documentContext.querySelector("#all-histograms");
+        this.inclusion = documentContext.querySelector("#histogram-inclusion");
+        this.hiddenLayer = requireRasterControl(documentContext, "#histogram-hidden-layer");
+        this.hiddenTitle = requireRasterControl(documentContext, "#histogram-hidden-title");
+        this.compare = documentContext.querySelector("#compare-histograms");
+        this.choices = documentContext.querySelector("#distribution-pair");
+        this.capacity = documentContext.querySelector("#histogram-capacity");
+        this.left = documentContext.querySelector("#distribution-left");
+        this.right = documentContext.querySelector("#distribution-right");
+        this.compare?.addEventListener("click", () => {
+            this.comparing = !this.comparing;
+            this.showAll = false;
+            this.#displayCards();
+        });
+        this.choices?.addEventListener("change", () => this.#displayCards());
+        this.overview?.addEventListener("click", () => {
+            this.comparing = false;
+            this.showAll = !this.showAll;
+            this.#displayCards();
+        });
         this.styleEditingEnabled = true;
         this.axisStates = new Map();
+        this.patternEnabled = false;
+        this.active = true;
         this.categoryExpansions = new Map();
         this.detailAxisControls = null;
         this.detailStatisticsMenu = null;
@@ -128,8 +156,100 @@ export class RasterHistogramControlsView {
         this.boundRetryStatistics = this.#handleRetryStatistics.bind(this);
         this.isAvailable = false;
         this.modeIsCompatible = true;
+        this.inspectedHidden = false;
         this.samplingAreaMode = "none";
         this.allOutsideBox = false;
+    }
+
+    /** Follow the named copy even if its histogram is absent or another copy has the same name.
+     * @param {{key:string,label:string,hidden:boolean}|null} layer Inspected copy and whether showing it can restore its histogram.
+     * @return {void}
+     */
+    inspectHistogram(layer) {
+        const hidden = layer?.hidden ?? false;
+        if (this.inspectedKey === layer?.key && this.inspectedLabel === layer?.label &&
+            this.inspectedHidden === hidden) return;
+        this.inspectedKey = layer?.key;
+        this.inspectedLabel = layer?.label;
+        this.inspectedHidden = hidden;
+        this.#displayCards();
+    }
+
+    /** Stop requesting optional positions while the histogram is in the background.
+     * @param {boolean} active Whether the histogram is the visible tool.
+     * @return {void}
+     */
+    setActive(active) {
+        if (active === this.active) return;
+        this.active = active;
+        this.#displayCards();
+    }
+
+    /** Identify the displayed copies and their comparison positions without changing the sample or inputs.
+     * @return {void}
+     */
+    #displayCards() {
+        if (!this.display) return;
+        const keys = [...this.summaryCards.keys()];
+        this.compare.hidden = keys.length < 2;
+        if (this.compare.hidden || !this.modeIsCompatible) this.comparing = false;
+        this.compare.dataset.comparing = String(Boolean(this.comparing));
+        this.compare.textContent = this.comparing ? "Back to histogram" : "Compare side by side";
+        this.choices.hidden = !this.comparing;
+        this.histogramList.classList.toggle("is-comparing", this.comparing);
+        if (this.comparing) {
+            const first = keys.includes(this.left.value) ? this.left.value :
+                keys.includes(this.inspectedKey) ? this.inspectedKey : keys[0];
+            const second = this.right.value !== first && keys.includes(this.right.value)
+                ? this.right.value : keys.find(key => key !== first);
+            for (const [select, selected, other] of [[this.left, first, second], [this.right, second, first]]) {
+                const options = keys.map(key => {
+                    const option = this.documentContext.createElement("option");
+                    option.textContent = this.summaryCards.get(key).label;
+                    option.value = key;
+                    option.disabled = key === other;
+                    return option;
+                });
+                select.replaceChildren(...options);
+                select.value = selected;
+            }
+        }
+        const missing = this.inspectedKey && !this.summaryCards.has(this.inspectedKey);
+        const single = this.modeIsCompatible && !this.comparing && (!this.showAll || !keys.length);
+        const hidden = single && this.inspectedHidden;
+        this.hiddenLayer.hidden = !hidden;
+        if (hidden) {
+            const title = this.inspectedLabel + " is hidden";
+            if (this.hiddenTitle.textContent !== title) this.hiddenTitle.textContent = title;
+            if (this.hiddenLayer.dataset.layerKey !== this.inspectedKey) {
+                this.hiddenLayer.dataset.layerKey = this.inspectedKey;
+            }
+        } else delete this.hiddenLayer.dataset.layerKey;
+        this.headerStatistics.hidden = !this.modeIsCompatible || hidden;
+        this.display.hidden = !this.modeIsCompatible || this.summaryCards.size === 0;
+        this.overview.hidden = this.summaryCards.size < 2 && !missing;
+        this.overview.textContent = this.showAll ? "Back to histogram" : "Show overview";
+        this.inclusion.hidden = !single || hidden || !missing || !this.summaryCards.size;
+        if (!this.inclusion.hidden) this.inclusion.textContent =
+            `${this.inspectedLabel} isn’t in this sample. Check the sample area or choose Show overview.`;
+        this.#updateEmptyMessage();
+        for (const [key, card] of this.summaryCards) {
+            const wasHidden = card.root.hidden;
+            card.root.hidden = this.comparing ? key !== this.left.value && key !== this.right.value :
+                hidden || Boolean(this.inspectedKey && !this.showAll && this.inspectedKey !== key);
+            card.root.style.order = this.comparing && key === this.right.value ? "1" : "";
+            const shown = this.modeIsCompatible && !card.root.hidden;
+            const data = card.root.dataset;
+            if (!shown) delete data.histogramKey;
+            else if (data.histogramKey !== key) data.histogramKey = key;
+            if (shown && this.comparing) {
+                const axis = key === this.left.value ? "X" : "Y";
+                if (data.histogramAxis !== axis) data.histogramAxis = axis;
+            } else delete data.histogramAxis;
+            if (wasHidden && !card.root.hidden) card.redraw?.();
+            card.pattern?.setVisible(single && shown && (keys.length === 1 || key === this.inspectedKey),
+                this.patternEnabled, this.active);
+        }
     }
 
     /**
@@ -170,10 +290,11 @@ export class RasterHistogramControlsView {
      * analysis is detached from the layer stack.
      * @param {boolean} [allOutsideBox=false] Show a single empty result when
      * every participating original raster missed the sampling box.
+     * @param {number} [omitted=0] Eligible copies beyond the automatic sampling limit.
      * @return {void}
      * @throws {TypeError} If a summary violates the view boundary contract.
      */
-    renderLayerHistograms(summaries, activeKey, allOutsideBox = false) {
+    renderLayerHistograms(summaries, activeKey, allOutsideBox = false, omitted = 0) {
         if (!Array.isArray(summaries)) {
             throw new TypeError("Raster histogram summaries must be an array");
         }
@@ -222,7 +343,12 @@ export class RasterHistogramControlsView {
                 host.insertBefore(card.statisticsMenu.root, host === card.root ? host.children[1] : null);
             }
         }
-        this.#updateEmptyMessage();
+        if (this.capacity) {
+            this.capacity.hidden = omitted === 0;
+            this.capacity.textContent = omitted ?
+                `${omitted} visible ${omitted === 1 ? "raster is" : "rasters are"} beyond the automatic histogram limit. Move a layer up to include it.` : "";
+        }
+        this.#displayCards();
         this.setActiveRasterAvailable(this.isAvailable);
         if (focusedCard) {
             // Reordering can blur a retained input. Removal instead needs a
@@ -282,9 +408,8 @@ export class RasterHistogramControlsView {
      */
     setModeCompatible(isCompatible) {
         this.modeIsCompatible = isCompatible;
-        this.headerStatistics.hidden = !isCompatible;
+        this.#displayCards();
         this.histogramList.hidden = !isCompatible;
-        this.#updateEmptyMessage();
         const isVisible = isCompatible && this.isAvailable && !this.automatic;
         this.histogram.hidden = !isVisible;
         this.histogram.setAttribute("aria-hidden", String(!isVisible));
@@ -337,7 +462,7 @@ export class RasterHistogramControlsView {
 
     /** Explain why the histogram list is empty. @return {void} */
     #updateEmptyMessage() {
-        this.histogramEmpty.hidden = !this.modeIsCompatible || this.summaryCards.size > 0;
+        this.histogramEmpty.hidden = !this.modeIsCompatible || !this.hiddenLayer.hidden || this.summaryCards.size > 0;
         if (this.histogramEmpty.hidden) return;
         if (this.allOutsideBox) {
             this.histogramEmpty.textContent = "No raster layers overlap this sampling box.";
@@ -408,6 +533,7 @@ export class RasterHistogramControlsView {
                     this.handlers?.onHistogramPercentiles(key, settings);
                 }, valueUnit, choice => this.handlers?.onHistogramFilter(key, choice));
             this.detailPercentileControls?.setStyleEditingEnabled(this.styleEditingEnabled);
+            this.detailFilterHost.replaceChildren(...(this.detailPercentileControls ? [this.detailPercentileControls.filterRow] : []));
             this.detailAxesHost.replaceChildren(...(this.detailPercentileControls ? [this.detailPercentileControls.root] : []));
         }
         this.detailPercentileControls?.render(statistics, style, percentileContext.settings,
@@ -438,7 +564,7 @@ export class RasterHistogramControlsView {
         this.detailStatisticsMenu = statisticsMenu;
         this.detailStatisticsHost.append(statisticsMenu.root);
         this.detailAxisControls = controls;
-        this.detailBarHeightHost.replaceChildren(controls.createChartToolbar());
+        this.detailBarHeightHost.replaceChildren(controls.createChartToolbar("", this.detailPercentileControls?.count));
         this.setStatisticsBusy(this.histogram.getAttribute("aria-busy") === "true");
         presentation.redraw = redraw;
         this.detailAxesHost.insertBefore(controls.navigator.root, this.detailPercentileControls?.root ?? null);
@@ -465,6 +591,7 @@ export class RasterHistogramControlsView {
         this.detailPercentileControls = null;
         this.detailPresentation = null;
         this.detailBarHeightHost.replaceChildren();
+        this.detailFilterHost.replaceChildren();
         this.detailAxesHost.replaceChildren();
         this.categoryHost.replaceChildren();
         this.histogramChart.hidden = true;
@@ -536,9 +663,9 @@ export class RasterHistogramControlsView {
         container.className = "raster-histogram-summary";
         container.setAttribute("aria-label", `Histogram — ${summary.label}`);
         container.setAttribute("tabindex", "-1");
-        const card = { key: summary.key, signature, root: container,
+        const card = { key: summary.key, label: summary.label, signature, root: container,
             button: null, chart: null, axisControls: null, statisticsMenu: null, percentileControls: null, listeners: [],
-            style: summary.style, redraw: null, statistics: null, toolbar: null };
+            style: summary.style, redraw: null, statistics: null, toolbar: null, pattern: null };
         const content = summary.automatic
             ? container
             : this.documentContext.createElement("button");
@@ -578,11 +705,11 @@ export class RasterHistogramControlsView {
             card.percentileControls = new RasterPercentileControlsView(this.documentContext, settings => {
                 card.redraw?.();
                 this.handlers?.onHistogramPercentiles(card.key, settings);
-            }, summary.valueUnit, choice => this.handlers?.onHistogramFilter(card.key, choice));
+            }, summary.valueUnit, choice => this.handlers?.onHistogramFilter(card.key, choice), summary.label);
             card.percentileControls.setStyleEditingEnabled(this.styleEditingEnabled);
             card.percentileControls.render(summary.statistics, summary.style,
                 summary.percentileSettings, summary.canRescale, summary.percentileMessage, summary.filter);
-            content.append(card.percentileControls.root);
+            content.append(card.percentileControls.filterRow, card.percentileControls.root);
         }
         if (summary.categorical && summary.state === "ready") {
             const chart = createCategoricalRasterHistogram(summary.categorical, this.documentContext, {
@@ -619,6 +746,8 @@ export class RasterHistogramControlsView {
      * @return {void}
      */
     #renderSummaryDistribution(card, summary) {
+        card.pattern?.dispose();
+        card.pattern = null;
         if (!summary.statistics && card.toolbar) {
             card.percentileControls.replacePlotWithStatus(card.toolbar, card.axisControls.navigator.root);
         }
@@ -637,16 +766,23 @@ export class RasterHistogramControlsView {
         }
         const chart = this.documentContext.createElementNS("http://www.w3.org/2000/svg", "svg");
         chart.classList.add("raster-histogram-chart");
+        if (this.handlers?.onLoadHistogramPattern) {
+            card.pattern = new HistogramSpatialPattern(this.documentContext, chart,
+                summary.statistics, summary.label, summary.valueUnit ?? "",
+                this.handlers.onLoadHistogramPattern, enabled => { this.patternEnabled = enabled; });
+        }
         const {controls, redraw, statisticsMenu} = this.#createAxisControls(
             summary.key, chart, summary.statistics, () => card.style, summary.valueUnit,
-            () => card.percentileControls?.markers ?? []
+            () => card.percentileControls?.markers ?? [], card.pattern
         );
         card.axisControls = controls;
         card.chart = chart;
         card.redraw = redraw;
         card.statisticsMenu = statisticsMenu;
-        card.toolbar = controls.createChartToolbar();
-        for (const node of [card.toolbar, chart, controls.navigator.root]) {
+        card.toolbar = controls.createChartToolbar(summary.label, card.percentileControls?.count);
+        statisticsMenu.trigger.setAttribute("aria-label", "Statistics for " + summary.label);
+        controls.navigator.rangeTrigger.setAttribute("aria-label", "Set range… for " + summary.label);
+        for (const node of [card.toolbar, chart, ...(card.pattern?.elements ?? []), controls.navigator.root]) {
             card.root.insertBefore(node, card.percentileControls?.root ?? null);
         }
     }
@@ -693,9 +829,10 @@ export class RasterHistogramControlsView {
      * @param {()=>import("./style.js").RasterStyle} getStyle Return the current committed raster style.
      * @param {string} valueUnit Value-axis units.
      * @param {()=>Array<{label:string,value:number,color:string}>} [getMarkers] Current percentile inspection markers.
+     * @param {HistogramSpatialPattern|null} [pattern] Link only this card's plot to its sample.
      * @return {{controls:ContinuousHistogramControls,redraw:()=>void,statisticsMenu:HistogramStatisticsMenu}} Chart controls, sample measures and a repaint using the current style.
      */
-    #createAxisControls(key, chart, statistics, getStyle, valueUnit = "", getMarkers = () => []) {
+    #createAxisControls(key, chart, statistics, getStyle, valueUnit = "", getMarkers = () => [], pattern = null) {
         if (!this.axisStates.has(key)) this.axisStates.set(key, {measures:new Set(["minimum","mean","median","maximum"])});
         const state = this.axisStates.get(key);
         const statisticsMenu = new HistogramStatisticsMenu(this.documentContext, statistics, valueUnit, state.measures, () => controls.redraw());
@@ -706,7 +843,7 @@ export class RasterHistogramControlsView {
                 getStyle(), this.documentContext, valueUnit, getMarkers(), axes, {
                     measures: statisticsMenu.visibleMeasures(axes.x.minimum, axes.x.maximum),
                     copy: (value, target) => statisticsMenu.copy(value, target),
-                }),
+                }, pattern ? plot => pattern.setPlot(histogram, plot, getStyle()) : null),
         );
         return {controls, redraw: () => controls.redraw(), statisticsMenu};
     }
@@ -726,11 +863,12 @@ export class RasterHistogramControlsView {
 
     /**
      * Release a removed or changed card's timers, observer and action listeners.
-     * Committed axis settings and category expansion remain available if it returns.
+     * Keep axis settings and expanded categories for the next sample.
      * @param {HistogramSummaryCard} card Card being replaced or removed.
      * @return {void}
      */
     #disposeSummaryCard(card) {
+        card.pattern?.dispose();
         card.axisControls?.dispose();
         card.statisticsMenu?.dispose();
         card.percentileControls?.dispose();
@@ -741,8 +879,11 @@ export class RasterHistogramControlsView {
         card.root.remove();
     }
 
-    /** Synchronize active-summary disclosure state. @return {void} */
+    /** Keep the active detail's copy key and its summary disclosure in sync. @return {void} */
     #synchronizeSummaryExpansion() {
+        if (!this.histogram.hidden && this.activeHistogramKey !== null) {
+            this.histogram.dataset.histogramKey = this.activeHistogramKey;
+        } else delete this.histogram.dataset.histogramKey;
         for (const { button, key } of this.summaryCards.values()) {
             button?.setAttribute(
                 "aria-expanded",

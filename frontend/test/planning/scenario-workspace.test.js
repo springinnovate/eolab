@@ -13,7 +13,12 @@ function fixture() {
     const controls = {hidden:false,fail:false};
     let scenario = {id:"mine",toolId:"tool",toolRevision:2,revision:1,name:"Wetlands"};
     const assignments = new Map(), calls = [], markers = [];
+    const picks = [];
     const workspace = new ScenarioWorkspace({
+        requestParcelPick: (name, finish) => {
+            picks.push({name, finish});
+            return () => finish(null);
+        },
         api:{
             definition:async () => tool, scenarios:async () => [scenario],
             assignments:async () => new Map(assignments),
@@ -36,18 +41,24 @@ function fixture() {
         }}),
         showLocation:(focus,label,zoom) => { markers.push({focus,label,zoom}); return () => markers.push(null); },
     });
-    return {workspace,rows,controls,calls,markers};
+    return {workspace,rows,controls,calls,markers,picks};
 }
 
 test("a map click selects the same lossless ID on page two, and saving or clearing updates its map label", async () => {
-    const {workspace,rows,calls,markers} = fixture();
+    const {workspace,rows,calls,markers,picks} = fixture();
     workspace.setActive(true);
     await workspace.open("tool"); await workspace.chooseScenario("mine");
-    await workspace.select([26.5,0.5]);
+    assert.equal(picks.length,0);
+    workspace.toggleMapPick();
+    assert.equal(picks[0].name, "Wetlands");
+    await picks[0].finish([26.5,0.5]);
     assert.deepEqual(workspace.state.selected.id,rows[26].id);
     assert.equal(workspace.state.page.offset,25);
     assert.deepEqual(calls.at(-1),{offset:25,limit:25});
-    workspace.edit("restore"); await workspace.save();
+    workspace.edit("restore");
+    workspace.toggleMapPick();
+    assert.equal(picks.length,1, "an unsaved change keeps its parcel");
+    await workspace.save();
     assert.match(markers.at(-1).label,/9007199254741019 · Restore wetland/);
     await workspace.chooseScenario("mine"); await workspace.select(rows[26].id);
     assert.equal(workspace.state.choice,"restore"); assert.equal(markers.at(-1).zoom,true);
@@ -62,6 +73,36 @@ test("a map click selects the same lossless ID on page two, and saving or cleari
     assert.match(markers.at(-1).label,/intervention.*Unassigned/i);
     assert.match(workspace.state.message, /saved.*Unassigned/i);
     assert.equal(workspace.state.assignments.get(rows[26].id.value).interventionId, "keep");
+});
+
+test("a missed map pick reports the filtered result and preserves the previous editor and assignment", async () => {
+    const {workspace, rows, controls, markers, picks} = fixture();
+    controls.hidden = true;
+    workspace.setActive(true);
+    await workspace.open("tool"); await workspace.chooseScenario("mine");
+    workspace.toggleMapPick();
+    await picks.at(-1).finish([26.5, 0.5]);
+    assert.equal(workspace.state.pickMessage, "No parcel at that location.");
+    assert.equal(workspace.state.selected, null);
+    await workspace.select(rows[0].id); workspace.edit("restore"); await workspace.save();
+    const before = markers.length;
+    workspace.toggleMapPick();
+    await picks.at(-1).finish([26.5, 0.5]);
+    assert.equal(workspace.state.pickMessage, "No parcel at that location.");
+    assert.equal(workspace.state.message, "");
+    assert.equal(workspace.state.selected, rows[0]);
+    assert.equal(workspace.state.choice, "restore");
+    assert.equal(workspace.state.scenario.revision, 2);
+    assert.equal(markers.length, before);
+    workspace.toggleMapPick();
+    assert.equal(workspace.state.pickMessage, "");
+    picks.at(-1).finish(null);
+    assert.equal(workspace.state.selected, rows[0]);
+    workspace.toggleMapPick();
+    await picks.at(-1).finish([26.5, 0.5]);
+    await workspace.select(rows[1].id);
+    assert.equal(workspace.state.pickMessage, "");
+    assert.equal(workspace.state.selected, rows[1]);
 });
 
 test("save failures keep edits, and filter changes retain excluded assignments through re-inclusion", async () => {

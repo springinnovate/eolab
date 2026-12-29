@@ -431,7 +431,7 @@ function createFakeControlsView() {
             this.univariateHistogramVisible = isVisible;
         },
         /** Capture the layers, axis assignments and comparison hint shown to the user.
-         * @param {{key:string,label:string,unit:string,categorical:boolean}[]} choices Layers in map order.
+         * @param {{key:string,label:string,unit:string,categorical:boolean,hidden?:boolean}[]} choices Visible layers and hidden axes.
          * @param {string[]} keys X and Y keys, or no keys when unavailable.
          * @param {string} guidance Help for the comparison checkbox.
          * @return {void}
@@ -598,11 +598,13 @@ function createManualClock() {
 
 test("filters change one distribution and its zoom and only match colors to the latest result", async () => {
     const clock = createManualClock(), requests = [];
-    const h = visibleLayerFixture(async (item, area, signal, _fetch, _codes, range, filter) => {
+    const h = visibleLayerFixture(async (item, area, signal, _fetch, _codes, range, filter, pattern) => {
         const sample = createLayerStatistics(item, area);
         if (!filter) return sample;
-        const request = {...createDeferred(), area, signal, range, filter};
+        const request = {...createDeferred(), area, signal, range, filter, pattern};
         requests.push(request);
+        if (pattern) return {...sample, validSampleCount:3, spatialPattern:new Uint8Array([1]),
+            windowHistogram:{edges:[0.5,10.5], counts:[1], integerBinWidth:10}};
         if (range) return {windowHistogram: {edges: range, counts: [1]}};
         return request.promise;
     }, {clock});
@@ -641,6 +643,14 @@ test("filters change one distribution and its zoom and only match colors to the 
         await actions.onLoadHistogramRange(filtered, [1, 10], new AbortController().signal);
         assert.deepEqual(requests.at(-1).filter, current.filter);
         assert.deepEqual(requests.at(-1).area, current.area);
+        assert.ok(requests.every(request => !request.pattern));
+        const bins = {edges:[0.5,10.5], counts:[1], integerBinWidth:10};
+        const signal = new AbortController().signal;
+        assert.deepEqual(await actions.onLoadHistogramPattern(filtered, bins, signal), new Uint8Array([1]));
+        assert.deepEqual(requests.at(-1).range, [1,10]);
+        assert.deepEqual(requests.at(-1).filter, current.filter);
+        assert.deepEqual(requests.at(-1).area, current.area);
+        await assert.rejects(actions.onLoadHistogramPattern(filtered, {...bins, counts:[2]}, signal), /sample changed/);
         const matched = {...first.state.rasterStyle};
         for (const cutoff of ["", "1e", String(base.sampleMaximum + 1)]) {
             actions.onHistogramFilter(key, {mode: "below", cutoff});
@@ -650,7 +660,8 @@ test("filters change one distribution and its zoom and only match colors to the 
             assert.equal(unavailable.canRescale, false);
             assert.deepEqual(first.state.rasterStyle, matched);
         }
-        assert.equal(requests.length, 3);
+        assert.equal(requests.filter(request => !request.pattern).length, 3);
+        assert.equal(requests.filter(request => request.pattern).length, 2);
         actions.onHistogramPercentiles(key, {...settings, rescale: false});
         actions.onHistogramFilter(key, {mode: "all", cutoff: ""});
         clock.flush();
@@ -710,8 +721,13 @@ test("histogram rescaling is opt-in, coalesced during input, and isolated to one
         h.controlsView.setPaletteName("viridis");
         h.controlsView.handlers.onPaletteChange();
         const summaries = h.controlsView.layerHistograms;
-        assert.deepEqual(summaries.find(layer => layer.key === other.entry.key).percentileSettings, settings,
-            "changing a palette unchecks matching and retains the edited view's slider positions");
+        assert.deepEqual(summaries.find(layer => layer.key === other.entry.key).percentileSettings,
+            {...settings, rescale: true}, "a new palette retains the edited copy's ongoing match");
+        clock.flush();
+        assert.equal(other.state.paletteName, "viridis");
+        h.controlsView.handlers.onStyleChange();
+        assert.equal(h.controlsView.layerHistograms.find(layer => layer.key === other.entry.key).percentileSettings.rescale,
+            false, "entering manual bounds fixes this copy's range");
         assert.equal(summaries.find(layer => layer.key === first.entry.key).percentileSettings.rescale, true);
     } finally { h.destroy(); }
 });
@@ -2930,6 +2946,7 @@ test('2D keeps the chosen axes on reorder and updates samples, colors and badges
     const pairedRequests = [];
     const pointRequests = [];
     const renderingSelections = [];
+    const reports = [];
     const h = visibleLayerFixture(undefined, {
         publishRaster: async item => ({
             layerName: `eolab:${item.id}`,
@@ -2949,12 +2966,15 @@ test('2D keeps the chosen axes on reorder and updates samples, colors and badges
             return { inBounds: true, value: item.id.endsWith('top') ? 9 : 4 };
         },
     }, {
+        onHistogramChange: report => reports.push(report),
         onBivariateRenderingChange: (keys) =>
             renderingSelections.push(keys === null ? null : [...keys]),
     });
-    await h.viewer.show(createRasterItem('bottom'));
-    await h.viewer.show(createRasterItem('middle'));
-    await h.viewer.show(createRasterItem('top'));
+    for (const suffix of ['bottom', 'middle', 'top']) {
+        const item = createRasterItem(suffix);
+        item.assets.data["raster:bands"] = [{unit: suffix === 'top' ? '°C' : 'days/year'}];
+        await h.viewer.show(item);
+    }
     await flushPromises();
     const [top, middle, bottom] = h.mapLayers.snapshots();
     h.mapLayers.setOpacity(middle.key, 0.35);
@@ -3028,28 +3048,89 @@ test('2D keeps the chosen axes on reorder and updates samples, colors and badges
         'normal',
     );
 
+    const chosen = [bottom.key, top.key];
+    const reads = pairedRequests.length;
+    for (const layer of [top, bottom]) {
+        h.mapLayers.setVisible(layer.key, false);
+        await flushPromises();
+        assert.equal(h.controlsView.bivariateMode.active, true);
+        assert.deepEqual(h.controlsView.bivariateAvailability.keys, chosen);
+        assert.ok(h.controlsView.bivariateAvailability.guidance.includes(layer.label));
+        assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge?.label ?? null), ['Y', 'X', null]);
+        assert.equal(renderingSelections.at(-1), null);
+        assert.equal(h.mapLayers.getLeafletLayer(bottom.key).opacity, 0.4);
+        assert.equal(pairedRequests.length, reads);
+        assert.equal(reports.at(-1), null, "the paused chart has no current map result");
+        h.mapLayers.setVisible(layer.key, true);
+        await flushPromises();
+        assert.deepEqual(pairedRequests.at(-1), ['bottom', 'top']);
+        assert.deepEqual(renderingSelections.at(-1), chosen);
+        assert.equal(h.controlsView.pairedPresentation.xLabel, bottom.label);
+        assert.equal(h.controlsView.pairedPresentation.yLabel, top.label);
+        assert.equal(h.controlsView.pairedPresentation.yUnit, '°C');
+    }
+
     h.mapLayers.setVisible(top.key, false);
+    h.controlsView.handlers.onBivariateAxisChange('y', middle.key);
     await flushPromises();
-    assert.equal(h.controlsView.bivariateMode.active, true);
-    assert.deepEqual(
-        h.mapLayers.snapshots().map((layer) => [
-            layer.item.id.replace(/^geotiff-/, ''),
-            layer.roleBadge?.label ?? null,
-        ]),
-        [['top', null], ['bottom', 'X'], ['middle', 'Y']],
-    );
+    assert.deepEqual(h.mapLayers.snapshots().map(row => row.roleBadge?.label ?? null), [null, 'X', 'Y']);
     assert.deepEqual(pairedRequests.at(-1), ['bottom', 'middle']);
+    assert.equal(h.controlsView.pairedPresentation.yUnit, 'days/year');
     assert.deepEqual(
         new Set(renderingSelections.at(-1)),
         new Set([middle.key, bottom.key]),
     );
 
-    h.mapLayers.setVisible(middle.key, false);
-    assert.equal(h.controlsView.bivariateMode.active, false);
-    assert.equal(renderingSelections.at(-1), null);
-    assert.ok(h.mapLayers.snapshots().every((layer) => layer.roleBadge === null));
-    assert.equal(h.mapLayers.getLeafletLayer(bottom.key).opacity, 0.4);
+    h.mapLayers.setVisible(top.key, true);
+    h.mapLayers.setVisible(top.key, false);
+    await flushPromises();
+    assert.equal(pairedRequests.length, reads + 1);
+    assert.deepEqual(h.controlsView.bivariateAvailability.keys, [bottom.key, middle.key]);
     h.destroy();
+});
+
+test("2D pauses pending reads and resumes the chosen copies in the same box", async t => {
+    const pending = createDeferred();
+    const reads = [];
+    const clock = createManualClock();
+    const h = visibleLayerFixture(undefined, {
+        clock,
+        loadPairedStatistics: async (x, y, area, signal) => {
+            reads.push({x: x.id, y: y.id, area, signal});
+            return reads.length === 1 ? pending.promise : pairedStatistics();
+        },
+    });
+    t.after(() => h.destroy());
+    for (const name of ["other", "temperature", "heat"]) await h.viewer.show(createRasterItem(name));
+    h.viewer.selectSamplingBox({lng: 6.28, lat: 4.35});
+    h.controlsView.handlers.onBivariateModeChange("bivariate");
+    await flushPromises();
+    const [heat, temperature] = h.mapLayers.snapshots();
+    h.mapLayers.setVisible(heat.key, false);
+    h.mapLayers.setVisible(temperature.key, false);
+    h.mapLayers.reorder(heat.key, 2);
+    assert.equal(reads[0].signal.aborted, true);
+    pending.resolve({...pairedStatistics(), pairedSampleCount: 99});
+    await flushPromises();
+    assert.equal(h.controlsView.pairedStatistics, null);
+    h.mapLayers.setVisible(temperature.key, true);
+    assert.equal(reads.length, 1);
+    h.controlsView.handlers.onShowBivariateLayers();
+    await flushPromises();
+    assert.equal(reads.length, 2);
+    assert.deepEqual([reads[1].x, reads[1].y], ["geotiff-heat", "geotiff-temperature"]);
+    assert.equal(reads[1].area.kind, "samplingBox");
+    assert.deepEqual(reads[1].area, reads[0].area);
+    assert.equal(h.controlsView.pairedStatistics.pairedSampleCount, 32);
+    h.mapLayers.setVisible(heat.key, false);
+    h.controlsView.handlers.onSampleWindowNumberInput("300");
+    clock.flush();
+    await flushPromises();
+    assert.equal(reads.length, 2);
+    h.controlsView.handlers.onShowBivariateLayers();
+    await flushPromises();
+    assert.equal(reads.length, 3, "a changed box must not reuse the old sample");
+    assert.equal(reads[2].area.samplingBox.sideLengthKm, 300);
 });
 
 test("late results cannot replace a new pair after a menu choice or categorical change", async t => {
@@ -3096,8 +3177,11 @@ test('visible policy keeps 2D explicit and restores ordinary opacity when a pair
     h.viewer.openStyle(bottom.key);
     assert.equal(h.controlsView.appearanceEnabled, false);
     h.mapLayers.setVisible(top.key, false);
-    assert.equal(h.controlsView.bivariateMode.active, false);
+    assert.equal(h.controlsView.bivariateMode.active, true);
+    assert.deepEqual(h.controlsView.bivariateAvailability.keys, [top.key, bottom.key]);
+    assert.equal(h.mapLayers.snapshots().some(layer => layer.opacityLocked), false);
     assert.equal(h.mapLayers.getLeafletLayer(bottom.key).opacity, 0.35);
+    h.controlsView.handlers.onBivariateModeChange('overlay');
     assert.equal(h.controlsView.appearanceEnabled, true);
     h.destroy();
 });
@@ -3794,11 +3878,6 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
         renderPairedStatisticsError: "renderStatisticsError",
         clearPairedStatistics: "clearStatistics",
     })) controlsView[adapter] = pairedView[method].bind(pairedView);
-    for (const axis of ["x", "y"]) {
-        for (const [name, value] of Object.entries({ lower: 5, middle: 50, upper: 95 })) {
-            pairedView.rangeControls[axis].inputs[name].value = String(value);
-        }
-    }
     let pairedReads = 0;
     let histogramOpens = 0;
     const h = visibleLayerFixture(undefined, {
@@ -3823,6 +3902,17 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
         onTargetChange() {}, getDrawingAppearance: () => null,
     });
     const beforeNavigation = histogramOpens;
+    const originalReads = pairedReads;
+    pairedView.compare.click();
+    assert.equal(pairedView.distributions.hidden, false);
+    for (const axis of ["x", "y"]) {
+        const plotted = documentContext.querySelector("#distribution-" + axis).children
+            .filter(node => node.getAttribute("data-bin-index") !== null);
+        assert.equal(plotted.length, pairedView.statistics.histogram[axis + "MarginalCounts"].length);
+    }
+    pairedView.compare.click();
+    assert.equal(pairedView.distributions.hidden, true);
+    assert.equal(pairedReads, originalReads);
     editor.open(styleKey);
     assert.equal(editor.key, styleKey);
     assert.equal(editor.pairedHost.hidden, false);
@@ -3830,8 +3920,9 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     assert.equal(documentContext.activeElement, editor.closeButton);
     assert.equal(histogramOpens, beforeNavigation);
     const initialY = { ...pairedView.labels.yStyle };
-    pairedView.rangeControls.x.inputs.middle.value = "25";
-    pairedView.rangeControls.x.inputs.middle.dispatchEvent(new Event("input"));
+    pairedView.rangeControls.x.bar.ranks.middle.value = "25";
+    pairedView.rangeControls.x.bar.ranks.middle.dispatchEvent(new Event("change"));
+    assert.equal(pairedView.rangeControls.x.bar.inputs.middle.value, "25");
     const xMarkers = pairedView.thresholdMarkers.children[0];
     assert.equal(xMarkers.getAttribute("data-threshold-mode"), "preview");
     assert.equal(xMarkers.children.find(child => child.getAttribute("data-threshold") === "midpoint")
@@ -3842,8 +3933,9 @@ test("2D histogram DOM controls preview and opt into live axis colors without re
     clock.flush();
     assert.equal(pairedView.labels.xStyle.midpoint, 8);
     assert.deepEqual(pairedView.labels.yStyle, initialY);
-    pairedView.rangeControls.y.inputs.middle.value = "75";
-    pairedView.rangeControls.y.inputs.middle.dispatchEvent(new Event("input"));
+    pairedView.rangeControls.y.bar.inputs.middle.value = "75";
+    pairedView.rangeControls.y.bar.inputs.middle.dispatchEvent(new Event("input"));
+    assert.equal(pairedView.rangeControls.y.bar.ranks.middle.value, "75");
     pairedView.rangeControls.y.rescale.checked = true;
     pairedView.rangeControls.y.rescale.dispatchEvent(new Event("change"));
     clock.flush();
@@ -3886,6 +3978,8 @@ test("paired zoom uses the original sources and area and follows each raster thr
     t.mock.timers.enable({apis: ["setTimeout"]});
     const view = new BivariateRasterControlsView(new FakeRasterControlDocument());
     const controlsView = createFakeControlsView();
+    controlsView.setBivariateAvailability = view.setAvailability.bind(view);
+    controlsView.renderBivariateMode = view.renderMode.bind(view);
     controlsView.renderPairedStatistics = view.renderStatistics.bind(view);
     controlsView.clearPairedStatistics = view.clearStatistics.bind(view);
     const first = createRasterItem("Y"), second = createRasterItem("X");
@@ -3922,6 +4016,24 @@ test("paired zoom uses the original sources and area and follows each raster thr
     assert.equal(view.axes.x.minimum, 3);
     assert.equal(view.zoom.sample, original);
     assert.equal(original.histogram.xEdges[0], 0);
+    const [top] = h.mapLayers.snapshots();
+    h.mapLayers.setVisible(top.key, false);
+    assert.equal(view.statisticsPanel.hidden, true);
+    assert.equal(view.xRaster.value, top.key);
+    assert.equal(view.pauseNotice.hidden, false);
+    assert.match(view.pauseMessage.textContent, /X axis.*hidden/);
+    assert.doesNotMatch(view.pauseMessage.textContent, /another raster/);
+    assert.equal(view.showLayers.textContent, "Show layer");
+    h.mapLayers.setVisible(h.mapLayers.snapshots()[1].key, false);
+    assert.equal(view.showLayers.textContent, "Show both layers");
+    view.showLayers.click();
+    await flushPromises();
+    assert.equal(view.pauseNotice.hidden, true);
+    assert.equal(view.statisticsPanel.hidden, false);
+    assert.equal(view.documentContext.activeElement, view.paired);
+    assert.ok(h.mapLayers.snapshots().every(layer => layer.visible));
+    assert.equal(view.axes.x.minimum, 3);
+    assert.equal(view.zoom.sample, original);
     view.swapButton.dispatchEvent(new Event("click"));
     await flushPromises();
     t.mock.timers.tick(200);
@@ -3951,6 +4063,11 @@ test("2D live matching follows the source's marginal and retained settings after
     h.controlsView.bivariatePercentiles.x = {lower: 5, middle: 25, upper: 95, rescale: true};
     h.controlsView.handlers.onBivariatePercentileInput("x");
     clock.flush();
+    assert.equal(h.controlsView.bivariateMode.xStyle.midpoint, 8);
+    const [top] = h.mapLayers.snapshots();
+    h.mapLayers.setVisible(top.key, false);
+    h.mapLayers.setVisible(top.key, true);
+    await flushPromises();
     assert.equal(h.controlsView.bivariateMode.xStyle.midpoint, 8);
     h.controlsView.handlers.onBivariateSwapAxes();
     await flushPromises();
@@ -6854,9 +6971,10 @@ function temporalItem() {
 
 /** Exercise temporal rows through the real retained-layer and analysis owners.
  * @param {Object} [dependencies={}] Boundary replacements for the tested behavior.
+ * @param {Object} [configuration={}] Viewer callbacks, including Inspect point.
  * @return {Object} Ordinary viewer fixture plus captured temporal controls.
  */
-function temporalFixture(dependencies = {}) {
+function temporalFixture(dependencies = {}, configuration = {}) {
     const temporalViews = [];
     let restoreTemporal;
     const fixture = visibleLayerFixture(undefined, {
@@ -6869,7 +6987,7 @@ function temporalFixture(dependencies = {}) {
         },
         publishRaster: async raster => ({layerName: `eolab:${raster.source.variable}-${raster.source.time}`, bbox: raster.bbox}),
         ...dependencies,
-    }, {}, {restoreRemovedLayer: (snapshot, isCurrent) => restoreTemporal(snapshot, isCurrent)});
+    }, configuration, {restoreRemovedLayer: (snapshot, isCurrent) => restoreTemporal(snapshot, isCurrent)});
     const main = readFileSync(new URL("../../src/main.js", import.meta.url), "utf8");
     const restoreSource = main.slice(main.indexOf("async function restoreRemovedTemporal("),
         main.indexOf("savedMapViewController = new SavedMapViewController({"));
@@ -7543,12 +7661,15 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     item.properties["eolab:time_labels"] = "calendar_day";
     item.properties["cube:variables"].rain["eolab:time_support"] = "accumulation";
     let times = [time];
+    const document = new FakeRasterControlDocument(), point = new PointInspectionView(document, {});
     const h = temporalFixture({getTemporalItem: async () => item,
+        samplePixel: async () => ({inBounds: true, value: 4.913936138153076}),
         loadTimes: async (_item, _variable, month) => {
             months.push(month);
             return {months: ["2024-02"], month, times};
         },
-        temporalControlsFactory: handlers => new TemporalControlsView(handlers, new FakeRasterControlDocument())});
+        temporalControlsFactory: handlers => new TemporalControlsView(handlers, new FakeRasterControlDocument())},
+    {onPointInspection: snapshot => point.setRasterSample(snapshot)});
     t.after(() => h.destroy());
     const row = await h.viewer.showTemporal(item, {variable: "rain", time});
     assert.deepEqual(months, ["2024-02"]);
@@ -7557,6 +7678,19 @@ test("restoring a leap-day raster uses its covered month, label and analysis bou
     assert.equal(row.entry.label, "Weather · Rain (total, 29 Feb 2024)");
     assert.deepEqual(h.mapLayers.snapshots()[0].observationPeriod, {periodMode: "days",
         startTime: "2024-02-29T00:00", endTime: "2024-03-01T00:00"});
+    const position = {lng: 10, lat: 20};
+    point.setAvailability({rasterValues: true, featurePicking: false});
+    point.begin(position, false);
+    h.viewer.exploreAt(position, {histogram: false, inspectPoint: true});
+    await flushPromises();
+    const [variable, date, reading, source] = document.querySelector("#point-raster-results").children[0].children;
+    assert.equal(variable.textContent, "Rain");
+    assert.equal(date.textContent, "29 Feb 2024 · Total");
+    assert.equal(reading.children[0].textContent, "4.913936138153076");
+    assert.equal(reading.children.at(-1).textContent, "m");
+    assert.equal(source.children[0].textContent, "Source and variable");
+    assert.equal(source.children[1].textContent, row.entry.label);
+    assert.equal(document.querySelector("#point-pin-raster").textContent, "4.913936138153076 m");
     times = [];
     await h.viewer.refreshTemporalLayers();
     const saved = row.state.temporal.controls.time.children[0];

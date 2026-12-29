@@ -29,16 +29,17 @@ export class PlanningController {
      * @param {()=>PlanningLayerChoice[]} dependencies.getLayerChoices Current eligible custom polygon views.
      * @param {(key:string)=>Object} dependencies.exportLayer Export the current ordinary portable layer definition.
      * @param {(keys:string[])=>Promise<void>} [dependencies.prepareLayers] Save selected drawing sources before exporting their references; Catalog views need no preparation.
-     * @param {(layers:import("./api.js").PlanningLayer[],isCurrent:()=>boolean)=>Promise<Array<{id:string,key:string|null,error:string|null}>>} dependencies.restoreLayers Restore definitions once and return fresh runtime bindings.
+     * @param {(layers:import("./api.js").PlanningLayer[],isCurrent:()=>boolean,toolId:string)=>Promise<Array<{id:string,key:string|null,error:string|null}>>} dependencies.restoreLayers Bind each stored view to an unchanged copy from this tool or a fresh map layer.
      * @param {(key:string)=>void} dependencies.editLayerFilter Open that view's ordinary filter editor.
      * @param {()=>void} dependencies.onOpen Show the Planning panel.
      * @param {()=>void} dependencies.onClose Hide the panel without discarding its draft.
      * @param {(key:string,idField:string)=>import("./scenario-workspace.js").ParcelSource|null} [dependencies.getParcelSource] Read pages and locations through the live parcel source.
      * @param {(focus:Object,label:string,zoom:boolean)=>()=>void} [dependencies.showLocation] Mark the chosen original parcel.
+     * @param {import("./scenario-workspace.js").RequestParcelPick} [dependencies.requestParcelPick] Request one map click for a participant.
      * @param {()=>string} [dependencies.newId] Generate durable layer/intervention UUIDs.
      */
     constructor({api, view, getLayerChoices, exportLayer, restoreLayers, editLayerFilter, onOpen, onClose,
-        getParcelSource, showLocation, prepareLayers = async () => {}, newId = () => globalThis.crypto.randomUUID()}) {
+        getParcelSource, showLocation, requestParcelPick, prepareLayers = async () => {}, newId = () => globalThis.crypto.randomUUID()}) {
         Object.assign(this, {api, view, getLayerChoices, exportLayer, prepareLayers, restoreLayers, editLayerFilter, onOpen, onClose, newId});
         /** @type {PlanningState} Author state; map filters remain owned by the selected live views. */
         this.state = {page: "library", active: false, library: [], libraryStatus: {phase: "idle"}, choices: [], draft: null,
@@ -47,7 +48,7 @@ export class PlanningController {
         this.generation = 0; this.libraryGeneration = 0; this.checkGeneration = 0; this.destroyed = false;
         this.checkIdentity = null; this.validationAbort = null; this.loadAbort = null; this.libraryAbort = null;
         this.participant = getParcelSource ? new ScenarioWorkspace({
-            api, getSource: getParcelSource, showLocation, restoreLayers, view: view.addScenarioView(() => this.showLibrary()),
+            api, getSource: getParcelSource, showLocation, requestParcelPick, restoreLayers, view: view.addScenarioView(() => this.showLibrary()),
         }) : null;
         view.bind({onOpen: () => this.open(), onClose, onNew: () => this.newTool(), onLibrary: () => this.showLibrary(),
             onRetryLibrary: () => this.loadLibrary(), onLoad: id => this.loadTool(id), onSave: () => this.save(),
@@ -70,15 +71,6 @@ export class PlanningController {
         this.render();
         this.participant.setActive(true);
         await this.participant.open(toolId);
-    }
-
-    /** Offer focused participant map clicks while a scenario is open.
-     * @param {number[]} position WGS84 longitude and latitude. @return {boolean} Whether the workspace handled the click.
-     */
-    selectAt(position) {
-        if (!this.state.active || this.state.page !== "participant" || !this.participant?.state.scenario) return false;
-        void this.participant.select(position);
-        return true;
     }
 
     /** Show the retained page and refresh this browser's saved-tool list. @return {void} */
@@ -133,6 +125,7 @@ export class PlanningController {
     showLibrary() {
         if (this.state.saving) return;
         ++this.generation; this.loadAbort?.abort(); this.cancelIdCheck();
+        this.participant?.cancelMapPick?.();
         this.participant?.setActive(false);
         this.state.loading = false; this.state.page = "library"; this.render(); void this.loadLibrary();
     }
@@ -166,7 +159,7 @@ export class PlanningController {
                 aoiKey: `missing:${record.aoiLayerId}`, parcelKey: `missing:${record.parcelLayerId}`,
                 parcelIdField: record.parcelIdField, interventions: structuredClone(record.interventions)};
             this.state.page = "editor";
-            const results = await this.restoreLayers(record.layers, isCurrent);
+            const results = await this.restoreLayers(record.layers, isCurrent, record.id);
             if (!isCurrent()) return;
             for (const result of results) {
                 if (!result.key) continue;
@@ -332,11 +325,19 @@ export class PlanningController {
         } finally { if (!this.destroyed && generation === this.generation) { this.state.saving = false; this.refreshMapLayers(); } }
     }
 
-    /** Render author-owned state, keeping ordinary map settings authoritative. @return {void} */
+    /** Protect incomplete edits as well as changes to saved tool settings. An empty new form has no edits.
+     * @return {void}
+     */
     render() {
         if (this.destroyed) return;
-        try { this.state.dirty = documentFingerprint(this.buildDocument()) !== this.savedFingerprint; }
-        catch { this.state.dirty = this.state.draft !== null; }
+        const draft = this.state.draft;
+        if (!draft?.id) {
+            this.state.dirty = Boolean(draft && (draft.title || draft.aoiKey || draft.parcelKey ||
+                draft.parcelIdField || draft.interventions.length));
+        } else {
+            try { this.state.dirty = documentFingerprint(this.buildDocument()) !== this.savedFingerprint; }
+            catch { this.state.dirty = true; }
+        }
         this.view.render(this.state, this.savedLayers);
     }
 

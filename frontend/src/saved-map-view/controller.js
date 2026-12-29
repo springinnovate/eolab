@@ -24,6 +24,9 @@ const REMEMBER_DEBOUNCE_MILLISECONDS = 350;
 
 /**
  * @typedef {{opacity:number,legend?:Object}} LayerSwatch Colors and opacity used by Map layers.
+ * @typedef {{index:number,label:string}} OmittedLayer Zero-based saved position and display name of a layer that failed to open.
+ * @typedef {{index:number,publishedIndex?:number,layer:Object,origin:string,published?:boolean}} UnavailableLayer Layer kept for recovery with its draft and published positions.
+ * @typedef {{keys:string[],positions:Map<UnavailableLayer,number>}} EditorOrder Loaded keys and insertion positions for unavailable layers, in draft order.
  * @typedef {{signature:string,swatch:LayerSwatch}} PublishedStyle Initial appearance of one restored row.
  * @typedef {{key:string|null,label:string,current?:LayerSwatch,published?:LayerSwatch}} VisitorLayerChange
  * One row affected by reset. Unavailable additions have a saved label but no runtime key or swatch.
@@ -49,8 +52,24 @@ function appearanceSignature(record) {
  */
 function unavailableLayerLabel(layer) {
     return layer.customName ?? layer.resultName ?? layer.catalogItem?.id ?? layer.temporalSource?.variable ??
-        (layer.pinId ? "Saved raster" : layer.drawingLayerId ? "Saved drawing" : layer.uploadId ? "Private uploaded layer" : "Private run result");
+        (layer.pinId ? "Saved raster" : layer.drawingLayerId ? "Saved drawing" : layer.sharedAnnotation ? "Shared drawing" :
+            layer.uploadId ? "Private uploaded layer" : "Private run result");
 }
+
+/**
+ * @typedef {Object} PublicationLayer One captured Map layers row in the publication dialog.
+ * @property {string} name Display name of this copy.
+ * @property {"automatic"|"optional"|"excluded"} inclusion How this row participates in the review.
+ * @property {string} detail Type or description of the source.
+ * @property {boolean} [hidden] Whether the layer initially opens hidden.
+ * @property {"upload"|"result"} [privateFile] Source of a layer whose saved settings do not grant file access.
+ * @property {"personal"|"collaborative"} [drawing] Editing rules for a linked drawing.
+ * @property {string} [id] Selection value for an optional raster.
+ * @property {number} [index] Raster position in the captured document.
+ * @property {boolean} [privatePin] Whether inclusion requires a shared copy of this private raster.
+ * @property {Object} [pin] Saved raster, including any heat map cutoffs.
+ * @property {string|null} [thumbnail] Preview of the styled raster.
+ */
 
 /**
  * Check a private addition against the current map's available sources. View runs
@@ -103,7 +122,7 @@ export class SavedMapViewController {
      * @param {()=>string[]} [configuration.deviceDrawingNames] Names of on-map drawings excluded from publishing.
      * @param {(record:Object)=>Object|null} [configuration.exportDrawing] Export a linked drawing reference and view, or null for another layer kind.
      * @param {(isCurrent:()=>boolean)=>Promise<DrawingReset|null>} [configuration.resetPersonalDrawings] Set aside personal drawings while this tab still owns the reset.
-     * @param {(layer:Object,isCurrent:()=>boolean)=>Promise<{key:string,record:Object,layer:Object}|null>} [configuration.stageDrawing] Prepare a detached drawing through its source owner for the ordinary staged commit, or null after supersession.
+     * @param {(layer:Object,isCurrent:()=>boolean,existingKey?:string|null)=>Promise<{key:string,record:Object,layer:Object}|{key:string,refresh:()=>void}|null>} [configuration.stageDrawing] Prepare a detached drawing or a source refresh for a retained view. Supersession returns null.
      * @param {(record:Object)=>Object|null} configuration.exportUpload Export an upload identifier and map appearance, or null for another layer kind.
      * @param {(record:Object)=>Object|undefined} [configuration.pinForRecord] Fixed raster metadata, when available.
      * @param {(layer:Object,isCurrent:()=>boolean,onName?:(name:string)=>void)=>Promise<Object|null>} [configuration.restorePin] Stage an authorized raster and report its name once available.
@@ -125,7 +144,8 @@ export class SavedMapViewController {
      * [configuration.applyVisitorControls] Apply a validated public map's choices before restoring its layers.
      * @param {(changes:VisitorChanges,restored:boolean)=>void} [configuration.onVisitorChanges]
      * Present the visitor's changes and indicate a completed reset without warnings.
-     * @param {{snapshot:()=>string,restore:(id:string)=>Promise<string|null>}} [configuration.basemap] Public basemap interface.
+     * @param {{snapshot:(options?:{preferred?:boolean})=>string,restore:(id:string)=>Promise<string|null>}} [configuration.basemap]
+     * Read the displayed background for publication or the preferred one for personal storage.
      * @param {{snapshot:()=>{visible:boolean,collapsed:boolean},restore:(state:Object)=>void}|null} [configuration.mapLegend] Map legend presentation preferences.
      * @param {()=>Date} [configuration.clock] Creation-time provider.
      * @param {(handler:()=>void,delay:number)=>unknown} [configuration.setTimer]
@@ -214,7 +234,9 @@ export class SavedMapViewController {
         this.thumbnail = thumbnail;
         this.exportArtifact = exportArtifact;
         this.restoreArtifact = restoreArtifact;
-        /** @type {Array<{index:number,layer:Object,origin:string,published?:boolean}>} Unavailable layers retained for the next save or retry. */
+        /** @type {UnavailableLayer[]}
+         * Unavailable layers kept for recovery. The draft insertion index can change while the published position stays fixed.
+         */
         this.unavailableLayers = [];
         this.exportTemporal = exportTemporal;
         this.restoreTemporal = restoreTemporal;
@@ -223,6 +245,10 @@ export class SavedMapViewController {
         this.editPublishedMap = editPublishedMap;
         this.editRevision = null;
         this.editPasswordProtected = false;
+        /** @type {OmittedLayer[]} Published layers that even a direct save cannot retain after opening. */
+        this.editorOmissions = [];
+        /** @type {string[]} Loaded keys at the last restore or save, used to recognize removals above missing layers. */
+        this.editorLayerKeys = [];
         this.allowPublishing = allowPublishing;
         this.listPublisherModels = listPublisherModels;
         this.editorModelRequest = null;
@@ -231,8 +257,8 @@ export class SavedMapViewController {
         this.onVisitorChanges = onVisitorChanges;
         this.basemap = basemap;
         this.mapLegend = mapLegend;
-        /** @type {{snapshot:Object,choices:Object[],target:import("./api-client.js").ReplacementTarget|null}|null}
-         * The open form owns its captured layers and any verified destination until dismissal or success.
+        /** @type {{snapshot:Object,choices:Object[],target:import("./api-client.js").ReplacementTarget|null,omissions:OmittedLayer[]}|null}
+         * The form owns its captured layers, omissions and verified destination until dismissal or success.
          */
         this.publication = null;
         this.clock = clock;
@@ -272,7 +298,8 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture the current map once. A private link supplies the destination, never the layers.
+     * Capture the current map and all layers omitted from publication, including those a direct edit would keep.
+     * A private link supplies the destination, never the layers.
      * @param {string|null} [editLink=null] Pasted private edit link, or null to create a new map.
      * @return {Promise<void>} Completion after the form receives model choices or reports a failure.
      */
@@ -282,10 +309,16 @@ export class SavedMapViewController {
         try {
             const target = editLink === null ? null : await this.publicationApi.openEditLink(editLink, this.viewerOrigin);
             if (this.destroyed) return;
-            const choices = [];
-            this.publication = {snapshot: this.#snapshotCurrentView({choices}), choices, target};
+            const contents = [];
+            const snapshot = this.#snapshotCurrentView({publication: {contents, mode: "publish"}});
+            const choices = contents.filter(row => row.inclusion === "optional");
+            const retained = this.unavailableLayers.map(({index, publishedIndex, layer}) =>
+                ({index: publishedIndex ?? index, label: unavailableLayerLabel(layer)}));
+            const omissions = [...this.editorOmissions, ...retained].sort((left, right) => left.index - right.index);
+            this.publication = {snapshot, choices, target, omissions};
             return this.view.showPublicationForm(
-                this.#loadPublisherModels(), choices, this.deviceDrawingNames(), target?.settings
+                this.#loadPublisherModels(), contents, this.deviceDrawingNames(), target?.settings,
+                omissions.map(({label}) => label)
             );
         } catch (error) {
             this.publication = null;
@@ -307,7 +340,8 @@ export class SavedMapViewController {
 
     /**
      * Publish the captured view to the chosen destination. An error never switches
-     * destinations or discards the form. Only a checked private link can replace a map.
+     * destinations or discards the form. Replacing the open map requires a final
+     * review of every missing layer excluded from this publication.
      * @param {{title:string,subtitle:string,slug:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
      * Labels, visitor choices and checked raster IDs. Omitted choices exclude private pins.
      * @return {Promise<void>} Completion after success or an actionable form error.
@@ -320,7 +354,9 @@ export class SavedMapViewController {
         this.view.setPublicationBusy(true);
         try {
             const view = this.#publicationView(snapshot, choices, selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view, target !== null, target?.passwordProtected ?? false);
+            const replacingDraft = target && this.editPublishedMap && target.settings.slug === this.namedMapSlug;
+            const sharing = await this.#reviewSharing(view, target !== null, target?.passwordProtected ?? false,
+                replacingDraft ? publication.omissions : []);
             if (this.publication !== publication) return;
             if (sharing === null) {
                 this.view.showPublicationError("");
@@ -330,6 +366,9 @@ export class SavedMapViewController {
             const saved = target ? await target.replace(candidate) : await this.publicationApi.create(candidate);
             if (this.publication !== publication) return;
             if (target && this.editPublishedMap && saved.slug === this.namedMapSlug) {
+                // The new revision omitted these layers. A later direct save must not restore them.
+                this.unavailableLayers = [];
+                this.view.setUnavailableLayerCount(0);
                 this.#applySavedRevision(saved, view, choices);
             }
             this.publication = null;
@@ -435,7 +474,8 @@ export class SavedMapViewController {
     /**
      * Save changes at the existing map URL and show newly shared pins in the editor.
      * Confirm any password removal before saving. Cancellation or failure preserves
-     * the draft and revision. This operation does not write shared polygons.
+     * the draft and revision. Focus the outcome even after a save from the title
+     * field at the top of the editor. This operation does not write shared polygons.
      * @param {{title:string,subtitle:string,selectedLayers?:string[],visitorControls:import("../visitor-controls.js").VisitorControls}} fields
      * Updated headings, visitor choices and any private pin IDs to publish.
      * @return {Promise<void>} Completion after saved confirmation or an actionable error.
@@ -447,9 +487,10 @@ export class SavedMapViewController {
         this.view.showPublishedMapEditStatus("Saving changes for everyone…");
         try {
             const choices = [];
-            const snapshot = this.#snapshotCurrentView({choices});
+            const order = {keys: [], positions: new Map()};
+            const snapshot = this.#snapshotCurrentView({publication: {contents: choices, mode: "edit", order}});
             const view = this.#publicationView(snapshot, choices.filter(row => row.privatePin), selectedLayers, visitorControls);
-            const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected);
+            const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected, this.editorOmissions);
             if (sharing === null) {
                 this.view.showPublishedMapEditStatus("");
                 return;
@@ -457,9 +498,10 @@ export class SavedMapViewController {
             const saved = await this.publicationApi.update(this.namedMapSlug, {
                 ...fields, view, revision: this.editRevision, sharing,
             });
+            this.#rememberEditorOrder(order, snapshot, view);
             this.#applySavedRevision(saved, view, choices);
         } catch (error) {
-            this.view.showPublishedMapEditStatus(asError(error).message);
+            this.view.showPublishedMapEditStatus(asError(error).message, { focus: true });
         } finally {
             this.view.setPublishedMapBusy(false);
             this.#setBusy(false);
@@ -467,7 +509,26 @@ export class SavedMapViewController {
     }
 
     /**
-     * Keep the open editor's heading, raster references and next save in sync with its own map.
+     * Update recovery positions only after a successful direct save. The draft
+     * includes unchecked private rasters, so its positions can differ from the
+     * publication. Retained unavailable layers pass through selection unchanged.
+     * @param {EditorOrder} order Positions captured with this draft.
+     * @param {Object} snapshot Document before selecting private rasters.
+     * @param {Object} view Submitted selection in published order.
+     * @return {void}
+     */
+    #rememberEditorOrder(order, snapshot, view) {
+        this.editorLayerKeys = order.keys;
+        if (!order.positions.size) return;
+        const published = new Map(view.layers.map((layer, index) => [layer, index]));
+        for (const [entry, index] of order.positions) {
+            entry.index = index;
+            entry.publishedIndex = published.get(snapshot.layers[index]);
+        }
+    }
+
+    /**
+     * Keep the editor’s heading and raster references in sync with the new published revision.
      * @param {Object} saved Stored revision of the editor's map.
      * @param {Object} view Submitted layers before the service copied private rasters.
      * @param {Object[]} choices Raster choices available when this view was captured.
@@ -485,11 +546,12 @@ export class SavedMapViewController {
             }
         }
         this.refreshEditorPins();
+        this.editorOmissions = [];
         this.editRevision = saved.revision;
         this.editPasswordProtected = saved.passwordProtected;
         this.applyMapHeading(saved.title, saved.subtitle);
         this.view.showPublishedMapEditor(saved, true, this.editorModelRequest);
-        this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.");
+        this.view.showPublishedMapEditStatus("Saved. Visitors will see these changes when they open or reload the map.", { focus: true });
     }
 
     /**
@@ -516,20 +578,21 @@ export class SavedMapViewController {
     }
 
     /**
-     * Review the same selected layers after each key change and confirm any
-     * removal of password protection, even for a map with only drawings left.
+     * Review the selected layers and any omissions or password removal, even
+     * if no datasets remain. Key changes recheck the same captured selection.
      * @param {Object} view Captured map document.
      * @param {boolean} editing Whether the destination already exists.
      * @param {boolean} passwordProtected Whether the destination currently requires a password.
+     * @param {OmittedLayer[]} omittedLayers Previously published layers that this save would drop after a load failure.
      * @return {Promise<import("./sharing-dialogs.js").SharingDecision>} Access confirmation, undefined for unchanged
      * public access, or null on cancel.
      * @throws {Error} If the server cannot review the datasets.
      */
-    async #reviewSharing(view, editing, passwordProtected) {
+    async #reviewSharing(view, editing, passwordProtected, omittedLayers) {
         const review = await this.publicationApi.review(view);
-        if (!review.datasets.length && !passwordProtected) return undefined;
+        if (!review.datasets.length && !passwordProtected && !omittedLayers.length) return undefined;
         return this.view.reviewMapSharing(review, editing, passwordProtected,
-            () => this.publicationApi.review(view));
+            () => this.publicationApi.review(view), omittedLayers.map(({index, label}) => `Layer ${index + 1} · ${label}`));
     }
 
     /**
@@ -569,7 +632,7 @@ export class SavedMapViewController {
         if (serialized === null) return;
         let savedMapView;
         try {
-            savedMapView = parseSavedMapView(serialized);
+            savedMapView = parseSavedMapView(serialized, {privateWorkspace: true});
         } catch (error) {
             if (error instanceof IncompatibleSavedMap) {
                 this.#cancelScheduledRemember();
@@ -909,7 +972,7 @@ export class SavedMapViewController {
                 const otherLayers = layer.sharedAnnotation
                     ? current.layers.filter(saved => saved.sharedAnnotation?.id !== layer.sharedAnnotation.id)
                     : current.layers;
-                serializeSavedMapView(createSavedMapView({...current, layers: [layer, ...otherLayers]}));
+                serializeSavedMapView(createSavedMapView({...current, layers: [layer, ...otherLayers]}, {privateWorkspace: true}));
                 if (layer.catalogItem || layer.drawingLayerId) {
                     const [result] = await this.restoreLayers([layer], isCurrent);
                     if (result.error) throw new Error(result.error);
@@ -937,13 +1000,15 @@ export class SavedMapViewController {
         }
     }
 
-    /** Find a retained view with the same source and saved presentation.
-     * @param {Object} layer Validated settings read from the layer link.
+    /** Match the complete source and presentation, restricted to the stored view when a binding is supplied.
+     * @param {Object} layer Validated settings from a link or stored view.
      * @return {string|null} Existing row key, or null to add an independent view.
      */
     #matchingLinkedLayer(layer) {
-        const signature = layerSettingsJson(layer);
+        const {filterViewId, workspaceBinding, ...settings} = layer;
+        const signature = layerSettingsJson(settings);
         for (const record of this.mapLayers.retainedRecords) {
+            if (workspaceBinding && record.workspaceBinding !== workspaceBinding) continue;
             const saved = this.#exportRetainedLayer(record);
             if (!saved) continue;
             delete saved.filterViewId;
@@ -963,50 +1028,63 @@ export class SavedMapViewController {
     }
 
     /** Add portable Catalog and drawing views without replacing the map or changing its viewport.
-     * All views remain detached until every source is ready. Failure or cancellation
-     * discards this addition while preserving existing map layers and edits.
-     * Other source kinds may reuse existing views and are not accepted by this atomic addition.
+     * Recheck sources before attachment. Reuse only unchanged bound copies.
+     * Failure discards new views without disturbing pre-existing ones.
      * @param {Object[]} definitions Ordinary portable Catalog or drawing layer definitions.
      * @param {()=>boolean} isCurrent Whether the caller still wants this addition.
+     * @param {string[]} [bindings] Private references, one per definition in input order.
      * @return {Promise<Array<{key:string|null,error:string|null}>>} Results in input order.
      * @throws {Error} If the portable document is invalid or contains another source kind.
      */
-    async restoreLayers(definitions, isCurrent) {
+    async restoreLayers(definitions, isCurrent, bindings = []) {
         const document = this.#createLayerDocument(definitions);
-        if (document.layers.some(layer => !layer.catalogItem && !layer.drawingLayerId)) {
+        const layers = document.layers.map((layer, index) =>
+            bindings[index] ? {...layer, workspaceBinding: bindings[index]} : layer);
+        if (layers.some(layer => !layer.catalogItem && !layer.drawingLayerId)) {
             throw new Error("Only Catalog layers and saved drawings can be added here.");
         }
         const generation = this.restoreGeneration;
         /** @type {()=>boolean} Whether the caller and map still own this addition. */
         const stillCurrent = () => !this.destroyed && generation === this.restoreGeneration && isCurrent();
-        const prepared = new Array(document.layers.length);
+        const prepared = new Array(layers.length);
         const attached = new Set();
         try {
-            for (const [index, layer] of document.layers.entries()) {
-                if (!layer.catalogItem) continue;
+            // Prepare Catalog styles and fields before reading any drawing revisions.
+            const entries = [...layers.entries()];
+            const catalog = entries.filter(([, layer]) => layer.catalogItem);
+            const drawings = entries.filter(([, layer]) => layer.drawingLayerId);
+            for (const [index, layer] of [...catalog, ...drawings]) {
                 if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
-                const result = await this.#restoreLayer(layer, document.viewer.origin, stillCurrent, {strictStyle: true});
-                if (!result.staged) throw new Error(result.detail);
-                prepared[index] = result;
-            }
-            for (const [index, layer] of document.layers.entries()) {
-                if (!layer.drawingLayerId) continue;
-                if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
-                const result = await this.#restoreLayer(layer, document.viewer.origin, stillCurrent);
-                if (!result.staged) throw new Error(result.detail ?? "Layer restoration was cancelled.");
+                const existingKey = layer.workspaceBinding ? this.#matchingLinkedLayer(layer) : null;
+                const result = await this.#restoreLayer(layer, document.viewer.origin, stillCurrent, {strictStyle: true, existingKey});
+                if (!result.staged && !result.key) throw new Error(result.detail ?? "Layer restoration was cancelled.");
                 prepared[index] = result;
             }
             if (!stillCurrent()) throw new Error("Layer restoration was cancelled.");
             for (const [index, result] of prepared.entries()) {
+                if (result.key && this.#matchingLinkedLayer(layers[index]) !== result.key) {
+                    throw new Error("A layer changed while it was opening. Reopen the tool to try again.");
+                }
+            }
+            for (const [index, result] of prepared.entries()) {
+                if (result.key) {
+                    result.refresh?.();
+                    continue;
+                }
+                // Leave an existing copy's polygon references intact. The map assigns new views their own ID.
+                const record = result.staged.record;
+                if (record.workspaceBinding && record.filterViewId &&
+                    this.mapLayers.retainedRecords.some(other => other.filterViewId === record.filterViewId)) {
+                    delete record.filterViewId;
+                }
                 this.mapLayers.restoreStagedLayer(result.staged, index);
                 attached.add(result.staged.key);
-                this.mapLayers.setLegendIncluded(result.staged.key, document.layers[index].legendIncluded !== false);
+                this.mapLayers.setLegendIncluded(result.staged.key, layers[index].legendIncluded !== false);
             }
-            const keys = prepared.map(result => result.staged.key);
-            return keys.map(key => ({key, error: null}));
+            return prepared.map(result => ({key: result.key ?? result.staged.key, error: null}));
         } catch (error) {
             for (const result of prepared) {
-                if (!result) continue;
+                if (!result?.staged) continue;
                 const key = result.staged.key;
                 if (attached.has(key)) this.mapLayers.removeKey(key);
                 else { result.staged.record.adapter.discardStaged?.(result.staged.record); result.staged.layer?.remove?.(); }
@@ -1044,15 +1122,14 @@ export class SavedMapViewController {
         const choices = [];
         for (const record of this.mapLayers.retainedRecords) {
             const pin = this.pinForRecord(record);
-            if (pin && !pin.shared) choices.push({id: pin.pinId, pin, name: record.entry.customName ?? pin.metadata.name, privatePin: true,
+            if (pin && !pin.shared) choices.push({inclusion: "optional", id: pin.pinId, pin, name: record.entry.customName ?? pin.metadata.name, privatePin: true,
                 detail: pin.metadata.detail, thumbnail: this.thumbnail(record)});
         }
         this.view.showEditorPins?.(choices);
     }
 
-    /** Select the exact layers reviewed and published. Omit workspace-only results
-     * after restoring the positions of unavailable layers so the order stays intact.
-     * @param {Object} snapshot Captured map with all available layers.
+    /** Select the exact layers reviewed and published, omitting workspace-only results.
+     * @param {Object} snapshot Captured publication or editor document in map order.
      * @param {Object[]} choices Selectable rows indexed into the captured map.
      * @param {string[]|undefined} selected Checked identities, or defaults for a headless client.
      * @param {Object} visitorControls Visitor options submitted with this map.
@@ -1063,8 +1140,7 @@ export class SavedMapViewController {
         const layers = snapshot.layers.flatMap((layer, index) => {
             if (isWorkspaceOnlyResult(layer)) return [];
             const row = rows.get(index);
-            // A private copy that failed to open has no checkbox authorizing publication.
-            if (!row) return layer.pinId && !this.editPublishedMap ? [] : [layer];
+            if (!row) return [layer];
             if (!(selected?.includes(row.id) ?? !row.privatePin)) return [];
             return [row.privatePin ? {...layer, visible: true} : layer];
         });
@@ -1072,33 +1148,54 @@ export class SavedMapViewController {
     }
 
     /**
-     * Capture layer identifiers and map appearance in drawing order.
+     * Capture layer identifiers and map appearance in drawing order. Personal snapshots
+     * retain an unavailable background preference. Publications use the displayed background.
+     * Recovery and direct edits keep unavailable sources. Publishing the current map to
+     * a new or existing link includes only layers that opened.
      * Every exported layer records whether its card is Catalog or Custom.
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
      * @param {Object} [options] Omit options for personal workspace storage or reset recovery.
-     * @param {Object[]} [options.choices] Collect publication rows for eligible rasters, including private pins for review.
+     * @param {{contents:PublicationLayer[], mode:"publish"|"edit", order?:EditorOrder}} [options.publication] Collect map contents in display order.
+     * Direct saves collect draft positions and keep unavailable layers. Publish map leaves them out.
      * @param {VisitorWorkspace|null} [options.visitor] Save only private additions to this shared map.
      * @return {Readonly<Object>} Validated portable map document.
      * @throws {Error} If a layer cannot be exported or the saved document is invalid.
      */
-    #snapshotCurrentView({choices, visitor = null} = {}) {
+    #snapshotCurrentView({publication, visitor = null} = {}) {
+        const contents = publication?.contents;
+        const publishing = publication?.mode === "publish";
+        const order = publication?.order;
         const records = this.mapLayers.retainedRecords;
         const retainedLayers = [];
         for (const record of records) {
             if (visitor?.publishedStyles.has(record.entry.key)) continue;
             const layer = this.#exportRetainedLayer(record);
             if (!layer || (visitor && !allowsVisitorLayer(layer, visitor.controls))) continue;
-            if (choices && layer.style?.kind === "raster" && !isWorkspaceOnlyResult(layer)) {
+            if (!publication && !visitor && record.workspaceBinding) layer.workspaceBinding = record.workspaceBinding;
+            const privateResult = contents && isWorkspaceOnlyResult(layer);
+            if (contents && layer.style?.kind === "raster" && !privateResult) {
                 const pin = this.pinForRecord(record);
                 const privatePin = Boolean(pin && !pin.shared);
                 const index = retainedLayers.length;
-                choices.push({id: pin?.pinId ?? "raster-" + index, index, privatePin, pin,
+                contents.push({inclusion: "optional", id: pin?.pinId ?? "raster-" + index, index, privatePin, pin,
                     name: record.entry.customName ?? pin?.metadata.name ?? record.entry.label,
                     detail: layer.uploadId ? "Private raster mask. Visitors can see the layer name and style but can’t open the file."
                         : pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
                     thumbnail: this.thumbnail(record)});
+            } else if (publishing) {
+                const drawing = layer.drawingLayerId ? "personal" : layer.sharedAnnotation ? "collaborative" : undefined;
+                const geometry = layer.style?.definition?.geometryKind;
+                contents.push({
+                    name: layer.customName ?? layer.resultName ?? record.entry.label,
+                    inclusion: privateResult ? "excluded" : "automatic",
+                    detail: drawing ? "Drawing" : layer.style.kind === "raster" ? "Raster" :
+                        ({point: "Points", line: "Lines", polygon: "Polygons"}[geometry] ?? "Vector"),
+                    hidden: !layer.visible, drawing,
+                    privateFile: layer.uploadId ? "upload" : layer.runArtifact && !privateResult ? "result" : undefined,
+                });
             }
+            order?.keys.push(record.entry.key);
             retainedLayers.push(layer);
         }
         if (visitor) {
@@ -1107,15 +1204,26 @@ export class SavedMapViewController {
             }
             return this.#createLayerDocument(retainedLayers);
         }
+        const unavailable = publishing ? [] : this.unavailableLayers;
         const sourceOrigins = new Set(retainedLayers.some(layer => layer.pinId || layer.uploadId || layer.runArtifact || layer.sharedAnnotation || layer.drawingLayerId) ? [this.viewerOrigin] : []);
-        for (const entry of this.unavailableLayers) {
+        for (const entry of unavailable) {
             if (entry.layer.pinId || entry.layer.uploadId || entry.layer.runArtifact || entry.layer.drawingLayerId) sourceOrigins.add(entry.origin);
         }
         if (sourceOrigins.size > 1) throw new Error("This map includes layers linked to different EOLab sites. Open Unavailable layers and remove those saved layers, or remove this site's linked layers before saving.");
-        for (const entry of this.unavailableLayers) {
-            const index = Math.min(entry.index, retainedLayers.length);
-            for (const row of choices ?? []) if (row.index >= index) row.index++;
-            retainedLayers.splice(index, 0, structuredClone(entry.layer));
+        const removedBefore = [0];
+        if (order && unavailable.length) {
+            const present = new Set(order.keys);
+            for (const key of this.editorLayerKeys) removedBefore.push(removedBefore.at(-1) + (present.has(key) ? 0 : 1));
+        }
+        for (const [i, entry] of unavailable.entries()) {
+            // Earlier unavailable rows count toward the draft index but have no loaded key.
+            const removed = order ? removedBefore[Math.min(entry.index - i, removedBefore.length - 1)] : 0;
+            const index = Math.min(entry.index - removed, retainedLayers.length);
+            order?.positions.set(entry, index);
+            for (const row of contents ?? []) if (row.index >= index) row.index++;
+            const layer = structuredClone(entry.layer);
+            if (publication) delete layer.workspaceBinding;
+            retainedLayers.splice(index, 0, layer);
         }
         return createSavedMapView({
             viewer: {
@@ -1124,10 +1232,10 @@ export class SavedMapViewController {
             },
             createdAt: this.clock().toISOString(),
             viewport: this.viewport.snapshot(),
-            basemap: this.basemap.snapshot(),
+            basemap: this.basemap.snapshot({preferred: !publication}),
             ...(this.mapLegend ? { mapLegend: this.mapLegend.snapshot() } : {}),
             layers: retainedLayers,
-        });
+        }, {privateWorkspace: !publication});
     }
 
     /**
@@ -1162,7 +1270,8 @@ export class SavedMapViewController {
      * Saved Custom presentation overrides the source owner's admission default.
      * Private uploads, saved drawings and shared layers must belong to this deployment; their
      * owners enforce browser access before returning a map key.
-     * Layers removed while other sources are loading stay out of the final order.
+     * Keep published positions for review. In the editor draft, skip layers
+     * that failed without recovery or were deliberately removed during loading.
      *
      * @param {Object} savedMapView Validated saved-map document.
      * @param {number} restoreGeneration Current restoration generation.
@@ -1172,7 +1281,8 @@ export class SavedMapViewController {
      * @param {VisitorWorkspace|null} [options.visitor] Record publisher keys separately from the visitor's top rows.
      * @param {(completed:number,names:string[])=>void} [options.onProgress] Report finished attempts and the names of layers being prepared.
      * @return {Promise<{loaded:number,total:number,details:string[]}|null>}
-     * Per-layer restoration report, or null after supersession.
+     * Per-layer restoration report, or null after supersession. A basemap-only warning
+     * stays beside the selector instead of opening a layer report.
      */
     async #restore(savedMapView, restoreGeneration, { privateStartup = false, preserveProtectedSources = false, visitor, onProgress } = {}) {
         /** @type {()=>boolean} Whether this map still owns its restore and progress. */
@@ -1260,8 +1370,10 @@ export class SavedMapViewController {
             this.#discardLayers(stagedLayers);
             throw error;
         }
+        this.editorLayerKeys = [];
         for (const [index, result] of preparations.entries()) {
             const key = result.key ?? result.staged?.record.entry.key;
+            if (key && this.editPublishedMap) this.editorLayerKeys.push(key);
             if (key && visitor && index >= visitor.addedCount) visitor.publishedStyles.set(key, null);
             if (key) this.mapLayers.setLegendIncluded(key, savedMapView.layers[index].legendIncluded !== false);
             if (result.key && Object.hasOwn(savedMapView.layers[index], "isCustom")) {
@@ -1271,23 +1383,43 @@ export class SavedMapViewController {
         if (!privateStartup) {
             this.mapLegend?.restore(savedMapView.mapLegend ?? { visible: true, collapsed: false });
         }
+        this.editorOmissions = [];
+        let skippedInDraft = 0;
         this.unavailableLayers = preparations.flatMap((result, index) => {
+            if (result.removed) {
+                if (this.editPublishedMap) skippedInDraft++;
+                return [];
+            }
+            if (result.key || result.staged) return [];
             const layer = savedMapView.layers[index];
             const keepSource = (privateStartup && layer.pinId) ||
                 (preserveProtectedSources && (layer.catalogItem || layer.temporalSource || layer.pinId));
             const added = visitor && index < visitor.addedCount;
-            return !result.key && !result.staged && !result.removed && (keepSource || (privateStartup && layer.catalogItem) || added || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId)
-                ? [{index, layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
-                    published: Boolean(visitor && !added)}] : [];
+            if (keepSource || (privateStartup && layer.catalogItem) || added || layer.calculatedFields?.length || layer.runArtifact || layer.drawingLayerId) {
+                return [{index: index - skippedInDraft, publishedIndex: this.editPublishedMap ? index : undefined,
+                    layer: structuredClone(layer), origin: added ? this.viewerOrigin : savedMapView.viewer.origin,
+                    published: Boolean(visitor && !added)}];
+            }
+            if (this.editPublishedMap) {
+                this.editorOmissions.push({index, label: unavailableLayerLabel(layer)});
+                skippedInDraft++;
+            }
+            return [];
         });
         this.view.setUnavailableLayerCount(this.unavailableLayers.length);
+        const details = [
+            ...(this.unavailableLayers.length ? ["Missing layers are still saved. Review or remove them under Unavailable layers."] : []),
+            ...preparations.map(({detail}) => detail).filter(detail => detail !== null),
+        ];
+        // A private startup can finish after the user chose a different background or retried successfully.
+        if (details.length && basemapWarning && this.basemap.snapshot({preferred: true}) === savedMapView.basemap &&
+            this.basemap.snapshot() !== savedMapView.basemap) {
+            details.unshift(basemapWarning);
+        }
         return {
             loaded: stagedLayers.length + preparations.filter(result => result.key).length,
             total: savedMapView.layers.length,
-            details: [...(basemapWarning ? [basemapWarning] : []),
-                ...(this.unavailableLayers.length ? ["Missing layers are still saved. Review or remove them under Unavailable layers."] : []), ...preparations
-                .map(({ detail }) => detail)
-                .filter((detail) => detail !== null)],
+            details,
         };
     }
 
@@ -1317,14 +1449,15 @@ export class SavedMapViewController {
      * @param {Object} savedLayer Validated portable layer definition.
      * @param {string} origin Original EOLab site for instance-local sources.
      * @param {()=>boolean} isCurrent Whether the restore still owns its result.
-     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} [options] Require an exact style for atomic additions or report an authorized name during startup.
-     * @return {Promise<{key?:string|null,staged:Object|null,detail:string|null}>} Detached view, attached source-owned key or failure detail.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void,existingKey?:string|null}} [options] Recheck a retained view, require an exact style or report an authorized name.
+     * @return {Promise<{key?:string|null,staged:Object|null,detail:string|null,refresh?:()=>void}>} Detached view, attached source-owned key or failure detail.
      */
     async #restoreLayer(savedLayer, origin, isCurrent, options = {}) {
         const spatial = savedLayer.filter?.rules?.some(rule => rule.operator === "intersects");
         const layer = spatial ? {...savedLayer, filter: waitingForPolygonLayer(savedLayer.filter)} : savedLayer;
         const result = await this.#openLayer(layer, origin, isCurrent, options);
-        if (!savedLayer.filterViewId && !spatial && !savedLayer.fieldFormats) return result;
+        if (result.staged && savedLayer.workspaceBinding) result.staged.record.workspaceBinding = savedLayer.workspaceBinding;
+        if (options.existingKey || (!savedLayer.filterViewId && !spatial && !savedLayer.fieldFormats)) return result;
         const record = result.staged?.record ?? (result.key ? this.mapLayers.getRecord(result.key) : null);
         if (record && savedLayer.filterViewId) record.filterViewId = savedLayer.filterViewId;
         if (record && spatial && savedLayer.filter.enabled) record.requestedSpatialFilter = savedLayer.filter;
@@ -1336,7 +1469,7 @@ export class SavedMapViewController {
      * @param {Object} layer Source and presentation ready to stage.
      * @param {string} origin Original EOLab site.
      * @param {()=>boolean} isCurrent Whether the caller still owns this restore.
-     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} options Style requirements and optional name feedback.
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void,existingKey?:string|null}} options Style requirements, optional name feedback and retained key.
      * @return {Promise<Object>} Staged or attached view, or the owner's error.
      */
     async #openLayer(layer, origin, isCurrent, options) {
@@ -1370,7 +1503,8 @@ export class SavedMapViewController {
             if (sourceLabel && origin !== this.viewerOrigin) {
                 throw new Error(`${sourceLabel} can only be opened on their original EOLab site.`);
             }
-            const restored = layer.pinId ? await restore(layer, isCurrent, options.onName) : await restore(layer, isCurrent);
+            const restored = await restore(layer, isCurrent, layer.pinId ? options.onName : options.existingKey);
+            if (restored?.refresh) return {key: restored.key, refresh: restored.refresh, staged: null, detail: null};
             return layer.drawingLayerId || layer.pinId
                 ? {staged: restored, detail: null}
                 : {key: restored, staged: null, detail: null};
@@ -1386,11 +1520,11 @@ export class SavedMapViewController {
      * Retain its explicit Catalog or Custom card presentation independently of its row key.
      *
      * @param {Object} layer Validated saved-layer document.
-     * @param {{strictStyle?:boolean,onName?:(name:string)=>void}} [options] Report the Catalog title during loading or require exact styling.
-     * @return {Promise<{staged:Object|null,detail:string|null}>} Detached layer and
+     * @param {{strictStyle?:boolean,onName?:(name:string)=>void,existingKey?:string|null}} [options] Report the title, require exact styling or verify continued access.
+     * @return {Promise<{key?:string,staged:Object|null,detail:string|null}>} Retained key or detached layer and
      * ordered user-facing outcome, or a failure detail without a layer.
      */
-    async #prepareLayer(layer, {strictStyle = false, onName} = {}) {
+    async #prepareLayer(layer, {strictStyle = false, onName, existingKey} = {}) {
         const identityLabel = layer.customName ?? `${layer.catalogItem.collection}/${layer.catalogItem.id}`;
         let staged = null;
         try {
@@ -1401,6 +1535,7 @@ export class SavedMapViewController {
             const preparedItem = await this.catalogVisualization.prepare(
                 catalogItem
             );
+            if (existingKey) return {key: existingKey, staged: null, detail: null};
             const deferRendering = this.namedMapSlug !== null && !layer.visible &&
                 !layer.calculatedFields?.length && !layer.filter?.rules?.length && !layer.filter?.featureIds;
             const restoreVisibleStyle = layer.visible && !layer.calculatedFields?.length && layer.style.kind === "vector";

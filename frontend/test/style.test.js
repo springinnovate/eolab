@@ -39,14 +39,26 @@ test("controls retain distinct interactive and accessibility states", () => {
   );
 });
 
+test("returning from dataset details measures the final AskEO line wrapping even with reduced motion", () => {
+  const reader = readFileSync(new URL("../src/ask-panel.css", import.meta.url), "utf8");
+  // The workbench's reduced-motion rule sets a nonzero duration on every element.
+  // Even one frame of changing padding can move a citation after focus returns.
+  const rules = [...reader.matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+  for (const selector of ["#ask-transcript", "#ask-transcript .ask-prompt"]) {
+    assert.ok(rules.some(([, selectors, declarations]) =>
+      selectors.split(",").some(name => name.trim() === selector) &&
+      /transition-property:\s*none\b/.test(declarations)), selector);
+  }
+});
+
 test("catalog rows can shrink while their action buttons wrap at compact widths", () => {
   assert.match(STYLESHEET, /\.catalog-result\s*\{[^}]*min-width:\s*0;/s);
   assert.match(STYLESHEET, /\.catalog-result-actions\s*\{[^}]*flex-wrap:\s*wrap;/s);
 });
 
-test("a long polygon layer name leaves the histogram Change action on one line", () => {
-  const change = STYLESHEET.match(/#histogram-layer-summary > span:last-child\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.match(change, /white-space:\s*nowrap;/);
+test("the polygon dropdown shrinks within the inspector and long filter summaries wrap", () => {
+  assert.match(STYLESHEET, /#histogram-area-picker select\s*\{[^}]*min-width:\s*0;/);
+  assert.match(STYLESHEET, /#histogram-area-picker small\s*\{[^}]*overflow-wrap:\s*anywhere;/);
 });
 
 test("map overlays and inspection surfaces retain contrast contracts", () => {

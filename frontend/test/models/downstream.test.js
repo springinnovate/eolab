@@ -54,8 +54,8 @@ test("model-configured hydrology has no setup control or eligibility request", a
     assert.equal(h.view.setup.hydrology, undefined);
     assert.equal(h.view.setup.fields.children.some(node => node.className === "models-hydrology"), false);
     await chooseInputs(h);
-    const {fields, label} = h.view.setup;
-    const names = fields.children.at(-2), supporting = names.querySelector("details");
+    const {names: {previews: names}, label} = h.view.setup;
+    const supporting = names.querySelector("details");
     assert.equal(Boolean(supporting.open), false);
     supporting.open = true;
     label.value = "Tawau pilot";
@@ -109,6 +109,54 @@ test("raster masks have positive-cell semantics, do not follow map clicks, and r
     assert.equal(h.view.setup.run.disabled, false);
     const uploaded = captureModelSubmission(h.controller.state.draft, "a".repeat(32));
     assert.deepEqual(uploaded.inputs.start, {kind: "raster", source: {kind: "uploadedRaster", uploadId: upload.uploadId}});
+    const north = {...upload, sourceName: "Mask", label: "North", visible: true};
+    const south = {...north, uploadId: "17cee041-199c-4096-baf5-e7ed564c2cb3", label: "South"};
+    const start = h.view.setup.inputs.start;
+    h.context.rasters.splice(1, 1, north, {...north, label: "North outline", visible: false}, south, {...south, label: "South outline"});
+    h.controller.refreshMapLayers();
+    const masks = start.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"));
+    assert.equal(masks.length, 2);
+    assert.equal(masks[0].textContent, "North, North outline · Mask (2) · Raster mask");
+    assert.equal(masks[1].textContent, "South, South outline · Mask (1) · Raster mask");
+    const values = h.view.setup.inputs.people.source;
+    assert.deepEqual(values.querySelectorAll("option").filter(option => option.parentElement.label === "Your uploads")
+        .map(option => option.textContent), ["North, North outline · Mask (2)", "South, South outline · Mask (1)"]);
+    start.source.value = masks[1].value;
+    start.source.dispatchEvent(new Event("change"));
+    assert.equal(captureModelSubmission(h.controller.state.draft, "south").inputs.start.source.uploadId, south.uploadId);
+    start.source.value = masks[0].value;
+    start.source.dispatchEvent(new Event("change"));
+    assert.equal(start.rasterReason.textContent, "Mask (2) · 2 on map · 1 visible · North, North outline");
+    assert.ok(start.source.getAttribute("aria-describedby").split(" ").includes(start.rasterReason.id));
+    start.source.focus();
+    north.visible = false;
+    h.context.rasters.reverse();
+    h.controller.refreshMapLayers();
+    assert.equal(h.doc.activeElement, start.source);
+    assert.equal(start.source.value, masks[0].value);
+    assert.equal(start.rasterReason.textContent, "Mask (2) · 2 on map · 0 visible · North, North outline");
+    assert.ok(values.querySelectorAll("option").some(option => option.textContent === "North, North outline · Mask (2) (hidden on map)"));
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "hidden-mask").inputs, uploaded.inputs);
+    h.context.rasters.reverse();
+    h.context.rasters.splice(1, 4, {...north, label: "Mask", visible: true}, {...north, label: "Coast"},
+        {...south, label: "Coast · Mask"});
+    h.controller.refreshMapLayers();
+    assert.deepEqual(values.querySelectorAll("option").filter(option => option.parentElement.label === "Your uploads")
+        .map(option => option.textContent), ["Coast · Mask", "“Coast · Mask”"]);
+    assert.deepEqual(start.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"))
+        .map(option => option.textContent), ["Coast · Mask · Raster mask", "“Coast · Mask” · Raster mask"]);
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "literal-name").inputs, uploaded.inputs);
+    h.context.rasters.splice(1, 3,
+        {...north, label: "Basin 1, Basin 2", visible: true}, {...north, label: "Basin 3", visible: true},
+        {...south, label: "Basin 1"}, {...south, label: "Basin 2, Basin 3"});
+    h.controller.refreshMapLayers();
+    const basins = start.source.querySelectorAll("option").filter(option => option.textContent.includes("Raster mask"));
+    assert.deepEqual(basins.map(option => option.textContent), [
+        "“Basin 1, Basin 2”, Basin 3 · Mask (2) · Raster mask",
+        "Basin 1, “Basin 2, Basin 3” · Mask (1) · Raster mask",
+    ]);
+    assert.equal(start.rasterReason.textContent, "Mask (2) · 2 on map · 2 visible · “Basin 1, Basin 2”, Basin 3");
+    assert.deepEqual(captureModelSubmission(h.controller.state.draft, "basin-mask").inputs, uploaded.inputs);
     h.controller.state.invocation = {model: downstreamModel, inputs: uploaded.inputs, parameters: uploaded.parameters, label: uploaded.label};
     await h.controller.duplicateRun();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "b".repeat(32)).inputs, uploaded.inputs);
@@ -121,6 +169,11 @@ test("raster masks have positive-cell semantics, do not follow map clicks, and r
     assert.match(h.view.setup.inputs.start.maskHint.textContent, /valid cells greater than zero/);
     h.context.area = {kind: "selectedArea", selectedBounds: {west: 0, east: 1, south: 0, north: 1}}; h.controller.refreshMapArea();
     assert.deepEqual(captureModelSubmission(h.controller.state.draft, "b".repeat(32)).inputs, body.inputs);
+    Object.assign(h.context.rasters.at(-1), {available: false, analysisRestriction: "Access key required for analysis"});
+    h.controller.refreshMapLayers();
+    assert.match(h.view.setup.inputs.start.rasterReason.textContent, /Access key required/);
+    assert.equal(h.view.setup.run.disabled, true);
+    assert.throws(() => captureModelSubmission(h.controller.state.draft, "restricted-mask"), /Access key required/);
     h.context.rasters.pop(); h.controller.refreshMapLayers();
     assert.equal(h.view.setup.run.disabled, true);
     assert.throws(() => captureModelSubmission(h.controller.state.draft, "c".repeat(32)), /Choose a raster/);
