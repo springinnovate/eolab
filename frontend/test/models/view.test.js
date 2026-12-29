@@ -413,7 +413,13 @@ test("a combined area and separate polygons have distinct examples and respect t
 
     h.state.page = "setup"; h.view.render(h.state);
     const {fields, label} = h.view.setup;
-    const [description, comparison] = fields.querySelectorAll("details");
+    const [guide, description, comparison] = fields.querySelectorAll("details");
+    assert.equal(guide.querySelector("summary").textContent, "Tool guide");
+    assert.equal(Boolean(guide.open), false);
+    assert.match(fields.querySelector("p").textContent, /[Cc]ombine.*polygons.*one value/);
+    assert.equal(h.view.elements["setup-heading"].querySelector("use").getAttribute("href"),
+        choices[0].querySelector("use").getAttribute("href"));
+    guide.open = true;
     assert.equal(description.querySelector("p").textContent, combined.description);
     assert.match(fields.querySelector("figcaption").textContent, /12, 18 and 12.*42/);
     assert.equal(comparison.hidden, false);
@@ -421,6 +427,7 @@ test("a combined area and separate polygons have distinct examples and respect t
     comparison.open = true;
     h.state.library = [combined]; h.view.render(h.state);
     assert.equal(comparison.hidden, true);
+    assert.equal(guide.open, true);
     assert.equal(h.doc.activeElement, label);
     assert.equal(h.view.setup.fields, fields);
     assert.equal(h.view.elements["library-count"].hidden, true);
@@ -450,6 +457,7 @@ test("tool rows describe their task and the description remains searchable and v
     h.state.page = "setup"; h.view.render(h.state);
     assert.equal(h.view.elements.setup.hidden, false);
     assert.equal(h.view.setup.fields.children[0].textContent, recipe.description);
+    assert.equal(h.view.elements["setup-heading"].querySelector("svg"), null, "another version has no borrowed artwork");
 });
 
 test("run renewal and deletion have explicit scope, confirmation and busy feedback", () => {
@@ -913,6 +921,34 @@ test("clip setup shows supported areas and no summary formula", () => {
     h.state.draft = createModelDraft(installed, {rasters: [raster], area}, "installed-clip");
     h.view.render(h.state);
     assert.match(h.view.setup.introduction.root.querySelector("p").textContent, /visible map area, a sampling box or selected polygons/);
+    const {fields, names, run} = h.view.setup;
+    assert.match(fields.querySelector("p").textContent, /GeoTIFF.*original pixel values and grid/);
+    assert.deepEqual(fields.querySelectorAll("h3").filter(node => node.parentElement === fields)
+        .map(node => node.textContent), ["Inputs", "Output"]);
+    assert.equal(names.previews.querySelector("summary").textContent, "Output names and files");
+    assert.equal(Boolean(names.previews.open), false);
+    assert.equal(names.previews.contains(run), false);
+    assert.equal(run.disabled, false);
+});
+
+test("water setups keep scientific constraints and warnings outside the collapsed guide", () => {
+    const h = fixture();
+    const flow = {...model, id: "polygon-flow-area", title: "Upstream and downstream area"};
+    h.state.draft = createModelDraft(flow, {rasters: [raster], area}, "flow");
+    h.view.render(h.state);
+    assert.match(h.view.setup.fields.querySelector("p").textContent, /square cells.*excludes the starting cells/);
+    const storm = {...model, id: "outlet-storm-runoff", title: "Compare storm runoff upstream of a selected outlet"};
+    h.state.draft = createModelDraft(storm, {rasters: [raster], area}, "storm");
+    h.view.render(h.state);
+    const {fields, run} = h.view.setup;
+    const caution = fields.querySelectorAll("p").find(node => node.textContent.includes("local gauges"));
+    assert.ok(caution && !caution.closest("details"));
+    assert.match(caution.textContent, /water that reaches the intake/);
+    assert.equal(fields.contains(run), true);
+    assert.match(h.view.elements["setup-heading"].querySelector("use").getAttribute("href"), /#outlet-storm-runoff$/);
+    h.state.page = "runs";
+    h.view.render(h.state);
+    assert.equal(h.view.elements["setup-heading"].hidden, true);
 });
 
 test("clip results offer a GeoTIFF with dimensions and expire correctly", () => {

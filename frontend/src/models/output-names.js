@@ -109,7 +109,7 @@ function buildOutputPreviews(element, previews, model) {
  * @param {Pick<import("./model-setup.js").ModelSetupUi,"element"|"button">} ui Text-only setup controls.
  * @param {Object} model Installed recipe including resolved outputFiles from discovery.
  * @param {(label:string)=>void} onChange Update the shared draft name.
- * @return {{root:HTMLElement,input:HTMLInputElement,render:(draft:Object)=>boolean}} Setup section and a render callback reporting name validity.
+ * @return {{root:HTMLElement,input:HTMLInputElement,previews:HTMLDetailsElement,render:(draft:Object)=>boolean}} Name editor, file disclosure and validation for one setup.
  */
 export function buildOutputNames({element, button}, model, onChange) {
     const root = element("section", "", "models-output-names");
@@ -133,10 +133,10 @@ export function buildOutputNames({element, button}, model, onChange) {
     const error = element("p", "", "models-error");
     error.id = "models-run-name-error"; error.setAttribute("role", "alert");
     input.setAttribute("aria-describedby", hint.id + " " + error.id);
-    const previews = element(calculator ? "details" : "div", "", "models-output-previews");
-    if (calculator) previews.append(element("summary", "Map layer and files"));
+    const previews = element("details", "", "models-output-previews");
+    previews.append(element("summary", calculator ? "Map layer and files" : "Output names and files"));
     const updatePreviews = buildOutputPreviews(element, previews, model);
-    root.append(header, input, error, hint, previews);
+    root.append(header, input, error, hint);
 
     /** Show validation feedback while typing and preserve the caret on other edits.
      * @param {Object} draft Current setup with its editable name and inputs.
@@ -155,5 +155,5 @@ export function buildOutputNames({element, button}, model, onChange) {
         updatePreviews(name, draft);
         return true;
     }
-    return {root, input, render};
+    return {root, input, previews, render};
 }
