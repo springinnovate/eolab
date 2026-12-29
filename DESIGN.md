@@ -201,6 +201,9 @@ the map and stack throughout the investigation.
 In **Map layers**, keep the current marker, selected row treatment and
 keyboard focus ring distinguishable when all three coincide. A selection
 can span rows while a histogram stays on a different, current raster.
+Shade every selected row. Show checkmarks beside selected layer names
+only when two or more layers are selected. Keep the right edge for
+the layer being inspected, whether or not it is selected.
 Use the existing footer for a counted **Remove** command. Keep **Show all**
 and **Hide all** scoped to the whole stack. Retain individual removal in
 **More actions** and omit a permanent × on desktop rows. Use one compact
