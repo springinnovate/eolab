@@ -57,7 +57,7 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         '#clear-lasso-selection':clear,'#resume-lasso-mode':resume,'#lasso-filter-context':filterContext,'#draw-another-lasso':new Control()};
     for (const id of ['layer-name','layer-icon','layer-palette','instruction','rule','count','report','display-note',
         'replace','add','remove','undo','redo']) nodes['#lasso-' + id] = new Control();
-    for (const id of ['inspect-lasso-feature','zoom-lasso-selection','show-lasso-layer','clear-lasso-results']) nodes['#' + id] = new Control();
+    for (const id of ['inspect-lasso-feature','zoom-lasso-selection','show-lasso-layer','clear-lasso-results','show-lasso-selection']) nodes['#' + id] = new Control();
     document.querySelector=selector=>nodes[selector];document.createElement=()=>new Control();
     const capture=new Set();container.setPointerCapture=id=>capture.add(id);container.hasPointerCapture=id=>capture.has(id);container.releasePointerCapture=id=>capture.delete(id);
     const attached = new Set();
@@ -76,16 +76,20 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         circleMarker: () => layer(),
     };
     let targets=[{key:'hidden-view',label:'Filtered sites',visible:false,filterSummary:'kind matches forest',selection:{collectionId:'vectors',itemId:'sites',assetKey:'data',layerName:'sites',filter:{enabled:true,match:'any',rules:[{field:'kind',operator:'eq',value:'forest'}]}}}];
-    const actions=[], inspectionRequests=[];
+    const actions=[], inspectionRequests=[], activations=[], markers=[];
+    let currentLayerKey = null;
     const tools=new MapInteractionTools({documentContext:document,map,leaflet,getTargets:()=>targets,
         availability,onActionsChange:active=>actions.push(active),onClearSelection:()=>{},
-        layerKey:()=>null,onLassoTarget(){},navigateSelection(){},showLayer(){},inspectFeature(){},
+        getCurrentLayerKey:()=>currentLayerKey, getSelectedLassoKey:()=>tools.display?.key,
+        onActivateLasso:target=>activations.push(target.key),
+        layerKey:()=>null,onLassoTarget:(key,counts)=>markers.push({key,counts}),navigateSelection(){},showLayer(){},inspectFeature(){},
         onModeRequested:mode=>{ inspectionRequests.push(mode); return onModeRequested?.(mode); },
         selectFeatures:async(target,area,signal,operation)=>{
             const result=await selectFeatures(target.selection,area,signal,operation);
             if (!signal.aborted) tools.setSelectionDisplay({key:target.key,polygon:area,geometry:result.geometry,count:result.matched,label:target.label});
         }});
-    return {tools,select,status,clear,lassoPage,resume,modeStatus,filterContext,directoryButtons,inspectionRequests,container,document,map,layers,attached,actions,setTargets:next=>{targets=next;},getTargets:()=>targets};
+    return {tools,select,status,clear,lassoPage,resume,modeStatus,filterContext,directoryButtons,inspectionRequests,container,document,map,layers,attached,actions,setTargets:next=>{targets=next;},getTargets:()=>targets,
+        modeButtons, activations, markers, setCurrent:key=>{currentLayerKey=key;}};
 }
 
 /** Return one primary pointer event in the fake map's screen coordinates.
@@ -213,7 +217,8 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     const h=fixture();
     assert.equal(h.tools.mode,'pixel');assert.equal(h.resume.hidden,false);
     h.tools.restoreMode('lasso');assert.equal(h.map.dragEnabled,false);assert.equal(h.resume.hidden,true);
-    assert.equal(h.modeStatus.hidden, true);
+    assert.equal(h.modeStatus.hidden, false);
+    assert.match(h.modeStatus.textContent, /Lasso · Filtered sites · Replace/);
     assert.match(h.filterContext.textContent, /kind matches forest/);
     assert.deepEqual(h.actions.at(-1),{rasterValues:false,featurePicking:false,histogramBox:false});
     h.tools.setEditing(true);assert.equal(h.map.dragEnabled,true);
@@ -236,7 +241,7 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.match(h.modeStatus.textContent, /Click to sample/);
     assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:true});
     assert.equal(h.tools.requestMode('lasso'), true);
-    assert.equal(h.modeStatus.textContent, '', 'Lasso supplies its own instructions and disables panning');
+    assert.match(h.modeStatus.textContent, /Lasso · Filtered sites .*Esc to pan/);
     assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
     assert.ok(pan, 'A person can leave lasso for Pan from Choose a tool');
@@ -252,6 +257,52 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.equal(h.map.dragEnabled,true);
     assert.deepEqual(h.actions.at(-1),{rasterValues:true,featurePicking:true,histogramBox:false});
     h.tools.dispose();
+});
+
+test('toolbar, layer names, dropdown and the next stroke use the same copy without clearing a set', async () => {
+    const h = fixture();
+    const sites = {...h.getTargets()[0], visible:true, geometryKind:'point'};
+    const basins = {...sites, key:'basins', label:'River basins', geometryKind:'polygon'};
+    h.setTargets([sites, basins]);
+    h.setCurrent(basins.key);
+    h.tools.refresh();
+    const lasso = h.modeButtons.filter(button => button.dataset.taskMode === 'lasso');
+    assert.equal(lasso.length, 2);
+    lasso[0].dispatchEvent(new Event('click'));
+    assert.equal(h.select.value, basins.key);
+    assert.equal(h.markers.at(-1).key, basins.key);
+    assert.ok(lasso.every(button => button.attributes['aria-pressed'] === 'true'));
+    h.document.querySelector('#lasso-add').dispatchEvent(new Event('click'));
+    assert.match(h.modeStatus.textContent, /River basins · Add/);
+    h.tools.followCurrentLayer(sites.key);
+    assert.equal(h.select.value, sites.key);
+    assert.match(h.modeStatus.textContent, /Filtered sites · Replace/);
+    await h.tools.select(sites, polygon);
+    h.tools.setLassoNavigation({lassoCounts:{[sites.key]:2}});
+    h.tools.beginStroke(pointer(1,1));
+    h.select.value = basins.key;
+    h.select.dispatchEvent(new Event('change'));
+    assert.equal(h.tools.stroke, null);
+    assert.equal(h.markers.at(-1).key, basins.key);
+    assert.equal(h.markers.at(-1).counts.get(sites.key), '2 points selected');
+    assert.equal(h.document.querySelector('#show-lasso-selection').hidden, true);
+    h.tools.followCurrentLayer(sites.key);
+    assert.equal(h.document.querySelector('#show-lasso-selection').hidden, false);
+    assert.deepEqual(h.activations, [basins.key, sites.key, basins.key, sites.key]);
+    h.tools.followCurrentLayer('raster');
+    assert.equal(h.select.value, '');
+    assert.equal(h.markers.at(-1).key, null);
+    assert.match(h.modeStatus.textContent, /Choose a vector layer/);
+    assert.equal(h.document.querySelector('#show-lasso-selection').hidden, true);
+    assert.equal(h.document.querySelector('#lasso-layer-name').textContent, 'Choose a vector layer');
+    h.tools.beginStroke(pointer(1,1));
+    assert.equal(h.tools.stroke, null, 'A raster cannot redirect the gesture to the previous vector');
+    h.tools.followCurrentLayer(basins.key);
+    h.tools.requestMode('pan');
+    h.tools.followCurrentLayer(sites.key);
+    assert.equal(h.select.value, basins.key, 'Outside Lasso, browsing layers leaves the selection alone');
+    h.tools.setAvailability(resolveVisitorControls({version:1,choices:{inspectAndSelect:false}}));
+    assert.ok(lasso.every(button => button.hidden && button.disabled));
 });
 
 test('lasso starts on a visible layer and respects an explicit hidden choice during refresh', () => {

@@ -135,6 +135,8 @@ test("compact header owns branding and actions while alerts stay outside hidden 
         assert.match(header.source, new RegExp(`id="${id}"`));
     }
     assert.match(header.source, /class="panel-identity"/);
+    assert.match(header.source, /data-task-mode="lasso"[^>]+aria-label="Lasso features \(3\)"/,
+        "The toolbar offers the same Lasso mode as the tool directory and shortcut 3");
     assert.match(header.source, /<a id="app-title-hat"[^>]*href="https:\/\/isitchristmas\.com\/"/);
     const hat = requireElementRange("app-title-hat");
     assert.match(hat.source, /target="_blank" rel="noopener noreferrer"/);
@@ -823,9 +825,11 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
     assert.deepEqual(duplicateIdentifiers, []);
 });
 
-test("compact Map layers keeps Lasso actions and visitor changes visible without expanding source details", () => {
+test("compact Map layers keeps Lasso counts and visitor changes visible without expanding source details", () => {
     const closedRows = STYLESHEET.match(/\.raster-layer-row:not\(:has\(\.map-layer-details:not\(\[hidden\]\)\)\)[^}]*}/)?.[0];
-    assert.match(closedRows, /\.map-layer-kind:not\(\[data-lasso="active"\], \[data-lasso="available"\]\)/);
+    assert.match(closedRows, /\.map-layer-kind:not\(\.has-lasso-count\)/);
+    assert.match(STYLESHEET, /\.is-lasso-target \.raster-layer-name::after\s*\{[^}]*mask:/,
+        "The Lasso mark stays beside the layer name even when metadata is hidden");
     assert.match(closedRows, /\.map-layer-kind[^\n]*:not\(:has\(\.visitor-layer-change\)\)/,
         "Keep Added by you and Style changed visible while details are closed");
     assert.doesNotMatch(STYLESHEET, /\.visitor-layer-change\s*>\s*span\s*\{\s*display:\s*none/,

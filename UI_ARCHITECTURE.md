@@ -71,7 +71,7 @@ an input or activate a tool.
 | Interaction | Required change | Must remain unchanged |
 | --- | --- | --- |
 | Focus or expand a row | Focus or disclosure only | Current object, inspection and membership |
-| Activate a layer name without modifiers | Make that copy current and select it alone. Update only an open inspector that follows compatible layers. | Open and hidden panels, active tool, gesture, visibility, feature selection and analysis inputs |
+| Activate a layer name without modifiers | Make that copy current and select it alone. Update a compatible open inspector. While Lasso is active, change its target and cancel any unfinished stroke on the previous copy. | Open and hidden panels, active tool, visibility, completed feature sets and analysis inputs |
 | Modify layer selection | Change membership and focus the endpoint. | Current copy, histogram and comparison subjects, style target, map, feature selection and calculation inputs |
 | Open actions on another row | Bind the menu to that row | Current object, inspection, edits, geometry and gesture |
 | Toggle visibility or reorder | Update that copy's display or position and any declared live inputs | Map membership, explicit inclusion, selection and source rights |
@@ -86,6 +86,18 @@ an input or activate a tool.
 panel. With focus on a name, Up and Down make the adjacent copy current
 under the same rule. This applies to every raster, vector and drawing,
 including uploaded layers and calculation results.
+
+**Lasso features.** While Lasso is active, the layer name, Up and Down
+and the Lasso picker address the same map copy. A raster has no Lasso
+target. Wait for a vector layer or drawing before accepting a stroke.
+Choosing another copy in the picker releases the single selection made
+by plain activation. Preserve explicit Ctrl, Cmd and Shift selections
+for removal, even when only one member remains.
+
+Cancel pending reads on a target change. Restore the chosen copy's
+completed set for the same source and filter from the shared 20-entry
+history. Switching copies adds no entry. Undo, Redo and Clear selection
+apply only to that copy. Keep captured samples and drafts unchanged.
 
 **Layer details.** The header button opens the current copy. From
 **More actions**, open that row's copy without changing the current layer

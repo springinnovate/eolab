@@ -700,6 +700,7 @@ test("renaming Lasso layers refreshes active and restored status without another
       await h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
     }
     const completedReads = reads;
+    assert.equal(h.selectionHistory.canUndoLasso, false, "A different copy's Lasso is not the prior edit on this layer");
     h.controller.setDetailsActive(true);
     original.label = h.targets[0].label = "Renamed parcels";
     h.controller.syncVisibleLayers();
@@ -877,6 +878,11 @@ test("empty and failed Lasso replacements never leave stale attributes in plots"
   outcome = 503;
   await assert.rejects(select(), /Draw the area again/);
   assert.equal(h.displays.at(-1), null, "A later retry cannot revive a selection that expired");
+  h.controller.activateLasso(h.selectionTargets[0]);
+  assert.equal(h.displays.at(-1).count, 0);
+  await assert.rejects(select(), /Draw the area again/);
+  assert.equal(h.sampleChanges.at(-1).observations.length, 0, "Returning to a blank copy must not restore expired data");
+  assert.deepEqual(h.selectionHistory.lassoCounts, {});
   for (const failure of [403, 404, 409, 422]) {
     outcome = "ready";
     await select();
@@ -919,6 +925,182 @@ test("Lasso history distinguishes empty views and exact native membership within
     assert.deepEqual(h.sampleChanges.at(-1).observations.map(row => row.featureId), ["1", lastId]);
   }
   assert.equal(h.selectionNavigation.at(-1).canPrevious, false);
+});
+
+test("Lasso switches restore each copy's own selection, undo and redo without editing history", async t => {
+  const big = "9007199254740993";
+  const batches = [["1", big], ["3"], ["4"], ["5"], ["6"]];
+  const h = createFixture(async () => {
+    const ids = batches.shift();
+    return Response.json({matched: ids.length, featureIds: ids,
+      features: ids.map(id => ({id, properties: {name: id}})),
+      geometry: {type: "FeatureCollection", features: ids.map(id => ({type: "Feature", id,
+        properties: {}, geometry: lassoPolygon}))}});
+  });
+  t.after(() => h.controller.destroy());
+  const original = h.selectionTargets[0];
+  const copy = {...original, key: "view-2"};
+  h.selectionTargets.push(copy);
+  const signal = new AbortController().signal;
+  /** Apply the next batch of native IDs to one copy.
+   * @param {{key:string, label:string, selection:Object, visible:boolean}} target Retained map layer.
+   * @param {"add"|"replace"} [operation] Membership change requested by this stroke.
+   * @return {Promise<void>} Resolves once the display and analysis sample have updated.
+   */
+  const pick = (target, operation) => h.controller.inspectSelection(target, lassoPolygon, signal, operation);
+  h.controller.activateLasso(original);
+  assert.equal(h.selectionHistory.entries.length, 0);
+  await pick(original);
+  const first = h.selectionHistory.currentId;
+  h.controller.showResult(1);
+  const sample = h.sampleChanges.at(-1);
+  const firstHistory = h.selectionHistory.entries;
+  h.controller.activateLasso(copy);
+  assert.deepEqual(h.selectionHistory.entries, firstHistory);
+  assert.equal(h.selectionHistory.canUndoLasso, false);
+  assert.equal(h.displays.at(-1).count, 0);
+  assert.equal(h.displays.at(-1).key, copy.key);
+  assert.equal(h.sampleChanges.at(-1), sample);
+  assert.equal(h.controller.selectedLassoKey, original.key);
+  await pick(copy, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, ["3"]);
+  const second = h.selectionHistory.currentId;
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[original.key]: 2, [copy.key]: 1});
+  assert.ok(Object.isFrozen(h.selectionHistory.lassoCounts));
+  h.controller.navigateLasso("previous");
+  assert.equal(h.displays.at(-1).key, copy.key);
+  assert.equal(h.displays.at(-1).count, 0);
+  assert.equal(h.selectionHistory.canUndoLasso, false);
+  const before = h.selectionHistory.entries;
+  h.controller.activateLasso(original);
+  assert.equal(h.selectionHistory.currentId, first);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, big);
+  assert.deepEqual(h.displays.at(-1).geometry.features.map(f => f.id), ["1", big]);
+  assert.equal(h.selectionHistory.canRedoLasso, false);
+  h.controller.activateLasso(copy);
+  assert.deepEqual(h.selectionHistory.entries, before);
+  assert.equal(h.selectionHistory.canRedoLasso, true);
+  h.controller.navigateLasso("next");
+  assert.equal(h.selectionHistory.currentId, second);
+  h.controller.activateLasso(original);
+  await pick(original, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, ["1", big, "4"]);
+  h.controller.navigateLasso("previous");
+  assert.equal(h.selectionHistory.currentId, first);
+  h.controller.activateLasso(copy);
+  await pick(copy, "add");
+  assert.deepEqual(h.sampleChanges.at(-1).selection.filter.featureIds, ["3", "5"]);
+  h.controller.activateLasso(original);
+  assert.equal(h.selectionHistory.canRedoLasso, true, "Editing another copy preserves this copy's Redo");
+  await pick(original);
+  assert.equal(h.selectionHistory.canRedoLasso, false);
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[original.key]: 1, [copy.key]: 2});
+  h.controller.resetLasso(original);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.activateLasso(copy);
+  h.controller.navigateLasso("previous");
+  assert.equal(h.selectionHistory.currentId, second);
+  h.controller.activateLasso(original);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.navigateLasso("previous");
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "6");
+  h.controller.navigateSelection(second);
+  assert.equal(h.displays.at(-1).key, copy.key);
+  assert.equal(h.controller.selectedLassoKey, copy.key);
+  assert.equal(h.selectionHistory.canRedoLasso, true);
+  assert.equal(batches.length, 0);
+  original.label = h.targets[0].label = "Renamed original";
+  h.controller.syncVisibleLayers();
+  h.controller.activateLasso(original);
+  assert.equal(h.displays.at(-1).label, original.label);
+  assert.equal(h.currentObservationChanges.at(-1).layerLabel, original.label);
+  copy.selection = {...copy.selection, filter: {rules: [{field: "name", value: "5"}]}};
+  h.controller.syncVisibleLayers();
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[original.key]: 1});
+  h.controller.activateLasso(copy);
+  assert.equal(h.displays.at(-1).count, 0);
+  copy.label = "Filtered copy";
+  h.controller.syncVisibleLayers();
+  assert.equal(h.displays.at(-1).label, copy.label);
+  h.selectionTargets.shift();
+  h.controller.syncVisibleLayers();
+  assert.deepEqual(h.selectionHistory.lassoCounts, {});
+  assert.equal(h.controller.selectedLassoKey, null);
+  assert.equal(h.displays.at(-1).key, copy.key);
+});
+
+test("Lasso on a blank copy leaves the displayed click intact through cancellation", async t => {
+  let release;
+  const h = createFixture(async url => {
+    if (url.endsWith("/lasso")) return new Promise(resolve => {
+      release = () => resolve(Response.json({matched: 0, featureIds: [], features: [], geometry: null}));
+    });
+    return Response.json({type: "FeatureCollection", features: [
+      {type: "Feature", id: "parcels.1", properties: {rank: 1}, geometry: null},
+    ]});
+  });
+  t.after(() => h.controller.destroy());
+  await h.controller.inspect(inspectionEvent(12, 24));
+  const prior = h.sampleChanges.at(-1);
+  const click = h.selectionHistory.currentId;
+  const target = h.selectionTargets[0];
+  h.controller.activateLasso(target);
+  assert.equal(h.controller.selectedLassoKey, null);
+  assert.equal(h.sampleChanges.at(-1), prior);
+  const abort = new AbortController();
+  const reading = h.controller.inspectSelection(target, lassoPolygon, abort.signal);
+  abort.abort();
+  release();
+  await assert.rejects(reading, {name:"AbortError"});
+  assert.deepEqual(h.sampleChanges.at(-1).observations, prior.observations);
+  assert.equal(h.selectionHistory.currentId, click);
+  assert.equal(h.displays.at(-1).key, target.key);
+  assert.equal(h.displays.at(-1).count, 0);
+  assert.equal(h.selectionHistory.entries.length, 1);
+  const other = {...target, key: "second"};
+  h.selectionTargets.push(other);
+  const late = h.controller.inspectSelection(target, lassoPolygon, new AbortController().signal);
+  h.controller.activateLasso(other);
+  release();
+  await assert.rejects(late, {name:"AbortError"});
+  assert.equal(h.displays.at(-1).key, other.key);
+  assert.equal(h.selectionHistory.currentId, click);
+  assert.deepEqual(h.sampleChanges.at(-1).observations, prior.observations);
+});
+
+test("retained Lasso sets share the history limit and survive an unrelated filter sample", async t => {
+  let id = 0;
+  const h = createFixture(async () => {
+    const featureId = String(++id);
+    return Response.json({matched: 1, featureIds: [featureId], geometry: null,
+      features: [{id: featureId, properties: {rank: id}}]});
+  });
+  t.after(() => h.controller.destroy());
+  const first = h.selectionTargets[0];
+  const second = {...first, key: "copy"};
+  h.selectionTargets.push(second);
+  const signal = new AbortController().signal;
+  for (const target of [first, second]) {
+    h.controller.activateLasso(target);
+    await h.controller.inspectSelection(target, lassoPolygon, signal);
+  }
+  h.controller.activateLasso(first);
+  await h.controller.inspectSelection(first, null, signal);
+  const filter = h.selectionHistory.currentId;
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[first.key]: 1, [second.key]: 1});
+  h.controller.activateLasso(second);
+  assert.equal(h.currentObservationChanges.at(-1).featureId, "2");
+  h.controller.navigateSelection(filter);
+  assert.equal(h.sampleChanges.at(-1).method, "filter");
+  h.controller.activateLasso(first);
+  for (let i = 0; i < 21; ++i) await h.controller.inspectSelection(first, lassoPolygon, signal);
+  assert.equal(h.selectionHistory.entries.length, 20);
+  assert.deepEqual(h.selectionHistory.lassoCounts, {[first.key]: 1});
+  h.controller.activateLasso(second);
+  assert.equal(h.displays.at(-1).count, 0);
+  h.controller.clearSelection();
+  assert.deepEqual(h.selectionHistory.lassoCounts, {});
+  assert.equal(h.selectionHistory.entries.length, 0);
 });
 
 test("invalidated Lasso history keeps earlier and later selections on their own sides", async t => {

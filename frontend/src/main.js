@@ -790,10 +790,11 @@ async function initializeCatalog(
     const mapLayerStackView = new MapLayerStackView(document, {
         onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
+            mapInteractionTools?.followCurrentLayer(layer.key);
             if (heatMap?.active || layer.datasetKind !== "raster" || !visitorAvailability.histogramBox) return;
             if (histogramHeaders.has(activeSamplingTool) && !dimensions.checked) inspectRaster(layer);
         },
-        allowRemoval: !isSharedViewer, onLassoHere: key => mapInteractionTools.chooseLassoTarget(key),
+        allowRemoval: !isSharedViewer,
     });
     let rasterClips = null;
     let heatMap = null;
@@ -2900,10 +2901,13 @@ async function initializeCatalog(
         selectFeatures: (target, polygon, signal, operation) =>
             vectorFeatureInspector.inspectSelection(target, polygon, signal, operation),
         onClearSelection: target => vectorFeatureInspector.resetLasso(target),
-        onLassoTarget: (key, keys, count) => mapLayerStackView.setLassoTarget(key, keys, count),
+        getCurrentLayerKey: () => mapLayerStackView.currentLayerKey,
+        getSelectedLassoKey: () => vectorFeatureInspector.selectedLassoKey,
+        onActivateLasso: target => vectorFeatureInspector.activateLasso(target),
+        onLassoTarget: (key, counts) => mapLayerStackView.setLassoTarget(key, counts),
         layerKey: key => mapLayerStackView.layerPalette(key),
         showLayer: key => mapLayerController.setVisible(key, true),
-        navigateSelection: direction => vectorFeatureInspector.navigateSelection(direction),
+        navigateSelection: direction => vectorFeatureInspector.navigateLasso(direction),
         inspectFeature: id => vectorFeatureInspector.inspectLassoFeature(id),
         onActionsChange: actions => {
             mapPointerActions = actions;
