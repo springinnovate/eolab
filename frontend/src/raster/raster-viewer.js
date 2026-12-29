@@ -4925,12 +4925,12 @@ export function initializeRasterViewer(
     function temporalRaster(item, selection, available, starts, range) {
         const variable = item.properties["cube:variables"][selection.variable];
         const period = item.properties["eolab:time_labels"];
-        const nameParts = getTemporalNameParts(item, selection, starts?.[selection.time], range);
+        const {measurement, ...nameParts} = getTemporalNameParts(item, selection, starts?.[selection.time], range);
         return {
             source: {collectionId: item.collection, itemId: item.id, ...(selection.time ? selection : {})},
             intervalStart: starts?.[selection.time],
             observationPeriod: available ? observationPeriod(selection.time, selection.time, period, starts) : null,
-            nameParts,
+            nameParts, measurement,
             label: nameParts.sourceName + nameParts.nameSuffix,
             bbox: item.bbox,
             assets: {data: {"raster:bands": [{

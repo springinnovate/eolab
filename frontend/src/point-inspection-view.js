@@ -203,12 +203,34 @@ export class PointInspectionView {
             label.className = "point-source-label";
             value.className = "point-result-value";
             label.textContent = sample.label;
-            if (sample.state === "value") {
+            if (samples.length === 1 && sample.numberText !== undefined) {
+                const number = this.document.createElement("span");
+                number.className = "point-reading-number";
+                number.textContent = sample.numberText;
+                value.append(number);
+                if (sample.unit) {
+                    const unit = this.document.createElement("span");
+                    unit.className = "point-reading-unit";
+                    unit.textContent = sample.unit;
+                    value.append(" ", unit);
+                }
+            } else if (sample.state === "value") {
                 value.textContent = sample.displayValue;
             } else {
                 value.textContent = ({loading: "Reading…", nodata: "No data", outside: "Outside raster", error: sample.errorMessage || "Read failed"})[sample.state];
             }
-            row.append(label, value);
+            if (samples.length === 1 && sample.state === "value" && sample.measurement) {
+                const variable = this.document.createElement("strong"), period = this.document.createElement("span");
+                variable.className = "point-reading-variable";
+                variable.textContent = sample.measurement.variable;
+                period.textContent = sample.measurement.period;
+                const source = this.document.createElement("details"), summary = this.document.createElement("summary");
+                summary.textContent = "Source and variable";
+                source.append(summary, label);
+                row.append(variable, period, value, source);
+            } else {
+                row.append(label, value);
+            }
             return row;
         }));
     }
