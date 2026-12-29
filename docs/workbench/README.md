@@ -12,6 +12,31 @@ Filter [migration coverage](eolab-migration-coverage.csv) by **Primary stage** a
 
 Read **Checks and limits** alongside the status. A verified row covers the named task. Some verified workflows still use their existing presentation. For calculations, check the inputs, values and units before marking the row verified. Keep a row pending when the central task needs data, access or an end-to-end check. Record a blocking failure and the affected path even if another input succeeds.
 
+### Desktop review
+
+At [fbf8ea34](https://github.com/springinnovate/eolab/commit/fbf8ea344e763abbc770740bbf3761395f77d0b7) on `ui-refactor-1`, **128 of 128 application tasks** have representative checks across the revisions named in the CSV. The inventory records 37 redesigned tasks and 91 verified with their existing presentation. The separate load testbench X1.1 still needs an external run.
+
+| Task | Merged change | What to check |
+| --- | --- | --- |
+| D6.1 · [#2886](https://github.com/springinnovate/eolab/pull/2886) | Compare features | In a short window the first plot shows the observations and both axes together. |
+| H3.1 · [#2887](https://github.com/springinnovate/eolab/pull/2887) | Planning | Reloading an unchanged participant link reuses its parcel layer. Personal edits stay separate. |
+| F2.1 · [#2888](https://github.com/springinnovate/eolab/pull/2888) | Data tools | The diagram fits in the title bar and the first input is visible at 960 × 600. |
+| B1.5 · [#2891](https://github.com/springinnovate/eolab/pull/2891) | Map layers | A single selected layer has shading and a counted Remove action. Checkmarks identify a group. |
+
+**Lasso preview** · The Test build at [a86ee970](https://github.com/springinnovate/eolab/commit/a86ee970b19f636aafb1ea8f078731c965766588) also included [#2892](https://github.com/springinnovate/eolab/pull/2892). That PR was still open at this checkpoint. A3.3 and D2.1 retain the merged routes. In the preview, the toolbar, layer name and picker agreed on one target. Switching between 118 restoration points and 240 basins restored each selection without another read.
+
+### Remaining desktop work
+
+- **Planning** · Keep the parcel, intervention and Save together ([#2881](https://github.com/springinnovate/eolab/issues/2881)). Make a missed selection visible beside the control ([#2844](https://github.com/springinnovate/eolab/issues/2844)).
+- **Timeline and raster readings** · Keep playback compact and the variable visible ([#2879](https://github.com/springinnovate/eolab/issues/2879)). Keep exact numbers and units together in Inspect point and Raster statistics ([#2882](https://github.com/springinnovate/eolab/issues/2882)).
+- **Data tools** · After View runs, resume a long setup at the last editing position ([#2883](https://github.com/springinnovate/eolab/issues/2883)).
+- **Publish map** · Identify automatic inclusions and simplify visitor settings ([#2884](https://github.com/springinnovate/eolab/issues/2884)).
+- **Desktop layout** · Review compact spacing and controls in dialogs and complex tool panels ([#2885](https://github.com/springinnovate/eolab/issues/2885)).
+
+Track the ERA5 hourly date lookup ([#2845](https://github.com/springinnovate/eolab/issues/2845)) and the PostgreSQL cancellation test ([#2876](https://github.com/springinnovate/eolab/issues/2876)) separately. Neither changes the task count.
+
+### Stage 1–3 coverage
+
 On the [integrated workbench](https://github.com/springinnovate/eolab/commit/15c0d3f3e4da0adcc7c1241d9538c90508a8a2a6), **18 of 18 Stage 1 tasks**, **16 of 16 Stage 2 tasks** and **13 of 13 Stage 3 tasks** passed their representative checks.
 
 Both A5.2 access checks passed after [#2691](https://github.com/springinnovate/eolab/pull/2691) and [#2692](https://github.com/springinnovate/eolab/pull/2692). Revoking a key at the issuer and opening **Settings → Access keys** disabled **Run tool** and kept the draft. A protected GeoTIFF without a curated title appeared once under its filename, including after **Retry map**. These checks used temporary keys and simulated rendering.
@@ -73,7 +98,14 @@ For F2.4 and F2.10–F3.3, Chrome used controlled Catalog entries, real local ca
 | H3.1 · Open scenarios | Open a saved tool from a different browser. | The participant sees the latest definition. Only the owner can edit the tool. Scenarios stay private. |
 | H4.1 · Assign an intervention | With Inspect point active, click a parcel. Then choose Select parcel on map and click it again. | Only the second click selects the parcel. Saving uses the named scenario and exact parcel ID. Clearing a choice differs from choosing an intervention named Unassigned. |
 
-The inventory counts the checks on the named revisions. To reproduce the complete Stage 5 and 6 results on the migration branch, include the five code changes in the combined preview.
+The [Stage 5 and 6 integration](https://github.com/springinnovate/eolab/commit/34cde49c42763b6d44be824e3f40eb9a0bf2fbfd) includes all five changes from the preview.
+
+### Stage 7 and 8 review
+
+| Stage | Verified | Evidence and limits |
+| --- | --- | --- |
+| 7 · Saving, sharing, recovery and access | **16 of 16** | [#2861](https://github.com/springinnovate/eolab/pull/2861) covers layer links, visitor settings, local data, access and recovery from conflicting edits. Tests used disposable sessions and controlled services. |
+| 8 · Diagnostics and site administration | **8 of 8** | [#2875](https://github.com/springinnovate/eolab/pull/2875) adds six administration checks to the two diagnostics checks. Tests used isolated records and controlled Habitat responses. The checks left shared administrator credentials untouched and used no live Earth Engine jobs. |
 
 ## Review the production frontend
 
@@ -97,7 +129,7 @@ The initial end-to-end checks ran on `4c8b38b3` using isolated browser profiles 
 - **Appearance.** Log, Linear and Auto updated the vertical scale. Changing the palette kept matching enabled. Resizing from 300 to 580 km changed the stops from 386 / 505 / 624 to 276 / 504.5 / 733. After disabling matching, returning to 300 km kept the latter stops. The regression case checks that resampling preserves the expanded controls on that copy alone.
 - **Continuity and output.** In a 1440 × 900 session the resumed formula produced a 459 × 586 GeoTIFF. All 234,496 valid cells equalled twice the corresponding original cells. The outer grid includes NoData beyond the source and requested area. The result appeared above the inputs and in the run history.
 - **Vectors and persistence.** A GeoJSON upload mapped successfully. The downloaded GeoPackage contained four named polygons. At about 1.977° E, 1.977° N, two copies yielded two Northeast hits. Next, Previous, attributes and zoom were available. A reload restored both Catalog layers, the edited label and 99% opacity after opting into workspace memory. Reset followed by Undo restored both layers.
-- **Limits.** A valid single-band Byte mask uploaded but adding it to the map and retrying returned HTTP 502 at `POST /api/rendering/layers` on both the earlier site (`881fa5e9`) and the redesign. [PR #2580](https://github.com/springinnovate/eolab/pull/2580) subsequently fixed this failure. See A6.2 for the successful stored and new upload checks. The original comparison did not exercise live map publication, permission changes, administrator operations or destructive run management. Non-calculator model submissions, temporal inputs, data from different grids and full accessibility trials remain open.
+- **Limits.** A valid single-band Byte mask uploaded but adding it to the map and retrying returned HTTP 502 at `POST /api/rendering/layers` on both the earlier site (`881fa5e9`) and the redesign. [PR #2580](https://github.com/springinnovate/eolab/pull/2580) subsequently fixed this failure. See A6.2 for the successful stored and new upload checks. The original comparison did not exercise live map publication, permission changes, administrator operations or destructive run management. That comparison also omitted non-calculator model submissions, temporal inputs, data from different grids and full accessibility trials. See the checklist for later coverage.
 
 ### Chrome with replayed services
 
