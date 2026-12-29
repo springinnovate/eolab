@@ -298,8 +298,17 @@ test('toolbar, layer names, dropdown and the next stroke use the same copy witho
     assert.equal(h.document.querySelector('#lasso-layer-name').textContent, 'Choose a vector layer');
     h.tools.beginStroke(pointer(1,1));
     assert.equal(h.tools.stroke, null, 'A raster cannot redirect the gesture to the previous vector');
+    h.tools.followCurrentLayer(sites.key);
+    h.setTargets([basins]);
+    h.tools.refresh();
+    h.tools.setSelectionDisplay(null);
+    assert.equal(h.select.value, '');
+    assert.match(h.status.textContent, /Choose a vector layer/, 'Removing the target keeps the prompt after its results clear');
+    assert.equal(h.modeStatus.textContent, h.status.textContent);
     h.tools.followCurrentLayer(basins.key);
     assert.equal(h.document.querySelector('#lasso-result').hidden, false);
+    h.setTargets([sites, basins]);
+    h.tools.refresh();
     h.tools.requestMode('pan');
     h.tools.followCurrentLayer(sites.key);
     assert.equal(h.select.value, basins.key, 'Outside Lasso, browsing layers leaves the selection alone');

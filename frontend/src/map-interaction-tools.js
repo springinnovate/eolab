@@ -383,19 +383,14 @@ export class MapInteractionTools {
         this.layerSelect.value = target?.key ?? '';
         this.layerSelect.disabled = !active || !this.targets.length;
         this.filterContext.hidden = !target?.filtered;
-        const prompt = this.targets.length ? 'Choose a vector layer' : 'Add a vector layer';
-        this.controls['layer-name'].textContent = target?.label ?? prompt;
         this.controls['layer-icon'].setAttribute('d', LAYER_ICONS[target?.geometryKind] ?? LAYER_ICONS.polygon);
         const key = target && this.layerKey(target.key);
         this.controls['layer-palette'].replaceChildren(...(key ? [key] : []));
         this.filterContext.textContent = target ? 'Layer filter · ' + target.filterSummary : '';
-        if (active && source !== 'history' && (changed || source === 'enter')) {
-            if (!target) this.status.textContent = prompt + ' to use Lasso.';
-            else {
-                this.status.textContent = this.display?.key === target.key && this.selectionMessage
-                    ? this.selectionMessage : 'Release or cross your line to select. Esc cancels.';
-                this.onActivateLasso(target);
-            }
+        if (active && target && source !== 'history' && (changed || source === 'enter')) {
+            this.status.textContent = this.display?.key === target.key && this.selectionMessage
+                ? this.selectionMessage : 'Release or cross your line to select. Esc cancels.';
+            this.onActivateLasso(target);
         }
         this.#syncOutlineVisibility();
         this.#renderLasso();
@@ -444,6 +439,9 @@ export class MapInteractionTools {
         const current = target && target.key === this.display?.key ? this.display : null;
         const count = current?.count ?? 0;
         const active = this.mode === 'lasso' && !this.editing;
+        const prompt = this.targets.length ? 'Choose a vector layer' : 'Add a vector layer';
+        this.controls['layer-name'].textContent = target?.label ?? prompt;
+        if (active && !target) this.status.textContent = prompt + ' to use Lasso.';
         if (!count && this.operation === 'remove') this.operation = 'replace';
         const counts = new Map();
         if (active) {
@@ -670,7 +668,7 @@ export class MapInteractionTools {
         }
         this.selectionMessage = null;
         if (display === null) {
-            if (this.mode === 'lasso' && !this.stroke) this.status.textContent = 'Drag around the features you want to select.';
+            if (this.mode === 'lasso' && this.layerSelect.value && !this.stroke) this.status.textContent = 'Drag around the features you want to select.';
             this.#renderLasso();
             return;
         }
