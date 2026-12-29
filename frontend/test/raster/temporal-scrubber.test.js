@@ -20,9 +20,10 @@ function fixture(actions = {}, times = [...jan, ...may], period) {
     doc.defaultView.ResizeObserver = class { observe() {} disconnect() {} };
     const root = doc.createElement("section"), controls = {};
     const markup = readFileSync(new URL("../../index.html", import.meta.url), "utf8").split('id="temporal-scrubber"')[1].split("</section>")[0];
-    for (const [, tag, name] of markup.matchAll(/<(\w+)\b[^>]*data-timeline="([^"]+)"/g)) {
+    for (const [element, tag, name] of markup.matchAll(/<(\w+)\b[^>]*data-timeline="([^"]+)"[^>]*>/g)) {
         const node = doc.createElement(tag);
         node.dataset.timeline = name;
+        node.hidden = /\shidden\b/.test(element);
         if (tag === "select") Object.defineProperty(node, "options", {get: () => node.children});
         root.append(node);
         controls[name] = node;
@@ -527,12 +528,22 @@ test("annual totals show their covered years and navigate using exact interval-e
     const times = ["2025-01-01T00:00:00.000Z", "2027-01-01T00:00:00.000Z"];
     const {controls, widget, layer, calls, drawn} = fixture({}, times, "calendar_year");
     t.after(() => widget.destroy());
-    widget.setLayers([{...layer, timeline: {...layer.timeline, months: ["2024-12", "2026-12"]}}]);
+    const label = "Annual weather · Rain (total, 2024)";
+    widget.setLayers([{...layer, label, timeline: {...layer.timeline, name: "Annual weather", months: ["2024-12", "2026-12"]}}]);
     drawn(times[0]);
+    assert.equal(controls.layer.options[0].textContent, "Rain · Annual weather (total, 2024)");
+    assert.equal(controls.layer.title, label);
+    assert.equal(controls.settings.hidden, true);
+    controls.options.click();
+    assert.equal(controls.settings.hidden, false);
+    assert.equal(controls.options.getAttribute("aria-expanded"), "true");
+    assert.equal(controls.source.textContent, label);
     assert.equal(controls.onDate.textContent, "2024");
     assert.equal(controls.time.getAttribute("aria-valuetext"), "2024");
     assert.deepEqual(controls.ticks.children.map(node => node.textContent), ["2024", "2026"]);
     controls.jump.dispatchEvent(new Event("click"));
+    assert.equal(controls.settings.hidden, true);
+    assert.equal(controls.options.getAttribute("aria-expanded"), "false");
     assert.deepEqual(controls.year.children.map(node => node.value), ["2024", "2026"]);
     controls.year.value = "2026"; controls.year.dispatchEvent(new Event("change"));
     controls.apply.dispatchEvent(new Event("click"));
@@ -658,6 +669,9 @@ test("five prepared frames play in order and closing the timeline cancels the qu
     assert.equal(controls.jump.getAttribute("aria-label"), "Jump to date. Outside visible map area");
     assert.equal(controls.play.disabled, false); assert.deepEqual(prepared, []);
     controls.play.dispatchEvent(new Event("click"));
+    controls.options.click();
+    controls.options.click();
+    assert.equal(controls.play.getAttribute("aria-label"), "Pause");
     assert.deepEqual(prepared.map(frame => frame.time), times.slice(1, 6));
     prepared[1].finish(); t.mock.timers.tick(1000); await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(shown, []);
