@@ -1679,8 +1679,15 @@ test("Planning retains its place while ordinary layer filters are edited", () =>
 
 test("Data tools keeps the open setup reachable across View runs and another editor", () => {
     const h = fixture(), models = h.doc.querySelector("#models-panel"), tab = h.doc.querySelector("#map-inspection-tab-models");
+    const title = h.doc.querySelector("#models-setup-heading");
+    title.hidden = true;
     let resumed = false;
-    const setup = {key: "setup:1", label: "Clip a raster", detail: "Unfinished setup · Rainfall", restore: () => { resumed = true; }};
+    const setup = {key: "setup:1", label: "Clip a raster", detail: "Unfinished setup · Rainfall",
+        available: () => true, restore: () => {
+            resumed = true;
+            title.hidden = false;
+            h.controller.setToolPage("models", setup, setup);
+        }};
     h.controller.setToolPage("models", {key: "runs", label: "Runs", available: () => true, restore: () => {}}, setup);
     h.controller.showModels();
     assert.equal(tab.textContent, "Clip a raster");
@@ -1706,6 +1713,10 @@ test("Data tools keeps the open setup reachable across View runs and another edi
     tab.focus();
     h.controller.hideFilter();
     assert.equal(h.doc.activeElement, tab, "focus stays on the surviving tab");
+    h.controller.showToolActions();
+    h.doc.querySelector("#map-task-back").click();
+    assert.equal(h.controller.activeTool, "models");
+    assert.ok(h.doc.activeElement === title, "Back returns focus to the setup heading in the dock header");
     h.controller.destroy();
 });
 

@@ -54,8 +54,8 @@ test("model-configured hydrology has no setup control or eligibility request", a
     assert.equal(h.view.setup.hydrology, undefined);
     assert.equal(h.view.setup.fields.children.some(node => node.className === "models-hydrology"), false);
     await chooseInputs(h);
-    const {fields, label} = h.view.setup;
-    const names = fields.children.at(-2), supporting = names.querySelector("details");
+    const {names: {previews: names}, label} = h.view.setup;
+    const supporting = names.querySelector("details");
     assert.equal(Boolean(supporting.open), false);
     supporting.open = true;
     label.value = "Tawau pilot";

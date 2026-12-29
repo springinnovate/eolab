@@ -126,6 +126,7 @@ export class MapInspectionController {
             { name: "planning", label: "Planning", panel: documentContext.querySelector("#planning-panel"),
                 tab: documentContext.querySelector("#map-inspection-tab-planning") },
             { name: "models", label: "Data tools", panel: documentContext.querySelector("#models-panel"),
+                dockHeading: documentContext.querySelector("#models-setup-heading"),
                 tab: documentContext.querySelector("#map-inspection-tab-models") },
             { name: "settings", label: "Settings", panel: this.settingsPanel },
             { name: "raster-series", label: "Raster statistics", panel: this.rasterSeries, raster: true, resultTab: true,
@@ -606,11 +607,13 @@ export class MapInspectionController {
         this.#pageFocusTarget().focus();
     }
 
-    /** Find the visible page heading, falling back to the tool chooser when there is none.
+    /** Find the active page's visible heading in the dock header or panel, falling back to the tool chooser.
      * @returns {HTMLElement} Keyboard destination for the foreground tool.
      */
     #pageFocusTarget() {
-        const panel = this.taskPages.get(this.activeTool) ?? this.tools.find(tool => tool.name === this.activeTool)?.panel;
+        const tool = this.tools.find(tool => tool.name === this.activeTool);
+        if (tool?.dockHeading && !tool.dockHeading.hidden) return tool.dockHeading;
+        const panel = this.taskPages.get(this.activeTool) ?? tool?.panel;
         const headings = panel?.querySelectorAll('h2, h3[tabindex="-1"]') ?? [];
         const heading = Array.from(headings).find(node => !node.closest("[hidden]"));
         if (heading) heading.tabIndex = -1;
@@ -978,7 +981,8 @@ export class MapInspectionController {
      */
     #hideTool(name) {
         const tool = this.#tool(name);
-        const panelHadFocus = tool.panel.contains(this.document.activeElement) || tool.tab?.parentElement.contains(this.document.activeElement);
+        const focused = this.document.activeElement;
+        const panelHadFocus = tool.panel.contains(focused) || tool.dockHeading?.contains(focused) || tool.tab?.parentElement.contains(focused);
         const closingForeground = this.activeTool === name;
         this.#closeToolState(name);
         if (!closingForeground || !this.#goBack(true)) this.#renderDock();
@@ -1075,7 +1079,7 @@ export class MapInspectionController {
      * Resolve one controller-owned presentation descriptor.
      *
      * @param {string} name Stable presentation name.
-     * @return {{name:string,label:string,context:MapInspectionToolContext|null,page?:MapToolPage,panel:HTMLElement,tab:HTMLButtonElement,raster?:boolean,resultTab?:boolean}}
+     * @return {{name:string,label:string,context:MapInspectionToolContext|null,page?:MapToolPage,panel:HTMLElement,dockHeading?:HTMLElement,tab:HTMLButtonElement,raster?:boolean,resultTab?:boolean}}
      * Tool descriptor.
      * @throws {RangeError} When the controller receives an unknown tool name.
      */

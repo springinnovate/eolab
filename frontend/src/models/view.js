@@ -401,6 +401,22 @@ export class ModelsView {
             filterDescription, vectorStatus, mapFilterStatus, filterHost, areaDescription, mapHelp};
     }
 
+    /** Put the illustrated guide behind a native disclosure without hiding the setup's instructions.
+     * @param {ReturnType<typeof buildToolIntroduction>} introduction Guide for this recipe version.
+     * @return {HTMLDetailsElement} Keyboard-operable guide with the matching diagram and full description.
+     */
+    buildSetupGuide(introduction) {
+        const details = this.element("details", "", "models-guide");
+        const summary = this.element("summary", "Tool guide");
+        const book = this.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        book.setAttribute("viewBox", "0 0 20 20"); book.setAttribute("aria-hidden", "true");
+        const path = this.document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", "M10 5Q6 2 2 4V16Q6 14 10 17Q14 14 18 16V4Q14 2 10 5V17");
+        book.append(path); summary.append(book);
+        details.append(summary, introduction.root);
+        return details;
+    }
+
     /** Build the recipe introduction, inputs and parameters, retaining their DOM identities.
      * Choice parameters preserve string values and checkboxes preserve boolean values.
      * A cleared number is null. Unfinished numeric text stays in the control and
@@ -412,13 +428,19 @@ export class ModelsView {
     buildSetup(draft) {
         for (const controls of Object.values(this.setup?.inputs ?? {})) controls.dispose?.();
         const calculator = draft.model.id === "raster-calculator";
-        const heading = this.elements["setup-heading"];
-        heading.textContent = draft.model.title;
-        if (calculator) heading.append(toolDiagram(this.document, draft.model));
-        const form = this.element("form", "", calculator ? "models-form models-calculator" : "models-form");
-        const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
         const introduction = buildToolIntroduction(this, draft.model);
-        if (!calculator) fields.append(introduction.root);
+        const {guide} = introduction;
+        const heading = this.elements["setup-heading"];
+        heading.replaceChildren();
+        heading.textContent = draft.model.title;
+        if (guide) heading.append(toolDiagram(this.document, guide));
+        const form = this.element("form", "", calculator ? "models-form models-calculator" : "models-form models-setup");
+        const fields = this.element("fieldset"); fields.setAttribute("aria-labelledby", "models-setup-heading");
+        if (!calculator) {
+            if (guide) fields.append(this.element("p", guide.brief ?? guide.output, "models-brief"), this.buildSetupGuide(introduction));
+            else fields.append(introduction.root);
+            fields.append(this.element("h3", "Inputs", "models-section"));
+        }
         const temporal = draft.temporal ? new TemporalModelInputsView({element: this.element.bind(this), field: this.field.bind(this),
             button: this.button.bind(this), options: this.options.bind(this), document: this.document}, this.handlers,
             Object.values(draft.model.inputs).find(input => ["temporal_reduction", "area_statistic"].includes(input.type)).label) : null;
@@ -446,6 +468,7 @@ export class ModelsView {
         }
         if (temporal) fields.append(temporal.reductionRoot);
         const parameters = {};
+        let checks = null;
         for (const [name, parameter] of Object.entries(draft.model.parameters)) {
             if (parameter.type === "boolean") {
                 const input = this.element("input");
@@ -456,9 +479,14 @@ export class ModelsView {
                 parameters[name] = input;
                 const field = this.field("models-parameter-" + name, parameter.label, input);
                 field.classList.add("models-boolean");
-                fields.append(field);
+                if (!checks) {
+                    checks = this.element("div", "", "models-checks");
+                    fields.append(checks);
+                }
+                checks.append(field);
                 continue;
             }
+            checks = null;
             const choice = parameter.type === "choice";
             const input = this.element(choice ? "select" : parameter.type === "summary_expression" ? "textarea" : "input");
             if (choice) { input.required = true; this.options(input, parameter.choices, draft.parameters[name]); }
@@ -478,16 +506,42 @@ export class ModelsView {
         const run = this.button(runLabel, () => {}, "models-primary"); run.type = "submit";
         const names = buildOutputNames({element: this.element.bind(this), button: this.button.bind(this)},
             draft.model, label => this.handlers.onEdit({label}));
-        fields.append(names.root, run); form.append(fields);
+        form.append(fields);
+        /** @type {{select: HTMLSelectElement, value: HTMLSpanElement}[]} Top-level fields with a wrapped native selection. */
+        const choices = [];
         if (calculator) {
-            const guide = this.element("details", "", "models-details");
-            guide.append(this.element("summary", "Calculator guide"), introduction.root);
-            form.append(guide);
+            names.root.append(names.previews);
+            fields.append(names.root, run);
+            const details = this.element("details", "", "models-details");
+            details.append(this.element("summary", "Calculator guide"), introduction.root);
+            form.append(details);
+        } else {
+            // As in the calculator, the native selector stays in charge of focus and interaction.
+            const rows = ":scope > .models-field, :scope > :is(.models-spatial-input, .models-vector) > .models-field";
+            for (const row of fields.querySelectorAll(rows)) {
+                row.classList.add("models-input-row");
+                const select = row.querySelector("select");
+                if (!select) continue;
+                const value = this.element("span", "", "models-choice-value");
+                value.setAttribute("aria-hidden", "true");
+                row.append(value);
+                choices.push({select, value});
+            }
+            if (guide?.caution) {
+                const caution = this.element("div", "", "models-caution");
+                caution.append(this.element("h3", "Interpreting the estimates"), this.element("p", guide.caution));
+                fields.append(caution);
+            }
+            const submit = this.element("div", "", "models-submit");
+            submit.append(names.previews, run);
+            fields.append(this.element("h3", "Output", "models-section"), names.root, submit);
         }
         form.addEventListener("submit", event => { event.preventDefault(); this.handlers.onSubmit(); });
         const details = this.recipeDetails();
         this.elements.setup.replaceChildren(form, details.root);
-        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal, introduction};
+        // Focusing the dock heading no longer scrolls a new setup back to its first input.
+        if (this.state.page === "setup") this.elements.panel.scrollTop = 0;
+        this.setup = {id: draft.id, form, fields, names, label: names.input, inputs, parameters, run, details, temporal, introduction, choices};
     }
 
     /** Provide an inline location for the independently owned vector filter editor.
@@ -661,6 +715,10 @@ export class ModelsView {
             const value = draft.parameters[name];
             if (input.type === "checkbox") input.checked = value;
             else if (this.document.activeElement !== input && !Number.isNaN(value)) input.value = value ?? "";
+        }
+        for (const {select, value} of setupControls.choices) {
+            const label = select.selectedOptions[0]?.textContent ?? "";
+            if (value.textContent !== label) value.textContent = label;
         }
         const supported = Object.values(draft.model.inputs).every(supportsModelInput);
         setupControls.run.disabled = state.submitting || Boolean(state.pending) || !inputsReady || !supported || !nameReady;
