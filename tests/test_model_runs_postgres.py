@@ -3480,18 +3480,20 @@ def test_model_navigation_progress_and_running_cancel(
             == "queued"
         )
     if model_id == "raster-clip":
+        expected_phase = "checksumming"
         (worker.artifacts.root / "pause-after-output").touch()
         monkeypatch.setattr(
             "eolab_app.processing.raster_operations.clip_process_target", _paused_clip
         )
     else:
+        expected_phase = "writing_results"
         monkeypatch.setattr(
             "eolab_app.processing.raster_operations.aggregate_process_target",
             paused_calculation,
         )
 
     async def exercise() -> None:
-        """Wait for the bounded child, observe its counters and explicitly cancel."""
+        """Cancel once the job API reports the final native phase and block counts."""
         task = asyncio.create_task(worker.run_once())
         try:
             async with asyncio.timeout(15):
@@ -3499,16 +3501,22 @@ def test_model_navigation_progress_and_running_cancel(
                     (worker.artifacts.root / "attempts").glob("*/checkpoint")
                 ):
                     await asyncio.sleep(0.05)
+            # The child can reach its checkpoint before the next worker heartbeat.
             async with asyncio.timeout(4):
                 while True:
                     state = client.get(f"/api/processing/jobs/{identifier}").json()
-                    if state["progress"]["total"] is not None:
+                    progress = state["progress"]
+                    if (
+                        progress["phase"] == expected_phase
+                        and progress["completed"] is not None
+                        and progress["total"] is not None
+                    ):
                         break
                     await asyncio.sleep(0.05)
             assert state["status"] == "running"
-            assert 0 <= state["progress"]["completed"] <= state["progress"]["total"]
-            assert state["progress"]["unit"] == "blocks"
-            assert state["progress"]["description"] == (
+            assert 0 <= progress["completed"] <= progress["total"]
+            assert progress["unit"] == "blocks"
+            assert progress["description"] == (
                 "Finishing download" if model_id == "raster-clip" else "Writing results"
             )
             stopped = client.post(

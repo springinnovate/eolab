@@ -290,6 +290,15 @@ def test_new_habitat_submissions_reuse_values_after_edits_and_retain_private_own
         original_tiles = {f: f.stat().st_ino for f in private_scope.rglob("*.tif")}
         assert original_tiles
         assert execute(request(True, False, False), shared) == first
+        weighted = request(True, False, False)
+        weighted["inputs"]["stack"]["predictorWeights"] = {"climate": 2.5}
+        recalibrated = execute(weighted, shared)
+        assert recalibrated == execute(weighted, shared)
+        assert recalibrated[1] == first[1]
+        assert [
+            name for name, result in first[0].items() if result != recalibrated[0][name]
+        ] == ["environmental_distance"]
+        assert execute(request(True, False, False), shared) == first
         for index, (selected, shifted, cropped) in enumerate(
             ((True, True, False), (True, False, True), (False, False, False))
         ):
