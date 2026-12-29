@@ -60,10 +60,12 @@ export class PlanningView {
         this.create.classList.add("planning-primary");
         this.library.append(this.element("p", "Choose an area, its parcels and the actions people can assign to them. Each scenario keeps its own choices.", "planning-help"),
             libraryActions, this.element("h3", "Your planning tools"), this.tools);
+        this.navigation = this.element("nav", "", "planning-path");
+        this.navigation.setAttribute("aria-label", "Planning");
         if (onDataTools) {
             const directory = this.button("Data tools", onDataTools);
             directory.className = "task-back";
-            this.panel.append(directory);
+            this.navigation.append(directory);
         }
         this.form = this.element("form", "", "planning-form");
         this.back = this.button("Your planning tools", () => this.callbacks.onLibrary());
@@ -125,7 +127,7 @@ export class PlanningView {
             this.replacement.close();
             this.resume.focus();
         });
-        this.panel.append(header, this.error, this.message, this.library, this.form);
+        this.panel.append(this.navigation, header, this.error, this.message, this.library, this.form);
         this.openListener = () => this.callbacks.onOpen();
     }
 
@@ -163,6 +165,7 @@ export class PlanningView {
      */
     addScenarioView(leave) {
         this.participantView = new ScenarioView(this, leave);
+        this.navigation.append(this.participantView.back);
         return this.participantView;
     }
 
@@ -219,7 +222,11 @@ export class PlanningView {
         const busy = state.saving || state.loading, draft = state.draft;
         this.panel.setAttribute("aria-busy", String(busy));
         this.library.hidden = state.page !== "library"; this.form.hidden = state.page !== "editor" || !draft;
-        if (this.participantView) this.participantView.root.hidden = state.page !== "participant";
+        if (this.participantView) {
+            const participant = state.page === "participant";
+            this.participantView.root.hidden = this.participantView.back.hidden = !participant;
+            this.panel.classList.toggle("planning-participant", participant);
+        }
         if (state.page === "participant") {
             this.error.hidden = this.message.hidden = true;
             return;
