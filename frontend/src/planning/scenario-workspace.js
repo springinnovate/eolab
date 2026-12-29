@@ -12,7 +12,7 @@
  * @typedef {(name:string, finish:(position:number[]|null)=>void)=>(()=>void)|null} RequestParcelPick Request one WGS84 map click for a scenario. A cancelled request receives null.
  * @typedef {{tool:import("./api.js").PlanningRecord|null,scenarios:Scenario[],scenario:Scenario|null,
  * assignments:Map<string,Assignment>,excluded:Set<string>,page:ParcelPage,selected:ParcelRow|null,
- * choice:string|null,busy:boolean,saving:boolean,error:string,message:string}} ScenarioState
+ * choice:string|null,busy:boolean,saving:boolean,error:string,message:string,pickMessage:string}} ScenarioState
  */
 
 const PAGE_SIZE = 25;
@@ -32,7 +32,7 @@ export class ScenarioWorkspace {
         Object.assign(this, {api, view, restoreLayers, getSource, showLocation, requestParcelPick});
         /** @type {ScenarioState} Original parcel and acknowledged owner-specific choices. */
         this.state = {tool:null, scenarios:[], scenario:null, assignments:new Map(), excluded:new Set(),
-            page:{rows:[],offset:0,nextOffset:null}, selected:null, choice:null, busy:false, saving:false, error:"", message:""};
+            page:{rows:[],offset:0,nextOffset:null}, selected:null, choice:null, busy:false, saving:false, error:"", message:"", pickMessage:""};
         this.key = null;
         this.version = null;
         this.active = false;
@@ -87,6 +87,7 @@ export class ScenarioWorkspace {
         const request = new AbortController();
         this.abort = request;
         this.state.busy = true;
+        this.state.pickMessage = "";
         this.state.error = "";
         this.render();
         try { await action(request.signal); }
@@ -236,6 +237,7 @@ export class ScenarioWorkspace {
         }
         const {scenario, tool, busy} = this.state;
         if (!this.active || !scenario || busy || !this.canNavigate()) return;
+        this.state.pickMessage = "";
         if (!this.getSource(this.key, tool.parcelIdField)) {
             this.state.error = "The parcel layer is unavailable. Reopen the planning tool.";
         } else {
@@ -266,7 +268,11 @@ export class ScenarioWorkspace {
         const {rows, offset} = await source.read({locate:target}, signal);
         signal.throwIfAborted();
         let row = rows[0];
-        if (!row && Array.isArray(target)) { this.state.message = "No parcel at that location."; return; }
+        if (!row && Array.isArray(target)) {
+            this.state.message = "";
+            this.state.pickMessage = "No parcel at that location.";
+            return;
+        }
         if (!row) {
             row = {id:target,properties:{},focus:null};
             this.state.excluded.add(target.value);
@@ -292,6 +298,7 @@ export class ScenarioWorkspace {
         if (this.state.saving || !this.state.selected) return;
         this.cancelMapPick?.();
         this.state.choice = choice;
+        this.state.pickMessage = "";
         this.state.error = "";
         this.state.message = "";
         this.render();
