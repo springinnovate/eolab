@@ -145,7 +145,10 @@ test("the field editor previews and remembers settings for a hidden layer before
   inspector.openFieldEditor(layer.entry.key);
   const dialog = doc.querySelector("#vector-field-editor");
   assert.equal(dialog.open, true);
-  assert.equal(doc.querySelector("#vector-field-editor-title").textContent, "Edit units and field names for habitat");
+  const markup = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+  assert.match(markup, /aria-labelledby="vector-field-editor-title vector-field-editor-layer"/);
+  assert.match(markup, /<h2 id="vector-field-editor-title">Edit units and field names<\/h2>/);
+  assert.equal(doc.querySelector("#vector-field-editor-layer").textContent, "habitat");
   const input = doc.querySelector("#import-vector-field-formats");
   input.files = [new Blob(["field,display_name,format,decimals,unit,currency\nx,Habitat area,number,1,ha,"])];
   input.dispatchEvent(new Event("change"));

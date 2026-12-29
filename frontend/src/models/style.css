@@ -358,11 +358,15 @@ article.models-result > .models-actions { margin: 0; }
 .models-error { color: var(--status-danger); overflow-wrap: anywhere; }
 .models-delete { margin: 4px 0 10px; min-width: 0; }
 .models-action-danger { color: var(--status-danger); }
-.models-clear-dialog { box-sizing: border-box; width: min(28rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.25rem; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface-2); color: var(--text-1); box-shadow: var(--elevation-panel); }
+.models-clear-dialog { box-sizing: border-box; width: min(28rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 0 12px; border: 1px solid var(--border-1); border-radius: 2px; background: var(--surface-2); color: var(--text-1); font-size: var(--font-size-ui); box-shadow: var(--elevation-panel); }
 .models-clear-dialog::backdrop { background: rgb(15 23 42 / 42%); }
-.models-clear-dialog h2 { margin: 0; font-size: 1.1rem; }
-.models-clear-dialog p { overflow-wrap: anywhere; }
-.models-clear-dialog .models-actions { margin-bottom: 0; }
+.models-clear-dialog h2 { margin: 0 -12px; padding: 6px 12px; font-size: 1.14rem; line-height: 1.38; font-weight: 600; background: var(--surface-1); border-bottom: 1px solid var(--border-1); }
+.models-clear-dialog p { margin-block: 8px; overflow-wrap: anywhere; }
+.models-clear-dialog .models-actions { justify-content: flex-end; margin: 0 -12px; padding: 8px 12px; border-top: 1px solid var(--border-1); background: var(--surface-1); }
+.models-clear-dialog button { min-height: 28px; padding: 4px 10px; font-size: var(--font-size-ui); line-height: 1.38; }
+@media (pointer: coarse) {
+  .models-clear-dialog button { min-width: 44px; min-height: 44px; }
+}
 .models-delete-confirmation { border-inline-start: 2px solid var(--status-danger); padding-inline-start: 10px; font-size: var(--font-size-ui); overflow-wrap: anywhere; }
 .models-delete-confirmation p { margin: 0 0 4px; }
 .models-delete-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

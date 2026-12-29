@@ -46,7 +46,7 @@ export class VectorFeatureFieldDisplay {
         this.formatValue = formatValue;
         this.refreshAttributes = refreshAttributes;
         this.root = documentContext.querySelector("#vector-field-editor");
-        this.title = documentContext.querySelector("#vector-field-editor-title");
+        this.layerName = documentContext.querySelector("#vector-field-editor-layer");
         this.currentHeading = documentContext.querySelector("#vector-format-current-heading");
         this.proposedHeading = documentContext.querySelector("#vector-format-proposed-heading");
         this.download = documentContext.querySelector("#download-vector-field-template");
@@ -95,7 +95,7 @@ export class VectorFeatureFieldDisplay {
     open(selection) {
         this.#resetImport();
         this.selection = selection;
-        this.title.textContent = `Edit units and field names for ${selection.label}`;
+        this.layerName.textContent = selection.label;
         this.currentHeading.textContent = selection.properties ? "Current value" : "Current format";
         this.proposedHeading.textContent = selection.properties ? "Proposed value" : "Proposed format";
         if (!this.root.open) this.root.showModal();
@@ -115,7 +115,7 @@ export class VectorFeatureFieldDisplay {
             this.close();
             return;
         }
-        this.title.textContent = `Edit units and field names for ${layer.label}`;
+        this.layerName.textContent = layer.label;
     }
 
     /** Close the editor and immediately invalidate pending previews. @return {void} */
@@ -174,10 +174,11 @@ export class VectorFeatureFieldDisplay {
      * @param {string} field Original field name.
      * @param {FeatureFieldFormat|undefined} current Applied settings.
      * @param {FeatureFieldFormat|undefined} proposed Settings after replacing this layer's display.
-     * @param {boolean} formatChanged Whether the numeric settings differ.
+     * @param {boolean} nameChanged Whether the label will change.
+     * @param {boolean} formatChanged Whether the numeric settings differ, even for identical sample values.
      * @return {HTMLTableRowElement} Row with a reset marker when the field will return to defaults.
      */
-    #previewRow(field, current, proposed, formatChanged) {
+    #previewRow(field, current, proposed, nameChanged, formatChanged) {
         const {properties} = this.selection;
         const value = properties && Object.hasOwn(properties, field) ? properties[field] : undefined;
         const before = properties ? this.formatValue(value, current) : describeNumberFormat(current);
@@ -187,11 +188,12 @@ export class VectorFeatureFieldDisplay {
         heading.setAttribute("scope", "row");
         heading.textContent = field;
         const showFormat = properties && formatChanged && before === after;
-        row.append(heading,
-            this.#previewCell(current?.displayName ?? field),
-            this.#previewCell(proposed?.displayName ?? field, current && !proposed ? "Returns to defaults" : undefined),
-            this.#previewCell(before, showFormat ? describeNumberFormat(current) : undefined),
-            this.#previewCell(after, showFormat ? describeNumberFormat(proposed) : undefined));
+        const nameCell = this.#previewCell(proposed?.displayName ?? field, current && !proposed ? "Returns to defaults" : undefined);
+        const valueCell = this.#previewCell(after, showFormat ? describeNumberFormat(proposed) : undefined);
+        if (nameChanged) nameCell.classList.add("is-changed");
+        if (formatChanged) valueCell.classList.add("is-changed");
+        row.append(heading, this.#previewCell(current?.displayName ?? field), nameCell,
+            this.#previewCell(before, showFormat ? describeNumberFormat(current) : undefined), valueCell);
         return row;
     }
 
@@ -222,9 +224,10 @@ export class VectorFeatureFieldDisplay {
                 const replacement = Object.hasOwn(proposed, name) ? proposed[name] : undefined;
                 const formatChanged = current?.format !== replacement?.format || current?.unit !== replacement?.unit ||
                     current?.currency !== replacement?.currency || current?.decimals !== replacement?.decimals;
-                const row = this.#previewRow(name, current, replacement, formatChanged);
+                const nameChanged = current?.displayName !== replacement?.displayName;
+                const row = this.#previewRow(name, current, replacement, nameChanged, formatChanged);
                 if (current && !replacement) resets.push(row);
-                else if (formatChanged || current?.displayName !== replacement?.displayName) this.rows.append(row);
+                else if (formatChanged || nameChanged) this.rows.append(row);
                 else this.unchanged.append(row);
             }
             for (const row of resets) this.rows.append(row);

@@ -258,6 +258,9 @@ lifetimes or consequences.
   controls even when a row lacks an action. Use indentation for hierarchy.
   Avoid nested cards, decorative gradients, oversized headings and large
   empty margins. Reserve ramps and gradients for data encodings.
+- **Desktop dialogs.** Use a compact title row and a ruled action row.
+  Keep the target and consequences visible. Give long previews the
+  scrolling space between them. Keep the safe exit reachable at zoom.
 - **States.** Keep hover, press, current row, checked, mixed, hidden,
   read-only, disabled, pending, invalid and stale distinguishable. Pair
   color with shape, label or state. A persistent selection edge and a
