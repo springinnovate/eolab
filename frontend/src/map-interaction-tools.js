@@ -84,7 +84,7 @@ export class MapInteractionTools {
         this.navigation = {lassoCounts:{}};
         /** @type {Record<string,HTMLElement>} Layer face, instructions and set editing controls. */
         this.controls = {};
-        for (const name of ['layer-name','layer-icon','layer-palette','instruction','rule','count','report','display-note',
+        for (const name of ['layer-name','layer-icon','layer-palette','instruction','rule','result','count','report','display-note',
             'replace','add','remove','undo','redo']) this.controls[name] = documentContext.querySelector('#lasso-' + name);
         this.analyzeButton = documentContext.querySelector('#show-lasso-selection');
         this.inspectButton = documentContext.querySelector('#inspect-lasso-feature');
@@ -472,6 +472,7 @@ export class MapInteractionTools {
             ui[mode].setAttribute('aria-pressed', String(this.operation === mode));
             ui[mode].disabled = !active || !target || (mode === 'remove' && !count);
         }
+        ui.result.hidden = !target;
         if (!target) {
             ui.count.textContent = ui.instruction.textContent = ui.rule.textContent = ui.report.textContent = '';
             ui['display-note'].hidden = true;

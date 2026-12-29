@@ -55,7 +55,7 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
     container.focus=()=>{document.activeElement=container;};
     const nodes={'#map-interaction-status':modeStatus,'#lasso-task-page':lassoPage,'#lasso-layer':select,'#lasso-selection-status':status,
         '#clear-lasso-selection':clear,'#resume-lasso-mode':resume,'#lasso-filter-context':filterContext,'#draw-another-lasso':new Control()};
-    for (const id of ['layer-name','layer-icon','layer-palette','instruction','rule','count','report','display-note',
+    for (const id of ['layer-name','layer-icon','layer-palette','instruction','rule','result','count','report','display-note',
         'replace','add','remove','undo','redo']) nodes['#lasso-' + id] = new Control();
     for (const id of ['inspect-lasso-feature','zoom-lasso-selection','show-lasso-layer','clear-lasso-results','show-lasso-selection']) nodes['#' + id] = new Control();
     document.querySelector=selector=>nodes[selector];document.createElement=()=>new Control();
@@ -290,6 +290,7 @@ test('toolbar, layer names, dropdown and the next stroke use the same copy witho
     assert.equal(h.document.querySelector('#show-lasso-selection').hidden, false);
     assert.deepEqual(h.activations, [basins.key, sites.key, basins.key, sites.key]);
     h.tools.followCurrentLayer('raster');
+    assert.equal(h.document.querySelector('#lasso-result').hidden, true, 'A raster hides the previous selection key and report');
     assert.equal(h.select.value, '');
     assert.equal(h.markers.at(-1).key, null);
     assert.match(h.modeStatus.textContent, /Choose a vector layer/);
@@ -298,6 +299,7 @@ test('toolbar, layer names, dropdown and the next stroke use the same copy witho
     h.tools.beginStroke(pointer(1,1));
     assert.equal(h.tools.stroke, null, 'A raster cannot redirect the gesture to the previous vector');
     h.tools.followCurrentLayer(basins.key);
+    assert.equal(h.document.querySelector('#lasso-result').hidden, false);
     h.tools.requestMode('pan');
     h.tools.followCurrentLayer(sites.key);
     assert.equal(h.select.value, basins.key, 'Outside Lasso, browsing layers leaves the selection alone');
