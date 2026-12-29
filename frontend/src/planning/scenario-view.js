@@ -16,7 +16,13 @@ export class ScenarioView {
         this.create = owner.button("Create scenario", () => { void this.workspace.create(this.name.value); });
         this.scenarios = el("select");
         this.open = owner.button("Open scenario", () => { void this.workspace.chooseScenario(this.scenarios.value); });
-        this.pick = owner.button("Select parcel on map", () => this.workspace.toggleMapPick());
+        this.pick = owner.element("div", "", "planning-map-pick");
+        this.pickButton = owner.button("Select parcel on map", () => this.workspace.toggleMapPick());
+        this.pickFeedback = owner.element("p", "", "planning-help");
+        this.pickFeedback.id = "scenario-pick-feedback";
+        this.pickFeedback.setAttribute("role", "status");
+        this.pickButton.setAttribute("aria-describedby", this.pickFeedback.id);
+        this.pick.append(this.pickButton, this.pickFeedback);
         this.parcels = el("select"); this.parcels.size = 6;
         this.parcels.addEventListener("change", () => {
             const row = this.workspace.state.page.rows[this.parcels.selectedIndex];
@@ -89,8 +95,12 @@ export class ScenarioView {
         this.openScenarioId = scenario?.id;
         this.roster.hidden = !scenario;
         this.current.textContent = scenario?.name ?? "";
-        this.pick.textContent = picking ? "Cancel parcel selection" : "Select parcel on map";
-        this.pick.disabled = blocked || dirty;
+        this.pickButton.textContent = picking ? "Cancel parcel selection" : "Select parcel on map";
+        this.pickButton.disabled = blocked || dirty;
+        if (this.pickFeedback.textContent !== state.pickMessage) {
+            this.pickFeedback.textContent = state.pickMessage;
+            if (state.pickMessage && !this.root.hidden) this.pick.scrollIntoView({block: "nearest"});
+        }
         const labels = new Map(tool?.interventions.map(item => [item.id, `Intervention “${item.label}”`]) ?? []);
         const parcelLabel = row => [row.properties?.name, row.id.value, labels.get(assignments.get(row.id.value)?.interventionId) ?? "Unassigned"].filter(Boolean).join(" · ");
         this.options(this.parcels, page.rows.map(row => ({value:row.id.value,label:parcelLabel(row)})), selected?.id.value ?? "");

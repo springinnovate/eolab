@@ -217,6 +217,28 @@ test("parcel choices distinguish clearing from a saved intervention named Unassi
     assert.match(view.save.textContent, /clear/i);
 });
 
+test("a missed map pick is announced beside the selection command without moving focus", () => {
+    const owner = new PlanningView(new SummaryControlDocument());
+    const view = owner.addScenarioView(() => {});
+    const scenario = {id: "mine", name: "Spring"};
+    const state = {tool: {title: "Management", interventions: []}, scenario, scenarios: [scenario],
+        page: {offset: 0, rows: [], nextOffset: null}, assignments: new Map(), excluded: new Set(),
+        message: "", pickMessage: "No parcel at that location.", error: ""};
+    view.root.hidden = false;
+    view.render(state, false, false);
+    assert.equal(view.pickFeedback.textContent, state.pickMessage);
+    assert.equal(view.pickFeedback.getAttribute("role"), "status");
+    assert.equal(view.pickButton.getAttribute("aria-describedby"), view.pickFeedback.id);
+    assert.deepEqual(view.pick.children, [view.pickButton, view.pickFeedback]);
+    assert.equal(view.status.textContent, "");
+    view.render(state, false, false);
+    assert.deepEqual(view.pick.scrollRequests, [{block: "nearest"}]);
+    state.pickMessage = "";
+    view.render(state, false, true);
+    assert.equal(view.pickFeedback.textContent, "");
+    assert.equal(view.pickButton.textContent, "Cancel parcel selection");
+});
+
 test("an unavailable drawn reference keeps an actionable label without a Catalog identity", () => {
     const view = new PlanningView(new SummaryControlDocument()), state = editorState(); view.bind({});
     state.draft.aoiKey = "missing:drawing-view";

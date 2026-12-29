@@ -75,6 +75,36 @@ test("a map click selects the same lossless ID on page two, and saving or cleari
     assert.equal(workspace.state.assignments.get(rows[26].id.value).interventionId, "keep");
 });
 
+test("a missed map pick reports the filtered result and preserves the previous editor and assignment", async () => {
+    const {workspace, rows, controls, markers, picks} = fixture();
+    controls.hidden = true;
+    workspace.setActive(true);
+    await workspace.open("tool"); await workspace.chooseScenario("mine");
+    workspace.toggleMapPick();
+    await picks.at(-1).finish([26.5, 0.5]);
+    assert.equal(workspace.state.pickMessage, "No parcel at that location.");
+    assert.equal(workspace.state.selected, null);
+    await workspace.select(rows[0].id); workspace.edit("restore"); await workspace.save();
+    const before = markers.length;
+    workspace.toggleMapPick();
+    await picks.at(-1).finish([26.5, 0.5]);
+    assert.equal(workspace.state.pickMessage, "No parcel at that location.");
+    assert.equal(workspace.state.message, "");
+    assert.equal(workspace.state.selected, rows[0]);
+    assert.equal(workspace.state.choice, "restore");
+    assert.equal(workspace.state.scenario.revision, 2);
+    assert.equal(markers.length, before);
+    workspace.toggleMapPick();
+    assert.equal(workspace.state.pickMessage, "");
+    picks.at(-1).finish(null);
+    assert.equal(workspace.state.selected, rows[0]);
+    workspace.toggleMapPick();
+    await picks.at(-1).finish([26.5, 0.5]);
+    await workspace.select(rows[1].id);
+    assert.equal(workspace.state.pickMessage, "");
+    assert.equal(workspace.state.selected, rows[1]);
+});
+
 test("save failures keep edits, and filter changes retain excluded assignments through re-inclusion", async () => {
     const {workspace,rows,controls} = fixture();
     workspace.setActive(true); await workspace.open("tool"); await workspace.chooseScenario("mine");
