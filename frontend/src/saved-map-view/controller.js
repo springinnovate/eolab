@@ -57,6 +57,21 @@ function unavailableLayerLabel(layer) {
 }
 
 /**
+ * @typedef {Object} PublicationLayer One captured Map layers row in the publication dialog.
+ * @property {string} name Display name of this copy.
+ * @property {"automatic"|"optional"|"excluded"} inclusion How this row participates in the review.
+ * @property {string} detail Type or description of the source.
+ * @property {boolean} [hidden] Whether the layer initially opens hidden.
+ * @property {"upload"|"result"} [privateFile] Source of a layer whose saved settings do not grant file access.
+ * @property {"personal"|"collaborative"} [drawing] Editing rules for a linked drawing.
+ * @property {string} [id] Selection value for an optional raster.
+ * @property {number} [index] Raster position in the captured document.
+ * @property {boolean} [privatePin] Whether inclusion requires a shared copy of this private raster.
+ * @property {Object} [pin] Saved raster, including any heat map cutoffs.
+ * @property {string|null} [thumbnail] Preview of the styled raster.
+ */
+
+/**
  * Check a private addition against the current map's available sources. View runs
  * is always available, independently of which tools can start a new run.
  * @param {Object} layer Portable layer from browser storage or a live source owner.
@@ -294,14 +309,15 @@ export class SavedMapViewController {
         try {
             const target = editLink === null ? null : await this.publicationApi.openEditLink(editLink, this.viewerOrigin);
             if (this.destroyed) return;
-            const choices = [];
-            const snapshot = this.#snapshotCurrentView({publication: {choices, omitUnavailable: true}});
+            const contents = [];
+            const snapshot = this.#snapshotCurrentView({publication: {contents, mode: "publish"}});
+            const choices = contents.filter(row => row.inclusion === "optional");
             const retained = this.unavailableLayers.map(({index, publishedIndex, layer}) =>
                 ({index: publishedIndex ?? index, label: unavailableLayerLabel(layer)}));
             const omissions = [...this.editorOmissions, ...retained].sort((left, right) => left.index - right.index);
             this.publication = {snapshot, choices, target, omissions};
             return this.view.showPublicationForm(
-                this.#loadPublisherModels(), choices, this.deviceDrawingNames(), target?.settings,
+                this.#loadPublisherModels(), contents, this.deviceDrawingNames(), target?.settings,
                 omissions.map(({label}) => label)
             );
         } catch (error) {
@@ -472,7 +488,7 @@ export class SavedMapViewController {
         try {
             const choices = [];
             const order = {keys: [], positions: new Map()};
-            const snapshot = this.#snapshotCurrentView({publication: {choices, order}});
+            const snapshot = this.#snapshotCurrentView({publication: {contents: choices, mode: "edit", order}});
             const view = this.#publicationView(snapshot, choices.filter(row => row.privatePin), selectedLayers, visitorControls);
             const sharing = await this.#reviewSharing(view, true, this.editPasswordProtected, this.editorOmissions);
             if (sharing === null) {
@@ -1106,7 +1122,7 @@ export class SavedMapViewController {
         const choices = [];
         for (const record of this.mapLayers.retainedRecords) {
             const pin = this.pinForRecord(record);
-            if (pin && !pin.shared) choices.push({id: pin.pinId, pin, name: record.entry.customName ?? pin.metadata.name, privatePin: true,
+            if (pin && !pin.shared) choices.push({inclusion: "optional", id: pin.pinId, pin, name: record.entry.customName ?? pin.metadata.name, privatePin: true,
                 detail: pin.metadata.detail, thumbnail: this.thumbnail(record)});
         }
         this.view.showEditorPins?.(choices);
@@ -1140,14 +1156,15 @@ export class SavedMapViewController {
      * Upload references grant no access; GeoPackage contents and browser credentials are excluded.
      *
      * @param {Object} [options] Omit options for personal workspace storage or reset recovery.
-     * @param {{choices:Object[], omitUnavailable?:boolean, order?:EditorOrder}} [options.publication] Collect eligible raster rows.
+     * @param {{contents:PublicationLayer[], mode:"publish"|"edit", order?:EditorOrder}} [options.publication] Collect map contents in display order.
      * Direct saves collect draft positions and keep unavailable layers. Publish map leaves them out.
      * @param {VisitorWorkspace|null} [options.visitor] Save only private additions to this shared map.
      * @return {Readonly<Object>} Validated portable map document.
      * @throws {Error} If a layer cannot be exported or the saved document is invalid.
      */
     #snapshotCurrentView({publication, visitor = null} = {}) {
-        const choices = publication?.choices;
+        const contents = publication?.contents;
+        const publishing = publication?.mode === "publish";
         const order = publication?.order;
         const records = this.mapLayers.retainedRecords;
         const retainedLayers = [];
@@ -1156,15 +1173,27 @@ export class SavedMapViewController {
             const layer = this.#exportRetainedLayer(record);
             if (!layer || (visitor && !allowsVisitorLayer(layer, visitor.controls))) continue;
             if (!publication && !visitor && record.workspaceBinding) layer.workspaceBinding = record.workspaceBinding;
-            if (choices && layer.style?.kind === "raster" && !isWorkspaceOnlyResult(layer)) {
+            const privateResult = contents && isWorkspaceOnlyResult(layer);
+            if (contents && layer.style?.kind === "raster" && !privateResult) {
                 const pin = this.pinForRecord(record);
                 const privatePin = Boolean(pin && !pin.shared);
                 const index = retainedLayers.length;
-                choices.push({id: pin?.pinId ?? "raster-" + index, index, privatePin, pin,
+                contents.push({inclusion: "optional", id: pin?.pinId ?? "raster-" + index, index, privatePin, pin,
                     name: record.entry.customName ?? pin?.metadata.name ?? record.entry.label,
                     detail: layer.uploadId ? "Private raster mask. Visitors can see the layer name and style but can’t open the file."
                         : pin?.metadata.detail ?? (layer.temporalSource ? "Live timeline" : layer.visible ? "Raster" : "Raster · Hidden"),
                     thumbnail: this.thumbnail(record)});
+            } else if (publishing) {
+                const drawing = layer.drawingLayerId ? "personal" : layer.sharedAnnotation ? "collaborative" : undefined;
+                const geometry = layer.style?.definition?.geometryKind;
+                contents.push({
+                    name: layer.customName ?? layer.resultName ?? record.entry.label,
+                    inclusion: privateResult ? "excluded" : "automatic",
+                    detail: drawing ? "Drawing" : layer.style.kind === "raster" ? "Raster" :
+                        ({point: "Points", line: "Lines", polygon: "Polygons"}[geometry] ?? "Vector"),
+                    hidden: !layer.visible, drawing,
+                    privateFile: layer.uploadId ? "upload" : layer.runArtifact && !privateResult ? "result" : undefined,
+                });
             }
             order?.keys.push(record.entry.key);
             retainedLayers.push(layer);
@@ -1175,7 +1204,7 @@ export class SavedMapViewController {
             }
             return this.#createLayerDocument(retainedLayers);
         }
-        const unavailable = publication?.omitUnavailable ? [] : this.unavailableLayers;
+        const unavailable = publishing ? [] : this.unavailableLayers;
         const sourceOrigins = new Set(retainedLayers.some(layer => layer.pinId || layer.uploadId || layer.runArtifact || layer.sharedAnnotation || layer.drawingLayerId) ? [this.viewerOrigin] : []);
         for (const entry of unavailable) {
             if (entry.layer.pinId || entry.layer.uploadId || entry.layer.runArtifact || entry.layer.drawingLayerId) sourceOrigins.add(entry.origin);
@@ -1191,7 +1220,7 @@ export class SavedMapViewController {
             const removed = order ? removedBefore[Math.min(entry.index - i, removedBefore.length - 1)] : 0;
             const index = Math.min(entry.index - removed, retainedLayers.length);
             order?.positions.set(entry, index);
-            for (const row of choices ?? []) if (row.index >= index) row.index++;
+            for (const row of contents ?? []) if (row.index >= index) row.index++;
             const layer = structuredClone(entry.layer);
             if (publication) delete layer.workspaceBinding;
             retainedLayers.splice(index, 0, layer);

@@ -325,6 +325,8 @@
           <label>Subtitle<input id="published-map-edit-subtitle" maxlength="240"></label>
           <section id="edit-map-pins" class="publication-layers" aria-label="Private saved layers" hidden></section>
           <fieldset id="published-map-visitor-controls" class="visitor-control-options" disabled></fieldset>
+          <p data-visitor-model-status role="status" hidden></p>
+          <span class="visually-hidden" data-visitor-summary role="status"></span>
           <p>Map URL <a id="published-map-edit-url" target="_blank" rel="noopener"></a></p>
           <div class="published-map-editor-actions">
             <button id="published-map-save" type="submit" disabled>Save changes for everyone</button>
@@ -2834,25 +2836,30 @@
     <dialog id="publish-map-dialog" class="saved-map-view-dialog" aria-labelledby="publish-map-heading">
       <form id="publish-map-form">
         <h2 id="publish-map-heading">Publish map</h2>
+        <div id="publish-map-scroll">
         <fieldset id="publish-map-fields">
-          <p id="publish-map-heading-help">The title and subtitle apply only to this shared map.</p>
+          <p id="publish-map-heading-help" class="visually-hidden">The title and subtitle apply only to this shared map.</p>
           <label>Map title<input id="publish-map-title" required maxlength="160" autocomplete="off" aria-describedby="publish-map-heading-help"></label>
-          <label>Map subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
+          <label>Subtitle (optional)<input id="publish-map-subtitle" maxlength="240" autocomplete="off"></label>
           <label>Map URL ending<input id="publish-map-slug" required maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" autocomplete="off" spellcheck="false" aria-describedby="publish-map-preview"></label>
-          <section class="publish-map-preview" aria-label="Shared map preview">
+          <details id="publish-map-link-preview" class="publish-map-preview">
+            <summary><span>Shared link</span><span id="publish-map-preview" class="publish-map-url"></span></summary>
             <strong id="publish-map-preview-title"></strong>
             <p id="publish-map-preview-subtitle"></p>
-            <p id="publish-map-preview" class="publish-map-url"></p>
-          </section>
-          <p class="models-help" data-private-result-notice hidden>Private results are excluded.</p>
-          <p>Visitors get the included layers and their styles, even when hidden.</p>
-          <p>Uploaded files stay private to this browser. Visitors can see the names and styles of included uploads.</p>
-          <p>Visitors see the latest saved polygons in linked drawings, including those hidden by filters. Only the browser that created a personal drawing can edit it.</p>
-          <p>On collaborative layers, visitors can join and edit their own polygons.</p>
+          </details>
+          <section id="publish-map-layers" class="publication-layers" aria-label="Layers to publish"></section>
+          <p id="publish-map-included">Visitors get the included layers and their styles, even when hidden.</p>
+          <p id="publish-map-drawings" hidden>Visitors see the latest saved polygons in linked drawings, including those hidden by filters.
+            <span id="publish-map-personal" hidden>Only the browser that created a personal drawing can edit it.</span>
+            <span id="publish-map-collaborative" hidden>On collaborative layers, visitors can join and edit their own polygons.</span>
+          </p>
           <p id="publish-map-excluded-drawings" class="models-help" hidden></p>
           <p id="publish-map-unavailable" class="models-help" hidden></p>
-          <section id="publish-map-layers" class="publication-layers" aria-label="Layers to publish" hidden></section>
-          <fieldset id="publish-map-visitor-controls" class="visitor-control-options"></fieldset>
+          <details id="publish-map-access">
+            <summary>Visitor access <span data-visitor-summary role="status"></span></summary>
+            <fieldset id="publish-map-visitor-controls" class="visitor-control-options"></fieldset>
+          </details>
+          <p data-visitor-model-status role="status" hidden></p>
           <p id="publish-map-target"></p>
         </fieldset>
         <div id="publish-map-result" hidden>
@@ -2868,10 +2875,11 @@
             <button id="publish-map-copy-editor" type="button" class="secondary-button">Copy private edit link</button>
           </div>
         </div>
+        </div>
         <p id="publish-map-status" role="status" aria-live="polite"></p>
         <div class="saved-map-view-dialog-actions">
-          <button id="publish-map-submit" type="submit" aria-describedby="publish-map-unavailable">Review and publish</button>
           <button id="publish-map-close" type="button" class="secondary-button">Cancel</button>
+          <button id="publish-map-submit" type="submit" aria-describedby="publish-map-unavailable">Review and publish</button>
         </div>
       </form>
     </dialog>
@@ -2928,9 +2936,7 @@
           <span class="visitor-count" aria-hidden="true"></span>
         </label>
         <div class="visitor-items" data-visitor-model-list></div>
-        <p data-visitor-model-status role="status" hidden></p>
       </fieldset>
-      <span class="visually-hidden" data-visitor-summary role="status"></span>
     </template>
     <section id="raster-download-sheet" popover="manual" role="dialog" aria-labelledby="raster-download-title raster-download-source">
       <div class="raster-download-scroll">

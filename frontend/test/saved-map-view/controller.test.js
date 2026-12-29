@@ -791,6 +791,53 @@ test("publication captures once and preserves that view while correcting a dupli
   await opening;
 });
 
+test("Publish map lists automatic inclusions and private previews alongside the exact raster choices", async () => {
+  const source = emptySavedMap(0, 0, 2), view = createView(), reviewed = [], created = [];
+  const vector = {kind: "vector", definition: {geometryKind: "point"}};
+  const raster = {kind: "raster", appearanceVersion: 1, mode: "continuous",
+    continuous: {definition: {...DEFAULT_RASTER_STYLE}, paletteName: "custom", styleWasEdited: true}, categorical: null};
+  const appearance = {outline: "#000000", weight: 1, fillOpacity: 0.3, labels: false};
+  const runArtifact = {jobId: "a".repeat(32), artifactId: "b".repeat(32)};
+  const id = "11111111-1111-4111-8111-111111111111";
+  const records = [
+    {name: "Sites", style: vector, customName: "Study sites", item: {collection: "geo", id: "sites"}},
+    {name: "July heat", style: raster, item: {collection: "geo", id: "heat"}},
+    {name: "Private input", source: {uploadId: id, style: vector}},
+    {name: "Saved sites", source: {runArtifact: {...runArtifact, layerName: "sites"}, style: vector}},
+    {name: "Private raster", source: {runArtifact, style: raster}},
+    {name: "Private GeoJSON", source: {runArtifact, style: vector}},
+    {name: "Habitat", source: {drawingLayerId: id, appearance: {...appearance, color: "#ffccdd"}}},
+    {name: "Team", source: {sharedAnnotation: {id, joinCode: "ABCDWXYZ"}, appearance}},
+  ].map(({name, source, item, customName, style}) => ({
+    entry: {key: name, label: name, customName, item: item ?? null, isCustom: true, visible: false, opacity: 1},
+    adapter: {exportSavedState: () => style}, source: source && {...source, visible: false, opacity: 1},
+  }));
+  let rows;
+  view.showPublicationForm = (_models, layers) => { rows = layers; };
+  const controller = createController({view, viewerVersion: "1", viewerOrigin: source.viewer.origin,
+    viewport: {snapshot: () => source.viewport}, mapLayers: {retainedRecords: records},
+    exportUpload: record => record.source,
+    publicationApi: {review: async candidate => { reviewed.push(candidate); return {datasets: []}; },
+      create: async candidate => { created.push(candidate); return candidate; }}});
+  await controller.openPublicationDialog();
+  assert.deepEqual(rows.map(row => row.name), ["Study sites", "July heat", "Private input", "Saved sites",
+    "Private raster", "Private GeoJSON", "Habitat", "Team"]);
+  assert.deepEqual(rows.map(row => row.inclusion), ["automatic", "optional", "automatic", "automatic",
+    "excluded", "excluded", "automatic", "automatic"]);
+  assert.equal(rows[0].detail, "Points");
+  assert.equal(rows[0].hidden, true);
+  assert.equal(rows[2].privateFile, "upload");
+  assert.equal(rows[3].privateFile, "result");
+  assert.equal(rows[6].drawing, "personal");
+  assert.equal(rows[7].drawing, "collaborative");
+  records.length = 0;
+  await controller.publishMap({title: "Map", slug: "new-map", subtitle: "", selectedLayers: []});
+  assert.deepEqual(created[0].view, reviewed[0]);
+  assert.deepEqual(reviewed[0].layers.map(layer => layer.customName ?? layer.uploadId ??
+    layer.runArtifact?.layerName ?? layer.drawingLayerId ?? layer.sharedAnnotation.id), ["Study sites", id, "sites", id, id]);
+  assert.ok(reviewed[0].layers.every(layer => !layer.visible));
+});
+
 test("a shared view can replace a different protected map or publish a new independent copy", async () => {
   const view = createView(), writes = [], reviews = [];
   const original = emptySavedMap(10, 20, 6), target = emptySavedMap(40, 50, 8);
