@@ -865,10 +865,10 @@ test("visitor change labels follow layer keys through reorder, lasso and reset",
   view.render([published, added], null);
   assert.deepEqual(elementsByClass(list, "visitor-layer-change").map(subtreeText),
     ["Style changed", "Added by you"]);
-  view.setLassoTarget(added.key, [added.key, published.key], 2);
+  view.setLassoTarget(added.key, new Map([[added.key, "2 points selected"]]));
   view.setVisitorChanges([added.key], []);
-  assert.equal(elementsByClass(list, "map-layer-kind")[1].textContent, "Lasso active · 2 selected");
-  view.setLassoTarget(null, [], 0);
+  assert.equal(elementsByClass(list, "map-layer-kind")[1].textContent, "2 points selected");
+  view.setLassoTarget(null, new Map());
   view.setVisitorChanges([], []);
   view.render([published], null);
   assert.deepEqual(elementsByClass(list, "visitor-layer-change"), []);
@@ -1341,13 +1341,14 @@ test("an uploaded vector keeps map controls without an unavailable Catalog Info 
   for (const action of ["style", "filter", "zoom", "visibility", "copy-style", "remove"]) actionControl(row, action);
 });
 
-test("layer names only update a visible 1D histogram and never open a panel", () => {
-  const doc = new FakeLayerStackDocument(), events = [];
+test("layer names notify Lasso, update only a visible 1D histogram and never open a panel", () => {
+  const doc = new FakeLayerStackDocument(), events = [], current = [];
   const dimensions = doc.createElement("input");
   doc.elements.set("#raster-comparison-mode", dimensions);
   const visitorAvailability = {histogramBox: true};
   const dependencies = {
     document: doc, MapLayerStackView, visitorAvailability, isSharedViewer: false, heatMap: null,
+    mapInteractionTools: {followCurrentLayer: key => current.push(key)},
     histogramHeaders: new Set(["histogram-placement", "histogram"]), dimensions,
     latestHistogramPresentation: null,
     mapInspection: {inspectAreaHistogram: () => events.push("open histogram")},
@@ -1374,6 +1375,9 @@ test("layer names only update a visible 1D histogram and never open a panel", ()
     assert.equal(second.getAttribute("aria-current"), "true");
     assert.deepEqual(events, []);
   }
+  assert.deepEqual(current, [raster.key, vector.key, raster.key, vector.key, raster.key, vector.key]);
+  second.dispatchEvent(interactionEvent("click", {ctrlKey:true}));
+  assert.equal(current.length, 6, "Removal selection does not change the Lasso target");
   show("histogram");
   second.dispatchEvent(interactionEvent("keydown", {key: "ArrowUp"}));
   second.dispatchEvent(new Event("click"));
@@ -3046,27 +3050,51 @@ test("opacity-only rendering preserves legend controls for fixed, classified and
 
 test("Lasso active follows the target through a reorder and restores source labels when panning", () => {
   const doc = new FakeLayerStackDocument(), changes = [];
-  const view = new MapLayerStackView(doc, {onLassoHere: key => changes.push(key)});
+  const view = new MapLayerStackView(doc, {onCurrentLayerChange: layer => changes.push(layer.key)});
   const layers = LAYERS.slice(0, 2).map(layer => ({...layer, datasetKind: "vector", sourceOrigin: "catalog"}));
   const keys = layers.map(layer => layer.key);
   view.render(layers, null);
   const list = doc.querySelector("#raster-layer-list");
-  view.setLassoTarget(keys[0], keys, 28);
-  assert.equal(list.children[0].querySelector(".map-layer-kind").dataset.lasso, "active");
-  assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active · 28 selected");
+  const counts = new Map([[keys[0], "28 points selected"]]);
+  const source = actionControl(list.children[0], "name");
+  const other = actionControl(list.children[1], "name");
+  source.dispatchEvent(new Event("click"));
+  view.setLassoTarget(keys[0], counts);
+  assert.equal(list.children[0].querySelector(".map-layer-kind").textContent, "28 points selected");
   assert.equal(list.children[0].querySelector(".map-layer-source").textContent, "From catalog");
-  const other = elementsByClass(list.children[1], "map-layer-kind")[0];
-  assert.equal(other.dataset.lasso, "available");
-  assert.equal(other.children[0].textContent, "Lasso here");
-  other.children[0].focus();
-  other.children[0].dispatchEvent(new Event("click"));
-  assert.deepEqual(changes, [keys[1]]);
-  view.setLassoTarget(keys[1], keys, 0);
-  assert.equal(doc.activeElement, actionControl(list.children[1], "name"),
-    "Replacing Lasso here with the active marker keeps keyboard focus on its layer");
+  assert.match(source.getAttribute("aria-description"), /Lasso active/);
+  const picker = doc.createElement("select");
+  picker.focus();
+  view.setLassoTarget(keys[1], counts);
+  assert.equal(doc.activeElement, picker, "The picker retains keyboard focus");
+  assert.equal(view.currentLayerKey, keys[1]);
+  assert.equal(other.getAttribute("aria-current"), "true");
+  assert.equal(source.getAttribute("aria-current"), "false");
+  assert.equal(source.getAttribute("aria-pressed"), "false");
+  assert.equal(other.getAttribute("aria-pressed"), "false", "Changing the picker never selects a layer for removal");
+  assert.equal(list.children[0].querySelector(".map-layer-kind").textContent, "28 points selected");
+  assert.deepEqual(changes, [keys[0]], "Updating the current marker does not echo a second activation");
+  source.dispatchEvent(new Event("click"));
+  view.setLassoTarget(keys[0], counts);
+  source.dispatchEvent(interactionEvent("keydown", {key:"ArrowDown"}));
+  assert.equal(doc.activeElement, other);
+  assert.deepEqual(changes, [keys[0], keys[0], keys[1]]);
+  view.setLassoTarget(keys[1], counts);
+  source.dispatchEvent(interactionEvent("click", {ctrlKey:true}));
+  source.dispatchEvent(interactionEvent("click", {ctrlKey:true}));
+  view.setLassoTarget(keys[0], counts);
+  assert.equal(other.getAttribute("aria-pressed"), "true", "The last explicit removal choice survives a picker change");
+  view.setLassoTarget(keys[1], counts);
   view.render([...layers].reverse(), null);
-  assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Lasso active");
-  view.setLassoTarget(null, keys, 0);
+  assert.equal(list.children[0].classList.contains("is-lasso-target"), true);
+  assert.match(actionControl(list.children[0], "name").getAttribute("aria-description"), /Lasso active/);
+  view.setLassoTarget(null, counts);
+  assert.equal(list.children[0].classList.contains("is-lasso-target"), false);
+  assert.equal(list.children[1].querySelector(".map-layer-kind").textContent, "28 points selected",
+    "A raster pauses the gesture while the saved set stays visible");
+  view.render(layers, null);
+  assert.equal(list.children[0].querySelector(".map-layer-kind").textContent, "28 points selected");
+  view.setLassoTarget(null, new Map());
   assert.equal(elementsByClass(list.children[0], "map-layer-kind")[0].textContent, "Vector");
   assert.equal(list.children[0].querySelector(".map-layer-source").textContent, "From catalog");
 });

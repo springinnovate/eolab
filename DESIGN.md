@@ -433,7 +433,7 @@ replace a source, a calculation or a lifecycle contract.
 | Pattern | Presentation |
 | --- | --- |
 | `MapViewport` | Show spatial feedback, scale and position for the active gesture. Keep the map usable while inspecting. |
-| `ToolSelector` | Indicate the active pointer mode, target and exit. Distinguish the tool from a choice within it, such as Add within Lasso features. |
+| `ToolSelector` | Indicate the active pointer mode, target and exit. Repeat the Lasso icon beside the current target in Map layers. Keep row shading available for layer selection. Distinguish the tool from a choice within it, such as Add within Lasso features. |
 | `MapToolPrompt` | State the active tool, target, next gesture and exit while needed. Update with the gesture. Keep it clear of the work and driven by the same mode as the selector. |
 | `SourcePicker` | Answer “Which dataset or layer?” Distinguish copies, units and eligibility. Preserve an unavailable choice until deliberate replacement. |
 | `ScopeEditor` | Answer “Which area or records, and when are they fixed?” Offer supported choices only. Name the source, count and capture timing. Use a task label such as Analysis area. |

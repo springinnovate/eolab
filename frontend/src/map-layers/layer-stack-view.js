@@ -182,22 +182,22 @@ export class MapLayerStackView {
      * @param {Object} [options] Layer-list presentation options.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
-     * @param {(key:string)=>void} [options.onLassoHere] Change the active lasso to an eligible view.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
     constructor(documentContext = globalThis.document, {
-        allowRemoval = true, onLassoHere, onCurrentLayerChange, onCloseLayerDetails,
+        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails,
     } = {}) {
         this.allowRemoval = allowRemoval;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
-        this.onLassoHere = onLassoHere;
         this.onCurrentLayerChange = onCurrentLayerChange;
         /** @type {string|null} Current map copy, independent of the active renderer and inspector subjects. */
         this.currentLayerKey = null;
         /** @type {Set<string>} Listed copies chosen for removal, independent of inspection. */
         this.selectedKeys = new Set();
+        /** @type {boolean} Only the default selection from a plain name click follows the current copy. */
+        this.selectionFromActivation = false;
         /** @type {string|null} Last unmodified activation or explicitly toggled name. */
         this.selectionAnchor = null;
         this.removeSelected = documentContext.querySelector("#map-layers-remove");
@@ -239,7 +239,8 @@ export class MapLayerStackView {
         this.detailsToggle.addEventListener("click", this.toggleLayerDetails);
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
         this.visitorLabels = new Map();
-        this.lasso = {key:null, keys:[], count:0};
+        /** @type {{key:string|null, counts:ReadonlyMap<string,string>}} Active target and retained per-copy selection labels. */
+        this.lasso = {key:null, counts:new Map()};
         this.dataRemoval = requireLayerStackElement(documentContext, "#data-removal");
         this.dataUndo = this.dataRemoval.querySelector("button");
         this.dataUndo.title = "Undo within 4 seconds";
@@ -625,7 +626,7 @@ export class MapLayerStackView {
         this.#filterRows();
         // Moving the form into a rebuilt row closes its native popover.
         this.renameEditor?.form.showPopover();
-        if (this.lasso.key !== null) this.setLassoTarget(this.lasso.key, this.lasso.keys, this.lasso.count);
+        this.setLassoTarget(this.lasso.key, this.lasso.counts);
         this.root.hidden = display.length === 0;
         if (preserveViewport) {
             const replacement = rows.find(row => row.dataset.layerKey === anchor?.dataset.layerKey);
@@ -1177,6 +1178,7 @@ export class MapLayerStackView {
      */
     clearLayerSelection() {
         this.selectedKeys.clear();
+        this.selectionFromActivation = false;
         this.selectionAnchor = null;
         this.#showSelection();
     }
@@ -1221,6 +1223,7 @@ export class MapLayerStackView {
      */
     #selectLayer(layer, event) {
         if (!this.allowRemoval) return;
+        this.selectionFromActivation = false;
         const key = layer.key;
         if (event.shiftKey) {
             const keys = this.layers.filter(item => !this.layerRows.get(item.key).row.hidden).map(item => item.key);
@@ -1251,23 +1254,34 @@ export class MapLayerStackView {
      * @return {void}
      */
     #makeCurrent(layer) {
-        this.currentLayerKey = layer.key;
         if (this.allowRemoval) {
             this.selectedKeys = new Set([layer.key]);
+            this.selectionFromActivation = true;
             this.selectionAnchor = layer.key;
             this.#showSelection();
         }
         for (const [key, entry] of this.details) {
             if (entry.expanded) this.#toggleDetails(key, false);
-            entry.name.setAttribute("aria-current", String(key === layer.key));
-            this.layerRows.get(key)?.row.classList.toggle("is-current", key === layer.key);
         }
+        this.#markCurrent(layer.key);
         if (this.inspectedLayerKey !== null && this.inspectedLayerKey !== layer.key) {
             this.handlers?.onInfo(layer, {opener: () => this.details.get(layer.key)?.name ?? null, keepFocus: true});
         }
-        this.#syncDetailsToggle();
         this.onCurrentLayerChange?.(layer);
         this.#focusName(layer.key);
+    }
+
+    /** Reflect the current copy without firing another activation or moving keyboard focus.
+     * @param {string} key Retained map copy.
+     * @return {void}
+     */
+    #markCurrent(key) {
+        this.currentLayerKey = key;
+        for (const [id, entry] of this.details) {
+            entry.name.setAttribute("aria-current", String(id === key));
+            this.layerRows.get(id)?.row.classList.toggle("is-current", id === key);
+        }
+        this.#syncDetailsToggle();
     }
 
     /** Keep the current layer separate from the copy's More actions disclosure.
@@ -1364,42 +1378,42 @@ export class MapLayerStackView {
         return layer ? this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity) : null;
     }
 
-    /** Show the lasso target or a switch action on eligible vector rows without rebuilding the list.
-     * Keep focus on the same layer when its active marker replaces the focused Lasso here button.
-     * @param {string|null} key Active lasso target or null when another map tool owns the pointer.
-     * @param {string[]} keys Eligible retained view identities.
-     * @param {number} count Selected features on the target layer.
+    /** Match the current marker to Lasso and show the completed count on each map copy.
+     * A picker change keeps focus in the picker and never selects the new target for removal.
+     * @param {string|null} key Active vector copy, or null when the pointer has no Lasso target.
+     * @param {ReadonlyMap<string,string>} counts Geometry-specific labels for copies with retained features.
      * @return {void}
      */
-    setLassoTarget(key, keys, count) {
-        if (key === null && this.lasso.key === null) return;
-        this.lasso = {key, keys, count};
+    setLassoTarget(key, counts) {
+        const previous = this.lasso;
+        const changed = key !== previous.key;
+        if (!changed && key === null && !counts.size && !previous.counts.size) return;
+        this.lasso = {key, counts};
         if (this.styleBrush) return;
-        const eligible = new Set(keys);
+        if (changed && key !== null && this.layerRows.has(key) && this.currentLayerKey !== key) {
+            if (this.selectionFromActivation) this.clearLayerSelection();
+            this.#markCurrent(key);
+            this.#revealRow(key);
+        }
         for (const [id, {row, kind, label}] of this.layerRows) {
             const active = key === id;
-            const state = active ? 'active' : key && eligible.has(id) ? 'available' : '';
-            if (!active && (kind.dataset.lasso ?? '') === state) continue;
-            kind.dataset.lasso = state;
+            const count = counts.get(id);
+            if (!active && !count && previous.key !== id && !previous.counts.has(id)) continue;
             row.classList.toggle("is-lasso-target", active);
-            if (active) {
-                if (kind.contains(this.documentContext.activeElement)) this.details.get(id).name.focus({preventScroll: true});
-                kind.textContent = "Lasso active" + (count ? ` · ${count.toLocaleString()} selected` : "");
-            } else if (state === 'available') {
-                const change = this.documentContext.createElement("button");
-                change.type = "button";
-                change.textContent = "Lasso here";
-                change.setAttribute("aria-label", "Lasso here on " + row.getAttribute("aria-label"));
-                change.addEventListener("click", () => this.onLassoHere(id));
-                kind.replaceChildren(change);
-            } else {
+            const {name} = this.details.get(id);
+            const description = [active && "Lasso active", count].filter(Boolean).join(" · ");
+            if (description) name.setAttribute("aria-description", description);
+            else name.removeAttribute("aria-description");
+            if (count) kind.textContent = count;
+            else {
                 kind.textContent = label;
                 this.#appendVisitorLabel(id, kind);
             }
+            kind.classList.toggle("has-lasso-count", !!count);
         }
     }
 
-    /** Mark the visitor's additions and edits without rebuilding focused rows or replacing lasso actions.
+    /** Mark the visitor's additions and edits without rebuilding focused rows or replacing selection counts.
      * @param {(string|null)[]} added Added row keys. Unavailable layers have no row.
      * @param {(string|null)[]} restyled Published row keys with a different style or opacity.
      * @return {void}
@@ -1411,7 +1425,7 @@ export class MapLayerStackView {
         const previous = this.visitorLabels;
         this.visitorLabels = labels;
         for (const [key, {kind, label}] of this.layerRows) {
-            if (kind.dataset.lasso || previous.get(key) === labels.get(key)) continue;
+            if (this.lasso.counts.has(key) || previous.get(key) === labels.get(key)) continue;
             kind.textContent = label;
             this.#appendVisitorLabel(key, kind);
         }
@@ -1509,6 +1523,20 @@ export class MapLayerStackView {
      * @return {void}
      */
     revealLayer(key, showActions = false) {
+        const row = this.#revealRow(key);
+        if (!row) return;
+        if (showActions) this.#toggleDetails(key, true);
+        row.querySelector('[data-layer-action="reorder"]').focus({preventScroll: true});
+        if (!this.documentContext.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            row.animate([{backgroundColor: "var(--surface-selected)"}, {backgroundColor: "transparent"}], {duration: 1300});
+        }
+    }
+
+    /** Scroll a retained copy into view, lifting only list filters that hide the row.
+     * @param {string} key Map copy to reveal without changing map visibility or focus.
+     * @return {HTMLElement|undefined} Listed row, if the copy is still present.
+     */
+    #revealRow(key) {
         const row = this.layerRows.get(key)?.row;
         if (!row) return;
         if (row.hidden) {
@@ -1519,12 +1547,8 @@ export class MapLayerStackView {
             }
             this.filterRows();
         }
-        if (showActions) this.#toggleDetails(key, true);
         row.scrollIntoView({block: "nearest"});
-        row.querySelector('[data-layer-action="reorder"]').focus({preventScroll: true});
-        if (!this.documentContext.defaultView.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            row.animate([{backgroundColor: "var(--surface-selected)"}, {backgroundColor: "transparent"}], {duration: 1300});
-        }
+        return row;
     }
 
     /** Return the current Download button after a map row is replaced, or null if the action is unavailable.

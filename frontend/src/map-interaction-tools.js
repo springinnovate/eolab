@@ -37,14 +37,19 @@ export class MapInteractionTools {
      * @param {(target:LassoTarget,polygon:Object,signal:AbortSignal,operation:'replace'|'add'|'remove')=>Promise<void>} options.selectFeatures Acquisition request passed to the selection owner through composition.
      * @param {(mode:MapMode,fromShortcut:boolean)=>void|false} [options.onModeRequested] Navigate before replacing the pointer. Return false when the task chose its own pointer.
      * @param {(target:LassoTarget)=>void} options.onClearSelection Begin an empty set for this view.
-     * @param {(key:string|null,keys:string[],count:number)=>void} options.onLassoTarget Show the active view in Map layers.
+     * @param {()=>string|null} options.getCurrentLayerKey Current map copy when entering Lasso.
+     * @param {()=>string|null} options.getSelectedLassoKey Copy behind the feature inspector's Resume and Clear actions.
+     * @param {(target:LassoTarget)=>void} options.onActivateLasso Restore this copy's completed selection without adding a history entry.
+     * @param {(key:string|null,counts:ReadonlyMap<string,string>)=>void} options.onLassoTarget Mark the target and retained selection counts in Map layers.
      * @param {(key:string)=>HTMLElement|null} options.layerKey Build the current layer palette.
      * @param {(key:string)=>void} options.showLayer Make the selected layer visible.
      * @param {(direction:"previous"|"next")=>void} options.navigateSelection Restore a completed set.
      * @param {(id:string|number)=>void} options.inspectFeature Focus an outline when inspecting.
      */
     constructor({documentContext, map, leaflet, getTargets, availability, editing = false, onActionsChange, selectFeatures, onClearSelection,
-        onLassoTarget, layerKey, showLayer, navigateSelection, inspectFeature, onModeRequested = () => {}}) {
+        getCurrentLayerKey, getSelectedLassoKey, onActivateLasso, onLassoTarget, layerKey, showLayer, navigateSelection,
+        inspectFeature, onModeRequested = () => {}}) {
+        Object.assign(this, {getCurrentLayerKey, onActivateLasso});
         Object.assign(this, {document:documentContext, map, leaflet, getTargets, availability, onActionsChange, selectFeatures, onClearSelection, onLassoTarget, layerKey, inspectFeature, onModeRequested});
         this.directoryButtons = [...documentContext.querySelectorAll('[data-task-mode]')];
         this.lassoPage = documentContext.querySelector('#lasso-task-page');
@@ -62,6 +67,8 @@ export class MapInteractionTools {
         this.targetSignature = null;
         /** @type {string|null} User-picked layer, including an intentionally hidden one. */
         this.chosenLassoKey = null;
+        /** @type {boolean} A raster or removed target requires a new vector choice before another stroke. */
+        this.awaitingVector = false;
         this.stroke = null;
         /** @type {import("leaflet").FeatureGroup|null} Highlights for the completed selection. */
         this.highlight = null;
@@ -74,11 +81,12 @@ export class MapInteractionTools {
         this.operation = 'replace';
         /** @type {{key:string,polygon:Object|null,geometry:Object|null,count:number,label:string,report?:string}|null} */
         this.display = null;
-        this.navigation = {};
+        this.navigation = {lassoCounts:{}};
         /** @type {Record<string,HTMLElement>} Layer face, instructions and set editing controls. */
         this.controls = {};
-        for (const name of ['layer-name','layer-icon','layer-palette','instruction','rule','count','report','display-note',
+        for (const name of ['layer-name','layer-icon','layer-palette','instruction','rule','result','count','report','display-note',
             'replace','add','remove','undo','redo']) this.controls[name] = documentContext.querySelector('#lasso-' + name);
+        this.analyzeButton = documentContext.querySelector('#show-lasso-selection');
         this.inspectButton = documentContext.querySelector('#inspect-lasso-feature');
         this.zoomButton = documentContext.querySelector('#zoom-lasso-selection');
         this.showButton = documentContext.querySelector('#show-lasso-layer');
@@ -95,10 +103,11 @@ export class MapInteractionTools {
         this.listen(this.controls.redo, 'click', () => navigateSelection('next'));
         for (const button of this.directoryButtons) this.listen(button, 'click', () => this.requestMode(button.dataset.taskMode));
         this.listen(this.resumeButton, 'click', () => this.requestMode('lasso'));
-        this.listen(documentContext.querySelector('#draw-another-lasso'), 'click', () => this.requestMode('lasso'));
+        this.listen(documentContext.querySelector('#draw-another-lasso'), 'click', () =>
+            this.requestMode('lasso', false, getSelectedLassoKey()));
         this.listen(documentContext.querySelector('#clear-lasso-results'), 'click', () => {
-            this.requestMode('lasso');
-            this.clearButton.click();
+            const key = getSelectedLassoKey();
+            if (key && this.requestMode('lasso', false, key) && this.layerSelect.value === key) this.clearButton.click();
         });
         this.listen(this.layerSelect, 'change', () => this.chooseLassoTarget(this.layerSelect.value));
         this.listen(this.clearButton, 'click', () => {
@@ -177,12 +186,13 @@ export class MapInteractionTools {
     /** Activate a requested map mode, focusing the map for Pan or opening the chosen inspection.
      * @param {MapMode} mode Requested map action.
      * @param {boolean} [fromShortcut=false] Whether the P shortcut requested inspection while another task may be open.
+     * @param {string|null} [selectionKey=null] Resume the named Lasso result from its analysis page.
      * @return {boolean} Whether the request reached the tool, including tools that manage their own pointer.
      */
-    requestMode(mode, fromShortcut = false) {
+    requestMode(mode, fromShortcut = false, selectionKey = null) {
         if (this.#panOnly || this.editing || !this.isModeAvailable(mode)) return false;
         if (this.onModeRequested(mode, fromShortcut) === false) return true;
-        this.#activateMode(mode);
+        this.#activateMode(mode, selectionKey);
         if (mode === 'pan') this.container.focus({preventScroll: true});
         return true;
     }
@@ -258,9 +268,11 @@ export class MapInteractionTools {
     /** Show the active map instructions and tell composition which actions can run.
      * An editor keeps the selected mode for later while it owns the pointer.
      * @param {MapMode|"parcel"} mode Available mode to present, including during drawing suspension.
+     * @param {string|null} [selectionKey=null] Specific result to resume when returning from selection analysis.
      * @return {void}
      */
-    #activateMode(mode) {
+    #activateMode(mode, selectionKey = null) {
+        const entering = mode === 'lasso' && !this.editing && (mode !== this.mode || selectionKey !== null);
         if (mode !== 'parcel' && this.#parcelPick) {
             const {finish} = this.#parcelPick;
             this.#parcelPick = null;
@@ -288,13 +300,12 @@ export class MapInteractionTools {
         }
         this.status.textContent = this.editing ? 'Finish editing on the map to draw a lasso.' : this.selectionMessage || (this.layerSelect.value
             ? 'Touching a feature selects it. Release or cross your line to finish. Esc cancels.' : 'Add a vector layer to the map to use Lasso.');
-        this.modeStatus.hidden = !this.editing && mode === 'lasso';
+        this.modeStatus.hidden = false;
+        this.layerSelect.disabled = this.editing || mode !== 'lasso' || !this.targets.length;
         if (this.editing) {
             this.modeStatus.textContent = 'Editing geometry · Point inspection, sampling and lasso are paused.';
         } else if (pick) {
             this.modeStatus.textContent = `Click a parcel · Esc to cancel · ${pick.name}`;
-        } else if (mode === 'lasso') {
-            this.modeStatus.textContent = '';
         } else if (mode === 'pixel') {
             this.modeStatus.textContent = [
                 rasterValues && 'Point at the map to pick pixel values.',
@@ -303,7 +314,6 @@ export class MapInteractionTools {
         } else {
             this.modeStatus.textContent = mode === 'box' ? 'Click to sample · Alt + scroll to resize' : 'Drag to move the map.';
         }
-        this.#renderLasso();
         this.onActionsChange({
             ...(pick && {pickParcel: position => {
                 if (this.#parcelPick !== pick) return;
@@ -315,6 +325,15 @@ export class MapInteractionTools {
             featurePicking: !this.editing && mode === 'pixel' && featurePicking,
             histogramBox: !this.editing && mode === 'box',
         });
+        if (entering) {
+            const key = selectionKey ?? this.getCurrentLayerKey();
+            const preferred = this.targets.find(item => item.key === key);
+            const target = preferred ?? this.targets.find(item => item.key === this.layerSelect.value)
+                ?? this.targets.find(item => item.visible) ?? this.targets[0];
+            this.awaitingVector = false;
+            if (preferred) this.chosenLassoKey = preferred.key;
+            this.#presentTarget(target, 'enter');
+        } else this.#renderLasso();
     }
 
     /** Suspend map modes while another owner edits a drawing.
@@ -323,7 +342,6 @@ export class MapInteractionTools {
      */
     setEditing(editing) {
         this.editing = editing;
-        this.layerSelect.disabled = editing || !this.targets.length;
         this.#activateMode(editing && this.#parcelPick ? 'pan' : this.mode);
     }
 
@@ -340,44 +358,72 @@ export class MapInteractionTools {
         this.layerSelect.replaceChildren(...options);
         const retained = this.targets.find(target => target.key === previous);
         if (!retained) this.chosenLassoKey = null;
+        if (this.mode === 'lasso' && previous && !retained) this.awaitingVector = true;
         const keepTarget = retained && (retained.visible || retained.key === this.chosenLassoKey ||
-            this.display || this.stroke || this.abort);
-        const target = keepTarget ? retained : this.targets.find(item => item.visible) ?? retained ?? this.targets[0];
-        if (target) this.layerSelect.value = target.key;
-        this.layerSelect.disabled = this.editing || !this.targets.length;
+            this.display?.count || this.stroke || this.abort);
+        const target = this.awaitingVector ? undefined :
+            keepTarget ? retained : this.targets.find(item => item.visible) ?? retained ?? this.targets[0];
+        this.#presentTarget(target);
+    }
+
+    /** Synchronize the picker, active stroke and retained result for a single map copy.
+     * @param {LassoTarget|undefined} target Applied map copy, or no eligible choice.
+     * @param {'choice'|'enter'|'history'} [source='choice'] Restore a result on entry or target change unless history is already restoring it.
+     * @return {void}
+     */
+    #presentTarget(target, source = 'choice') {
+        const signature = target ? JSON.stringify([target.key, target.identity ?? target.selection]) : null;
+        const changed = this.targetSignature !== signature;
+        const active = this.mode === 'lasso' && !this.editing;
+        if (changed) {
+            this.#cancelLassoWork();
+            this.operation = 'replace';
+            this.targetSignature = signature;
+        }
+        this.layerSelect.value = target?.key ?? '';
+        this.layerSelect.disabled = !active || !this.targets.length;
         this.filterContext.hidden = !target?.filtered;
-        this.controls['layer-name'].textContent = target?.label ?? 'Add a vector layer';
         this.controls['layer-icon'].setAttribute('d', LAYER_ICONS[target?.geometryKind] ?? LAYER_ICONS.polygon);
         const key = target && this.layerKey(target.key);
         this.controls['layer-palette'].replaceChildren(...(key ? [key] : []));
         this.filterContext.textContent = target ? 'Layer filter · ' + target.filterSummary : '';
-        const signature = target ? JSON.stringify([target.key, target.identity ?? target.selection]) : null;
-        if (this.targetSignature !== signature) {
-            this.#cancelLassoWork();
-            if (this.mode === 'lasso') this.status.textContent = target ? 'Release or cross your line to select. Esc cancels.' : 'Add a vector layer to the map to use Lasso.';
+        if (active && target && source !== 'history' && (changed || source === 'enter')) {
+            this.status.textContent = this.display?.key === target.key && this.selectionMessage
+                ? this.selectionMessage : 'Release or cross your line to select. Esc cancels.';
+            this.onActivateLasso(target);
         }
-        this.targetSignature = signature;
         this.#syncOutlineVisibility();
         this.#renderLasso();
     }
 
-    /** Switch the target from either layer control, cancelling any unfinished read.
-     * @param {string} key Chosen retained vector view.
+    /** Follow plain activation in Map layers. Never apply a drag to an unrelated vector when a raster is current.
+     * @param {string} key Newly current map copy.
+     * @return {void}
+     */
+    followCurrentLayer(key) {
+        if (this.mode !== 'lasso' || this.editing) return;
+        if (this.targets.some(target => target.key === key)) this.chooseLassoTarget(key);
+        else {
+            this.awaitingVector = true;
+            this.chosenLassoKey = null;
+            this.#presentTarget(undefined);
+        }
+    }
+
+    /** Choose a retained view through either control without recording or clearing a selection.
+     * @param {string} key User-chosen vector copy.
      * @return {void}
      */
     chooseLassoTarget(key) {
         const target = this.targets.find(item => item.key === key);
         if (!target || this.editing || this.mode !== 'lasso') return;
-        this.#cancelLassoWork();
+        this.awaitingVector = false;
         this.chosenLassoKey = key;
-        this.layerSelect.value = key;
-        this.operation = 'replace';
-        this.refresh();
-        if (this.display && this.display.key !== key) this.onClearSelection(target);
+        this.#presentTarget(target);
     }
 
-    /** Reflect the selection owner's adjacent lasso edits without treating map picks as edits.
-     * @param {{canUndoLasso:boolean,canRedoLasso:boolean}} navigation Current history availability.
+    /** Reflect edits on the active copy and the retained counts on all eligible copies.
+     * @param {{canUndoLasso:boolean,canRedoLasso:boolean,lassoCounts:Readonly<Record<string,number>>}} navigation Per-copy selection counts and navigation for the current copy.
      * @return {void}
      */
     setLassoNavigation(navigation) {
@@ -393,32 +439,47 @@ export class MapInteractionTools {
         const current = target && target.key === this.display?.key ? this.display : null;
         const count = current?.count ?? 0;
         const active = this.mode === 'lasso' && !this.editing;
-        this.onLassoTarget(active && target ? target.key : null, this.targets.map(item => item.key), count);
+        const prompt = this.targets.length ? 'Choose a vector layer' : 'Add a vector layer';
+        this.controls['layer-name'].textContent = target?.label ?? prompt;
+        if (active && !target) this.status.textContent = prompt + ' to use Lasso.';
+        if (!count && this.operation === 'remove') this.operation = 'replace';
+        const counts = new Map();
+        if (active) {
+            for (const layer of this.targets) {
+                const total = this.navigation.lassoCounts[layer.key];
+                if (total) counts.set(layer.key, lassoCount(layer, total));
+            }
+            const operation = {replace:'Replace', add:'Add', remove:'Remove'}[this.operation];
+            this.modeStatus.textContent = target
+                ? `Lasso · ${target.label} · ${operation} · Drag around ${lassoNames(target).many} · Esc to pan`
+                : this.status.textContent;
+        }
+        this.onLassoTarget(active && target ? target.key : null, counts);
         const ui = this.controls;
         const idle = !this.abort && !this.stroke && !this.editing && target;
         this.status.className = idle && (!this.selectionMessage || this.status.textContent === this.selectionMessage) ?
             'visually-hidden' : '';
         this.clearButton.disabled = !count && !this.abort;
         this.clearButton.hidden = !target;
-        this.inspectButton.hidden = !count || !!this.abort;
+        this.analyzeButton.hidden = this.inspectButton.hidden = !count || !!this.abort || !this.availability.lasso;
         this.showButton.hidden = !target || target.visible;
         this.zoomButton.hidden = !target?.visible || !count || !current.geometry;
-        ui.undo.disabled = !!this.abort || !this.navigation.canUndoLasso;
-        ui.redo.disabled = !!this.abort || !this.navigation.canRedoLasso;
-        if (!count && this.operation === 'remove') this.operation = 'replace';
+        ui.undo.disabled = !active || !target || !!this.abort || !this.navigation.canUndoLasso;
+        ui.redo.disabled = !active || !target || !!this.abort || !this.navigation.canRedoLasso;
         for (const mode of ['replace','add','remove']) {
             ui[mode].setAttribute('aria-pressed', String(this.operation === mode));
             ui[mode].disabled = !active || !target || (mode === 'remove' && !count);
         }
+        ui.result.hidden = !target;
         if (!target) {
             ui.count.textContent = ui.instruction.textContent = ui.rule.textContent = ui.report.textContent = '';
             ui['display-note'].hidden = true;
             return;
         }
         const {one, many} = lassoNames(target);
-        const action = this.operation === 'replace' ? (count ? 'replace the selection' : 'select ' + many) :
-            this.operation + ' ' + many;
-        ui.instruction.textContent = 'Draw a lasso to ' + action + '.';
+        const replace = count ? `replace the ${count.toLocaleString()} selected ${count === 1 ? one : many}` : 'select ' + many;
+        const action = this.operation === 'replace' ? replace : this.operation + ' ' + many;
+        ui.instruction.textContent = 'Draw to ' + action + '.';
         ui.rule.textContent = target.geometryKind === 'point' ? 'Points inside or on the boundary are selected.' :
             'Any overlap selects the entire ' + one + '.';
         this.lassoPage.dataset.lasso = target.geometryKind ?? 'polygon';
@@ -438,7 +499,8 @@ export class MapInteractionTools {
      */
     #syncOutlineVisibility() {
         if (this.highlight) {
-            const visible = !this.#panOnly && this.targets.some(target => target.key === this.display.key && target.visible);
+            const visible = !this.#panOnly && (this.mode !== 'lasso' || !this.awaitingVector) &&
+                this.targets.some(target => target.key === this.display.key && target.visible);
             setMapOverlayVisible(this.map, this.highlight, visible);
         }
         if (this.pendingOutline) {
@@ -546,8 +608,9 @@ export class MapInteractionTools {
         ++this.generation;
         this.pendingOutline.layer.remove();
         this.pendingOutline = null;
-        this.abort.abort();
+        const abort = this.abort;
         this.abort = null;
+        abort.abort();
         this.status.textContent = this.selectionMessage || 'Lasso cancelled.';
         this.lassoPage.setAttribute('aria-busy','false');
         this.#renderLasso();
@@ -561,7 +624,6 @@ export class MapInteractionTools {
     async select(target, polygon) {
         if (this.mode !== 'lasso' || this.editing) return;
         this.#cancelLassoWork();
-        if (!this.display) this.onClearSelection(target);
         const generation = ++this.generation;
         const abort = new AbortController(); this.abort = abort;
         this.clearButton.hidden = false;
@@ -598,13 +660,15 @@ export class MapInteractionTools {
         if (cancelGesture) this.#cancelLassoWork();
         this.highlight?.remove(); this.highlight = null;
         this.display = display;
-        if (display && this.layerSelect.value !== display.key) {
-            this.layerSelect.value = display.key;
-            this.refresh();
+        if (display && this.layerSelect.value !== display.key && (cancelGesture || this.mode !== 'lasso')) {
+            this.awaitingVector = false;
+            this.chosenLassoKey = display.key;
+            const target = this.targets.find(item => item.key === display.key);
+            if (target) this.#presentTarget(target, 'history');
         }
         this.selectionMessage = null;
         if (display === null) {
-            if (this.mode === 'lasso' && !this.stroke) this.status.textContent = 'Drag around the features you want to select.';
+            if (this.mode === 'lasso' && this.layerSelect.value && !this.stroke) this.status.textContent = 'Drag around the features you want to select.';
             this.#renderLasso();
             return;
         }
