@@ -194,6 +194,70 @@ test("drawn parcels show automatic IDs and restore Catalog ID controls when the 
     assert.doesNotMatch(help.textContent, /drawing|polygon/i);
 });
 
+test("an open scenario puts the active editor before lists while keeping the scenario switch and paging", () => {
+    const owner = new PlanningView(new SummaryControlDocument(), {onDataTools() {}});
+    const view = owner.addScenarioView(() => {});
+    const selected = {id:{value:"C15"}, properties:{name:"Water meadow"}};
+    const scenario = {id:"mine",name:"Spring planting"};
+    const state = {tool:{title:"Management",interventions:[{id:"trees",label:"Plant trees"}]},
+        scenario:null,scenarios:[scenario],page:{offset:0,rows:[],nextOffset:null},selected:null,
+        assignments:new Map(),excluded:new Set(),busy:false,saving:false,message:"",error:"",choice:null};
+    owner.render({...editorState(), page:"participant"}, new Map());
+    view.render(state, false, false);
+    assert.equal(view.switcher.open, true);
+    assert.equal(view.back.hidden, false);
+    assert.equal(view.roster.hidden, true);
+    owner.document.body = owner.document.createElement("body");
+    owner.document.body.focus();
+    Object.assign(state, {scenario, selected, page:{offset:0,rows:[selected],nextOffset:null}});
+    view.render(state, false, false);
+    assert.equal(view.switcher.open, false);
+    assert.ok(owner.document.activeElement === view.summary);
+    assert.equal(view.selection.textContent, "Water meadow · C15");
+    assert.deepEqual(view.roster.children, [view.pick, view.editor]);
+    assert.deepEqual(view.root.children, [view.switcher, view.roster, view.status, view.error, view.lists]);
+    assert.equal(view.count.textContent, "1");
+    assert.equal(view.pages.hidden, true);
+    assert.equal(view.assigned.children[0].textContent, "None saved");
+    assert.equal(view.locate.disabled, true);
+    state.choice = "trees";
+    view.switcher.open = true;
+    view.name.value = "Future plan";
+    view.render(state, true, false);
+    assert.equal(view.switcher.open, true);
+    assert.equal(view.name.value, "Future plan");
+    assert.equal(view.status.textContent, "Unsaved change");
+    assert.match(view.parcels.children[0].textContent, /Unassigned/);
+    assert.equal(view.save.disabled, false);
+    state.assignments.set("C15", {parcelId:selected.id,interventionId:"trees"});
+    state.page.nextOffset = 25;
+    state.busy = true;
+    view.render(state, false, false);
+    assert.equal(view.pages.hidden, false);
+    assert.equal(view.next.disabled, true);
+    state.busy = false;
+    view.render(state, false, false);
+    assert.equal(view.previous.disabled, true);
+    assert.equal(view.next.disabled, false);
+    assert.equal(view.assigned.children[0].textContent, "C15 · Plant trees");
+    assert.equal(view.parcels.children[0].title, "Water meadow · C15 · Intervention “Plant trees”");
+    assert.equal(view.locate.disabled, false);
+    state.page = {offset:25,rows:[selected],nextOffset:null};
+    view.render(state, false, false);
+    assert.equal(view.pages.hidden, false);
+    assert.equal(view.previous.disabled, false);
+    assert.equal(view.next.disabled, true);
+    state.page = {offset:0,rows:[],nextOffset:null};
+    state.excluded.add("C15");
+    view.render(state, false, false);
+    assert.match(view.selection.textContent, /C15.*Outside current filter/);
+    assert.match(view.assigned.children[0].textContent, /C15.*Outside current filter/);
+    assert.match(view.pagination.textContent, /No parcels/);
+    assert.equal(view.pagination.hidden, false);
+    owner.render({...editorState(), page:"library"}, new Map());
+    assert.equal(view.back.hidden, true);
+});
+
 test("parcel choices distinguish clearing from a saved intervention named Unassigned", () => {
     const owner = new PlanningView(new SummaryControlDocument());
     const view = owner.addScenarioView(() => {});
@@ -204,7 +268,9 @@ test("parcel choices distinguish clearing from a saved intervention named Unassi
         assignments:new Map(),excluded:new Set(),busy:false,saving:false,message:"",error:"",choice:null};
     view.render(state, false);
     const cleared = view.parcels.children[0].textContent;
-    assert.match(view.selection.textContent, /Spring.*Parcel 47/);
+    assert.equal(view.current.textContent, "Spring");
+    assert.equal(view.editor.getAttribute("aria-describedby"), view.current.id);
+    assert.equal(view.selection.textContent, "Meadow · 47");
     assert.match(view.choice.children[0].textContent, /no intervention|clear/i);
     assert.match(view.choice.children[1].textContent, /assign.*Unassigned/i);
     state.assignments.set("47", {parcelId:selected.id,interventionId:"keep"});
