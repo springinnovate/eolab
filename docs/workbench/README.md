@@ -28,7 +28,7 @@ At [11d72f40](https://github.com/springinnovate/eolab/commit/11d72f40af649f038da
 | B8.1–B8.3 · [#2897](https://github.com/springinnovate/eolab/pull/2897) | Timeline | Keep the variable, date and playback visible beside Inspect point. Use Options for Time range, Step, Speed and Save to Map layers. |
 | B5.1 · [#2898](https://github.com/springinnovate/eolab/pull/2898) | Desktop dialogs | In Edit units and field names, check the layer name and changed cells together. At 960 × 600 the preview fits eight full rows. |
 | C2.1 and C6.5 · [#2899](https://github.com/springinnovate/eolab/pull/2899) | Raster readings | Read the full value and unit with Timeline open. Compare the reading beside the Raster statistics locator with the CSV. |
-| J5.2–J5.4 · [#2901](https://github.com/springinnovate/eolab/pull/2901) | Publish map | Deselect a raster. The count drops by one. The automatically included vector stays in the license review. Expand Visitor access to check the enabled options. Cancel before publishing. |
+| J5.2–J5.4 · [#2901](https://github.com/springinnovate/eolab/pull/2901) | Publish map | With one public vector and one public raster, enter a map title. Deselect the raster and check that the count drops to one. Expand Visitor access, then choose Review and publish. Only the vector should appear in the license review. Choose Back, then Cancel. |
 
 The first five changes through [ae2d4b6f](https://github.com/springinnovate/eolab/commit/ae2d4b6f619841cfaa27089750bc7f7445736174) matched [the earlier Test build](https://github.com/springinnovate/eolab/commit/a86ee970b19f636aafb1ea8f078731c965766588). Switching between 118 restoration points and 240 basins restored each selection without another read.
 
