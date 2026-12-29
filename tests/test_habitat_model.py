@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import UUID
 from zipfile import ZipFile
 
@@ -1096,10 +1096,10 @@ def test_response_selection_refits_samples_with_newly_eligible_pixels(
     habitat_definition: ModelDefinition,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refit when a new response contributes pixels outside the other selected bands.
+    """Refit for new response coverage and reuse those samples for distance edits.
 
     Args:
-        tmp_path: Local admitted rasters and outputs for two independent requests.
+        tmp_path: Local admitted rasters and outputs for the original and edited requests.
         habitat_definition: Installed recipe configured for this small assessment area.
         monkeypatch: Record the actual sample table passed from the sampler to the fit.
     """
@@ -1261,3 +1261,47 @@ def test_response_selection_refits_samples_with_newly_eligible_pixels(
     assert len(sampled_columns) == 2
     assert max(sampled_columns[0]) < 22
     assert max(sampled_columns[1]) == 23
+
+    stack = bound.stack.model_copy(update={"predictorWeights": {"environment": 2.5}})
+    edited = prepared.model_copy(
+        update={"inputs": bound.model_copy(update={"stack": stack})}
+    )
+    assert habitat_fit_request_key(edited, admitted) == key
+    leased = replace(sources, fit_request_key=key, prior_fits=prior)
+    cancelled = tmp_path / "interrupted"
+    cancelled.mkdir()
+    with (
+        patch.object(
+            prepared_runner.CalibratedHabitatFit,
+            "with_distance_weights",
+            side_effect=InterruptedError,
+        ),
+        pytest.raises(InterruptedError),
+    ):
+        calculate_habitat(leased, edited, cancelled, RasterAggregateLimits())
+    assert not (cancelled / "provenance.json").exists()
+    assert not (cancelled / "habitat-fit.bin").exists()
+
+    reused, fresh = tmp_path / "reused", tmp_path / "fresh"
+    reused.mkdir()
+    fresh.mkdir()
+    result = calculate_habitat(leased, edited, reused, RasterAggregateLimits())
+    assert result.private_attachment is None and len(sampled_columns) == 2
+    calculate_habitat(sources, edited, fresh, RasterAggregateLimits())
+    assert len(sampled_columns) == 3
+    original_fit = json.loads((directory / "provenance.json").read_bytes())["fit"]
+    edited_fit = json.loads((reused / "provenance.json").read_bytes())["fit"]
+    assert edited_fit["environmentalDistance"] != original_fit["environmentalDistance"]
+    assert edited_fit == json.loads((fresh / "provenance.json").read_bytes())["fit"]
+    assert {p.name for p in reused.glob("*.tif")} == {
+        p.name for p in fresh.glob("*.tif")
+    }
+    for path in fresh.glob("*.tif"):
+        assert (reused / path.name).read_bytes() == path.read_bytes()
+    with (
+        ZipFile(fresh / "diagnostics.zip") as expected,
+        ZipFile(reused / "diagnostics.zip") as actual,
+    ):
+        assert actual.namelist() == expected.namelist()
+        for name in expected.namelist():
+            assert actual.read(name) == expected.read(name)

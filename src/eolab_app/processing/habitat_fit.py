@@ -1,6 +1,6 @@
 """Identify, save and restore a calibrated Habitat fit for its owner's next prediction."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import hashlib
 from importlib.metadata import distribution, PackageNotFoundError, version
@@ -73,9 +73,9 @@ def habitat_fit_request_key(
         rasters: Authorized sources with their catalog admission identity or private reference.
 
     Returns:
-        A candidate lookup key independent of the prediction mask, or None when a
-        catalog raster lacks an admitted identity. Actual polygons and available
-        tile publications are compared inside the scientific calculation.
+        A lookup key independent of the prediction mask and distance weights,
+        or None when a catalog raster lacks an admitted identity. The calculation
+        checks polygons and tile publications before applying the requested weights.
     """
     sources = {}
     for role, reference in prepared.inputs.get_raster_sources().items():
@@ -87,7 +87,11 @@ def habitat_fit_request_key(
     inputs = prepared.inputs.model_dump(
         mode="json",
         by_alias=True,
-        exclude={"habitat_mask": True, "preparation": {"resampling": {"habitat_mask"}}},
+        exclude={
+            "habitat_mask": True,
+            "preparation": {"resampling": {"habitat_mask"}},
+            "stack": {"predictorWeights"},
+        },
     )
     _use_drawing_checksums(inputs)
     return compute_document_checksum(
@@ -163,14 +167,15 @@ class SavedHabitatFit:
     def from_fitted(
         cls, fitted: FittedHabitatCondition, settings: HabitatSettings
     ) -> "SavedHabitatFit":
-        """Capture the state and diagnostics needed to predict another output mask.
+        """Capture the state and diagnostics needed to change output masks or distances.
 
         Args:
             fitted: Completed scientific result, including its transient training tables.
             settings: Requested validation and output-grid settings.
 
         Returns:
-            Compact prediction state without sample tables, geometries, masks or paths.
+            Prediction state including the reference data required to recalibrate
+            distances, without source geometries, masks or paths.
         """
         data = fitted.prepared_data
         patch = data.local_validation_block_pixels
@@ -207,6 +212,34 @@ class SavedHabitatFit:
                 ),
             },
             local,
+        )
+
+    def with_distance_weights(self, weights: dict[str, float]) -> "SavedHabitatFit":
+        """Apply the requested weights to a matching fit and its published diagnostics.
+
+        Args:
+            weights: Positive distance multipliers keyed by scientific predictor name.
+                Omitted predictors revert to unit weight.
+
+        Returns:
+            This fit when the effective weights match, otherwise a new calibration
+            and validation report sharing the original response models.
+
+        Raises:
+            ValueError: If the scientific runner rejects a predictor or weight.
+        """
+        calibration = self.calibration.with_distance_weights(weights)
+        if calibration is self.calibration:
+            return self
+        return replace(
+            self,
+            calibration=calibration,
+            diagnostics={
+                **self.diagnostics,
+                "environmentalDistance": {
+                    "validation": calibration.environmental_applicability.validation
+                },
+            },
         )
 
     def write_attachment(

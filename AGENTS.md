@@ -624,11 +624,7 @@ fail after applying just one of them.
 - Create every pull request as an actual GitHub draft.
 - After creating or updating a pull request, verify its actual draft state and
   assignee through GitHub rather than relying on its description.
-- Keep the pull request in draft until `richpsharp` has personally verified that
-  the application can deploy and behave correctly.
-- Successful CI or an automated deployment does not by itself authorize
-  marking the pull request ready.
-- Do not merge the pull request unless explicitly instructed.
+- Follow Phase 1 below for review. Only Phase 2 permits an agent to merge.
 - Use one commit per independently reviewable issue raised during review.
 - A review comment requiring a separate code correction should normally receive
   a separate commit.
@@ -636,6 +632,71 @@ fail after applying just one of them.
   cannot be separated while keeping the code and tests coherent.
 - Do not create one commit per superficial line comment when one root-cause
   change resolves them together.
+
+### Phase 1 — Independent review and personal verification
+
+Use this phase for every batch, including a single PR. Keep the PRs
+separate. Group related decisions for `richpsharp` so one review of a
+combined build can cover several changes.
+
+- Ask an agent or person who did not implement the change to review the
+  diff against the issue and the regression rules above. For behavior
+  changes, have an independent tester state the expected outcome first,
+  then try representative and challenging inputs. Check the combined
+  result as well as each change. For small tasks one independent reviewer
+  can do both. Report gaps explicitly. A self-review cannot substitute
+  for an independent check.
+- Classify each PR by the consequences of a mistake, how easily someone
+  would notice it and whether it can be undone. Use the highest applicable
+  risk. Escalate uncertainty and interactions between PRs.
+
+| Risk | Examples | What needs personal attention |
+| --- | --- | --- |
+| Low | Routine documentation, wording or presentation with unchanged meaning | Summarize the evidence together. No separate walkthrough per PR. |
+| Moderate | Interaction changes, draft behavior, input selection | Give a short task on Test and the observable result to judge. |
+| High | Scientific results, access, persistence, deletion, recovery, architecture, deployment or review rules | Explain the failure case, independent evidence and recovery limits. Obtain an explicit decision on each high-risk change. |
+
+Give one short summary. Lead with the decisions, blockers and untested
+behavior. Include the target branch and base commit, PR numbers and head
+commits, risks, dependencies and proposed order. For a combined Test
+preview, link the site and identify the exact commit. Distinguish live
+checks from simulated responses and isolated calculations. Keep detailed
+evidence in each PR. When several decisions are waiting, prioritize
+verification and fixes over adding more review work.
+
+Keep each PR in draft until `richpsharp` personally verifies deployment
+and behavior where applicable. For changes with no runtime effect,
+review the change directly. One confirmation can cover several PRs.
+By default `richpsharp` marks them ready and merges them.
+
+### Phase 2 — Merge a specifically authorized batch
+
+Only `richpsharp` can explicitly delegate a merge. One message can confirm
+personal verification and authorize the listed batch or a named subset
+into the stated branch. The message can refer to a specific summary and
+must explicitly cover each high-risk decision. Requests to
+implement, review or deploy, positive feedback and green checks do not
+authorize merging. Agents must never submit an approval, enable auto-merge
+or bypass repository protections.
+
+1. Before marking a draft ready, verify personal confirmation, scope,
+   the reviewed base and head commits, dependencies, independent review
+   and green checks. Address blocking findings. Leave omitted PRs in draft.
+   Verify a requested subset together without adding unapproved dependencies.
+2. Mark only verified, authorized PRs ready as needed. Before each merge,
+   recheck the target, commits, mergeability, required approvals and CI.
+   Merge in order, specifying the expected head SHA. Account for earlier
+   authorized merges on the branch when checking the base.
+3. Hold the affected PR and its dependents on a conflict, unexpected
+   commit, failed check, missing approval or invalidated evidence. Report
+   the blocker. Recheck the affected combination before resuming. Obtain
+   fresh confirmation and authorization if the reviewed changes, scope,
+   target or evidence materially change. A new PR head always requires
+   fresh authorization. Unaffected independent PRs can proceed.
+4. Verify the merged commits on the target and check the integrated
+   result. Report what landed, what remains open and any failures.
+   Authority ends with this batch. Production release requires separate
+   explicit authorization.
 
 ## Required pull-request report
 
@@ -654,6 +715,8 @@ Every remediation pull request must report:
 10. Tests that were skipped or could not be executed, with the reason.
 11. The exact commit deployed for verification, when applicable.
 12. Confirmation of the actual GitHub draft and assignee state.
+13. Risk and rationale, independent review results, outstanding findings
+    and the decisions that require personal verification.
 
 If satisfying the functional request conflicts with these constraints, stop
 implementation and explain the conflict rather than implementing a shortcut.
