@@ -3504,7 +3504,7 @@ async function initializeCatalog(
                 }
                 if (ref.id === "vector-statistics") {
                     if (!getModelVectorSources().some(source => source.numericFields.length)) {
-                        throw new Error("Add a vector layer or drawing with a numeric field to use Vector layer statistics.");
+                        throw new Error("Add a vector layer with a numeric field to use Vector layer statistics.");
                     }
                 } else {
                     const layers = analysisLayers(mapLayerController.snapshots()).filter(layer => layer.visible);
