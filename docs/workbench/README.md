@@ -34,11 +34,11 @@ The first five changes through [ae2d4b6f](https://github.com/springinnovate/eola
 
 The last seven changes are merged. The files at [11d72f40](https://github.com/springinnovate/eolab/commit/11d72f40af649f038da9f57a5df1bd1e714e5e6b) match [the combined Test build](https://github.com/springinnovate/eolab/commit/64bc06762a520c6d14369c78a4ceaf55c2a9fd0e). Chrome checks at 960 × 600, 1366 × 768 and 1440 × 900 used public Test data with simulated map rendering. Planning saves used an isolated database. The public license review ran on Test without publishing. Checks of replacement and protected maps used isolated responses.
 
-### Before merging into main
+### Integrated workbench checks
 
-The eight stages cover several builds. Run CI and the production frontend build on the combined changes from `ui-refactor-1` and `main`, then check that same revision on Test. Include a saved workspace, a raster reading and download, resuming a setup, and a publication review. Use disposable data to check saved-map administration and the Habitat changes from `main`.
+The [final integration review](https://github.com/springinnovate/eolab/pull/2904) used [15838362](https://github.com/springinnovate/eolab/commit/158383625aecfa0fca962fd8ed54624a587798d4) on Test. The [merge into main](https://github.com/springinnovate/eolab/pull/2905) passed CI and the production frontend build with the same file tree. The review checked workspace recovery, raster readings against a download and a public map review on Test. Draft recovery used simulated tiles. Saved-map administration and Habitat calculations used disposable data. The separate X1.1 load utility remains outside the 128 application tasks.
 
-X1.1 covers a separate load utility. The ERA5 hourly date lookup ([#2845](https://github.com/springinnovate/eolab/issues/2845)) and the timing of a PostgreSQL cancellation test ([#2876](https://github.com/springinnovate/eolab/issues/2876)) remain open separately. Neither changes the application task count.
+Two earlier observations have separate outcomes. The hourly ERA5 files had been removed from Test while their Catalog entry remained, so [#2845](https://github.com/springinnovate/eolab/issues/2845) closed without a workbench change. The [cancellation test fix](https://github.com/springinnovate/eolab/pull/2902) closed [#2876](https://github.com/springinnovate/eolab/issues/2876) by waiting for the expected progress update before cancelling.
 
 ### Stage 1–3 coverage
 
