@@ -1359,7 +1359,7 @@ export class MapLayerStackView {
         const more = this.#button("•••", label, layer.key, "details", event => {
             event.preventDefault();
             this.#toggleDetails(layer.key, !state.expanded);
-            if (state.expanded) panel.querySelector('[data-layer-action="info"]').focus({preventScroll: true});
+            if (state.expanded) panel.querySelector("button").focus({preventScroll: true});
         }, focusTargets);
         more.popoverTargetElement = panel;
         more.setAttribute("aria-controls", panel.id);
