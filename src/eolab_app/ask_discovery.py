@@ -147,6 +147,107 @@ _TOOL_GUIDANCE: dict[tuple[str, str | None], str] = {
         "estimates of downstream population. Reach alone cannot show who benefits "
         "from restoration."
     ),
+    ("point", None): (
+        "Choose Inspect point and click the map where you need a reading. "
+        "Check the coordinates, layer name, observation date and units when shown. "
+        "A raster reading describes the pixel at the click. A valid zero is a "
+        "measurement. No data means a missing value. Outside raster means you "
+        "clicked beyond the grid. If several features match, use Next and Previous "
+        "to check which feature each set of attributes describes."
+    ),
+    ("raster-clip", "1.1.0"): (
+        "Use Clip a raster to keep part of one raster. Choose Raster and Analysis "
+        "area. Visible map area follows the map until you choose Run tool. "
+        "For polygons, check which features the layer filter includes. "
+        "The GeoTIFF keeps the original grid, values and units. Selected polygons "
+        "produce one clipped raster, even where they overlap."
+    ),
+    ("vector-summary", "2.0.0"): (
+        "Use Group polygons by field to summarize attributes already on a Polygon "
+        "layer. Set Group by field to a shared identifier such as district. Under "
+        "Field statistics choose a Numeric field and Statistic. Use Sum for counts "
+        "or Mean for an average in the field's units. Each valid value has equal "
+        "weight regardless of polygon area. For example, 2 ha and 8 ha with one "
+        "missing value average 5 ha. The GeoPackage has one merged feature per "
+        "group. Set Boundary simplification to 0 to keep detailed outlines."
+    ),
+    ("temporal-area-series", "1.0.0"): (
+        "Use Area statistics over time to follow one area across dates. Choose "
+        "Dataset, Variable, the UTC period and Analysis area. Polygons form one "
+        "combined area. Under Statistic across pixels, Mean gives valid pixels "
+        "equal weight. For example, 10 °C and 14 °C give 12 °C for that observation. "
+        "Download the CSV with one row per available observation. Check time_utc, "
+        "unit and valid_pixels. The mean is blank when no pixels are valid. Missing "
+        "dates are skipped. Changing the map date leaves the period alone."
+    ),
+    ("temporal-period-map", "1.0.0"): (
+        "Use Map a statistic for a period to compare locations on one map. "
+        "Choose Dataset, Variable, the UTC period and Analysis area. Under "
+        "Statistic across observations, Maximum maps the highest valid value "
+        "per pixel in the variable's units. Peaks can occur on different dates. "
+        "Compare the second map of valid observations per pixel to spot gaps. "
+        "For compatible rainfall rates choose Total precipitation (mm) when "
+        "offered. It uses the duration covered by each rate. Sum of observation "
+        "values just adds the readings. Missing intervals contribute no estimate."
+    ),
+    ("polygon-flow-area", "1.0.0"): (
+        "Use Trace water flow with a Polygon layer and an Elevation raster (DEM) "
+        "with square cells covering the drainage area. Choose Upstream for land "
+        "draining to the polygons, Downstream for paths leaving them, or both "
+        "for their union. The mask marks traced cells as 1 and other valid cells "
+        "as 0, including the starting cells. Flow stops at the DEM boundary. "
+        "This shows possible routes. Water volume needs a separate estimate."
+    ),
+    ("storm-runoff", "2.0.0"): (
+        "Use Runoff with more forest to see where storm runoff could change. "
+        "Choose Study area polygons and Total storm rainfall in mm. Under Forest "
+        "scenario area choose Entire study area or limit conversion to polygons. "
+        "Only eligible land changes. The change map subtracts runoff under 2022 "
+        "cover from runoff with more forest. A negative value means less runoff "
+        "in mm. The table compares volumes in m³ over assessed land. These are "
+        "estimates for one uniform storm. They have not been checked against local "
+        "gauges."
+    ),
+    ("outlet-storm-runoff", "1.0.0"): (
+        "Use Runoff upstream of an outlet for a gauge or intake. Choose Study "
+        "area polygons, Forest scenario area and an Outlet point layer filtered "
+        "to one point if needed. Enter Total storm rainfall in mm. Set Outlet "
+        "search distance in km. Zero keeps the containing cell. Check the requested "
+        "and snapped locations and catchment map. Compare storm runoff volumes in "
+        "m³ generated across the whole catchment, including land outside the study "
+        "area. The amount reaching the intake requires additional modeling."
+    ),
+    ("invest-sdr", "1.0.0"): (
+        "Use Sediment delivery (InVEST SDR) for annual hillslope erosion and "
+        "delivery to streams. Include full catchments in Watershed polygons. "
+        "Use a projected DEM with square cells and elevations in metres, rainfall "
+        "erosivity R, soil erodibility K and cover factor C. Match the displayed "
+        "units. Lower Stream threshold to include smaller streams. Check the "
+        "stream map before comparing export in tonnes per hectare per year with "
+        "CSV totals in tonnes per year. Compare connected_ha with modeled_ha. "
+        "Disconnected areas lack delivery estimates. Watersheds that overlap "
+        "each count shared cells. Channel erosion and transport are excluded."
+    ),
+    ("habitat-condition", "1.0.0"): (
+        "Use Ecosystem condition to compare observed responses with expectations "
+        "learned from environmental predictors at Reference sites. Choose both "
+        "sets of inputs and the Analysis area. For references use polygons or "
+        "a raster. In a Catalog raster every valid finite nonzero value inside "
+        "the area counts, including negative values. In an uploaded reference "
+        "mask only 1 counts. The optional Output mask limits scoring to cells "
+        "equal to 1. On the 500 m grid, scores from 0 to 1 indicate increasing "
+        "similarity to reference conditions. Check predictor distance for places "
+        "with unfamiliar conditions before interpreting a low score."
+    ),
+    ("monthly-aet", "1.0.0"): (
+        "Use Monthly evapotranspiration for the water returned to the air in "
+        "one calendar month. Choose Study area polygons and the prepared Monthly "
+        "AET inputs raster for that month. Set Change in vegetation greenness "
+        "to 0 for observed NDVI. Compare with a second run using the same inputs "
+        "and a change such as 0.1 added to NDVI. The weather stays fixed. "
+        "Total depth in mm for the month combines transpiration, soil evaporation "
+        "and evaporation of intercepted water."
+    ),
 }
 
 
