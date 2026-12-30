@@ -410,6 +410,7 @@
                 <button type="button" value="uploads">Your uploads</button>
                 <button type="button" value="drawings">Drawing layers</button>
                 <button type="button" value="shared">Shared layers</button>
+                <label class="keep-catalog"><input type="checkbox" id="keep-catalog-open"> Keep Add data open during point inspection and raster statistics</label>
               </div>
               <button id="close-add-data" type="button" aria-controls="eomap-catalog-region" aria-label="Hide catalog" hidden>
                 <svg class="map-panel-icon" aria-hidden="true"><use href="#hide-panel-icon"/></svg>
@@ -1245,6 +1246,7 @@
             <div id="raster-series-summary-page">
             <header class="raster-series-bar">
               <h2 class="task-heading" tabindex="-1">Raster statistics</h2>
+              <button class="summary-text-button" type="button" id="raster-series-dock-side">Dock right</button>
               <div class="raster-series-switch" role="group" aria-label="Result view">
                 <button id="raster-series-summary-button" class="secondary-button" type="button" aria-pressed="true" hidden>Summary</button>
                 <button id="raster-series-result-button" class="secondary-button" type="button" aria-pressed="true">Summary</button>
@@ -1425,7 +1427,10 @@
               </span>
             </div>
             <section id="point-raster-group" class="task-group" aria-labelledby="point-raster-heading" hidden>
-              <h3 id="point-raster-heading"><svg aria-hidden="true"><use href="#raster-cell-icon"/></svg><span id="point-raster-count">Raster values</span></h3>
+              <div class="point-reading-header">
+                <h3 id="point-raster-heading"><svg aria-hidden="true"><use href="#raster-cell-icon"/></svg><span id="point-raster-count">Raster values</span></h3>
+                <button type="button" class="summary-text-button" id="point-full-values" aria-controls="point-raster-results" hidden>Full values</button>
+              </div>
               <p id="point-raster-status" role="status"></p>
               <ul id="point-raster-results" class="point-result-list" aria-live="polite"></ul>
             </section>

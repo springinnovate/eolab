@@ -1,5 +1,6 @@
 /** Compare the same measurement across visible layers without changing the calculation or map style. */
 import {formatSeriesNumber} from "../charts/series-chart.js";
+import {comparisonLabels} from "../comparison-labels.js";
 import {formatRasterUnit, formatRasterValue} from "./value-format.js";
 import {STATISTIC_STYLES} from "./series-plots-view.js";
 
@@ -325,13 +326,14 @@ export class RasterComparisonView {
         });
     }
 
-    /** Compare a few visible layers by column. Larger stacks use the ordinary scrolling values table.
+    /** Compare up to three layers by column and longer stacks by row.
      * @param {LayerReading[]} layers Layers in map or user-selected order.
      * @param {Statistic[]} statistics All selected statistics, including ones hidden from advanced plots.
      * @param {string} scope Area used for non-point rows.
      * @return {HTMLTableElement} Table with headers for every measurement and layer.
      */
     matrix(layers, statistics, scope) {
+        if (layers.length > 3) return this.layerTable(layers, statistics, scope);
         const table = this.doc.createElement("table");
         table.className = "series-matrix";
         table.setAttribute("aria-label", "Statistics for each visible raster");
@@ -371,6 +373,48 @@ export class RasterComparisonView {
             }
             table.append(row);
         }
+        return table;
+    }
+
+    /** Align all selected formulas for each visible raster. Readings keep their
+     * own units because even adjacent columns can measure different quantities.
+     * @param {LayerReading[]} layers Map copies in result order.
+     * @param {Statistic[]} statistics Formula columns in result order.
+     * @param {string} scope Captured area for non-point statistics.
+     * @return {HTMLTableElement} Comparison with full names and values on demand.
+     */
+    layerTable(layers, statistics, scope) {
+        const table = this.doc.createElement("table");
+        table.className = "series-layer-table";
+        const point = statistics.some(stat => stat.preset === "pixel");
+        const area = statistics.some(stat => stat.preset !== "pixel");
+        const caption = [point && "Pixel at last click", area && scope].filter(Boolean).join(" · ");
+        table.append(this.element("caption", "", caption));
+        const header = this.doc.createElement("tr");
+        const names = statistics.map(stat => stat.label || stat.expression);
+        const labels = names.map((name, i) => names.indexOf(name) === names.lastIndexOf(name)
+            ? name : name + " · " + statistics[i].expression);
+        for (const label of ["Layer", ...labels]) {
+            const column = this.element("th", "", label);
+            column.scope = "col";
+            header.append(column);
+        }
+        table.append(header);
+        const captions = comparisonLabels(layers.map(layer => layer.label));
+        layers.forEach((layer, index) => {
+            const row = this.doc.createElement("tr");
+            const name = this.element("th", "", captions[index].text);
+            name.scope = "row";
+            name.title = layer.label;
+            name.setAttribute("aria-label", layer.label);
+            row.append(name);
+            for (const result of layer.values) {
+                const cell = this.element("td", "", reading(result, true));
+                if (cell.textContent !== reading(result)) cell.title = reading(result);
+                row.append(cell);
+            }
+            table.append(row);
+        });
         return table;
     }
 }

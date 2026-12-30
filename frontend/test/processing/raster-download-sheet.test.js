@@ -59,12 +59,19 @@ test("a bottom-row download fits the viewport, follows replacement buttons, and 
     list.getBoundingClientRect = () => rect(5, 160, 290, 294);
     let button = doc.createElement("button");
     button.getBoundingClientRect = () => rect(130, 406, 80, 40);
-    const sheet = new RasterDownloadSheet({document:doc, map, list, scrollContainer:list, getButton:() => button});
+    const command = doc.createElement("button");
+    const sheet = new RasterDownloadSheet({document:doc, map, list, scrollContainer:list,
+        getControls:() => ({button: command, anchor: button})});
     sheet.bind({onClose:focus => sheet.close(focus), onNew() {}});
     sheet.open("named-copy");
     assert.equal(dialog.dataset.side, "right");
     assert.equal(parseFloat(dialog.style.top) + dialog.getBoundingClientRect().height, 452);
     assert.equal(parseFloat(dialog.style.top) + parseFloat(dialog.style.getPropertyValue("--download-arrow-y")), 426);
+    map.getBoundingClientRect = () => rect(0, 0, view.innerWidth, 255);
+    sheet.position();
+    assert.equal(dialog.popoverOpen, true, "The layer stays visible when statistics shortens the map");
+    assert.ok(parseFloat(dialog.style.top) + dialog.getBoundingClientRect().height <= 255);
+    map.getBoundingClientRect = () => rect(0, 0, view.innerWidth, view.innerHeight);
     const replacement = doc.createElement("button");
     replacement.getBoundingClientRect = button.getBoundingClientRect;
     button = replacement;
@@ -73,10 +80,10 @@ test("a bottom-row download fits the viewport, follows replacement buttons, and 
     assert.equal(dialog.dataset.side, "above");
     assert.ok(parseFloat(dialog.style.top) >= 8);
     assert.ok(parseFloat(dialog.style.top) + dialog.getBoundingClientRect().height < button.getBoundingClientRect().top);
-    assert.equal(button.getAttribute("aria-expanded"), "true");
+    assert.equal(command.getAttribute("aria-expanded"), "true");
     sheet.close(true);
     assert.equal(doc.activeElement, replacement);
-    assert.equal(button.getAttribute("aria-expanded"), "false");
+    assert.equal(command.getAttribute("aria-expanded"), "false");
     assert.equal(dialog.popoverOpen, false);
     sheet.destroy();
 });

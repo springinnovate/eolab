@@ -195,6 +195,11 @@ export class RasterSeriesView {
      * @return {void}
      */
     bindComparison() {
+        const placement = this.control("dock-side");
+        placement.addEventListener("click", () => {
+            const side = this.root.classList.toggle("series-side");
+            placement.textContent = side ? "Dock below map" : "Dock right";
+        });
         this.control("precision").addEventListener("click", () => {
             this.fullPrecision = !this.fullPrecision;
             this.draw(this.snapshot);
@@ -598,10 +603,11 @@ export class RasterSeriesView {
         const range = INTERVAL.map(key => state.statistics.find(s => s.preset === key));
         const hasRange = !timeRange && resultPositions > 0 && range.every(Boolean);
         const summary = (compact || hasRange) && !this.valuesSelected && !(compact && this.plotSelected);
-        const smallTable = (compact || hasRange) && this.valuesSelected && resultPositions <= 3 &&
+        const comparisonTable = (compact || hasRange) && this.valuesSelected &&
             (state.statistics.length > 1 || state.area.areaChoice === "point");
-        const matrix = smallTable && !this.fullPrecision;
-        show(this.control("precision"), smallTable && (this.fullPrecision || state.rows.some(row => row.rawValue?.length > 9)));
+        const matrix = comparisonTable && !this.fullPrecision;
+        show(this.control("precision"), comparisonTable && (resultPositions > 3 || this.fullPrecision ||
+            state.rows.some(row => row.rawValue?.length > 9)));
         setCaption(this.control("precision"), this.fullPrecision ? "Compact table" : "Full precision");
         const hidePlots = summary || this.valuesSelected || singleResult || !hasPlotValues;
         const preparingComparison = !hasPlotValues && !timeRange && state.busy &&

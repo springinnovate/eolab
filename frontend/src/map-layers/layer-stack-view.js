@@ -180,14 +180,16 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
+     * @param {(names:string[])=>string[]} [options.formatNames] Short captions in layer order, for display only.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
     constructor(documentContext = globalThis.document, {
-        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails,
+        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails, formatNames = names => names,
     } = {}) {
         this.allowRemoval = allowRemoval;
+        this.formatNames = formatNames;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
@@ -590,13 +592,14 @@ export class MapLayerStackView {
             if (names.has(label)) repeated.add(label);
             names.add(label);
         }
+        const captions = this.formatNames(layers.map(layer => layer.label));
         const rows = layers.map((layer, index) => this.#buildRow(
             layer,
             index,
             layers.length,
             activeKey,
             focusTargets,
-            repeated.has(layer.label)
+            repeated.has(layer.label), captions[index]
         ));
         const display = rows.map((row, index) => ({ row, layer: layers[index], groupId: layers[index].group?.id }));
         for (const [removal, card] of this.removalCards) {
@@ -636,6 +639,9 @@ export class MapLayerStackView {
             } else {
                 this.scrollContainer.scrollTop = scrollTop;
             }
+        }
+        for (const [key, details] of this.details) {
+            if (details.expanded) this.#toggleDetails(key, !this.layerRows.get(key).row.hidden);
         }
         if (retainRemovalFocus && !requestedFocus) {
             focusedControl.focus({ preventScroll: true });
@@ -806,6 +812,7 @@ export class MapLayerStackView {
      * @param {string|null} activeKey Active layer key.
      * @param {Map<string,Element>} focusTargets Rendered focus targets.
      * @param {boolean} duplicateName Include the position for layers that share a display name.
+     * @param {string} caption Distinguishing words for the narrow name column.
      * @return {HTMLLIElement} Complete accessible row.
      */
     #buildRow(
@@ -814,7 +821,8 @@ export class MapLayerStackView {
         layerCount,
         activeKey,
         focusTargets,
-        duplicateName
+        duplicateName,
+        caption
     ) {
         const typeLabel = layer.datasetKind === "annotation" ? "Polygons" :
             layer.typeLabel ?? ({ raster: "Raster", vector: "Vector" }[layer.datasetKind] ?? "Layer");
@@ -848,6 +856,10 @@ export class MapLayerStackView {
         visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
         const details = this.#buildDetails(layer, focusTargets, accessibleName);
+        if (caption !== layer.label) {
+            details.name.textContent = caption;
+            details.name.title = accessibleName;
+        }
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
         title.append(details.name);
@@ -887,6 +899,12 @@ export class MapLayerStackView {
             title.append(roleBadge);
         }
         const layerActions = details.panel;
+        const subject = this.documentContext.createElement("header");
+        subject.textContent = accessibleName;
+        const source = this.documentContext.createElement("small");
+        source.textContent = visibility.getAttribute("aria-description");
+        subject.append(source);
+        layerActions.append(subject);
         const stylePreview = this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
             () => this.handlers?.onZoom(layer.key), focusTargets);
@@ -952,7 +970,9 @@ export class MapLayerStackView {
             const download = this.#button(
                 label, `${name}: ${accessibleName}`, layer.key,
                 "download", () => {
-                    if (!layer.downloading) this.handlers?.onDownload?.(layer.key);
+                    if (layer.downloading) return;
+                    if (!vector) this.#toggleDetails(layer.key, false);
+                    this.handlers?.onDownload?.(layer.key);
                 }, focusTargets,
             );
             if (vector) {
@@ -1003,7 +1023,10 @@ export class MapLayerStackView {
             ...(layer.capabilities?.calculations ? [this.#button(
                 "Statistics for visible rasters",
                 "Statistics for visible rasters — " + accessibleName + " menu", layer.key,
-                "calculate", () => this.handlers?.onCalculate?.(layer.key), focusTargets,
+                "calculate", () => {
+                    this.#toggleDetails(layer.key, false);
+                    this.handlers?.onCalculate?.(layer.key);
+                }, focusTargets,
             )] : []),
             ...(legend ? [legend.trigger] : []),
         );
@@ -1124,6 +1147,7 @@ export class MapLayerStackView {
         for (const layer of this.layers) {
             const row = this.layerRows.get(layer.key).row;
             row.hidden = !this.#matchesList(layer);
+            if (row.hidden && this.details.get(layer.key)?.expanded) this.#toggleDetails(layer.key, false);
             if (!row.hidden) listed.add(layer.key);
         }
         for (const key of this.selectedKeys) {
@@ -1150,7 +1174,8 @@ export class MapLayerStackView {
      */
     #matchesSearch(layer) {
         const term = this.search?.value?.trim().toLowerCase();
-        return !term || [layer.label, layer.group?.label, layer.typeLabel].join(" ").toLowerCase().includes(term);
+        return !term || [layer.label, layer.group?.label, layer.typeLabel, this.details.get(layer.key)?.name.textContent]
+            .join(" ").toLowerCase().includes(term);
     }
 
     /** Update membership cues without rebuilding the list or notifying scientific tools.
@@ -1294,9 +1319,10 @@ export class MapLayerStackView {
         const previous = this.details.get(layer.key);
         const panel = this.documentContext.createElement("div");
         panel.className = "map-layer-details";
+        panel.popover = "auto";
         panel.id = `map-layer-details-${encodeURIComponent(layer.key)}`;
         panel.setAttribute("role", "group");
-        const label = `More actions for ${layer.label}`;
+        const label = `More actions for ${accessibleName}`;
         panel.setAttribute("aria-label", label);
         const name = this.#button(layer.label, `Make ${accessibleName} current`, layer.key, "name",
             event => {
@@ -1330,16 +1356,46 @@ export class MapLayerStackView {
             if (event.shiftKey) this.#selectLayer(next, event);
             else this.#makeCurrent(next);
         });
-        const more = this.#button("•••", label, layer.key, "details",
-            () => this.#toggleDetails(layer.key, !state.expanded), focusTargets);
+        const more = this.#button("•••", label, layer.key, "details", event => {
+            event.preventDefault();
+            this.#toggleDetails(layer.key, !state.expanded);
+            if (state.expanded) panel.querySelector('[data-layer-action="info"]').focus({preventScroll: true});
+        }, focusTargets);
+        more.popoverTargetElement = panel;
         more.setAttribute("aria-controls", panel.id);
         const state = {
             name, more, panel,
             expanded: previous?.expanded ?? (this.restoringCard?.key === layer.key && this.restoringCard.detailsExpanded),
         };
         this.details.set(layer.key, state);
-        this.#toggleDetails(layer.key, state.expanded);
+        more.setAttribute("aria-expanded", String(state.expanded));
+        panel.hidden = !state.expanded;
+        panel.addEventListener("beforetoggle", event => {
+            if (event.newState === "closed" && this.details.get(layer.key) === state) {
+                state.expanded = false;
+                more.setAttribute("aria-expanded", "false");
+                panel.hidden = true;
+            }
+        });
+        more.addEventListener("keydown", event => {
+            if (event.key === "Escape" && state.expanded) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.#toggleDetails(layer.key, false);
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                event.stopPropagation();
+                this.#toggleDetails(layer.key, true);
+                this.#stepAction(panel, event.key === "ArrowDown" ? 1 : -1);
+            }
+        });
         panel.addEventListener("keydown", event => {
+            if (event.defaultPrevented) return;
+            if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.target.matches("button")) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.#stepAction(panel, event.key === "ArrowDown" ? 1 : -1);
+            }
             if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1348,6 +1404,18 @@ export class MapLayerStackView {
             }
         });
         return state;
+    }
+
+    /** Move keyboard focus between available commands without activating them.
+     * @param {HTMLElement} panel Open actions for a single map copy.
+     * @param {number} step Forward or backward by one button.
+     * @return {void}
+     */
+    #stepAction(panel, step) {
+        const buttons = [...panel.querySelectorAll("button:enabled")].filter(button => button.getClientRects().length);
+        const index = buttons.indexOf(this.documentContext.activeElement);
+        const next = index < 0 ? (step > 0 ? 0 : -1) : (index + step) % buttons.length;
+        buttons.at(next)?.focus();
     }
 
     /**
@@ -1366,7 +1434,11 @@ export class MapLayerStackView {
             for (const [otherKey, other] of this.details) {
                 if (otherKey !== key && other.expanded) this.#toggleDetails(otherKey, false);
             }
-        }
+            const rect = state.more.getBoundingClientRect();
+            state.panel.style.setProperty?.("--actions-left", rect.right + 4 + "px");
+            state.panel.style.setProperty?.("--actions-top", rect.top + "px");
+            state.panel.showPopover({source: state.more});
+        } else state.panel.hidePopover();
     }
 
     /** Build a copy of the current legend key for a layer picker.
@@ -1551,12 +1623,14 @@ export class MapLayerStackView {
         return row;
     }
 
-    /** Return the current Download button after a map row is replaced, or null if the action is unavailable.
+    /** Return the live command and its persistent row anchor after the actions popover closes.
      * @param {string} key Map view identity, including distinct views of the same raster.
-     * @return {HTMLButtonElement|null} Live button to use as a keyboard and positioning anchor.
+     * @return {{button:HTMLButtonElement,anchor:HTMLButtonElement}|null} Download controls or null if unavailable.
      */
-    getDownloadButton(key) {
-        return this.list.querySelector(`button[data-layer-action="download"][data-layer-key="${CSS.escape(key)}"]`);
+    getDownloadControls(key) {
+        const details = this.details.get(key);
+        const button = details?.panel.querySelector('[data-layer-action="download"]');
+        return button ? {button, anchor: details.more} : null;
     }
 
     /**

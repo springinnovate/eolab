@@ -1,14 +1,14 @@
-/** Present one map item's GeoTIFF choices and owned result beside its Download button. */
+/** Present one map item's GeoTIFF choices and owned result beside its layer. */
 import { ACTIVE_JOB_STATES } from "./jobs.js";
 import { describeClipArea } from "./presentation.js";
 
 /** Anchor a nonmodal download dialog to the current button, including after map rows are rebuilt. */
 export class RasterDownloadSheet {
     /** Find the file controls and the visible region of the map and its scrollable layer list.
-     * @param {{document:Document,map:HTMLElement,list:HTMLElement,scrollContainer:HTMLElement,getButton:(key:string)=>HTMLButtonElement|null}} elements Composed DOM anchors.
+     * @param {{document:Document,map:HTMLElement,list:HTMLElement,scrollContainer:HTMLElement,getControls:(key:string)=>{button:HTMLButtonElement,anchor:HTMLButtonElement}|null}} elements Download command and visible return control supplied by composition.
      */
-    constructor({document, map, list, scrollContainer, getButton}) {
-        Object.assign(this, {document, map, list, scrollContainer, getButton});
+    constructor({document, map, list, scrollContainer, getControls}) {
+        Object.assign(this, {document, map, list, scrollContainer, getControls});
         this.window = document.defaultView;
         this.elements = Object.fromEntries(["sheet", "source", "areas", "file", "status", "close", "prepare", "new", "polygon-choice", "polygon-layer", "polygon-label"]
             .map(name => [name, document.getElementById(`raster-download-${name}`)]));
@@ -41,10 +41,10 @@ export class RasterDownloadSheet {
     open(key) {
         this.close(false);
         this.key = key;
-        const button = this.getButton(key);
-        if (!button) { this.handlers.onClose(false); return; }
+        const controls = this.getControls(key);
+        if (!controls) { this.handlers.onClose(false); return; }
         const sheet = this.elements.sheet;
-        sheet.showPopover({source:button});
+        sheet.showPopover({source:controls.anchor});
         this.openEvents = new AbortController();
         const options = {signal:this.openEvents.signal, capture:true};
         this.window.addEventListener("keydown", event => {
@@ -55,7 +55,7 @@ export class RasterDownloadSheet {
             }
         }, options);
         this.document.addEventListener("pointerdown", event => {
-            if (!sheet.contains(event.target) && !this.getButton(key)?.contains(event.target)) this.handlers.onClose(false);
+            if (!sheet.contains(event.target) && !this.getControls(key)?.button.contains(event.target)) this.handlers.onClose(false);
         }, options);
         const reposition = () => {
             if (!this.frame) this.frame = this.window.requestAnimationFrame(() => { this.frame = 0; this.position(); });
@@ -80,22 +80,23 @@ export class RasterDownloadSheet {
      */
     position() {
         if (this.key === null) return;
-        const button = this.getButton(this.key);
-        const anchor = button?.getBoundingClientRect();
+        const controls = this.getControls(this.key);
+        const anchor = controls?.anchor.getBoundingClientRect();
         const list = this.scrollContainer.getBoundingClientRect();
         const map = this.map.getBoundingClientRect();
         const viewport = this.window.visualViewport;
         const top = (viewport?.offsetTop ?? 0), left = (viewport?.offsetLeft ?? 0);
-        const bottom = Math.min(map.bottom, top + (viewport?.height ?? this.window.innerHeight)) - 8;
+        const viewportBottom = top + (viewport?.height ?? this.window.innerHeight);
+        const bottom = Math.min(map.bottom, viewportBottom) - 8;
         const right = Math.min(map.right, left + (viewport?.width ?? this.window.innerWidth)) - 8;
         const upper = Math.max(map.top, top) + 8;
         if (!anchor?.width || !anchor.height || anchor.bottom <= Math.max(list.top, top) ||
-            anchor.top >= Math.min(list.bottom, bottom + 8) || bottom <= upper) {
+            anchor.top >= Math.min(list.bottom, viewportBottom) || bottom <= upper) {
             this.handlers.onClose(false);
             return;
         }
-        button.setAttribute("aria-controls", this.elements.sheet.id);
-        button.setAttribute("aria-expanded", "true");
+        controls.button.setAttribute("aria-controls", this.elements.sheet.id);
+        controls.button.setAttribute("aria-expanded", "true");
         const nextToList = Math.max(list.right + 10, map.left + 8);
         const beside = right - nextToList >= 250;
         const rows = this.list.getBoundingClientRect();
@@ -179,16 +180,16 @@ export class RasterDownloadSheet {
      */
     close(returnFocus) {
         if (this.key === null) return;
-        const button = this.getButton(this.key);
+        const controls = this.getControls(this.key);
         this.key = null;
         this.openEvents?.abort();
         this.resize?.disconnect();
         this.changes?.disconnect();
         this.window.cancelAnimationFrame(this.frame);
         this.frame = 0;
-        button?.setAttribute("aria-expanded", "false");
+        controls?.button.setAttribute("aria-expanded", "false");
         this.elements.sheet.hidePopover();
-        if (returnFocus) button?.focus({preventScroll:true});
+        if (returnFocus) controls?.anchor.focus({preventScroll:true});
     }
 
     /** Detach the sheet and its file actions when the map workspace is destroyed. @return {void} */
