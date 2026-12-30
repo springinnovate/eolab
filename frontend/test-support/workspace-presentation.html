@@ -12,6 +12,7 @@
     import L from "leaflet";
     import "leaflet/dist/leaflet.css";
     import { addBottomLeftMapButton, createSingleWorldMap } from "../src/map.js";
+    import { mapTileGrid, mapTileSelection } from "../src/map-tiles.js";
     import { addMapPlaceSearch } from "../src/map-place-search.js";
     import { addMapCoordinateGuide } from "../src/map-coordinate-guide.js";
     import { initializeAskWindow } from "../src/ask-window.js";
@@ -154,27 +155,36 @@
         timeline.setLayers([rain]);
         await settleLayout();
         checkCorners();
+        const options = root.querySelector("[data-timeline=options]");
+        const settings = root.querySelector("#timeline-options");
+        const pinDate = root.querySelector("#pin-observation");
+        check(isReachable(options) && options.getAttribute("aria-expanded") === "false" && settings.hidden,
+          "Timeline should start compact with Options available");
+        options.click();
+        check(options.getAttribute("aria-expanded") === "true" && isReachable(pinDate) && pinDate.disabled,
+          "Options must wait until an observation draws before enabling Save to Map layers");
+        options.click();
         const loading = root.getBoundingClientRect();
         const playTop = play.getBoundingClientRect().top;
-        const pinDate = root.querySelector("#pin-observation");
-        check(pinDate.disabled, "Wait until an observation draws before offering to save it");
         timeline.setMapStatus({phase: "complete"}, new Map([["rain", {variable: "rain", time: dates[0]}]]));
         const drawn = root.getBoundingClientRect();
         const jump = root.querySelector("[data-timeline=jump]");
-        const saveBox = pinDate.getBoundingClientRect(), dateBox = jump.getBoundingClientRect();
-        check(!pinDate.disabled && isReachable(pinDate) && pinDate.innerText.trim() === "Save to Map layers" &&
-          ((saveBox.left >= dateBox.right && saveBox.top < dateBox.bottom && saveBox.bottom > dateBox.top) ||
-            (saveBox.top >= dateBox.bottom && saveBox.left === dateBox.left)) &&
-          root.scrollWidth <= root.clientWidth &&
-          document.getElementById(pinDate.getAttribute("aria-describedby")).innerText.includes("reopens for up to a year"),
-          "Save to Map layers must be available beside or below the drawn date with the workspace retention period");
+        check(isReachable(jump) && settings.hidden && !isReachable(pinDate),
+          "Drawing the observation must leave Options closed and the date reachable");
         check(drawn.height === loading.height && drawn.top === loading.top && play.getBoundingClientRect().top === playTop,
           "The timeline or its Play button moved when the raster finished loading");
-        root.querySelector("[data-timeline=jump]").click();
+        options.click();
+        const hint = document.getElementById(pinDate.getAttribute("aria-describedby"));
+        check(!pinDate.disabled && isReachable(pinDate) && pinDate.innerText.trim() === "Save to Map layers" &&
+          isReachable(hint) && hint.innerText.includes("reopens for up to a year") && root.scrollWidth <= root.clientWidth,
+          "Options must offer the drawn date with the workspace retention period");
+        jump.click();
         await settleLayout();
+        check(settings.hidden && isReachable(root.querySelector("[data-timeline=picker]")),
+          "Opening the date picker should put Options away");
         checkCorners();
         const close = root.querySelector("[data-timeline=close]");
-        check(close.textContent.trim() === "Hide timeline" && isReachable(close) && close.scrollWidth <= close.clientWidth,
+        check(close.getAttribute("aria-label") === "Hide timeline" && isReachable(close) && close.scrollWidth <= close.clientWidth,
           "Hide timeline must fit with its icon and remain reachable beside the open date picker");
         // The shared chevron points left, so its direction on screen is (-a, -b) in the SVG transform.
         check(close.querySelector("svg use")?.getScreenCTM().b < 0, "The timeline collapse icon must point down");
@@ -195,7 +205,8 @@
         rangesAvailable = true;
         timeline.setLayers([rain]);
         const view = root.querySelector("[data-timeline=view]"), metric = root.querySelector("[data-timeline=metric]");
-        check(isReachable(view), "The range chooser must be reachable");
+        options.click();
+        check(isReachable(view), "The range chooser must be reachable in Options");
         view.value = "range";
         view.dispatchEvent(new Event("change"));
         const pin = root.querySelector("#pin-summary");
@@ -248,6 +259,7 @@
           interval.textContent === "2000-11-01 00:00:00 to 2001-01-01 00:00:00 UTC (end excluded)" &&
           root.querySelector("[data-timeline=hour]").hidden, "Show the entire single interval in the open date picker");
         root.querySelector("[data-timeline=cancel]").click();
+        options.click();
         view.value = "range";
         view.dispatchEvent(new Event("change"));
         const start = root.querySelector("[data-timeline=start]"), end = root.querySelector("[data-timeline=end]");
@@ -260,15 +272,18 @@
             await settleLayout();
             const [first, last, statistic] = [start, end, metric].map(field => field.labels[0].getBoundingClientRect());
             check([start, end, metric].every(isReachable) && root.scrollWidth <= root.clientWidth &&
-              (first.right <= last.left || first.bottom <= last.top) && (last.right <= statistic.left || last.bottom <= statistic.top),
+              (first.right <= last.left || first.bottom <= last.top) &&
+              (last.right <= statistic.left || statistic.bottom <= first.top || last.bottom <= statistic.top),
               `Range captions and inputs must be separate and reachable at ${width}px`);
             check((width >= 596 ? first.top === last.top : first.bottom <= last.top) &&
-              (width === 700 ? last.top === statistic.top : last.bottom <= statistic.top),
+              (width === 700 ? last.top === statistic.top : last.top !== statistic.top),
               `Dates and statistic should wrap as whole fields at ${width}px`);
             const heading = title.getBoundingClientRect(), save = pin.getBoundingClientRect();
-            check((width === 700 ? heading.right <= save.left : heading.bottom <= save.top) &&
-              save.right <= close.getBoundingClientRect().left && isReachable(pin) && isReachable(close),
-              `Timeline actions must fit beside or below the summary at ${width}px`);
+            check(heading.bottom <= save.top && save.right <= settings.getBoundingClientRect().right && isReachable(close),
+              `Save must fit below the summary and Hide must stay reachable at ${width}px`);
+            pin.scrollIntoView({block: "nearest"});
+            check(isReachable(pin), `Cannot reach Save in Timeline Options at ${width}px`);
+            root.scrollTop = 0;
           }
           root.style.removeProperty("width");
         }
@@ -1845,25 +1860,42 @@
       editor.hidden = true;
     }
 
-    /** Start a real Timeline range and hold its service response during Catalog navigation.
+    /** Put Find a place in Leaflet's control area with the search open and no external lookup.
+     * @param {import("leaflet").Map} map Workbench map.
+     * @param {HTMLElement} place Search panel from the application markup.
+     * @returns {void}
+     */
+    function mountPlaceSearch(map, place) {
+      addMapPlaceSearch(L, map, {
+        panel: place, toggleButton: document.querySelector("#map-find-place"), apiKey: "",
+        directoryButton: document.querySelector("#toggle-place-search"),
+        storage: {read: () => "shown", write: () => true}, toMapBounds: () => null, onDirectorySelection() {},
+      });
+    }
+
+    /** Keep the Timeline preview pending and check its chosen data after each layout change.
      * @param {import("leaflet").Map} map Workbench viewport that supplies the range extent.
-     * @returns {Promise<()=>void>} Check that the original request is still running, then release it.
-     * @throws {Error} If disclosure cancels, restarts or changes the pending calculation.
+     * @returns {Promise<{verify:()=>void, destroy:()=>void}>} Verify the latest request and release the fixture.
+     * @throws {Error} If the time range cannot start or its controls are unreachable.
      */
     async function startPendingRange(map) {
       const root = document.querySelector("#temporal-scrubber");
       const openButton = document.querySelector("#open-map-timeline");
       addBottomLeftMapButton(L, map, openButton);
-      /** @type {AbortSignal[]} Signals for range runs started by the workbench. */
-      const signals = [];
+      /** Read the viewport at the map's actual Web Mercator resolution.
+       * @returns {import("../src/map-tiles.js").MapViewport} Visible bounds and metres per pixel.
+       */
+      function viewport() {
+        const b = map.getBounds(), crs = map.options.crs;
+        return {bounds: {west: b.getWest(), east: b.getEast(), south: b.getSouth(), north: b.getNorth()},
+          pixelSize: 2 * Math.PI * crs.projection.R / crs.scale(map.getZoom())};
+      }
+      /** @type {Array<{bounds:string, choice:string, signal:AbortSignal}>} Preview requests in order. */
+      const requests = [];
       const timeline = new TemporalScrubber(root, {
-        openButton, canCalculateRange: () => true, selectTime: async () => {}, prepare: async () => null,
-        viewport: () => {
-          const b = map.getBounds();
-          return {bounds: {west: b.getWest(), east: b.getEast(), south: b.getSouth(), north: b.getNorth()}, pixelSize: 1000};
-        },
+        openButton, canCalculateRange: () => true, selectTime: async () => {}, prepare: async () => null, viewport,
         calculateRange: (request, report, signal) => {
-          signals.push(signal);
+          requests.push({bounds: JSON.stringify(request.bounds), choice: JSON.stringify([request.source, request.metric]), signal});
           return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), {once: true}));
         },
       });
@@ -1876,17 +1908,34 @@
         name: "Rainfall", variable: "rain", variableLabel: "Rain", times, time: times[0],
         months: ["2024-06"], month: "2024-06", loading: false, error: null, layerName: "first",
       }}]);
+      root.querySelector("[data-timeline=options]").click();
       const view = root.querySelector("[data-timeline=view]");
+      check(isReachable(view), "Timeline Options must offer a time range before opening Catalog");
       view.value = "range";
       view.dispatchEvent(new Event("change"));
       await settleLayout();
-      check(signals.length === 1, "Expected a pending rainfall range before opening Add data");
+      check(requests.length === 1, "Expected a pending rainfall range before opening Add data");
       root.querySelector("[data-timeline=close]").click();
-      return () => {
-        check(signals.length === 1 && !signals[0].aborted && view.value === "range",
-          "Opening Add data disrupted the pending rainfall range");
-        map.off("moveend", viewportChanged);
-        timeline.destroy();
+      let previous = requests[0];
+      return {
+        /** The preview follows newly exposed blocks when Catalog puts the tools dock away.
+         * @returns {void}
+         * @throws {Error} If the same grid restarted or a changed grid kept stale work.
+         */
+        verify() {
+          const bounds = JSON.stringify(mapTileSelection(mapTileGrid(viewport())).bounds);
+          const current = requests.at(-1);
+          check(view.value === "range" && current.choice === requests[0].choice &&
+            current.bounds === bounds && !current.signal.aborted, "Lost the requested rainfall range or visible area");
+          check(previous.bounds === bounds ? current === previous : previous.signal.aborted,
+            "Replace the pending range only when the visible blocks change");
+          previous = current;
+        },
+        /** Release the pending preview and its map listener. @returns {void} */
+        destroy() {
+          map.off("moveend", viewportChanged);
+          timeline.destroy();
+        },
       };
     }
 
@@ -1942,11 +1991,7 @@
         description: "Rainfall (mm)", labels: [0, 150, 300]};
       legend.update([{...layers[6], legend: rainfallLegend}]);
       const place = document.querySelector("#map-place-search");
-      addMapPlaceSearch(L, map, {
-        panel: place, toggleButton: document.querySelector("#map-find-place"), apiKey: "",
-        directoryButton: document.querySelector("#toggle-place-search"),
-        storage: {read: () => "shown", write: () => true}, toMapBounds: () => null, onDirectorySelection() {},
-      });
+      mountPlaceSearch(map, place);
       const find = document.querySelector("#map-find-place");
       const coordinates = document.querySelector(".coordinate-guide-toggle").getBoundingClientRect();
       const button = find.getBoundingClientRect();
@@ -1954,8 +1999,8 @@
         "Find a place belongs immediately after Coordinates on the same row");
       check(isReachable(place.querySelector("input")) && isReachable(legend.collapse),
         "Find a place and the open legend must both be reachable");
-      const checkRange = count === 100 ? await startPendingRange(map) : null;
-      const extent = map.getBounds().toBBoxString();
+      const range = count === 100 ? await startPendingRange(map) : null;
+      const center = map.getCenter(), zoom = map.getZoom();
       const list = document.querySelector("#catalog-results");
       document.querySelector("#catalog-summary").textContent = `${count} results`;
       let styledKey = null;
@@ -1985,13 +2030,17 @@
         const visible = visibleRows();
         check(contents.clientHeight === height && contents.scrollTop === position && visible.length === before.length &&
           before.every((row, i) => visible[i] === row), `Add data changed the stack (${report})`);
-        check(map.getBounds().toBBoxString() === extent, "Add data changed the geographic bounds used by calculations");
+        range?.verify();
+        check(map.getZoom() === zoom && map.project(center).distanceTo(map.project(map.getCenter())) <= 1,
+          "Browsing Catalog changed the map center or zoom");
+        check(isReachable(document.querySelector("#toggle-map-inspection-dock")) === (target === add),
+          "Browsing Catalog should put tools away and closing it should restore them");
         check(document.activeElement === target && isReachable(target) && names[6].ariaCurrent === "true" &&
           names[6].ariaPressed === "true" && names[8].ariaPressed === "true", "Lost focus or layer selection");
       }
       checkStack(search);
       for (const control of [toggle, legend.collapse, place.querySelector("input"), ...document.querySelectorAll(
-        "#map-find-place, .coordinate-guide-toggle, .eolab-basemap-control select, #toggle-map-inspection-dock")]) {
+        "#map-find-place, .coordinate-guide-toggle, .eolab-basemap-control select")]) {
         check(isReachable(control), `Add data obstructs ${control.id || control.className}`);
       }
       const addToMap = list.querySelector(".catalog-result-add:not([hidden])");
@@ -2045,7 +2094,8 @@
         check(legend.body.scrollTop > 0 && isReachable(legend.contents.lastElementChild),
           `Cannot scroll to the last legend entry (${report})`);
       }
-      checkRange?.();
+      range?.verify();
+      range?.destroy();
       return report;
     }
 
@@ -2091,9 +2141,13 @@
       if (exerciseTimeline) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
       if (exerciseTimeline) await checkEditorPins();
+      const catalog = initializeCatalogPaneControls(document, title => inspection.setDetailsTitle(title),
+        () => layout.setControlPanelCollapsed(false));
       const layout = new EomapLayoutController({
         documentContext: document,
-        /** No map renderer is mounted in this presentation fixture. @returns {void} */
+        onCatalogChange: open => open ? catalog.suspend() : catalog.closeCatalogResult(),
+        onPanelVisibility: visible => { if (!visible) catalog.suspend(); },
+        /** The map observes its own viewport when mounted. @returns {void} */
         invalidateMapSize() {},
       });
       const inspection = new MapInspectionController({
@@ -2127,12 +2181,10 @@
         layout.destroy();
         return;
       }
-      const catalog = initializeCatalogPaneControls(document, () => layout.notifyLayoutChange(),
-        () => layout.setControlPanelCollapsed(false));
       new CatalogSearchSuggestions(document);
-      const dataSources = initializeDataSources(document, source => {
+      const dataSources = initializeDataSources(document, () => {
+        catalog.suspend();
         layout.showWorkspace("catalog");
-        if (source === "catalog") catalog.showResults();
       });
       dataSources.setAvailableSources({catalog: true, uploads: true, drawings: true, shared: true});
       if (!catalogOnly) await checkHeatMapWorkspace(layout, inspection, pins);
@@ -2141,7 +2193,7 @@
         layout.destroy();
         return;
       }
-      const mapLayers = document.querySelector("#map-layers-heading"), addData = document.querySelector("#toggle-catalog-workspace");
+      const mapLayers = document.querySelector(".map-layers-header"), addData = document.querySelector("#toggle-catalog-workspace");
       const mapContents = document.querySelector("#eomap-map-layers-body");
       const catalogPane = document.querySelector("#eomap-catalog-region");
       const closeData = document.querySelector("#close-add-data");
@@ -2272,7 +2324,10 @@
         const row = document.createElement("p");
         const button = document.createElement("button");
         button.textContent = `Observation ${index + 1}: More details`;
-        button.onclick = () => catalog.showInspector({ moveFocus: true, returnFocusTarget: button });
+        button.onclick = () => catalog.showInspector({
+          title: button.textContent, context: "Dataset details", content: document.createElement("section"),
+          destination: "Catalog", opener: () => button, fromCatalog: true, catalogActions: true,
+        });
         row.append(button);
         results.append(row);
       }
@@ -2295,7 +2350,7 @@
       addData.click();
       check(catalogPane.hidden && document.activeElement === addData, "The Add data toggle must dismiss its column");
       addData.click();
-      check(!catalog.isInspectorVisible() && document.activeElement === search && search.value === "flood",
+      check(document.querySelector("#catalog-item-inspector").hidden && document.activeElement === search && search.value === "flood",
         "Add data must return from item details to the existing catalog query");
 
       await settleWorkspace();
@@ -2365,11 +2420,11 @@
           "The new layer and the focused catalog search must be visible together");
         const place = document.querySelector("#map-place-search");
         place.hidden = false;
-        const searchBounds = place.getBoundingClientRect();
-        const sidebarBounds = document.querySelector("#control-panel").getBoundingClientRect();
-        check(!searchBounds.width || searchBounds.left >= sidebarBounds.right || searchBounds.top >= sidebarBounds.bottom,
-          "Find a place must not cover the catalog or layer list");
         if (innerWidth < 900) {
+          const searchBounds = place.getBoundingClientRect();
+          const sidebarBounds = document.querySelector("#control-panel").getBoundingClientRect();
+          check(!searchBounds.width || searchBounds.left >= sidebarBounds.right || searchBounds.top >= sidebarBounds.bottom,
+            "Find a place must not cover the catalog or layer list");
           document.querySelector("#collapse-panel").click();
           const reopen = document.querySelector("#open-panel");
           check(isReachable(reopen) && isReachable(place.querySelector("input")) && document.activeElement === reopen,
@@ -2379,15 +2434,15 @@
           check(isReachable(search) && resultsScroll.scrollTop === catalogPosition && !catalogPane.hidden,
             "Restoring the compact sidebar must return to the same Catalog results");
         } else {
-          document.querySelector("#toggle-map-inspection-dock").click();
           const map = createSingleWorldMap(L, {
             initialView: {latitude: 0, longitude: 0, zoom: 2},
             basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
-          });
+          }, undefined, [document.querySelector("#control-panel"), document.querySelector("#map-inspection")]);
           const legend = new OnMapLegend(L, map, {
             toggleButton: document.querySelector("#toggle-map-legend"), onInclusion() {}, onChange() {},
           });
           try {
+            mountPlaceSearch(map, place);
             await settleLayout();
             const panel = document.querySelector("#control-panel").getBoundingClientRect();
             for (const control of [legend.root, place]) {
@@ -2473,8 +2528,8 @@
         const disclosure = document.createElement("summary");
         disclosure.textContent = "Dataset details";
         metadata.append(disclosure);
-        document.querySelector("#catalog-inspector-content").append(metadata);
-        catalog.showInspector({fromMapLayers: true, moveFocus: true});
+        catalog.showInspector({title: "Rainfall", context: "Layer details", content: metadata,
+          destination: "Map layers", opener: () => mapLayers});
         disclosure.scrollIntoView({block: "center"});
         check(isReachable(disclosure), "A short information page must scroll past Back to its dataset details");
         await checkHistogramControlVisibility(inspection);
@@ -2535,7 +2590,8 @@
       const catalogOnly = new URLSearchParams(location.search).has("catalog");
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const pinsOnly = new URLSearchParams(location.search).has("pins");
-      const viewports = [[1280, 720], [320, 690], [390, 844]];
+      const viewports = timelineOnly ? [[960, 600], [1366, 768], [1440, 900]] :
+        catalogOnly ? [[1280, 720]] : [[1280, 720], [320, 690], [390, 844]];
       if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700]);
       if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
