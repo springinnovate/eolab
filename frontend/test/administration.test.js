@@ -354,7 +354,7 @@ test("a completed scan can still have whole files copying, waiting, failed or sk
     const gb = 1e9;
     const status = {
         last_healthy_scan: date, resync_requested: true,
-        disk_bytes: {total: 1000 * gb, used: 612 * gb, free: 388 * gb},
+        disk_bytes: {total: 1000 * gb, used: 612 * gb, free: 388 * gb, reserve: 50 * gb},
         transfers: {
             ready: {files: 12, bytes: 340 * gb}, copying: {files: 1, bytes: 120 * gb},
             pending: {files: 3, bytes: 34 * gb}, failed: {files: 1, bytes: 6 * gb},
@@ -372,6 +372,7 @@ test("a completed scan can still have whole files copying, waiting, failed or sk
     assert.equal(get("sync-progress").max, 500 * gb);
     assert.equal(get("disk-free").textContent, "388 GB");
     assert.equal(get("disk-used").textContent, "612 GB of 1 TB used");
+    assert.equal(get("disk-reserve").textContent, "EOLab aims to keep 50 GB (5%) free.");
     assert.match(get("storage-warning").textContent, /Check the NAS mount and scan check file/);
     assert.equal(get("transfers").hidden, true);
     get("review-failures").click();
@@ -425,7 +426,7 @@ test("empty, skipped-only and nearly complete queues distinguish a missing readi
     assert.match(get("sync-empty").textContent, /No eligible files/);
     assert.equal(get("skipped-bytes").textContent, "20 B");
 
-    status = {...empty, disk_bytes: {total: 6000, used: 6000, free: 0},
+    status = {...empty, disk_bytes: {total: 6000, used: 6000, free: 0, reserve: 300},
         transfers: {ready: {files: 2, bytes: 999}, pending: {files: 1, bytes: 1}}};
     get("refresh").click();
     await setImmediate();
@@ -434,6 +435,34 @@ test("empty, skipped-only and nearly complete queues distinguish a missing readi
     assert.equal(get("sync-remaining").textContent, "1 B remaining");
     assert.equal(get("disk-free").textContent, "0 B");
     assert.match(get("storage-warning").textContent, /disk is full/);
+
+    status = {...empty, disk_bytes: {total: 1000, used: 950, free: 50, reserve: 50},
+        transfers: {ready: {files: 1, bytes: 100}, pending: {files: 1, bytes: 100}}};
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("storage-alert").hidden, false);
+    assert.match(get("storage-warning").textContent, /5%/);
+
+    status.disk_bytes = {total: 1000, used: 880, free: 120, reserve: 50};
+    status.transfers = {ready: {files: 1, bytes: 100}, waiting_for_space: {files: 1, bytes: 100}};
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("sync-state").textContent, "Waiting for disk space");
+    assert.equal(get("sync-percent").textContent, "50%");
+    assert.equal(get("sync-remaining").textContent, "100 B remaining");
+    assert.equal(get("waiting_for_space-files").textContent, "1");
+    assert.equal(get("waiting_for_space-bytes").textContent, "100 B");
+    assert.equal(get("toggle-failures").hidden, true);
+    assert.match(get("storage-warning").textContent, /Free up space/);
+    assert.match(get("storage-warning").textContent, /five minutes/);
+
+    status.disk_bytes = {total: 1000, used: 850, free: 150, reserve: 50};
+    status.transfers = {ready: {files: 2, bytes: 200}};
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(get("sync-percent").textContent, "100%");
+    assert.equal(get("storage-alert").hidden, true);
+    assert.equal(get("waiting_for_space-files").textContent, "0");
 });
 
 test("storage errors hide success, label retained figures, and keep private HTTP errors out of the page", async () => {

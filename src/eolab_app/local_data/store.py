@@ -13,7 +13,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from eolab_app.catalog.asset_access import get_asset_source_href
-from eolab_app.local_data.datasets import CopyTotals, observation_paths
+from eolab_app.local_data.datasets import CopyTotals, disk_reserve_bytes, observation_paths
 from eolab_app.mounted_data import COPY_KEY, LocalDataset
 from eolab_app.raster.catalog_contract import MOUNTED_GEOTIFF_COLLECTION_ID
 from eolab_app.raster.local_data import LocalGeoTiff
@@ -130,7 +130,7 @@ class MirrorStore:
                        SET requested_at = statement_timestamp()
                        WHERE t.collection = %s AND t.asset_key = 'data'
                          AND item_id = %s AND version = %s
-                         AND state IN ('pending', 'failed')
+                         AND state IN ('pending', 'failed', 'waiting_for_space')
                          AND EXISTS (SELECT FROM pgstac.items
                                      WHERE collection = %s AND id = t.item_id)""",
                     (_COLLECTION, item_id, version, _COLLECTION),
@@ -180,7 +180,7 @@ class MirrorStore:
                 db.execute(
                     """UPDATE eolab_local.transfers AS t
                        SET requested_at = NULL, state = 'skipped'
-                       WHERE requested_at IS NOT NULL AND state IN ('pending', 'failed')
+                       WHERE requested_at IS NOT NULL AND state IN ('pending', 'failed', 'waiting_for_space')
                          AND NOT EXISTS (SELECT FROM pgstac.items
                                          WHERE collection = t.collection AND id = t.item_id)"""
                 )
@@ -338,8 +338,9 @@ class MirrorStore:
         """Read progress for current items, with path-free failure details.
 
         Returns:
-            Counts and sizes by state, latest healthy scan, resync request,
-            up to 20 failures and local disk capacity if accessible.
+            Counts and sizes by state including transfers waiting for space,
+            latest healthy scan, resync request, up to 20 failures and local
+            disk capacity and reserve in bytes if accessible.
 
         Raises:
             psycopg.Error: If queue or Catalog progress cannot be read.
@@ -379,6 +380,7 @@ class MirrorStore:
             ).fetchall()
         try:
             disk = shutil.disk_usage(self.root)._asdict()
+            disk["reserve"] = disk_reserve_bytes(disk["total"])
         except OSError:
             disk = None
         return {

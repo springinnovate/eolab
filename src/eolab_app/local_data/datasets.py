@@ -1,8 +1,9 @@
-"""Stage complete, named datasets under the copy worker's directory lock."""
+"""Budget local copy space and stage complete datasets under the writer lock."""
 
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -25,6 +26,46 @@ class CopyTotals:
 
     files: int
     size_bytes: int
+
+
+@dataclass
+class InsufficientCopySpace(Exception):
+    """Defer a transfer that would leave too little free space on the local disk.
+
+    Attributes:
+        totals: Full dataset size and file count to report while waiting.
+    """
+
+    totals: CopyTotals
+
+
+def disk_reserve_bytes(total_bytes: int) -> int:
+    """Return the 5% free space target for the local copy worker.
+
+    Args:
+        total_bytes: Capacity of the destination filesystem.
+
+    Returns:
+        Bytes to leave free, rounded up to the next whole byte.
+    """
+    return (total_bytes + 19) // 20
+
+
+def require_copy_space(root: Path, new_bytes: int, totals: CopyTotals) -> None:
+    """Check the space needed for new file contents just before running rsync.
+
+    Args:
+        root: Local filesystem protected by the shared writer lock.
+        new_bytes: Bytes to transfer, excluding files reused by hard link.
+        totals: Complete logical size and file count for queue progress.
+
+    Raises:
+        InsufficientCopySpace: The transfer would use the disk reserve.
+        OSError: Free space on the destination could not be read.
+    """
+    disk = shutil.disk_usage(root)
+    if disk.free - new_bytes < disk_reserve_bytes(disk.total):
+        raise InsufficientCopySpace(totals)
 
 
 def require_directory(path: Path) -> None:
@@ -114,6 +155,7 @@ def stage_dataset(
         transfer created are eligible for removal with their last hard link.
 
     Raises:
+        InsufficientCopySpace: The missing members would use the disk reserve.
         OSError: Storage is unsafe, unavailable or incomplete.
         ValueError: A source no longer matches its admission.
         sqlite3.Error: A temporal index cannot be read.
@@ -154,7 +196,9 @@ def stage_dataset(
             missing[name] = shared
             members[published] = key
 
+    totals = CopyTotals(len(files), sum(identity.size_bytes for identity in files.values()))
     if missing:
+        require_copy_space(root, sum(files[name].size_bytes for name in missing), totals)
         subprocess.run(
             [*command, "--from0", "--files-from=-", "--", str(parent) + "/", str(stage)],
             input=b"".join(os.fsencode(name) + b"\0" for name in missing),
@@ -168,4 +212,4 @@ def stage_dataset(
         # A corrupt object can be replaced without changing any active file handle.
         shared.unlink(missing_ok=True)
         os.link(path, shared)
-    return CopyTotals(len(files), sum(identity.size_bytes for identity in files.values())), members
+    return totals, members
