@@ -1152,8 +1152,14 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
         models = (await installed_tools())["models"]
         library = AsyncMock(return_value={"models": models})
         async with httpx2.AsyncClient() as client:
+            workspace = AskWorkspace(
+                heat_map=True,
+                lasso=True,
+                raster_statistics=True,
+                vector_statistics=True,
+            )
             full = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", library, UPLOAD_POLICY
+                workspace, client, "http://catalog", library, UPLOAD_POLICY
             )
             inventory = await full.tool_inventory()
             assert inventory == await full.tool_inventory()
@@ -1162,6 +1168,10 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             assert {ref.id for ref in refs if ref.kind == "browser"} == {
                 "point",
                 "histogram-placement",
+                "heat-map",
+                "lasso",
+                "raster-statistics",
+                "vector-statistics",
             }
             assert {(ref.id, ref.version) for ref in refs if ref.kind == "model"} == {
                 (model["id"], model["version"])
@@ -1169,6 +1179,22 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
             }
             assert all("guidance" not in row for row in inventory.values())
+            workspace.heat_map = workspace.lasso = False
+            heat_key = next(
+                k for k, row in inventory.items() if row["title"] == "Heat map"
+            )
+            remaining = await full.tool_inventory()
+            assert heat_key not in remaining
+            assert "error" in await full.tool(DescribeReference(reference=heat_key))
+            reopened = full.cited_answer(AskAnswer(answer=citations))
+            assert [
+                ref.title for ref in reopened.references if ref.kind == "browser"
+            ] == [
+                "Raster histogram",
+                "Inspect point",
+                "Raster statistics",
+                "Vector layer statistics",
+            ]
             restricted = AskDiscovery(
                 AskWorkspace(
                     catalog=False,

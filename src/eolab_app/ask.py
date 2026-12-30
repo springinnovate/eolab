@@ -262,7 +262,11 @@ def recent_searches(history: list[AskMessage]) -> list[CatalogSearch]:
 
 
 class AskWorkspace(BaseModel):
-    """Describe the current map for advice. These UI hints never grant source access."""
+    """Describe the current map for advice. These UI hints never grant source access.
+
+    Only offer additional map commands when the browser reports them enabled.
+    No layer selection, field, or sample is bound to a tool recommendation.
+    """
 
     model_config = ConfigDict(extra="forbid")
     layers: Annotated[
@@ -272,6 +276,10 @@ class AskWorkspace(BaseModel):
     catalog: bool = True
     histogram: bool = True
     inspect_point: bool = True
+    heat_map: bool = False
+    lasso: bool = False
+    raster_statistics: bool = False
+    vector_statistics: bool = False
     run_models: bool = True
     model_ids: (
         Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=200)]

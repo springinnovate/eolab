@@ -11,7 +11,9 @@ import {appendMapBatch} from "./ask-map-layers.js";
 /** @typedef {{collection:string,id:string,position:number}} ShownDataset Catalog identity and one-based citation number in a completed answer. */
 /** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[],searches?:CatalogSearch[]}} AskMessage */
 /** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
-/** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
+/** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,
+ * heat_map:boolean,lasso:boolean,raster_statistics:boolean,vector_statistics:boolean,
+ * run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace Available commands and public context when asking. */
 
 /** @typedef {Extract<AskReference,{kind:"dataset"}>} DatasetReference */
 /** @typedef {{answer:string,references:AskReference[],searches?:CatalogSearch[],map_layers?:DatasetReference[]|"previous"}} AskReply Verified content and one-time additions from a completed answer. */
@@ -21,6 +23,13 @@ import {appendMapBatch} from "./ask-map-layers.js";
 const retryQuestion = "Couldn’t get an answer. Your question is still here. Try sending it again.";
 const maxHistoryMessages = 12;
 const maxDatasetsPerAnswer = 8;
+
+/** Explain why commands that start work need an explicit choice in Tools. */
+const toolInstructions = new Map([
+    ["heat-map", "Choose Heat map in Tools to temporarily replace the map display with counts of rasters meeting their cutoffs."],
+    ["raster-statistics", "Choose Raster statistics in Tools to compare visible rasters. A previous sample may resume."],
+    ["vector-statistics", "Choose Vector layer statistics in Tools to read a numeric field across the whole layer, including filtered-out features."],
+]);
 
 /** Read complete lines from an AskEO stream, including records split across reads.
  * @template {AnswerUpdate|ResultsUpdate} Update
@@ -248,6 +257,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         if (map.catalog) tools.push("Catalog search");
         if (map.inspect_point) tools.push("Inspect point");
         if (map.histogram) tools.push("Raster histogram");
+        if (map.heat_map) tools.push("Heat map");
+        if (map.lasso) tools.push("Lasso features");
+        if (map.raster_statistics) tools.push("Raster statistics");
+        if (map.vector_statistics) tools.push("Vector layer statistics");
         if (map.run_models && map.model_ids?.length !== 0) tools.push("permitted Data tools");
         appendSharingDetail("Available map tools", tools.join(", ") || "None");
         const note = doc.createElement("p");
@@ -478,13 +491,20 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         } else {
             button.className = "ask-tool";
             button.dataset.askTool = ref.id;
-            button.setAttribute("aria-label", "Open " + ref.title);
+            const instruction = ref.kind === "browser" && toolInstructions.get(ref.id);
+            button.setAttribute("aria-label", instruction ? "Show " + ref.title + " in Tools" : "Open " + ref.title);
             const title = doc.createElement("span");
             title.textContent = ref.title;
             const open = doc.createElement("span");
             open.className = "ask-open";
-            open.textContent = "Open";
+            open.textContent = instruction ? "Show in Tools" : "Open";
             button.append(title, open);
+            if (instruction) {
+                const help = doc.createElement("small");
+                help.textContent = instruction;
+                row.append(help);
+                button.setAttribute("aria-description", instruction);
+            }
         }
         return row;
     }

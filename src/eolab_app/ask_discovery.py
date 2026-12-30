@@ -1655,6 +1655,34 @@ class AskDiscovery:
                 "Inspect point",
                 "Pick a map location to read available pixel values or feature attributes.",
             ),
+            (
+                self.workspace.heat_map,
+                "heat-map",
+                "Heat map",
+                "Show in Tools, then choose Heat map to temporarily display how many "
+                "visible rasters meet their cutoffs at each location.",
+            ),
+            (
+                self.workspace.lasso,
+                "lasso",
+                "Lasso features",
+                "Open Lasso features, check the target vector layer or drawing, then "
+                "draw around features on the map. Opening it does not draw a selection.",
+            ),
+            (
+                self.workspace.raster_statistics,
+                "raster-statistics",
+                "Raster statistics",
+                "Show in Tools, then choose Raster statistics to compare visible "
+                "rasters or dates. Check the sample area because a previous one can resume.",
+            ),
+            (
+                self.workspace.vector_statistics,
+                "vector-statistics",
+                "Vector layer statistics",
+                "Show in Tools, then choose Vector layer statistics to read a numeric "
+                "field across the whole layer, including features outside its filter.",
+            ),
         ):
             if enabled:
                 key = self._reference(
