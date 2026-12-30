@@ -11,7 +11,7 @@ calculation's cells, memory, disk use or execution time.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
@@ -424,7 +424,7 @@ def source_work_for_blocks(
 
     Args:
         dataset: Open one-band raster with native block metadata.
-        block_indexes: Unique native block row/column indexes.
+        block_indexes: Unique block row and column indexes in the current view.
 
     Returns:
         Combined data/mask block-read count and decoded value/validity bytes.
@@ -434,18 +434,29 @@ def source_work_for_blocks(
     """
     from eolab_app.raster.temporal import TemporalRasterDataset
 
+    native_indexes: Iterable[SourceBlockIndex]
     if isinstance(dataset, TemporalRasterDataset):
-        return dataset.native_work_for_blocks(block_indexes)
-    bytes_per_pixel = numpy.dtype(dataset.dtypes[0]).itemsize + 1
-    mask_shape = internal_mask_block_shape(dataset)
-    count = len(block_indexes)
-    decoded = 0
-    for index in block_indexes:
-        window = dataset.block_window(1, *index)
+        if not block_indexes:
+            return 0, 0
+        native = dataset.native_dataset
+        native_indexes = (
+            block
+            for index in block_indexes
+            for window in dataset.source_windows(dataset.block_window(1, *index))
+            for block in iter_source_block_indexes(window, native.block_shapes[0])
+        )
+    else:
+        native, native_indexes = dataset, block_indexes
+    bytes_per_pixel = numpy.dtype(native.dtypes[0]).itemsize + 1
+    mask_shape = internal_mask_block_shape(native)
+    count = decoded = 0
+    for index in native_indexes:
+        count += 1
+        window = native.block_window(1, *index)
         if mask_shape is None:
             decoded += int(window.width) * int(window.height) * bytes_per_pixel
             continue
-        height, width = dataset.block_shapes[0]
+        height, width = native.block_shapes[0]
         decoded += height * width * bytes_per_pixel
         mh, mw = mask_shape
         mask_blocks = (
