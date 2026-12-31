@@ -215,9 +215,12 @@ through the same feature operation regardless of how they were invoked.
 - Esc acts only on the innermost applicable interaction, even if focus
   stayed on its opener. Close suggestions before their editor. Cancel a
   dialog only when safe. On the map, cancel an unfinished lasso stroke or
-  pending selection first. From idle Lasso, Esc returns to Pan map with the
-  last completed selection intact. Never let the same key discard other
-  edits or cancel a job.
+  pending selection first. Never let the same key discard other edits or
+  cancel a job.
+- Show map shortcuts only when the focused surface accepts them. Use the
+  same decision for toolbar hints, accessible shortcuts and key handling.
+  Backtick switches to Pan map and keeps the last completed selection.
+  Esc cancels unfinished work and leaves idle Lasso active.
 - Keep focus on an activated row unless entering details. For a new view,
   focus its heading, relevant control or map. A menu takes focus on an
   eligible item. Dismissal returns to the invoker unless a command

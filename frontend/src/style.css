@@ -8249,7 +8249,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   display: flex; align-items: center; gap: 3px; position: absolute; inset-inline: 0;
   padding: 0 12px; background: var(--surface-3); color: var(--text-1); z-index: 1150;
 }
-#workbench-commands { top: 0; height: var(--command-height); border-bottom: 1px solid var(--border-1); }
+#workbench-commands { container: commands / inline-size; top: 0; height: var(--command-height); border-bottom: 1px solid var(--border-1); }
 #workbench-status {
   bottom: 0; height: var(--status-height); border-top: 1px solid var(--border-1);
   font-size: var(--font-size-support); color: var(--text-2); gap: 12px;
@@ -8274,6 +8274,19 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   font: 500 var(--font-size-ui)/1.2 var(--font-sans); color: var(--text-1);
   background: transparent; border: 1px solid transparent; border-radius: var(--radius);
   white-space: nowrap; cursor: pointer;
+}
+/* Keep each tool in place when keyboard focus moves into an editor. */
+#workbench-commands [data-task-mode]::after {
+  content: attr(aria-keyshortcuts);
+  display: grid; place-content: center; flex: none; box-sizing: border-box;
+  width: 17px; height: 18px; font: 600 12px/1 var(--font-sans);
+  color: var(--text-2); background: var(--surface-2); border: 1px solid var(--border-1);
+  border-radius: var(--radius); box-shadow: 0 1px 0 var(--border-1);
+}
+#workbench-commands [data-task-mode]:not([aria-keyshortcuts])::after { visibility: hidden; }
+#workbench-commands [data-task-mode="pan"]::after { font: 700 18px/1 monospace; padding-top: 7px; }
+#workbench-commands [data-task-mode][aria-pressed="true"]::after {
+  color: inherit; border-color: color-mix(in srgb, currentColor 42%, var(--surface-2));
 }
 #workbench-commands #retained-map-tasks { position: static; margin: 0; flex: none; }
 #workbench-commands button svg, #workbench-status svg, :is(.workbench-legend,#expand-inspection,#expand-catalog-details,#visible-layers-only,#pin-layer-style) .map-panel-icon {
@@ -8758,6 +8771,12 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   #workbench-commands { padding-inline: 4px; gap: 1px; }
   #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
   #workbench-commands > button { min-width: 32px; padding-inline: 6px; }
+  #workbench-commands .panel-identity { min-width: 0; }
+  #workbench-commands > [data-task-mode] { min-width: 45px; gap: 4px; padding-inline: 3px; }
+}
+/* Enlarged text can need the compact toolbar even on desktop. */
+@container commands (width < 54rem) {
+  #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
 }
 @media (min-width: 701px) and (max-width: 899px) {
   #app[data-inspection-expanded="true"] .map-panel-left-actions {
@@ -8788,10 +8807,17 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   }
 }
 @media (max-width: 540px) {
+  #workbench-commands > [data-task-mode] { min-width: 41px; gap: 2px; padding-inline: 2px; }
   #workbench-commands .panel-identity, #workbench-commands .workbench-mark, #workbench-commands #open-panels svg { display: none; }
   #workbench-commands #open-panels { font-size: 12px; gap: 3px; padding: 0 2px; }
   #workbench-status { padding-inline: 5px; gap: 5px; }
   #workbench-status #map-position { display: none; }
+}
+
+@media (max-width: 389px) {
+  #workbench-commands #open-panels { font-size: 0; gap: 0; }
+  #workbench-commands #open-panels svg { display: block; }
+  #workbench-commands #open-panels-count { color: var(--text-1); }
 }
 
 #app #toggle-operational-status span, #app #toggle-operational-status .status-chevron { display: none; }
