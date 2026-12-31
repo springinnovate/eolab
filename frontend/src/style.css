@@ -2110,31 +2110,46 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .raster-appearance-body :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--status-danger); }
 .raster-stop-help { margin: 0; color: var(--text-2); font-size: 12px; }
 #raster-stop-count { color: var(--text-3); font-size: 12px; font-weight: 400; }
-#raster-stop-choices {
-  display: flex; flex-wrap: wrap; gap: 5px; margin: 5px -4px; padding: 4px;
-  max-height: 108px; overflow: auto; scrollbar-width: thin;
+#raster-stop-editor { min-width: 0; }
+.raster-stop-grid { margin: 4px 0; max-height: 13rem; overflow: auto; scrollbar-width: thin; scroll-padding-top: 26px; }
+.raster-stop-grid table {
+  --stop-command: 30px;
+  width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0;
+  font-size: var(--font-size-support); font-variant-numeric: tabular-nums;
 }
-.raster-stop-choice {
-  display: flex; gap: 6px; align-items: center; min-height: 28px; max-width: 100%; padding: 3px 9px;
-  border: 1px solid var(--border-1); border-radius: 4px; background: var(--surface-2); color: var(--text-1);
-  font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; cursor: pointer;
+.raster-stop-grid :is(th,td) { text-align: center; padding: 2px; border-bottom: 1px solid var(--border-2); }
+.raster-stop-grid thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--surface-3); color: var(--text-2);
+  font-weight: 600; padding-block: 4px; overflow-wrap: anywhere;
 }
-.raster-stop-choice::before {
-  content: ""; width: 14px; height: 14px; flex: none; border-radius: 2px;
-  background: var(--stop-color); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%);
+.raster-stop-grid th:is(:first-child,:last-child) { width: var(--stop-command); }
+.raster-stop-grid th:nth-child(3) { width: 8rem; }
+.raster-stop-grid th:nth-child(4) { width: 5rem; }
+.raster-stop-grid tr.is-selected { background: var(--surface-selected); }
+.raster-stop-grid tr.is-selected th { box-shadow: inset 3px 0 var(--brand); }
+.raster-stop-grid .raster-stop-choice, .raster-stop-grid .sheet-action {
+  width: 100%; min-height: 28px; border: 0; border-radius: 3px; padding: 0;
+  background: transparent; color: var(--brand-hover); cursor: pointer; font: inherit;
 }
-.raster-stop-choice:hover:enabled { border-color: var(--brand); }
-.raster-stop-choice[aria-pressed="true"] {
-  color: var(--brand-hover); border-color: var(--brand); background: var(--surface-selected); font-weight: 600;
+.raster-stop-grid .raster-stop-choice[aria-pressed="true"] { font-weight: 600; }
+.raster-stop-grid .sheet-action { color: var(--text-2); font-size: 17px; }
+.raster-stop-grid .sheet-action:hover:enabled { color: var(--status-danger); }
+.raster-stop-grid button:hover:enabled { background: var(--surface-hover); }
+.raster-stop-grid :disabled { cursor: not-allowed; opacity: .5; }
+.raster-stop-grid :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.raster-stop-grid input[type="number"] { padding-inline: 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.raster-stop-grid input[type="text"] { width: calc(100% - 36px); margin-left: 4px; font-family: monospace; vertical-align: middle; }
+.raster-stop-grid input[type="color"] { height: 28px; }
+.raster-stop-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+@container (max-width: 370px) {
+  .raster-stop-grid th:nth-child(3) { width: 108px; }
+  .raster-stop-grid th:nth-child(4) { width: 64px; }
+  .raster-stop-grid input[type="text"] { padding-inline: 2px; }
 }
-.raster-stop-fields {
-  display: grid; grid-template-columns: minmax(0, 1fr) 37px max(63px, 22%) auto; align-items: end; gap: 5px;
+@container (max-width: 290px) {
+  .raster-stop-grid th:nth-child(3) { width: 76px; }
+  .raster-stop-grid input[type="text"] { width: 100%; margin: 2px 0 0; }
 }
-.raster-stop-fields label { display: grid; min-width: 0; gap: 2px; color: var(--text-3); font-size: 11px; }
-.raster-stop-fields input[type="number"] { font-size: 13px; }
-#remove-raster-stop { display: grid; place-items: center; color: var(--text-3); }
-#remove-raster-stop:hover:enabled { color: var(--status-danger); }
-.raster-stop-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
 .raster-category-fields textarea {
   min-height: 3em;
@@ -2162,7 +2177,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   min-width: 0;
 }
 
-.raster-continuous-controls { display: grid; gap: 7px; min-width: 0; }
+.raster-continuous-controls { display: grid; gap: 5px; min-width: 0; container-type: inline-size; }
 .raster-continuous-controls[hidden],
 .raster-categorical-editor[hidden] {
   display: none;
@@ -5392,7 +5407,12 @@ article.raster-histogram-summary {
 #raster-bivariate-panel .raster-bivariate-palette-controls label { flex: 1 1 193px; font: inherit; }
 #raster-bivariate-palette { flex: 1 1 164px; font-size: var(--font-size-ui); }
 #paired-style-palette { max-width: 100%; }
-.raster-palette-row .raster-palette { flex-basis: 191px; }
+.raster-palette-row .raster-palette { flex-basis: 154px; min-width: 0; }
+@container (min-width: 390px) {
+  .raster-palette-row .raster-palette { display: flex; align-items: center; gap: 8px; }
+  .raster-palette-row .raster-palette span { flex: none; }
+  #raster-palette { flex: 1; }
+}
 .raster-palette-select { --preview-width: 52px; --preview-height: 18px; }
 #raster-palette { --preview-width: 64px; --preview-height: 14px; }
 @supports not (appearance: base-select) {
@@ -6797,6 +6817,8 @@ article.raster-histogram-summary {
 #layer-style-editor:has(#layer-raster-style:not([hidden])) {
   --style-sheet-width: 465px;
   --style-sheet-limit: 550px;
+  & #layer-style-title { font-size: var(--font-size-ui); line-height: 1.3; }
+  & .layer-style-target { margin-bottom: 2px; }
   scrollbar-width: thin;
   --style-control-border: #a1b3ba;
   font: 13px/1.35 "Source Sans 3", var(--font-sans);
@@ -6926,7 +6948,12 @@ article.raster-histogram-summary {
 @media (pointer: coarse) {
   #layer-style-editor :is(button, select, summary, input:not([type="checkbox"])) { min-height: 44px; }
   .raster-appearance-body input[type="color"] { min-width: 44px; }
-  .raster-stop-fields { grid-template-columns: minmax(0, 1fr) 44px max(63px, 22%) 44px; }
+  .raster-stop-grid table { --stop-command: 48px; }
+  .raster-stop-grid input[type="text"] { width: calc(100% - 48px); }
+  @container (max-width: 370px) {
+    .raster-stop-grid th:nth-child(3) { width: 76px; }
+    .raster-stop-grid input[type="text"] { width: 100%; margin: 2px 0 0; }
+  }
   .raster-legend { height: 44px; }
   .raster-stop-marker { width: 24px; height: 49px; }
   #layer-style-editor .raster-stop-marker[data-crowded] { min-height: 0; }

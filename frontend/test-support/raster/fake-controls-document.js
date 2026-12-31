@@ -381,9 +381,7 @@ export class FakeRasterControlDocument extends EventTarget {
                 ? "color"
                 : selector.endsWith("-range")
                     ? "range"
-                    : selector === "#raster-stop-value" ||
-                        selector === "#raster-stop-opacity" ||
-                        selector.endsWith("-number")
+                    : selector.endsWith("-number")
                         ? "number"
                         : "";
             this.elements.set(
