@@ -58,7 +58,7 @@ test("RasterControlsView owns style values and semantic control events", () => {
         onSampleWindowNumberChange: (value) => received.push(["change", value]),
     });
     documentContext
-        .querySelector("#raster-stop-color")
+        .querySelector("#raster-stop-choices").children[1].querySelectorAll("input")[1]
         .dispatchEvent(new Event("input"));
     view.setSampleWindowSize(80, 14152);
     documentContext
@@ -80,7 +80,7 @@ test("RasterControlsView owns style values and semantic control events", () => {
 
     view.unbind();
     documentContext
-        .querySelector("#raster-stop-color")
+        .querySelector("#raster-stop-choices").children[1].querySelectorAll("input")[1]
         .dispatchEvent(new Event("input"));
     assert.deepEqual(received, [["style", true], ["range", "80"]]);
 });

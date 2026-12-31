@@ -98,6 +98,49 @@ function comparisonFixture(measures) {
     return {...h, result: h.document.querySelector("#raster-series-comparison")};
 }
 
+test("larger tables compare statistics across each layer and retain raw values and missing results", () => {
+    const h = comparisonFixture([["min", "Minimum", [0, 1, 2]], ["mean", "Mean", [2, 3, 4]]]);
+    for (const stat of h.state.statistics) {
+        const row = {...stat.rows[0], key: "other", label: "June", unit: "m", value: 7.459365367889404,
+            rawValue: "7.459365367889404"};
+        if (stat.preset === "min") Object.assign(row, {state: "no_valid_data", rawValue: null, value: null});
+        stat.rows.push(row);
+        h.state.rows.push(row);
+    }
+    h.view.valuesButton.click();
+    const table = h.result.children[0];
+    assert.deepEqual(table.children.slice(1).map(row => row.children.map(cell => cell.textContent)), [
+        ["Layer", "Minimum", "Mean"], ["March", "0 mm", "2 mm"], ["April", "1 mm", "3 mm"],
+        ["May", "2 mm", "4 mm"], ["June", "NoData", "7.45937 m"]]);
+    assert.equal(table.children[5].children[2].title, "7.459365367889404 m");
+    for (const stat of h.state.statistics) stat.label = "Rain";
+    h.draw();
+    assert.deepEqual(h.result.children[0].children[1].children.map(cell => cell.textContent),
+        ["Layer", "Rain · min(a)", "Rain · mean(a)"]);
+    h.view.control("precision").click();
+    assert.equal(h.view.table.children.length, 8);
+    assert.equal(h.view.table.children.at(-1).children[2].textContent, "7.459365367889404 m");
+});
+
+test("projection tables separate literal scenarios and retain units for mixed formulas", () => {
+    const h = comparisonFixture([["min", "Minimum", [0, 1, 2, 3]], ["mean", "Mean", [2, 3, 4, 5]]]);
+    for (const stat of h.state.statistics) {
+        stat.rows[0].label = "Projected return period of the historical 10-year river flood, 2071–2100 (SSP2-4.5)";
+        stat.rows[1].label = "Projected return period of the historical 30-year river flood, 2071–2100 (SSP5-8.5)";
+        stat.rows[2].label = "Rainfall — Projected SSP2-4.5 20-Year Average, 2081–2100 (CMIP6)";
+        stat.rows[3].label = "Change (SSP2-4.5) vs (SSP5-8.5)";
+    }
+    h.state.statistics[1].rows[2].unit = "m";
+    h.view.valuesButton.click();
+    const rows = h.result.children[0].children.slice(1);
+    assert.deepEqual(rows.map(row => row.children.map(cell => cell.textContent)), [
+        ["Layer", "Scenario", "Unit", "Minimum", "Mean"], ["10-year", "SSP2-4.5", "mm", "0", "2"],
+        ["30-year", "SSP5-8.5", "mm", "1", "3"], ["Rainfall", "SSP2-4.5", "", "2 mm", "4 m"],
+        ["Change (SSP2-4.5) vs (SSP5-8.5)", "", "mm", "3", "5"]]);
+    assert.equal(rows[1].children[0].title, h.state.statistics[0].rows[0].label);
+    assert.equal(rows[1].children[3].title, "0 mm");
+});
+
 test("Point shows one pixel per visible layer without a bar, even at zero", () => {
     const h = comparisonFixture([["pixel", "Pixel value", [0, 17, 31]]]);
     Object.assign(h.state.area, {areaChoice: "point", area: {kind: "wholeRaster"}});

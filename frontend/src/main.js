@@ -14,6 +14,7 @@ import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
 import { MapToolDirectory } from "./map-tool-directory.js";
 import { MapInteractionTools } from "./map-interaction-tools.js";
 import { PointInspectionView } from "./point-inspection-view.js";
+import { comparisonLabels } from "./comparison-labels.js";
 import { resolveVisitorControls, visitorInitialPanels, VISITOR_CONTROLS_VERSION } from "./visitor-controls.js";
 /**
  * Browser entry point and application composition root for EOLab.
@@ -789,6 +790,7 @@ async function initializeCatalog(
     /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
     let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
+        formatNames: comparisonLabels,
         onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
             mapInteractionTools?.followCurrentLayer(layer.key);
@@ -800,8 +802,12 @@ async function initializeCatalog(
     let rasterClips = null;
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
+        dock: document.querySelector("#layer-legend-dock"),
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => document.querySelector(".workbench-legend").focus(),
+        onRestoreRequested: () => {
+            const layers = document.querySelector("#choose-legend-layers");
+            (layers.getClientRects().length ? layers : document.querySelector(".workbench-legend")).focus();
+        },
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
@@ -1188,7 +1194,7 @@ async function initializeCatalog(
         api: processingApi, jobs: processingJobs, view: new RasterClipsView(document),
         layerView: new RasterDownloadSheet({
             document, map: leafletMap.getContainer(), list: mapLayerStackView.list, scrollContainer: mapLayerStackView.scrollContainer,
-            getButton: key => mapLayerStackView.getDownloadButton(key),
+            getControls: key => mapLayerStackView.getDownloadControls(key),
         }),
         storage: new PendingSubmissionStorage(browserSessionStorage()), bindVectorInputs,
     });
@@ -4001,9 +4007,9 @@ async function startApplication() {
     });
     const mapInspection = new MapInspectionController({
         startCollapsed: true,
-        onToolRequest: () => {
+        onToolRequest: name => {
             catalogPaneControls.suspend();
-            layoutController.showTools();
+            layoutController.showTools(name);
         },
         onLayoutChange: layout => layoutController.setInspectionLayout(layout),
     });

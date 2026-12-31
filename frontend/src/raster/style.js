@@ -140,7 +140,7 @@ export const RASTER_COLOR_PALETTES = Object.freeze({
 });
 
 /** Exact color syntax accepted by the GeoServer dynamic style contract. */
-const RASTER_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
+export const RASTER_COLOR_PATTERN = /^#[0-9a-f]{6}$/i;
 
 /**
  * Build a style-validation error with the affected control group.

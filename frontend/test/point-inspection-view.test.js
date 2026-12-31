@@ -3,6 +3,39 @@ import test from "node:test";
 import {PointInspectionView} from "../src/point-inspection-view.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
 
+test("point comparison matches each value to both label differences and offers exact readings", () => {
+    const doc = new FakeRasterControlDocument();
+    const page = new PointInspectionView(doc, {setPin() {}});
+    page.setAvailability({rasterValues: true, featurePicking: false});
+    page.begin({lng: 2, lat: 3}, false);
+    const samples = [["10", "A", "0"], ["30", "B", "3.0175082683563232"], ["30", "A", "7.459365367889404"], ["10", "B", "2"]]
+        .map(([period, scenario, numberText], index) => ({key: String(index), state: "value", unit: "yr",
+            label: `Projected return period of the historical ${period}-year river flood, 2071–2100 (${scenario})`,
+            numberText, value: Number(numberText), displayValue: numberText + " yr"}));
+    page.setRasterSample({position: {longitude: 2, latitude: 3}, samples});
+    const results = doc.querySelector("#point-raster-results");
+    const table = results.children[0].children[0];
+    assert.deepEqual(table.children.slice(1).map(row => row.children.map(cell => cell.textContent)),
+        [["yr", "A", "B"], ["10-year", "0", "2"], ["30-year", "7.459", "3.018"]]);
+    assert.equal(table.children[3].children[1].title, samples[2].label + " · " + samples[2].displayValue);
+    const precision = doc.querySelector("#point-full-values");
+    precision.click();
+    assert.deepEqual(results.children.map(row => row.children.map(cell => cell.textContent)),
+        samples.map(sample => [sample.label, sample.displayValue]));
+    precision.click();
+    const projection = "Projected SSP2-4.5 20-Year Average, 2081–2100 (CMIP6)";
+    const climate = ["Dangerous heat", "Hottest day"].map((name, i) =>
+        ({...samples[i], label: name + " — " + projection, unit: "°C", displayValue: samples[i].numberText + " °C"}));
+    page.setRasterSample({position: {longitude: 2, latitude: 3}, samples: climate});
+    assert.equal(results.children[0].textContent, projection);
+    assert.deepEqual(results.children.slice(1).map(row => row.children[0].textContent), ["Dangerous heat", "Hottest day"]);
+    precision.click();
+    assert.deepEqual(results.children.map(row => row.children[0].textContent), climate.map(sample => sample.label));
+    page.clear();
+    precision.click();
+    assert.deepEqual(results.children, []);
+});
+
 test("the point page retains clicked coordinates, exact raster states and only its own feature hits", () => {
     const document = new FakeRasterControlDocument(), opened = [];
     const pins = [], previews = [];

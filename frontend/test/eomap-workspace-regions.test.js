@@ -837,16 +837,17 @@ test("semantic regions preserve one DOM instance of every owned control", () => 
 });
 
 test("compact Map layers keeps Lasso counts and visitor changes visible without expanding source details", () => {
-    const closedRows = STYLESHEET.match(/\.raster-layer-row:not\(:has\(\.map-layer-details:not\(\[hidden\]\)\)\)[^}]*}/)?.[0];
-    assert.match(closedRows, /\.map-layer-kind:not\(\.has-lasso-count\)/);
+    const compactRows = STYLESHEET.match(/\.raster-layer-row \.map-layer-metadata\s*{\s*\.map-layer-kind[^}]*}/)?.[0];
+    assert.match(STYLESHEET, /\.map-layer-details\s*{\s*position: fixed/, "Opening actions leaves row geometry unchanged");
+    assert.match(compactRows, /\.map-layer-kind:not\(\.has-lasso-count\)/);
     assert.match(STYLESHEET, /\.is-lasso-target \.raster-layer-name::after\s*\{[^}]*mask:/,
         "The Lasso mark stays beside the layer name even when metadata is hidden");
-    assert.match(closedRows, /\.map-layer-kind[^\n]*:not\(:has\(\.visitor-layer-change\)\)/,
+    assert.match(compactRows, /\.map-layer-kind[^\n]*:not\(:has\(\.visitor-layer-change\)\)/,
         "Keep Added by you and Style changed visible while details are closed");
     assert.doesNotMatch(STYLESHEET, /\.visitor-layer-change\s*>\s*span\s*\{\s*display:\s*none/,
         "Keep the full visitor label on narrow sidebars");
-    assert.match(closedRows, /\.map-layer-source\s*{\s*display:\s*none/);
-    assert.match(closedRows, /\.map-layer-metadata\s*{\s*\.map-layer-kind/,
+    assert.match(compactRows, /\.map-layer-source\s*{\s*display:\s*none/);
+    assert.match(compactRows, /\.map-layer-metadata\s*{\s*\.map-layer-kind/,
         "Scope the compact rule to metadata so the Undo row keeps its removal status");
 });
 

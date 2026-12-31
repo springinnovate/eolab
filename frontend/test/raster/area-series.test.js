@@ -1594,6 +1594,11 @@ test("exact statistics show each band unit in Values and CSV after a slow previe
         await finishWithBandUnit([...h.server.values()].find(job => job.sources.a.itemId === "failed"));
         c.presentation.draw(h.view.state);
         c.presentation.valuesButton.dispatchEvent(new Event("click"));
+        const comparison = c.document.querySelector("#raster-series-comparison").children[0];
+        assert.deepEqual(comparison.children.slice(2).map(row => row.children.map(cell => cell.title || cell.textContent)),
+            [...units].map(([id, unit]) => ["Raster " + id, "-123.4567890123456789" + (unit ? " " + unit : ""),
+                "22" + (unit ? " " + unit : ""), "22 %"]));
+        c.presentation.control("precision").click();
         c.presentation.download.dispatchEvent(new Event("click"));
         const expected = [...units].flatMap(([id, unit]) => [
             ["Raster " + id, "Exact mean", "-123.4567890123456789", unit ?? ""],

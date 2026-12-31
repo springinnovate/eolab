@@ -290,7 +290,7 @@ test("Data tools counts and finds Planning and only marks resumable setups as op
     view.renderLibraryItems(library, "PARCEL");
     assert.deepEqual(view.findToolNames(library, "PARCEL"), ["Planning"]);
     assert.equal(section.hidden, false);
-    assert.equal(view.elements["library-count"].textContent, "1 tool");
+    assert.equal(view.elements["library-count"].textContent, "1 of 2 tools");
     view.renderLibraryItems(library, "", model);
     const items = view.elements["library-items"];
     assert.equal(view.elements["library-count"].textContent, "2 tools");
@@ -301,7 +301,7 @@ test("Data tools counts and finds Planning and only marks resumable setups as op
     assert.doesNotMatch(items.querySelector("button").getAttribute("aria-describedby"), /-open /);
     view.renderLibraryItems(library, "parcel", null, true);
     assert.equal(section.hidden, true);
-    assert.equal(view.elements["library-count"].textContent, "0 tools");
+    assert.equal(view.elements["library-count"].textContent, "0 of 1 tool");
 });
 
 test("the period map leads Time series without changing discovery order or selecting a tool", () => {
