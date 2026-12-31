@@ -1299,6 +1299,7 @@ async function initializeCatalog(
         mapLayerEditing = editing;
         document.querySelector("main").classList.toggle("is-editing-map-layer", editing);
         mapInteractionTools?.setEditing(editing);
+        askPanel?.refreshSharing();
         onLayoutChange();
     }
     polygonGeometryEditor = new PolygonGeometryEditor({leaflet: L, map: leafletMap,
@@ -2217,7 +2218,6 @@ async function initializeCatalog(
         applyVisitorControls: settings => {
             catalogPaneControls.close();
             visitorAvailability = resolveVisitorControls(settings);
-            askPanel?.refreshDatasets();
             document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
             if (!visitorAvailability.workspacePanels) askWindow?.close();
             updateHeatAvailability();
@@ -2243,6 +2243,7 @@ async function initializeCatalog(
             const { rasterValues, histogramBox } = visitorAvailability;
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
             mapInteractionTools?.setAvailability(visitorAvailability);
+            askPanel?.refreshDatasets();
             rasterSeries.setSamplingAvailability(visitorAvailability);
             histogramAreaPicker.setActive(histogramHeaders.has(activeSamplingTool) && histogramBox);
             updateSamplingControls();
@@ -3424,6 +3425,22 @@ async function initializeCatalog(
         void keySettings.refresh();
         return refreshAfterKeyChange(forgotten);
     });
+    // The directory owns these commands' enabled and hidden states. Search only filters the view.
+    const askToolCommands = new Map([
+        ["heat-map", "#open-heat-map"],
+        ["lasso", "#task-lasso-features"],
+        ["raster-statistics", "#open-raster-series"],
+        ["vector-statistics", "#open-vector-statistics"],
+    ]);
+    /** Check the live directory command independently of filtering the Tools list.
+     * @param {string} id Verified browser tool identifier.
+     * @returns {boolean} Whether the command is available to this visitor now.
+     */
+    function canChooseMapTool(id) {
+        const command = document.querySelector(askToolCommands.get(id));
+        return visitorAvailability.workspacePanels && !heatMap.active && !mapLayerEditing
+            && !command.hidden && !command.disabled;
+    }
     askPanel = initializeAskPanel(document, {
         unlock: openKeyDialog,
         workspace: () => {
@@ -3434,6 +3451,9 @@ async function initializeCatalog(
                 area: askSelectionLabel ?? "Visible map area (west, south, east, north) " + extent.join(", "),
                 catalog: catalogAvailable(), histogram: visitorAvailability.histogramBox,
                 inspect_point: visitorAvailability.rasterValues || visitorAvailability.featurePicking,
+                heat_map: canChooseMapTool("heat-map"), lasso: canChooseMapTool("lasso"),
+                raster_statistics: canChooseMapTool("raster-statistics"),
+                vector_statistics: canChooseMapTool("vector-statistics"),
                 run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
             };
         },
@@ -3471,6 +3491,34 @@ async function initializeCatalog(
                 await models.openRecipeVersion(ref.id, ref.version);
                 return;
             }
+            if (ref.kind === "browser" && mapLayerEditing) {
+                const editingTarget = drawingEditing ? "the drawing" : "the layer";
+                throw new Error(`Finish editing ${editingTarget} before opening ${ref.title}.`);
+            }
+            if (ref.kind === "browser" && askToolCommands.has(ref.id)) {
+                if (!canChooseMapTool(ref.id)) throw new Error(`${ref.title} is unavailable on this map.`);
+                if (ref.id === "lasso") {
+                    if (!retainedVectorInspectionTargets().length) throw new Error("Add a vector layer or drawing to use Lasso features.");
+                    if (!mapInteractionTools.requestMode("lasso")) throw new Error("Lasso features is unavailable on this map.");
+                    askWindow.minimizeForMap(button);
+                    document.querySelector("#lasso-layer").focus();
+                    return;
+                }
+                if (ref.id === "vector-statistics") {
+                    if (!getModelVectorSources().some(source => source.numericFields.length)) {
+                        throw new Error("Add a vector layer with a numeric field to use Vector layer statistics.");
+                    }
+                } else {
+                    const layers = analysisLayers(mapLayerController.snapshots()).filter(layer => layer.visible);
+                    const raster = layers.some(layer => layer.capabilities?.calculations && layer.source && !layer.analysisRestriction);
+                    const temporal = ref.id === "raster-statistics" && temporalDatasets(layers).some(item => !item.analysisRestriction);
+                    if (!raster && !temporal) throw new Error(`Show a raster you can analyze to use ${ref.title}.`);
+                }
+                // Opening these panels can start a calculation. Focus the real command without activating it.
+                mapInspection.showToolActions(askToolCommands.get(ref.id));
+                askWindow.minimizeForMap(button);
+                return;
+            }
             const mode = ref.kind === "browser" && {point:"pixel","histogram-placement":"box"}[ref.id];
             if (mode && mapInteractionTools.requestMode(mode)) {
                 const active = mapInspection.activeTool;
@@ -3479,10 +3527,6 @@ async function initializeCatalog(
                     mapInteractionTools.focusInspection(mode, active === "histogram" && !histogramAreaPicker.usesPolygons);
                     return;
                 }
-            }
-            if (mode && mapLayerEditing) {
-                const editingTarget = drawingEditing ? "the drawing" : "the layer";
-                throw new Error(`Finish editing ${editingTarget} before opening ${ref.title}.`);
             }
             throw new Error("This recommendation is unavailable on this map.");
         },

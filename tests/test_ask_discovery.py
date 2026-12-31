@@ -1152,8 +1152,14 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
         models = (await installed_tools())["models"]
         library = AsyncMock(return_value={"models": models})
         async with httpx2.AsyncClient() as client:
+            workspace = AskWorkspace(
+                heat_map=True,
+                lasso=True,
+                raster_statistics=True,
+                vector_statistics=True,
+            )
             full = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", library, UPLOAD_POLICY
+                workspace, client, "http://catalog", library, UPLOAD_POLICY
             )
             inventory = await full.tool_inventory()
             assert inventory == await full.tool_inventory()
@@ -1162,6 +1168,10 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             assert {ref.id for ref in refs if ref.kind == "browser"} == {
                 "point",
                 "histogram-placement",
+                "heat-map",
+                "lasso",
+                "raster-statistics",
+                "vector-statistics",
             }
             assert {(ref.id, ref.version) for ref in refs if ref.kind == "model"} == {
                 (model["id"], model["version"])
@@ -1169,6 +1179,22 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
             }
             assert all("guidance" not in row for row in inventory.values())
+            workspace.heat_map = workspace.lasso = False
+            heat_key = next(
+                k for k, row in inventory.items() if row["title"] == "Heat map"
+            )
+            remaining = await full.tool_inventory()
+            assert heat_key not in remaining
+            assert "error" in await full.tool(DescribeReference(reference=heat_key))
+            reopened = full.cited_answer(AskAnswer(answer=citations))
+            assert [
+                ref.title for ref in reopened.references if ref.kind == "browser"
+            ] == [
+                "Raster histogram",
+                "Inspect point",
+                "Raster statistics",
+                "Vector layer statistics",
+            ]
             restricted = AskDiscovery(
                 AskWorkspace(
                     catalog=False,
@@ -1474,5 +1500,61 @@ def test_stale_results_map_choices_and_pagination() -> None:
             )
             assert reply.answer == "Old (unverified reference) new [1]"
             assert [ref.id for ref in reply.references] == ["river"]
+
+    asyncio.run(exercise())
+
+
+def test_practical_guidance_on_maps_offering_one_tool() -> None:
+    """Check setup labels and result meanings when each tool is offered alone."""
+    # Match a live recipe input label as well as the example or caveat it needs.
+    examples = {
+        "point": (None, "No data", "Outside raster", "zero"),
+        "raster-clip": ("area", "Visible map area", "Run tool", "original grid"),
+        "vector-summary": ("vector", "Group by field", "5 ha", "equal weight"),
+        "temporal-area-series": ("statistic", "12 °C", "valid_pixels", "combined area"),
+        "temporal-period-map": ("reduction", "per pixel", "Total precipitation (mm)"),
+        "polygon-flow-area": ("dem", "Upstream", "Downstream", "starting cells"),
+        "storm-runoff": ("area", "2022", "mm", "negative", "m³"),
+        "outlet-storm-runoff": ("outlet", "one point", "km", "m³", "intake"),
+        "invest-sdr": ("area", "tonnes per year", "modeled_ha", "connected_ha"),
+        "habitat-condition": (
+            "references",
+            "nonzero",
+            "Output mask",
+            "0 to 1",
+            "500 m",
+        ),
+        "monthly-aet": ("raster", "NDVI", "mm", "month", "weather"),
+    }
+
+    async def exercise() -> None:
+        """Request details for the only permitted action in each workspace."""
+        library = AsyncMock(return_value=await installed_tools())
+        async with httpx2.AsyncClient() as client:
+            for tool_id, (input_name, *terms) in examples.items():
+                workspace = AskWorkspace(
+                    catalog=False,
+                    histogram=False,
+                    inspect_point=tool_id == "point",
+                    run_models=tool_id != "point",
+                    model_ids=[tool_id] if tool_id != "point" else [],
+                )
+                discovery = AskDiscovery(
+                    workspace, client, "http://catalog", library, UPLOAD_POLICY
+                )
+                inventory = await discovery.tool_inventory()
+                (key,) = inventory
+                assert "guidance" not in inventory[key]
+                details = await discovery.tool(DescribeReference(reference=key))
+                guidance = details["guidance"]
+                if input_name:
+                    assert details["inputs"][input_name]["label"] in guidance
+                for term in terms:
+                    assert term in guidance, (tool_id, term)
+                (action,) = discovery.cited_answer(
+                    AskAnswer(answer=f"[[{key}]]")
+                ).references
+                assert action.id == tool_id
+                assert action.version == details.get("version")
 
     asyncio.run(exercise())

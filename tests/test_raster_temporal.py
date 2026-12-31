@@ -3,11 +3,13 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy
 import pytest
 import rasterio
 from affine import Affine
+from osgeo import gdal
 from rasterio.crs import CRS
 from rasterio.windows import Window
 
@@ -198,6 +200,12 @@ def test_cyclic_view_preserves_embedded_mask_and_edge_cells(
     selected = replace(observation, path=path, transform=transform, nodata=None)
     with TemporalRasterDataset(selected) as dataset:
         dataset.prepare_column_view(3)
+        # Both sides of the seam read the same data and mask tiles separately.
+        with patch.object(gdal, "OpenEx", wraps=gdal.OpenEx) as inspect_mask:
+            assert source_work_for_blocks(dataset, ()) == (0, 0)
+            work = source_work_for_blocks(dataset, ((0, 6), (0, 7)))
+            assert work == (4, 2 * 16**2 * 4)
+            inspect_mask.assert_called_once()
         actual = dataset.read(1, window=Window(6, 0, 4, 1), masked=True)
         numpy.testing.assert_array_equal(actual.data, [[9, 0, 1, 2]])
         numpy.testing.assert_array_equal(actual.mask, [[False, False, False, True]])

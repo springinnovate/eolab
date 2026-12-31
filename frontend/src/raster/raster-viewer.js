@@ -3192,7 +3192,8 @@ export function initializeRasterViewer(
      */
     function presentSessionAppearance(session) {
         editingAppearanceMode = session.appearanceMode ?? "continuous";
-        controlsView.setStyle(session.rasterStyle, session.paletteName, session.stylePercentiles);
+        controlsView.setStyle(session.rasterStyle, session.paletteName, session.stylePercentiles,
+            getRasterBandDisplayUnit(session.item));
         controlsView.setCategoricalStyle?.(session.categoricalStyle ?? null);
         controlsView.setAppearanceMode?.(editingAppearanceMode);
         controlsView.setAppearanceStatus("");

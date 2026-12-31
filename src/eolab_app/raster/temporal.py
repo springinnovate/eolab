@@ -235,35 +235,6 @@ class TemporalRasterDataset:
         """
         self.native_dataset.close()
 
-    def native_work_for_blocks(
-        self, block_indexes: tuple[tuple[int, int], ...]
-    ) -> tuple[int, int]:
-        """Count physical TIFF blocks touched by each requested logical block.
-
-        Args:
-            block_indexes: Logical row and column indexes read separately.
-
-        Returns:
-            Native data/mask read count and decoded bytes, without assuming reuse.
-        """
-        from eolab_app.raster.source_contract import (
-            source_block_indexes_for_window,
-            source_work_for_blocks,
-        )
-
-        reads = decoded = 0
-        for index in block_indexes:
-            for window in self.source_windows(self.block_window(1, *index)):
-                count, size = source_work_for_blocks(
-                    self.native_dataset,
-                    source_block_indexes_for_window(
-                        window, self.native_dataset.block_shapes[0]
-                    ),
-                )
-                reads += count
-                decoded += size
-        return reads, decoded
-
     def index(self, x: float, y: float) -> tuple[int, int]:
         """Return the native row and column containing a point in the source CRS.
 

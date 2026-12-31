@@ -267,9 +267,10 @@ export class RasterAppearanceControlsView {
      * @param {import("./style.js").RasterStyle} style Committed ramp and optional exact-value and range styles.
      * @param {string} paletteName Selected palette name.
      * @param {import("./style.js").RasterPercentileRanks|null} [ranks=null] Ranks that produced the committed stops.
+     * @param {string} [valueUnit] Band unit on target changes, including an empty string for unspecified units.
      * @return {void}
      */
-    setStyle(style, paletteName, ranks = null) {
+    setStyle(style, paletteName, ranks = null, valueUnit) {
         const override = style.valueOverride;
         this.overrideFields.hidden = !override;
         this.overrideInputs.overrideValue.value = override?.value ?? 0;
@@ -279,7 +280,7 @@ export class RasterAppearanceControlsView {
         this.rangeRows = [];
         for (const range of style.rangeOverrides ?? []) this.#appendRange(range);
         this.#refreshRangeControls();
-        this.stopEditor.setStyle(style);
+        this.stopEditor.setStyle(style, valueUnit);
         this.palette.value = paletteName;
         this.renderLegend(style, ranks);
         this.renderStyleError();
@@ -434,7 +435,9 @@ export class RasterAppearanceControlsView {
         for (const {inputs} of this.rangeRows) {
             for (const input of Object.values(inputs)) input.removeAttribute("aria-invalid");
         }
-        for (const input of [...Object.values(this.stopEditor.inputs), ...Object.values(this.overrideInputs)]) {
+        this.stopEditor.markError(overrideInput || rangeError ? null : styleError);
+        this.reverseColorsButton.disabled = this.palette.disabled || styleError?.fieldGroup === "colors";
+        for (const input of Object.values(this.overrideInputs)) {
             input.removeAttribute("aria-invalid");
         }
         if (overrideInput) {
@@ -445,13 +448,7 @@ export class RasterAppearanceControlsView {
             for (const key of styleError.rangeFields ?? []) {
                 this.rangeRows[styleError.rangeIndex].inputs[key].setAttribute("aria-invalid", "true");
             }
-            return;
         }
-        if (styleError === null) {
-            return;
-        }
-        const field = this.stopEditor.inputs[styleError.fieldGroup] ?? this.stopEditor.inputs.thresholds;
-        field.setAttribute("aria-invalid", "true");
     }
 
     /**
