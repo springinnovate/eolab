@@ -33,6 +33,7 @@ from eolab_app.raster.statistics_service import RasterStatisticsService
 from eolab_app.raster.reader import open_raster_data
 from eolab_app.routes.raster_analysis import create_raster_analysis_router
 from eolab_app.routes.catalog import create_catalog_router
+from tests.catalog_support import RecordingCatalogWriter
 from tests.test_catalog_temporal import (
     ITEM_KEY,
     PRECIPITATION,
@@ -76,6 +77,35 @@ def populate_month(archive: Path, variable: str, values: tuple[float, ...]) -> N
             )
 
 
+def scanned_catalog_client(*writers: RecordingCatalogWriter) -> httpx2.AsyncClient:
+    """Serve each temporal lookup from the most recent scan of its archive.
+
+    Args:
+        *writers: Scanner outputs for the mounted archives.
+
+    Returns:
+        A client for the real STAC adapter that sees each explicit refresh.
+    """
+
+    def get_item(request: httpx2.Request) -> httpx2.Response:
+        """Return the admitted Item or a missing-Item response.
+
+        Args:
+            request: Catalog request containing the collection and Item IDs.
+
+        Returns:
+            The full private Item as JSON, or HTTP 404 for an unknown ID.
+        """
+        parts = request.url.path.split("/")
+        for writer in writers:
+            item = writer.write_session.items.get((parts[-3], parts[-1]))
+            if item is not None:
+                return httpx2.Response(200, json=item)
+        return httpx2.Response(404)
+
+    return httpx2.AsyncClient(transport=httpx2.MockTransport(get_item))
+
+
 def test_api_reads_selections_and_refreshes_statistics(era5_archive: Path) -> None:
     """Read two dates and variables without rendering, then refresh changed values.
 
@@ -95,21 +125,7 @@ def test_api_reads_selections_and_refreshes_statistics(era5_archive: Path) -> No
     scanner, writer = create_scanner(era5_archive)
     other_scanner, other_writer = create_scanner(other_archive)
 
-    async def catalog_response(request: httpx2.Request) -> httpx2.Response:
-        """Expose the scanner's current Item through the actual Catalog adapter.
-
-        Args:
-            request: Internal Catalog request.
-
-        Returns:
-            Current persisted Item, without a map or rendering service.
-        """
-        parts = request.url.path.split("/")
-        key = (parts[-3], parts[-1])
-        items = {**writer.write_session.items, **other_writer.write_session.items}
-        return httpx2.Response(200, json=items[key])
-
-    client = httpx2.AsyncClient(transport=httpx2.MockTransport(catalog_response))
+    client = scanned_catalog_client(writer, other_writer)
     sources = RasterSourceAccess(
         CatalogRasterSourceAuthorizer(
             StacRasterCatalog(client, "http://catalog"),
@@ -352,24 +368,9 @@ def test_interval_selection_preserves_gaps_and_time_support(era5_archive: Path) 
     scanner, writer = create_scanner(era5_archive.parent)
     asyncio.run(scan(scanner))
 
-    def catalog_response(request: httpx2.Request) -> httpx2.Response:
-        """Return the scanner's persisted Item through the real Catalog adapter.
-
-        Args:
-            request: Internal request for the selected Catalog Item.
-
-        Returns:
-            The admitted Item or the ordinary missing-Item response.
-        """
-        parts = request.url.path.split("/")
-        item = writer.write_session.items.get((parts[-3], parts[-1]))
-        return httpx2.Response(404) if item is None else httpx2.Response(200, json=item)
-
     async def resolve_periods() -> None:
         """Read real source metadata, gaps and native values through authorization."""
-        async with httpx2.AsyncClient(
-            transport=httpx2.MockTransport(catalog_response)
-        ) as client:
+        async with scanned_catalog_client(writer) as client:
             authorizer = CatalogRasterSourceAuthorizer(
                 StacRasterCatalog(client, "http://catalog"),
                 MountedRasterResolver(era5_archive.parent),
@@ -460,12 +461,13 @@ def test_interval_selection_preserves_gaps_and_time_support(era5_archive: Path) 
 
 
 @pytest.mark.parametrize(
-    "location", ["descriptor", "raster", "absolute-raster", "symlink"]
+    "location",
+    ["descriptor", "index", "index-link", "raster", "absolute-raster", "symlink"],
 )
 def test_catalog_source_path_cannot_escape_mount(
     era5_archive: Path, location: str
 ) -> None:
-    """Confine descriptor and raster paths when a selection resolves its source.
+    """Confine descriptor, index and raster paths when resolving a selection.
 
     Args:
         era5_archive: Valid archive used to construct authoritative metadata.
@@ -477,13 +479,18 @@ def test_catalog_source_path_cannot_escape_mount(
     scanner, writer = create_scanner(era5_archive.parent)
     asyncio.run(scan(scanner))
     item = writer.write_session.items[ITEM_KEY]
+    asset = item["assets"]["eolab:temporal-source"]
     if location == "descriptor":
-        item["assets"]["eolab:temporal-source"]["href"] = (
-            era5_archive.parent.parent / "outside.yaml"
-        ).as_uri()
-    elif location == "symlink":
-        path = observation_path(era5_archive, TEMPERATURE, 2, 0)
-        external = era5_archive.parent / "outside.tif"
+        asset["href"] = (era5_archive.parent.parent / "outside.yaml").as_uri()
+    elif location == "index":
+        asset["eolab:observation-catalog"] = "../outside.sqlite"
+    elif location in {"symlink", "index-link"}:
+        path = (
+            era5_archive / asset["eolab:observation-catalog"]
+            if location == "index-link"
+            else observation_path(era5_archive, TEMPERATURE, 2, 0)
+        )
+        external = era5_archive.parent / path.name
         path.rename(external)
         try:
             path.symlink_to(external)
@@ -575,38 +582,20 @@ def test_catalog_time_choices_follow_actual_labels_and_explicit_refresh(
         VARIABLES, "vegetation_index", ("instant", "1", "Vegetation index")
     )
     publish_month(era5_archive, 3, {"vegetation_index": (12, 36, 84)})
+    descriptor = era5_archive / "dataset.yaml"
+    description = descriptor.read_text(encoding="utf-8")
+    catalog = era5_archive / "catalog.sqlite"
+    shutil.copyfile(catalog, era5_archive / "first.sqlite")
+    descriptor.write_text(
+        description.replace(catalog.name, "first.sqlite"), encoding="utf-8"
+    )
     scanner, writer = create_scanner(era5_archive.parent)
     asyncio.run(scan(scanner))
 
-    async def catalog_response(request: httpx2.Request) -> httpx2.Response:
-        """Return the scanner's current authoritative Item through STAC.
-
-        Args:
-            request: Catalog request identifying the dataset.
-
-        Returns:
-            Current Item, or HTTP 404 for an unknown dataset.
-        """
-        parts = request.url.path.split("/")
-        item = writer.write_session.items.get((parts[-3], parts[-1]))
-        return httpx2.Response(404) if item is None else httpx2.Response(200, json=item)
-
-    def reject_raster_read(*args: object, **kwargs: object) -> None:
-        """Fail if listing labels attempts a native array read.
-
-        Args:
-            args: Unexpected positional array arguments.
-            kwargs: Unexpected named array arguments.
-
-        Raises:
-            AssertionError: Always, because this request only needs SQLite coverage.
-        """
-        raise AssertionError("Time discovery must not open GeoTIFFs")
-
-    monkeypatch.setattr(rasterio, "open", reject_raster_read)
-    catalog_client = httpx2.AsyncClient(
-        transport=httpx2.MockTransport(catalog_response)
-    )
+    reject_read = Mock(side_effect=AssertionError("Date lookup only needs SQLite"))
+    monkeypatch.setattr(rasterio, "open", reject_read)
+    monkeypatch.setattr("yaml.safe_load", reject_read)
+    catalog_client = scanned_catalog_client(writer)
     authorizer = CatalogRasterSourceAuthorizer(
         StacRasterCatalog(catalog_client, "http://catalog"),
         MountedRasterResolver(era5_archive.parent),
@@ -699,13 +688,16 @@ def test_catalog_time_choices_follow_actual_labels_and_explicit_refresh(
         )
         publish_month(era5_archive, 3, {TEMPERATURE: (0,), PRECIPITATION: (0,)})
         # Give one instantaneous observation the last possible whole-second UTC label.
-        with closing(sqlite3.connect(era5_archive / "catalog.sqlite")) as db, db:
+        with closing(sqlite3.connect(catalog)) as db, db:
             db.execute(
                 "UPDATE coverage SET valid_time = unixepoch(:label), "
                 "interval_start = unixepoch(:label), interval_end = unixepoch(:label) "
                 "WHERE variable = :variable AND valid_time = unixepoch('2000-03-01')",
                 {"label": "9999-12-31T23:59:59Z", "variable": TEMPERATURE},
             )
+        descriptor.write_text(description, encoding="utf-8")
+        pending = api.post("/api/catalog/temporal-times", json=query)
+        assert pending.json() == latest.json()
         api.portal.call(scan, scanner)
         assert scanner.status()["errors"] == []
         refreshed = api.post(
@@ -731,16 +723,20 @@ def test_catalog_time_choices_follow_actual_labels_and_explicit_refresh(
                 "month": "9999-12",
                 "times": ["9999-12-31T23:59:59.000Z"],
             }
-        (era5_archive / "catalog.sqlite").unlink()
+        asset = writer.write_session.items[ITEM_KEY]["assets"]["eolab:temporal-source"]
+        with monkeypatch.context() as legacy:
+            legacy.delitem(asset, "eolab:observation-catalog")
+            missing_index = api.post("/api/catalog/temporal-times", json=query)
+            assert missing_index.status_code == 409
+            assert "Rescan" in missing_index.json()["detail"]
+        catalog.unlink()
         unreadable = api.post("/api/catalog/temporal-times", json=query)
         assert unreadable.status_code == 409
         assert unreadable.json() == {
             "detail": "The temporal dataset metadata could not be read."
         }
         assert unreadable.headers["Cache-Control"] == "no-store"
-        writer.write_session.items[ITEM_KEY]["assets"]["eolab:temporal-source"][
-            "href"
-        ] = (era5_archive.parent.parent / "outside.yaml").as_uri()
+        asset["href"] = (era5_archive.parent.parent / "outside.yaml").as_uri()
         outside = api.post("/api/catalog/temporal-times", json=query)
         assert outside.status_code == 422
         assert str(era5_archive.parent) not in outside.text
