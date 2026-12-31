@@ -284,7 +284,6 @@ function initializeMap(appGlobalConfiguration) {
         addBottomLeftMapButton(L, leafletMap, document.querySelector("#map-find-place"));
     }
     addMapCoordinateGuide(L, leafletMap);
-    addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"));
 
     const mapPositionElement = document.querySelector("#map-position");
 
@@ -801,12 +800,10 @@ async function initializeCatalog(
     let rasterClips = null;
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
-        dock: document.querySelector("#layer-legend-dock"),
+        inlineHost: document.querySelector("#expand-layer-keys"),
+        onInlineChange: expanded => mapLayerStackView.setChosenLegends(expanded),
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => {
-            const layers = document.querySelector("#choose-legend-layers");
-            (layers.getClientRects().length ? layers : document.querySelector(".workbench-legend")).focus();
-        },
+        onRestoreRequested: () => mapInspection.showToolActions("#toggle-map-legend"),
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
