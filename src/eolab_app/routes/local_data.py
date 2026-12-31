@@ -4,6 +4,7 @@ import asyncio
 from typing import Any, Literal
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -102,6 +103,27 @@ def create_local_data_router(store: MirrorStore, password: str) -> APIRouter:
         """Ask the copier to recover missing and failed versions."""
         store.request_resync()
         return Response(status_code=202, headers={"Cache-Control": "private, no-store"})
+
+    @router.get("/orphans")
+    def orphans(response: Response) -> dict[str, Any]:
+        """List managed local copies missing from this site's saved Catalog.
+
+        Args:
+            response: Response carrying private cache directives.
+
+        Returns:
+            A read-only report with managed relative locations and byte estimates.
+
+        Raises:
+            HTTPException: A storage or Catalog error prevents a reliable report.
+        """
+        response.headers["Cache-Control"] = "private, no-store"
+        try:
+            return store.orphan_report()
+        except (OSError, RuntimeError, ValueError, psycopg.Error) as error:
+            raise HTTPException(
+                503, "Could not check local copies. Check local storage and the Catalog, then try again."
+            ) from error
 
     @router.get("/cleanup")
     def report(response: Response, offset: int = Query(0, ge=0, le=2147483597)) -> dict[str, Any]:
