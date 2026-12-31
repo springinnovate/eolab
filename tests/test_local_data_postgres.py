@@ -483,7 +483,9 @@ def test_access_during_publication_keeps_the_claim(
     assert "ready" in worker.store.status()["transfers"]
 
 
-@pytest.mark.parametrize("scenario", ["together", "during_reuse", "rsync_failure"])
+@pytest.mark.parametrize(
+    "scenario", ["together", "during_reuse", "rsync_failure", "unlink_failure"]
+)
 def test_eviction_reclaims_shared_members_only_after_the_last_publication(
     mirror: tuple[MirrorWorker, psycopg.Connection, Path], scenario: str
 ) -> None:
@@ -491,7 +493,7 @@ def test_eviction_reclaims_shared_members_only_after_the_last_publication(
 
     Args:
         mirror: Temporary Catalog, worker and two storage roots.
-        scenario: Evict both copies together or the first during a successful or failed copy.
+        scenario: Evict copies together, during reuse or after a transfer or removal fails.
     """
     worker, db, source = mirror
     store = worker.store
@@ -539,6 +541,30 @@ def test_eviction_reclaims_shared_members_only_after_the_last_publication(
     with patch("shutil.disk_usage", side_effect=lambda root: disk._replace(
         total=100_000, free=5000 if any((root / "objects").glob("*/*")) else 55_000
     )):
+        if scenario == "unlink_failure":
+            member = versions[1].directory(store.root) / common.name
+            unlink = Path.unlink
+
+            def block_removal(path: Path, *, missing_ok: bool = False) -> None:
+                """Simulate losing write access after the worker removed the object link.
+
+                Args:
+                    path: File being removed.
+                    missing_ok: Allow a previously removed file.
+
+                Raises:
+                    PermissionError: The publication directory is read-only.
+                """
+                if path == member:
+                    raise PermissionError(errno.EACCES, "Read-only publication")
+                unlink(path, missing_ok=missing_ok)
+
+            with patch.object(Path, "unlink", block_removal):
+                assert worker.run_once(db)
+            assert member.stat().st_nlink == 1
+            assert versions[1].published(store.root) is not None
+            assert incoming.published(store.root) is None
+            store.request_resync()
         assert worker.run_once(db)
     assert incoming.published(store.root) is not None
     assert not any((store.root / "objects").glob("*/*"))

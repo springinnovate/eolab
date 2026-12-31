@@ -157,20 +157,26 @@ def describe_copy(
             for name, device, inode, length, shared in members:
                 path = _member(root, key, name)
                 status = path.lstat()
-                if (status.st_dev, status.st_ino, status.st_size) != (device, inode, length):
+                if (
+                    not stat.S_ISREG(status.st_mode)
+                    or (status.st_dev, status.st_ino, status.st_size) != (device, inode, length)
+                    or (shared and not _KEY.fullmatch(shared))
+                ):
                     return "", 0, 0
-                if shared:
-                    if not _KEY.fullmatch(shared):
-                        return "", 0, 0
+                if status.st_nlink == 1:
+                    # A previous removal may have unlinked the object before
+                    # losing write access to the remaining publication.
+                    size += length
+                elif shared:
                     obj = root / "objects" / shared[:2] / shared
                     if obj.resolve() != obj or not obj.samefile(path):
                         continue
-                    if status.st_nlink > 2 and shared_links is not None:
+                    if status.st_nlink == 2:
+                        size += length
+                    elif shared_links is not None:
                         # One link is the worker's object. Any other link
                         # outside the plan, including staging, keeps it alive.
                         shared_links[shared] = (status.st_nlink - 1, length)
-                if status.st_nlink == (2 if shared else 1):
-                    size += length
         return hashlib.sha256(data).hexdigest(), len(members), size
     except (OSError, RuntimeError, TypeError, ValueError):
         return "", 0, 0
