@@ -44,6 +44,7 @@
 
 /* Composition applies this mode to leave room for drawing while preserving panel state. */
 .is-editing-map-layer .map-filter-summary-group,
+.is-editing-map-layer .workbench-tools,
 .is-editing-map-layer #open-map-tools,
 .is-editing-map-layer #map-inspection,
 .is-editing-map-layer #map-inspection-panels { visibility: hidden; }
