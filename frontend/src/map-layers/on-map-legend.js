@@ -30,16 +30,17 @@ function categoricalLegendKey(legend, opacity) {
 /** Present the retained layers' symbol keys on the map without owning their styles. */
 export class OnMapLegend {
     /**
-     * Attach an upper-left legend and connect the map's show/hide command.
+     * Show the chosen keys in Map layers, or on the map while that panel is unavailable.
      * @param {Object} leaflet Leaflet namespace.
      * @param {Object} map Leaflet map.
      * @param {Object} options Composition callbacks and controls.
+     * @param {HTMLElement} [options.dock] Space below the layer list when present.
      * @param {HTMLButtonElement} options.toggleButton Persistent show/hide command.
      * @param {()=>void} [options.onRestoreRequested] Reveal the restore command through composition.
      * @param {(key:string,included:boolean)=>void} options.onInclusion Change one layer's legend setting.
      * @param {()=>void} options.onChange Remember legend visibility or collapse changes.
      */
-    constructor(leaflet, map, { toggleButton, onInclusion, onChange, onRestoreRequested = () => {} }) {
+    constructor(leaflet, map, { toggleButton, dock, onInclusion, onChange, onRestoreRequested = () => {} }) {
         this.document = map.getContainer().ownerDocument;
         this.onInclusion = onInclusion;
         this.onChange = onChange;
@@ -107,6 +108,25 @@ export class OnMapLegend {
         this.control.onAdd = () => this.root;
         this.control.addTo(map);
         this.map = map;
+        if (dock) {
+            const corner = this.root.parentElement;
+            /** Move the same control so the chooser and its saved state never diverge.
+             * @return {void}
+             */
+            const placeLegend = () => {
+                const host = dock.clientWidth ? dock : corner;
+                if (this.root.parentElement === host) return;
+                const focus = this.document.activeElement;
+                const restoreFocus = this.root.contains(focus);
+                host.append(this.root);
+                this.docked = host === dock;
+                this.updateLayout();
+                if (restoreFocus) focus.focus({preventScroll: true});
+            };
+            this.dockObserver = new ResizeObserver(placeLegend);
+            this.dockObserver.observe(dock);
+            placeLegend();
+        }
         this.resize = () => this.updateLayout();
         map.on("resize", this.resize);
         this.updateLayout();
@@ -251,6 +271,14 @@ export class OnMapLegend {
      * @return {void}
      */
     updateLayout() {
+        if (this.docked) {
+            this.root.style.removeProperty("width");
+            this.root.style.removeProperty("max-width");
+            this.root.style.removeProperty("max-height");
+            this.root.style.removeProperty("margin-top");
+            this.contents.style.columnCount = "1";
+            return;
+        }
         const { x: width, y: height } = this.map.getSize();
         const available = Math.max(80, Math.min(660, width - (width >= 900 ? 400 : 40)));
         const toolbarMargin = width < 900 ? "calc(var(--map-tools-top-offset, 0px) + var(--map-tools-height, 0px) + 10px)" : "10px";
@@ -283,6 +311,7 @@ export class OnMapLegend {
 
     /** Remove the map control and its external event listener. @return {void} */
     remove() {
+        this.dockObserver?.disconnect();
         this.map.off("resize", this.resize);
         this.toggleButton.removeEventListener("click", this.onToggle);
         this.control.remove();

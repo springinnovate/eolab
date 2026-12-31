@@ -801,8 +801,12 @@ async function initializeCatalog(
     let rasterClips = null;
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
+        dock: document.querySelector("#layer-legend-dock"),
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => document.querySelector(".workbench-legend").focus(),
+        onRestoreRequested: () => {
+            const layers = document.querySelector("#choose-legend-layers");
+            (layers.getClientRects().length ? layers : document.querySelector(".workbench-legend")).focus();
+        },
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
