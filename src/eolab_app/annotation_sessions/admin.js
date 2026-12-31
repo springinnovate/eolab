@@ -583,6 +583,7 @@ function cleanupEvent(event) {
     retired: 'Removed ' + amount(event.items, 'Catalog item'),
     shared: 'Kept a copy used by another site',
     scope_changed: 'Kept a copy because the source or scan folders changed',
+    scan_incomplete: 'Kept a copy because the scan was incomplete',
     cancelled: 'Kept a copy because its source or Catalog item returned',
     removed: 'Removed ' + amount(event.files, 'file') + ' and freed ' + storageSize(event.size_bytes),
   };

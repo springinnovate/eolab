@@ -254,7 +254,7 @@ class CleanupReview:
                         incomplete = True
                         break
 
-        # A returning version cancels a ticket even when no transfer survived.
+        # Cancel pending local removals if a version returned or its absence is uncertain.
         # Bind only the small set of outstanding tickets, never the full Catalog.
         rows = await db.execute("SELECT version, source FROM eolab_local.retired")
         for key, source in await rows.fetchall():
@@ -263,7 +263,8 @@ class CleanupReview:
                     """WITH stale AS (
                         DELETE FROM eolab_local.retired WHERE version = %s RETURNING review_id, version
                     ) INSERT INTO eolab_local.cleanup_history (review_id, action, version)
-                      SELECT review_id, 'cancelled', version FROM stale""", (key,),
+                      SELECT review_id, %s, version FROM stale""",
+                    (key, "scan_incomplete" if incomplete else "cancelled"),
                 )
             protected.add(key)
         if not incomplete:

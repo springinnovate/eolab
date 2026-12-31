@@ -1968,15 +1968,18 @@ def test_orphan_bytes_require_all_shared_links_and_verified_ownership(
     assert unknown.read_bytes() == member.read_bytes()
 
 
+@pytest.mark.parametrize("queued", [False, True])
 def test_orphan_review_resets_on_scan_failure_and_protects_other_sites(
     mirror: tuple[MirrorWorker, psycopg.Connection, Path],
     second_deployment: tuple[MirrorWorker, psycopg.Connection],
+    queued: bool,
 ) -> None:
     """A gap in scan evidence or a peer's claim must stop unreferenced copy removal.
 
     Args:
         mirror: First database and NAS.
         second_deployment: Second Catalog with the same managed volume.
+        queued: Whether the approved proposal reached the worker queue before the scan failed.
     """
     worker, db, source = mirror
     other, peer = second_deployment
@@ -1989,9 +1992,14 @@ def test_orphan_review_resets_on_scan_failure_and_protects_other_sites(
     assert worker.store.decide_cleanup("enable", report["review_id"])
     assert worker.store.decide_cleanup("approve_orphans", report["orphan_review_id"])
     db.execute("UPDATE eolab_local.cleanup SET orphan_since = now() - interval '25 hours'")
+    if queued:
+        assert _review_scan(worker)["queued"] == 1
     incomplete = _review_scan(worker, incomplete=True)
     assert not incomplete["queued"] and not incomplete["orphan_approved"]
     assert "scan errors" in incomplete["orphan_reason"]
+    if queued:
+        assert incomplete["history"][0]["action"] == "scan_incomplete"
+    assert not worker.run_once(db) and version.published(worker.store.root)
     updated = _review_scan(worker)
     assert updated["orphan_review_id"] != report["orphan_review_id"]
     assert worker.store.decide_cleanup("approve_orphans", updated["orphan_review_id"])

@@ -621,7 +621,8 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
 test("unreferenced copies use a separate approval and show shared files without double counting", async () => {
     const cleanup = {
         enabled: true, review_id: "catalog", approved: false, scanning: false, checked_at: date,
-        first_missing: null, items: 0, total: 1300, files: 0, size_bytes: 0, queued: 0, history: [],
+        first_missing: null, items: 0, total: 1300, files: 0, size_bytes: 0, queued: 0,
+        history: [{recorded_at: date, action: "scan_incomplete", items: 0, files: 0, size_bytes: 0}],
         orphan_count: 14, orphan_files: 128153, orphan_bytes: 0, orphan_review_id: "copies",
         orphan_since: date, orphan_approved: false, orphan_reason: "Separate approval required.",
     };
@@ -638,6 +639,7 @@ test("unreferenced copies use a separate approval and show shared files without 
         throw new Error(url);
     });
     assert.match(get("orphan-count").textContent, /14 local copies/);
+    assert.match(get("cleanup-events").children[0].textContent, /Kept a copy because the scan was incomplete/);
     assert.match(get("orphan-count").textContent, /128,153 files .*0 B recoverable/);
     get("review-cleanup").click();
     await setImmediate();
