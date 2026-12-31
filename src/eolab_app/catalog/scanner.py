@@ -382,7 +382,6 @@ class ScanManager:
                 "catalog.discovery.v1",
                 self.discovery.discover,
                 retained_sources,
-                background=True,
             )
         finally:
             self._status.timing.discovery_seconds = perf_counter() - phase_started

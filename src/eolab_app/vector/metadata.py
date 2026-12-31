@@ -62,8 +62,8 @@ def catalog_vector_feature_count(
     value = item.get("properties", {}).get("table:row_count")
     if type(value) is not int or value < 0:
         raise VectorConflictError(
-            f"{operation} unavailable: reassess the vector Item because its "
-            "feature count is missing."
+            f"{operation} unavailable. This layer has no valid feature count. "
+            "Choose Scan folders to rescan the Catalog."
         )
     return value
 

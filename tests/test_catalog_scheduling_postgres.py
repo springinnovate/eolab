@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from time import monotonic, sleep
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx2
 import psycopg
@@ -63,7 +63,7 @@ def hold_candidate(
     indirect=True,
     ids=["one-slot", "two-slots"],
 )
-def test_scan_and_selected_rebuild_share_workers_with_clip(
+def test_scan_waits_for_clip_while_vector_assessment_needs_no_worker(
     boundary: Any,
     store: PostgresJobStore,
     tmp_path: Path,
@@ -71,7 +71,7 @@ def test_scan_and_selected_rebuild_share_workers_with_clip(
     version_file_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep native discovery and extraction in background and protect an interactive turn.
+    """Queue scan work behind a clip while reassessment still reaches GeoServer.
 
     Args:
         boundary: Real Processing HTTP client and native raster-clip worker.
@@ -162,46 +162,36 @@ def test_scan_and_selected_rebuild_share_workers_with_clip(
                         ("catalog.discovery.v1", "queued", 2, "system:catalog")
                     ]
                     assert (await http.post("/api/scans")).status_code == 409
-                    if store.limits.worker_count == 1:
-                        disconnect = asyncio.Event()
-                        abandoned = tasks.create_task(
-                            post_until_disconnect(
-                                app,
-                                "/api/vector-rendering/assessments",
-                                source,
-                                disconnect,
-                            )
-                        )
-                        while len(db.execute(tickets).fetchall()) < 2:
-                            assert not abandoned.done()
-                            await asyncio.sleep(0.02)
+                    endpoint = "/api/vector-rendering/assessments"
+                    disconnect = asyncio.Event()
+
+                    async def disconnect_during_probe(*_: object) -> None:
+                        """Disconnect while the deployed reader's response is pending.
+
+                        Args:
+                            *_: The requested format, file and layer.
+                        """
                         disconnect.set()
-                        assert await abandoned == 499
-                        assert db.execute(tickets).fetchall() == rows
-                    rebuild = tasks.create_task(
-                        http.post("/api/vector-rendering/assessments", json=source)
+                        await asyncio.Future()
+
+                    with patch.object(assessor, "assess", disconnect_during_probe):
+                        cancelled = await post_until_disconnect(
+                            app, endpoint, source, disconnect
+                        )
+                    assert cancelled == 499
+                    assert catalog.upserted_item is None
+                    assessed = await http.post(endpoint, json=source)
+                    assessed.raise_for_status()
+                    assert assessed.json()["id"] == item["id"]
+                    assert assessed.json()["properties"]["table:row_count"] == 1
+                    assert assessor.requests == [("geopackage", path, "marsh")]
+                    assert (
+                        client.get(f"/api/processing/jobs/{clip['jobId']}").json()[
+                            "status"
+                        ]
+                        == "running"
                     )
-                    if store.limits.worker_count == 1:
-                        while len(rows := db.execute(tickets).fetchall()) < 2:
-                            assert (
-                                not rebuild.done()
-                            ), "Selected-item rebuild bypassed the occupied worker"
-                            await asyncio.sleep(0.02)
-                        assert rows[1][:3] == (
-                            "catalog.rebuild-vector-item.v1",
-                            "queued",
-                            0,
-                        )
-                        assert rows[1][3].startswith("browser:")
-                    else:
-                        assert (await rebuild).status_code == 200
-                        assert (
-                            client.get(f"/api/processing/jobs/{clip['jobId']}").json()[
-                                "status"
-                            ]
-                            == "running"
-                        )
-                        assert db.execute(tickets).fetchall() == rows
+                    assert db.execute(tickets).fetchall() == rows
                     clip_release.touch()
                     while not (tmp_path / "metadata-started").exists():
                         await asyncio.sleep(0.02)
@@ -212,10 +202,6 @@ def test_scan_and_selected_rebuild_share_workers_with_clip(
                         "system:catalog",
                     ) in db.execute(tickets).fetchall()
                     (tmp_path / "metadata-release").touch()
-                    assessed = await rebuild
-                    assessed.raise_for_status()
-                    assert assessed.json()["id"] == item["id"]
-                    assert assessed.json()["properties"]["table:row_count"] == 1
                     while (status := (await http.get("/api/scans/current")).json())[
                         "state"
                     ] in {"discovering", "scanning"}:

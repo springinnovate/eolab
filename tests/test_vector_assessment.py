@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from urllib.parse import parse_qs
 
 import fiona
@@ -10,7 +11,6 @@ import httpx2
 import pytest
 
 from eolab_app.catalog.geojson import build_stac_item as build_geojson_item
-from raster_source_support import LocalReadSlots
 from eolab_app.catalog.geopackage import build_stac_items as build_geopackage_items
 from eolab_app.catalog.shapefile import build_stac_item as build_shapefile_item
 from eolab_app.vector.assessment import (
@@ -18,7 +18,7 @@ from eolab_app.vector.assessment import (
     VectorAssessmentService,
 )
 from eolab_app.vector.geoserver import GeoServerVectorReaderAssessor
-from eolab_app.vector.errors import VectorAssetError
+from eolab_app.vector.errors import VectorAssetError, VectorConflictError
 from eolab_app.vector.models import (
     CatalogVectorRequest,
     VECTOR_READER_CONTRACT,
@@ -332,34 +332,34 @@ def test_unsupported_and_remote_sources_return_precise_capabilities(
     ] == "remote_source_unsupported"
 
 
-def test_selected_assessment_rebuilds_only_the_exact_geopackage_item(
+def test_selected_assessment_probes_only_the_admitted_geopackage_layer(
     tmp_path: Path,
 ) -> None:
-    """Rebuild and upsert one selected layer without rescanning siblings.
+    """Reassess the selected layer without reopening the package for admission.
 
     Args:
         tmp_path: Isolated mounted scan source.
     """
     geopackage_path = tmp_path / "container.gpkg"
-    write_geopackage(geopackage_path, "selected")
-    item = build_geopackage_items(tmp_path, geopackage_path)[0]
+    for layer in ("areas", "selected", "zones"):
+        write_geopackage(geopackage_path, layer)
+    _, item, _ = build_geopackage_items(tmp_path, geopackage_path)
     catalog = MemoryVectorCatalog(item)
     resolver = MountedVectorResolver(tmp_path)
     assessor = RecordingVectorAssessor(compatible_reader("polygon"))
     finalizer = VectorAssessmentFinalizer(resolver, assessor)
-    service = VectorAssessmentService(
-        tmp_path,
-        catalog,
-        resolver,
-        finalizer,
-        slots=LocalReadSlots(1),
-    )
+    service = VectorAssessmentService(catalog, finalizer)
 
-    assessed = asyncio.run(service.assess(CatalogVectorRequest(
-        collectionId=item["collection"],
-        itemId=item["id"],
-    )))
+    request = CatalogVectorRequest(collectionId=item["collection"], itemId=item["id"])
+    with patch.object(fiona, "open", side_effect=AssertionError("native rebuild")):
+        assessed = asyncio.run(service.assess(request))
 
     assert assessed is catalog.upserted_item
     assert assessed["id"] == item["id"]
-    assert assessor.requests[-1][2] == "selected"
+    assert assessor.requests == [("geopackage", geopackage_path, "selected")]
+
+    geopackage_path.unlink()
+    with pytest.raises(VectorConflictError, match="source is unavailable"):
+        asyncio.run(service.assess(request))
+    assert catalog.upserted_item is assessed
+    assert len(assessor.requests) == 1
