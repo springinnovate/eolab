@@ -288,8 +288,8 @@
 #models-show-all-tools { display: block; margin: auto; min-height: 44px; }
 .models-topic > summary {
   display: flex; align-items: center; gap: 7px; min-height: 26px; padding: 3px var(--library-inset);
-  list-style: none; cursor: pointer; font-weight: 650; color: light-dark(#265d49, #a6d9be);
-  background: light-dark(#f0f5f2, #273a35); border-block: 1px solid var(--border-2);
+  list-style: none; cursor: pointer; font-weight: 650; color: var(--text-1);
+  background: var(--surface-3); border-block: 1px solid var(--border-2);
 }
 .models-topic > summary::-webkit-details-marker { display: none; }
 .models-topic > summary span { font-size: var(--font-size-support); font-weight: 400; color: var(--text-2); }
@@ -313,7 +313,7 @@
   flex: none; width: 90px; height: 42px; fill: none; stroke: none; stroke-width: 1;
   stroke-linecap: round; stroke-linejoin: round; font-weight: 600;
 }
-#models-library .models-tool .models-diagram { width: 68px; height: auto; aspect-ratio: 90 / 42; }
+#models-library .models-tool .models-diagram { width: 64px; height: auto; aspect-ratio: 90 / 42; }
 .models-introduction { overflow-wrap: anywhere; font-size: 14px; }
 #models-panel .models-introduction .models-diagram { display: block; margin: 0 auto 10px; width: min(100%, 226px); height: auto; }
 .models-introduction figure { margin: 4px 0 15px; }
