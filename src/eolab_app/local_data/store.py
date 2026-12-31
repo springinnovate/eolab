@@ -28,11 +28,13 @@ _UPSERT = """
         version = excluded.version,
         size_bytes = excluded.size_bytes,
         file_count = excluded.file_count,
-        state = excluded.state, failure = NULL,
+        state = CASE WHEN excluded.state = 'on_demand' AND t.version = excluded.version
+                          AND t.requested_at IS NOT NULL THEN 'pending'
+                     ELSE excluded.state END,
+        failure = NULL,
         next_attempt = CASE WHEN t.version = excluded.version AND t.state = 'pending'
                             THEN t.next_attempt ELSE now() END,
-        requested_at = CASE WHEN t.version = excluded.version AND excluded.state = 'pending'
-                            THEN t.requested_at END
+        requested_at = CASE WHEN t.version = excluded.version THEN t.requested_at END
     WHERE CASE WHEN %s THEN t.version = %s
                ELSE t.version <> excluded.version OR t.state = 'skipped' END
 """
@@ -111,37 +113,41 @@ class MirrorStore:
         """
         return db.execute("SELECT owner_id FROM eolab_local.cleanup").fetchone()[0]
 
-    def prioritize_copy(self, item_id: str, version: str) -> None:
-        """Move a waiting version ahead of ordinary copies without changing its retry time.
+    def record_access(self, versions: tuple[str, ...]) -> None:
+        """Request missing copies and refresh the recency of successful local reads.
 
-        Run after the map response. A queue outage leaves the published layer
-        usable and the worker can still copy the file in its normal turn.
+        Each physical version can serve several Catalog layers. Repeated access
+        updates their timestamp together without bypassing a failed copy's retry.
+        A queue outage leaves the successful read intact.
 
         Args:
-            item_id: Authorized mounted GeoTIFF Catalog item.
-            version: Opaque version key used for the successful publication.
+            versions: Opaque version keys selected during one or more authorized reads.
         """
+        if not versions:
+            return
         try:
             with psycopg.connect(
                 self.conninfo, connect_timeout=2, options="-c statement_timeout=2000"
             ) as db:
                 db.execute(
                     """UPDATE eolab_local.transfers AS t
-                       SET requested_at = statement_timestamp()
-                       WHERE t.collection = %s AND t.asset_key = 'data'
-                         AND item_id = %s AND version = %s
-                         AND state IN ('pending', 'failed', 'waiting_for_space')
+                       SET requested_at = statement_timestamp(),
+                           state = CASE WHEN state = 'on_demand' THEN 'pending' ELSE state END,
+                           next_attempt = CASE WHEN state = 'on_demand' THEN statement_timestamp()
+                                               ELSE next_attempt END
+                       WHERE version = ANY(%s) AND state <> 'skipped'
                          AND EXISTS (SELECT FROM pgstac.items
-                                     WHERE collection = %s AND id = t.item_id)""",
-                    (_COLLECTION, item_id, version, _COLLECTION),
+                                     WHERE collection = t.collection AND id = t.item_id
+                                       AND content->'assets' ? t.asset_key)""",
+                    (list(versions),),
                 )
         except psycopg.Error:
             logging.getLogger(__name__).exception(
-                "Could not prioritize the local GeoTIFF copy."
+                "Could not record local cache access."
             )
 
     async def items_written(self, keys: tuple[tuple[str, str], ...]) -> None:
-        """Queue each committed batch without waiting for file transfers.
+        """Register a committed batch without requesting unused data.
 
         Args:
             keys: Catalog identities published by the scanner.
@@ -233,7 +239,7 @@ class MirrorStore:
                         version.key,
                         ready.size_bytes if ready else version.size_bytes,
                         ready.files if ready else known_files,
-                        "ready" if ready else "pending",
+                        "ready" if ready else "on_demand",
                         repair,
                         (queued or {}).get(key),
                     )
@@ -242,7 +248,7 @@ class MirrorStore:
             cursor.executemany(_UPSERT, changes)
 
     def resync(self, db: psycopg.Connection) -> None:
-        """Recover interrupted work and missing files without extracting metadata.
+        """Recover requested copies without preloading unused or evicted versions.
 
         Args:
             db: Autocommit connection holding the worker's exclusive session lock.
@@ -373,10 +379,10 @@ class MirrorStore:
                    ) AS copies GROUP BY state"""
             ).fetchall()
             failures = db.execute(
-                """SELECT t.item_id, t.failure FROM eolab_local.transfers t
+                """SELECT min(t.item_id), t.failure FROM eolab_local.transfers t
                    JOIN pgstac.items i ON i.collection = t.collection AND i.id = t.item_id
                    WHERE state = 'failed' AND i.content->'assets' ? t.asset_key
-                   ORDER BY next_attempt DESC LIMIT 20"""
+                   GROUP BY t.version, t.failure ORDER BY max(next_attempt) DESC LIMIT 20"""
             ).fetchall()
         try:
             disk = shutil.disk_usage(self.root)._asdict()

@@ -12,6 +12,10 @@ import json
 import os
 import re
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -19,6 +23,7 @@ from eolab_app.local_data.datasets import CopyTotals, require_directory
 from eolab_infrastructure.local_reads import receipt_directory
 
 _KEY = re.compile("[a-f0-9]{64}")
+_ReceiptRow = list[str | int | None]
 
 
 def claim(root: Path, key: str, owner: UUID) -> Path:
@@ -50,7 +55,7 @@ def claim(root: Path, key: str, owner: UUID) -> Path:
 def record_copy(
     root: Path, key: str, owner: UUID, files: dict[Path, str | None]
 ) -> None:
-    """Record only files this worker just published, never discovered neighbors.
+    """Record the published files and retain proven ownership of reused objects.
 
     Args:
         root: Dedicated managed volume under the writer lock.
@@ -63,15 +68,47 @@ def record_copy(
     """
     directory = claim(root, key, owner)
     members = []
+    reused: dict[tuple[int, int, int], _ReceiptRow] = {}
     for path, shared in files.items():
         info = path.lstat()
-        members.append([
+        member: _ReceiptRow = [
             path.relative_to(root).as_posix(), info.st_dev, info.st_ino, info.st_size, shared
-        ])
+        ]
+        members.append(member)
+        if shared is None and path.is_relative_to(root / "datasets"):
+            reused[(info.st_dev, info.st_ino, info.st_size)] = member
+    if reused:
+        _retain_shared_keys(directory, reused)
     temporary = directory / (uuid4().hex + ".part")
     with temporary.open("x", encoding="utf-8") as stream:
         json.dump(members, stream)
     temporary.replace(directory / "files.json")
+
+
+def _retain_shared_keys(
+    directory: Path, reused: dict[tuple[int, int, int], _ReceiptRow]
+) -> None:
+    """Carry an object's key forward only from a worker receipt for the same file.
+
+    A repair normally finds every key in its own prior receipt. A new version
+    can also reuse hard links from earlier publications. An unrecorded object
+    stays outside the set of files this worker can delete.
+
+    Args:
+        directory: Receipt directory for the new publication under the writer lock.
+        reused: New receipt rows indexed by device, inode and length, updated in place.
+    """
+    previous = directory.parent.parent.glob("*/*/files.json")
+    for receipt in chain((directory / "files.json",), previous):
+        try:
+            for _, device, inode, size, shared in json.loads(_receipt(receipt.parent)):
+                identity = (device, inode, size)
+                if identity in reused and shared and _KEY.fullmatch(shared):
+                    reused.pop(identity)[4] = shared
+                    if not reused:
+                        return
+        except (OSError, RuntimeError, TypeError, ValueError):
+            continue
 
 
 def _receipt(directory: Path) -> bytes:
@@ -152,26 +189,20 @@ def _member(root: Path, key: str, name: str) -> Path:
     return path
 
 
-def release_copy(root: Path, key: str, owner: UUID, receipt: str) -> CopyTotals | None:
-    """Release one deployment's interest, unlinking only its last verified copy.
-
-    Caller holds the shared writer lock. The nonblocking per-version lock keeps
-    active native readers and streaming responses intact. Partial attempts resume
-    from the original receipt, which is removed last.
+@contextmanager
+def lock_copy(root: Path, key: str) -> Iterator["LockedCopy | None"]:
+    """Exclude readers while deciding whether to release one managed copy.
 
     Args:
-        root: Shared managed volume.
-        key: Digest of a retired version.
-        owner: Deployment that retired it.
-        receipt: Digest bound to the reviewed list of local members.
+        root: Local volume protected by the shared writer lock.
+        key: Catalog version digest.
 
-    Returns:
-        Actual counts removed or None when retained for another deployment.
+    Yields:
+        A copy locked until the context exits, or None if already removed.
 
     Raises:
         BlockingIOError: A reader still needs this publication.
-        OSError: The receipt or local ownership changed or deletion failed.
-        ValueError: An invalid receipt cannot be decoded.
+        OSError: The receipt directory cannot be locked safely.
     """
     import fcntl
 
@@ -183,9 +214,45 @@ def release_copy(root: Path, key: str, owner: UUID, receipt: str) -> CopyTotals 
     try:
         descriptor = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return CopyTotals(0, 0)
+        yield None
+        return
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield LockedCopy(root, key)
+    finally:
+        os.close(descriptor)
+
+
+@dataclass(frozen=True)
+class LockedCopy:
+    """An exclusively locked publication that may be released within its context.
+
+    Attributes:
+        root: Shared managed volume.
+        key: Catalog version protected by the receipt lock.
+    """
+
+    root: Path
+    key: str
+
+    def release(self, owner: UUID, receipt: str) -> CopyTotals | None:
+        """Release a claim and unlink only the last owner's verified files.
+
+        The receipt is removed last so an interrupted removal can resume.
+
+        Args:
+            owner: Deployment giving up its claim.
+            receipt: Digest of the exact local file list approved for removal.
+
+        Returns:
+            Actual counts removed or None if another deployment keeps the copy.
+
+        Raises:
+            OSError: The receipt or file ownership changed or deletion failed.
+            ValueError: The receipt cannot be decoded.
+        """
+        root, key = self.root, self.key
+        directory = receipt_directory(root, key)
         marker = directory / owner.hex
         names = {entry.name for entry in directory.iterdir()}
         if owner.hex not in names:
@@ -239,5 +306,3 @@ def release_copy(root: Path, key: str, owner: UUID, receipt: str) -> CopyTotals 
         (directory / "files.json").unlink()
         directory.rmdir()
         return CopyTotals(count, freed)
-    finally:
-        os.close(descriptor)

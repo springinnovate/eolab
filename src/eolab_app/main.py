@@ -628,7 +628,6 @@ def create_app(
         lambda request, response: get_processing_session_owner_hash(
             request, response, processing_session_ttl
         ),
-        on_nas_publication=mirror.prioritize_copy if mirror is not None else None,
     )
 
     async def authorize_map_layers(
@@ -1003,7 +1002,7 @@ def create_app(
     )
     application.add_middleware(BrowserSchedulingMiddleware)
     if mirror is not None:
-        application.add_middleware(LocalReadMiddleware)
+        application.add_middleware(LocalReadMiddleware, store=mirror)
     annotation_sessions = AnnotationSessionStore(
         layer_capacity=app_global_configuration.shared_layer_capacity,
         creation_limit=app_global_configuration.shared_layer_creation_limit,
@@ -1503,6 +1502,10 @@ async def run_processing_worker() -> None:
     """
 
     settings = load_processing_worker_settings()
+    mirror = (
+        MirrorStore(settings.scan_mount_path, settings.local_data_path)
+        if settings.local_data_path is not None else None
+    )
     limits = load_processing_limits()
     worker_masks = configured_worker_cpu_masks(limits.worker_count)
     if worker_masks:
@@ -1571,6 +1574,7 @@ async def run_processing_worker() -> None:
                     upload_storage=uploads.storage,
                     pins=pins,
                     cleanup_operation_files=cleanup_habitat_inputs,
+                    on_source_read=mirror.record_access if mirror is not None else None,
                     tile_cache_path=settings.processing_data_path / "map-tiles.sqlite",
                     operation_settings={
                         HABITAT_INPUT_MAP_OPERATION: habitat_input_runtime,

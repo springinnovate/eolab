@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import stat
 import subprocess
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,20 +52,30 @@ def disk_reserve_bytes(total_bytes: int) -> int:
     return (total_bytes + 19) // 20
 
 
-def require_copy_space(root: Path, new_bytes: int, totals: CopyTotals) -> None:
-    """Check the space needed for new file contents just before running rsync.
+def require_copy_space(
+    root: Path, new_bytes: int, totals: CopyTotals, reclaim: Callable[[int], None]
+) -> None:
+    """Reclaim a shortfall only for a transfer that could fit on this disk.
 
     Args:
         root: Local filesystem protected by the shared writer lock.
         new_bytes: Bytes to transfer, excluding files reused by hard link.
         totals: Complete logical size and file count for queue progress.
+        reclaim: Try to reach the required number of free bytes using older copies.
 
     Raises:
         InsufficientCopySpace: The transfer would use the disk reserve.
         OSError: Free space on the destination could not be read.
     """
     disk = shutil.disk_usage(root)
-    if disk.free - new_bytes < disk_reserve_bytes(disk.total):
+    needed = new_bytes + disk_reserve_bytes(disk.total)
+    if needed <= disk.free:
+        return
+    if needed > disk.total:
+        raise InsufficientCopySpace(totals)
+    reclaim(needed)
+    # Hard links, filesystem allocation and other writers affect actual space.
+    if needed > shutil.disk_usage(root).free:
         raise InsufficientCopySpace(totals)
 
 
@@ -140,6 +151,7 @@ def stage_dataset(
     root: Path,
     directories: tuple[Path, ...],
     command: list[str],
+    reclaim: Callable[[int], None],
 ) -> tuple[CopyTotals, dict[Path, str | None]]:
     """Copy exactly the admitted members and reuse unchanged files by hard link.
 
@@ -149,10 +161,11 @@ def stage_dataset(
         root: Shared local volume protected by the writer lock.
         directories: Absolute allowed source directories.
         command: Worker rsync command including any bandwidth limit.
+        reclaim: Try to reach the free-space target after reusing shared members.
 
     Returns:
-        File and byte totals plus the exact published paths. Only objects this
-        transfer created are eligible for removal with their last hard link.
+        File and byte totals plus the exact published paths. New objects carry
+        their keys. Reused links require existing ownership evidence.
 
     Raises:
         InsufficientCopySpace: The missing members would use the disk reserve.
@@ -198,7 +211,7 @@ def stage_dataset(
 
     totals = CopyTotals(len(files), sum(identity.size_bytes for identity in files.values()))
     if missing:
-        require_copy_space(root, sum(files[name].size_bytes for name in missing), totals)
+        require_copy_space(root, sum(files[name].size_bytes for name in missing), totals, reclaim)
         subprocess.run(
             [*command, "--from0", "--files-from=-", "--", str(parent) + "/", str(stage)],
             input=b"".join(os.fsencode(name) + b"\0" for name in missing),

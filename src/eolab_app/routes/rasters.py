@@ -2,9 +2,8 @@
 
 from dataclasses import dataclass
 from collections.abc import Callable
-from functools import partial
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from eolab_app.raster.errors import RasterFeatureError
 from eolab_app.raster.models import (
@@ -45,8 +44,6 @@ def create_raster_feature(
     publication_service: RasterPublicationService,
     registry: PublishedRasterRegistry,
     session_owner: Callable[[Request, Response], str] | None = None,
-    *,
-    on_nas_publication: Callable[[str, str], None] | None = None,
 ) -> RasterFeature:
     """Create the raster router around fully constructed services.
 
@@ -54,8 +51,6 @@ def create_raster_feature(
         publication_service: Serialized publication workflow.
         registry: Process-local layer authorization shared with WMS.
         session_owner: Composition-supplied current-session authority for run outputs.
-        on_nas_publication: Optional work to run with the mounted item ID and version
-            after sending a successful layer response.
 
     Returns:
         Raster publication router and its layer-authorization registry.
@@ -72,7 +67,6 @@ def create_raster_feature(
         request: CatalogRasterRequest | RasterSourceRequest,
         http_request: Request,
         response: Response,
-        background_tasks: BackgroundTasks,
     ) -> PublishedRaster:
         """Publish an authorized raster source while its HTTP client remains connected.
 
@@ -80,7 +74,6 @@ def create_raster_feature(
             request: Catalog raster, browser upload, run file or temporal observation.
             http_request: HTTP session and connection cancellation context.
             response: Private response headers for temporary publications.
-            background_tasks: Run optional publication notifications after the response.
 
         Returns:
             Published WMS layer identity and raster bounds.
@@ -110,13 +103,6 @@ def create_raster_feature(
                 operation = publication_service.publish(request, owner, upload_owner)
             elif owner is not None:
                 operation = publication_service.publish(request, owner)
-            elif on_nas_publication is not None:
-                operation = publication_service.publish(
-                    request,
-                    on_nas_publication=partial(
-                        background_tasks.add_task, on_nas_publication
-                    ),
-                )
             else:
                 operation = publication_service.publish(request)
             return await run_until_http_disconnect(http_request, operation)

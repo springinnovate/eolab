@@ -404,7 +404,7 @@ async function refresh(name, message = '') {
 /** @typedef {{total:number, used:number, free:number, reserve:number}} DiskBytes */
 /**
  * @typedef {object} StorageStatus
- * @property {Partial<Record<'ready'|'pending'|'waiting_for_space'|'copying'|'failed'|'skipped',TransferTotal>>} transfers Current Catalog totals. Empty states are omitted.
+ * @property {Partial<Record<'ready'|'on_demand'|'pending'|'waiting_for_space'|'copying'|'failed'|'skipped',TransferTotal>>} transfers Current Catalog totals. Empty states are omitted.
  * @property {CleanupStatus} cleanup Current removal proposal and recent activity.
  * @property {DiskBytes|null} disk_bytes Whole filesystem, including other deployments.
  * @property {string|null} last_healthy_scan Time the last successful Catalog scan ended.
@@ -459,7 +459,7 @@ function showFailures(expanded) {
  */
 function updateStorageView() {
   const overview = current === 'overview';
-  control('storage-title').textContent = overview ? 'Local storage' : 'Sync progress';
+  control('storage-title').textContent = overview ? 'Local storage' : 'Cache status';
   control('view-storage').hidden = !overview;
   control('review-failures').hidden = !overview || control('toggle-failures').hidden;
   control('scan-summary').hidden = overview;
@@ -467,7 +467,7 @@ function updateStorageView() {
   control('transfers').hidden = overview || control('storage-data').hidden;
 }
 
-/** Fill the transfer table and count only finished files toward eligible Catalog bytes.
+/** Show all Catalog states but measure progress only for requested local copies.
  * @param {StorageStatus['transfers']} transfers Current file counts and whole-file sizes.
  * @param {string|null} scan Last successful scan, if recorded.
  * @returns {void}
@@ -475,11 +475,11 @@ function updateStorageView() {
 function showTransfers(transfers, scan) {
   let files = 0;
   let bytes = 0;
-  for (const state of ['ready', 'copying', 'pending', 'waiting_for_space', 'failed', 'skipped']) {
+  for (const state of ['ready', 'on_demand', 'copying', 'pending', 'waiting_for_space', 'failed', 'skipped']) {
     const total = transfers[state] ?? {files: 0, bytes: 0};
     control(state + '-files').textContent = total.files.toLocaleString();
     control(state + '-bytes').textContent = storageSize(total.bytes);
-    if (state !== 'skipped') {
+    if (state !== 'skipped' && state !== 'on_demand') {
       files += total.files;
       bytes += total.bytes;
     }
@@ -496,8 +496,10 @@ function showTransfers(transfers, scan) {
   badge.hidden = !files;
   control('sync-totals').hidden = !files;
   control('sync-empty').hidden = !!files;
-  control('sync-empty').textContent = scan || transfers.skipped
-    ? 'No eligible files in this Catalog.' : 'No files queued. Waiting for a successful Catalog scan.';
+  control('sync-empty').textContent = transfers.on_demand
+    ? 'EOLab copies datasets when you use them, for example by adding a layer to the map.'
+    : scan || transfers.skipped ? 'No eligible files in this Catalog.'
+      : 'No files queued. Waiting for a successful Catalog scan.';
   if (files) {
     const progress = /** @type {HTMLProgressElement} */ (control('sync-progress'));
     progress.max = bytes || files;

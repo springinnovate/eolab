@@ -1,11 +1,12 @@
 """Administrator operations for the optional local Catalog mirror."""
 
+import asyncio
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from eolab_app.local_data.store import MirrorStore
 from eolab_app.routes.admin_auth import create_administrator_dependency
@@ -13,18 +14,22 @@ from eolab_infrastructure.local_reads import local_reads
 
 
 class LocalReadMiddleware:
-    """Retain selected copies through streamed responses and map rendering."""
+    """Protect active files and request copies after successful HTTP reads."""
 
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, store: MirrorStore) -> None:
         """Wrap a local-storage deployment.
 
         Args:
             app: Remaining application middleware and routes.
+            store: Deployment's local copy queue.
         """
         self.app = app
+        self.store = store
+        self._pending: set[str] = set()
+        self._recording = asyncio.Lock()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Release acquired read locks when the response is complete.
+        """Batch concurrent access hints after sending successful responses.
 
         Args:
             scope: ASGI connection details.
@@ -34,8 +39,28 @@ class LocalReadMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        with local_reads():
-            await self.app(scope, receive, send)
+        successful = False
+
+        async def forward(message: Message) -> None:
+            """Track response status without buffering streamed content.
+
+            Args:
+                message: Response event from the authorized operation.
+            """
+            nonlocal successful
+            if message["type"] == "http.response.start":
+                successful = 200 <= message["status"] < 300
+            await send(message)
+
+        with local_reads() as reads:
+            await self.app(scope, receive, forward)
+            if successful and (versions := reads.versions):
+                self._pending.update(versions)
+                async with self._recording:
+                    if self._pending:
+                        batch = tuple(self._pending)
+                        self._pending.clear()
+                        await asyncio.to_thread(self.store.record_access, batch)
 
 
 class CleanupDecision(BaseModel):

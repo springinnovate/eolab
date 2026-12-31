@@ -44,7 +44,7 @@
     <div class="storage-summary">
       <header class="storage-heading">
         <h2 id="storage-title">Local storage</h2>
-        <span id="sync-state" role="status" aria-label="Catalog sync"></span>
+        <span id="sync-state" role="status" aria-label="Requested copies"></span>
         <small id="storage-updated"></small>
         <a id="view-storage" href="#storage">View storage <span aria-hidden="true">→</span></a>
       </header>
@@ -52,13 +52,14 @@
       <div id="storage-data" hidden>
         <div class="storage-metrics">
           <div>
-            <h3>Catalog sync</h3>
+            <h3>Requested copies</h3>
             <div id="sync-totals">
               <div class="storage-quantity"><strong id="sync-percent"></strong> <span id="sync-bytes"></span></div>
-              <progress id="sync-progress" aria-label="Eligible Catalog data ready locally"></progress>
+              <progress id="sync-progress" aria-label="Requested data ready locally"></progress>
               <div class="sync-counts"><span id="sync-files"></span><span id="sync-remaining"></span></div>
             </div>
             <p id="sync-empty" hidden></p>
+            <small>When space runs low, EOLab removes the least recently used local copies first. Originals stay on the NAS.</small>
           </div>
           <div>
             <h3>Disk space</h3>
@@ -88,6 +89,7 @@
       <thead><tr><th scope="col">Transfer status</th><th scope="col">Files</th><th scope="col">Total size</th></tr></thead>
       <tbody>
         <tr><th scope="row">Ready locally</th><td id="ready-files"></td><td id="ready-bytes"></td></tr>
+        <tr><th scope="row">On demand <small>Copied on next use</small></th><td id="on_demand-files"></td><td id="on_demand-bytes"></td></tr>
         <tr><th scope="row">Copying <small>Full file size</small></th><td id="copying-files"></td><td id="copying-bytes"></td></tr>
         <tr><th scope="row">Waiting</th><td id="pending-files"></td><td id="pending-bytes"></td></tr>
         <tr><th scope="row">Waiting for disk space</th><td id="waiting_for_space-files"></td><td id="waiting_for_space-bytes"></td></tr>
