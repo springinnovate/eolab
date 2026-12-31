@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS eolab_local.transfers (
     item_id text PRIMARY KEY,
     version text NOT NULL,
     size_bytes bigint NOT NULL,
-    state text NOT NULL CHECK (state IN ('pending', 'copying', 'ready', 'failed', 'skipped')),
+    state text NOT NULL,
     next_attempt timestamptz NOT NULL DEFAULT now(),
     failure text
 );
@@ -24,19 +24,34 @@ BEGIN
             ADD COLUMN asset_key text NOT NULL DEFAULT 'data',
             ADD PRIMARY KEY (collection, item_id, asset_key);
     END IF;
+    -- Keep completed copies and real requests. Retire the old scan-only backlog.
+    IF NOT EXISTS (
+        SELECT FROM pg_constraint
+        WHERE conrelid = 'eolab_local.transfers'::regclass AND conname = 'local_cache_state'
+    ) THEN
+        ALTER TABLE eolab_local.transfers
+            ADD COLUMN IF NOT EXISTS requested_at timestamptz,
+            DROP CONSTRAINT IF EXISTS transfers_state_check,
+            DROP CONSTRAINT IF EXISTS local_transfer_state,
+            ADD CONSTRAINT local_cache_state CHECK (state IN (
+                'on_demand', 'pending', 'copying', 'ready', 'failed', 'skipped', 'waiting_for_space'
+            ));
+        UPDATE eolab_local.transfers SET state = 'on_demand', failure = NULL
+        WHERE requested_at IS NULL AND state IN ('pending', 'copying', 'failed', 'waiting_for_space');
+        DROP INDEX IF EXISTS eolab_local.local_transfer_schedule, eolab_local.local_transfer_requests;
+    END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS local_transfer_schedule
     ON eolab_local.transfers (next_attempt, item_id)
-    WHERE state IN ('pending', 'failed');
+    WHERE state IN ('pending', 'failed', 'waiting_for_space');
 
--- Repeated additions update the same version's place in the queue. No visitor
--- identity or usage history is needed to choose the next file.
+-- One timestamp per asset records the latest use, including hits after publication.
 ALTER TABLE eolab_local.transfers
-    ADD COLUMN IF NOT EXISTS requested_at timestamptz,
     ADD COLUMN IF NOT EXISTS file_count bigint NOT NULL DEFAULT 1;
+CREATE INDEX IF NOT EXISTS local_transfer_version ON eolab_local.transfers (version);
 CREATE INDEX IF NOT EXISTS local_transfer_requests
     ON eolab_local.transfers (requested_at DESC, item_id)
-    WHERE state IN ('pending', 'failed') AND requested_at IS NOT NULL;
+    WHERE state IN ('pending', 'failed', 'waiting_for_space') AND requested_at IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS eolab_local.progress (
     singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),

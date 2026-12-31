@@ -243,7 +243,7 @@ def polygon_features(
 @contextmanager
 def native_polygon_features(
     resolved: ResolvedCatalogSelection,
-    bbox: tuple[float, float, float, float] | None = None,
+    wgs84_bbox: tuple[float, float, float, float] | None = None,
     cancellation_requested: RasterReadCancellationCheck | None = None,
     *,
     limits: VectorReadLimits | None = VectorReadLimits(),
@@ -252,7 +252,7 @@ def native_polygon_features(
 
     Args:
         resolved: Authorized vector and attribute predicate.
-        bbox: Optional native envelope for pruning candidates.
+        wgs84_bbox: Candidate bounds in degrees, applied only to WGS84 layers.
         cancellation_requested: Optional check between source records.
         limits: Source-read budgets, or None for unlimited Processing reads.
 
@@ -266,8 +266,8 @@ def native_polygon_features(
     with _native_polygon_records(
         resolved,
         (),
-        bbox,
         cancellation_requested,
+        wgs84_bbox=wgs84_bbox,
         timeout_seconds=limits.seconds if limits else None,
         max_features=limits.features if limits else None,
         max_feature_coordinates=limits.coordinates_per_feature if limits else None,
@@ -299,7 +299,6 @@ def identified_native_polygons(
     with _native_polygon_records(
         resolved,
         (),
-        None,
         None,
         timeout_seconds=limits.seconds if limits else None,
         max_features=limits.features if limits else None,
@@ -360,8 +359,8 @@ def polygon_records(
     with _native_polygon_records(
         resolved,
         property_names,
-        bbox,
         cancellation_requested,
+        native_bbox=bbox,
         timeout_seconds=timeout_seconds,
         max_features=max_features,
         max_feature_coordinates=max_feature_coordinates,
@@ -514,9 +513,10 @@ def project_polygon_batches_to_wgs84(
 def _native_polygon_records(
     resolved: ResolvedCatalogSelection,
     property_names: tuple[str, ...],
-    bbox: tuple[float, float, float, float] | None,
     cancellation_requested: RasterReadCancellationCheck | None,
     *,
+    native_bbox: tuple[float, float, float, float] | None = None,
+    wgs84_bbox: tuple[float, float, float, float] | None = None,
     timeout_seconds: float | None,
     max_features: int | None,
     max_feature_coordinates: int | None,
@@ -528,8 +528,9 @@ def _native_polygon_records(
     Args:
         resolved: Authorized original source and attribute predicate.
         property_names: Attribute fields to return with each polygon.
-        bbox: Optional native envelope for pruning feature candidates.
         cancellation_requested: Optional cancellation predicate.
+        native_bbox: Optional candidate bounds in the original layer's CRS.
+        wgs84_bbox: Geographic grid bounds usable only on a WGS84 layer.
         timeout_seconds: Elapsed-time allowance, or None for unlimited reads.
         max_features: Candidate feature allowance, or None for unlimited reads.
         max_feature_coordinates: Coordinate allowance per feature, or None.
@@ -567,12 +568,17 @@ def _native_polygon_records(
                     "A requested attribute field is missing from the source"
                 )
             validate_filter(resolved.selection.filter, fields)
-            if not dataset.crs:
+            layer_crs = dataset.crs
+            if not layer_crs:
                 raise GeometryValidationError(
                     "The catalog vector has no coordinate reference system"
                 )
-            source_crs = CRS.from_user_input(dataset.crs)
+            source_crs = CRS.from_user_input(layer_crs)
             is_wgs84 = source_crs == CRS.from_epsg(4326)
+            # Fiona's EPSG identification can change when converting the CRS.
+            bbox = native_bbox
+            if wgs84_bbox is not None and layer_crs.to_epsg() == 4326:
+                bbox = wgs84_bbox
             native_candidates = None
             native_geometry_layer = None
             filtered_geopackage = (
@@ -880,36 +886,34 @@ def selection_summary(
     }
 
 
-def native_bbox_for_grid(
-    resolved: ResolvedCatalogSelection,
-    crs: CRS | str,
+def wgs84_bbox_for_grid(
+    grid_crs: CRS | str,
     affine: Affine,
     out_shape: tuple[int, int],
 ) -> tuple[float, float, float, float] | None:
-    """Return a conservative native-source filter for separable WGS84 grids.
+    """Return conservative WGS84 candidate bounds for a raster window.
 
     EPSG:4326, 3857 and 6933 have monotone, separate x/y transformations
     within the supported canonical world. An affine window's corner envelope,
     padded by a pixel, therefore contains its entire WGS84 footprint. Other
-    transformations deliberately use an unrestricted candidate stream: sampled
-    transformed bounds alone do not prove containment of a curved boundary.
+    projections can curve beyond the transformed corners.
 
     Args:
-        resolved: Authorized vector source.
-        crs: Raster grid CRS.
+        grid_crs: Coordinate system of the raster window.
         affine: Affine of the exact numeric window.
         out_shape: Numeric window rows and columns.
 
     Returns:
-        Native-source envelope, or None when containment is not established.
+        Geographic envelope padded outward by one floating-point step, or
+        None when containment is not established.
     """
-    crs = CRS.from_user_input(crs)
+    crs = CRS.from_user_input(grid_crs)
     if crs.to_epsg() not in {4326, 3857, 6933}:
         return None
     h, w = out_shape
     points = [affine * p for p in ((-1, -1), (w + 1, -1), (w + 1, h + 1), (-1, h + 1))]
     xs, ys = transform(crs, "EPSG:4326", [p[0] for p in points], [p[1] for p in points])
-    if not all(math.isfinite(v) for v in (*xs, *ys)) or max(xs) - min(xs) >= 180:
+    if not all(math.isfinite(v) for v in (*xs, *ys)):
         return None
     # A native window outside the canonical world can wrap every corner back
     # inside it. Check the native domain before trusting inverse corner bounds.
@@ -921,7 +925,17 @@ def native_bbox_for_grid(
         or max(p[1] for p in points) > max(world_y)
     ):
         return None
-    return native_bbox_for_wgs84_bounds(resolved, (min(xs), min(ys), max(xs), max(ys)))
+    west, south, east, north = min(xs), min(ys), max(xs), max(ys)
+    if not (
+        -180 <= west < east <= 180 and -90 <= south < north <= 90 and east - west < 180
+    ):
+        return None
+    return (
+        math.nextafter(west, -math.inf),
+        math.nextafter(south, -math.inf),
+        math.nextafter(east, math.inf),
+        math.nextafter(north, math.inf),
+    )
 
 
 def selection_edges_are_wgs84(resolved: ResolvedCatalogSelection) -> bool:
@@ -938,38 +952,6 @@ def selection_edges_are_wgs84(resolved: ResolvedCatalogSelection) -> bool:
     """
     with _source_collection(resolved) as source:
         return source.crs.to_epsg() == 4326
-
-
-def native_bbox_for_wgs84_bounds(
-    resolved: ResolvedCatalogSelection,
-    bounds: tuple[float, float, float, float],
-) -> tuple[float, float, float, float] | None:
-    """Use a geographic query envelope to restrict reads of a WGS84 vector source.
-
-    Other source projections retain an unrestricted candidate stream because
-    transforming only the envelope corners can omit curved boundary extrema.
-
-    Args:
-        resolved: Authorized original vector source.
-        bounds: West, south, east and north in WGS84 degrees.
-
-    Returns:
-        Envelope padded by one floating-point step, or None for noncanonical
-        bounds or a source whose coordinate system needs transformation.
-    """
-    west, south, east, north = bounds
-    if not (
-        -180 <= west < east <= 180 and -90 <= south < north <= 90 and east - west < 180
-    ):
-        return None
-    if not selection_edges_are_wgs84(resolved):
-        return None
-    return (
-        math.nextafter(west, -math.inf),
-        math.nextafter(south, -math.inf),
-        math.nextafter(east, math.inf),
-        math.nextafter(north, math.inf),
-    )
 
 
 # Per retained feature: allow for its outer list pointer and the unused
@@ -1026,6 +1008,7 @@ class PolygonRasterizer:
         *,
         max_retained_polygon_bytes: int | None = 0,
         read_limits: VectorReadLimits | None = VectorReadLimits(),
+        summary: dict[str, Any] | None = None,
     ) -> None:
         """Find the raster window covering filtered polygons and optionally keep them.
 
@@ -1040,6 +1023,7 @@ class PolygonRasterizer:
                 Zero reads/projects polygons again for each mask. A positive limit retains exact
                 polygons until close(); None retains them without estimating memory.
             read_limits: Source-read budgets, or None for caller-supervised unlimited work.
+            summary: Measurements already made for this selection and read limits.
 
         Raises:
             ProjectedGeometryMemoryError: If projected polygons cannot fit.
@@ -1067,9 +1051,10 @@ class PolygonRasterizer:
         try:
             self.densify = BOUNDED_WGS84_DENSIFY_POINTS
             if maximum_coordinates is not None:
-                summary = selection_summary(
-                    filtered_vector, cancellation_requested, limits=read_limits
-                )
+                if summary is None:
+                    summary = selection_summary(
+                        filtered_vector, cancellation_requested, limits=read_limits
+                    )
                 prepare_raster_for_wgs84_bounds(dataset, summary["bbox"])
                 segments = summary["coordinates"] - summary["rings"]
                 self.densify = min(
@@ -1284,12 +1269,9 @@ class PolygonRasterizer:
                 inside |= feature_mask
                 del feature_mask
             return inside
-        bbox = native_bbox_for_grid(
-            self.filtered_vector, self.dataset.crs, affine, out_shape
-        )
         with native_polygon_features(
             self.filtered_vector,
-            bbox,
+            wgs84_bbox_for_grid(self.dataset.crs, affine, out_shape),
             self.cancellation_requested,
             limits=self.read_limits,
         ) as (source_crs, features):

@@ -11,7 +11,8 @@ import {appendMapBatch} from "./ask-map-layers.js";
 /** @typedef {{collection:string,id:string,position:number}} ShownDataset Catalog identity and one-based citation number in a completed answer. */
 /** @typedef {{role:"user",text:string}|{role:"assistant",text:string,datasets?:ShownDataset[],searches?:CatalogSearch[]}} AskMessage */
 /** @typedef {{enabled:boolean,authorized:boolean}} AskAccess */
-/** @typedef {{layers:string[],area:string|null,catalog:boolean,histogram:boolean,inspect_point:boolean,run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace */
+/** @typedef {{layers:string[],area:string|null,catalog:boolean,map_tool_ids:readonly string[],
+ * run_models:boolean,model_ids:readonly string[]|null}} AskWorkspace Available commands and public context when asking. */
 
 /** @typedef {Extract<AskReference,{kind:"dataset"}>} DatasetReference */
 /** @typedef {{answer:string,references:AskReference[],searches?:CatalogSearch[],map_layers?:DatasetReference[]|"previous"}} AskReply Verified content and one-time additions from a completed answer. */
@@ -70,6 +71,7 @@ async function readAnswer(response, preview) {
  * offer the same text for manual copying while the conversation is still open.
  * @param {Document} doc Map document containing the Ask page.
  * @param {Object} options Actions provided by browser composition.
+ * @param {import("./map-tool-directory.js").MapToolDirectory} [options.mapTools] Load command names and instructions for this workbench.
  * @param {()=>AskWorkspace} options.workspace Describe the map's current public context and available tools.
  * @param {(focusQuestion:()=>void)=>Promise<void>} options.unlock Open key entry and return focus after confirmed AskEO access.
  * @param {(ref:AskReference)=>DatasetAction} options.datasetAction Current map action for a verified dataset.
@@ -82,7 +84,7 @@ async function readAnswer(response, preview) {
  * captureReference:(button:HTMLButtonElement)=>()=>HTMLButtonElement|null,resetContext:()=>void,clearConversation:()=>void,destroy:()=>void}}
  * Panel lifecycle, dataset return location, map replacement and layer updates.
  */
-export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layerKind, addLayer, openReference, request = globalThis.fetch}) {
+export function initializeAskPanel(doc, {workspace, mapTools, unlock, datasetAction, layerKind, addLayer, openReference, request = globalThis.fetch}) {
     const form = doc.querySelector("#ask-form");
     const question = doc.querySelector("#ask-question");
     const send = doc.querySelector("#ask-send");
@@ -246,8 +248,10 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         appendSharingDetail("Conversation", conversation + filters);
         const tools = [];
         if (map.catalog) tools.push("Catalog search");
-        if (map.inspect_point) tools.push("Inspect point");
-        if (map.histogram) tools.push("Raster histogram");
+        for (const id of map.map_tool_ids ?? []) {
+            const tool = mapTools.get(id);
+            if (tool) tools.push(tool.name);
+        }
         if (map.run_models && map.model_ids?.length !== 0) tools.push("permitted Data tools");
         appendSharingDetail("Available map tools", tools.join(", ") || "None");
         const note = doc.createElement("p");
@@ -270,12 +274,21 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
             const access = await response.json();
             if (read.signal.aborted) return null;
             const authorized = access.enabled && access.authorized;
+            let toolMessage = "";
+            if (authorized && mapTools) {
+                try {
+                    await mapTools.load(read.signal);
+                } catch {
+                    toolMessage = "Map tool suggestions are unavailable. Reopen AskEO to try again.";
+                }
+                if (read.signal.aborted) return null;
+            }
             const recovering = accessState === "unknown";
             setAccessState(!access.enabled ? "disabled" : authorized ? "allowed" : "denied");
             enterKey.hidden = !access.enabled || authorized;
             retry.hidden = true;
             if (!pending || recovering) status.textContent = !access.enabled ? "AskEO is not enabled on this site." :
-                authorized ? "" : "AskEO requires an access key.";
+                authorized ? toolMessage : "AskEO requires an access key.";
             return access;
         } catch (error) {
             if (read.signal.aborted) return null;
@@ -478,13 +491,22 @@ export function initializeAskPanel(doc, {workspace, unlock, datasetAction, layer
         } else {
             button.className = "ask-tool";
             button.dataset.askTool = ref.id;
-            button.setAttribute("aria-label", "Open " + ref.title);
+            const tool = ref.kind === "browser" ? mapTools?.get(ref.id) : null;
+            const instruction = tool?.instruction;
+            const showInTools = ref.kind === "browser" && !tool?.direct;
+            button.setAttribute("aria-label", showInTools ? "Show " + ref.title + " in Tools" : "Open " + ref.title);
             const title = doc.createElement("span");
             title.textContent = ref.title;
             const open = doc.createElement("span");
             open.className = "ask-open";
-            open.textContent = "Open";
+            open.textContent = showInTools ? "Show in Tools" : "Open";
             button.append(title, open);
+            if (instruction) {
+                const help = doc.createElement("small");
+                help.textContent = instruction;
+                row.append(help);
+                button.setAttribute("aria-description", instruction);
+            }
         }
         return row;
     }

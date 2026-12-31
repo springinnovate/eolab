@@ -116,6 +116,7 @@ class ProcessingWorker:
         operation_settings: Mapping[str, object] | None = None,
         tile_cache_path: Path | None = None,
         cleanup_operation_files: Callable[[], None] | None = None,
+        on_source_read: Callable[[tuple[str, ...]], None] | None = None,
     ) -> None:
         """Configure source access, job storage, result files and calculation limits.
 
@@ -134,6 +135,7 @@ class ProcessingWorker:
             operation_settings: Server-only dependencies keyed by operation ID;
                 passed unchanged to the owning operation, never persisted.
             tile_cache_path: Private numerical tile store shared by the worker lanes.
+            on_source_read: Optional observer of version keys used by a successful job.
         """
         self.areas = areas
         self.uploads = uploads
@@ -141,6 +143,7 @@ class ProcessingWorker:
         self.pins = pins
         self.operation_settings = operation_settings or {}
         self._cleanup_operation_files = cleanup_operation_files
+        self._on_source_read = on_source_read
         self.authorizer = authorizer
         self.jobs = jobs
         self.artifacts = artifacts
@@ -496,8 +499,11 @@ class ProcessingWorker:
         Raises:
             ProcessingError: Authorization, computation or publication failed.
         """
-        with local_reads():
-            return await self._calculate(row)
+        with local_reads() as reads:
+            artifact = await self._calculate(row)
+            if self._on_source_read is not None and (versions := reads.versions):
+                await asyncio.to_thread(self._on_source_read, versions)
+            return artifact
 
     async def _calculate(self, row: dict[str, Any]) -> Artifact:
         """Authorize the inputs, reuse or calculate values, and publish result files.

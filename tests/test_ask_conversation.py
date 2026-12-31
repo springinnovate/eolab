@@ -17,6 +17,8 @@ from pydantic import BaseModel
 import pytest
 from starlette.types import Message
 
+from eolab_app.map_tools import MAP_TOOLS
+from eolab_app.tool_directory import ToolDirectory
 from eolab_app.ask import (
     FINAL_ANSWER_INSTRUCTIONS,
     INSTRUCTIONS,
@@ -367,7 +369,7 @@ def test_catalog_inventory_answer(context_tokens: int, many_labels: bool) -> Non
                         workspace,
                         client,
                         "http://catalog",
-                        AsyncMock(),
+                        ToolDirectory(AsyncMock(), map_tools=MAP_TOOLS),
                         UPLOAD_POLICY,
                         context_tokens=context_tokens,
                     ),
@@ -615,7 +617,11 @@ def test_map_proposal(
                     ),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
-                        workspace, client, "http://catalog", AsyncMock(), UPLOAD_POLICY
+                        workspace,
+                        client,
+                        "http://catalog",
+                        ToolDirectory(AsyncMock(), map_tools=MAP_TOOLS),
+                        UPLOAD_POLICY,
                     ),
                 )
             )
@@ -631,8 +637,7 @@ def test_map_proposal(
                         ],
                         "workspace": {
                             "run_models": False,
-                            "histogram": False,
-                            "inspect_point": False,
+                            "map_tool_ids": [],
                         },
                     },
                 )
@@ -757,7 +762,7 @@ def test_dataset_followups(search_number: int) -> None:
                         workspace,
                         client,
                         "http://catalog",
-                        AsyncMock(),
+                        ToolDirectory(AsyncMock(), map_tools=MAP_TOOLS),
                         UPLOAD_POLICY,
                     ),
                 )
@@ -767,7 +772,10 @@ def test_dataset_followups(search_number: int) -> None:
             ) as browser:
                 path = "/api/ask/messages"
                 data: dict[str, Any] = {
-                    "workspace": {"run_models": False, "inspect_point": False},
+                    "workspace": {
+                        "run_models": False,
+                        "map_tool_ids": ["histogram-placement"],
+                    },
                     "question": "Find population.",
                     "history": [],
                 }
@@ -1005,8 +1013,7 @@ def test_eolab_guidance(
                 "area": "Visible map area (west, south, east, north) -121.70, 30.80, -115.32, 36.90",
                 "catalog": not restricted,
                 "run_models": not restricted,
-                "histogram": not restricted,
-                "inspect_point": not restricted,
+                "map_tool_ids": [] if restricted else ["histogram-placement", "point"],
             }
             response = browser.post(
                 "/api/ask/messages",
@@ -1074,7 +1081,7 @@ def test_request_size_boundary() -> None:
             transport=httpx2.MockTransport(provider)
         ) as client:
             settings = AskSettings("secret", "test", 7, context_tokens=12000)
-            models = ModelRegistry.load_installed().list_models()
+            models = ModelRegistry.load_installed().list_models(include_guidance=True)
             library = AsyncMock(return_value={"models": models})
             app = FastAPI()
             app.include_router(
@@ -1082,7 +1089,11 @@ def test_request_size_boundary() -> None:
                     AskAdviser(settings, client, reservations.append),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
-                        workspace, client, "http://catalog", library, UPLOAD_POLICY
+                        workspace,
+                        client,
+                        "http://catalog",
+                        ToolDirectory(library, map_tools=MAP_TOOLS),
+                        UPLOAD_POLICY,
                     ),
                 )
             )
@@ -1093,6 +1104,7 @@ def test_request_size_boundary() -> None:
                 data: dict[str, Any] = {
                     "question": "Find rainfall",
                     "workspace": {
+                        "map_tool_ids": ["histogram-placement", "point"],
                         "layers": ['雨 "mm"', "Restoration sites", "Flood depth (m)"],
                         "area": "Visible map area (west, south, east, north) "
                         "-121.70, 30.80, -115.32, 36.90",
@@ -1175,8 +1187,7 @@ def test_request_size_boundary() -> None:
                 # The same citation cannot open a tool on a map that disables it.
                 library.reset_mock()
                 data["workspace"] = {
-                    "histogram": False,
-                    "inspect_point": False,
+                    "map_tool_ids": [],
                     "run_models": False,
                     "catalog": False,
                 }
@@ -1291,7 +1302,11 @@ def test_question_usage(caplog: pytest.LogCaptureFixture) -> None:
                     ),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
-                        workspace, client, "http://catalog", AsyncMock(), UPLOAD_POLICY
+                        workspace,
+                        client,
+                        "http://catalog",
+                        ToolDirectory(AsyncMock(), map_tools=MAP_TOOLS),
+                        UPLOAD_POLICY,
                     ),
                 )
             )
@@ -1301,8 +1316,7 @@ def test_question_usage(caplog: pytest.LogCaptureFixture) -> None:
                     "question": "Make me a map of private sites.",
                     "workspace": {
                         "run_models": False,
-                        "histogram": False,
-                        "inspect_point": False,
+                        "map_tool_ids": [],
                         "layers": ["private-layer"],
                     },
                 }
@@ -1456,7 +1470,11 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                 "body": json.dumps(
                     {
                         "question": question,
-                        "workspace": {"run_models": False, "layers": layers},
+                        "workspace": {
+                            "run_models": False,
+                            "layers": layers,
+                            "map_tool_ids": ["histogram-placement"],
+                        },
                         "history": [
                             {"role": "user", "text": "Old task"},
                             {"role": "assistant", "text": "雨" * 16000},
@@ -1637,7 +1655,10 @@ def exercise_ask_stream(ending: str, store: CatalogKeyStore | None = None) -> No
                         workspace,
                         client,
                         "http://catalog",
-                        lambda: pytest.fail("model discovery disabled"),
+                        ToolDirectory(
+                            lambda: pytest.fail("model discovery disabled"),
+                            map_tools=MAP_TOOLS,
+                        ),
                         UPLOAD_POLICY,
                         context_tokens=32768,
                     ),
@@ -1752,7 +1773,11 @@ def test_denied_turn_cannot_contact_provider(
                     AskAdviser(AskSettings(key, "test", 2), provider, reserve),
                     CatalogKeyStore(),
                     lambda workspace: AskDiscovery(
-                        workspace, provider, "http://catalog", library, UPLOAD_POLICY
+                        workspace,
+                        provider,
+                        "http://catalog",
+                        ToolDirectory(library, map_tools=MAP_TOOLS),
+                        UPLOAD_POLICY,
                     ),
                 )
             )

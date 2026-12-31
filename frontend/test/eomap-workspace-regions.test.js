@@ -135,8 +135,17 @@ test("compact header owns branding and actions while alerts stay outside hidden 
         assert.match(header.source, new RegExp(`id="${id}"`));
     }
     assert.match(header.source, /class="panel-identity"/);
-    assert.match(header.source, /data-task-mode="lasso"[^>]+aria-label="Lasso features \(3\)"/,
-        "The toolbar offers the same Lasso mode as the tool directory and shortcut 3");
+    for (const [mode, label] of [
+        ["pan", "Pan map"], ["pixel", "Inspect point"], ["box", "Raster histogram"], ["lasso", "Lasso features"],
+    ]) {
+        const button = header.source.match(new RegExp(`<button[^>]*data-task-mode="${mode}"[^>]*>`))[0];
+        assert.match(button, /data-map-shortcuts/);
+        assert.ok(button.includes(`aria-label="${label}"`));
+        assert.ok(button.includes(`title="${label}"`));
+        assert.doesNotMatch(button, /aria-keyshortcuts=/);
+    }
+    assert.match(STYLESHEET, /#workbench-commands \[data-task-mode\]::after\s*\{[^}]*content: attr\(aria-keyshortcuts\)/,
+        "The visible keycap uses the shortcut announced for the button");
     assert.match(header.source, /<a id="app-title-hat"[^>]*href="https:\/\/isitchristmas\.com\/"/);
     const hat = requireElementRange("app-title-hat");
     assert.match(hat.source, /target="_blank" rel="noopener noreferrer"/);
@@ -668,22 +677,22 @@ test("Choose a tool opens one native directory with Hide panel first and Back af
     const hide = requireElementRange("toggle-map-inspection-dock");
     assert.ok(chooser.end < dock.start && dock.start < hide.start && hide.end < heading.start);
     assert.ok(heading.end < back.start && back.end < actions.start);
-    for (const [id, mode, label, key] of [
-        ["task-inspect-point", "pixel", "Inspect point", "1"],
-        ["task-inspect-histogram", "box", "Raster histogram", "2"],
-        ["task-lasso-features", "lasso", "Lasso features", "3"],
+    for (const [id, mode, label] of [
+        ["task-inspect-point", "pixel", "Inspect point"],
+        ["task-inspect-histogram", "box", "Raster histogram"],
+        ["task-lasso-features", "lasso", "Lasso features"],
     ]) {
         const command = requireElementRange(id);
         assert.ok(command.start > actions.start && command.end < actions.end);
         assert.ok(command.source.includes(`data-task-mode="${mode}"`));
-        assert.ok(command.source.includes(`aria-keyshortcuts="${key}"`));
+        assert.doesNotMatch(command.source, /aria-keyshortcuts=/);
         assert.ok(command.source.includes(`<strong>${label}</strong>`));
         assert.doesNotMatch(command.source, /<kbd\b/);
     }
     const heatMap = requireElementRange("open-heat-map");
     assert.ok(heatMap.source.includes("<small>See how many rasters meet their cutoffs at each location.</small>"));
     const shortcut = requireElementRange("sampler-pan");
-    assert.match(shortcut.source, /aria-keyshortcuts="Escape"/);
+    assert.doesNotMatch(shortcut.source, /aria-keyshortcuts=/);
     assert.match(shortcut.source, />\s*Pan map\s*<\/button>/);
     assert.doesNotMatch(shortcut.source, /aria-label=/);
     assert.match(shortcut.source, /data-task-mode="pan"/);

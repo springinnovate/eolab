@@ -2,10 +2,28 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import {setImmediate as nextEvent} from "node:timers/promises";
+import {MapToolDirectory} from "../src/map-tool-directory.js";
 import {initializeAskPanel} from "../src/ask-panel.js";
 import {initializeCatalogKeyForm} from "../src/catalog-key-form.js";
 import {redeemCatalogKey} from "../src/catalog-access-client.js";
 import {FakeRasterControlDocument} from "../test-support/raster/fake-controls-document.js";
+
+/** Match local controls against simulated directory responses.
+ * @param {{id:string,name:string,instruction?:string}[]} [tools] Public command descriptions.
+ * @returns {MapToolDirectory} Directory containing the controls offered in these examples.
+ */
+function workbenchTools(tools = [
+    {id:"point", name:"Inspect point"},
+    {id:"histogram-placement", name:"Raster histogram"},
+    {id:"heat-map", name:"Heat map", instruction:"This can temporarily replace the map."},
+    {id:"lasso", name:"Lasso features"},
+    {id:"raster-statistics", name:"Raster statistics", instruction:"A previous sample may resume."},
+    {id:"vector-statistics", name:"Vector layer statistics", instruction:"Reads the entire layer, including filtered-out features."},
+]) {
+    const modes = {point:"pixel", "histogram-placement":"box", lasso:"lasso"};
+    const buttons = tools.map(({id}) => ({dataset:{mapTool:id, taskMode:modes[id]}, isConnected:true}));
+    return new MapToolDirectory({querySelectorAll:() => buttons}, () => true, async () => Response.json({tools}));
+}
 
 /** Represent one example key per folder and a separate AskEO key when enabled.
  * @param {string[]} groups Accessible folders.
@@ -60,9 +78,11 @@ test("examples only fill the draft and the sharing preview follows the exact sub
     const summary = get("ask-sharing-summary"), details = get("ask-sharing-details");
     const sent = [], reply = Promise.withResolvers();
     let current = {layers:["Heat <b>index</b>", "Clouds"], area:"Visible map area (west, south, east, north) 5, 0, 10, 8",
-        catalog:true, histogram:true, inspect_point:false, run_models:true, model_ids:[]};
+        catalog:true, run_models:true, model_ids:[],
+        map_tool_ids:["histogram-placement","heat-map","lasso","raster-statistics","vector-statistics"]};
     let authorized = true;
     const panel = initializeAskPanel(doc, {
+        mapTools:workbenchTools(),
         workspace: () => current,
         request: async (url, options) => {
             if (url.endsWith("/status")) return Response.json({enabled:true,authorized});
@@ -95,15 +115,18 @@ test("examples only fill the draft and the sharing preview follows the exact sub
     assert.deepEqual(details.querySelectorAll("li").map(item => item.textContent), current.layers);
     assert.equal(details.querySelector("b"), null);
     assert.match(sharingText(details), /Catalog.*Raster histogram/);
+    assert.match(sharingText(details), /Heat map.*Lasso features.*Raster statistics.*Vector layer statistics/);
     assert.doesNotMatch(sharingText(details), /Inspect point|Data tools/);
     current = {...current,area:"Visible map area (west, south, east, north) 10, 2, 15, 10"};
     panel.refreshSharing();
     assert.ok(sharingText(details).includes(current.area));
     current = {...current,layers:["Parks"],area:"Selected features (2) in Parks",catalog:false,
-        histogram:false,inspect_point:true,model_ids:null};
+        model_ids:null,map_tool_ids:["point","raster-statistics","vector-statistics"]};
     panel.refreshDatasets();
     assert.ok(sharingText(details).includes(current.area));
     assert.match(sharingText(details), /Inspect point.*Data tools/);
+    assert.doesNotMatch(sharingText(details), /Heat map|Lasso features/);
+    assert.match(sharingText(details), /Raster statistics.*Vector layer statistics/);
     assert.doesNotMatch(sharingText(details), /Visible map area|Clouds|Raster histogram|Catalog/);
     assert.match(summary.textContent, /1 layer\b/);
     get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
@@ -123,6 +146,128 @@ test("examples only fill the draft and the sharing preview follows the exact sub
     await panel.refreshAccess();
     assert.equal(summary.textContent, "");
     assert.equal(details.children.length, 0);
+});
+
+test("a tool directory outage leaves AskEO usable and retries without another access key", async t => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const root = {querySelectorAll:() => [{dataset:{mapTool:"measure"}, isConnected:true}]};
+    const replies = [new Response(null, {status:503}), Response.json({tools:[{id:"measure",name:"Measure area"}]})];
+    const mapTools = new MapToolDirectory(root, () => true, async () => replies.shift());
+    let authorized = false;
+    const requests = [];
+    const panel = initializeAskPanel(doc, {
+        mapTools, workspace:() => ({layers:[],catalog:true,map_tool_ids:mapTools.availableIds()}),
+        request:async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true, authorized});
+            requests.push(JSON.parse(options.body).workspace);
+            return new Response(JSON.stringify({type:"done", answer:"Try Catalog.", references:[]}) + "\n");
+        },
+    });
+    t.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    assert.equal(replies.length, 2);
+    authorized = true;
+    assert.ok((await panel.refreshAccess()).authorized);
+    assert.match(get("ask-status").textContent, /Map tool suggestions are unavailable/);
+    get("ask-question").value = "What datasets can I use?";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    assert.deepEqual(requests, [{layers:[],catalog:true,map_tool_ids:[]}]);
+    panel.setActive(false);
+    panel.setActive(true);
+    await nextEvent();
+    assert.deepEqual(mapTools.availableIds(), ["measure"]);
+});
+
+test("an unfamiliar command is offered by ID and a click only reveals its registered control", async t => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const actions = [];
+    const tool = {name:"Measure distance", id:"measure-distance", instruction:"Choose a starting point in Tools."};
+    const mapTools = workbenchTools([tool]);
+    const panel = initializeAskPanel(doc, {
+        mapTools,
+        workspace: () => ({catalog:false, layers:[],map_tool_ids:mapTools.availableIds()}),
+        request: async (url, options) => {
+            if (url.endsWith("/status")) return Response.json({enabled:true, authorized:true});
+            actions.push(JSON.parse(options.body).workspace);
+            return new Response(JSON.stringify({type:"done", answer:"Look here.", references:[
+                {kind:"browser", id:tool.id, title:tool.name},
+            ]}) + "\n");
+        },
+        openReference: async ref => { actions.push(ref.id); },
+    });
+    t.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "How far is it?";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const button = get("ask-transcript").querySelectorAll("button").find(button => button.dataset.askTool);
+    assert.equal(button.getAttribute("aria-label"), "Show Measure distance in Tools");
+    assert.equal(button.getAttribute("aria-description"), tool.instruction);
+    assert.deepEqual(actions,[{catalog:false, layers:[],map_tool_ids:[tool.id]}]);
+    button.click();
+    await nextEvent();
+    assert.equal(actions[1],tool.id);
+});
+
+test("AskEO distinguishes direct Lasso from commands that start work and retires the answer on map replacement", async t => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const references = [
+        {kind:"browser", id:"heat-map", title:"Heat map"},
+        {kind:"browser", id:"lasso", title:"Lasso features"},
+        {kind:"browser", id:"raster-statistics", title:"Raster statistics"},
+        {kind:"browser", id:"vector-statistics", title:"Vector layer statistics"},
+    ];
+    const opened = [];
+    let heatAvailable = true;
+    const panel = initializeAskPanel(doc, {
+        mapTools:workbenchTools(),
+        workspace: () => ({layers:["Elevation","Parcels"],
+            map_tool_ids:references.map(ref => ref.id).filter(id => heatAvailable || id !== "heat-map")}),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true, authorized:true})
+            : new Response(JSON.stringify({type:"done", answer:"Try these tools.", references}) + "\n"),
+        openReference: async ref => {
+            if (!heatAvailable && ref.id === "heat-map") throw new Error("Heat map is unavailable on this map.");
+            opened.push(ref.id);
+        },
+    });
+    t.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which tools could help?";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const buttons = get("ask-transcript").querySelectorAll("button").filter(button => button.dataset.askTool);
+    assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), [
+        "Show Heat map in Tools", "Open Lasso features", "Show Raster statistics in Tools", "Show Vector layer statistics in Tools",
+    ]);
+    assert.deepEqual(buttons.map(button => button.children[1].textContent), ["Show in Tools","Open","Show in Tools","Show in Tools"]);
+    assert.match(buttons[0].getAttribute("aria-description"), /temporarily replace/);
+    assert.match(buttons[2].getAttribute("aria-description"), /sample may resume/);
+    assert.match(buttons[3].getAttribute("aria-description"), /including filtered-out features/);
+    assert.deepEqual(opened, []);
+    get("ask-question").value = "Keep this draft.";
+    heatAvailable = false;
+    buttons[0].click();
+    await nextEvent();
+    assert.equal(get("ask-status").textContent, "Heat map is unavailable on this map.");
+    assert.equal(get("ask-question").value, "Keep this draft.");
+    assert.deepEqual(opened, []);
+    buttons[1].click();
+    await nextEvent();
+    assert.deepEqual(opened, ["lasso"]);
+    assert.equal(get("ask-status").textContent, "");
+    panel.resetContext();
+    for (const button of buttons) {
+        assert.equal(button.getAttribute("aria-disabled"), "true");
+        button.click();
+    }
+    assert.deepEqual(opened, ["lasso"]);
 });
 
 /** Exercise the key form, answer copying and map actions against deterministic same-origin replies.
@@ -145,9 +290,10 @@ async function exerciseConversation(context) {
     const ref = {kind:"dataset",collection:"water",id:"rain-17",title:"Rainfall",geographic_extent:"Worldwide"};
     const tool = {kind:"browser",id:"point",title:"Inspect a point"};
     const model = {kind:"model",id:"raster-calculator",version:"1.0.0",title:"Raster calculator"};
-    const workspace = {layers:["Rainfall"],area:null,catalog:true,histogram:true,inspect_point:true,run_models:true,model_ids:null};
+    const workspace = {layers:["Rainfall"],area:null,catalog:true,map_tool_ids:["histogram-placement","point"],run_models:true,model_ids:null};
     const panel = initializeAskPanel(doc, {
         workspace: () => workspace,
+        mapTools:workbenchTools(),
         unlock: initializeCatalogKeyForm(doc, () => panel.refreshAccess()),
         datasetAction: () => action,
         addLayer: async (selected, opacity) => {

@@ -401,10 +401,10 @@ async function refresh(name, message = '') {
 }
 
 /** @typedef {{files:number, bytes:number}} TransferTotal */
-/** @typedef {{total:number, used:number, free:number}} DiskBytes */
+/** @typedef {{total:number, used:number, free:number, reserve:number}} DiskBytes */
 /**
  * @typedef {object} StorageStatus
- * @property {Partial<Record<'ready'|'pending'|'copying'|'failed'|'skipped',TransferTotal>>} transfers Current Catalog totals. Empty states are omitted.
+ * @property {Partial<Record<'ready'|'on_demand'|'pending'|'waiting_for_space'|'copying'|'failed'|'skipped',TransferTotal>>} transfers Current Catalog totals. Empty states are omitted.
  * @property {CleanupStatus} cleanup Current removal proposal and recent activity.
  * @property {DiskBytes|null} disk_bytes Whole filesystem, including other deployments.
  * @property {string|null} last_healthy_scan Time the last successful Catalog scan ended.
@@ -426,7 +426,7 @@ function storageSize(bytes) {
   return bytes.toLocaleString(undefined, {maximumFractionDigits: 2}) + ' ' + units[unit];
 }
 
-/** Show disk usage separately from this deployment's eligible Catalog files.
+/** Show disk usage and the free space target for new local copies.
  * @param {DiskBytes|null} disk Filesystem statistics, or null when the disk could not be read.
  * @returns {void}
  */
@@ -439,6 +439,7 @@ function showDiskUsage(disk) {
   control('disk-percent').textContent = Math.round(used * 100) + '%';
   control('disk-free').textContent = storageSize(disk.free);
   control('disk-used').textContent = storageSize(disk.used) + ' of ' + storageSize(disk.total) + ' used';
+  control('disk-reserve').textContent = 'EOLab aims to keep ' + storageSize(disk.reserve) + ' (5%) free.';
 }
 
 /** Expand or collapse the path-free list in the Failed row.
@@ -458,7 +459,7 @@ function showFailures(expanded) {
  */
 function updateStorageView() {
   const overview = current === 'overview';
-  control('storage-title').textContent = overview ? 'Local storage' : 'Sync progress';
+  control('storage-title').textContent = overview ? 'Local storage' : 'Cache status';
   control('view-storage').hidden = !overview;
   control('review-failures').hidden = !overview || control('toggle-failures').hidden;
   control('scan-summary').hidden = overview;
@@ -466,7 +467,7 @@ function updateStorageView() {
   control('transfers').hidden = overview || control('storage-data').hidden;
 }
 
-/** Fill the transfer table and count only finished files toward eligible Catalog bytes.
+/** Show all Catalog states but measure progress only for requested local copies.
  * @param {StorageStatus['transfers']} transfers Current file counts and whole-file sizes.
  * @param {string|null} scan Last successful scan, if recorded.
  * @returns {void}
@@ -474,11 +475,11 @@ function updateStorageView() {
 function showTransfers(transfers, scan) {
   let files = 0;
   let bytes = 0;
-  for (const state of ['ready', 'copying', 'pending', 'failed', 'skipped']) {
+  for (const state of ['ready', 'on_demand', 'copying', 'pending', 'waiting_for_space', 'failed', 'skipped']) {
     const total = transfers[state] ?? {files: 0, bytes: 0};
     control(state + '-files').textContent = total.files.toLocaleString();
     control(state + '-bytes').textContent = storageSize(total.bytes);
-    if (state !== 'skipped') {
+    if (state !== 'skipped' && state !== 'on_demand') {
       files += total.files;
       bytes += total.bytes;
     }
@@ -488,14 +489,17 @@ function showTransfers(transfers, scan) {
   const complete = files > 0 && ready.files === files;
   const badge = control('sync-state');
   const label = transfers.copying?.files ? 'Copying' : failed ? 'Needs attention'
+    : transfers.waiting_for_space?.files ? 'Waiting for disk space'
     : complete ? 'Complete' : files ? 'Waiting' : '';
   if (badge.textContent !== label) badge.textContent = label;
   badge.className = complete ? 'active' : 'inactive';
   badge.hidden = !files;
   control('sync-totals').hidden = !files;
   control('sync-empty').hidden = !!files;
-  control('sync-empty').textContent = scan || transfers.skipped
-    ? 'No eligible files in this Catalog.' : 'No files queued. Waiting for a successful Catalog scan.';
+  control('sync-empty').textContent = transfers.on_demand
+    ? 'EOLab copies datasets when you use them, for example by adding a layer to the map.'
+    : scan || transfers.skipped ? 'No eligible files in this Catalog.'
+      : 'No files queued. Waiting for a successful Catalog scan.';
   if (files) {
     const progress = /** @type {HTMLProgressElement} */ (control('sync-progress'));
     progress.max = bytes || files;
@@ -684,7 +688,7 @@ async function decideCleanup(action) {
   }
 }
 
-/** Show this site's queue alongside its last scan, recent failures and shared disk usage.
+/** Show this site's queue, low disk warnings, last scan and recent failures.
  * @param {StorageStatus} status Current deployment's protected snapshot.
  * @returns {void}
  */
@@ -698,8 +702,14 @@ function showStorage(status) {
   control('resync').textContent = status.resync_requested ? 'Resync queued' : 'No resync queued';
 
   const failed = transfers.failed?.files ?? 0;
+  const waiting = transfers.waiting_for_space?.files ?? 0;
+  const lowSpace = disk && disk.free <= disk.reserve;
   const warnings = [];
-  if (disk?.free === 0) warnings.push('The disk is full. Free up space for local copies.');
+  if (disk?.free === 0) warnings.push('The disk is full.');
+  else if (lowSpace) warnings.push('5% or less of the disk is free.');
+  if (waiting) warnings.push(amount(waiting, 'file') + ' waiting for disk space.');
+  if (waiting || lowSpace) warnings.push('Free up space for local copies.');
+  if (waiting) warnings.push('EOLab checks again after five minutes.');
   if (failed) warnings.push(amount(failed, 'file') + ' failed to copy.');
   if (failures.some(failure => failure.reason === 'Scan source unavailable')) {
     warnings.push('EOLab couldn’t reach the NAS during a copy. Check the NAS mount and scan check file.');

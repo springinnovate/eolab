@@ -17,6 +17,11 @@ class Control extends EventTarget {
      * @return {void}
      */
     setAttribute(name,value) { this.attributes[name]=value; }
+    /** Clear an unavailable shortcut.
+     * @param {string} name Attribute to remove.
+     * @return {void}
+     */
+    removeAttribute(name) { delete this.attributes[name]; }
     /** Read a control's shortcut from the rendered markup.
      * @param {string} name Attribute name.
      * @return {string|null} Attribute value when present.
@@ -43,7 +48,11 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
     for (const [markup, mode, contents] of mapMarkup.matchAll(/<button\b[^>]*\sdata-task-mode="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)) {
         const button = new Control();
         button.id = markup.match(/id="([^"]+)"/)?.[1] ?? "";
-        button.setAttribute('aria-keyshortcuts', markup.match(/aria-keyshortcuts="([^"]+)"/)?.[1] ?? "");
+        const shortcut = markup.match(/aria-keyshortcuts="([^"]+)"/)?.[1];
+        if (shortcut) button.setAttribute('aria-keyshortcuts', shortcut);
+        button.title = markup.match(/title="([^"]+)"/)?.[1] ?? "";
+        const label = markup.match(/aria-label="([^"]+)"/)?.[1];
+        if (label) button.setAttribute('aria-label', label);
         button.textContent = markup.match(/aria-label="([^"]+)"/)?.[1] ?? contents.match(/<strong>([^<]+)<\/strong>/)?.[1] ?? markup.match(/title="([^"]+)"/)?.[1] ?? contents.trim();
         button.dataset.taskMode = mode;
         modeButtons.push(button);
@@ -52,7 +61,12 @@ function fixture(selectFeatures=async()=>({matched:2,featureIds:['1','9007199254
         modeButtons.find(button => button.id === 'sampler-pan')];
     const document=new Control();document.querySelectorAll=()=>modeButtons;
     document.body = new Control();
-    container.focus=()=>{document.activeElement=container;};
+    document.body.closest = () => null;
+    document.activeElement = document.body;
+    document.defaultView = new EventTarget();
+    document.hasFocus = () => true;
+    container.closest = selector => selector === '[data-map-shortcuts]' ? container : null;
+    container.focus=()=>{document.activeElement=container; document.dispatchEvent(new Event('focusin'));};
     const nodes={'#map-interaction-status':modeStatus,'#lasso-task-page':lassoPage,'#lasso-layer':select,'#lasso-selection-status':status,
         '#clear-lasso-selection':clear,'#resume-lasso-mode':resume,'#lasso-filter-context':filterContext,'#draw-another-lasso':new Control()};
     for (const id of ['layer-name','layer-icon','layer-palette','instruction','rule','result','count','report','display-note',
@@ -116,16 +130,24 @@ const polygon={type:'Polygon',coordinates:[[[0,0],[2,0],[1,2],[0,0]]]};
  */
 function pressKey(document, key, options = {}, ancestors = ['[data-map-shortcuts]']) {
     const event = Object.assign(new Event('keydown', {cancelable:true}), {key, ...options});
-    Object.defineProperty(event, 'target', {value:{
+    document.activeElement = {
         closest: selector => selector.split(/,\s*/).some(part => ancestors.includes(part)) ? document.body : null,
-    }});
+    };
+    document.dispatchEvent(new Event('focusin'));
+    Object.defineProperty(event, 'target', {value:document.activeElement});
+    // The test controls have no DOM tree. Deliver document capture before body bubbling.
+    document.dispatchEvent(event);
     document.body.dispatchEvent(event);
+    document.dispatchEvent(new Event('keyup'));
     return event;
 }
 
-test('sampler keys request the same tasks as their buttons and Escape gives the map focus', () => {
+test('sampler keys request the same tasks as their buttons and backtick gives the map focus', () => {
     const h = fixture();
-    for (const [key, mode] of [['2','box'], ['1','pixel'], ['3','lasso'], ['Escape','pan']]) {
+    for (const [key, mode] of [['2','box'], ['1','pixel'], ['3','lasso'], ['`','pan']]) {
+        for (const button of h.modeButtons.filter(button => button.dataset.taskMode === mode)) {
+            assert.equal(button.getAttribute('aria-keyshortcuts'), key);
+        }
         assert.equal(pressKey(h.document, key).defaultPrevented, true);
         assert.equal(h.tools.mode, mode);
         assert.equal(h.map.dragEnabled, mode !== 'lasso');
@@ -134,6 +156,45 @@ test('sampler keys request the same tasks as their buttons and Escape gives the 
     assert.equal(h.document.activeElement, h.container);
     h.tools.dispose();
     assert.equal(pressKey(h.document, '1').defaultPrevented, false);
+});
+
+test('toolbar hints and key handling follow focus, overlays, keyboard state and visitor access', () => {
+    const h = fixture();
+    const histogram = h.modeButtons.find(button => button.dataset.taskMode === 'box');
+    /** @return {string[]} Shortcuts announced by the toolbar and directory. */
+    const hints = () => h.modeButtons.map(button => button.getAttribute('aria-keyshortcuts')).filter(Boolean);
+    assert.equal(pressKey(h.document, '2', {}, ['input', '[data-map-shortcuts]']).defaultPrevented, false);
+    assert.deepEqual(hints(), []);
+    assert.equal(histogram.title, 'Raster histogram');
+    h.container.focus();
+    assert.equal(histogram.title, 'Raster histogram (2)');
+    const query = h.document.querySelector;
+    h.document.querySelector = selector => selector.includes('dialog[open]') || query(selector);
+    h.document.dispatchEvent(new Event('toggle'));
+    assert.deepEqual(hints(), []);
+    assert.equal(pressKey(h.document, '2').defaultPrevented, false);
+    h.document.querySelector = query;
+    h.document.dispatchEvent(new Event('toggle'));
+    assert.equal(hints().length, 8);
+    h.document.dispatchEvent(new Event('compositionstart'));
+    assert.deepEqual(hints(), []);
+    assert.equal(pressKey(h.document, '2').defaultPrevented, false);
+    h.document.dispatchEvent(new Event('compositionend'));
+    h.document.dispatchEvent(Object.assign(new Event('keydown'), {key:'Shift', shiftKey:true}));
+    assert.deepEqual(hints(), []);
+    h.document.dispatchEvent(new Event('keyup'));
+    assert.equal(hints().length, 8);
+    h.tools.setEditing(true);
+    assert.deepEqual(hints(), []);
+    h.tools.setEditing(false);
+    h.tools.setAvailability({...resolveVisitorControls(), histogramBox:false});
+    assert.equal(hints().includes('2'), false);
+    assert.equal(pressKey(h.document, '2').defaultPrevented, false);
+    assert.equal(pressKey(h.document, '3').defaultPrevented, true);
+    assert.equal(pressKey(h.document, 'Escape').defaultPrevented, false);
+    assert.deepEqual(h.inspectionRequests, ['lasso']);
+    h.tools.dispose();
+    assert.deepEqual(hints(), []);
 });
 
 test('a parcel pick owns one click and cannot be restored by a visit or a stale map handler', () => {
@@ -203,6 +264,7 @@ test('sampler keys leave typing, menus, modified keys, repeats and drawing edits
     }
     for (const target of ['input','textarea','select','[contenteditable]','dialog','[role="menu"]','.leaflet-control']) {
         assert.equal(pressKey(h.document, 'Escape', {}, [target,'[data-map-shortcuts]']).defaultPrevented, false);
+        assert.equal(pressKey(h.document, '2', {}, [target,'[data-map-shortcuts]']).defaultPrevented, false);
     }
     assert.equal(pressKey(h.document, '3', {}, []).defaultPrevented, false);
     h.tools.setEditing(true);
@@ -241,7 +303,7 @@ test('map modes coordinate through callbacks and restore panning after lasso and
     assert.match(h.modeStatus.textContent, /Click to sample/);
     assert.deepEqual(h.actions.at(-1), {rasterValues:false,featurePicking:false,histogramBox:true});
     assert.equal(h.tools.requestMode('lasso'), true);
-    assert.match(h.modeStatus.textContent, /Lasso · Filtered sites .*Esc to pan/);
+    assert.match(h.modeStatus.textContent, /Lasso · Filtered sites .*Drag around/);
     assert.equal(h.map.dragEnabled,false);
     const pan = h.directoryButtons.find(button => button.dataset.taskMode === 'pan');
     assert.ok(pan, 'A person can leave lasso for Pan from Choose a tool');
@@ -399,7 +461,7 @@ test('only feature highlights remain after a lasso finishes or its layer is show
     assert.equal(h.map.dragEnabled, true);
     assert.equal(h.tools.mode, 'pan');
     assert.deepEqual(h.actions.at(-1), {rasterValues:false, featurePicking:false, histogramBox:false});
-    for (const key of ['1', '2', '3', 'Escape']) assert.equal(pressKey(h.document, key).defaultPrevented, false);
+    for (const key of ['1', '2', '3', '`', 'Escape']) assert.equal(pressKey(h.document, key).defaultPrevented, false);
     h.document.dispatchEvent(Object.assign(new Event('keydown'), {key:'p'}));
     h.tools.requestMode('lasso');
     assert.deepEqual(h.inspectionRequests, ['lasso'], 'No other tool opened during pan-only navigation');
@@ -633,17 +695,17 @@ test('Escape and pan-only navigation cancel pending work and keep the last compl
     assert.equal(h.tools.stroke,null);assert.equal(h.tools.highlight,previous);assert.equal(event.defaultPrevented,true);
     assert.match(h.status.textContent,/2 features selected/);
     assert.equal(h.status.className, 'visually-hidden', 'Keep one visible selection count after cancelling the stroke');
-    pressKey(h.document, 'Escape');
+    pressKey(h.document, '`');
     assert.equal(h.tools.mode, 'pan');
     assert.equal(h.map.dragEnabled, true);
     let finish,signal;h.tools.selectFeatures=(_s,_p,abort)=>{signal=abort;return new Promise(resolve=>{finish=resolve;});};
     h.tools.requestMode('lasso');
     const pending=h.tools.select(h.getTargets()[0],polygon);
     pressKey(h.document, 'Escape');
-    assert.equal(h.tools.mode, 'lasso', 'A pending read consumes Escape before Pan');
+    assert.equal(h.tools.mode, 'lasso', 'Escape cancels a pending read without leaving Lasso');
     assert.equal(signal.aborted, true);
     assert.match(h.status.textContent, /2 features selected/);
-    pressKey(h.document, 'Escape');
+    pressKey(h.document, '`');
     assert.equal(h.tools.mode, 'pan');
     finish({matched:99,geometry:null});await pending;
     assert.equal(h.tools.highlight,previous);assert.doesNotMatch(h.status.textContent,/99/);

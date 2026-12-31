@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 from raster_fixture_support import write_source
 
+from eolab_app.map_tools import MAP_TOOLS
+from eolab_app.tool_directory import ToolDirectory
 from eolab_app.ask import (
     AskAdviser,
     AskAnswer,
@@ -49,7 +51,7 @@ UPLOAD_POLICY = AskUploadPolicy(
 
 async def installed_tools() -> dict[str, Any]:
     """Read the application's shipped recipes through normal model discovery."""
-    return {"models": ModelRegistry.load_installed().list_models()}
+    return {"models": ModelRegistry.load_installed().list_models(include_guidance=True)}
 
 
 @pytest.mark.parametrize("large_notes", [False, True])
@@ -204,10 +206,11 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
             assert details["id"] == "raster-summary" and "area" in details["inputs"]
             # The flood exposure example must use the installed area tool's controls.
             statistic = details["parameters"]["summary"]
-            assert details["inputs"]["area"]["label"] in instructions
-            assert statistic["label"] in instructions
-            assert f"sum({statistic['alias']})" in instructions
             guidance = details.get("guidance", "")
+            assert details["inputs"]["area"]["label"] in guidance
+            assert statistic["label"] in guidance
+            assert f"sum({statistic['alias']})" in guidance
+            assert f"sum({statistic['alias']})" not in instructions
             assert "One statistic for the whole area" in guidance
             assert "mean(a)" in guidance and "sum(a)" in guidance
             assert "count(a > 100)" in guidance
@@ -231,9 +234,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
 
     async def exercise() -> None:
         """Use the runtime call loop and resolve only admissible references for this map."""
-        workspace = AskWorkspace(
-            histogram=False, inspect_point=False, model_ids=["raster-summary"]
-        )
+        workspace = AskWorkspace(map_tool_ids=[], model_ids=["raster-summary"])
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(transport)
         ) as client:
@@ -242,7 +243,7 @@ def test_grounded_catalog_and_installed_recipe(large_notes: bool) -> None:
                 workspace,
                 client,
                 "http://catalog",
-                installed_tools,
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
                 UPLOAD_POLICY,
                 context_tokens=settings.context_tokens,
             )
@@ -440,13 +441,17 @@ def test_complementary_inputs_in_one_answer() -> None:
     async def exercise() -> None:
         """Check the final action targets on a map with one installed tool enabled."""
         workspace = AskWorkspace(
-            histogram=False, inspect_point=False, model_ids=["downstream-beneficiaries"]
+            map_tool_ids=[], model_ids=["downstream-beneficiaries"]
         )
         async with httpx2.AsyncClient(
             transport=httpx2.MockTransport(transport)
         ) as client:
             discovery = AskDiscovery(
-                workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
+                workspace,
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             adviser = AskAdviser(
                 AskSettings("test", "test", 8), client, reservations.append
@@ -608,7 +613,11 @@ def test_catalog_inventory_with_late_match(
         ) as client:
             workspace = AskWorkspace()
             discovery = AskDiscovery(
-                workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
+                workspace,
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             adviser = AskAdviser(settings, client, calls.append)
             question = AskQuestion(
@@ -739,7 +748,11 @@ def test_catalog_inventory_filters_and_groups() -> None:
             transport=httpx2.MockTransport(catalog)
         ) as client:
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             search = discovery.search
             categories = await search(
@@ -841,7 +854,11 @@ def test_catalog_inventory_filters_and_groups() -> None:
                 ],
             )
             followup = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             followup.note_shown_datasets([prior])
             assert "error" in await followup.search(SearchDatasets(prior=3))
@@ -907,7 +924,11 @@ def test_catalog_inventory_interruption(ending: str) -> None:
             transport=httpx2.MockTransport(catalog)
         ) as client:
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             args = SearchDatasets(group_by="kind")
             if ending == "cancelled":
@@ -1019,7 +1040,7 @@ def test_semantic_pages_use_public_evidence_and_current_access() -> None:
                 AskWorkspace(),
                 client,
                 "http://catalog",
-                installed_tools,
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
                 UPLOAD_POLICY,
                 context_tokens=12_000,
             )
@@ -1080,7 +1101,11 @@ def test_semantic_pages_use_public_evidence_and_current_access() -> None:
             assert scans == 1
             records.remove(series)
             refreshed = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             result = await refreshed.search(
                 SearchDatasets(query="saltmarsh", kind="temporal", semantic=True)
@@ -1129,7 +1154,11 @@ def test_semantic_scan_failure_preserves_literal_hits(cancelled: bool) -> None:
             transport=httpx2.MockTransport(catalog)
         ) as client:
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             args = SearchDatasets(query="flood", semantic=True)
             if cancelled:
@@ -1152,8 +1181,22 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
         models = (await installed_tools())["models"]
         library = AsyncMock(return_value={"models": models})
         async with httpx2.AsyncClient() as client:
+            workspace = AskWorkspace(
+                map_tool_ids=[
+                    "point",
+                    "histogram-placement",
+                    "heat-map",
+                    "lasso",
+                    "raster-statistics",
+                    "vector-statistics",
+                ],
+            )
             full = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", library, UPLOAD_POLICY
+                workspace,
+                client,
+                "http://catalog",
+                ToolDirectory(library, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             inventory = await full.tool_inventory()
             assert inventory == await full.tool_inventory()
@@ -1162,6 +1205,10 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             assert {ref.id for ref in refs if ref.kind == "browser"} == {
                 "point",
                 "histogram-placement",
+                "heat-map",
+                "lasso",
+                "raster-statistics",
+                "vector-statistics",
             }
             assert {(ref.id, ref.version) for ref in refs if ref.kind == "model"} == {
                 (model["id"], model["version"])
@@ -1169,16 +1216,32 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
                 if model["id"] not in {"habitat-input-map", "temporal-raster-stack"}
             }
             assert all("guidance" not in row for row in inventory.values())
+            workspace.map_tool_ids.remove("heat-map")
+            workspace.map_tool_ids.remove("lasso")
+            heat_key = next(
+                k for k, row in inventory.items() if row["title"] == "Heat map"
+            )
+            remaining = await full.tool_inventory()
+            assert heat_key not in remaining
+            assert "error" in await full.tool(DescribeReference(reference=heat_key))
+            reopened = full.cited_answer(AskAnswer(answer=citations))
+            assert [
+                ref.title for ref in reopened.references if ref.kind == "browser"
+            ] == [
+                "Raster histogram",
+                "Inspect point",
+                "Raster statistics",
+                "Vector layer statistics",
+            ]
             restricted = AskDiscovery(
                 AskWorkspace(
                     catalog=False,
-                    histogram=False,
-                    inspect_point=False,
+                    map_tool_ids=[],
                     model_ids=["polygon-raster-statistics", "retired"],
                 ),
                 client,
                 "http://catalog",
-                library,
+                ToolDirectory(library, map_tools=MAP_TOOLS),
                 UPLOAD_POLICY,
             )
             offered = await restricted.tool_inventory()
@@ -1199,8 +1262,12 @@ def test_tool_inventory_and_actions_follow_installed_versions() -> None:
             (action,) = restricted.cited_answer(reply).references
             assert action.id == "polygon-raster-statistics"
             assert action.version == details["version"]
-            original = next(model for model in models if model["id"] == action.id)
-            library.return_value = {"models": [{**original, "version": "99.0.0"}]}
+            installed = ModelRegistry.load_installed().get(action.id, action.version)
+            updated_recipe = {**installed.to_document(), "version": "99.0.0"}
+            updated_registry = ModelRegistry.from_documents([updated_recipe])
+            library.return_value = {
+                "models": updated_registry.list_models(include_guidance=True)
+            }
             (new_key,) = await restricted.tool_inventory()
             assert new_key != key
             assert "error" in await restricted.tool(args)
@@ -1240,9 +1307,15 @@ def test_flood_depth_histogram_guidance(tmp_path: Path) -> None:
         """Describe the chart and check the available threshold-map action separately."""
         async with httpx2.AsyncClient() as client:
             for enabled in (False, True):
-                workspace = AskWorkspace(run_models=enabled, inspect_point=False)
+                workspace = AskWorkspace(
+                    run_models=enabled, map_tool_ids=["histogram-placement"]
+                )
                 discovery = AskDiscovery(
-                    workspace, client, "http://catalog", installed_tools, UPLOAD_POLICY
+                    workspace,
+                    client,
+                    "http://catalog",
+                    ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                    UPLOAD_POLICY,
                 )
                 tools = await discovery.tool_inventory()
                 assert "0, 0, 2, 6" not in json.dumps(tools)
@@ -1324,7 +1397,11 @@ def test_dataset_refresh_after_access_revocation(
         )
         async with httpx2.AsyncClient(transport=transport) as client:
             discovery = AskDiscovery(
-                AskWorkspace(), client, "http://catalog", installed_tools, UPLOAD_POLICY
+                AskWorkspace(),
+                client,
+                "http://catalog",
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
+                UPLOAD_POLICY,
             )
             rain = ShownDataset(collection=item["collection"], id="rain", position=1)
             discovery.note_shown_datasets(
@@ -1423,12 +1500,11 @@ def test_stale_results_map_choices_and_pagination() -> None:
                 AskWorkspace(
                     catalog=False,
                     run_models=False,
-                    histogram=False,
-                    inspect_point=False,
+                    map_tool_ids=[],
                 ),
                 client,
                 "http://catalog",
-                installed_tools,
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
                 UPLOAD_POLICY,
             )
             assert {f.name for f in hidden.functions()} == {
@@ -1442,7 +1518,7 @@ def test_stale_results_map_choices_and_pagination() -> None:
                 AskWorkspace(),
                 client,
                 "http://catalog",
-                installed_tools,
+                ToolDirectory(installed_tools, map_tools=MAP_TOOLS),
                 UPLOAD_POLICY,
                 context_tokens=32768,
             )
@@ -1474,5 +1550,64 @@ def test_stale_results_map_choices_and_pagination() -> None:
             )
             assert reply.answer == "Old (unverified reference) new [1]"
             assert [ref.id for ref in reply.references] == ["river"]
+
+    asyncio.run(exercise())
+
+
+def test_practical_guidance_on_maps_offering_one_tool() -> None:
+    """Check setup labels and result meanings when each tool is offered alone."""
+    # Match a live recipe input label as well as the example or caveat it needs.
+    examples = {
+        "point": (None, "No data", "Outside raster", "zero"),
+        "raster-clip": ("area", "Visible map area", "Run tool", "original grid"),
+        "vector-summary": ("vector", "Group by field", "5 ha", "equal weight"),
+        "temporal-area-series": ("statistic", "12 °C", "valid_pixels", "combined area"),
+        "temporal-period-map": ("reduction", "per pixel", "Total precipitation (mm)"),
+        "polygon-flow-area": ("dem", "Upstream", "Downstream", "starting cells"),
+        "storm-runoff": ("area", "2022", "mm", "negative", "m³"),
+        "outlet-storm-runoff": ("outlet", "one point", "km", "m³", "intake"),
+        "invest-sdr": ("area", "tonnes per year", "modeled_ha", "connected_ha"),
+        "habitat-condition": (
+            "references",
+            "nonzero",
+            "Output mask",
+            "0 to 1",
+            "500 m",
+        ),
+        "monthly-aet": ("raster", "NDVI", "mm", "month", "weather"),
+    }
+
+    async def exercise() -> None:
+        """Request details for the only permitted action in each workspace."""
+        library = AsyncMock(return_value=await installed_tools())
+        async with httpx2.AsyncClient() as client:
+            for tool_id, (input_name, *terms) in examples.items():
+                workspace = AskWorkspace(
+                    catalog=False,
+                    map_tool_ids=["point"] if tool_id == "point" else [],
+                    run_models=tool_id != "point",
+                    model_ids=[tool_id] if tool_id != "point" else [],
+                )
+                discovery = AskDiscovery(
+                    workspace,
+                    client,
+                    "http://catalog",
+                    ToolDirectory(library, map_tools=MAP_TOOLS),
+                    UPLOAD_POLICY,
+                )
+                inventory = await discovery.tool_inventory()
+                (key,) = inventory
+                assert "guidance" not in inventory[key]
+                details = await discovery.tool(DescribeReference(reference=key))
+                guidance = details["guidance"]
+                if input_name:
+                    assert details["inputs"][input_name]["label"] in guidance
+                for term in terms:
+                    assert term in guidance, (tool_id, term)
+                (action,) = discovery.cited_answer(
+                    AskAnswer(answer=f"[[{key}]]")
+                ).references
+                assert action.id == tool_id
+                assert action.version == details.get("version")
 
     asyncio.run(exercise())

@@ -11,6 +11,7 @@ import { drawingSelectionTarget } from "./annotations/selection.js";
 import { annotationSummaryPolygons, filterAnnotationPolygons } from "./annotations/summary-area.js";
 import { SpatialFilterViews } from "./vector/spatial-filter.js";
 import { VectorSelectionOverlay } from "./vector/selection-overlay.js";
+import { MapToolDirectory } from "./map-tool-directory.js";
 import { MapInteractionTools } from "./map-interaction-tools.js";
 import { PointInspectionView } from "./point-inspection-view.js";
 import { comparisonLabels } from "./comparison-labels.js";
@@ -1300,6 +1301,7 @@ async function initializeCatalog(
         mapLayerEditing = editing;
         document.querySelector("main").classList.toggle("is-editing-map-layer", editing);
         mapInteractionTools?.setEditing(editing);
+        askPanel?.refreshSharing();
         onLayoutChange();
     }
     polygonGeometryEditor = new PolygonGeometryEditor({leaflet: L, map: leafletMap,
@@ -2218,7 +2220,6 @@ async function initializeCatalog(
         applyVisitorControls: settings => {
             catalogPaneControls.close();
             visitorAvailability = resolveVisitorControls(settings);
-            askPanel?.refreshDatasets();
             document.querySelector("#open-ask-eolab").hidden = !visitorAvailability.workspacePanels;
             if (!visitorAvailability.workspacePanels) askWindow?.close();
             updateHeatAvailability();
@@ -2244,6 +2245,7 @@ async function initializeCatalog(
             const { rasterValues, histogramBox } = visitorAvailability;
             rasterVisualization.setMapInspectionAvailability({ rasterValues, histogramBox });
             mapInteractionTools?.setAvailability(visitorAvailability);
+            askPanel?.refreshDatasets();
             rasterSeries.setSamplingAvailability(visitorAvailability);
             histogramAreaPicker.setActive(histogramHeaders.has(activeSamplingTool) && histogramBox);
             updateSamplingControls();
@@ -3425,7 +3427,56 @@ async function initializeCatalog(
         void keySettings.refresh();
         return refreshAfterKeyChange(forgotten);
     });
+    const mapTools = new MapToolDirectory(document.querySelector("#workspace-tool-actions"),
+        () => visitorAvailability.workspacePanels && !heatMap.active && !mapLayerEditing);
+
+    /** Enter a map mode or focus its command in Tools without starting a calculation.
+     * @param {string} id Tool directory identifier.
+     * @param {string} title Command name for messages if the workspace has changed.
+     * @param {()=>void} onOpen Move the referring window out of the way on success.
+     * @returns {void}
+     * @throws {Error} Editing, current permissions or missing inputs prevent the handoff.
+     */
+    function followMapTool(id, title, onOpen) {
+        if (mapLayerEditing) {
+            const editingTarget = drawingEditing ? "the drawing" : "the layer";
+            throw new Error(`Finish editing ${editingTarget} before opening ${title}.`);
+        }
+        const command = mapTools.command(id);
+        if (!command) throw new Error(`${title} is unavailable on this map.`);
+        const {taskMode: mode, toolInput} = command.dataset;
+        if (mode) {
+            if (mode === "lasso" && !retainedVectorInspectionTargets().length) {
+                throw new Error("Add a vector layer or drawing to use Lasso features.");
+            }
+            if (!mapInteractionTools.requestMode(mode)) throw new Error(`${title} is unavailable on this map.`);
+            if (mode === "lasso") {
+                onOpen();
+                document.querySelector("#lasso-layer").focus();
+                return;
+            }
+            const active = mapInspection.activeTool;
+            if (mode === "pixel" ? active !== "point" : !histogramHeaders.has(active)) {
+                throw new Error(`${title} is unavailable on this map.`);
+            }
+            onOpen();
+            mapInteractionTools.focusInspection(mode, active === "histogram" && !histogramAreaPicker.usesPolygons);
+            return;
+        }
+        if (toolInput === "numeric-vector" && !getModelVectorSources().some(source => source.numericFields.length)) {
+            throw new Error(`Add a vector layer with a numeric field to use ${title}.`);
+        }
+        if (toolInput === "raster" || toolInput === "raster-or-time") {
+            const layers = analysisLayers(mapLayerController.snapshots()).filter(layer => layer.visible);
+            const raster = layers.some(layer => layer.capabilities?.calculations && layer.source && !layer.analysisRestriction);
+            const temporal = toolInput === "raster-or-time" && temporalDatasets(layers).some(item => !item.analysisRestriction);
+            if (!raster && !temporal) throw new Error(`Show a raster you can analyze to use ${title}.`);
+        }
+        mapInspection.showToolActions("#" + CSS.escape(command.id));
+        onOpen();
+    }
     askPanel = initializeAskPanel(document, {
+        mapTools,
         unlock: openKeyDialog,
         workspace: () => {
             const bounds = leafletMap.getBounds();
@@ -3433,8 +3484,7 @@ async function initializeCatalog(
             return {
                 layers: mapLayerController.snapshots().filter(layer => layer.visible).slice(0, 30).map(layer => layer.label.slice(0, 200)),
                 area: askSelectionLabel ?? "Visible map area (west, south, east, north) " + extent.join(", "),
-                catalog: catalogAvailable(), histogram: visitorAvailability.histogramBox,
-                inspect_point: visitorAvailability.rasterValues || visitorAvailability.featurePicking,
+                catalog: catalogAvailable(), map_tool_ids: mapTools.availableIds(),
                 run_models: visitorAvailability.runModels, model_ids: visitorAvailability.allowedModelIds,
             };
         },
@@ -3472,18 +3522,8 @@ async function initializeCatalog(
                 await models.openRecipeVersion(ref.id, ref.version);
                 return;
             }
-            const mode = ref.kind === "browser" && {point:"pixel","histogram-placement":"box"}[ref.id];
-            if (mode && mapInteractionTools.requestMode(mode)) {
-                const active = mapInspection.activeTool;
-                if (mode === "pixel" ? active === "point" : histogramHeaders.has(active)) {
-                    askWindow.minimizeForMap(button);
-                    mapInteractionTools.focusInspection(mode, active === "histogram" && !histogramAreaPicker.usesPolygons);
-                    return;
-                }
-            }
-            if (mode && mapLayerEditing) {
-                const editingTarget = drawingEditing ? "the drawing" : "the layer";
-                throw new Error(`Finish editing ${editingTarget} before opening ${ref.title}.`);
+            if (ref.kind === "browser") {
+                return followMapTool(ref.id, ref.title, () => askWindow.minimizeForMap(button));
             }
             throw new Error("This recommendation is unavailable on this map.");
         },

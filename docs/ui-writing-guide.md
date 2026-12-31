@@ -141,8 +141,9 @@ Name the task first. Use a short description to explain the gesture, area
 or question. **Open** alone is ambiguous when a person could view a result,
 resume editing or activate a tool. Use **View result** for inspection,
 **Resume tool setup** for editing and **Resume sampling** when the next map
-gesture will sample again. Use **Esc to pan** only when that is the next
-effect of Esc.
+gesture will sample again. Show the available keys beside their tools in
+the toolbar. Use **backtick** in prose for the Pan map key and **Esc** for
+cancellation or dismissal.
 
 | Tool | Description |
 | --- | --- |
@@ -455,7 +456,7 @@ the following before publishing.
   repeated controls, as in **Edit filter** and **Edit filter for Rainfall**.
   Give icon buttons an action such as **Close AskEO**. Explain the
   effect of a shortcut when it matters. For example, with **Lasso features**
-  waiting for the next stroke and focus on the map, **Esc** returns to
+  waiting for the next stroke and focus on the map, **backtick** returns to
   **Pan map** and keeps the last completed selection.
 - Do the result, chart, table and downloaded file agree on names, units,
   dates and which data they include?

@@ -21,11 +21,12 @@ from shapely.geometry import shape
 
 from eolab_app.bounded_vector import (
     PolygonRasterizer,
+    native_polygon_features,
     pixels_inside_area,
     polygon_features,
     selection_summary,
+    wgs84_bbox_for_grid,
 )
-from eolab_app.bounded_vector import native_bbox_for_grid
 from eolab_app.catalog_selection import (
     ResolvedCatalogSelection,
     SelectionUnavailableError,
@@ -114,7 +115,7 @@ def _check_large_selection_numeric_consumers(tmp_path: Path) -> None:
     from eolab_app.raster.models import CatalogRasterRequest
     from eolab_app.raster.source_identity import RasterSourceIdentity
     from eolab_app.raster.statistics import read_raster_statistics
-    from eolab_app.raster.paired_statistics import read_raster_paired_statistics
+    from eolab_app.raster import paired_statistics
     from eolab_app.sampling_area import CatalogSelectionSamplingArea
     from raster_aggregate_support import make_spec
     from raster_source_support import SOURCE
@@ -160,34 +161,18 @@ def _check_large_selection_numeric_consumers(tmp_path: Path) -> None:
     counts = np.bincount((expected.astype(int) - expected.min()) // width)
     assert single.histogram.integer_bin_width == width
     assert single.histogram.counts == counts.tolist()
-    paired = read_raster_paired_statistics(path, path, None, catalog_selection=area)
-    import eolab_app.raster.paired_statistics as paired_reader
-
-    def complete_geometry_mask(
-        dataset: rasterio.io.DatasetReader, *unused: object
-    ) -> object:
-        """Return the complete-geometry mask on the same paired reference grid.
-
-        Args:
-            dataset: The existing paired reader's open reference source.
-            unused: Descriptor and cancellation arguments unused by the oracle.
-
-        Returns:
-            The complete precise projected polygon selection.
-        """
-        return selected_raster_area_for_wgs84_polygons(
-            dataset, tuple(geometries), 500000
-        )
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            paired_reader,
-            "selected_raster_area_for_catalog_selection",
-            complete_geometry_mask,
-        )
-        baseline_paired = read_raster_paired_statistics(
+    paired = paired_statistics.read_raster_paired_statistics(
+        path, path, None, catalog_selection=area
+    )
+    with patch.object(
+        paired_statistics,
+        "selected_raster_area_for_catalog_selection",
+        return_value=original,
+    ) as full_selection:
+        baseline_paired = paired_statistics.read_raster_paired_statistics(
             path, path, None, catalog_selection=area
         )
+    full_selection.assert_called_once()
     assert paired == baseline_paired
 
     native_area = AggregateArea(
@@ -269,30 +254,36 @@ def test_dateline_candidates_fall_back_without_losing_polygons(
     )
     xs, ys = transform("EPSG:4326", crs, [179, 180], [1, 0])
     affine = from_origin(xs[0], ys[0], xs[1] - xs[0], abs(ys[0] - ys[1]))
-    assert native_bbox_for_grid(resolved, crs, affine, (2, 2)) is None
+    bbox = wgs84_bbox_for_grid(crs, affine, (2, 2))
+    assert bbox is None
+    with native_polygon_features(resolved, bbox) as (_, features):
+        assert len(list(features)) == 2
 
 
-def test_geographic_query_uses_its_bounds_without_an_artificial_grid(
-    tmp_path: Path,
+@pytest.mark.parametrize("crs,expected", [("EPSG:4326", 1), ("EPSG:3857", 2)])
+def test_grid_query_preserves_boundary_features(
+    tmp_path: Path, crs: str, expected: int
 ) -> None:
-    """A vector query retains boundary features with only floating-point padding.
+    """Use padded bounds only for layers whose edges are in WGS84 degrees.
 
     Args:
-        tmp_path: Original WGS84 vector source.
+        tmp_path: Isolated vector source.
+        crs: Coordinate system of the original polygons.
+        expected: Candidate count after applying any safe spatial filter.
     """
-    from eolab_app.bounded_vector import native_bbox_for_wgs84_bounds
-
-    resolved = write_selection(tmp_path / "bounds.gpkg", [mapping(box(1, 2, 3, 4))])
-    bbox = native_bbox_for_wgs84_bounds(resolved, (1, 2, 3, 4))
+    polygons = [mapping(box(1, 2, 3, 4)), mapping(box(6, 7, 8, 9))]
+    resolved = write_selection(tmp_path / "bounds.gpkg", polygons, crs=crs)
+    bbox = wgs84_bbox_for_grid("EPSG:4326", from_origin(1.5, 3.5, 0.5, 0.5), (2, 2))
     assert bbox == (
         math.nextafter(1, -math.inf),
         math.nextafter(2, -math.inf),
         math.nextafter(3, math.inf),
         math.nextafter(4, math.inf),
     )
-    with polygon_features(resolved, bbox) as features:
-        assert len(list(features)) == 1
-    assert native_bbox_for_wgs84_bounds(resolved, (-181, 2, -179, 4)) is None
+    with native_polygon_features(resolved, bbox) as (_, features):
+        assert len(list(features)) == expected
+    outside = from_origin(-180.5, 3.5, 0.5, 0.5)
+    assert wgs84_bbox_for_grid("EPSG:4326", outside, (2, 2)) is None
 
 
 def test_cancelled_selection_stops_the_original_source_stream(tmp_path: Path) -> None:

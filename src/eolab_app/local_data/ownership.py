@@ -12,6 +12,10 @@ import json
 import os
 import re
 import stat
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -50,13 +54,13 @@ def claim(root: Path, key: str, owner: UUID) -> Path:
 def record_copy(
     root: Path, key: str, owner: UUID, files: dict[Path, str | None]
 ) -> None:
-    """Record only files this worker just published, never discovered neighbors.
+    """Record the published files with their verified shared object keys.
 
     Args:
         root: Dedicated managed volume under the writer lock.
         key: Version being published.
         owner: Deployment that completed this transfer.
-        files: Final file paths mapped to the object keys this transfer created.
+        files: Published paths mapped to newly created or verified object keys.
 
     Raises:
         OSError: An exact local file identity cannot be recorded.
@@ -72,6 +76,39 @@ def record_copy(
     with temporary.open("x", encoding="utf-8") as stream:
         json.dump(members, stream)
     temporary.replace(directory / "files.json")
+
+
+def verified_objects(
+    root: Path, key: str, reused: dict[str, os.stat_result]
+) -> set[str]:
+    """Identify reused hard links with a worker receipt before evicting any copy.
+
+    A repair normally finds all keys in its own receipt. A new version may
+    reuse files from other publications, including one about to be evicted.
+
+    Args:
+        root: Shared volume protected by the writer lock.
+        key: Version being staged.
+        reused: Object keys and their file metadata at link time.
+
+    Returns:
+        Keys with a matching object name, device, inode and size. Unverified
+        objects cannot be deleted when their publication is released.
+    """
+    directory = receipt_directory(root, key)
+    previous = directory.parent.parent.glob("*/*/files.json")
+    verified = set()
+    for receipt in chain((directory / "files.json",), previous):
+        try:
+            for _, device, inode, size, shared in json.loads(_receipt(receipt.parent)):
+                info = reused.get(shared)
+                if info and (info.st_dev, info.st_ino, info.st_size) == (device, inode, size):
+                    verified.add(shared)
+                    if len(verified) == len(reused):
+                        return verified
+        except (OSError, RuntimeError, TypeError, ValueError):
+            continue
+    return verified
 
 
 def _receipt(directory: Path) -> bytes:
@@ -92,13 +129,17 @@ def _receipt(directory: Path) -> bytes:
     return path.read_bytes()
 
 
-def describe_copy(root: Path, key: str, owner: UUID) -> tuple[str, int, int]:
+def describe_copy(
+    root: Path, key: str, owner: UUID, *, shared_links: dict[str, tuple[int, int]] | None = None
+) -> tuple[str, int, int]:
     """Estimate recoverable space without counting other deployments' files.
 
     Args:
         root: Shared volume.
         key: Current version being reviewed.
         owner: Deployment requesting review.
+        shared_links: For a group eviction, collect each verified object's
+            publication link count and size. Ignore these if the receipt is invalid.
 
     Returns:
         Receipt digest, member count and reclaimable bytes. An empty digest
@@ -116,10 +157,26 @@ def describe_copy(root: Path, key: str, owner: UUID) -> tuple[str, int, int]:
             for name, device, inode, length, shared in members:
                 path = _member(root, key, name)
                 status = path.lstat()
-                if (status.st_dev, status.st_ino, status.st_size) != (device, inode, length):
+                if (
+                    not stat.S_ISREG(status.st_mode)
+                    or (status.st_dev, status.st_ino, status.st_size) != (device, inode, length)
+                    or (shared and not _KEY.fullmatch(shared))
+                ):
                     return "", 0, 0
-                if status.st_nlink == (2 if shared else 1):
+                if status.st_nlink == 1:
+                    # A previous removal may have unlinked the object before
+                    # losing write access to the remaining publication.
                     size += length
+                elif shared:
+                    obj = root / "objects" / shared[:2] / shared
+                    if obj.resolve() != obj or not obj.samefile(path):
+                        continue
+                    if status.st_nlink == 2:
+                        size += length
+                    elif shared_links is not None:
+                        # One link is the worker's object. Any other link
+                        # outside the plan, including staging, keeps it alive.
+                        shared_links[shared] = (status.st_nlink - 1, length)
         return hashlib.sha256(data).hexdigest(), len(members), size
     except (OSError, RuntimeError, TypeError, ValueError):
         return "", 0, 0
@@ -152,26 +209,20 @@ def _member(root: Path, key: str, name: str) -> Path:
     return path
 
 
-def release_copy(root: Path, key: str, owner: UUID, receipt: str) -> CopyTotals | None:
-    """Release one deployment's interest, unlinking only its last verified copy.
-
-    Caller holds the shared writer lock. The nonblocking per-version lock keeps
-    active native readers and streaming responses intact. Partial attempts resume
-    from the original receipt, which is removed last.
+@contextmanager
+def lock_copy(root: Path, key: str) -> Iterator["LockedCopy | None"]:
+    """Exclude readers while deciding whether to release one managed copy.
 
     Args:
-        root: Shared managed volume.
-        key: Digest of a retired version.
-        owner: Deployment that retired it.
-        receipt: Digest bound to the reviewed list of local members.
+        root: Local volume protected by the shared writer lock.
+        key: Catalog version digest.
 
-    Returns:
-        Actual counts removed or None when retained for another deployment.
+    Yields:
+        A copy locked until the context exits, or None if already removed.
 
     Raises:
         BlockingIOError: A reader still needs this publication.
-        OSError: The receipt or local ownership changed or deletion failed.
-        ValueError: An invalid receipt cannot be decoded.
+        OSError: The receipt directory cannot be locked safely.
     """
     import fcntl
 
@@ -183,9 +234,45 @@ def release_copy(root: Path, key: str, owner: UUID, receipt: str) -> CopyTotals 
     try:
         descriptor = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     except FileNotFoundError:
-        return CopyTotals(0, 0)
+        yield None
+        return
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield LockedCopy(root, key)
+    finally:
+        os.close(descriptor)
+
+
+@dataclass(frozen=True)
+class LockedCopy:
+    """An exclusively locked publication that may be released within its context.
+
+    Attributes:
+        root: Shared managed volume.
+        key: Catalog version protected by the receipt lock.
+    """
+
+    root: Path
+    key: str
+
+    def release(self, owner: UUID, receipt: str) -> CopyTotals | None:
+        """Release a claim and unlink only the last owner's verified files.
+
+        The receipt is removed last so an interrupted removal can resume.
+
+        Args:
+            owner: Deployment giving up its claim.
+            receipt: Digest of the exact local file list approved for removal.
+
+        Returns:
+            Actual counts removed or None if another deployment keeps the copy.
+
+        Raises:
+            OSError: The receipt or file ownership changed or deletion failed.
+            ValueError: The receipt cannot be decoded.
+        """
+        root, key = self.root, self.key
+        directory = receipt_directory(root, key)
         marker = directory / owner.hex
         names = {entry.name for entry in directory.iterdir()}
         if owner.hex not in names:
@@ -239,5 +326,3 @@ def release_copy(root: Path, key: str, owner: UUID, receipt: str) -> CopyTotals 
         (directory / "files.json").unlink()
         directory.rmdir()
         return CopyTotals(count, freed)
-    finally:
-        os.close(descriptor)

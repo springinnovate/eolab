@@ -16,6 +16,8 @@ from unittest.mock import AsyncMock
 import httpx2
 import pytest
 
+from eolab_app.map_tools import MAP_TOOLS
+from eolab_app.tool_directory import ToolDirectory
 from eolab_app.ask import (
     AskAdviser,
     AskAnswer,
@@ -264,13 +266,13 @@ async def run_inventory(
         }
         return httpx2.Response(200, content=f"data: {json.dumps(event)}\n\n")
 
-    workspace = AskWorkspace(run_models=False, histogram=False, inspect_point=False)
+    workspace = AskWorkspace(run_models=False, map_tool_ids=[])
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(transport)) as client:
         discovery = AskDiscovery(
             workspace,
             client,
             "http://catalog",
-            AsyncMock(),
+            ToolDirectory(AsyncMock(), map_tools=MAP_TOOLS),
             AskUploadPolicy(7, 10, 10, 1, 10),
             context_tokens=context_tokens,
         )
@@ -410,7 +412,7 @@ def test_wildfire_counts() -> None:
                 AskWorkspace(),
                 client,
                 "http://catalog",
-                AsyncMock(),
+                ToolDirectory(AsyncMock(), map_tools=MAP_TOOLS),
                 AskUploadPolicy(7, 10, 10, 1, 10),
             )
             for query, expected in ((["fire", "burn"], 6), ("fire", 4), ("burn", 3)):
