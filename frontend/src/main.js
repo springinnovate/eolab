@@ -789,7 +789,7 @@ async function initializeCatalog(
     /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
     let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
-        formatNames: names => comparisonLabels(names).map(label => label.text),
+        formatNames: comparisonLabels,
         onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
             mapInteractionTools?.followCurrentLayer(layer.key);

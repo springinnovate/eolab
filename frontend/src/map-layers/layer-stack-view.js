@@ -182,13 +182,14 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
-     * @param {(names:string[])=>string[]} [options.formatNames] Short captions in layer order, for display only.
+     * @param {(names:string[])=>{text:string,context:string}[]} [options.formatNames] Captions and shared headings in layer order, for display only.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
     constructor(documentContext = globalThis.document, {
-        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails, formatNames = names => names,
+        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails,
+        formatNames = names => names.map(text => ({text, context: ""})),
     } = {}) {
         this.allowRemoval = allowRemoval;
         this.formatNames = formatNames;
@@ -223,7 +224,7 @@ export class MapLayerStackView {
         };
         this.search?.addEventListener("input", this.filterRows);
         this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
-        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
+        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string,context?:HTMLElement}>} */
         this.layerRows = new Map();
         /** @type {string|null} Copy whose details or source are visible. */
         this.inspectedLayerKey = null;
@@ -546,6 +547,7 @@ export class MapLayerStackView {
      * Details and legends retain expansion; focus returns to the visible legend control when
      * its Legend button has been replaced by the full graphic.
      * Keep the active brush target stationary and focusable even when a paste is unavailable.
+     * After replacing the entire stack, use its active layer when it matches the filter.
      *
      * @param {MapLayerStackSnapshot[]} layers Owner-supplied layer snapshots and retained controls.
      * @param {string|null} activeKey Active layer key.
@@ -579,13 +581,12 @@ export class MapLayerStackView {
             const previous = this.layers.findIndex(layer => layer.key === this.currentLayerKey);
             const listed = new Set(layers.filter(layer => this.#matchesList(layer)).map(layer => layer.key));
             const nearest = [...this.layers.slice(previous + 1), ...this.layers.slice(0, previous).reverse()];
-            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? null;
+            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? (listed.has(activeKey) ? activeKey : null);
         } else if (this.currentLayerKey === null && !this.layers.length) {
             this.currentLayerKey = activeKey;
         }
         this.layers = layers;
         this.activeKey = activeKey;
-        this.#showCurrentLegend();
         if (this.renameEditor && !retainedKeys.has(this.renameEditor.key)) this.renameEditor = null;
         for (const key of this.legends.keys()) {
             if (!retainedKeys.has(key)) this.legends.delete(key);
@@ -622,8 +623,18 @@ export class MapLayerStackView {
             layers.length,
             activeKey,
             focusTargets,
-            repeated.has(layer.label), captions[index]
+            repeated.has(layer.label), layer.group ? layer.label : captions[index].text
         ));
+        rows.forEach((row, index) => {
+            const layer = layers[index], caption = captions[index];
+            if (layer.group || !caption.context) return;
+            const heading = this.documentContext.createElement("strong");
+            heading.className = "map-layer-context";
+            heading.textContent = caption.context;
+            row.prepend(heading);
+            this.layerRows.get(layer.key).context = heading;
+        });
+        this.#showCurrentLegend();
         const display = rows.map((row, index) => ({ row, layer: layers[index], groupId: layers[index].group?.id }));
         for (const [removal, card] of this.removalCards) {
             display.splice(removal.cardIndex, 0, { row: card.row, layer: null, groupId: card.groupId });
@@ -1162,16 +1173,23 @@ export class MapLayerStackView {
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
     }
 
-    /** Filter the displayed rows without modifying map visibility or sample membership.
+    /** Keep shared wording on the first matching row without modifying map visibility or sample membership.
      * @return {void}
      */
     #filterRows() {
         const listed = new Set();
+        let previousContext = "";
         for (const layer of this.layers) {
-            const row = this.layerRows.get(layer.key).row;
+            const {row, context} = this.layerRows.get(layer.key);
             row.hidden = !this.#matchesList(layer);
             if (row.hidden && this.details.get(layer.key)?.expanded) this.#toggleDetails(layer.key, false);
-            if (!row.hidden) listed.add(layer.key);
+            if (row.hidden) continue;
+            listed.add(layer.key);
+            if (context) {
+                context.hidden = context.textContent === previousContext;
+                row.classList.toggle("has-group-heading", !context.hidden);
+            }
+            previousContext = context?.textContent ?? "";
         }
         for (const key of this.selectedKeys) {
             if (!listed.has(key)) this.selectedKeys.delete(key);
@@ -1345,9 +1363,10 @@ export class MapLayerStackView {
             this.legendTitle.textContent = "";
             return;
         }
-        const unit = layer.valueUnit && !layer.label.includes("(" + layer.valueUnit + ")") ? " (" + layer.valueUnit + ")" : "";
-        this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + layer.label + unit;
-        this.legendTitle.title = this.legendTitle.textContent;
+        const unit = layer.valueUnit ? "(" + layer.valueUnit + ")" : "";
+        const name = this.details.get(layer.key).name.textContent;
+        this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + name + (name.includes(unit) ? "" : " " + unit);
+        this.legendTitle.title = layer.label + (layer.label.includes(unit) ? "" : " " + unit);
         const opacity = layer.effectiveOpacity ?? layer.opacity;
         this.legendKey.replaceChildren(buildLegendContents(this.documentContext, layer.legend, opacity, true));
         this.legendStyle.hidden = layer.styleEditingEnabled === false;

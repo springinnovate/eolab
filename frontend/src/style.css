@@ -1573,6 +1573,11 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .map-layer-group-name:focus { white-space: normal; overflow-wrap: anywhere; }
 .map-layer-group-heading button { display: block; margin-top: 4px; padding: 2px 0; border: 0; background: transparent; font: inherit; font-weight: 400; text-align: left; }
 .raster-layer-row.has-group-heading .map-layer-drag-handle { grid-row: 2; }
+.map-layer-context, #point-raster-results .point-reading-context {
+  grid-column: 1 / -1; grid-row: 1; justify-content: start;
+  background: var(--surface-3); color: var(--text-2); padding: 4px 6px;
+  font: 500 12px/16px var(--font-sans); overflow-wrap: anywhere;
+}
 
 .layer-remove-action, .catalog-map-actions .secondary-button:not(.catalog-add-action)[id="toggle-catalog-layer"] { color: var(--status-danger); }
 .map-layer-title {
@@ -8549,7 +8554,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
    pinned Catalog and the right-hand placement retain their own layouts. */
 @media (min-width: 900px) {
   #app[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace, .is-editing-vector-geometry):has(> #catalog-item-inspector[hidden]):has(> #map-inspection[data-active-tool="raster-series"]:not([data-detail="true"]) #raster-series:not(.series-side)) {
-    --inspection-sheet-height: min(54dvh, 490px);
+    --inspection-sheet-height: min(54dvh, clamp(324px, 45dvh, 390px));
     --right-edge: 0px;
     --inspection-space: 0px;
     --map-frame-bottom: calc(var(--status-height) + var(--inspection-sheet-height));

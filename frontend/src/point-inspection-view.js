@@ -207,7 +207,7 @@ export class PointInspectionView {
         this.featureStatus.textContent = hasFeatureLayers ? "Looking for features…" : "No visible feature layers.";
     }
 
-    /** Display a progressive original-raster read only at its own clicked point.
+    /** Display readings at their clicked point, retaining shared projection details above compact measurements.
      * @param {Readonly<import("./raster/categorical-presentation.js").RasterPixelPresentationSnapshot>|null} snapshot Prepared raster readouts and individual outcomes.
      * @return {void}
      */
@@ -243,11 +243,17 @@ export class PointInspectionView {
                     i = end - 1;
                     continue;
                 }
+                if (!caption.parts.length) {
+                    const heading = this.document.createElement("li");
+                    heading.className = "point-reading-context";
+                    heading.textContent = caption.context;
+                    rows.push(heading);
+                }
             }
             const row = this.document.createElement("li"), label = this.document.createElement("span"), value = this.document.createElement("strong");
             label.className = "point-source-label";
             value.className = "point-result-value";
-            label.textContent = compact && !caption.context ? caption.text : sample.label;
+            label.textContent = compact && !caption.parts.length ? caption.text : sample.label;
             if (label.textContent !== sample.label) label.title = sample.label;
             if (samples.length === 1 && sample.numberText !== undefined) {
                 const number = this.document.createElement("span");

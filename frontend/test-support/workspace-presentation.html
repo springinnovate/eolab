@@ -42,6 +42,7 @@
     import { HeatMapView, observeHeatMapViewport } from "../src/heat-map/heat-map-view.js";
     import "../src/heat-map/heat-map.css";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
+    import { comparisonLabels } from "../src/comparison-labels.js";
     import { RasterAppearanceControlsView } from "../src/raster/appearance-controls-view.js";
     import { MapLayerStyleEditor } from "../src/map-layers/style-editor.js";
     import { ModelsController } from "../src/models/controller.js";
@@ -2057,7 +2058,7 @@
       const layout = new EomapLayoutController({documentContext: document, invalidateMapSize() {}});
       layout.setControlPanelCollapsed(false);
       const by = id => document.getElementById(id);
-      const view = new MapLayerStackView(document);
+      const view = new MapLayerStackView(document, {formatNames: comparisonLabels});
       const layers = Array.from({length: 36}, (_, i) => ({
         key: "rain-" + i, label: "Rainfall " + (i + 1), valueUnit: "mm", datasetKind: "raster",
         item: {collection: "rainfall", id: String(i)}, visible: true, opacity: 1,
@@ -2109,6 +2110,18 @@
       toggleButton.click();
       check(by("current-layer-key").checkVisibility() && view.currentLayerKey === layers[1].key,
         "Closing the chosen keys must restore the current copy");
+      const scenarios = ["SSP2-4.5", "SSP5-8.5"];
+      const floodLayers = [10, 30, 100].flatMap(period => scenarios.map(scenario => ({
+        ...layers[0], key: period + scenario, valueUnit: "yr",
+        label: `Projected return period of the historical ${period}-year river flood, 2071–2100 (${scenario})`,
+      })));
+      view.render(floodLayers, floodLayers[0].key);
+      const first = by("raster-layer-list").firstElementChild;
+      const heading = first.querySelector(".map-layer-context");
+      const firstName = first.querySelector(".raster-layer-name");
+      check(heading.innerText.includes("2071–2100") && heading.getBoundingClientRect().bottom <= firstName.getBoundingClientRect().top &&
+        firstName.innerText === "10-year · SSP2-4.5" && by("current-layer-title").innerText === "10-year · SSP2-4.5 (yr)",
+        "A shared period must fit above the first layer and the current key must keep the scenario and unit");
       return visible + " complete rows above the legend";
     }
 

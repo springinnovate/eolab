@@ -3,7 +3,7 @@
 /**
  * @typedef {Object} ComparisonLabel
  * @property {string} text Distinguishing text, or the unmodified label.
- * @property {string} context Shared wording with gaps for the differing words.
+ * @property {string} context Common wording with gaps or the projection details after a title separator.
  * @property {string[]} parts Differing words in their original order.
  */
 
@@ -33,15 +33,17 @@ export function comparisonLabels(labels) {
         for (const {index, words} of family) {
             const parts = slots.map(i => words[i].replace(/^\((.+)\)$/, "$1"));
             const text = parts.length === 1 ? parts[0] + " · " + labels[index] : parts.join(" · ");
-            captions[index] = {text, context, parts};
+            captions[index] = {text, context: parts.length === 1 ? "" : context, parts};
         }
     }
     // Catalog titles often separate the measurement from its projection details.
     const names = new Set(labels);
     const counts = new Map();
     for (const caption of captions) {
-        if (!caption.context && caption.text.length > 48 && caption.text.includes(" — ")) {
-            caption.text = caption.text.split(" — ")[0] + "…";
+        if (!caption.parts.length && caption.text.length > 48 && caption.text.includes(" — ")) {
+            const separator = caption.text.indexOf(" — ");
+            caption.context = caption.text.slice(separator + 3);
+            caption.text = caption.text.slice(0, separator);
         }
         counts.set(caption.text, (counts.get(caption.text) ?? 0) + 1);
     }

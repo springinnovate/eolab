@@ -22,6 +22,15 @@ test("point comparison matches each value to both label differences and offers e
     precision.click();
     assert.deepEqual(results.children.map(row => row.children.map(cell => cell.textContent)),
         samples.map(sample => [sample.label, sample.displayValue]));
+    precision.click();
+    const projection = "Projected SSP2-4.5 20-Year Average, 2081–2100 (CMIP6)";
+    const climate = ["Dangerous heat", "Hottest day"].map((name, i) =>
+        ({...samples[i], label: name + " — " + projection, unit: "°C", displayValue: samples[i].numberText + " °C"}));
+    page.setRasterSample({position: {longitude: 2, latitude: 3}, samples: climate});
+    assert.equal(results.children[0].textContent, projection);
+    assert.deepEqual(results.children.slice(1).map(row => row.children[0].textContent), ["Dangerous heat", "Hottest day"]);
+    precision.click();
+    assert.deepEqual(results.children.map(row => row.children[0].textContent), climate.map(sample => sample.label));
     page.clear();
     precision.click();
     assert.deepEqual(results.children, []);

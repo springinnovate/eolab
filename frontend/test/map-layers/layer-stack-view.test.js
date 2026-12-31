@@ -926,13 +926,17 @@ test("layer sources stay visible independently of names, view keys and map visib
 
 test("repeated map names lead with their differences and keep full command targets", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc, {
-    formatNames: names => comparisonLabels(names).map(label => label.text),
+    formatNames: comparisonLabels,
   });
   const layers = LAYERS.map((layer, index) => ({...layer,
     label: `Projected return period of the historical ${index === 2 ? 30 : 10}-year river flood, 2071–2100 (${index === 0 ? "A" : "B"})`}));
   view.render(layers, layers[0].key);
   const rows = doc.querySelector("#raster-layer-list").children;
   assert.deepEqual(rows.map(row => actionControl(row, "name").textContent), ["10-year · A", "10-year · B", "30-year · B"]);
+  const context = row => elementsByClass(row, "map-layer-context").find(label => !label.hidden)?.textContent;
+  assert.match(context(rows[0]) ?? "", /river flood, 2071–2100/);
+  assert.equal(context(rows[1]), undefined);
+  assert.match(doc.querySelector("#current-layer-title").textContent, /^10-year · A/);
   assert.equal(actionControl(rows[1], "name").getAttribute("aria-label"), `Make ${layers[1].label} current`);
   actionControl(rows[1], "details").dispatchEvent(new Event("click"));
   const panel = elementsByClass(rows[1], "map-layer-details")[0];
@@ -949,6 +953,11 @@ test("repeated map names lead with their differences and keep full command targe
   search.value = "10-year · B";
   search.dispatchEvent(new Event("input"));
   assert.deepEqual(rows.map(row => row.hidden), [true, false, true]);
+  assert.match(context(rows[1]), /river flood, 2071–2100/);
+  search.value = "";
+  view.render(layers.map(layer => ({...layer, valueUnit: "yr", label: layer.label.replace("flood,", "flood (yr),")})), layers[0].key);
+  assert.equal(doc.querySelector("#current-layer-title").textContent, "10-year · A (yr)");
+  assert.equal(doc.querySelector("#current-layer-title").title, layers[0].label.replace("flood,", "flood (yr),"));
   const custom = ["Annual temperature during  season in Brazil", "Annual temperature during wet season in Brazil"];
   assert.deepEqual(comparisonLabels(custom).map(label => label.text), custom);
 });
@@ -1929,6 +1938,8 @@ test("the docked legend follows the current copy and keeps style and opacity on 
   edit.dispatchEvent(new Event("click"));
   slider.dispatchEvent(new Event("input"));
   assert.deepEqual(changes, ["b", ["b", 0.37]]);
+  view.render([{...b, key: "replacement"}], "replacement");
+  assert.equal(title.textContent, "Hidden · Projected (°C)");
   view.render([], null);
   assert.equal(doc.querySelector("#current-layer-legend").hidden, true);
 });
