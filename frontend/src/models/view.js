@@ -1102,7 +1102,7 @@ export class ModelsView {
         return names;
     }
 
-    /** Show the current query and matching tools in library order. Preserve the caret
+    /** Count matches against the available tools and show them in library order. Preserve the caret
      * while typing, collapsed topics outside search and focus on equivalent results.
      * @param {Object[]} library Recipes offered by the controller.
      * @param {string} query Current search text.
@@ -1119,15 +1119,17 @@ export class ModelsView {
             extra.section.hidden = !showExtra;
             if (showExtra && search) extra.section.open = true;
         }
+        const available = library.length + Number(Boolean(extra && !selectionOnly));
         if (library === this.pickerLibrary && search === this.pickerSearch &&
-            openModel === this.pickerOpenModel && showExtra === this.pickerExtra) return;
+            openModel === this.pickerOpenModel && showExtra === this.pickerExtra && available === this.pickerCount) return;
+        this.pickerCount = available;
         this.pickerOpenModel = openModel;
         this.pickerExtra = showExtra;
         if (search !== this.pickerSearch) this.elements.panel.scrollTop = 0;
         this.pickerLibrary = library;
         this.pickerSearch = search;
         const groups = groupToolChoices(library, search);
-        const signature = JSON.stringify([search, showExtra, selectionOnly, openModel?.id, openModel?.version, ...groups]);
+        const signature = JSON.stringify([search, showExtra, available, selectionOnly, openModel?.id, openModel?.version, ...groups]);
         if (signature === this.librarySignature) return;
         this.librarySignature = signature;
         this.topicVisibility ??= new Map();
@@ -1165,7 +1167,8 @@ export class ModelsView {
             sections.push(section);
         }
         this.elements["library-items"].replaceChildren(...sections);
-        this.elements["library-count"].textContent = count + (count === 1 ? " tool" : " tools");
+        this.elements["library-count"].textContent =
+            (search ? count + " of " : "") + available + (available === 1 ? " tool" : " tools");
     }
 
     /** Present the selected Data tools page and keep the match count in the library.

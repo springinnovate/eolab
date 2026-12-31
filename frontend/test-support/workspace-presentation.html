@@ -1429,6 +1429,10 @@
       check(choices.children.length === 4 && value.valueAsNumber === 400 && color.value === "#95c1bd" &&
         document.activeElement === value, "A new stop must select the interpolated value and color for editing");
       const marker = sheet.querySelector('#raster-stop-markers [aria-pressed="true"]');
+      check(rect(marker).top >= rect(ramp).bottom - 1 && rect(marker).bottom <= rect(sheet.querySelector(".raster-legend-labels")).top + 1 &&
+        getComputedStyle(marker, "::before").clipPath.startsWith("polygon") &&
+        rect(marker).width >= 24 && rect(marker).height >= 24,
+        "Pointed handles must sit below the clickable gradient, above the scale and keep their hit area");
       check(Math.abs(rect(marker).left + rect(marker).width / 2 - rect(ramp).left - rect(ramp).width / 6) < 2,
         "The new marker must sit one sixth of the way along the ramp");
       choices.children[1].querySelector(".sheet-action").click();
@@ -2658,7 +2662,6 @@
       const timelineOnly = new URLSearchParams(location.search).has("timeline");
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = [[1280, 720], [320, 690], [390, 844]];
-      if (new URLSearchParams(location.search).has("style-tools")) viewports.push([960, 600]);
       if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700]);
       if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
@@ -2668,6 +2671,7 @@
         viewports.push([900, 700, 48], [1024, 602, 48]);
         for (const count of [48, 100]) viewports.push([1366, 768, count], [1440, 900, count], [1920, 1080, count]);
       }
+      if (new URLSearchParams(location.search).has("style-tools")) viewports.push([960, 600]);
       for (const [width, height, count] of viewports) {
         const frame = document.createElement("iframe");
         frame.width = width;
