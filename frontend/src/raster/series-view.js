@@ -191,10 +191,34 @@ export class RasterSeriesView {
         show(this.control("choice-error"), !!text);
     }
 
-    /** Connect compact statistics, range markers and editing pages to the existing calculation owner.
+    /** Place Statistics beside the map unless the user chose the wider bottom dock.
+     * @param {boolean} below Use the space below the map on desktop.
+     * @return {void}
+     */
+    setDockBelow(below) {
+        this.root.classList.toggle("series-below", below);
+        this.control("dock-side").textContent = below ? "Dock right" : "Dock below map";
+    }
+
+    /** Bind dock placement, comparisons, range markers and editing pages without changing the sample.
      * @return {void}
      */
     bindComparison() {
+        const preference = "eolab.statistics.dock";
+        let storage;
+        try {
+            storage = this.document.defaultView.localStorage;
+            this.setDockBelow(storage?.getItem(preference) === "below");
+        } catch {
+            this.setDockBelow(false);
+        }
+        this.control("dock-side").addEventListener("click", () => {
+            const below = !this.root.classList.contains("series-below");
+            this.setDockBelow(below);
+            try {
+                storage?.setItem(preference, below ? "below" : "right");
+            } catch { /* Keep the chosen placement for this visit when storage is blocked. */ }
+        });
         this.control("precision").addEventListener("click", () => {
             this.fullPrecision = !this.fullPrecision;
             this.draw(this.snapshot);
@@ -247,7 +271,7 @@ export class RasterSeriesView {
         });
     }
 
-    /** Open the selected summary and reset the displayed markers only on an explicit area choice.
+    /** Open a sampling box as a table and reset range markers only on an explicit area choice.
      * @param {"point"|"selection"|"vector"} choice Selected sample area.
      * @return {void}
      */
@@ -260,7 +284,7 @@ export class RasterSeriesView {
         this.choiceError(error === "limit"
             ? "A range needs Minimum, Mean and Maximum. Use Edit statistics to make room for them." : "");
         if (!this.snapshot.temporal) {
-            this.valuesSelected = false;
+            this.valuesSelected = choice === "selection";
             this.plotSelected = false;
             this.fullPrecision = false;
             for (const marker of this.markers) marker.checked = true;
@@ -598,10 +622,11 @@ export class RasterSeriesView {
         const range = INTERVAL.map(key => state.statistics.find(s => s.preset === key));
         const hasRange = !timeRange && resultPositions > 0 && range.every(Boolean);
         const summary = (compact || hasRange) && !this.valuesSelected && !(compact && this.plotSelected);
-        const smallTable = (compact || hasRange) && this.valuesSelected && resultPositions <= 3 &&
+        const comparisonTable = (compact || hasRange) && this.valuesSelected &&
             (state.statistics.length > 1 || state.area.areaChoice === "point");
-        const matrix = smallTable && !this.fullPrecision;
-        show(this.control("precision"), smallTable && (this.fullPrecision || state.rows.some(row => row.rawValue?.length > 9)));
+        const matrix = comparisonTable && !this.fullPrecision;
+        show(this.control("precision"), comparisonTable && (resultPositions > 3 || this.fullPrecision ||
+            state.rows.some(row => row.rawValue?.length > 9)));
         setCaption(this.control("precision"), this.fullPrecision ? "Compact table" : "Full precision");
         const hidePlots = summary || this.valuesSelected || singleResult || !hasPlotValues;
         const preparingComparison = !hasPlotValues && !timeRange && state.busy &&

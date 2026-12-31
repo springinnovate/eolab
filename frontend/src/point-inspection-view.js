@@ -1,10 +1,26 @@
 /** Present raster values and browsable vector features for one map click. */
+import { comparisonLabels } from "./comparison-labels.js";
+
+/** @typedef {Readonly<import("./raster/categorical-presentation.js").RasterPixelPresentationSample>} Reading */
+/** @typedef {import("./comparison-labels.js").ComparisonLabel} Caption */
 
 /** @typedef {import("./vector/inspection-observation.js").VectorInspectionObservation} Observation */
 /** @typedef {Readonly<{lng:number,lat:number}>} Position */
 /** @typedef {{observation:Observation,index:number,count:number,title:string}} PointMatch A hit and its position within its own layer. */
 
 const PREVIEW_FIELDS = 4;
+
+/**
+ * Shorten long decimal readings without rounding small values to zero,
+ * converting integer text or abbreviating a category.
+ * @param {Reading} sample One original point result.
+ * @return {string} Display digits for a continuous value.
+ */
+function compactNumber(sample) {
+    if (Number.isInteger(sample.value) || sample.numberText.length <= 10) return sample.numberText;
+    return Math.abs(sample.value) < 0.01 ? String(Number(sample.value.toPrecision(4))) :
+        String(Number(sample.value.toFixed(3)));
+}
 
 /**
  * Give each match a stable layer-relative index for preview and analysis.
@@ -89,6 +105,13 @@ export class PointInspectionView {
         this.rasterGroup = get("point-raster-group");
         this.rasterStatus = get("point-raster-status");
         this.rasters = get("point-raster-results");
+        this.precision = get("point-full-values");
+        this.fullValues = false;
+        this.precision.addEventListener("click", () => {
+            if (!this.sample) return;
+            this.fullValues = !this.fullValues;
+            this.setRasterSample(this.sample);
+        });
         this.featureGroup = get("point-feature-group");
         this.featureStatus = get("point-feature-status");
         this.features = get("point-feature-results");
@@ -133,6 +156,8 @@ export class PointInspectionView {
 
     /** Release every result from the previous map or inspection permission. @return {void} */
     clear() {
+        this.sample = null;
+        this.precision.hidden = true;
         this.position = null;
         if (this.active) this.actions.setPin(null);
         this.instructions.hidden = false;
@@ -158,6 +183,8 @@ export class PointInspectionView {
      * @return {void}
      */
     begin(position, hasFeatureLayers) {
+        this.sample = null;
+        this.precision.hidden = true;
         this.position = Object.freeze({lng: position.lng, lat: position.lat});
         this.page.scrollTop = 0;
         this.instructions.hidden = true;
@@ -180,13 +207,14 @@ export class PointInspectionView {
         this.featureStatus.textContent = hasFeatureLayers ? "Looking for features…" : "No visible feature layers.";
     }
 
-    /** Display a progressive original-raster read only at its own clicked point.
+    /** Display readings at their clicked point, retaining shared projection details above compact measurements.
      * @param {Readonly<import("./raster/categorical-presentation.js").RasterPixelPresentationSnapshot>|null} snapshot Prepared raster readouts and individual outcomes.
      * @return {void}
      */
     setRasterSample(snapshot) {
         if (!this.rasterEnabled || !this.position) return;
         if (snapshot && (snapshot.position.longitude !== this.position.lng || snapshot.position.latitude !== this.position.lat)) return;
+        this.sample = snapshot;
         const samples = snapshot?.samples ?? [];
         const values = samples.filter(sample => sample.state === "value");
         const pending = samples.some(sample => sample.state === "loading");
@@ -198,11 +226,35 @@ export class PointInspectionView {
         this.rasters.classList.toggle("point-single-raster", samples.length === 1);
         this.rasterStatus.textContent = !samples.length ? "No raster values available at this point." :
             snapshot.omittedCount ? "Showing " + samples.length + " of " + (samples.length + snapshot.omittedCount) + " rasters." : "";
-        this.rasters.replaceChildren(...samples.map(sample => {
+        const captions = comparisonLabels(samples.map(sample => sample.label));
+        this.precision.hidden = samples.length < 2 || !samples.some((sample, index) =>
+            captions[index].text !== sample.label || sample.numberText && compactNumber(sample) !== sample.numberText);
+        this.precision.textContent = this.fullValues ? "Compact values" : "Full values";
+        const compact = !this.fullValues && samples.length > 1;
+        const rows = [];
+        for (let i = 0; i < samples.length; i++) {
+            const sample = samples[i], caption = captions[i];
+            if (compact && caption.context && caption.context !== captions[i - 1]?.context) {
+                let end = i + 1;
+                while (captions[end]?.context === caption.context) end++;
+                const grid = this.#comparison(samples.slice(i, end), captions.slice(i, end));
+                if (grid) {
+                    rows.push(grid);
+                    i = end - 1;
+                    continue;
+                }
+                if (!caption.parts.length) {
+                    const heading = this.document.createElement("li");
+                    heading.className = "point-reading-context";
+                    heading.textContent = caption.context;
+                    rows.push(heading);
+                }
+            }
             const row = this.document.createElement("li"), label = this.document.createElement("span"), value = this.document.createElement("strong");
             label.className = "point-source-label";
             value.className = "point-result-value";
-            label.textContent = sample.label;
+            label.textContent = compact && !caption.parts.length ? caption.text : sample.label;
+            if (label.textContent !== sample.label) label.title = sample.label;
             if (samples.length === 1 && sample.numberText !== undefined) {
                 const number = this.document.createElement("span");
                 number.className = "point-reading-number";
@@ -214,6 +266,9 @@ export class PointInspectionView {
                     unit.textContent = sample.unit;
                     value.append(" ", unit);
                 }
+            } else if (compact && sample.numberText !== undefined) {
+                value.textContent = [compactNumber(sample), sample.unit].filter(Boolean).join(" ");
+                value.title = sample.displayValue;
             } else if (sample.state === "value") {
                 value.textContent = sample.displayValue;
             } else {
@@ -231,8 +286,57 @@ export class PointInspectionView {
             } else {
                 row.append(label, value);
             }
-            return row;
-        }));
+            rows.push(row);
+        }
+        this.rasters.replaceChildren(...rows);
+    }
+
+    /**
+     * Compare a complete set of like-unit readings by two literal differences
+     * in their names. Sparse, mixed or repeated cells keep their individual rows.
+     * @param {readonly Reading[]} samples Adjacent readings with the same shared text.
+     * @param {Caption[]} captions Display parts in the same order as the readings.
+     * @return {HTMLLIElement|null} Labelled comparison or null for the regular list.
+     */
+    #comparison(samples, captions) {
+        if (captions[0].parts.length !== 2 || samples.some(sample =>
+            sample.numberText === undefined || sample.unit !== samples[0].unit || sample.measurement)) return null;
+        const columns = new Set(), rows = new Map();
+        for (const [index, {parts: [label, column]}] of captions.entries()) {
+            columns.add(column);
+            if (!rows.has(label)) rows.set(label, new Map());
+            rows.get(label).set(column, samples[index]);
+        }
+        if (columns.size < 2 || columns.size > 3 || rows.size < 2 ||
+            [...rows.values()].some(row => row.size !== columns.size)) return null;
+        const item = this.document.createElement("li"), table = this.document.createElement("table");
+        const caption = this.document.createElement("caption");
+        caption.textContent = captions[0].context;
+        table.append(caption);
+        const header = this.document.createElement("tr");
+        for (const text of [samples[0].unit, ...columns]) {
+            const th = this.document.createElement("th");
+            th.scope = "col";
+            th.textContent = text;
+            header.append(th);
+        }
+        table.append(header);
+        for (const [label, readings] of rows) {
+            const row = this.document.createElement("tr"), th = this.document.createElement("th");
+            th.scope = "row";
+            th.textContent = label;
+            row.append(th);
+            for (const column of columns) {
+                const reading = readings.get(column);
+                const cell = this.document.createElement("td");
+                cell.textContent = compactNumber(reading);
+                cell.title = reading.label + " · " + reading.displayValue;
+                row.append(cell);
+            }
+            table.append(row);
+        }
+        item.append(table);
+        return item;
     }
 
     /** Display drawing hits independently of slower catalog feature reads at the same point.

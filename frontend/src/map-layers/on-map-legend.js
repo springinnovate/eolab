@@ -30,16 +30,19 @@ function categoricalLegendKey(legend, opacity) {
 /** Present the retained layers' symbol keys on the map without owning their styles. */
 export class OnMapLegend {
     /**
-     * Attach an upper-left legend and connect the map's show/hide command.
+     * Use inline keys when available and keep a map key for locked or hidden layer panels.
      * @param {Object} leaflet Leaflet namespace.
      * @param {Object} map Leaflet map.
      * @param {Object} options Composition callbacks and controls.
+     * @param {HTMLElement} [options.inlineHost] Visible control when users can open inline keys.
+     * @param {(expanded:boolean)=>void} [options.onInlineChange] Apply a saved or explicit legend choice to the layer list.
      * @param {HTMLButtonElement} options.toggleButton Persistent show/hide command.
      * @param {()=>void} [options.onRestoreRequested] Reveal the restore command through composition.
      * @param {(key:string,included:boolean)=>void} options.onInclusion Change one layer's legend setting.
      * @param {()=>void} options.onChange Remember legend visibility or collapse changes.
      */
-    constructor(leaflet, map, { toggleButton, onInclusion, onChange, onRestoreRequested = () => {} }) {
+    constructor(leaflet, map, { toggleButton, inlineHost, onInlineChange, onInclusion, onChange, onRestoreRequested = () => {} }) {
+        this.onInlineChange = onInlineChange;
         this.document = map.getContainer().ownerDocument;
         this.onInclusion = onInclusion;
         this.onChange = onChange;
@@ -95,7 +98,7 @@ export class OnMapLegend {
         this.onToggle = () => {
             this.visible = !this.visible;
             this.refreshVisibility();
-            if (this.visible) this.collapse.focus();
+            if (this.visible) (this.inline ? inlineHost : this.collapse).focus();
             this.onChange();
         };
         toggleButton.addEventListener("click", this.onToggle);
@@ -107,6 +110,20 @@ export class OnMapLegend {
         this.control.onAdd = () => this.root;
         this.control.addTo(map);
         this.map = map;
+        if (inlineHost) {
+            /** Keep the map fallback out of the way whenever the inline keys are reachable.
+             * @return {void}
+             */
+            const placeLegend = () => {
+                this.inline = inlineHost.clientWidth > 0;
+                this.root.hidden = !this.visible || this.inline;
+                if (this.inline && this.root.contains(this.document.activeElement)) inlineHost.focus({preventScroll: true});
+                this.updateLayout();
+            };
+            this.inlineObserver = new ResizeObserver(placeLegend);
+            this.inlineObserver.observe(inlineHost);
+            placeLegend();
+        }
         this.resize = () => this.updateLayout();
         map.on("resize", this.resize);
         this.updateLayout();
@@ -234,7 +251,8 @@ export class OnMapLegend {
 
     /** Show or hide the legend and label its command in the map tool chooser. @return {void} */
     refreshVisibility() {
-        this.root.hidden = !this.visible;
+        this.root.hidden = !this.visible || Boolean(this.inline);
+        this.onInlineChange?.(this.visible && !this.collapsed);
         this.body.hidden = this.collapsed;
         this.collapse.textContent = `${this.collapsed ? "▸" : "▾"} Legend`;
         this.collapse.setAttribute("aria-expanded", String(!this.collapsed));
@@ -251,6 +269,7 @@ export class OnMapLegend {
      * @return {void}
      */
     updateLayout() {
+        if (this.inline) return;
         const { x: width, y: height } = this.map.getSize();
         const available = Math.max(80, Math.min(660, width - (width >= 900 ? 400 : 40)));
         const toolbarMargin = width < 900 ? "calc(var(--map-tools-top-offset, 0px) + var(--map-tools-height, 0px) + 10px)" : "10px";
@@ -283,6 +302,7 @@ export class OnMapLegend {
 
     /** Remove the map control and its external event listener. @return {void} */
     remove() {
+        this.inlineObserver?.disconnect();
         this.map.off("resize", this.resize);
         this.toggleButton.removeEventListener("click", this.onToggle);
         this.control.remove();

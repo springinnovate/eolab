@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { AnnotationLayerControls } from "../../src/annotations/layer-controls.js";
 import { AnnotationModel } from "../../src/annotations/model.js";
 import { MapLayerStackView } from "../../src/map-layers/layer-stack-view.js";
+import { comparisonLabels } from "../../src/comparison-labels.js";
 
 /** Minimal DOM element used by the raster layer-stack view tests. */
 class FakeLayerStackElement extends EventTarget {
@@ -251,6 +252,12 @@ class FakeLayerStackDocument extends EventTarget {
       ["#map-layer-counts", new FakeLayerStackElement("span", this)],
       ["#folded-layer-count", new FakeLayerStackElement("span", this)],
       ["#toggle-layer-details", new FakeLayerStackElement("button", this)],
+      ["#current-layer-legend", new FakeLayerStackElement("section", this)],
+      ["#current-layer-title", new FakeLayerStackElement("strong", this)],
+      ["#expand-layer-keys", new FakeLayerStackElement("button", this)],
+      ["#current-layer-style", new FakeLayerStackElement("button", this)],
+      ["#current-layer-opacity", new FakeLayerStackElement("input", this)],
+      ["#current-layer-percent", new FakeLayerStackElement("output", this)],
       ["#toggle-catalog-workspace", new FakeLayerStackElement("button", this)],
       ["#map-layers-show-all", new FakeLayerStackElement("button", this)],
       ["#map-layers-hide-all", new FakeLayerStackElement("button", this)],
@@ -917,6 +924,44 @@ test("layer sources stay visible independently of names, view keys and map visib
   for (const row of view.list.children) assert.equal(actionControl(row, "name").getAttribute("aria-pressed"), "true");
 });
 
+test("repeated map names lead with their differences and keep full command targets", () => {
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc, {
+    formatNames: comparisonLabels,
+  });
+  const layers = LAYERS.map((layer, index) => ({...layer,
+    label: `Projected return period of the historical ${index === 2 ? 30 : 10}-year river flood, 2071–2100 (${index === 0 ? "A" : "B"})`}));
+  view.render(layers, layers[0].key);
+  const rows = doc.querySelector("#raster-layer-list").children;
+  assert.deepEqual(rows.map(row => actionControl(row, "name").textContent), ["10-year · A", "10-year · B", "30-year · B"]);
+  const context = row => elementsByClass(row, "map-layer-context").find(label => !label.hidden)?.textContent;
+  assert.match(context(rows[0]) ?? "", /river flood, 2071–2100/);
+  assert.equal(context(rows[1]), undefined);
+  assert.match(doc.querySelector("#current-layer-title").textContent, /^10-year · A/);
+  assert.equal(actionControl(rows[1], "name").getAttribute("aria-label"), `Make ${layers[1].label} current`);
+  actionControl(rows[1], "details").dispatchEvent(new Event("click"));
+  const panel = elementsByClass(rows[1], "map-layer-details")[0];
+  assert.equal(panel.popoverOpen, true);
+  assert.equal(doc.activeElement?.dataset.layerAction, "info");
+  assert.equal(actionControl(rows[0], "name").getAttribute("aria-current"), "true");
+  panel.dispatchEvent(interactionEvent("keydown", {key: "Escape"}));
+  assert.equal(panel.popoverOpen, false);
+  assert.equal(doc.activeElement, actionControl(rows[1], "details"));
+  actionControl(rows[0], "details").dispatchEvent(new Event("click"));
+  actionControl(rows[0], "calculate").dispatchEvent(new Event("click"));
+  assert.equal(elementsByClass(rows[0], "map-layer-details")[0].popoverOpen, false);
+  const search = doc.querySelector("#find-map-layer");
+  search.value = "10-year · B";
+  search.dispatchEvent(new Event("input"));
+  assert.deepEqual(rows.map(row => row.hidden), [true, false, true]);
+  assert.match(context(rows[1]), /river flood, 2071–2100/);
+  search.value = "";
+  view.render(layers.map(layer => ({...layer, valueUnit: "yr", label: layer.label.replace("flood,", "flood (yr),")})), layers[0].key);
+  assert.equal(doc.querySelector("#current-layer-title").textContent, "10-year · A (yr)");
+  assert.equal(doc.querySelector("#current-layer-title").title, layers[0].label.replace("flood,", "flood (yr),"));
+  const custom = ["Annual temperature during  season in Brazil", "Annual temperature during wet season in Brazil"];
+  assert.deepEqual(comparisonLabels(custom).map(label => label.text), custom);
+});
+
 test("full names stay on the card while More actions preserves disclosure and utility focus through refresh and reorder", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const layers = LAYERS.map(layer => ({ ...layer, isCustom: false }));
@@ -1186,7 +1231,7 @@ test("inline Rename preserves draft text across refreshes, validates, saves and 
   const list = documentContext.querySelector("#raster-layer-list");
   const title = list.children[0].querySelector(".map-layer-title");
   const pencil = actionControl(list.children[0], "rename");
-  assert.equal(title.children[1].dataset.layerAction, "rename", "the pencil must sit immediately after the layer name");
+  assert.equal(title.children[2].dataset.layerAction, "rename", "the pencil must sit immediately after the layer name");
   assert.ok(pencil.querySelector("svg"));
   pencil.dispatchEvent(new Event("click"));
   let form = elementsByClass(list, "map-layer-name-editor")[0];
@@ -1347,7 +1392,7 @@ test("layer names notify Lasso, update only a visible 1D histogram and never ope
   doc.elements.set("#raster-comparison-mode", dimensions);
   const visitorAvailability = {histogramBox: true};
   const dependencies = {
-    document: doc, MapLayerStackView, visitorAvailability, isSharedViewer: false, heatMap: null,
+    document: doc, MapLayerStackView, comparisonLabels, visitorAvailability, isSharedViewer: false, heatMap: null,
     mapInteractionTools: {followCurrentLayer: key => current.push(key)},
     histogramHeaders: new Set(["histogram-placement", "histogram"]), dimensions,
     latestHistogramPresentation: null,
@@ -1405,8 +1450,8 @@ test("names make adjacent layers current without changing visibility and More ke
   for (const row of [rasterRow, vectorRow]) {
     const menu = elementsByClass(row, "map-layer-details")[0], name = actionControl(row, "name");
     const [grip, eye, zoom, title, style, more, remove] = row.children;
-    assert.deepEqual([grip, eye, zoom, title.children[0], style, more].map(element => element.dataset.layerAction),
-      ["reorder", "visibility", "zoom", "name", "style", "details"]);
+    assert.deepEqual([grip, eye, zoom, title.children[0], title.children[1], style, more].map(element => element.dataset.layerAction),
+      ["reorder", "visibility", "zoom", "legend", "name", "style", "details"]);
     const openedBeforeClick = opened.length;
     name.dispatchEvent(new Event("click"));
     assert.equal(currentKeys.at(-1), row.dataset.layerKey);
@@ -1449,7 +1494,7 @@ test("names make adjacent layers current without changing visibility and More ke
     assert.equal(more.getAttribute("aria-expanded"), "false");
   }
   actionControl(rasterRow, "details").dispatchEvent(new Event("click"));
-  for (const action of ["calculate", "legend", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
+  for (const action of ["calculate", "legend-inclusion", "download"]) assert.ok(actionControl(rasterRow, action).closest(".map-layer-details"));
   const statistics = actionControl(rasterRow, "calculate");
   assert.equal(statistics.textContent, "Statistics for visible rasters");
   assert.equal(statistics.getAttribute("aria-label"), "Statistics for visible rasters — " + raster.label + " menu");
@@ -1645,7 +1690,7 @@ test("the Style preview uses its existing editor action and remains available wh
   assert.deepEqual(styled, [LAYERS[0].key, LAYERS[0].key]);
 });
 
-test("Legend retains its nested disclosure and focus state without toggling layer visibility", () => {
+test("The inline legend retains disclosure and focus independently of More actions and visibility", () => {
   const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
   const visibility = [];
   view.bind({ onVisibility: (...args) => visibility.push(args) });
@@ -1654,10 +1699,10 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   let row = list.children[0];
   const trigger = actionControl(row, "legend"), panel = elementsByClass(row, "map-layer-legend")[0];
   const details = elementsByClass(row, "map-layer-details")[0];
-  assert.equal(trigger.textContent, "Legend");
+  assert.ok(trigger.classList.contains("map-layer-legend-trigger"));
   assert.match(trigger.getAttribute("aria-label"), /^Legend for /);
-  assert.ok(details.contains(trigger));
-  assert.ok(details.contains(panel));
+  assert.ok(!details.contains(trigger));
+  assert.ok(!details.contains(panel));
   assert.equal(trigger.getAttribute("aria-expanded"), "false");
   assert.equal(trigger.getAttribute("aria-controls"), panel.id);
   assert.equal(panel.hidden, true);
@@ -1666,10 +1711,10 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   assert.equal(actionControl(row, "visibility").contains(trigger), false);
   actionControl(row, "details").dispatchEvent(new Event("click"));
   trigger.dispatchEvent(new Event("click"));
-  assert.equal(trigger.hidden, true, "the Legend action no longer takes space while its graphic is open");
+  assert.equal(trigger.hidden, false, "the chevron stays available to close the key");
   assert.equal(trigger.getAttribute("aria-expanded"), "true");
   assert.equal(panel.hidden, false);
-  assert.equal(doc.activeElement, actionControl(row, "legend-collapse"));
+  assert.ok(doc.activeElement === trigger);
   actionControl(row, "details").focus();
   actionControl(row, "details").dispatchEvent(new Event("click"));
   assert.equal(details.hidden, true);
@@ -1686,7 +1731,7 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   assert.equal(elementsByClass(row, "map-layer-details")[0].hidden, false);
   assert.equal(elementsByClass(row, "map-layer-legend")[0].hidden, false);
   assert.equal(doc.activeElement, actionControl(row, "legend-inclusion"));
-  actionControl(row, "legend-collapse").dispatchEvent(new Event("click"));
+  actionControl(row, "legend").dispatchEvent(new Event("click"));
   assert.equal(actionControl(row, "legend").hidden, false);
   assert.equal(doc.activeElement, actionControl(row, "legend"));
   assert.deepEqual(visibility, []);
@@ -1694,15 +1739,15 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   actionControl(row, "details").focus();
   actionControl(row, "details").dispatchEvent(new Event("click"));
   view.render(LAYERS, null, { key: LAYERS[0].key, action: "legend-inclusion" });
-  assert.equal(elementsByClass(list.children[0], "map-layer-legend")[0].hidden, false, "requested legend focus reveals its target");
+  assert.equal(elementsByClass(list.children[0], "map-layer-legend")[0].hidden, true, "focusing inclusion leaves the inline key closed");
   assert.equal(elementsByClass(list.children[0], "map-layer-details")[0].hidden, false, "requested legend focus opens More actions");
   assert.equal(doc.activeElement, actionControl(list.children[0], "legend-inclusion"));
   row = list.children[0];
   actionControl(row, "details").focus();
   actionControl(row, "details").dispatchEvent(new Event("click"));
   view.render(LAYERS, null, { key: LAYERS[0].key, action: "legend" });
-  assert.equal(elementsByClass(list.children[0], "map-layer-details")[0].hidden, false);
-  assert.equal(doc.activeElement, actionControl(list.children[0], "legend-collapse"), "focus never returns to a hidden Legend trigger");
+  assert.equal(elementsByClass(list.children[0], "map-layer-details")[0].hidden, true);
+  assert.ok(doc.activeElement === actionControl(list.children[0], "legend"), "focus returns to the inline trigger");
   view.render([], null);
   doc.activeElement = null;
   view.render(LAYERS, null);
@@ -1715,7 +1760,7 @@ test("Legend retains its nested disclosure and focus state without toggling laye
   assert.equal(elementsByClass(list.children[0], "map-layer-legend")[0].hidden, true);
 });
 
-test("Escape collapses only an expanded legend and focuses the Legend control within More actions", () => {
+test("Escape collapses only an expanded inline legend and returns focus beside the name", () => {
   const doc = new FakeLayerStackDocument();
   const view = new MapLayerStackView(doc);
   view.render(LAYERS, null);
@@ -1792,7 +1837,7 @@ test("neutral classified legends retain their graphic, expansion and focus acros
   view.render([updated], null);
   const nextRow = doc.querySelector("#raster-layer-list").children[0];
   assert.equal(elementsByClass(nextRow, "map-layer-legend")[0].hidden, false);
-  assert.equal(doc.activeElement, actionControl(nextRow, "legend-collapse"));
+  assert.ok(doc.activeElement === actionControl(nextRow, "legend"));
   const nextSymbol = elementsByClass(nextRow, "map-layer-legend-swatch")[0].children[0].children[0];
   assert.equal(nextSymbol.getAttribute("fill-opacity"), String(0.4 * 0.2));
   view.render([], null);
@@ -1840,7 +1885,7 @@ test("compact class strips include every color in order, including Other and No 
         entries.map(entry => shape === "line" ? entry.symbol.stroke : entry.symbol.fill));
       assert.ok(strip.children.every(swatch => swatch.style.opacity === (shape === "line" ? "0.4" : "0.3")));
       assert.equal(elementsByClass(row, "map-layer-legend-swatch").length, count, "full symbols remain available");
-      assert.equal(key.getAttribute("aria-label"), `Risk: ${count} ${count === 1 ? "class" : "classes"}. Open More actions, then Legend for all values.`);
+      assert.equal(key.getAttribute("aria-label"), `Risk: ${count} ${count === 1 ? "class" : "classes"}. Expand the layer legend for all values.`);
     }
   }
 });
@@ -1855,8 +1900,86 @@ test("raster ramps expose all three values and use effective opacity", () => {
   assert.equal(ramps[0].children[0].style.background, LAYERS[0].legend.gradient);
   assert.equal(ramps[0].children[0].style.opacity, "1");
   const values = elementsByClass(row, "map-layer-legend-values")[0];
-  assert.deepEqual(values.children.map(child => child.children[0].textContent), ["Minimum", "Midpoint", "Maximum"]);
+  assert.deepEqual(values.children.map(child => child.children[0].textContent), ["Min", "Mid", "Max"]);
   assert.deepEqual(values.children.map(child => child.children[1].textContent), LAYERS[0].legend.labels.map(String));
+});
+
+test("inline keys open by copy and expansion leaves the current copy, selection and visibility intact", () => {
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
+  const layers = LAYERS.map(layer => ({...layer, visible: true, legend: LAYERS[0].legend}));
+  const first = layers[0].key;
+  view.render(layers, first);
+  const row = view.list.children[1], trigger = actionControl(row, "legend");
+  const key = elementsByClass(row, "map-layer-legend")[0];
+  assert.ok(key.parentElement === row, "the key belongs immediately below its layer outside More actions");
+  assert.equal(elementsByClass(row, "map-layer-details")[0].contains(trigger), false);
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  trigger.dispatchEvent(new Event("click"));
+  assert.equal(key.hidden, false);
+  assert.equal(view.currentLayerKey, first);
+  const all = doc.querySelector("#expand-layer-keys");
+  if (all.textContent === "Collapse keys") all.dispatchEvent(new Event("click"));
+  all.dispatchEvent(new Event("click"));
+  assert.equal(all.textContent, "Collapse keys");
+  assert.ok([...view.list.children].every(item => !elementsByClass(item, "map-layer-legend")[0].hidden));
+  all.dispatchEvent(new Event("click"));
+  assert.ok([...view.list.children].every(item => elementsByClass(item, "map-layer-legend")[0].hidden));
+  assert.equal(view.currentLayerKey, first);
+  assert.equal(view.selectedKeys.size, 0);
+  assert.ok(layers.every(layer => layer.visible));
+  view.render([layers[0], {...layers[1], legendIncluded: false}, {...layers[0], key: "hidden", visible: false}], first);
+  view.setChosenLegends(true);
+  assert.deepEqual(view.list.children.map(item => actionControl(item, "legend").getAttribute("aria-expanded")),
+    ["true", "false", "false"], "a restored legend only opens keys for visible included copies");
+  const chevron = actionControl(view.list.children[0], "legend");
+  chevron.dispatchEvent(interactionEvent("keydown", {key: "Escape"}));
+  assert.equal(chevron.getAttribute("aria-expanded"), "false");
+  assert.ok(doc.activeElement === chevron);
+});
+
+test("the inline legend follows the current copy and keeps style and opacity on that copy", () => {
+  const doc = new FakeLayerStackDocument(), view = new MapLayerStackView(doc);
+  const changes = [];
+  view.bind({onStyle: key => changes.push(key), onOpacity: (key, amount) => changes.push([key, amount])});
+  const a = {...LAYERS[0], key: "a", label: "Measured", valueUnit: "°C", opacity: 0.5,
+    legend: {...LAYERS[0].legend, labels: [13.371, 13.372, 13.373]}};
+  const b = {...a, key: "b", label: "Projected", visible: false, legendIncluded: false, effectiveOpacity: 0};
+  const title = doc.querySelector("#current-layer-title");
+  const slider = doc.querySelector("#current-layer-opacity"), edit = doc.querySelector("#current-layer-style");
+  view.render([a, b], "a");
+  assert.equal(title.textContent, "Measured (°C)");
+  assert.equal(slider.value, "50");
+  const ramp = elementsByClass(view.list.children[0], "map-layer-legend")[0];
+  assert.equal(ramp.hidden, false);
+  const labels = elementsByClass(ramp, "map-layer-legend-values")[0];
+  assert.deepEqual(labels.children.map(child => child.children[1].textContent), ["13.371", "13.372", "13.373"]);
+  actionControl(view.list.children[1], "details").dispatchEvent(new Event("click"));
+  assert.equal(title.textContent, "Measured (°C)");
+  actionControl(view.list.children[1], "name").dispatchEvent(new Event("click"));
+  assert.match(title.textContent, /Projected/);
+  assert.equal(slider.value, "0");
+  const projected = elementsByClass(view.list.children[1], "map-layer-legend")[0];
+  assert.equal(projected.hidden, false);
+  assert.equal(projected.contains(doc.querySelector("#current-layer-legend")), true);
+  assert.equal(elementsByClass(projected, "map-layer-legend-gradient")[0].children[0].style.opacity, "0");
+  edit.dispatchEvent(new Event("click"));
+  slider.value = "37";
+  slider.dispatchEvent(new Event("input"));
+  view.render([a, {...b, effectiveOpacity: 0.37}], "a", null, "b");
+  assert.equal(doc.querySelector("#current-layer-percent").textContent, "37%");
+  view.render([a, {...b, opacityLocked: true}], "a");
+  assert.equal(slider.disabled, true);
+  slider.dispatchEvent(new Event("input"));
+  view.render([{...a, styleEditingEnabled: false}], "a");
+  assert.equal(title.textContent, "Measured (°C)");
+  assert.equal(edit.hidden, true);
+  edit.dispatchEvent(new Event("click"));
+  slider.dispatchEvent(new Event("input"));
+  assert.deepEqual(changes, ["b", ["b", 0.37]]);
+  view.render([{...b, key: "replacement"}], "replacement");
+  assert.equal(title.textContent, "Hidden · Projected (°C)");
+  view.render([], null);
+  assert.equal(doc.querySelector("#current-layer-legend").hidden, true);
 });
 
 test("direct row actions forward stable identity", () => {
@@ -2987,7 +3110,7 @@ test("opacity-only rendering retains controls, rename text, disclosures and scro
     const key = layers[0].key;
     actionControl(view.list.children.at(-1), "rename").dispatchEvent(new Event("click"));
     actionControl(view.list.children[0], "details").dispatchEvent(new Event("click"));
-    actionControl(view.list.children[0], "legend").dispatchEvent(new Event("click"));
+    assert.equal(actionControl(view.list.children[0], "legend").getAttribute("aria-expanded"), "true");
     const rename = view.renameEditor.input;
     rename.value = "Unfinished layer name";
     rename.focus();

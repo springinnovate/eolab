@@ -1,5 +1,6 @@
 /** Compare the same measurement across visible layers without changing the calculation or map style. */
 import {formatSeriesNumber} from "../charts/series-chart.js";
+import {comparisonLabels} from "../comparison-labels.js";
 import {formatRasterUnit, formatRasterValue} from "./value-format.js";
 import {STATISTIC_STYLES} from "./series-plots-view.js";
 
@@ -25,12 +26,25 @@ function comparisonNumber(row) {
 /** Format a scalar or its reason for absence, keeping provisional measurements identifiable.
  * @param {Row} row One measurement.
  * @param {boolean} [compact] Shorten fractional readings for a narrow table cell.
+ * @param {boolean} [separateUnit] Place a shared unit in its own table column.
  * @return {string} A value with its unit and precision, or a status.
  */
-function reading(row, compact = false) {
+function reading(row, compact = false, separateUnit = false) {
     if (row.state !== "value") return row.errorMessage || (row.state === "no_valid_data" ? "NoData" : RESULT_STATES[row.state]);
-    const value = formatRasterValue(compact ? comparisonNumber(row) : row.rawValue ?? String(row.value), row.unit);
+    const value = formatRasterValue(compact ? comparisonNumber(row) : row.rawValue ?? String(row.value), separateUnit ? "" : row.unit);
     return [row.method === "estimated" ? "Estimated" : "", value, row.errorMessage].filter(Boolean).join(" ");
+}
+
+/** Copy one explicitly named projection scenario from a catalog title.
+ * A comparison between scenarios or an arbitrary number is not a scenario label.
+ * @param {string} label Full display name, including any manual rename.
+ * @return {string} Literal SSP label in the projection or parenthesis, or empty text.
+ */
+function scenarioLabel(label) {
+    const matches = label.match(/\bSSP\d-\d+(?:\.\d+)?\b/g);
+    if (matches?.length !== 1) return "";
+    const [scenario] = matches;
+    return label.includes("(" + scenario + ")") || label.includes(" — Projected " + scenario + " ") ? scenario : "";
 }
 
 /** Fit a shared axis to all three measurements, including hidden markers.
@@ -325,13 +339,14 @@ export class RasterComparisonView {
         });
     }
 
-    /** Compare a few visible layers by column. Larger stacks use the ordinary scrolling values table.
+    /** Give each layer its own row for long stacks and comparisons with four or more measurements.
      * @param {LayerReading[]} layers Layers in map or user-selected order.
      * @param {Statistic[]} statistics All selected statistics, including ones hidden from advanced plots.
      * @param {string} scope Area used for non-point rows.
      * @return {HTMLTableElement} Table with headers for every measurement and layer.
      */
     matrix(layers, statistics, scope) {
+        if (layers.length > 3 || statistics.length >= 4) return this.layerTable(layers, statistics, scope);
         const table = this.doc.createElement("table");
         table.className = "series-matrix";
         table.setAttribute("aria-label", "Statistics for each visible raster");
@@ -371,6 +386,62 @@ export class RasterComparisonView {
             }
             table.append(row);
         }
+        return table;
+    }
+
+    /** Align formulas by raster and show explicit scenarios beside each layer.
+     * Keep per-cell units whenever formulas in one row measure different quantities.
+     * @param {LayerReading[]} layers Map copies in result order.
+     * @param {Statistic[]} statistics Formula columns in result order.
+     * @param {string} scope Captured area for non-point statistics.
+     * @return {HTMLTableElement} Comparison with full names and values on demand.
+     */
+    layerTable(layers, statistics, scope) {
+        const table = this.doc.createElement("table");
+        table.className = "series-layer-table";
+        table.style.setProperty("--statistic-count", String(statistics.length));
+        const point = statistics.some(stat => stat.preset === "pixel");
+        const area = statistics.some(stat => stat.preset !== "pixel");
+        const caption = [point && "Pixel at last click", area && scope].filter(Boolean).join(" · ");
+        table.append(this.element("caption", "", caption));
+        const header = this.doc.createElement("tr");
+        const names = statistics.map(stat => stat.label || stat.expression);
+        const labels = names.map((name, i) => names.indexOf(name) === names.lastIndexOf(name)
+            ? name : name + " · " + statistics[i].expression);
+        const scenarios = layers.map(layer => scenarioLabel(layer.label));
+        const projections = scenarios.some(Boolean);
+        const headings = projections ? ["Layer", "Scenario", "Unit"] : ["Layer"];
+        for (const [i, label] of [...headings, ...labels].entries()) {
+            const column = this.element("th", i > 0 && i < headings.length ? "series-context-column" : "", label);
+            column.scope = "col";
+            header.append(column);
+        }
+        table.append(header);
+        const captions = comparisonLabels(layers.map(layer => layer.label));
+        layers.forEach((layer, index) => {
+            const row = this.doc.createElement("tr");
+            const scenario = scenarios[index], caption = captions[index];
+            const title = scenario && caption.parts.length > 1 && caption.parts.includes(scenario)
+                ? caption.parts.filter(part => part !== scenario).join(" · ") : caption.text;
+            const name = this.element("th", "", title);
+            if (scenario && !title.includes(scenario)) name.append(this.element("span", "series-inline-context", " " + scenario));
+            name.scope = "row";
+            name.title = layer.label;
+            name.setAttribute("aria-label", layer.label);
+            row.append(name);
+            const units = new Set(layer.values.map(result => formatRasterUnit(result.unit)));
+            const unit = projections && units.size === 1 ? formatRasterUnit(layer.values[0].unit) : "";
+            if (projections) {
+                row.append(this.element("td", "series-context-column", scenario), this.element("td", "series-context-column", unit));
+            }
+            for (const result of layer.values) {
+                const cell = this.element("td", "", reading(result, true, Boolean(unit)));
+                if (cell.textContent !== reading(result)) cell.title = reading(result);
+                if (unit && result.state === "value") cell.append(this.element("span", "series-inline-context", " " + unit));
+                row.append(cell);
+            }
+            table.append(row);
+        });
         return table;
     }
 }

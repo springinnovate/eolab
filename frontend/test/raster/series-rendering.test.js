@@ -63,6 +63,8 @@ function controlsFixture() {
 test("Point, Sampling box and Vector layer sit directly above results with no source or area disclosure", async () => {
     const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
     const panel = html.slice(html.indexOf('<section id="raster-series"'), html.indexOf('<template id="raster-series-formula-help"'));
+    assert.match(panel, /id="raster-series-dock-side">Dock below map</,
+        "Statistics should open on the right and offer the wider table below the map");
     const ids = ["result-button", "area-picker", "pick-point", "pick-selection", "pick-vector", "box-controls",
         "vector-area", "results", "measure", "reading", "plots", "values", "statistics", "data-settings"];
     const positions = ids.map(id => panel.indexOf(`id="raster-series-${id}"`));
@@ -97,6 +99,73 @@ function comparisonFixture(measures) {
     h.draw();
     return {...h, result: h.document.querySelector("#raster-series-comparison")};
 }
+
+test("Statistics remembers an explicit bottom dock and works when browser storage is unavailable", () => {
+    const saved = new Map();
+    const store = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)};
+    const first = controlsFixture(), next = controlsFixture(), blocked = controlsFixture();
+    first.document.defaultView.localStorage = next.document.defaultView.localStorage = store;
+    first.view.bindComparison();
+    first.view.control("dock-side").click();
+    next.view.bindComparison();
+    assert.equal(next.view.control("dock-side").textContent, "Dock right");
+    Object.defineProperty(blocked.document.defaultView, "localStorage", {get() { throw new Error("blocked"); }});
+    blocked.view.bindComparison();
+    assert.equal(blocked.view.control("dock-side").textContent, "Dock below map");
+    blocked.view.control("dock-side").click();
+    assert.ok(blocked.view.root.classList.contains("series-below"));
+});
+
+test("larger tables compare statistics across each layer and retain raw values and missing results", () => {
+    const h = comparisonFixture([["min", "Minimum", [0, 1, 2]], ["mean", "Mean", [2, 3, 4]]]);
+    for (const stat of h.state.statistics) {
+        const row = {...stat.rows[0], key: "other", label: "June", unit: "m", value: 7.459365367889404,
+            rawValue: "7.459365367889404"};
+        if (stat.preset === "min") Object.assign(row, {state: "no_valid_data", rawValue: null, value: null});
+        stat.rows.push(row);
+        h.state.rows.push(row);
+    }
+    h.view.valuesButton.click();
+    const table = h.result.children[0];
+    const placement = h.view.control("dock-side");
+    assert.equal(placement.textContent, "Dock below map");
+    placement.click();
+    assert.equal(h.view.root.classList.contains("series-below"), true);
+    assert.equal(placement.textContent, "Dock right");
+    placement.click();
+    assert.equal(h.view.root.classList.contains("series-below"), false);
+    assert.equal(h.result.children[0], table, "docking keeps the sample and the exact same table");
+    assert.deepEqual(table.children.slice(1).map(row => row.children.map(cell => cell.textContent)), [
+        ["Layer", "Minimum", "Mean"], ["March", "0 mm", "2 mm"], ["April", "1 mm", "3 mm"],
+        ["May", "2 mm", "4 mm"], ["June", "NoData", "7.45937 m"]]);
+    assert.equal(table.children[5].children[2].title, "7.459365367889404 m");
+    for (const stat of h.state.statistics) stat.label = "Rain";
+    h.draw();
+    assert.deepEqual(h.result.children[0].children[1].children.map(cell => cell.textContent),
+        ["Layer", "Rain · min(a)", "Rain · mean(a)"]);
+    h.view.control("precision").click();
+    assert.equal(h.view.table.children.length, 8);
+    assert.equal(h.view.table.children.at(-1).children[2].textContent, "7.459365367889404 m");
+});
+
+test("projection tables separate literal scenarios and retain units for mixed formulas", () => {
+    const h = comparisonFixture([["min", "Minimum", [0, 1, 2, 3]], ["mean", "Mean", [2, 3, 4, 5]]]);
+    for (const stat of h.state.statistics) {
+        stat.rows[0].label = "Projected return period of the historical 10-year river flood, 2071–2100 (SSP2-4.5)";
+        stat.rows[1].label = "Projected return period of the historical 30-year river flood, 2071–2100 (SSP5-8.5)";
+        stat.rows[2].label = "Rainfall — Projected SSP2-4.5 20-Year Average, 2081–2100 (CMIP6)";
+        stat.rows[3].label = "Change (SSP2-4.5) vs (SSP5-8.5)";
+    }
+    h.state.statistics[1].rows[2].unit = "m";
+    h.view.valuesButton.click();
+    const rows = h.result.children[0].children.slice(1);
+    assert.deepEqual(rows.map(row => row.children.map(cell => cell.textContent)), [
+        ["Layer", "Scenario", "Unit", "Minimum", "Mean"], ["10-year", "SSP2-4.5", "mm", "0", "2"],
+        ["30-year", "SSP5-8.5", "mm", "1", "3"], ["Rainfall", "SSP2-4.5", "", "2 mm", "4 m"],
+        ["Change (SSP2-4.5) vs (SSP5-8.5)", "", "mm", "3", "5"]]);
+    assert.equal(rows[1].children[0].title, h.state.statistics[0].rows[0].label);
+    assert.equal(rows[1].children[3].title, "0 mm");
+});
 
 test("Point shows one pixel per visible layer without a bar, even at zero", () => {
     const h = comparisonFixture([["pixel", "Pixel value", [0, 17, 31]]]);
@@ -223,10 +292,10 @@ test("range markers use the selected measurements and Table separates the point 
     assert.equal(remaining[1].style.left, ticks[1].style.left, "hiding endpoints keeps the common scale");
     h.view.valuesButton.click();
     const cells = h.result.children[0].children.map(row => row.children.map(cell => cell.textContent));
-    assert.deepEqual(cells, [["Statistic", "March", "April", "May"], ["Point at the last click"],
-        ["Pixel value", "42 mm", "17 mm", "31 mm"], ["Sampling box · 10 km wide"],
-        ["Minimum", "18 mm", "11 mm", "13 mm"], ["Mean", "37.8 mm", "22.4 mm", "33.6 mm"],
-        ["Maximum", "65 mm", "43 mm", "57 mm"]]);
+    assert.equal(h.result.children[0].children[0].textContent, "Pixel at last click · Sampling box · 10 km wide");
+    assert.deepEqual(cells.slice(1), [["Layer", "Minimum", "Mean", "Maximum", "Pixel value"],
+        ["March", "18 mm", "37.8 mm", "65 mm", "42 mm"], ["April", "11 mm", "22.4 mm", "43 mm", "17 mm"],
+        ["May", "13 mm", "33.6 mm", "57 mm", "31 mm"]]);
     const choices = [];
     h.view.actions.onChooseStatistics = values => choices.push(values);
     const difference = h.document.querySelector("#series-show-range");
@@ -242,6 +311,8 @@ test("range markers use the selected measurements and Table separates the point 
     h.view.actions.onArea = () => {};
     h.view.selectArea("selection");
     h.draw();
+    assert.equal(h.view.valuesButton.getAttribute("aria-pressed"), "true", "a sampling box opens the numerical table");
+    h.view.summaryButton.click();
     assert.equal(h.view.control("markers").hidden, false);
     assert.ok(h.view.markers.every(marker => marker.checked && !marker.disabled));
 });

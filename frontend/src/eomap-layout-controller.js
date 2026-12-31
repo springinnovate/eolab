@@ -496,10 +496,18 @@ export class EomapLayoutController {
         if (this.catalogOpen) this.#synchronizeWorkspacePresentation();
     }
 
-    /** Restore room for a requested tool without losing the current search.
+    /** Set the mounted Catalog aside for point and table comparisons, without
+     * closing the search or writing a different workspace preference.
+     * @param {string|null} [name] Requested tool or directory.
      * @return {void}
      */
-    showTools() {
+    showTools(name) {
+        if ((name === "point" || name === "raster-series") && this.catalogOpen && this.allowMapContents &&
+            !this.dataPanelLocked && !this.documentContext.querySelector("#keep-catalog-open")?.checked) {
+            this.catalogOpen = false;
+            this.#synchronizeWorkspacePresentation();
+            this.#scheduleMapInvalidation();
+        }
         this.appElement.classList.toggle("is-browsing-catalog", false);
     }
 

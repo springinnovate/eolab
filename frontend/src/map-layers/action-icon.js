@@ -7,7 +7,6 @@ const ACTION_ICON_PATHS = {
     rename: "m15 4 5 5M4 20l5-1L21 7a2 2 0 0 0-5-5L4 14v6Z",
     "copy-style": "M9 9h12v12H9ZM15 9V3H3v12h6",
     "style-unavailable": "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19M5.3 5.3l13.4 13.4",
-    "legend-collapse": "m6 15 6-6 6 6",
     "field-calculator": "M5 2h14v20H5ZM8 5h8v4H8ZM8 13h1m6 0h1m-8 4h1m6 0h1",
     "source-info": "M10 6H5v14h14v-5M13 3h8v8m-1-7-11 11",
     share: "M8 11l8-5m-8 7 8 5M3 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm13-8a2 2 0 1 0 4 0 2 2 0 1 0-4 0Zm0 15a2 2 0 1 0 4 0 2 2 0 1 0-4 0Z",
@@ -19,7 +18,7 @@ const ACTION_ICON_PATHS = {
     "add-view": "M8 8h13v13H8ZM16 8V3H3v13h5",
     "edit-geometry": "m3 18 3-9 9-6 6 12-10 6ZM3 18l8 3",
     calculate: "M3 3v18h18M7 17v-5m5 5V7m5 10V9",
-    legend: "M3 6h2m3 0h13M3 12h2m3 0h13M3 18h2m3 0h13",
+    legend: "m9 5 7 7-7 7",
     "menu-remove": "M4 6h16m-13 0 1 15h8l1-15M9 6V3h6v3m-5 4v7m4-7v7",
     "undo-removal": "m9 4-5 5 5 5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
 };

@@ -1,7 +1,10 @@
-#map-inspection #raster-series { padding: 15px 18px 17px; container: series / inline-size; background: var(--surface-2); }
+#map-inspection #raster-series { padding: 6px 12px 10px; container: series / inline-size; background: var(--surface-2); }
 #map-inspection #raster-series h2 { margin: 0; font-size: 15px; font-weight: 650; line-height: 1.3; letter-spacing: normal; }
 .raster-series-bar, .series-line { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 10px; min-width: 0; }
-.raster-series-bar { margin-bottom: 14px; }
+.raster-series-bar { margin-bottom: 6px; }
+#raster-series-dock-side { min-height: 28px; margin-right: auto; }
+@media (max-width: 899px) { #raster-series-dock-side { display: none; } }
+:is(#app.is-expanded-catalog-workspace, #map-inspection[data-detail="true"]) #raster-series-dock-side { display: none; }
 #raster-series .raster-series-bar .raster-series-switch { font-size: 12px; }
 .raster-series-field { min-width: 0; background: var(--surface-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .series-area-heading, .series-line { font-size: var(--font-size-ui); }
@@ -161,6 +164,39 @@ button.series-profile.is-active .series-distance { visibility: visible; }
 #raster-series td:first-child { overflow-wrap: anywhere; }
 #raster-series td { font-variant-numeric: tabular-nums; }
 #raster-series .series-matrix { table-layout: fixed; }
+#raster-series-comparison:has(.series-layer-table) {
+  max-height: min(55dvh, 32rem); overflow: auto; overscroll-behavior: contain;
+}
+#raster-series .series-layer-table { font-size: 13px; line-height: 18px; }
+.series-layer-table caption { text-align: left; color: var(--text-2); font-size: 12px; padding-bottom: 3px; }
+#raster-series .series-layer-table :is(th,td) { padding: 2px 5px; min-width: 5rem; text-align: end; vertical-align: baseline; }
+#raster-series .series-layer-table .series-context-column { display: none; min-width: 3rem; text-align: start; color: var(--text-2); }
+#raster-series .series-layer-table th:first-child { min-width: 9rem; text-align: start; font-weight: 400; overflow-wrap: anywhere; }
+#raster-series .series-layer-table [scope="col"] { position: sticky; top: 0; background: var(--surface-4); }
+#raster-series .series-layer-table tr:hover { background: var(--surface-selected); }
+@container series (width < 610px) {
+  #raster-series-comparison:has(.series-layer-table) { max-height: none; overflow: visible; }
+  #raster-series .series-layer-table { display: block; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .series-layer-table caption { display: block; }
+  .series-layer-table tr { display: grid; grid-template-columns: repeat(var(--statistic-count), minmax(0, 1fr)); }
+  #raster-series .series-layer-table :is(th,td) { min-width: 0; padding: 2px 3px; overflow-wrap: anywhere; }
+  #raster-series .series-layer-table th:first-child { grid-column: 1 / -1; font-weight: 600; border-bottom: none; padding-top: 5px; }
+  #raster-series .series-layer-table [scope="col"] { position: static; }
+  #raster-series .series-layer-table tr:first-of-type { position: sticky; top: 0; background: var(--surface-4); }
+  #raster-series .series-layer-table tr:first-of-type th:first-child { position: absolute; clip-path: inset(50%); }
+}
+@container series (min-width: 610px) {
+  #raster-series .series-layer-table .series-context-column { display: table-cell; }
+  .series-layer-table .series-inline-context { display: none; }
+  #raster-series-summary-page .raster-series-bar { float: left; margin: 0 12px 3px 0; gap: 8px; }
+  .raster-series-field .series-area-heading { min-height: 30px; gap: 4px; justify-content: end; }
+  #raster-series-area-picker { clear: both; align-items: center; margin-top: 2px; }
+  #raster-series #raster-series-area-picker button { flex: none; min-height: 28px; }
+  #raster-series #raster-series-box-controls { flex: 1 1 255px; margin: 0; }
+  #raster-series .series-actions { margin: 3px 0; }
+  #raster-series .series-export { margin-top: 4px; }
+  #raster-series .series-layer-table td { white-space: nowrap; }
+}
 #raster-series .series-matrix :is(th,td) { padding: 10px 3px; text-align: right; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 #raster-series .series-matrix :is(th,td):first-child { text-align: left; width: 27%; padding-left: 0; }
 #raster-series .series-matrix th { font-weight: 500; font-size: 12.5px; }

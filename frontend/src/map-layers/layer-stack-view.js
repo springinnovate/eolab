@@ -46,6 +46,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {LayerLegend|null} legend Owner-supplied legend appearance.
  * @property {boolean} [legendIncluded] Include in the map legend unless false.
  * @property {boolean} [styleEditingEnabled] Whether to offer appearance and clipboard actions.
+ * @property {boolean} [opacityLocked] Whether a combined display temporarily owns opacity.
  * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,pasted?:boolean,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
  * @property {string|null} error Visible layer failure, when present.
  * @property {string|null} [sourceName] Current source name for resetting custom names; null for owner-specific editors.
@@ -123,6 +124,7 @@ function requireLayerStackElement(documentContext, selector) {
 /**
  * @typedef {Object} MapLayerStackViewHandlers
  * @property {(key: string) => void} onStyle Open one retained layer style editor.
+ * @property {(key:string,opacity:number)=>void} onOpacity Set one copy's opacity from zero to one.
  * @property {(key: string) => void} [onEditFieldDisplay] Open the units and names editor for this layer.
  * @property {(key: string) => void} [onFilter] Open an adapter-supported filter editor.
  * @property {(key:string,report:(message:string,cancel:(()=>void)|null)=>void)=>void} onZoomFiltered Fit the map to this entry's matches and report progress at its button.
@@ -180,14 +182,17 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
+     * @param {(names:string[])=>{text:string,context:string}[]} [options.formatNames] Captions and shared headings in layer order, for display only.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
     constructor(documentContext = globalThis.document, {
         allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails,
+        formatNames = names => names.map(text => ({text, context: ""})),
     } = {}) {
         this.allowRemoval = allowRemoval;
+        this.formatNames = formatNames;
         this.styleTarget = null;
         /** @type {LayerStyleBrush|null} Active until explicit dismissal, independent of target count. */
         this.styleBrush = null;
@@ -219,7 +224,7 @@ export class MapLayerStackView {
         };
         this.search?.addEventListener("input", this.filterRows);
         this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
-        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
+        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string,context?:HTMLElement}>} */
         this.layerRows = new Map();
         /** @type {string|null} Copy whose details or source are visible. */
         this.inspectedLayerKey = null;
@@ -237,6 +242,32 @@ export class MapLayerStackView {
             if (listed) this.#focusName(current.key);
         };
         this.detailsToggle.addEventListener("click", this.toggleLayerDetails);
+        this.currentLegend = requireLayerStackElement(documentContext, "#current-layer-legend");
+        this.legendTitle = requireLayerStackElement(documentContext, "#current-layer-title");
+        this.expandKeys = requireLayerStackElement(documentContext, "#expand-layer-keys");
+        /** Expand or collapse only the keys in the filtered list. @return {void} */
+        this.toggleListedKeys = () => {
+            const listed = this.#listedLegends();
+            const expand = listed.some(state => !state.expanded);
+            for (const {trigger} of listed) this.#toggleLegend(trigger.dataset.layerKey, expand, false);
+            this.#syncKeysButton();
+        };
+        this.expandKeys.addEventListener("click", this.toggleListedKeys);
+        this.showChosenKeys = false;
+        this.legendStyle = requireLayerStackElement(documentContext, "#current-layer-style");
+        this.legendOpacity = requireLayerStackElement(documentContext, "#current-layer-opacity");
+        this.legendPercent = requireLayerStackElement(documentContext, "#current-layer-percent");
+        /** Open the same editor as the current copy's swatch. @return {void} */
+        this.editCurrentStyle = () => {
+            if (!this.currentLegend.hidden && !this.legendStyle.hidden) this.handlers?.onStyle(this.currentLayerKey);
+        };
+        /** Apply a percentage through the layer owner's normal opacity update. @return {void} */
+        this.editCurrentOpacity = () => {
+            if (this.currentLegend.hidden || this.legendOpacity.disabled) return;
+            this.handlers?.onOpacity(this.currentLayerKey, Number(this.legendOpacity.value) / 100);
+        };
+        this.legendStyle.addEventListener("click", this.editCurrentStyle);
+        this.legendOpacity.addEventListener("input", this.editCurrentOpacity);
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
         this.visitorLabels = new Map();
         /** @type {{key:string|null, counts:ReadonlyMap<string,string>}} Active target and retained per-copy selection labels. */
@@ -301,7 +332,7 @@ export class MapLayerStackView {
         this.pointerDrag = null;
         /** @type {{key:string,originIndex:number,setPickedUp:(pickedUp:boolean)=>void}|null} */
         this.keyboardDrag = null;
-        /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,preview:HTMLSpanElement|null}>} Presentation-owned legend state and controls. */
+        /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,include:HTMLLabelElement,preview:HTMLSpanElement|null}>} Presentation-owned legend state and controls. */
         this.legends = new Map();
         /** @type {Map<string,LayerActions>} Commands and disclosure state for each retained layer. */
         this.details = new Map();
@@ -494,6 +525,9 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.expandKeys.removeEventListener("click", this.toggleListedKeys);
+        this.legendStyle.removeEventListener("click", this.editCurrentStyle);
+        this.legendOpacity.removeEventListener("input", this.editCurrentOpacity);
         this.detailsToggle.removeEventListener("click", this.toggleLayerDetails);
         this.search?.removeEventListener("input", this.filterRows);
         this.removeSelected?.removeEventListener("click", this.onRemoveSelected);
@@ -523,6 +557,7 @@ export class MapLayerStackView {
      * Details and legends retain expansion; focus returns to the visible legend control when
      * its Legend button has been replaced by the full graphic.
      * Keep the active brush target stationary and focusable even when a paste is unavailable.
+     * After replacing the entire stack, use its active layer when it matches the filter.
      *
      * @param {MapLayerStackSnapshot[]} layers Owner-supplied layer snapshots and retained controls.
      * @param {string|null} activeKey Active layer key.
@@ -536,6 +571,7 @@ export class MapLayerStackView {
         if (opacityKey !== null) {
             this.layers = layers;
             this.#updateOpacity(layers.find(layer => layer.key === opacityKey));
+            if (opacityKey === this.currentLayerKey) this.#showCurrentLegend();
             return;
         }
         this.#hideActionTooltip();
@@ -555,7 +591,7 @@ export class MapLayerStackView {
             const previous = this.layers.findIndex(layer => layer.key === this.currentLayerKey);
             const listed = new Set(layers.filter(layer => this.#matchesList(layer)).map(layer => layer.key));
             const nearest = [...this.layers.slice(previous + 1), ...this.layers.slice(0, previous).reverse()];
-            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? null;
+            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? (listed.has(activeKey) ? activeKey : null);
         } else if (this.currentLayerKey === null && !this.layers.length) {
             this.currentLayerKey = activeKey;
         }
@@ -590,14 +626,25 @@ export class MapLayerStackView {
             if (names.has(label)) repeated.add(label);
             names.add(label);
         }
+        const captions = this.formatNames(layers.map(layer => layer.label));
         const rows = layers.map((layer, index) => this.#buildRow(
             layer,
             index,
             layers.length,
             activeKey,
             focusTargets,
-            repeated.has(layer.label)
+            repeated.has(layer.label), layer.group ? layer.label : captions[index].text
         ));
+        rows.forEach((row, index) => {
+            const layer = layers[index], caption = captions[index];
+            if (layer.group || !caption.context) return;
+            const heading = this.documentContext.createElement("strong");
+            heading.className = "map-layer-context";
+            heading.textContent = caption.context;
+            row.prepend(heading);
+            this.layerRows.get(layer.key).context = heading;
+        });
+        this.#showCurrentLegend();
         const display = rows.map((row, index) => ({ row, layer: layers[index], groupId: layers[index].group?.id }));
         for (const [removal, card] of this.removalCards) {
             display.splice(removal.cardIndex, 0, { row: card.row, layer: null, groupId: card.groupId });
@@ -637,6 +684,9 @@ export class MapLayerStackView {
                 this.scrollContainer.scrollTop = scrollTop;
             }
         }
+        for (const [key, details] of this.details) {
+            if (details.expanded) this.#toggleDetails(key, !this.layerRows.get(key).row.hidden);
+        }
         if (retainRemovalFocus && !requestedFocus) {
             focusedControl.focus({ preventScroll: true });
             if (!preserveViewport && !this.restoringCard) focusedControl.scrollIntoView?.({block: "nearest"});
@@ -654,9 +704,6 @@ export class MapLayerStackView {
             }
             const legend = this.legends.get(retainedFocus.key);
             if (legend?.panel.contains(focusTarget)) this.#toggleLegend(retainedFocus.key, true, false);
-            if (legend?.expanded && focusTarget === legend.trigger) {
-                focusTarget = focusTargets.get(`${retainedFocus.key}\u0000legend-collapse`);
-            }
             const details = this.details.get(retainedFocus.key);
             if (details?.panel.contains(focusTarget)) this.#toggleDetails(retainedFocus.key, true);
             focusTarget?.focus({ preventScroll: preserveViewport || retainedFocus.action === "remove" });
@@ -806,6 +853,7 @@ export class MapLayerStackView {
      * @param {string|null} activeKey Active layer key.
      * @param {Map<string,Element>} focusTargets Rendered focus targets.
      * @param {boolean} duplicateName Include the position for layers that share a display name.
+     * @param {string} caption Distinguishing words for the narrow name column.
      * @return {HTMLLIElement} Complete accessible row.
      */
     #buildRow(
@@ -814,7 +862,8 @@ export class MapLayerStackView {
         layerCount,
         activeKey,
         focusTargets,
-        duplicateName
+        duplicateName,
+        caption
     ) {
         const typeLabel = layer.datasetKind === "annotation" ? "Polygons" :
             layer.typeLabel ?? ({ raster: "Raster", vector: "Vector" }[layer.datasetKind] ?? "Layer");
@@ -848,6 +897,10 @@ export class MapLayerStackView {
         visibility.addEventListener("change", () => this.handlers?.onVisibility(layer.key, visibility.checked));
         this.#rememberFocusTarget(focusTargets, visibility);
         const details = this.#buildDetails(layer, focusTargets, accessibleName);
+        if (caption !== layer.label) {
+            details.name.textContent = caption;
+            details.name.title = accessibleName;
+        }
         const title = this.documentContext.createElement("div");
         title.className = "map-layer-title";
         title.append(details.name);
@@ -887,6 +940,12 @@ export class MapLayerStackView {
             title.append(roleBadge);
         }
         const layerActions = details.panel;
+        const subject = this.documentContext.createElement("header");
+        subject.textContent = accessibleName;
+        const source = this.documentContext.createElement("small");
+        source.textContent = visibility.getAttribute("aria-description");
+        subject.append(source);
+        layerActions.append(subject);
         const stylePreview = this.buildLegendKey(layer.legend, layer.effectiveOpacity ?? layer.opacity);
         const zoom = this.#button("", `Zoom to ${accessibleName}`, layer.key, "zoom",
             () => this.handlers?.onZoom(layer.key), focusTargets);
@@ -952,7 +1011,9 @@ export class MapLayerStackView {
             const download = this.#button(
                 label, `${name}: ${accessibleName}`, layer.key,
                 "download", () => {
-                    if (!layer.downloading) this.handlers?.onDownload?.(layer.key);
+                    if (layer.downloading) return;
+                    if (!vector) this.#toggleDetails(layer.key, false);
+                    this.handlers?.onDownload?.(layer.key);
                 }, focusTargets,
             );
             if (vector) {
@@ -1003,11 +1064,16 @@ export class MapLayerStackView {
             ...(layer.capabilities?.calculations ? [this.#button(
                 "Statistics for visible rasters",
                 "Statistics for visible rasters — " + accessibleName + " menu", layer.key,
-                "calculate", () => this.handlers?.onCalculate?.(layer.key), focusTargets,
+                "calculate", () => {
+                    this.#toggleDetails(layer.key, false);
+                    this.handlers?.onCalculate?.(layer.key);
+                }, focusTargets,
             )] : []),
-            ...(legend ? [legend.trigger] : []),
         );
-        if (legend) details.panel.append(legend.panel);
+        if (legend) {
+            title.prepend(legend.trigger);
+            layerActions.append(legend.include);
+        }
         if (layer.primaryControl) {
             for (const button of layer.primaryControl.querySelectorAll("[data-layer-command-icon]")) {
                 this.#decorateOwnerCommand(button);
@@ -1033,6 +1099,7 @@ export class MapLayerStackView {
             details.panel.append(menuRemove);
         }
         row.append(details.panel);
+        if (legend) row.append(legend.panel);
         title.append(metadata);
         this.layerRows.set(layer.key, {row, kind, label:kind.textContent});
         this.#appendVisitorLabel(layer.key, kind);
@@ -1116,21 +1183,30 @@ export class MapLayerStackView {
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
     }
 
-    /** Filter the displayed rows without modifying map visibility or sample membership.
+    /** Keep shared wording on the first matching row without modifying map visibility or sample membership.
      * @return {void}
      */
     #filterRows() {
         const listed = new Set();
+        let previousContext = "";
         for (const layer of this.layers) {
-            const row = this.layerRows.get(layer.key).row;
+            const {row, context} = this.layerRows.get(layer.key);
             row.hidden = !this.#matchesList(layer);
-            if (!row.hidden) listed.add(layer.key);
+            if (row.hidden && this.details.get(layer.key)?.expanded) this.#toggleDetails(layer.key, false);
+            if (row.hidden) continue;
+            listed.add(layer.key);
+            if (context) {
+                context.hidden = context.textContent === previousContext;
+                row.classList.toggle("has-group-heading", !context.hidden);
+            }
+            previousContext = context?.textContent ?? "";
         }
         for (const key of this.selectedKeys) {
             if (!listed.has(key)) this.selectedKeys.delete(key);
         }
         if (!listed.has(this.selectionAnchor)) this.selectionAnchor = null;
         this.#showSelection();
+        this.#syncKeysButton();
         const empty = this.documentContext.querySelector("#no-matching-layers");
         if (empty) empty.hidden = !this.layers.length || listed.size > 0;
     }
@@ -1150,7 +1226,8 @@ export class MapLayerStackView {
      */
     #matchesSearch(layer) {
         const term = this.search?.value?.trim().toLowerCase();
-        return !term || [layer.label, layer.group?.label, layer.typeLabel].join(" ").toLowerCase().includes(term);
+        return !term || [layer.label, layer.group?.label, layer.typeLabel, this.details.get(layer.key)?.name.textContent]
+            .join(" ").toLowerCase().includes(term);
     }
 
     /** Update membership cues without rebuilding the list or notifying scientific tools.
@@ -1276,12 +1353,71 @@ export class MapLayerStackView {
      * @return {void}
      */
     #markCurrent(key) {
+        if (key !== this.currentLayerKey && key !== null) this.#toggleLegend(key, true, false);
         this.currentLayerKey = key;
+        this.#showCurrentLegend();
+        this.#syncKeysButton();
         for (const [id, entry] of this.details) {
             entry.name.setAttribute("aria-current", String(id === key));
             this.layerRows.get(id)?.row.classList.toggle("is-current", id === key);
         }
         this.#syncDetailsToggle();
+    }
+
+    /** Apply the saved choice of visible layers to inline keys, independently of map visibility.
+     * @param {boolean} expanded Open included visible keys, or close them.
+     * @return {void}
+     */
+    setChosenLegends(expanded) {
+        this.showChosenKeys = expanded;
+        for (const layer of this.layers) {
+            this.#toggleLegend(layer.key, expanded && layer.visible && layer.legendIncluded !== false, false);
+        }
+        this.#syncKeysButton();
+    }
+
+    /** Return only keys reachable under the active layer search and visibility filters.
+     * @return {Array<{expanded:boolean,trigger:HTMLButtonElement}>} Displayed legend disclosures.
+     */
+    #listedLegends() {
+        return [...this.legends.values()].filter(({trigger}) =>
+            this.layerRows.get(trigger.dataset.layerKey)?.row.hidden === false);
+    }
+
+    /** Keep the bulk action consistent with the visible disclosures. @return {void} */
+    #syncKeysButton() {
+        const listed = this.#listedLegends();
+        this.expandKeys.disabled = !listed.length;
+        this.expandKeys.textContent = !listed.length || listed.some(state => !state.expanded) ? "Expand keys" : "Collapse keys";
+    }
+
+    /** Place the shared opacity and style controls under the current layer's own key.
+     * Keep the slider mounted through changes to the same copy's opacity.
+     * @return {void}
+     */
+    #showCurrentLegend() {
+        const layer = this.layers.find(item => item.key === this.currentLayerKey);
+        this.currentLegend.hidden = !layer?.legend;
+        if (!layer?.legend) {
+            this.currentLegend.remove();
+            this.legendTitle.textContent = "";
+            return;
+        }
+        const unit = layer.valueUnit ? "(" + layer.valueUnit + ")" : "";
+        const name = this.details.get(layer.key).name.textContent;
+        this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + name + (name.includes(unit) ? "" : " " + unit);
+        this.legendTitle.title = layer.label + (layer.label.includes(unit) ? "" : " " + unit);
+        const opacity = layer.effectiveOpacity ?? layer.opacity;
+        const panel = this.legends.get(layer.key).panel;
+        if (this.currentLegend.parentElement !== panel) panel.append(this.currentLegend);
+        this.legendStyle.hidden = layer.styleEditingEnabled === false;
+        this.legendStyle.setAttribute("aria-expanded", String(this.styleTarget === layer.key));
+        this.legendStyle.setAttribute("aria-label", "Edit style for " + layer.label);
+        this.legendOpacity.disabled = this.legendStyle.hidden || layer.opacityLocked === true || layer.datasetKind === "annotation";
+        this.legendOpacity.value = String(Math.round(opacity * 100));
+        this.legendOpacity.setAttribute("aria-label", "Layer opacity for " + layer.label);
+        this.legendPercent.textContent = this.legendOpacity.value + "%";
+        this.legendOpacity.setAttribute("aria-valuetext", this.legendPercent.textContent);
     }
 
     /** Keep the current layer separate from the copy's More actions disclosure.
@@ -1294,9 +1430,10 @@ export class MapLayerStackView {
         const previous = this.details.get(layer.key);
         const panel = this.documentContext.createElement("div");
         panel.className = "map-layer-details";
+        panel.popover = "auto";
         panel.id = `map-layer-details-${encodeURIComponent(layer.key)}`;
         panel.setAttribute("role", "group");
-        const label = `More actions for ${layer.label}`;
+        const label = `More actions for ${accessibleName}`;
         panel.setAttribute("aria-label", label);
         const name = this.#button(layer.label, `Make ${accessibleName} current`, layer.key, "name",
             event => {
@@ -1330,16 +1467,46 @@ export class MapLayerStackView {
             if (event.shiftKey) this.#selectLayer(next, event);
             else this.#makeCurrent(next);
         });
-        const more = this.#button("•••", label, layer.key, "details",
-            () => this.#toggleDetails(layer.key, !state.expanded), focusTargets);
+        const more = this.#button("•••", label, layer.key, "details", event => {
+            event.preventDefault();
+            this.#toggleDetails(layer.key, !state.expanded);
+            if (state.expanded) panel.querySelector("button").focus({preventScroll: true});
+        }, focusTargets);
+        more.popoverTargetElement = panel;
         more.setAttribute("aria-controls", panel.id);
         const state = {
             name, more, panel,
             expanded: previous?.expanded ?? (this.restoringCard?.key === layer.key && this.restoringCard.detailsExpanded),
         };
         this.details.set(layer.key, state);
-        this.#toggleDetails(layer.key, state.expanded);
+        more.setAttribute("aria-expanded", String(state.expanded));
+        panel.hidden = !state.expanded;
+        panel.addEventListener("beforetoggle", event => {
+            if (event.newState === "closed" && this.details.get(layer.key) === state) {
+                state.expanded = false;
+                more.setAttribute("aria-expanded", "false");
+                panel.hidden = true;
+            }
+        });
+        more.addEventListener("keydown", event => {
+            if (event.key === "Escape" && state.expanded) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.#toggleDetails(layer.key, false);
+            } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                event.stopPropagation();
+                this.#toggleDetails(layer.key, true);
+                this.#stepAction(panel, event.key === "ArrowDown" ? 1 : -1);
+            }
+        });
         panel.addEventListener("keydown", event => {
+            if (event.defaultPrevented) return;
+            if ((event.key === "ArrowDown" || event.key === "ArrowUp") && event.target.matches("button")) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.#stepAction(panel, event.key === "ArrowDown" ? 1 : -1);
+            }
             if (event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1348,6 +1515,18 @@ export class MapLayerStackView {
             }
         });
         return state;
+    }
+
+    /** Move keyboard focus between available commands without activating them.
+     * @param {HTMLElement} panel Open actions for a single map copy.
+     * @param {number} step Forward or backward by one button.
+     * @return {void}
+     */
+    #stepAction(panel, step) {
+        const buttons = [...panel.querySelectorAll("button:enabled")].filter(button => button.getClientRects().length);
+        const index = buttons.indexOf(this.documentContext.activeElement);
+        const next = index < 0 ? (step > 0 ? 0 : -1) : (index + step) % buttons.length;
+        buttons.at(next)?.focus();
     }
 
     /**
@@ -1366,7 +1545,11 @@ export class MapLayerStackView {
             for (const [otherKey, other] of this.details) {
                 if (otherKey !== key && other.expanded) this.#toggleDetails(otherKey, false);
             }
-        }
+            const rect = state.more.getBoundingClientRect();
+            state.panel.style.setProperty?.("--actions-left", rect.right + 4 + "px");
+            state.panel.style.setProperty?.("--actions-top", rect.top + "px");
+            state.panel.showPopover({source: state.more});
+        } else state.panel.hidePopover();
     }
 
     /** Build a copy of the current legend key for a layer picker.
@@ -1488,6 +1671,7 @@ export class MapLayerStackView {
      */
     setStyleTarget(key) {
         this.styleTarget = key;
+        this.legendStyle.setAttribute("aria-expanded", String(key !== null && key === this.currentLayerKey));
         for (const button of this.list.querySelectorAll('[data-layer-action="style"]')) {
             button.setAttribute("aria-expanded", String(button.dataset.layerKey === key));
         }
@@ -1551,12 +1735,14 @@ export class MapLayerStackView {
         return row;
     }
 
-    /** Return the current Download button after a map row is replaced, or null if the action is unavailable.
+    /** Return the live command and its persistent row anchor after the actions popover closes.
      * @param {string} key Map view identity, including distinct views of the same raster.
-     * @return {HTMLButtonElement|null} Live button to use as a keyboard and positioning anchor.
+     * @return {{button:HTMLButtonElement,anchor:HTMLButtonElement}|null} Download controls or null if unavailable.
      */
-    getDownloadButton(key) {
-        return this.list.querySelector(`button[data-layer-action="download"][data-layer-key="${CSS.escape(key)}"]`);
+    getDownloadControls(key) {
+        const details = this.details.get(key);
+        const button = details?.panel.querySelector('[data-layer-action="download"]');
+        return button ? {button, anchor: details.more} : null;
     }
 
     /**
@@ -2016,7 +2202,7 @@ export class MapLayerStackView {
         if (!swatch) return null;
         key.append(swatch);
         const description = legend.description ?? (legend.entries
-            ? `${legend.label}: ${legend.entries.length} ${legend.entries.length === 1 ? "class" : "classes"}. Open More actions, then Legend for all values.`
+            ? `${legend.label}: ${legend.entries.length} ${legend.entries.length === 1 ? "class" : "classes"}. Expand the layer legend for all values.`
             : `${legend.label}: fill ${legend.symbol?.fill ?? "none"}, outline ${legend.symbol?.stroke}.`);
         key.title = description;
         key.setAttribute("aria-label", description);
@@ -2024,14 +2210,13 @@ export class MapLayerStackView {
     }
 
     /**
-     * Build a Legend button and its expandable graphic for More actions.
-     * Keep inclusion independent of expansion, with an explicit collapse control
-     * and Escape returning focus to Legend without changing map visibility.
+     * Build a disclosure beside the layer name and a key directly below the row.
+     * Keep the saved map legend inclusion setting in More actions.
      *
      * @param {MapLayerStackSnapshot} layer Layer identity, legend and effective opacity.
      * @param {Map<string,Element>} focusTargets Controls retained across style updates.
      * @param {HTMLSpanElement|null} preview Decorative key inside the retained Style button.
-     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,preview:HTMLSpanElement|null}|null} Legend controls and graphics, or null without a legend.
+     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,include:HTMLLabelElement,preview:HTMLSpanElement|null}|null} Legend controls and graphics, or null without a legend.
      */
     #buildLegend(layer, focusTargets, preview) {
         const legend = layer.legend;
@@ -2046,18 +2231,11 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         panel.setAttribute("aria-label", `Legend for ${layer.label}`);
         const trigger = this.#button(
-            "Legend", `Legend for ${layer.label}`, layer.key, "legend",
-            () => this.#toggleLegend(layer.key, true), focusTargets,
+            "", `Legend for ${layer.label}`, layer.key, "legend",
+            () => this.#toggleLegend(layer.key, !this.legends.get(layer.key).expanded), focusTargets,
         );
-        trigger.classList.add("map-layer-legend-trigger");
-        trigger.title = `Show legend for ${layer.label}`;
+        trigger.className = "map-layer-legend-trigger";
         trigger.setAttribute("aria-controls", panel.id);
-        const collapse = this.#button(
-            "", `Collapse legend for ${layer.label}`, layer.key, "legend-collapse",
-            () => this.#toggleLegend(layer.key, false), focusTargets,
-        );
-        collapse.classList.add("map-layer-legend-collapse");
-        collapse.setAttribute("aria-controls", panel.id);
         const include = this.documentContext.createElement("label");
         include.className = "map-legend-inclusion";
         const checkbox = this.documentContext.createElement("input");
@@ -2070,17 +2248,30 @@ export class MapLayerStackView {
         const text = this.documentContext.createElement("span");
         text.textContent = "Include in map legend";
         include.append(checkbox, text);
-        const contents = buildLegendContents(this.documentContext, legend, opacity);
-        panel.append(collapse, contents, include);
-        panel.addEventListener("keydown", event => {
+        const contents = buildLegendContents(this.documentContext, legend, opacity, true);
+        if (layer.valueUnit && !legend.label?.includes(layer.valueUnit)) {
+            const unit = this.documentContext.createElement("span");
+            unit.className = "map-layer-key-unit";
+            unit.textContent = layer.valueUnit;
+            panel.append(unit);
+        }
+        panel.append(contents);
+        /** Close this key from its chevron or controls without closing the workspace.
+         * @param {KeyboardEvent} event Key pressed in this disclosure.
+         * @return {void}
+         */
+        const closeKey = event => {
             if (event.key === "Escape" && this.legends.get(layer.key)?.expanded) {
                 event.preventDefault();
                 event.stopPropagation();
                 this.#toggleLegend(layer.key, false);
             }
-        });
-        const state = { expanded: this.legends.get(layer.key)?.expanded ??
-            (this.restoringCard?.key === layer.key && this.restoringCard.legendExpanded), trigger, panel, contents, preview };
+        };
+        trigger.addEventListener("keydown", closeKey);
+        panel.addEventListener("keydown", closeKey);
+        const initial = this.restoringCard?.key === layer.key ? this.restoringCard.legendExpanded
+            : this.showChosenKeys ? layer.visible && layer.legendIncluded !== false : layer.key === this.currentLayerKey;
+        const state = {expanded: this.legends.get(layer.key)?.expanded ?? initial, trigger, panel, contents, preview, include};
         this.legends.set(layer.key, state);
         this.#toggleLegend(layer.key, state.expanded, false);
         return state;
@@ -2101,25 +2292,27 @@ export class MapLayerStackView {
             const preview = this.buildLegendKey(layer.legend, opacity);
             state.preview.replaceChildren(...preview.children);
         }
-        const contents = buildLegendContents(this.documentContext, layer.legend, opacity);
+        const contents = buildLegendContents(this.documentContext, layer.legend, opacity, true);
         state.contents.replaceChildren(...contents.children);
     }
 
     /**
-     * Show a full legend or restore its Legend button when collapsed.
+     * Toggle one inline key without switching the current layer or its visibility.
      * @param {string} key Retained layer identity.
      * @param {boolean} expanded Whether the full legend should be visible.
-     * @param {boolean} [moveFocus=true] Move focus to the newly visible control for user actions.
+     * @param {boolean} [moveFocus=true] Return focus to the same disclosure after clicking or pressing Escape.
      * @return {void}
      */
     #toggleLegend(key, expanded, moveFocus = true) {
         const state = this.legends.get(key);
         if (!state) return;
         state.expanded = expanded;
-        state.trigger.hidden = expanded;
         state.trigger.setAttribute("aria-expanded", String(expanded));
         state.panel.hidden = !expanded;
-        if (moveFocus) (expanded ? state.panel.children[0] : state.trigger).focus({ preventScroll: true });
+        if (moveFocus) {
+            this.#syncKeysButton();
+            state.trigger.focus({preventScroll: true});
+        }
     }
 
     /** Add the declared menu symbol when an owner supplies its own persistent button.
