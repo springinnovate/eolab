@@ -442,6 +442,47 @@ def test_cache_reclaims_only_enough_safe_versions_in_last_use_order(
     assert worker.run_once(db) and victim.published(store.root)
 
 
+def test_access_during_publication_keeps_the_claim(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Finish the transfer even when a reader updates its timestamp during publication.
+
+    Args:
+        mirror: Isolated worker, queue and mounted raster.
+    """
+    worker, db, source = mirror
+    ((_, version),) = _queue_rasters(worker, db, source, 1)
+    copied = Event()
+    run = subprocess.run
+    with psycopg.connect(worker.store.conninfo) as reader, ThreadPoolExecutor(1) as pool:
+        def copy(command: list[str], *, check: bool) -> None:
+            """Hold a concurrent access update until the worker tries to publish.
+
+            Args:
+                command: Real rsync command.
+                check: Whether to propagate transfer failures.
+            """
+            run(command, check=check)
+            reader.execute("UPDATE eolab_local.transfers SET requested_at = clock_timestamp()")
+            copied.set()
+
+        with patch.object(subprocess, "run", copy):
+            pending = pool.submit(worker.run_once, db)
+            try:
+                assert copied.wait(10)
+                deadline = monotonic() + 10
+                while not reader.execute(
+                    "SELECT pg_backend_pid() = ANY(pg_blocking_pids(%s))", (db.info.backend_pid,)
+                ).fetchone()[0]:
+                    assert monotonic() < deadline
+                    sleep(0.01)
+            finally:
+                reader.commit()
+            assert pending.result(timeout=10)
+    assert version.published(worker.store.root) is not None
+    assert "ready" in worker.store.status()["transfers"]
+
+
 def test_large_priority_copy_waits_while_smaller_files_fit(
     mirror: tuple[MirrorWorker, psycopg.Connection, Path],
 ) -> None:

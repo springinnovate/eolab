@@ -310,7 +310,7 @@ class MirrorWorker:
         return (
             db.execute(
                 """WITH claim AS (
-                   SELECT ctid, version FROM eolab_local.transfers
+                   SELECT collection, item_id, asset_key, version FROM eolab_local.transfers
                    WHERE collection = %s AND item_id = %s AND asset_key = %s
                      AND version = %s AND state = 'copying' FOR UPDATE
                )
@@ -321,7 +321,9 @@ class MirrorWorker:
                    size_bytes = coalesce(%s, size_bytes),
                    file_count = coalesce(%s, file_count)
                FROM claim
-               WHERE t.version = claim.version AND (t.ctid = claim.ctid OR
+               WHERE t.version = claim.version AND (
+                   (t.state = 'copying' AND (t.collection, t.item_id, t.asset_key)
+                      = (claim.collection, claim.item_id, claim.asset_key)) OR
                    (%s AND t.state IN ('pending', 'failed', 'waiting_for_space')))""",
                 (*asset_id, key, state, failure, state == "skipped",
                  totals.size_bytes if totals else None, totals.files if totals else None,
