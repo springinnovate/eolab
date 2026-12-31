@@ -5,7 +5,6 @@ import json
 import logging
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
-from unittest.mock import Mock
 
 import httpx2
 import pytest
@@ -417,9 +416,7 @@ def test_open_raster_follows_complete_copies_without_reopening(
 
     async def exercise() -> None:
         """Read around a transfer, an outage, a failed switch and a new version."""
-        notify = Mock()
-        result = await service.publish(_catalog_request(), on_nas_publication=notify)
-        notify.assert_called_once_with(RESOURCE_NAME, version.key)
+        result = await service.publish(_catalog_request())
         names = (result.layer_name,)
         revision = service.map_revision(names)
         await service.invalidate_mounted_items((("unrelated", RESOURCE_NAME),))
@@ -430,8 +427,7 @@ def test_open_raster_follows_complete_copies_without_reopening(
         source.unlink()
         assert await render() == copy
         assert len(publisher.calls) == 2
-        await service.publish(_catalog_request(), on_nas_publication=notify)
-        notify.assert_called_once_with(RESOURCE_NAME, version.key)
+        await service.publish(_catalog_request())
         assert service.map_revision(names) == revision
         assert registry.catalog_item(result.layer_name) == (
             "eolab-mounted-geotiffs",

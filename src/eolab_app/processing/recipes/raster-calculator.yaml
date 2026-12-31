@@ -3,6 +3,11 @@ id: raster-calculator
 version: "1.0.0"
 title: Raster calculator
 description: Combine raster values cell by cell within a selected area and save the result as a GeoTIFF.
+guidance: >-
+  For a threshold map, choose the source as Raster a and the Analysis area. Set Resampling
+  for a to Nearest and Output grid to Match a. Enter the expression separately in Formula.
+  For example, a > 100 gives 1 above 100 and 0 otherwise, including at 100. Use a >= 100 to
+  include 100. Missing pixels stay missing. Choose Run tool to create the raster.
 inputs:
   calculation:
     type: raster_formula

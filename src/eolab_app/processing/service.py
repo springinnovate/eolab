@@ -1782,13 +1782,18 @@ class ProcessingService:
             prepared, input_files=(*prepared.input_files, file), work_key=None
         )
 
-    async def list_models(self) -> dict[str, Any]:
+    async def list_models(self, *, include_guidance: bool = False) -> dict[str, Any]:
         """List every installed model recipe and its setup fields.
+
+        Args:
+            include_guidance: Include visitor instructions for the tool directory.
 
         Returns:
             Model definitions, versions and checksums, without accessing datasets or rendering.
         """
-        return {"models": self.model_registry.list_models()}
+        return {
+            "models": self.model_registry.list_models(include_guidance=include_guidance)
+        }
 
     async def export_installed_model_yaml(self, identifier: str, version: str) -> bytes:
         """Export an installed model definition as reusable Model YAML.

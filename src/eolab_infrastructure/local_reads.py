@@ -23,11 +23,12 @@ class LocalReads:
         """Start an empty set of locks for one operation."""
         self._lock = Lock()
         self._held: set[Path] = set()
+        self._versions: set[str] = set()
         self._files = ExitStack()
         self._closed = False
 
     def hold(self, path: Path) -> None:
-        """Keep a managed version readable unless cleanup already owns it.
+        """Remember a version lookup and lock its copy if one exists.
 
         Args:
             path: Private receipt directory for the version.
@@ -38,6 +39,7 @@ class LocalReads:
         with self._lock:
             if self._closed:
                 raise OSError("The local read has ended")
+            self._versions.add(path.name)
             if path in self._held:
                 return
             if os.name != "posix":
@@ -59,6 +61,12 @@ class LocalReads:
             self._files.callback(os.close, descriptor)
             self._held.add(path)
 
+    @property
+    def versions(self) -> tuple[str, ...]:
+        """Return distinct version keys looked up, including local cache misses."""
+        with self._lock:
+            return tuple(self._versions)
+
     def close(self) -> None:
         """Release every lock after the operation and its native work finish."""
         with self._lock:
@@ -67,16 +75,16 @@ class LocalReads:
 
 
 @contextmanager
-def local_reads() -> Iterator[None]:
+def local_reads() -> Iterator[LocalReads]:
     """Retain selected files for one download, render or native operation.
 
     Yields:
-        A scope shared by asynchronous work and its reader threads.
+        A scope tracking version lookups and locks across the reader threads.
     """
     reads = LocalReads()
     token = _READS.set(reads)
     try:
-        yield
+        yield reads
     finally:
         _READS.reset(token)
         reads.close()

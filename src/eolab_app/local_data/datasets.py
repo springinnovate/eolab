@@ -1,12 +1,14 @@
-"""Stage complete, named datasets under the copy worker's directory lock."""
+"""Budget local copy space and stage complete datasets under the writer lock."""
 
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import subprocess
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +27,56 @@ class CopyTotals:
 
     files: int
     size_bytes: int
+
+
+@dataclass
+class InsufficientCopySpace(Exception):
+    """Defer a transfer that would leave too little free space on the local disk.
+
+    Attributes:
+        totals: Full dataset size and file count to report while waiting.
+    """
+
+    totals: CopyTotals
+
+
+def disk_reserve_bytes(total_bytes: int) -> int:
+    """Return the 5% free space target for the local copy worker.
+
+    Args:
+        total_bytes: Capacity of the destination filesystem.
+
+    Returns:
+        Bytes to leave free, rounded up to the next whole byte.
+    """
+    return (total_bytes + 19) // 20
+
+
+def require_copy_space(
+    root: Path, new_bytes: int, totals: CopyTotals, reclaim: Callable[[int], None]
+) -> None:
+    """Reclaim a shortfall only for a transfer that could fit on this disk.
+
+    Args:
+        root: Local filesystem protected by the shared writer lock.
+        new_bytes: Bytes to transfer, excluding files reused by hard link.
+        totals: Complete logical size and file count for queue progress.
+        reclaim: Try to reach the required number of free bytes using older copies.
+
+    Raises:
+        InsufficientCopySpace: The transfer would use the disk reserve.
+        OSError: Free space on the destination could not be read.
+    """
+    disk = shutil.disk_usage(root)
+    needed = new_bytes + disk_reserve_bytes(disk.total)
+    if needed <= disk.free:
+        return
+    if needed > disk.total:
+        raise InsufficientCopySpace(totals)
+    reclaim(needed)
+    # Hard links, filesystem allocation and other writers affect actual space.
+    if needed > shutil.disk_usage(root).free:
+        raise InsufficientCopySpace(totals)
 
 
 def require_directory(path: Path) -> None:
@@ -93,14 +145,21 @@ def _source_identity(source: Path, directories: tuple[Path, ...]) -> RasterSourc
     return RasterSourceIdentity.from_status(status)
 
 
+@contextmanager
 def stage_dataset(
     version: LocalDataset,
     stage: Path,
     root: Path,
     directories: tuple[Path, ...],
     command: list[str],
-) -> tuple[CopyTotals, dict[Path, str | None]]:
-    """Copy exactly the admitted members and reuse unchanged files by hard link.
+    reclaim: Callable[[int], None],
+    verify_reuse: Callable[[dict[str, os.stat_result]], set[str]],
+) -> Iterator[tuple[CopyTotals, dict[Path, str | None]]]:
+    """Prepare a dataset and release unreferenced objects if publication fails.
+
+    The caller publishes the directory by renaming it under the writer lock.
+    An eviction may remove the last earlier publication of a reused file while
+    the transfer is still running. Only a verified link can then be removed.
 
     Args:
         version: Current Catalog publication.
@@ -108,12 +167,15 @@ def stage_dataset(
         root: Shared local volume protected by the writer lock.
         directories: Absolute allowed source directories.
         command: Worker rsync command including any bandwidth limit.
+        reclaim: Try to reach the free-space target after reusing shared members.
+        verify_reuse: Find object keys recorded by earlier publications.
 
-    Returns:
-        File and byte totals plus the exact published paths. Only objects this
-        transfer created are eligible for removal with their last hard link.
+    Yields:
+        File and byte totals plus the exact published paths. New objects carry
+        their keys. Reused links require existing ownership evidence.
 
     Raises:
+        InsufficientCopySpace: The missing members would use the disk reserve.
         OSError: Storage is unsafe, unavailable or incomplete.
         ValueError: A source no longer matches its admission.
         sqlite3.Error: A temporal index cannot be read.
@@ -129,14 +191,16 @@ def stage_dataset(
         for name in observation_paths(parent / index):
             files[name] = _source_identity(parent / name, directories)
 
+    destination = version.directory(root)
     objects = root / "objects"
     require_directory(objects)
     missing = {}
+    reused = {}
     members: dict[Path, str | None] = {}
     for name, identity in files.items():
         address = json.dumps([(parent / name).as_uri(), identity.to_catalog()])
         key = hashlib.sha256(address.encode()).hexdigest()
-        published = version.directory(root) / name
+        published = destination / name
         shard = objects / key[:2]
         require_directory(shard)
         shared = shard / key
@@ -149,23 +213,48 @@ def stage_dataset(
         if status and status.st_size == identity.size_bytes:
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             os.link(shared, stage / name)
-            members[published] = None
+            reused[key] = status
         else:
             missing[name] = shared
-            members[published] = key
+        members[published] = key
 
-    if missing:
-        subprocess.run(
-            [*command, "--from0", "--files-from=-", "--", str(parent) + "/", str(stage)],
-            input=b"".join(os.fsencode(name) + b"\0" for name in missing),
-            check=True,
-        )
-    for name, shared in missing.items():
-        path = stage / name
-        status = path.lstat()
-        if not stat.S_ISREG(status.st_mode) or status.st_size != files[name].size_bytes:
-            raise OSError("Incomplete transfer")
-        # A corrupt object can be replaced without changing any active file handle.
-        shared.unlink(missing_ok=True)
-        os.link(path, shared)
-    return CopyTotals(len(files), sum(identity.size_bytes for identity in files.values())), members
+    if reused:
+        verified = verify_reuse(reused)
+        for published, key in members.items():
+            if key in reused and key not in verified:
+                members[published] = None
+
+    totals = CopyTotals(len(files), sum(identity.size_bytes for identity in files.values()))
+    try:
+        if missing:
+            require_copy_space(root, sum(files[name].size_bytes for name in missing), totals, reclaim)
+            subprocess.run(
+                [*command, "--from0", "--files-from=-", "--", str(parent) + "/", str(stage)],
+                input=b"".join(os.fsencode(name) + b"\0" for name in missing),
+                check=True,
+            )
+        for name, shared in missing.items():
+            path = stage / name
+            status = path.lstat()
+            if not stat.S_ISREG(status.st_mode) or status.st_size != files[name].size_bytes:
+                raise OSError("Incomplete transfer")
+            # A corrupt object can be replaced without changing any active file handle.
+            shared.unlink(missing_ok=True)
+            os.link(path, shared)
+        yield totals, members
+    finally:
+        if stage.exists():
+            for published, key in members.items():
+                if key is None:
+                    continue
+                path = stage / published.relative_to(destination)
+                shared = objects / key[:2] / key
+                try:
+                    info = path.lstat()
+                    if (
+                        info.st_nlink == 2 and stat.S_ISREG(info.st_mode)
+                        and shared.resolve() == shared and shared.samefile(path)
+                    ):
+                        shared.unlink()
+                except FileNotFoundError:
+                    continue

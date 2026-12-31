@@ -9,6 +9,8 @@ import { setMapOverlayVisible } from './map.js';
 /** @typedef {Omit<MapPointerActions,"pickParcel"> & {lasso:boolean}} MapToolAvailability */
 /** @typedef {{key:string,label:string,visible:boolean,selection:Object,identity?:string,geometryKind?:string,filterSummary:string,filtered?:boolean}} LassoTarget A retained vector view and its applied filter. */
 
+/** @type {Record<MapMode,string>} Unmodified keys shared by the toolbar and tool directory. */
+const MAP_SHORTCUTS = {pan:'`', pixel:'1', box:'2', lasso:'3'};
 const LASSO_EDGE = {color:'#192332', weight:2, dashArray:'6 4', fill:false, interactive:false, className:'lasso-boundary'};
 const LAYER_ICONS = {
     polygon: 'M12 2 22 10 18 21H6L2 10Z',
@@ -20,6 +22,12 @@ const LAYER_ICONS = {
 export class MapInteractionTools {
     /** @type {boolean} Keep map navigation available while inspection controls and overlays are hidden. */
     #panOnly = false;
+
+    /** @type {boolean} A modifier is held, including while focus moves between controls. */
+    #modified = false;
+
+    /** @type {boolean} An input method owns the keyboard until composition ends. */
+    #composing = false;
 
     /** @type {{name:string,finish:(position:number[]|null)=>void}|null} The participant's one requested click, never restored by Back. */
     #parcelPick = null;
@@ -120,6 +128,29 @@ export class MapInteractionTools {
         this.listen(this.container, 'pointerup', event => this.finishStroke(event), true);
         this.listen(this.container, 'pointercancel', () => this.cancelStroke(), true);
         this.listen(this.container, 'lostpointercapture', () => this.cancelStroke(), true);
+        for (const type of ['focusin', 'focusout', 'toggle']) {
+            this.listen(documentContext, type, () => this.#syncShortcuts(), true);
+        }
+        for (const type of ['keydown', 'keyup']) {
+            this.listen(documentContext, type, event => {
+                const modified = Boolean(event.ctrlKey || event.metaKey || event.altKey || event.shiftKey);
+                if (modified === this.#modified) return;
+                this.#modified = modified;
+                this.#syncShortcuts();
+            }, true);
+        }
+        for (const type of ['compositionstart', 'compositionend']) {
+            this.listen(documentContext, type, () => {
+                this.#composing = type === 'compositionstart';
+                this.#syncShortcuts();
+            }, true);
+        }
+        this.listen(documentContext.defaultView, 'blur', () => {
+            // A key release or composition end in another window will not reach this document.
+            this.#modified = this.#composing = false;
+            this.#syncShortcuts();
+        });
+        this.listen(documentContext.defaultView, 'focus', () => this.#syncShortcuts());
         // Let focused controls handle keys first, before document-wide Escape handlers.
         this.listen(documentContext.body, 'keydown', event => this.#handleSamplerKey(event));
         this.listen(documentContext, 'keydown', event => {
@@ -135,30 +166,44 @@ export class MapInteractionTools {
         this.#activateMode(this.mode);
     }
 
-    /** Handle map shortcuts, cancelling an unfinished lasso before Escape can switch to Pan.
+    /** Publish the keys available to the focused surface on both copies of each command.
+     * The toolbar displays the same attribute that the key handler reads.
+     * @param {Element|null} [target] Focused element, or null to withdraw all keys on disposal.
+     * @return {boolean} Whether the focused surface accepts map commands, including cancellation.
+     */
+    #syncShortcuts(target = this.document.activeElement) {
+        const enabled = target !== null && this.document.hasFocus() && !this.#modified && !this.#composing &&
+            (target === this.document.body || target.closest('[data-map-shortcuts]') !== null) &&
+            !target.closest('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"], .leaflet-control') &&
+            !this.document.querySelector('dialog[open], [popover="auto"]:popover-open, [popover=""]:popover-open');
+        for (const button of this.directoryButtons) {
+            const key = enabled && !button.disabled && !button.hidden ? MAP_SHORTCUTS[button.dataset.taskMode] : null;
+            if (button.getAttribute('aria-keyshortcuts') === key) continue;
+            if (key) button.setAttribute('aria-keyshortcuts', key);
+            else button.removeAttribute('aria-keyshortcuts');
+            const label = button.getAttribute('aria-label');
+            if (label) button.title = key ? `${label} (${key})` : label;
+        }
+        return enabled;
+    }
+
+    /** Run an advertised map command or cancel an unfinished parcel pick or lasso.
      * @param {KeyboardEvent} event Key pressed on the map or in a sampler.
      * @return {void}
      */
     #handleSamplerKey(event) {
-        if (event.defaultPrevented || event.repeat || event.isComposing ||
-            event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        if (event.defaultPrevented || event.repeat || event.isComposing || event.target !== this.document.activeElement) return;
+        const cancelPendingGesture = event.key === 'Escape' && Boolean(this.#parcelPick || this.stroke || this.abort);
+        if (!cancelPendingGesture && !Object.values(MAP_SHORTCUTS).includes(event.key)) return;
+        // A popover can open or close before its queued toggle event arrives.
+        if (!this.#syncShortcuts()) return;
         const button = this.directoryButtons.find(control => control.getAttribute('aria-keyshortcuts') === event.key);
-        if (!button || button.disabled) return;
-        const target = event.target;
-        if (target !== this.document.body && !target.closest('[data-map-shortcuts]')) return;
-        if (target.closest('input, textarea, select, [contenteditable], dialog, [role="dialog"], [role="menu"], .leaflet-control') ||
-            this.document.querySelector('dialog[open], [popover="auto"]:popover-open')) return;
+        if (!button && !cancelPendingGesture) return;
         event.preventDefault();
         event.stopPropagation();
-        if (event.key === 'Escape' && this.#parcelPick) {
-            this.#activateMode('pan');
-            return;
-        }
-        if (event.key === 'Escape' && (this.stroke || this.abort)) {
-            this.#cancelLassoWork();
-            return;
-        }
-        this.requestMode(button.dataset.taskMode);
+        if (button) this.requestMode(button.dataset.taskMode);
+        else if (this.#parcelPick) this.#activateMode('pan');
+        else this.#cancelLassoWork();
     }
 
     /** Register an event released when the map closes.
@@ -289,6 +334,7 @@ export class MapInteractionTools {
             button.setAttribute("aria-pressed", String(!this.editing && button.dataset.taskMode === mode));
             button.disabled = this.#panOnly || this.editing || button.hidden;
         }
+        this.#syncShortcuts();
         this.container.classList.toggle('is-lasso-active', mode === 'lasso' && !this.editing);
         this.container.classList.toggle('leaflet-crosshair', ['pixel','box','lasso','parcel'].includes(mode) && !this.editing);
         if (mode === 'lasso' && !this.editing) {
@@ -451,7 +497,7 @@ export class MapInteractionTools {
             }
             const operation = {replace:'Replace', add:'Add', remove:'Remove'}[this.operation];
             this.modeStatus.textContent = target
-                ? `Lasso · ${target.label} · ${operation} · Drag around ${lassoNames(target).many} · Esc to pan`
+                ? `Lasso · ${target.label} · ${operation} · Drag around ${lassoNames(target).many}`
                 : this.status.textContent;
         }
         this.onLassoTarget(active && target ? target.key : null, counts);
@@ -712,5 +758,6 @@ export class MapInteractionTools {
         this.clear(); this.renderer?.remove(); this.#activateMode('pan');
         this.map.off('movestart zoomstart', this.onMapMove);
         for (const unbind of this.bindings) unbind();
+        this.#syncShortcuts(null);
     }
 }

@@ -5,6 +5,7 @@ import base64
 import gzip
 import math
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy
 import pytest
@@ -17,6 +18,7 @@ from rasterio.transform import Affine, array_bounds, from_bounds, from_origin
 from rasterio.warp import transform as transform_coordinates, transform_bounds
 from rasterio.windows import Window
 
+from eolab_app import bounded_vector
 from eolab_app.polygon_areas import PolygonAreaReference, PolygonSummaryInput
 from eolab_app.raster.categorical_statistics import read_raster_categorical_statistics
 from eolab_app.raster.errors import RasterConflictError, RasterStatisticsCapacityError
@@ -1351,7 +1353,11 @@ def test_selected_area_masks_non_axis_aligned_projected_envelope(
 
 
 def test_catalog_selection_unions_overlapping_polygons_once(tmp_path: Path) -> None:
-    """Count each finite source cell once across overlapping AOI polygons."""
+    """Measure the paired selection once and count overlapping cells only once.
+
+    Args:
+        tmp_path: Directory for the two rasters and the selected polygons.
+    """
     source_path = tmp_path / "aoi-mask.tif"
     values = numpy.arange(1, 25, dtype=numpy.float32).reshape((4, 6))
     transform = from_origin(0, 4, 1, 1)
@@ -1399,9 +1405,13 @@ def test_catalog_selection_unions_overlapping_polygons_once(tmp_path: Path) -> N
 
     paired_path = tmp_path / "paired-aoi-mask.tif"
     _write_raster(paired_path, values * 2, transform=transform)
-    paired = read_raster_paired_statistics(
-        source_path, paired_path, None, catalog_selection=area
-    )
+    with patch.object(
+        bounded_vector, "polygon_features", wraps=bounded_vector.polygon_features
+    ) as scans:
+        paired = read_raster_paired_statistics(
+            source_path, paired_path, None, catalog_selection=area
+        )
+    scans.assert_called_once()
     assert paired.scope == "catalogSelection"
     assert paired.catalog_selection == area.resolved.selection
     # Paired sampling retains its odd-size bounded grid; 1D uses an exact small window.

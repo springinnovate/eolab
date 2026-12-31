@@ -185,6 +185,9 @@ from eolab_app.routes.stac_proxy import (
     create_stac_proxy_router,
 )
 from eolab_app.routes.system import create_system_router
+from eolab_app.routes.tools import create_tools_router
+from eolab_app.map_tools import MAP_TOOLS
+from eolab_app.tool_directory import ToolDirectory
 from eolab_app.routes.vectors import (
     create_uploaded_vector_router,
     create_vector_feature,
@@ -628,7 +631,6 @@ def create_app(
         lambda request, response: get_processing_session_owner_hash(
             request, response, processing_session_ttl
         ),
-        on_nas_publication=mirror.prioritize_copy if mirror is not None else None,
     )
 
     async def authorize_map_layers(
@@ -1003,7 +1005,7 @@ def create_app(
     )
     application.add_middleware(BrowserSchedulingMiddleware)
     if mirror is not None:
-        application.add_middleware(LocalReadMiddleware)
+        application.add_middleware(LocalReadMiddleware, store=mirror)
     annotation_sessions = AnnotationSessionStore(
         layer_capacity=app_global_configuration.shared_layer_capacity,
         creation_limit=app_global_configuration.shared_layer_creation_limit,
@@ -1169,11 +1171,16 @@ def create_app(
         CatalogPermissionMiddleware, keys=catalog_keys, shared_map_allows=map_access.allows_session
     )
     application.include_router(create_catalog_keys_router(catalog_keys, app_global_configuration.admin_password))
+    tool_directory = ToolDirectory(
+        partial(processing_service.list_models, include_guidance=True),
+        map_tools=MAP_TOOLS,
+    )
+    application.include_router(create_tools_router(tool_directory))
     ask_discovery = partial(
         AskDiscovery,
         client=catalog_client,
         catalog_url=app_global_configuration.catalog_internal_url,
-        list_models=processing_service.list_models,
+        directory=tool_directory,
         context_tokens=ask_settings.context_tokens,
         upload_policy=AskUploadPolicy(
             lifetime_days=UPLOAD_LIFETIME.days,
@@ -1503,6 +1510,10 @@ async def run_processing_worker() -> None:
     """
 
     settings = load_processing_worker_settings()
+    mirror = (
+        MirrorStore(settings.scan_mount_path, settings.local_data_path)
+        if settings.local_data_path is not None else None
+    )
     limits = load_processing_limits()
     worker_masks = configured_worker_cpu_masks(limits.worker_count)
     if worker_masks:
@@ -1571,6 +1582,7 @@ async def run_processing_worker() -> None:
                     upload_storage=uploads.storage,
                     pins=pins,
                     cleanup_operation_files=cleanup_habitat_inputs,
+                    on_source_read=mirror.record_access if mirror is not None else None,
                     tile_cache_path=settings.processing_data_path / "map-tiles.sqlite",
                     operation_settings={
                         HABITAT_INPUT_MAP_OPERATION: habitat_input_runtime,

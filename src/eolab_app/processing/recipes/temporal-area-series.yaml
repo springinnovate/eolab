@@ -3,6 +3,13 @@ id: temporal-area-series
 version: "1.0.0"
 title: Export area statistics over time (CSV)
 description: Calculate an area statistic for each observation of one raster variable, such as mean temperature within a watershed over time. Produces a CSV with one row per available observation and valid pixel counts. All selected polygons are treated as one combined area.
+guidance: >-
+  Use Area statistics over time to follow one area across dates. Choose Dataset, Variable,
+  the UTC period and Analysis area. Polygons form one combined area. Under Statistic across
+  pixels, Mean gives valid pixels equal weight. For example, 10 °C and 14 °C give 12 °C for
+  that observation. Download the CSV with one row per available observation. Check time_utc,
+  unit and valid_pixels. The mean is blank when no pixels are valid. Missing dates are
+  skipped. Changing the map date leaves the period alone.
 inputs:
   source:
     type: temporal_interval

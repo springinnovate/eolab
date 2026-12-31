@@ -2,7 +2,6 @@
 
 from eolab_app.bounded_vector import pixels_inside_area, selection_summary
 import math
-from typing import Literal
 
 import numpy
 import rasterio
@@ -26,7 +25,6 @@ from eolab_app.raster.bounded_window import (
     BOUNDED_WGS84_DENSIFY_POINTS,
     NoRasterBoundsOverlapError,
     get_longitude_wrap_width,
-    selected_raster_area_for_wgs84_bounds,
     selected_raster_area_for_sampling_box,
 )
 from eolab_app.raster.models import (
@@ -62,6 +60,7 @@ from eolab_app.raster.statistics import (
     build_raster_histogram_edges,
     selected_raster_area_for_catalog_selection,
     selected_raster_area_for_polygon_input,
+    selected_raster_area_for_wgs84_bounds,
     RASTER_STATISTICS_MAX_TRANSFORMED_COORDINATES,
     RASTER_STATISTICS_SELECTION_ALL_TOUCHED,
 )
@@ -142,34 +141,6 @@ def _dataset_wgs84_bounds(
             densify_points=BOUNDED_WGS84_DENSIFY_POINTS,
         )
     )
-
-
-def _intersect_bounds(
-    *bounds_values: CanonicalWgs84Bounds,
-) -> CanonicalWgs84Bounds:
-    """Intersect canonical rectangles without antimeridian wrapping.
-
-    Args:
-        *bounds_values: Two or more ordered WGS 84 rectangles.
-
-    Returns:
-        Strict geographic intersection.
-
-    Raises:
-        NoRasterBoundsOverlapError: If the rectangles do not overlap.
-    """
-    intersection = (
-        max(bounds[0] for bounds in bounds_values),
-        max(bounds[1] for bounds in bounds_values),
-        min(bounds[2] for bounds in bounds_values),
-        min(bounds[3] for bounds in bounds_values),
-    )
-    if not (
-        intersection[0] < intersection[2]
-        and intersection[1] < intersection[3]
-    ):
-        raise NoRasterBoundsOverlapError
-    return intersection
 
 
 def _aligned_y_positions(
@@ -391,43 +362,32 @@ def read_raster_paired_statistics(
         ):
             require_signed_raster_dependencies(dataset, source)
             require_raster_analysis_georeferencing(dataset)
-        overlap_inputs = (
-            _dataset_wgs84_bounds(x_dataset),
-            _dataset_wgs84_bounds(y_dataset),
-        )
+        bounds = [_dataset_wgs84_bounds(x_dataset), _dataset_wgs84_bounds(y_dataset)]
         if catalog_selection is not None:
-            overlap_inputs = (
-                *overlap_inputs,
-                selection_summary(catalog_selection.resolved, cancellation_requested)[
-                    "bbox"
-                ],
+            summary = selection_summary(
+                catalog_selection.resolved, cancellation_requested
             )
+            bounds.append(summary["bbox"])
         elif polygon_input is not None:
-            overlap_inputs = (*overlap_inputs, polygon_input.polygons.bounds())
+            bounds.append(polygon_input.polygons.bounds())
         if selected_bounds is not None:
-            overlap_inputs = (*overlap_inputs, selected_bounds)
+            bounds.append(selected_bounds)
         elif sampling_box is not None:
-            overlap_inputs = (*overlap_inputs, sampling_box_bounds(sampling_box))
-        overlap_bounds = _intersect_bounds(*overlap_inputs)
-        x_area = selected_raster_area_for_wgs84_bounds(
-            x_dataset,
-            overlap_bounds,
-            maximum_output_coordinates=RASTER_STATISTICS_MAX_TRANSFORMED_COORDINATES,
-        )
-        scope: Literal[
-            "wholeOverlap",
-            "selectedArea",
-            "catalogSelection",
-            "samplingBox",
-            "polygonArea",
-        ] = (
-            "selectedArea" if selected_bounds is not None else "wholeOverlap"
-        )
-        polygon_area = None
+            bounds.append(sampling_box_bounds(sampling_box))
+
+        west = max(rect[0] for rect in bounds)
+        south = max(rect[1] for rect in bounds)
+        east = min(rect[2] for rect in bounds)
+        north = min(rect[3] for rect in bounds)
+        if not (west < east and south < north):
+            raise NoRasterBoundsOverlapError
+        overlap_bounds = (west, south, east, north)
+        # Let the overlap choose X's longitude seam before masking the full selection.
+        x_area = selected_raster_area_for_wgs84_bounds(x_dataset, overlap_bounds)
         if catalog_selection is not None:
             scope = catalog_selection.kind
             polygon_area = selected_raster_area_for_catalog_selection(
-                x_dataset, catalog_selection, cancellation_requested
+                x_dataset, catalog_selection, cancellation_requested, summary=summary
             )
         elif polygon_input is not None:
             scope = polygon_input.kind
@@ -441,6 +401,9 @@ def read_raster_paired_statistics(
                 sampling_box,
                 RASTER_STATISTICS_MAX_TRANSFORMED_COORDINATES,
             )
+        else:
+            scope = "selectedArea" if selected_bounds is not None else "wholeOverlap"
+            polygon_area = None
         x_window = x_area.source_window
         x_plan = plan_source_window_sample_grid(x_dataset, x_window)
         y_positions = _aligned_y_positions(

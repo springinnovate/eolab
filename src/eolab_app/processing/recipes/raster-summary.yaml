@@ -4,6 +4,19 @@ id: raster-summary
 version: "1.1.0"
 title: Calculate a raster statistic within an area
 description: Calculate a mean, sum, minimum, maximum, or another summary value from raster pixels within an area you choose—for example, average elevation within a watershed. All selected polygons are treated as one combined area.
+guidance: >-
+  In Data tools, choose One statistic for the whole area for a single result. Choose Raster
+  and Analysis area. Selected polygons are combined and overlaps count once. To limit a
+  polygon layer to one site, choose Edit filter. Choose Add condition, Field value, a unique
+  site ID field and equals. Enter the exact ID. Text is case-sensitive. To switch sites,
+  change the ID in that condition. Choose Apply filter and check the selected count. This
+  changes the filter for every input using that layer. Hiding the layer only changes
+  visibility. Filtering raster values changes which pixels contribute. In Statistic formula
+  enter mean(a) for the average of valid pixels (such as depth), sum(a) to total counts per
+  cell (such as people), or count(a > 100) to count valid pixels strictly above 100. Choose
+  Run tool. For downstream flood exposure, compare the same population counts per cell
+  within each flood footprint. Use one footprint per run as Analysis area and sum(a) as
+  Statistic formula. Compare the totals.
 inputs:
   raster:
     type: raster

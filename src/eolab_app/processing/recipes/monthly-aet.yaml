@@ -8,6 +8,13 @@ description: >-
   month. Use zero for observed greenness, or add a change from −1 to 1 to the
   vegetation index (NDVI) across the selected area to explore canopy recovery.
   The weather and the climatological vegetation limits stay fixed.
+guidance: >-
+  Use Monthly evapotranspiration for the water returned to the air in one calendar month.
+  Choose Study area polygons and the prepared Monthly AET inputs raster for that month. Set
+  Change in vegetation greenness to 0 for observed NDVI. Compare with a second run using the
+  same inputs and a change such as 0.1 added to NDVI. The weather stays fixed. Total depth
+  in mm for the month combines transpiration, soil evaporation and evaporation of
+  intercepted water.
 inputs:
   area:
     type: vector
