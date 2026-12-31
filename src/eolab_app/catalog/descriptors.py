@@ -6,7 +6,6 @@ keep author annotations separate from physical reader metadata.
 """
 
 from collections.abc import Callable
-from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -33,7 +32,7 @@ from eolab_app.catalog.descriptor_contract import (
 )
 from eolab_app.catalog.models import DatasetCandidate, DescriptorSource
 from eolab_app.catalog.asset_access import ASSET_SOURCE_KEY
-from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY, RULES_KEY
+from eolab_app.catalog.folder_access import RULES_KEY
 
 DESCRIPTOR_SOURCE_KEY = "eolab:descriptor-source"
 DESCRIPTOR_HANDLER_NAME = "eolab-sidecar"
@@ -422,65 +421,3 @@ def publish_descriptor_assets(item: dict[str, Any]) -> dict[str, Any]:
             asset["href"] = catalog_asset_href(item["collection"], item["id"], key)
             asset[ASSET_ACCESS_KEY] = {"kind": "catalog"}
     return item
-
-
-def preserve_admitted_descriptor_metadata(
-    rebuilt_item: dict[str, Any], admitted_item: dict[str, Any]
-) -> dict[str, Any]:
-    """Keep admitted study metadata when an existing reader refreshes an Item.
-
-    Selected vector reassessment refreshes physical source and rendering facts,
-    not descriptor admission. This copies the stored curated fields, supporting
-    Assets and private descriptor association without reopening the YAML file.
-    Native Assets keep newly read physical metadata and regain their admitted
-    annotations. Publication wraps their native source hrefs after finalization.
-
-    Args:
-        rebuilt_item: Fresh format-owned Item to enrich in place.
-        admitted_item: Authoritative stored Item representing the last scan.
-
-    Returns:
-        The same rebuilt Item with admitted descriptor metadata restored.
-        Ordinary Items are unchanged, and the stored Item is never mutated.
-    """
-    admitted_assets = admitted_item["assets"]
-    for field in (PUBLIC_ACCESS_KEY, RULES_KEY):
-        if field in admitted_item["properties"]:
-            rebuilt_item["properties"][field] = deepcopy(
-                admitted_item["properties"][field]
-            )
-        for key in rebuilt_item["assets"].keys() & admitted_assets.keys():
-            if field in admitted_assets[key]:
-                rebuilt_item["assets"][key][field] = deepcopy(
-                    admitted_assets[key][field]
-                )
-    if DESCRIPTOR_SOURCE_KEY not in admitted_assets:
-        return rebuilt_item
-    admitted_properties = admitted_item["properties"]
-    properties = rebuilt_item["properties"]
-    curated_fields = ("eolab:metadata", "title", "description", "keywords", "license")
-    for name in (
-        *curated_fields,
-        DESCRIPTOR_ID_KEY,
-        FIELD_FORMATS_KEY,
-        VECTOR_STYLE_KEY,
-    ):
-        properties.pop(name, None)
-        if name in admitted_properties:
-            properties[name] = deepcopy(admitted_properties[name])
-    if "eolab:time_basis" in admitted_properties:
-        for name in ("datetime", "start_datetime", "end_datetime", "eolab:time_basis"):
-            properties.pop(name, None)
-            if name in admitted_properties:
-                properties[name] = deepcopy(admitted_properties[name])
-    rebuilt_assets = rebuilt_item["assets"]
-    for key, admitted_asset in admitted_assets.items():
-        if key not in rebuilt_assets:
-            rebuilt_assets[key] = deepcopy(admitted_asset)
-        elif "eolab:metadata" in admitted_asset:
-            native_asset = rebuilt_assets[key]
-            for name in curated_fields:
-                native_asset.pop(name, None)
-                if name in admitted_asset:
-                    native_asset[name] = deepcopy(admitted_asset[name])
-    return rebuilt_item

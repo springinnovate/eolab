@@ -920,13 +920,7 @@ def create_app(
         field_slots=request_slots,
     )
     vector_feature = create_vector_feature(
-        VectorAssessmentService(
-            app_global_configuration.scan_mount_path,
-            vector_catalog,
-            vector_source_resolver,
-            vector_assessment_finalizer,
-            slots=request_slots,
-        ),
+        VectorAssessmentService(vector_catalog, vector_assessment_finalizer),
         vector_publication,
         vector_styles,
         published_vectors,

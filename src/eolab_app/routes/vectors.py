@@ -104,7 +104,7 @@ def create_vector_feature(
 
         Args:
             request: Authoritative Collection and Item identity.
-            http_request: Browser connection owning the queued or running rebuild.
+            http_request: Browser connection whose disconnect cancels assessment.
 
         Returns:
             Updated browser-safe vector Item, with curated metadata retained and

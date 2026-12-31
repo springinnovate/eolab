@@ -19,10 +19,7 @@ from eolab_app.catalog.field_display import read_field_display_csv
 from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.catalog.asset_access import ASSET_SOURCE_KEY
 from eolab_app.catalog.descriptor_contract import NONSPATIAL_COLLECTION_ID
-from eolab_app.catalog.descriptors import (
-    DESCRIPTOR_SOURCE_KEY,
-    preserve_admitted_descriptor_metadata,
-)
+from eolab_app.catalog.descriptors import DESCRIPTOR_SOURCE_KEY
 from eolab_app.catalog.handlers import (
     DatasetHandler,
     DatasetHandlerRegistry,
@@ -678,21 +675,9 @@ def test_container_uses_one_existing_reader_and_layer_overrides(tmp_path: Path) 
         "value": "01",
     }
     assert "eolab:vector_style" not in items["geopackage-regions"]["properties"]
-    clean_item = deepcopy(items["geopackage-sites"])
-    del clean_item["properties"]["eolab:vector_style"]
-    del clean_item["properties"]["eolab:field_formats"]
-    restored = preserve_admitted_descriptor_metadata(
-        clean_item, items["geopackage-sites"]
-    )
-    assert (
-        copy_public_catalog_metadata(restored)["properties"]["eolab:field_formats"]
-        == expected
-    )
-
-    assert (
-        copy_public_catalog_metadata(restored)["properties"]["eolab:vector_style"]
-        == style
-    )
+    public = copy_public_catalog_metadata(items["geopackage-sites"])["properties"]
+    assert public["eolab:field_formats"] == expected
+    assert public["eolab:vector_style"] == style
     previous = deepcopy(writer.write_session.items)
     original_style = document["vector_style"]
     for changes in (

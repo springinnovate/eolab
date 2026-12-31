@@ -1442,8 +1442,7 @@ def test_vector_copy_is_complete_before_use(
     assert data.GetLayerByName(local.layer_name).GetFeatureCount() > 0
     assessor = RecordingVectorAssessor(compatible_reader("polygon"))
     service = VectorAssessmentService(
-        mount, MemoryVectorCatalog(item), resolver,
-        VectorAssessmentFinalizer(resolver, assessor), slots=LocalReadSlots(1),
+        MemoryVectorCatalog(item), VectorAssessmentFinalizer(resolver, assessor)
     )
     request = CatalogVectorRequest(collectionId=item["collection"], itemId=item["id"])
     updated = asyncio.run(service.assess(request))

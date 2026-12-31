@@ -40,19 +40,17 @@ class VectorCatalog(Protocol):
         """
         ...
 
-    async def upsert_item(
-        self,
-        request: CatalogVectorRequest,
-        item: dict[str, Any],
+    async def save_assessment(
+        self, request: CatalogVectorRequest, rendering: dict[str, Any]
     ) -> None:
-        """Persist one authoritative assessed vector Item.
+        """Save only the rendering decision on an existing Catalog Item.
 
         Args:
             request: Validated Collection and Item identity.
-            item: Complete replacement STAC Item.
+            rendering: Complete visualization decision for the selected layer.
 
         Raises:
-            VectorFeatureError: If the Item cannot be saved.
+            VectorFeatureError: If the Item was removed or the write fails.
         """
         ...
 

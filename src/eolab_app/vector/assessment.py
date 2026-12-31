@@ -1,37 +1,17 @@
 """Authoritative catalog vector visualization assessment workflows."""
 
-from pathlib import Path
 from typing import Any
 
-from eolab_app.catalog.handlers import (
-    DatasetBuildError,
-    DatasetHandlerRegistry,
-    create_default_dataset_handler_registry,
-)
-from eolab_app.catalog.models import DatasetCandidate
-from eolab_app.catalog.metadata import run_catalog_read
-from eolab_app.catalog.descriptors import (
-    preserve_admitted_descriptor_metadata,
-    publish_descriptor_assets,
-)
 from eolab_app.catalog.vector import MOUNTED_VECTOR_COLLECTION_ID
-from eolab_app.vector.errors import (
-    VectorAssetError,
-    VectorConflictError,
-    VectorUpstreamError,
-)
+from eolab_app.vector.errors import VectorAssetError
 from eolab_app.vector.models import (
     CatalogVectorRequest,
-    ResolvedVectorSource,
-    VECTOR_READER_CONTRACT,
     VECTOR_RENDERING_METADATA_KEY,
     VECTOR_RENDERING_POLICY,
-    VectorGeometryKind,
     VectorReaderAssessment,
 )
 from eolab_app.vector.ports import VectorCatalog, VectorReaderAssessor
 from eolab_app.vector.sources import MountedVectorResolver
-from eolab_jobs.scheduling import RequestSchedulerUnavailable, RequestSlots
 
 
 _UNSUPPORTED_FORMAT_REASONS = {
@@ -142,10 +122,10 @@ class VectorAssessmentFinalizer:
         self._reader_assessor = reader_assessor
 
     async def finalize(self, item: dict[str, Any]) -> dict[str, Any]:
-        """Attach a complete vector visualization decision to one fresh Item.
+        """Check the selected source and record its visualization eligibility.
 
         Args:
-            item: Fresh scanner-owned STAC Item.
+            item: Mutable STAC Item from a scan or a selected Catalog record.
 
         Returns:
             The same Item with normalized source and rendering contracts.
@@ -231,127 +211,38 @@ class VectorAssessmentFinalizer:
 
 
 class VectorAssessmentService:
-    """Rebuild and replace one Item's vector visualization assessment."""
+    """Update visualization eligibility using the last Catalog scan's metadata."""
 
     def __init__(
-        self,
-        scan_mount_path: Path,
-        catalog: VectorCatalog,
-        source_resolver: MountedVectorResolver,
-        finalizer: VectorAssessmentFinalizer,
-        dataset_handlers: DatasetHandlerRegistry | None = None,
-        *,
-        slots: RequestSlots,
+        self, catalog: VectorCatalog, finalizer: VectorAssessmentFinalizer
     ) -> None:
-        """Create the selected-Item assessment workflow.
+        """Connect selected-Item updates to the scanner's visualization checks.
 
         Args:
-            scan_mount_path: Read-only root containing mounted vector sources.
-            catalog: Authoritative vector catalog port.
-            source_resolver: Resolver preserving exact source/layer identity.
-            finalizer: Shared scan and selected-Item assessment collaborator.
-            dataset_handlers: Handler registry used to rebuild source metadata.
-            slots: Shared interactive worker capacity for the native rebuild.
+            catalog: Authorized vector Item reads and writes.
+            finalizer: Source resolver and deployed reader checks shared with scans.
         """
-        self._scan_mount_path = scan_mount_path
         self._catalog = catalog
-        self._source_resolver = source_resolver
-        self._slots = slots
         self._finalizer = finalizer
-        self._dataset_handlers = (
-            dataset_handlers or create_default_dataset_handler_registry()
-        )
 
     async def assess(self, request: CatalogVectorRequest) -> dict[str, Any]:
-        """Refresh one Item's technical assessment while retaining admitted studies.
-
-        Curated fields, supporting Assets and descriptor ownership remain those
-        of the last Catalog scan. Reassessment never reads changed sidecar YAML.
+        """Recheck one layer for visualization and save its assessment.
 
         Args:
             request: Validated Collection and Item identity.
 
         Returns:
-            Rebuilt and assessed authoritative Item with admitted annotations and
-            private original-source records retained for internal consumers.
+            The private Item as read, with the new rendering decision. Only that
+            decision is saved so an overlapping scan retains its updates.
 
         Raises:
-            VectorFeatureError: If catalog, source, or reader boundaries fail.
-            VectorConflictError: If rebuilt identity differs from the selected
-                Item or source metadata is unreadable.
-            VectorUpstreamError: If the scheduler cannot authorize the native rebuild.
+            VectorFeatureError: If the Item, Catalog, source or reader is unavailable.
         """
         item = await self._catalog.get_item(request)
-        try:
-            source = self._source_resolver.resolve(item)
-            # Rebuilding a mirrored layer from a local shard would change its
-            # Catalog ID and publish the local path as the original address.
-            if source.dataset is not None or source.source_kind == "remote":
-                updated_item = dict(item)
-                updated_item["properties"] = dict(item.get("properties", {}))
-            else:
-                updated_item = await run_catalog_read(
-                    self._slots,
-                    "catalog.rebuild-vector-item.v1",
-                    _rebuild_vector_item,
-                    self._dataset_handlers,
-                    self._scan_mount_path,
-                    request.item_id,
-                    source,
-                )
-                preserve_admitted_descriptor_metadata(updated_item, item)
-        except VectorAssetError:
-            updated_item = dict(item)
-            updated_item["properties"] = dict(item.get("properties", {}))
-        except DatasetBuildError as error:
-            raise VectorConflictError(
-                "Visualization unavailable: the vector metadata could not be read."
-            ) from error
-        except RequestSchedulerUnavailable as error:
-            raise VectorUpstreamError(
-                "The job scheduler is unavailable. Try again shortly."
-            ) from error
-        if updated_item.get("id") != request.item_id:
-            raise VectorConflictError(
-                "The mounted vector layer no longer matches the catalog Item"
-            )
-        updated_item = await self._finalizer.finalize(updated_item)
-        publish_descriptor_assets(updated_item)
-        await self._catalog.upsert_item(request, updated_item)
-        return updated_item
-
-
-def _rebuild_vector_item(
-    handlers: DatasetHandlerRegistry,
-    scan_mount: Path,
-    item_id: str,
-    source: ResolvedVectorSource,
-) -> dict[str, Any]:
-    """Read one selected vector Item from its original mounted dataset.
-
-    Args:
-        handlers: Installed dataset readers.
-        scan_mount: Root of the admitted Catalog sources.
-        item_id: Selected stable Item identifier.
-        source: Validated mounted container and layer identity.
-
-    Returns:
-        Rebuilt Item with the selected identity.
-
-    Raises:
-        VectorConflictError: If the source is remote or the exact layer is gone.
-        Exception: Propagates format-owned metadata failures.
-    """
-    if source.source_path is None:
-        raise VectorConflictError("Remote vectors cannot be rebuilt locally")
-    candidate = DatasetCandidate(
-        path=source.source_path,
-        handler_name=source.source_format,
-        component_paths=source.component_paths,
-    )
-    for item in handlers.build_items(scan_mount, candidate):
-        if item.get("id") == item_id:
-            return item
-    raise VectorConflictError(
-        "The exact cataloged vector layer is no longer present in its source"
-    )
+        updated = await self._finalizer.finalize(
+            {**item, "properties": dict(item.get("properties", {}))}
+        )
+        await self._catalog.save_assessment(
+            request, updated["properties"][VECTOR_RENDERING_METADATA_KEY]
+        )
+        return updated

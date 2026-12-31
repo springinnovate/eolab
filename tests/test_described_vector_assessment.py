@@ -6,63 +6,47 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-import fiona
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 import yaml
 
 from eolab_app.catalog.asset_access import ASSET_SOURCE_KEY
-from eolab_app.catalog.descriptors import (
-    DESCRIPTOR_SOURCE_KEY,
-    annotate_item,
-    prepare_descriptor,
-    publish_descriptor_assets,
-)
-from eolab_app.catalog.geopackage import build_stac_items
+from eolab_app.catalog.descriptors import DESCRIPTOR_SOURCE_KEY
 from eolab_app.routes.vectors import create_vector_feature
 from eolab_app.vector.assessment import (
     VectorAssessmentFinalizer,
     VectorAssessmentService,
 )
-from raster_source_support import LocalReadSlots
+from eolab_app.vector.errors import VectorConflictError
+from eolab_app.vector.metadata import get_catalog_vector_layer
 from eolab_app.vector.models import CatalogVectorRequest, VECTOR_RENDERING_METADATA_KEY
 from eolab_app.vector.sources import MountedVectorResolver, PublishedVectorRegistry
+from tests.catalog_support import RecordingCatalogWriter
+from tests.test_catalog_descriptors import scan
 from tests.test_vector_assessment import (
     MemoryVectorCatalog,
     RecordingVectorAssessor,
     compatible_reader,
+    write_geopackage,
 )
 
 
-def admitted_vector(tmp_path: Path) -> tuple[dict[str, Any], Path]:
+def admitted_vector(
+    tmp_path: Path, writer: RecordingCatalogWriter
+) -> tuple[dict[str, Any], Path]:
     """Admit a real GeoPackage with a paper and a local supporting table.
 
     Args:
         tmp_path: Source mount used by admission and the existing vector reader.
+        writer: Catalog retaining the scanned Item for reassessment or rescan.
 
     Returns:
         Stored Item with public identity links/private source records, and the
         descriptor path whose later edits must not affect reassessment.
     """
     path = tmp_path / "survey.gpkg"
-    with fiona.open(
-        path,
-        mode="w",
-        driver="GPKG",
-        layer="selected",
-        crs="EPSG:4326",
-        schema={"geometry": "Polygon", "properties": {"count": "int"}},
-    ) as dataset:
-        dataset.write(
-            {
-                "geometry": {
-                    "type": "Polygon",
-                    "coordinates": [[(0, 0), (2, 0), (2, 2), (0, 0)]],
-                },
-                "properties": {"count": 1},
-            }
-        )
+    write_geopackage(path, "selected")
     (tmp_path / "methods.csv").write_text("method,count\nsurvey,0\n", encoding="utf-8")
     document = {
         "schema": "eolab/item/v1",
@@ -116,9 +100,9 @@ def admitted_vector(tmp_path: Path) -> tuple[dict[str, Any], Path]:
     }
     descriptor_path = tmp_path / "survey.eolab.yaml"
     descriptor_path.write_text(yaml.safe_dump(document), encoding="utf-8")
-    descriptor = prepare_descriptor(tmp_path, descriptor_path)
-    item = build_stac_items(tmp_path, path)[0]
-    return publish_descriptor_assets(annotate_item(item, descriptor)), descriptor_path
+    assert scan(tmp_path, writer)["failed"] == 0
+    (item,) = writer.write_session.items.values()
+    return item, descriptor_path
 
 
 def assessment_service(
@@ -131,79 +115,74 @@ def assessment_service(
         item: Last admitted Item returned by the catalog.
 
     Returns:
-        Service, persisted-Item recorder, and deployed-reader boundary recorder.
+        Service, rendering decision recorder, and deployed-reader recorder.
     """
     catalog = MemoryVectorCatalog(item)
     resolver = MountedVectorResolver(tmp_path)
     assessor = RecordingVectorAssessor(compatible_reader("polygon"))
-    service = VectorAssessmentService(
-        tmp_path, catalog, resolver, VectorAssessmentFinalizer(resolver, assessor),
-        slots=LocalReadSlots(1),
-    )
+    finalizer = VectorAssessmentFinalizer(resolver, assessor)
+    service = VectorAssessmentService(catalog, finalizer)
     return service, catalog, assessor
 
 
-def test_reassessment_keeps_admitted_annotations_while_refreshing_native_metadata(
-    tmp_path: Path,
+@pytest.mark.parametrize("count", [999, None], ids=["stale", "missing"])
+def test_only_a_catalog_scan_repairs_the_admitted_feature_count(
+    tmp_path: Path, count: int | None
 ) -> None:
-    """Refresh technical facts without applying changed YAML or losing attachments.
+    """Preserve the admitted study through reassessment and repair it on rescan.
 
     Args:
         tmp_path: Isolated source mount.
+        count: Stale count, or None to remove the stored count.
     """
-    item, descriptor_path = admitted_vector(tmp_path)
-    item["properties"]["table:row_count"] = 999
+    writer = RecordingCatalogWriter()
+    item, descriptor_path = admitted_vector(tmp_path, writer)
+    inventory = item["properties"].pop("eolab:vector-field-values")
+    if count is None:
+        del item["properties"]["table:row_count"]
+    else:
+        item["properties"]["table:row_count"] = count
     original = deepcopy(item)
+    descriptor = descriptor_path.read_bytes()
     descriptor_path.write_text("invalid: changed since the last scan", encoding="utf-8")
     service, catalog, assessor = assessment_service(tmp_path, item)
     request = CatalogVectorRequest(collectionId=item["collection"], itemId=item["id"])
 
     result = asyncio.run(service.assess(request))
 
-    assert result is catalog.upserted_item
     assert item == original
     assert result["id"] == item["id"]
     assert result["collection"] == item["collection"]
-    assert result["properties"]["table:row_count"] == 1
-    assert (
-        result["properties"]["eolab:metadata"]
-        == original["properties"]["eolab:metadata"]
-    )
+    assert result["properties"].get("table:row_count") == count
+    rendering = result["properties"][VECTOR_RENDERING_METADATA_KEY]
+    assert rendering is catalog.assessment
+    assert rendering["eligible"] is True
+    assert result["properties"] == {
+        **original["properties"],
+        VECTOR_RENDERING_METADATA_KEY: rendering,
+    }
+    assert result["assets"] == original["assets"]
     assert result["properties"]["title"] == "Admitted survey"
     assert "description" not in result["properties"]
-    for name in (
-        "datetime",
-        "start_datetime",
-        "end_datetime",
-        "eolab:time_basis",
-        "eolab:descriptor_id",
-        "keywords",
-        "license",
-    ):
-        assert result["properties"][name] == original["properties"][name]
-    assert result["assets"]["methods"] == original["assets"]["methods"]
-    assert result["assets"]["paper"] == original["assets"]["paper"]
-    assert (
-        result["assets"][DESCRIPTOR_SOURCE_KEY]
-        == original["assets"][DESCRIPTOR_SOURCE_KEY]
-    )
-    for name in ("eolab:metadata", "href", ASSET_SOURCE_KEY, "eolab:access", "title"):
-        assert result["assets"]["data"][name] == original["assets"]["data"][name]
     assert "description" not in result["assets"]["data"]
-    assert assessor.requests[-1] == (
-        "geopackage",
-        (tmp_path / "survey.gpkg").resolve(),
-        "selected",
-    )
-    assert result["properties"][VECTOR_RENDERING_METADATA_KEY]["eligible"] is True
-    assert (
-        MountedVectorResolver(tmp_path).resolve(result).source_path
-        == (tmp_path / "survey.gpkg").resolve()
-    )
+    source = MountedVectorResolver(tmp_path).resolve(result)
+    assert source.source_path == (tmp_path / "survey.gpkg").resolve()
+    assert assessor.requests == [("geopackage", source.source_path, "selected")]
+    if count is None:
+        with pytest.raises(VectorConflictError, match="Scan folders"):
+            get_catalog_vector_layer(result, source, "Visualization")
+
+    descriptor_path.write_bytes(descriptor)
+    key = item["collection"], item["id"]
+    item["properties"][VECTOR_RENDERING_METADATA_KEY] = catalog.assessment
+    assert scan(tmp_path, writer)["failed"] == 0
+    repaired = writer.write_session.items[key]["properties"]
+    assert repaired["table:row_count"] == 1
+    assert repaired["eolab:vector-field-values"] == inventory
 
 
 @pytest.mark.parametrize("invalid_source", [False, True])
-def test_assessment_route_hides_private_records_for_rebuilt_and_fallback_items(
+def test_assessment_route_hides_private_records_for_valid_and_invalid_sources(
     tmp_path: Path, invalid_source: bool
 ) -> None:
     """Return study metadata and public links on both assessment outcomes.
@@ -212,7 +191,7 @@ def test_assessment_route_hides_private_records_for_rebuilt_and_fallback_items(
         tmp_path: Isolated source mount.
         invalid_source: Whether to take the invalid-source assessment fallback.
     """
-    item, _ = admitted_vector(tmp_path)
+    item, _ = admitted_vector(tmp_path, RecordingCatalogWriter())
     if invalid_source:
         item["assets"]["data"][ASSET_SOURCE_KEY] = None
     service, catalog, _ = assessment_service(tmp_path, item)
@@ -237,8 +216,9 @@ def test_assessment_route_hides_private_records_for_rebuilt_and_fallback_items(
     assert "eolab:vector-field-values" not in response.text
     assert str(tmp_path) not in response.text
     assert "file://" not in response.text
-    assert DESCRIPTOR_SOURCE_KEY in catalog.upserted_item["assets"]
-    assert ASSET_SOURCE_KEY in catalog.upserted_item["assets"]["data"]
+    assert DESCRIPTOR_SOURCE_KEY in catalog.item["assets"]
+    assert ASSET_SOURCE_KEY in catalog.item["assets"]["data"]
+    assert public["properties"][VECTOR_RENDERING_METADATA_KEY] == catalog.assessment
     assert (
         public["properties"][VECTOR_RENDERING_METADATA_KEY]["eligible"]
         is not invalid_source

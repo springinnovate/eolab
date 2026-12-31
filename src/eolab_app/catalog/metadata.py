@@ -31,9 +31,8 @@ async def run_catalog_read(
     read: Callable[..., _Result],
     *args: Any,
     fallback_executor: Callable[[], Executor] | None = None,
-    background: bool = False,
 ) -> _Result:
-    """Run a native Catalog source read after admission and hold the slot through exit.
+    """Run scan discovery or metadata extraction in a background slot through exit.
 
     Args:
         slots: Capacity shared with Processing and interactive readers.
@@ -42,8 +41,6 @@ async def run_catalog_read(
         *args: Original authorized inputs for the reader.
         fallback_executor: Supply the scan's isolated pool for slots without an
             assigned reader.
-        background: Attribute a scan to the Catalog system group at background priority.
-            A selected-item rebuild uses the caller's interactive browser group.
 
     Returns:
         The reader's original result.
@@ -56,8 +53,8 @@ async def run_catalog_read(
     async with slots.acquire(
         operation,
         None,
-        urgency=Urgency.BACKGROUND if background else Urgency.INTERACTIVE,
-        scheduling_group="system:catalog" if background else None,
+        urgency=Urgency.BACKGROUND,
+        scheduling_group="system:catalog",
     ):
         work = asyncio.create_task(
             run_worker_read(read, *args, fallback_executor=fallback_executor)
@@ -247,7 +244,6 @@ async def read_dataset_metadata(
             dataset_handlers,
             check_folder_access,
             fallback_executor=get_scan_executor,
-            background=True,
         )
         await result_queue.put(metadata_result)
     await result_queue.put(None)
