@@ -167,7 +167,7 @@ test("palette choices preview the current stops, including edited colors and opa
     const preview = custom.style.getPropertyValue("--palette-preview");
     assert.match(preview, /#dd442280 0%/);
     assert.equal(view.palette.style.getPropertyValue("--palette-preview"), preview);
-    assert.ok(view.legend.style.backgroundImage.startsWith(preview));
+    assert.match(view.legend.style.backgroundImage, /#dd442280 20%/, "the editor leaves space to move the first stop");
     assert.match(viridis.style.getPropertyValue("--palette-preview"), /#44015480 0%/);
 });
 
@@ -433,6 +433,47 @@ test("add, sort and remove color stops without separating each value from its ap
     assert.equal(edits.length, previous);
 });
 
+test("the ruler stays fixed as endpoints move and each gradient click has a visible result", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = new RasterAppearanceControlsView(doc);
+    view.bind({onStyleInput() {}, onStyleChange: () => view.renderLegend(validateRasterStyle(view.readStyle()))});
+    view.setStyle({...DEFAULT_RASTER_STYLE, minimum: 10, midpoint: 25, maximum: 40}, "blue-yellow-red", null, "°C");
+    doc.createElement("div").append(...Object.values(view.legendLabels));
+    view.legend.clientWidth = 500;
+    view.legend.getBoundingClientRect = () => ({left: 0, width: 500});
+    doc.defaultView.matchMedia = () => ({matches: false});
+    const markers = doc.querySelector("#raster-stop-markers").children;
+    const position = doc.querySelector("#raster-stop-position");
+    const first = markers[0];
+    first.setPointerCapture = () => {};
+    first.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 1, clientX: 100}));
+    first.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 1, clientX: 40}));
+    assert.equal(first.style.left, "8%", "the handle follows the pointer to 40 of 500 pixels");
+    assert.equal(markers[1].style.left, "50%");
+    assert.equal(markers[2].style.left, "80%");
+    first.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 1, clientX: 40}));
+    assert.equal(view.readStyle().minimum, 4);
+    assert.match(view.legend.style.backgroundImage, / 8%, .* 50%, .* 80%/);
+    assert.equal(view.legendLabels.minimum.textContent, "0");
+    assert.equal(view.legendLabels.maximum.textContent, "50");
+    view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX: 150}));
+    assert.match(position.textContent, /Add at 15 °C/);
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 150}));
+    assert.equal(stopFields(doc).value.valueAsNumber, 15);
+    assert.match(position.textContent, /Added.*15 °C/);
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 250}));
+    assert.equal(stopFields(doc).value.valueAsNumber, 25);
+    assert.equal(doc.querySelector("#raster-stop-markers").children.length, 4);
+    assert.match(position.textContent, /Selected.*25 °C/);
+    const bad = stopFields(doc, 0).hex;
+    bad.value = "#12";
+    view.renderStyleError(Object.assign(new Error("Use a hex color."), {fieldGroup: "colors"}));
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 220}));
+    assert.equal(bad.value, "#12");
+    assert.match(position.textContent, /[Cc]orrect/);
+    view.unbind();
+});
+
 test("gradient clicks interpolate at actual values, drags preview until release, and arrow keys keep decimals", () => {
     const doc = new FakeRasterControlDocument();
     const view = new RasterAppearanceControlsView(doc);
@@ -444,11 +485,13 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     }});
     view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 20, maximum: 120}, "blue-yellow-red");
     doc.createElement("div").append(...Object.values(view.legendLabels));
-    view.legend.clientWidth = 120;
+    // Preserve one data unit per pixel and the previous pointer targets inside the padded scale.
+    view.legend.clientWidth = 200;
+    view.legend.getBoundingClientRect = () => ({left: -40, width: 200});
     doc.defaultView.matchMedia = () => ({matches: false});
     const position = doc.querySelector("#raster-stop-position");
     view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX: 30}));
-    assert.equal(position.textContent, "30 · 25%");
+    assert.equal(position.textContent, "+ Add at 30 · 35%");
     assert.equal(commits.length, 0);
     view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 70}));
     const value = stopFields(doc).value;
@@ -462,7 +505,7 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     assert.deepEqual(capture, [8]);
     movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 8, clientX: 90}));
     assert.equal(Number(value.value), 90);
-    assert.match(view.legend.style.backgroundImage, /75%/);
+    assert.match(view.legend.style.backgroundImage, /65%/);
     assert.equal(commits.length, 1, "Intermediate pointer positions stay local to the editor");
     movable.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 8, clientX: 90}));
     assert.equal(commits[1].interiorStops[1].value, 90);
@@ -494,7 +537,8 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     assert.equal(commits.at(-1).interiorStops[1].value, 91.25);
     view.setStyle({...DEFAULT_RASTER_STYLE, minimum: 0.45, midpoint: 200, maximum: 399.7}, "blue-yellow-red", null, "m");
     view.legend.clientWidth = 320;
-    for (const [clientX, expected] of [[0, "0.45 m · 0%"], [319.9, "399.7 m · 100%"]]) {
+    view.legend.getBoundingClientRect = () => ({left: 0, width: 320});
+    for (const [clientX, expected] of [[64, "Select 0.45 m · 20%"], [255.9, "Select 399.7 m · 80%"]]) {
         view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX}));
         assert.equal(position.textContent, expected);
         view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX}));

@@ -1421,8 +1421,9 @@
       }
       choices.children[1].querySelector("button").click();
       const middle = sheet.querySelector("#raster-legend-midpoint");
-      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 3) < 2,
-        "The midpoint label must line up with the corresponding gradient color");
+      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 2) < 2 &&
+        middle.textContent === "1000" && sheet.querySelector("#raster-legend-minimum").textContent === "-500",
+        "The fixed ruler must keep equal margins around the first and last stops");
       sheet.querySelector("#add-raster-stop-before").click();
       const [value, color] = choices.children[1].querySelectorAll("input");
       check(choices.children.length === 4 && value.valueAsNumber === 400 && color.value === "#95c1bd" &&
@@ -1432,8 +1433,8 @@
         getComputedStyle(marker, "::before").clipPath.startsWith("polygon") &&
         rect(marker).width >= 24 && rect(marker).height >= 24,
         "Pointed handles must sit below the clickable gradient, above the scale and keep their hit area");
-      check(Math.abs(rect(marker).left + rect(marker).width / 2 - rect(ramp).left - rect(ramp).width / 6) < 2,
-        "The new marker must sit one sixth of the way along the ramp");
+      check(Math.abs(rect(marker).left + rect(marker).width / 2 - rect(ramp).left - rect(ramp).width * .3) < 2,
+        "The value 400 must sit at 30% on the fixed ruler from -500 to 2500");
       choices.children[1].querySelector(".sheet-action").click();
       check(choices.children.length === 3, "Removing the selected stop must restore the original three choices");
       stops.querySelector("summary").click();
@@ -1487,8 +1488,8 @@
         checkRasterCardLayout(sheet);
         appearance.setStyle({...style, midpoint: 100.00001}, DEFAULT_RASTER_PALETTE_NAME);
         const middle = sheet.querySelector("#raster-legend-midpoint");
-        check(middle.getBoundingClientRect().top >= sheet.querySelector("#raster-legend-minimum").getBoundingClientRect().bottom &&
-          middle.textContent === "100.00001", "A midpoint next to an endpoint must remain legible at full precision");
+        check(middle.textContent === "1000" && sheet.querySelectorAll("#raster-stop-choices input[type=number]")[2].value === "100.00001",
+          "A close midpoint must retain full precision in the table without moving the scale");
         appearance.setStyle({...style, valueOverride: {value: 0, color: "#808080", opacity: 0},
           rangeOverrides: [{minimum: 10, maximum: 20, color: "#ffffff", opacity: 1}]}, DEFAULT_RASTER_PALETTE_NAME);
         const ruleBounds = sheet.querySelector(".color-rule-actions").getBoundingClientRect();

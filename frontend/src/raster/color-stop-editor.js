@@ -73,6 +73,8 @@ export class RasterColorStopEditor {
     #events = null;
     /** @type {string} Band unit used in the gradient readout. */
     #unit = "";
+    /** @type {{low:number,high:number}|null} Display bounds, independent of the style endpoints. */
+    #ruler = null;
 
     /**
      * Locate the gradient and the table for editing all of its color stops.
@@ -119,13 +121,32 @@ export class RasterColorStopEditor {
         this.before.addEventListener("click", () => this.#insert(insertionStop(this.#stops, this.#selected)), {signal});
         this.after.addEventListener("click", () => this.#insert(insertionStop(this.#stops, this.#selected + 1)), {signal});
         this.track.addEventListener("pointermove", event => {
-            if (this.#stops.length && !this.add.disabled) this.#showPosition(this.#pointerValue(event));
+            if (!this.#stops.length || this.add.disabled || this.#drag) return;
+            const value = this.#pointerValue(event);
+            const {low, high} = this.#ruler;
+            const at = low === high ? 0.5 : rampFraction(value, low, high);
+            this.track.style.setProperty("--ruler-position", at * 100 + "%");
+            this.#showPosition(value, this.#stops.some(stop => stop.value === value) ? "Select" : "+ Add at");
         }, {signal});
         this.track.addEventListener("pointerleave", () => {
-            if (this.#stops.length) this.#showPosition(this.#stops[this.#selected].value);
+            this.track.style.setProperty("--ruler-position", "");
+            if (this.#stops.length && !this.#blocked()) this.#showPosition(this.#stops[this.#selected].value);
         }, {signal});
         this.track.addEventListener("click", event => {
+            if (this.add.disabled || this.#drag || !this.#stops.length) return;
+            if (this.#blocked()) {
+                this.details.open = true;
+                this.position.textContent = "Correct the highlighted value before adding a stop.";
+                return;
+            }
             const value = this.#pointerValue(event);
+            const index = this.#stops.findIndex(stop => stop.value === value);
+            if (index >= 0) {
+                this.details.open = true;
+                this.#select(index);
+                this.#showPosition(value, "Selected stop " + (index + 1) + " at");
+                return;
+            }
             const style = withRasterStops({}, this.#stops);
             this.#insert({value, color: getRasterStyleColor(style, value), opacity: getRasterStyleOpacity(style, value)});
         }, {signal});
@@ -153,6 +174,8 @@ export class RasterColorStopEditor {
             this.heading.textContent = valueUnit ? "Value (" + valueUnit + ")" : "Value";
         }
         const stops = getRasterStops(style);
+        if (valueUnit !== undefined || this.#stops[0]?.value !== style.minimum ||
+            this.#stops.at(-1)?.value !== style.maximum) this.#ruler = null;
         const sameValues = stops.length === this.#stops.length &&
             stops.every((stop, i) => stop.value === this.#stops[i].value);
         this.#stops = stops;
@@ -234,6 +257,7 @@ export class RasterColorStopEditor {
             }
         }
         this.#drawButtons();
+        if (!commit) this.preview();
     }
 
     /** Reverse the colors, preserving positions, opacity and incomplete number fields. @return {void} */
@@ -371,32 +395,56 @@ export class RasterColorStopEditor {
         this.#writeRows();
     }
 
+    /** Keep the ruler still until a new range or a typed value needs more space.
+     * Reserve a fifth of the track beyond each endpoint for dragging. Coincident
+     * stops retain the named percentile or class labels until separated.
+     * @param {number} minimum First stop in the current preview.
+     * @param {number} maximum Last stop in the current preview.
+     * @return {{low:number,high:number}} The scale shared by painting, insertion and movement.
+     */
+    rulerFor(minimum, maximum) {
+        if (!this.#ruler || minimum < this.#ruler.low || maximum > this.#ruler.high || minimum === maximum) {
+            const padding = maximum / 3 - minimum / 3;
+            const low = minimum - padding, high = maximum + padding;
+            this.#ruler = {low: Number.isFinite(low) ? low : minimum, high: Number.isFinite(high) ? high : maximum};
+        }
+        return this.#ruler;
+    }
+
     /** Convert the pointer to the same value for the hover readout and insertion.
      * @param {MouseEvent} event Pointer over the continuous ramp.
-     * @return {number} Raster value rounded to the pixel spacing within the current endpoints.
+     * @return {number} Raster value rounded to the pixel spacing on the fixed ruler.
      */
     #pointerValue(event) {
         const {left, width} = this.track.getBoundingClientRect();
         const fraction = (event.clientX - left) / width;
-        const low = this.#stops[0].value, high = this.#stops.at(-1).value;
+        const {low, high} = this.#ruler;
+        if (high === low) return low;
+        // Treat a click on a stop's own pixel as selection, even for a long decimal.
+        const hit = this.#stops.find(stop => Math.abs(rampFraction(stop.value, low, high) - fraction) * width <= 0.5);
+        if (hit) return hit.value;
+        if (fraction <= 0) return low;
+        if (fraction >= 1) return high;
         const rounded = roundedPosition((1 - fraction) * low + fraction * high, high / width - low / width);
         return Math.max(low, Math.min(high, rounded));
     }
 
     /** Show the current value and relative position without editing the style.
      * @param {number} value Value under the pointer or at the selected stop.
+     * @param {string} [action] Pending pointer action or confirmed edit.
      * @return {void}
      */
-    #showPosition(value) {
-        const low = this.#stops[0].value, high = this.#stops.at(-1).value;
-        const label = [value, this.#unit].filter(part => part !== "").join(" ");
+    #showPosition(value, action = "") {
+        const {low, high} = this.#ruler;
+        const label = [action, value, this.#unit].filter(part => part !== "").join(" ");
         this.position.textContent = low === high ? label :
             label + " · " + Math.round(rampFraction(value, low, high) * 1000) / 10 + "%";
     }
 
     /** Reflect the current order and mark the selected position in both controls. @return {void} */
     #drawButtons() {
-        const low = this.#stops[0]?.value, high = this.#stops.at(-1)?.value;
+        if (!this.#stops.length) return;
+        const {low, high} = this.rulerFor(this.#stops[0].value, this.#stops.at(-1).value);
         this.#stops.forEach(({value, color}, i) => {
             const {root, choice, value: field, color: swatch, hex, opacity, remove} = this.#rows[i];
             const marker = this.markers.children[i];
@@ -422,7 +470,7 @@ export class RasterColorStopEditor {
             const fraction = low === high ? (i + 0.5) / 3 : rampFraction(value, low, high);
             marker.style.left = fraction * 100 + "%";
         });
-        if (this.#stops.length) this.#showPosition(this.#stops[this.#selected].value);
+        this.#showPosition(this.#stops[this.#selected].value);
         this.fitMarkers();
         const viewport = this.choices.closest("div");
         if (viewport && viewport.scrollHeight > viewport.clientHeight) {
@@ -471,6 +519,7 @@ export class RasterColorStopEditor {
         this.#stops.push(stop);
         this.#stops.sort((a, b) => a.value - b.value);
         this.#changeCount(this.#stops.indexOf(stop));
+        this.#showPosition(stop.value, "Added stop at");
     }
 
     /** Remove a stop without leaving an unusable two-stop ramp. @return {void} */
@@ -543,7 +592,7 @@ export class RasterColorStopEditor {
         if (event.button !== 0 || this.#blocked()) return;
         this.details.open = true;
         this.#select(index);
-        const low = this.#stops[0].value, high = this.#stops.at(-1).value;
+        const {low, high} = this.#ruler;
         if (low === high) return;
         this.#drag = {pointerId: event.pointerId, index, x: event.clientX, value: this.#stops[index].value,
             low, high, width: this.track.clientWidth};
@@ -560,7 +609,7 @@ export class RasterColorStopEditor {
         const step = drag.high / drag.width - drag.low / drag.width;
         const delta = event.clientX - drag.x;
         const value = delta === 0 ? drag.value : roundedPosition(drag.value + step * delta, step);
-        if (this.#move(drag.index, value)) this.preview();
+        if (this.#move(drag.index, Math.max(drag.low, Math.min(drag.high, value)))) this.preview();
     }
 
     /** Restore the original value when capture is lost without a release. @return {void} */
