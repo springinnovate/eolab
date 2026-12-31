@@ -74,7 +74,8 @@
       hidden
     >
       <nav id="workbench-commands" aria-label="Workbench">
-        <svg class="workbench-mark" aria-hidden="true" viewBox="0 0 24 24"><path d="m1 7 11-5 11 5-11 5ZM1 12l3-1.5 8 3.6 8-3.6 3 1.5-11 5ZM1 17l3-1.5 8 3.6 8-3.6 3 1.5-11 5Z"/></svg>
+        <div class="workbench-heading">
+          <svg class="workbench-mark" aria-hidden="true" viewBox="0 0 24 24"><path d="m1 7 11-5 11 5-11 5ZM1 12l3-1.5 8 3.6 8-3.6 3 1.5-11 5ZM1 17l3-1.5 8 3.6 8-3.6 3 1.5-11 5Z"/></svg>
           <div class="panel-identity">
             <h1 id="app-title">EOLab</h1>
             <p class="subtitle" id="app-subtitle" hidden></p>
@@ -83,6 +84,7 @@
               <img src="./src/santa-hat.svg" alt="Is it Christmas? (opens in a new tab)">
             </a>
           </div>
+        </div>
         <button type="button" data-map-shortcuts data-task-mode="pan" aria-label="Pan map" title="Pan map"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12V7a1.6 1.6 0 0 1 3.2 0v5-8a1.6 1.6 0 0 1 3.2 0v7-7a1.6 1.6 0 0 1 3.2 0v7-5a1.6 1.6 0 0 1 3.2 0v7-3a1.6 1.6 0 1 1 3.2 0v5a7 7 0 0 1-7 7H10a6 6 0 0 1-5-3l-3-5a1.6 1.6 0 0 1 3-2Z"/></svg><span>Pan</span></button>
         <button type="button" data-map-shortcuts data-task-mode="pixel" aria-label="Inspect point" title="Inspect point"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v5m0 10v5M2 12h5m10 0h5M5 12a7 7 0 1 1 14 0 7 7 0 1 1-14 0M12 11v2"/></svg><span>Inspect point</span></button>
         <button type="button" data-map-shortcuts data-task-mode="box" aria-label="Raster histogram" title="Raster histogram"><svg class="map-panel-icon" aria-hidden="true" viewBox="0 0 24 24"><path id="histogram-glyph" d="M2 20h20M4 20v-6h4v6m0 0V6h4v14m0 0V3h4v17m0 0v-9h4v9"/></svg><span>Histogram</span></button>

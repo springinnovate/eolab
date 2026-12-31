@@ -607,16 +607,6 @@ h5 {
   font-weight: 600;
 }
 
-.subtitle {
-  color: var(--text-2);
-  line-height: 1.55;
-}
-
-.subtitle {
-  margin-bottom: 0;
-  font-size: 0.76rem;
-}
-
 .map-panel-header {
   display: grid;
   align-items: center;
@@ -3710,10 +3700,8 @@ div.chart-tooltip {
 
 .panel-identity {
   position: relative;
-  display: grid;
   min-width: 0;
-  max-width: calc(var(--layer-column-width) - 121px);
-  gap: 2px;
+  overflow-wrap: anywhere;
 }
 
 #app-title-hat {
@@ -3740,24 +3728,20 @@ div.chart-tooltip {
 }
 
 .panel-identity h1 {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  min-width: 0;
   margin: 0;
   font-size: 1.15rem;
+  line-height: 1.25;
+  font-weight: 650;
+  letter-spacing: -.03em;
+  text-wrap: balance;
 }
 
 .panel-identity .subtitle {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  min-width: 0;
   margin: 0;
-  color: var(--text-3);
-  font-size: 0.8rem;
+  color: var(--text-2);
+  font-size: var(--font-size-support);
+  line-height: 1.35;
+  text-wrap: pretty;
 }
 
 .panel-identity .subtitle:empty {
@@ -8224,7 +8208,8 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 
 /* The workbench reserves space for the two permanent command strips. */
 #app {
-  --command-height: 43px;
+  --command-min-height: 43px;
+  --command-height: var(--command-min-height);
   --status-height: 25px;
   --map-frame-bottom: var(--status-height);
   /* Leave the longitude labels and pointer reading visible below the buttons. */
@@ -8249,7 +8234,12 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   display: flex; align-items: center; gap: 3px; position: absolute; inset-inline: 0;
   padding: 0 12px; background: var(--surface-3); color: var(--text-1); z-index: 1150;
 }
-#workbench-commands { container: commands / inline-size; top: 0; height: var(--command-height); border-bottom: 1px solid var(--border-1); }
+#workbench-commands {
+  container: commands / inline-size;
+  top: 0;
+  min-height: var(--command-min-height);
+  border-bottom: 1px solid var(--border-1);
+}
 #workbench-status {
   bottom: 0; height: var(--status-height); border-top: 1px solid var(--border-1);
   font-size: var(--font-size-support); color: var(--text-2); gap: 12px;
@@ -8259,13 +8249,19 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; clip-path: none; font: inherit;
 }
 #workbench-status #map-position { margin-left: auto; white-space: nowrap; }
-.workbench-mark { flex: none; width: 23px; fill: var(--brand); }
-#workbench-commands .panel-identity {
-  display: flex; align-items: center; gap: 6px; border-right: 1px solid var(--border-1);
-  padding-right: 12px; margin-right: 6px; max-width: 28vw;
+.workbench-heading {
+  display: flex;
+  align-items: safe center;
+  gap: 9px;
+  min-width: 0;
+  padding: 6px 12px 6px 0;
+  margin-right: 6px;
+  border-right: 1px solid var(--border-1);
+  /* Even an unusually long published heading must leave room for the map. */
+  max-height: 33dvh;
+  overflow: auto;
 }
-#workbench-commands #app-title { font-size: 16px; margin: 0; font-weight: 650; letter-spacing: -.03em; }
-#app-title, #app-subtitle { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.workbench-mark { flex: none; width: 23px; fill: var(--brand); }
 .command-spacer { flex: 1; }
 #workbench-commands > button, #workbench-commands #open-panels, #edit-sampling-width,
 .workbench-legend, #histogram-display button, .histogram-dimensions button, #expand-inspection {
@@ -8763,20 +8759,31 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 }
 @media (min-width: 960px) and (max-width: 1139px) {
   #workbench-commands { padding-inline: 7px; gap: 2px; }
+  .workbench-heading { padding-right: 7px; margin-right: 2px; }
   #workbench-commands > button, #workbench-commands #open-panels { padding-inline: 5px; gap: 4px; }
-  #workbench-commands .panel-identity { min-width: 0; flex-direction: column; align-items: flex-start; gap: 0; }
-  #workbench-commands #app-title, #workbench-commands #app-subtitle { max-width: 100%; line-height: 17px; }
 }
 @media (max-width: 959px) {
   #workbench-commands { padding-inline: 4px; gap: 1px; }
-  #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
+  #workbench-commands > button span { display: none; }
   #workbench-commands > button { min-width: 32px; padding-inline: 6px; }
-  #workbench-commands .panel-identity { min-width: 0; }
   #workbench-commands > [data-task-mode] { min-width: 45px; gap: 4px; padding-inline: 3px; }
 }
+/* Make room for the heading when Open views joins the toolbar. */
+@container commands (width < 86rem) {
+  #workbench-commands:has(#retained-map-tasks:not([hidden])) > [data-command] span { display: none; }
+}
 /* Enlarged text can need the compact toolbar even on desktop. */
-@container commands (width < 54rem) {
-  #workbench-commands > button span, #workbench-commands #app-subtitle { display: none; }
+@container commands (width < 68rem) {
+  #workbench-commands > button span { display: none; }
+}
+@media (max-width: 700px) {
+  #workbench-commands { flex-wrap: wrap; padding-bottom: 4px; }
+  .workbench-heading {
+    flex-basis: 100%;
+    margin-right: 0;
+    padding-inline: 6px;
+    border-right: 0;
+  }
 }
 @media (min-width: 701px) and (max-width: 899px) {
   #app[data-inspection-expanded="true"] .map-panel-left-actions {
@@ -8808,13 +8815,14 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 }
 @media (max-width: 540px) {
   #workbench-commands > [data-task-mode] { min-width: 41px; gap: 2px; padding-inline: 2px; }
-  #workbench-commands .panel-identity, #workbench-commands .workbench-mark, #workbench-commands #open-panels svg { display: none; }
+  #workbench-commands #open-panels svg { display: none; }
   #workbench-commands #open-panels { font-size: 12px; gap: 3px; padding: 0 2px; }
   #workbench-status { padding-inline: 5px; gap: 5px; }
   #workbench-status #map-position { display: none; }
 }
 
 @media (max-width: 389px) {
+  #workbench-commands #map-tool-chooser { padding-inline: 2px; }
   #workbench-commands #open-panels { font-size: 0; gap: 0; }
   #workbench-commands #open-panels svg { display: block; }
   #workbench-commands #open-panels-count { color: var(--text-1); }

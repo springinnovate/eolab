@@ -1159,7 +1159,9 @@
       right.click();
       await settleLayout();
       const header = layers.parentElement.getBoundingClientRect(), toolHeader = tools.getBoundingClientRect();
-      check(header.top === bar.bottom && header.left === bar.left && toolHeader.top === bar.bottom && toolHeader.right === bar.right,
+      // The measured toolbar border can fall between CSS pixels at browser zoom.
+      check(Math.abs(header.top - bar.bottom) < 1 && header.left === bar.left &&
+        Math.abs(toolHeader.top - bar.bottom) < 1 && toolHeader.right === bar.right,
         "Folded headers must meet the toolbar and their respective outside edges");
       check(header.right <= toolHeader.left && [layers, menu, tools].every(isReachable) && document.activeElement === tools,
         "Both folded headers and the layer menu must fit and receive input");
@@ -1220,6 +1222,35 @@
       layout.setWorkspaceOptions({allowAddData: false, allowMapContents: false});
       check(!layers.parentElement.getClientRects().length, "A restricted map must not show a map panel header");
       stack.unbind();
+    }
+
+    /** Check the site heading with all workbench commands present after a title-only map.
+     * @returns {Promise<void>} Resolves after the map and toolbar settle.
+     * @throws {Error} If either line is clipped or the heading displaces a control offscreen.
+     */
+    async function checkWorkbenchHeading() {
+      const commands = document.getElementById("workbench-commands");
+      const heading = document.getElementById("app-title"), subtitle = document.getElementById("app-subtitle");
+      heading.textContent = "WWF Resilience Platform";
+      subtitle.textContent = "Mapping, analysis, and modeling for climate adaptation";
+      subtitle.hidden = false;
+      const buttons = [...commands.querySelectorAll(":scope > button")];
+      for (const button of buttons) button.hidden = false;
+      document.getElementById("retained-map-tasks").hidden = false;
+      document.getElementById("open-panels-count").textContent = "3";
+      await settleLayout();
+      const bar = commands.getBoundingClientRect();
+      for (const line of [heading, subtitle]) {
+        // Fractional line heights can round differently in scrollHeight and clientHeight.
+        check(isReachable(line) && line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight + 1 &&
+          line.getBoundingClientRect().bottom <= bar.bottom, `Show the complete heading text “${line.textContent}”`);
+      }
+      check(heading.getBoundingClientRect().bottom <= subtitle.getBoundingClientRect().top &&
+        commands.scrollWidth <= commands.clientWidth && buttons.every(isReachable) &&
+        isReachable(document.getElementById("open-panels")),
+        "Stack the map title above its subtitle and keep the commands reachable");
+      check(Math.abs(document.querySelector(".map-frame").getBoundingClientRect().top - bar.bottom) < 1,
+        "The map must start below the complete heading");
     }
 
     /** Check the two panels' Hide and Show controls, then close tasks in the directory.
@@ -2158,8 +2189,10 @@
         return checkHistogramLinks(inspection);
       }
       if (panelsOnly) {
+        await settleWorkspace();
         await checkFoldedHeaders(layout, inspection, settleWorkspace);
         inspection.destroy();
+        await checkWorkbenchHeading();
         layout.destroy();
         return;
       }
@@ -2592,7 +2625,7 @@
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = timelineOnly ? [[960, 600], [1366, 768], [1440, 900]] :
         catalogOnly ? [[1280, 720]] : [[1280, 720], [320, 690], [390, 844]];
-      if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700]);
+      if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700], [1024, 700]);
       if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       if (catalogOnly) viewports.splice(1, 0, [1024, 602], [900, 700]);
