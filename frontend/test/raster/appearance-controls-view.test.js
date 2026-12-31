@@ -9,6 +9,21 @@ import {
     FakeRasterControlDocument,
 } from "../../test-support/raster/fake-controls-document.js";
 
+/** Find editable controls in a rendered stop row, using the current selection by default.
+ * @param {FakeRasterControlDocument} doc Mounted controls.
+ * @param {number} [index] Explicit zero-based row.
+ * @return {{choice:HTMLButtonElement,remove:HTMLButtonElement,value:HTMLInputElement,color:HTMLInputElement,hex:HTMLInputElement,opacity:HTMLInputElement}} Buttons and fields for this stop.
+ */
+function stopFields(doc, index) {
+    const rows = doc.querySelector("#raster-stop-choices").children;
+    const row = index === undefined
+        ? rows.find(item => item.querySelector("button").getAttribute("aria-pressed") === "true")
+        : rows[index];
+    const [choice, remove] = row.querySelectorAll("button");
+    const [value, color, hex, opacity] = row.querySelectorAll("input");
+    return {choice, remove, value, color, hex, opacity};
+}
+
 test("appearance adapter owns style reads, direct presentation, and listeners", () => {
     const documentContext = new FakeRasterControlDocument();
     const view = new RasterAppearanceControlsView(documentContext);
@@ -41,9 +56,9 @@ test("appearance adapter owns style reads, direct presentation, and listeners", 
         "false"
     );
 
-    documentContext.querySelector("#raster-stop-color")
+    stopFields(documentContext).color
         .dispatchEvent(new Event("input"));
-    documentContext.querySelector("#raster-stop-value")
+    stopFields(documentContext).value
         .dispatchEvent(new Event("change"));
     documentContext.querySelector("#raster-palette")
         .dispatchEvent(new Event("change"));
@@ -103,7 +118,7 @@ test("appearance adapter owns style reads, direct presentation, and listeners", 
     });
     view.renderStyleError(error);
     assert.equal(
-        documentContext.querySelector("#raster-stop-color")
+        stopFields(documentContext).hex
             .getAttribute("aria-invalid"),
         "true"
     );
@@ -152,7 +167,7 @@ test("palette choices preview the current stops, including edited colors and opa
     const preview = custom.style.getPropertyValue("--palette-preview");
     assert.match(preview, /#dd442280 0%/);
     assert.equal(view.palette.style.getPropertyValue("--palette-preview"), preview);
-    assert.ok(view.legend.style.backgroundImage.startsWith(preview));
+    assert.match(view.legend.style.backgroundImage, /#dd442280 20%/, "the editor leaves space to move the first stop");
     assert.match(viridis.style.getPropertyValue("--palette-preview"), /#44015480 0%/);
 });
 
@@ -252,13 +267,79 @@ test("open-ended color ranges use ordered swatches alongside the gradient", () =
     view.unbind();
 });
 
+test("each table row edits its stop and keeps the swatch, exact color and opacity together", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = new RasterAppearanceControlsView(doc);
+    const applied = [];
+    view.bind({
+        onStyleInput() {
+            try { validateRasterStyle(view.readStyle()); view.renderStyleError(); }
+            catch (error) { view.renderStyleError(error); }
+        },
+        onStyleChange() { applied.push(validateRasterStyle(view.readStyle())); },
+    });
+    view.setStyle({...DEFAULT_RASTER_STYLE, minimum: -10, minimumOpacity: 0}, "custom", null, "°C");
+    const rows = doc.querySelector("#raster-stop-choices").children;
+    assert.deepEqual(rows.map(row => row.querySelectorAll("input").length), [4, 4, 4]);
+    assert.equal(doc.querySelector("#raster-stop-heading").textContent, "Value (°C)");
+    const [value, swatch, hex, opacity] = rows[0].querySelectorAll("input");
+    assert.equal(opacity.value, "0");
+    hex.value = "#aB";
+    hex.dispatchEvent(new Event("input"));
+    assert.equal(hex.getAttribute("aria-invalid"), "true");
+    assert.ok(view.reverseColorsButton.disabled);
+    doc.querySelector("#add-raster-stop-after").click();
+    assert.equal(rows.length, 3);
+    assert.equal(hex.value, "#aB");
+    assert.equal(swatch.value, DEFAULT_RASTER_STYLE.minimumColor);
+    hex.value = "#aB10Fe";
+    hex.dispatchEvent(new Event("input"));
+    assert.equal(hex.getAttribute("aria-invalid"), null);
+    assert.equal(view.reverseColorsButton.disabled, false);
+    assert.equal(swatch.value, "#ab10fe");
+    assert.equal(doc.querySelector("#raster-stop-markers").children[0].getAttribute("aria-pressed"), "true");
+    value.focus();
+    value.value = "55.000005";
+    value.dispatchEvent(new Event("input"));
+    value.dispatchEvent(new Event("change"));
+    assert.ok(doc.activeElement === value);
+    assert.ok(stopFields(doc, 1).value === value);
+    assert.equal(applied[0].midpoint, 55.000005);
+    assert.equal(applied[0].midpointColor, "#ab10fe");
+    assert.equal(applied[0].midpointOpacity, 0);
+    swatch.value = "#ff00aa";
+    swatch.dispatchEvent(new Event("input"));
+    assert.equal(hex.value, "#ff00aa");
+    stopFields(doc, 2).remove.click();
+    assert.equal(applied.at(-1).maximum, 55.000005);
+    assert.equal(applied.at(-1).maximumColor, "#ff00aa");
+    view.setStyle(DEFAULT_RASTER_STYLE, "custom", null, "");
+    assert.equal(doc.querySelector("#raster-stop-heading").textContent, "Value");
+    doc.querySelector("#add-raster-stop-before").click();
+    const duplicate = stopFields(doc, 1).value;
+    duplicate.value = "0";
+    duplicate.dispatchEvent(new Event("input"));
+    const last = stopFields(doc, 3);
+    last.hex.value = "#14789c";
+    last.hex.dispatchEvent(new Event("input"));
+    assert.equal(duplicate.getAttribute("aria-invalid"), "true");
+    assert.equal(stopFields(doc, 0).value.getAttribute("aria-invalid"), "true");
+    assert.equal(last.value.getAttribute("aria-invalid"), null);
+    assert.equal(last.color.value, "#14789c");
+    duplicate.value = "25";
+    duplicate.dispatchEvent(new Event("input"));
+    duplicate.dispatchEvent(new Event("change"));
+    assert.equal(applied.at(-1).maximumColor, "#14789c");
+    view.unbind();
+});
+
 test("opacity controls convert percent, validate blanks, and share the edit lifecycle", () => {
     const doc = new FakeRasterControlDocument();
     const view = new RasterAppearanceControlsView(doc);
     const events = [];
     view.bind({ onStyleInput: value => events.push(value), onStyleChange: () => events.push("commit") });
     view.setStyle({ ...DEFAULT_RASTER_STYLE, minimumOpacity: 0, midpointOpacity: 0.35 }, "viridis");
-    const input = doc.querySelector("#raster-stop-opacity");
+    const input = stopFields(doc).opacity;
     assert.equal(input.value, "35");
     assert.equal(view.readStyle().minimumOpacity, 0);
     assert.equal(view.readStyle().midpointOpacity, 0.35);
@@ -275,7 +356,7 @@ test("opacity controls convert percent, validate blanks, and share the edit life
     try { validateRasterStyle(view.readStyle()); } catch (caught) { error = caught; }
     view.renderStyleError(error);
     assert.equal(input.getAttribute("aria-invalid"), "true");
-    assert.equal(doc.querySelector("#raster-stop-value").getAttribute("aria-invalid"), null);
+    assert.equal(stopFields(doc).value.getAttribute("aria-invalid"), null);
     view.setStyle(DEFAULT_RASTER_STYLE, "blue-yellow-red");
     assert.equal(input.value, "100");
     assert.equal(input.getAttribute("aria-invalid"), null);
@@ -297,13 +378,10 @@ test("add, sort and remove color stops without separating each value from its ap
     const choices = doc.querySelector("#raster-stop-choices");
     const before = doc.querySelector("#add-raster-stop-before");
     const after = doc.querySelector("#add-raster-stop-after");
-    const remove = doc.querySelector("#remove-raster-stop");
-    const value = doc.querySelector("#raster-stop-value");
-    const color = doc.querySelector("#raster-stop-color");
-    const opacity = doc.querySelector("#raster-stop-opacity");
     assert.equal(choices.children.length, 3);
     before.click();
     assert.equal(choices.children.length, 4);
+    const {value, color, opacity} = stopFields(doc);
     assert.equal(doc.activeElement, value);
     assert.equal(Number(value.value), 25);
     assert.equal(value.selectedText, "25");
@@ -314,9 +392,9 @@ test("add, sort and remove color stops without separating each value from its ap
     value.value = "99.5";
     value.dispatchEvent(new Event("input"));
     value.dispatchEvent(new Event("change"));
-    choices.children[1].click();
-    assert.equal(Number(value.value), 50);
-    choices.children[2].click();
+    stopFields(doc, 1).choice.click();
+    assert.equal(Number(stopFields(doc).value.value), 50);
+    stopFields(doc, 2).choice.click();
     assert.equal(Number(value.value), 99.5);
     assert.equal(color.value, "#95c1bd");
     assert.equal(opacity.value, "50");
@@ -324,35 +402,76 @@ test("add, sort and remove color stops without separating each value from its ap
     assert.equal(color.value, style.midpointColor);
     assert.equal(opacity.value, "50");
     view.reverseColorsButton.click();
-    remove.click();
+    stopFields(doc).remove.click();
     assert.deepEqual(view.readStyle(), style);
-    choices.children[0].click();
+    stopFields(doc, 0).choice.click();
     before.click();
-    assert.equal(Number(value.value), -25);
-    assert.equal(opacity.value, "0");
-    remove.click();
-    choices.children[2].click();
+    assert.equal(Number(stopFields(doc).value.value), -25);
+    assert.equal(stopFields(doc).opacity.value, "0");
+    stopFields(doc).remove.click();
+    stopFields(doc, 2).choice.click();
     after.click();
-    assert.equal(Number(value.value), 125);
-    remove.click();
-    remove.click();
+    assert.equal(Number(stopFields(doc).value.value), 125);
+    stopFields(doc).remove.click();
+    stopFields(doc).remove.click();
     assert.equal(choices.children.length, 2);
-    assert.equal(remove.disabled, true);
+    assert.equal(stopFields(doc).remove.disabled, true);
     assert.equal(validateRasterStyle(view.readStyle()).maximum, 50);
     view.setEnabled(false);
-    assert.ok(before.disabled && after.disabled && choices.children.every(button => button.disabled));
+    assert.ok(before.disabled && after.disabled && choices.querySelectorAll("button").every(button => button.disabled));
     view.setEnabled(true);
     // A rounded midpoint in raster units must not shift a half-channel or the opacity percentage.
     view.setStyle({...style, minimum: 0.05, minimumColor: "#eb8d6e", minimumOpacity: 0.275,
         midpoint: 0.09816814959049225, midpointColor: "#ffffbf"}, "custom");
-    choices.children[0].click();
+    stopFields(doc, 0).choice.click();
     after.click();
-    assert.equal(opacity.value, "63.75");
-    assert.equal(color.value, "#f5c697");
+    assert.equal(stopFields(doc).opacity.value, "63.75");
+    assert.equal(stopFields(doc).color.value, "#f5c697");
     view.unbind();
     const previous = edits.length;
     after.click();
     assert.equal(edits.length, previous);
+});
+
+test("the ruler stays fixed as endpoints move and each gradient click has a visible result", () => {
+    const doc = new FakeRasterControlDocument();
+    const view = new RasterAppearanceControlsView(doc);
+    view.bind({onStyleInput() {}, onStyleChange: () => view.renderLegend(validateRasterStyle(view.readStyle()))});
+    view.setStyle({...DEFAULT_RASTER_STYLE, minimum: 10, midpoint: 25, maximum: 40}, "blue-yellow-red", null, "°C");
+    doc.createElement("div").append(...Object.values(view.legendLabels));
+    view.legend.clientWidth = 500;
+    view.legend.getBoundingClientRect = () => ({left: 0, width: 500});
+    doc.defaultView.matchMedia = () => ({matches: false});
+    const markers = doc.querySelector("#raster-stop-markers").children;
+    const position = doc.querySelector("#raster-stop-position");
+    const first = markers[0];
+    first.setPointerCapture = () => {};
+    first.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 1, clientX: 100}));
+    first.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 1, clientX: 40}));
+    assert.equal(first.style.left, "8%", "the handle follows the pointer to 40 of 500 pixels");
+    assert.equal(markers[1].style.left, "50%");
+    assert.equal(markers[2].style.left, "80%");
+    first.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 1, clientX: 40}));
+    assert.equal(view.readStyle().minimum, 4);
+    assert.match(view.legend.style.backgroundImage, / 8%, .* 50%, .* 80%/);
+    assert.equal(view.legendLabels.minimum.textContent, "0");
+    assert.equal(view.legendLabels.maximum.textContent, "50");
+    view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX: 150}));
+    assert.match(position.textContent, /Add at 15 °C/);
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 150}));
+    assert.equal(stopFields(doc).value.valueAsNumber, 15);
+    assert.match(position.textContent, /Added.*15 °C/);
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 250}));
+    assert.equal(stopFields(doc).value.valueAsNumber, 25);
+    assert.equal(doc.querySelector("#raster-stop-markers").children.length, 4);
+    assert.match(position.textContent, /Selected.*25 °C/);
+    const bad = stopFields(doc, 0).hex;
+    bad.value = "#12";
+    view.renderStyleError(Object.assign(new Error("Use a hex color."), {fieldGroup: "colors"}));
+    view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 220}));
+    assert.equal(bad.value, "#12");
+    assert.match(position.textContent, /[Cc]orrect/);
+    view.unbind();
 });
 
 test("gradient clicks interpolate at actual values, drags preview until release, and arrow keys keep decimals", () => {
@@ -366,10 +485,16 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     }});
     view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 20, maximum: 120}, "blue-yellow-red");
     doc.createElement("div").append(...Object.values(view.legendLabels));
-    view.legend.clientWidth = 120;
+    // Preserve one data unit per pixel and the previous pointer targets inside the padded scale.
+    view.legend.clientWidth = 200;
+    view.legend.getBoundingClientRect = () => ({left: -40, width: 200});
     doc.defaultView.matchMedia = () => ({matches: false});
+    const position = doc.querySelector("#raster-stop-position");
+    view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX: 30}));
+    assert.equal(position.textContent, "+ Add at 30 · 35%");
+    assert.equal(commits.length, 0);
     view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 70}));
-    const value = doc.querySelector("#raster-stop-value");
+    const value = stopFields(doc).value;
     const markers = doc.querySelector("#raster-stop-markers");
     assert.equal(Number(value.value), 70);
     assert.deepEqual(commits[0].interiorStops[1], {value: 70, color: "#eb8c6e", opacity: 1});
@@ -380,24 +505,45 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     assert.deepEqual(capture, [8]);
     movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 8, clientX: 90}));
     assert.equal(Number(value.value), 90);
-    assert.match(view.legend.style.backgroundImage, /75%/);
+    assert.match(view.legend.style.backgroundImage, /65%/);
     assert.equal(commits.length, 1, "Intermediate pointer positions stay local to the editor");
     movable.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 8, clientX: 90}));
     assert.equal(commits[1].interiorStops[1].value, 90);
+    movable.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 10, clientX: 90}));
+    movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 10, clientX: 54}));
+    doc.defaultView.dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
+    movable.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 10, clientX: 54}));
+    assert.equal(Number(value.value), 90, "Escape cancels the gesture before closing the editor");
+    assert.equal(commits.length, 2);
     movable.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 9, clientX: 90}));
     movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 9, clientX: 60}));
+    stopFields(doc, 0).value.dispatchEvent(new Event("focus"));
     movable.dispatchEvent(Object.assign(new Event("lostpointercapture"), {pointerId: 9}));
+    assert.equal(view.readStyle().minimum, 0);
     assert.equal(Number(value.value), 90);
     assert.equal(commits.length, 2);
     value.value = "90.25";
     value.dispatchEvent(new Event("change"));
     movable.dispatchEvent(Object.assign(new Event("keydown"), {key: "ArrowRight"}));
     assert.equal(commits.at(-1).interiorStops[1].value, 91.25);
-    const choices = doc.querySelector("#raster-stop-choices");
     assert.equal(markers.children[1].getAttribute("data-crowded"), "");
-    choices.children[1].click();
+    stopFields(doc, 1).choice.click();
     assert.equal(markers.children[1].getAttribute("data-crowded"), null);
-    assert.equal(Number(value.value), 20);
+    assert.equal(Number(stopFields(doc).value.value), 20);
+    doc.querySelector("#add-raster-stop").click();
+    assert.equal(Number(stopFields(doc).value.value), 55.625);
+    markers.children[2].dispatchEvent(Object.assign(new Event("keydown"), {key: "Delete"}));
+    assert.equal(markers.children.length, 4);
+    assert.equal(commits.at(-1).interiorStops[1].value, 91.25);
+    view.setStyle({...DEFAULT_RASTER_STYLE, minimum: 0.45, midpoint: 200, maximum: 399.7}, "blue-yellow-red", null, "m");
+    view.legend.clientWidth = 320;
+    view.legend.getBoundingClientRect = () => ({left: 0, width: 320});
+    for (const [clientX, expected] of [[64, "Select 0.45 m · 20%"], [255.9, "Select 399.7 m · 80%"]]) {
+        view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX}));
+        assert.equal(position.textContent, expected);
+        view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX}));
+        assert.equal(markers.children.length, 3);
+    }
     view.unbind();
 });
 
@@ -407,17 +553,17 @@ test("select and separate tied percentile values before inserting another stop",
     view.bind({onStyleInput() {}, onStyleChange: () => validateRasterStyle(view.readStyle())});
     view.setStyle({...DEFAULT_RASTER_STYLE, midpoint: 0}, "blue-yellow-red");
     const choices = doc.querySelector("#raster-stop-choices");
-    assert.deepEqual(choices.children.map(button => button.textContent), ["0 (minimum)", "0 (midpoint)", "100"]);
+    assert.deepEqual(choices.children.map(row => row.querySelector("button").title), ["0 (minimum)", "0 (midpoint)", "100"]);
     const after = doc.querySelector("#add-raster-stop-after");
     after.click();
     assert.match(doc.querySelector("#raster-style-error").textContent, /share a value/);
     assert.equal(choices.children.length, 3);
-    const value = doc.querySelector("#raster-stop-value");
+    const value = stopFields(doc).value;
     value.value = "10";
     value.dispatchEvent(new Event("change"));
     after.click();
     assert.equal(choices.children.length, 4);
-    assert.equal(Number(value.value), 55);
+    assert.equal(Number(stopFields(doc).value.value), 55);
     view.unbind();
 });
 

@@ -327,7 +327,7 @@ export class FakeRasterControlDocument extends EventTarget {
         super();
         this.activeElement = null;
         this.elements = new Map();
-        this.defaultView = { innerWidth: 1024, innerHeight: 768 };
+        this.defaultView = Object.assign(new EventTarget(), { innerWidth: 1024, innerHeight: 768 });
     }
 
     /** Connect the style-sheet nodes used for focus, visibility and label ownership.
@@ -381,9 +381,7 @@ export class FakeRasterControlDocument extends EventTarget {
                 ? "color"
                 : selector.endsWith("-range")
                     ? "range"
-                    : selector === "#raster-stop-value" ||
-                        selector === "#raster-stop-opacity" ||
-                        selector.endsWith("-number")
+                    : selector.endsWith("-number")
                         ? "number"
                         : "";
             this.elements.set(

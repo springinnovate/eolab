@@ -6,7 +6,7 @@
 </head>
 <body>
   <h1>Workspace presentation checks</h1>
-  <p>Serve the frontend with Vite, then open this page. These browser checks use the current application markup, CSS and presentation controllers; Node does not run them. Add <code>?timeline&amp;built</code> after a production build to check the bundled Timeline styles.</p>
+  <p>Serve the frontend with Vite, then open this page. These browser checks use the current application markup, CSS and presentation controllers; Node does not run them. Add <code>?style-tools</code> to check the raster stop table and illustrated tool rows. Add <code>?timeline&amp;built</code> after a production build to check the bundled Timeline styles.</p>
   <pre id="results" role="status">Running...</pre>
   <script type="module">
     import L from "leaflet";
@@ -1034,6 +1034,20 @@
       directoryButton("map-click-histogram").click();
     }
 
+    /** Check the first combined-area diagram and the full row that opens its setup.
+     * @param {HTMLButtonElement} choose Illustrated tool command.
+     * @returns {void}
+     * @throws {Error} If the art is missing, distorted or its command cannot be reached.
+     */
+    function checkIllustratedRow(choose) {
+      const diagram = choose.querySelector(".models-diagram");
+      const art = diagram.getBoundingClientRect();
+      check(diagram.getBBox().width > 80 && art.width >= 60 && art.width <= 68 &&
+        Math.abs(art.height - art.width * 42 / 90) < 1,
+        "The compact combined-area diagram must load and keep the proportions of the original artwork");
+      check(choose.scrollWidth <= choose.clientWidth && isReachable(choose), "The tool row is clipped or unreachable");
+    }
+
     /** Check keyboard navigation and draft retention across Data tools pages and map views.
      * @param {MapInspectionController} dock Mounted map panel.
      * @returns {Promise<void>} Resolves after checking navigation and returning to the map view.
@@ -1063,10 +1077,7 @@
         const search = document.querySelector("#models-query");
         check(search.getBoundingClientRect().height >= minTarget && isReachable(search),
           "Data tools search must be reachable and large enough for the current pointer");
-        const diagram = choose.querySelector(".models-diagram");
-        check(diagram?.getBBox().width > 80 && diagram.getBoundingClientRect().width === 90,
-          "The combined-area example must load at the reviewed size");
-        check(choose.scrollWidth <= choose.clientWidth && isReachable(choose), "The tool row is clipped or unreachable");
+        checkIllustratedRow(choose);
         choose.focus();
         choose.click();
         await settleLayout();
@@ -1428,11 +1439,10 @@
      */
     function checkRasterCardLayout(sheet) {
       const reset = sheet.querySelector("#reset-raster-style");
-      const value = sheet.querySelector("#raster-stop-value");
-      const stops = value.closest("details");
+      const stops = sheet.querySelector("#raster-stop-editor");
       const ramp = sheet.querySelector("#raster-legend");
       const choices = sheet.querySelector("#raster-stop-choices");
-      check(stops.open && stops.querySelector("summary").textContent.trim() === "Color stops (3)" && value.checkVisibility(),
+      check(stops.open && stops.querySelector("summary").textContent.trim() === "Color stops (3)" && choices.checkVisibility(),
         "Opening Style raster must show the editable color stops");
       check(getComputedStyle(sheet.querySelector("#raster-appearance-controls")).position === "static" &&
         sheet.scrollWidth <= sheet.clientWidth, "Raster controls must fit inside the layer editor");
@@ -1443,33 +1453,67 @@
       check(sheet.querySelector("header").innerText.trim() === "Style raster" &&
         Math.abs(center(sheet.querySelector("#layer-style-title")) - center(reset)) < 2,
         "The layer name and Reset style must share the row below Style raster");
-      const color = sheet.querySelector("#raster-stop-color");
-      const opacity = sheet.querySelector("#raster-stop-opacity");
-      const cells = [value, color, opacity, sheet.querySelector("#remove-raster-stop")];
-      check(cells.every((cell, i) => Math.abs(center(cell) - center(value)) < 2 &&
-        (i === 0 || rect(cell).left >= rect(cells[i - 1]).right)), "The selected stop fields must share a row");
       for (const [index, name] of ["minimum", "midpoint", "maximum"].entries()) {
-        choices.children[index].click();
-        check(value.valueAsNumber === [100, 700, 1900][index] &&
-          color.value === DEFAULT_RASTER_STYLE[name + "Color"] && opacity.valueAsNumber === 100,
-          "Selecting a color stop must show its own value, color and opacity");
+        const row = choices.children[index];
+        const [value, color, hex, opacity] = row.querySelectorAll("input");
+        const cells = [value, color, opacity, row.querySelector(".sheet-action")];
+        check(cells.every((cell, i) => cell.checkVisibility() &&
+          (i === 0 || rect(cell).left >= rect(cells[i - 1]).right)) &&
+          (rect(hex).left >= rect(color).right || rect(hex).top >= rect(color).bottom),
+          "Each stop must have its own row without overlapping fields");
+        row.querySelector("button").click();
+        check(row.classList.contains("is-selected") && value.valueAsNumber === [100, 700, 1900][index] &&
+          color.value === DEFAULT_RASTER_STYLE[name + "Color"] && hex.value === color.value && opacity.valueAsNumber === 100,
+          "Selecting a color stop must show its own value, hex color, swatch and opacity");
       }
-      choices.children[1].click();
+      choices.children[1].querySelector("button").click();
       const middle = sheet.querySelector("#raster-legend-midpoint");
-      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 3) < 2,
-        "The midpoint label must line up with the corresponding gradient color");
+      check(Math.abs(rect(middle).left + rect(middle).width / 2 - rect(ramp).left - rect(ramp).width / 2) < 2 &&
+        middle.textContent === "1000" && sheet.querySelector("#raster-legend-minimum").textContent === "-500",
+        "The fixed ruler must keep equal margins around the first and last stops");
+      const highLabel = sheet.querySelector("#raster-legend-maximum");
+      check(Math.abs(rect(sheet.querySelector("#raster-legend-minimum")).left - rect(ramp).left) < 2 &&
+        Math.abs(rect(highLabel).right - rect(ramp).right) < 2 && highLabel.textContent === "2500",
+        "The fixed ruler must put -500 at the left edge and 2500 at the right edge of the gradient");
       sheet.querySelector("#add-raster-stop-before").click();
+      const [value, color] = choices.children[1].querySelectorAll("input");
       check(choices.children.length === 4 && value.valueAsNumber === 400 && color.value === "#95c1bd" &&
         document.activeElement === value, "A new stop must select the interpolated value and color for editing");
       const marker = sheet.querySelector('#raster-stop-markers [aria-pressed="true"]');
-      check(Math.abs(rect(marker).left + rect(marker).width / 2 - rect(ramp).left - rect(ramp).width / 6) < 2,
-        "The new marker must sit one sixth of the way along the ramp");
-      sheet.querySelector("#remove-raster-stop").click();
+      check(rect(marker).top >= rect(ramp).bottom - 1 && rect(marker).bottom <= rect(sheet.querySelector(".raster-legend-labels")).top + 1 &&
+        getComputedStyle(marker, "::before").clipPath.startsWith("polygon") &&
+        rect(marker).width >= 24 && rect(marker).height >= 24,
+        "Pointed handles must sit below the clickable gradient, above the scale and keep their hit area");
+      check(Math.abs(rect(marker).left + rect(marker).width / 2 - rect(ramp).left - rect(ramp).width * .3) < 2,
+        "The value 400 must sit at 30% on the fixed ruler from -500 to 2500");
+      choices.children[1].querySelector(".sheet-action").click();
       check(choices.children.length === 3, "Removing the selected stop must restore the original three choices");
       stops.querySelector("summary").click();
       check(!stops.open && ramp.checkVisibility() && middle.checkVisibility(),
         "Collapsing Color stops must keep the gradient and its scale visible");
       stops.querySelector("summary").click();
+    }
+
+    /** Mount the map's raster style controls with a known nonuniform gradient.
+     * @param {MapLayerStackView} view Rendered layer list supplying the swatch.
+     * @param {()=>import("../src/map-layers/layer-stack-view.js").MapLayerStackSnapshot[]} snapshots Current raster copies.
+     * @returns {{appearance:RasterAppearanceControlsView,style:import("../src/raster/style.js").RasterStyle,editor:MapLayerStyleEditor}} Bound presentation controls.
+     */
+    function mountStyleCompanion(view, snapshots) {
+      const appearance = new RasterAppearanceControlsView(document);
+      const style = {...DEFAULT_RASTER_STYLE, minimum: 100, midpoint: 700, maximum: 1900};
+      appearance.bind({onStyleInput() {}, onStyleChange: () => appearance.renderLegend(appearance.readStyle())});
+      const editor = new MapLayerStyleEditor({
+        mapLayers: { snapshots },
+        onTargetChange: key => view.setStyleTarget(key), getDrawingAppearance: () => null,
+        rasterViewer: {
+          openStyle() { appearance.setActiveRasterAvailable(true); appearance.setAppearanceMode("continuous"); return true; },
+          refreshStyle() { appearance.setStyle(style, DEFAULT_RASTER_PALETTE_NAME); },
+          closeStyle() { appearance.setActiveRasterAvailable(false); },
+        },
+      });
+      view.bind({onStyle: key => editor.toggle(key)});
+      return {appearance, style, editor};
     }
 
     /** Exercise the real layer swatch and companion while Settings stays open on the right.
@@ -1482,20 +1526,8 @@
      */
     function checkLayerStyleCompanion(inspection, view, layers, contents) {
       const opener = contents.querySelector('[data-layer-action="style"]');
-      const appearance = new RasterAppearanceControlsView(document);
-      const style = {...DEFAULT_RASTER_STYLE, minimum: 100, midpoint: 700, maximum: 1900};
-      appearance.bind({onStyleInput() {}, onStyleChange: () => appearance.renderLegend(appearance.readStyle())});
       let retained = layers;
-      const editor = new MapLayerStyleEditor({
-        mapLayers: { snapshots: () => retained },
-        onTargetChange: key => view.setStyleTarget(key), getDrawingAppearance: () => null,
-        rasterViewer: {
-          openStyle() { appearance.setActiveRasterAvailable(true); appearance.setAppearanceMode("continuous"); return true; },
-          refreshStyle() { appearance.setStyle(style, DEFAULT_RASTER_PALETTE_NAME); },
-          closeStyle() { appearance.setActiveRasterAvailable(false); },
-        },
-      });
-      view.bind({onStyle: key => editor.toggle(key)});
+      const {appearance, style, editor} = mountStyleCompanion(view, () => retained);
       try {
         directoryButton("open-settings").click();
         opener.focus();
@@ -1507,8 +1539,8 @@
         checkRasterCardLayout(sheet);
         appearance.setStyle({...style, midpoint: 100.00001}, DEFAULT_RASTER_PALETTE_NAME);
         const middle = sheet.querySelector("#raster-legend-midpoint");
-        check(middle.getBoundingClientRect().top >= sheet.querySelector("#raster-legend-minimum").getBoundingClientRect().bottom &&
-          middle.textContent === "100.00001", "A midpoint next to an endpoint must remain legible at full precision");
+        check(middle.textContent === "1000" && sheet.querySelectorAll("#raster-stop-choices input[type=number]")[2].value === "100.00001",
+          "A close midpoint must retain full precision in the table without moving the scale");
         appearance.setStyle({...style, valueOverride: {value: 0, color: "#808080", opacity: 0},
           rangeOverrides: [{minimum: 10, maximum: 20, color: "#ffffff", opacity: 1}]}, DEFAULT_RASTER_PALETTE_NAME);
         const ruleBounds = sheet.querySelector(".color-rule-actions").getBoundingClientRect();
@@ -2247,7 +2279,8 @@
       check(["pin-observation", "pin-summary", "pin-heat", "timeline-save-help", "heat-save-help"]
         .every(id => document.getElementById(id).hidden), "Hide saves until the map allows access to Map layers");
       mapLayersAvailable = true;
-      const exerciseTimeline = !heatMapOnly && !catalogOnly && !histogramOnly && !panelsOnly;
+      const styleToolsOnly = new URLSearchParams(location.search).has("style-tools");
+      const exerciseTimeline = !heatMapOnly && !catalogOnly && !histogramOnly && !panelsOnly && !styleToolsOnly;
       if (exerciseTimeline) await checkTimelineLoading(pins);
       if (new URLSearchParams(location.search).has("timeline")) return;
       if (exerciseTimeline) await checkEditorPins();
@@ -2263,6 +2296,27 @@
       const inspection = new MapInspectionController({
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
+      if (styleToolsOnly) {
+        const layers = [{key: "rainfall", label: "March rainfall", datasetKind: "raster",
+          item: {collection: "rainfall", id: "march"}, visible: true, opacity: 1}];
+        const view = new MapLayerStackView(document);
+        view.render(layers, null);
+        const {appearance, editor} = mountStyleCompanion(view, () => layers);
+        document.querySelector('#raster-layer-list [data-layer-action="style"]').click();
+        await settleLayout();
+        checkRasterCardLayout(document.querySelector("#layer-style-editor"));
+        editor.destroy();
+        appearance.unbind();
+        view.unbind();
+        inspection.showModels();
+        const models = new ModelsView(document);
+        models.renderLibraryItems([{...model, version: "1.1.0"}], "");
+        await settleLayout();
+        checkIllustratedRow(document.querySelector("#models-library-items button"));
+        inspection.destroy();
+        layout.destroy();
+        return;
+      }
       if (histogramOnly) {
         await checkHistogramControlVisibility(inspection);
         return checkHistogramLinks(inspection);
@@ -2713,6 +2767,7 @@
         viewports.push([900, 700, 48], [1024, 602, 48]);
         for (const count of [48, 100]) viewports.push([1366, 768, count], [1440, 900, count], [1920, 1080, count]);
       }
+      if (new URLSearchParams(location.search).has("style-tools")) viewports.push([960, 600]);
       for (const [width, height, count] of viewports) {
         const frame = document.createElement("iframe");
         frame.width = width;
@@ -2740,6 +2795,7 @@
         if (count) frame.src += `&layers=${count}`;
         if (new URLSearchParams(location.search).has("legend")) frame.src += "&legend";
         if (new URLSearchParams(location.search).has("tools")) frame.src += "&tools";
+        if (new URLSearchParams(location.search).has("style-tools")) frame.src += "&style-tools";
         if (new URLSearchParams(location.search).has("panels")) frame.src += "&panels";
         if (new URLSearchParams(location.search).has("histograms")) frame.src += "&histograms";
         if (new URLSearchParams(location.search).has("built")) frame.src += "&built";

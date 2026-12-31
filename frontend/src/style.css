@@ -2128,31 +2128,46 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .raster-appearance-body :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--status-danger); }
 .raster-stop-help { margin: 0; color: var(--text-2); font-size: 12px; }
 #raster-stop-count { color: var(--text-3); font-size: 12px; font-weight: 400; }
-#raster-stop-choices {
-  display: flex; flex-wrap: wrap; gap: 5px; margin: 5px -4px; padding: 4px;
-  max-height: 108px; overflow: auto; scrollbar-width: thin;
+#raster-stop-editor { min-width: 0; }
+.raster-stop-grid { margin: 4px 0; max-height: 13rem; overflow: auto; scrollbar-width: thin; scroll-padding-top: 26px; }
+.raster-stop-grid table {
+  --stop-command: 30px;
+  width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0;
+  font-size: var(--font-size-support); font-variant-numeric: tabular-nums;
 }
-.raster-stop-choice {
-  display: flex; gap: 6px; align-items: center; min-height: 28px; max-width: 100%; padding: 3px 9px;
-  border: 1px solid var(--border-1); border-radius: 4px; background: var(--surface-2); color: var(--text-1);
-  font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; cursor: pointer;
+.raster-stop-grid :is(th,td) { text-align: center; padding: 2px; border-bottom: 1px solid var(--border-2); }
+.raster-stop-grid thead th {
+  position: sticky; top: 0; z-index: 1; background: var(--surface-3); color: var(--text-2);
+  font-weight: 600; padding-block: 4px; overflow-wrap: anywhere;
 }
-.raster-stop-choice::before {
-  content: ""; width: 14px; height: 14px; flex: none; border-radius: 2px;
-  background: var(--stop-color); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 14%);
+.raster-stop-grid th:is(:first-child,:last-child) { width: var(--stop-command); }
+.raster-stop-grid th:nth-child(3) { width: 8rem; }
+.raster-stop-grid th:nth-child(4) { width: 5rem; }
+.raster-stop-grid tr.is-selected { background: var(--surface-selected); }
+.raster-stop-grid tr.is-selected th { box-shadow: inset 3px 0 var(--brand); }
+.raster-stop-grid .raster-stop-choice, .raster-stop-grid .sheet-action {
+  width: 100%; min-height: 28px; border: 0; border-radius: 3px; padding: 0;
+  background: transparent; color: var(--brand-hover); cursor: pointer; font: inherit;
 }
-.raster-stop-choice:hover:enabled { border-color: var(--brand); }
-.raster-stop-choice[aria-pressed="true"] {
-  color: var(--brand-hover); border-color: var(--brand); background: var(--surface-selected); font-weight: 600;
+.raster-stop-grid .raster-stop-choice[aria-pressed="true"] { font-weight: 600; }
+.raster-stop-grid .sheet-action { color: var(--text-2); font-size: 17px; }
+.raster-stop-grid .sheet-action:hover:enabled { color: var(--status-danger); }
+.raster-stop-grid button:hover:enabled { background: var(--surface-hover); }
+.raster-stop-grid :disabled { cursor: not-allowed; opacity: .5; }
+.raster-stop-grid :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+.raster-stop-grid input[type="number"] { padding-inline: 4px; text-align: right; font-variant-numeric: tabular-nums; }
+.raster-stop-grid input[type="text"] { width: calc(100% - 36px); margin-left: 4px; font-family: monospace; vertical-align: middle; }
+.raster-stop-grid input[type="color"] { height: 28px; }
+.raster-stop-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+@container (max-width: 370px) {
+  .raster-stop-grid th:nth-child(3) { width: 108px; }
+  .raster-stop-grid th:nth-child(4) { width: 64px; }
+  .raster-stop-grid input[type="text"] { padding-inline: 2px; }
 }
-.raster-stop-fields {
-  display: grid; grid-template-columns: minmax(0, 1fr) 37px max(63px, 22%) auto; align-items: end; gap: 5px;
+@container (max-width: 290px) {
+  .raster-stop-grid th:nth-child(3) { width: 76px; }
+  .raster-stop-grid input[type="text"] { width: 100%; margin: 2px 0 0; }
 }
-.raster-stop-fields label { display: grid; min-width: 0; gap: 2px; color: var(--text-3); font-size: 11px; }
-.raster-stop-fields input[type="number"] { font-size: 13px; }
-#remove-raster-stop { display: grid; place-items: center; color: var(--text-3); }
-#remove-raster-stop:hover:enabled { color: var(--status-danger); }
-.raster-stop-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
 
 .raster-category-fields textarea {
   min-height: 3em;
@@ -2180,7 +2195,7 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   min-width: 0;
 }
 
-.raster-continuous-controls { display: grid; gap: 7px; min-width: 0; }
+.raster-continuous-controls { display: grid; gap: 5px; min-width: 0; container-type: inline-size; }
 .raster-continuous-controls[hidden],
 .raster-categorical-editor[hidden] {
   display: none;
@@ -2298,27 +2313,64 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
   .raster-category-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
-.raster-scale { margin: 10px 12px 0; }
-.raster-stop-track { position: relative; }
-.raster-legend { height: 24px; border-radius: var(--radius); cursor: crosshair; }
-.raster-legend[aria-disabled="true"] { cursor: not-allowed; }
-.raster-stop-marker {
-  position: absolute; transform: translate(-50%, -50%); top: 50%; width: 17px; height: 31px; padding: 0;
-  border: 3px solid var(--surface-2); border-radius: 6px; background: var(--stop-color);
-  box-shadow: 0 0 0 1px rgb(0 0 0 / 45%), var(--elevation-control); touch-action: none; cursor: grab;
+.raster-stop-toolbar {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  color: var(--brand-hover); font-size: var(--font-size-support); font-variant-numeric: tabular-nums;
 }
-.raster-stop-marker[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--focus-ring), var(--elevation-control); }
+#raster-stop-position { min-width: 0; overflow-wrap: anywhere; }
+#add-raster-stop {
+  flex: none; min-height: 24px; padding: 0 4px; color: inherit; border: 0; border-radius: var(--radius);
+  background: transparent; font: inherit; cursor: pointer;
+}
+#add-raster-stop:hover:enabled { background: var(--surface-hover); }
+#add-raster-stop:disabled { opacity: var(--disabled-opacity); cursor: default; }
+.raster-scale { --handle-size: 24px; margin: 0 calc(var(--handle-size) / 2); }
+.raster-stop-track { --ramp-height: 24px; }
+.raster-legend { position: relative; height: var(--ramp-height); border-radius: var(--radius); cursor: crosshair; }
+.raster-legend:hover:not([aria-disabled="true"])::after {
+  content: ""; position: absolute; inset-block: 0; left: var(--ruler-position, -100vw); pointer-events: none;
+  border-left: 1px dashed white; box-shadow: 0 0 0 1px #0008;
+}
+.raster-stop-track:not(:has(.raster-legend-classes)) + .raster-legend-labels::before {
+  content: ""; grid-column: 1 / -1; grid-row: 1; align-self: start; position: relative; bottom: 4px;
+  height: 4px; background: repeating-linear-gradient(90deg, var(--border-1) 0 1px, transparent 1px 10%);
+}
+.raster-legend[aria-disabled="true"] { cursor: not-allowed; }
+#raster-stop-markers { position: relative; height: var(--handle-size); }
+.raster-stop-marker {
+  position: absolute; top: 0; transform: translateX(-50%); width: var(--handle-size); height: var(--handle-size);
+  display: grid; justify-items: center; align-items: start; border: 0; padding: 0;
+  background: transparent; touch-action: none; cursor: ew-resize;
+}
+.raster-stop-marker::before {
+  content: ""; width: 16px; height: 21px;
+  clip-path: polygon(50% 0, 100% 36%, 100% 100%, 0 100%, 0 36%);
+  background: linear-gradient(var(--stop-color) 0 100%) center bottom 3px / 10px 10px no-repeat,
+    linear-gradient(white 0 100%) center bottom 2px / 12px 12px no-repeat, var(--text-2);
+}
+.raster-stop-marker[aria-pressed="true"]::before { width: 20px; height: 24px; background-color: var(--brand); }
+.raster-stop-marker[aria-pressed="true"]::after {
+  content: ""; position: absolute; top: calc(1px - var(--ramp-height)); height: calc(var(--ramp-height) - 2px);
+  left: calc(50% - 1px); width: 2px; background: white; box-shadow: 0 0 0 1px #0008; pointer-events: none;
+}
+.raster-stop-marker:focus-visible, #add-raster-stop:focus-visible { outline: 2px solid var(--focus-ring); }
+.raster-stop-marker:hover:enabled::before { background-color: var(--brand-hover); }
 .raster-stop-marker:active:enabled { cursor: grabbing; }
-.raster-stop-marker:disabled { cursor: not-allowed; }
+.raster-stop-marker:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 .raster-stop-marker[data-crowded] {
-  top: 100%; transform: translateX(-50%); width: 1px; height: 4px; border: 0;
-  background: var(--text-3); box-shadow: none; pointer-events: none;
+  width: 1px; height: 4px; background: var(--text-3); pointer-events: none;
+}
+.raster-stop-marker[data-crowded]::before { display: none; }
+@media (forced-colors: active) {
+  .raster-stop-marker::before { forced-color-adjust: none; background-color: ButtonText; }
+  .raster-stop-marker[aria-pressed="true"]::before { background-color: Highlight; }
 }
 .raster-legend-labels {
   position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: 9px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums;
+  margin-top: 3px; color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums;
 }
 .raster-legend-labels span { grid-row: 1; justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
+#raster-legend-minimum { grid-column: 1; }
 #raster-legend-maximum { grid-column: 2; justify-self: end; text-align: end; }
 #raster-legend-midpoint { position: absolute; max-width: 46%; transform: translateX(-50%); }
 .raster-legend-labels.staggered #raster-legend-midpoint { position: relative; grid-area: 2 / 1 / auto / -1; }
@@ -5408,7 +5460,12 @@ article.raster-histogram-summary {
 #raster-bivariate-panel .raster-bivariate-palette-controls label { flex: 1 1 193px; font: inherit; }
 #raster-bivariate-palette { flex: 1 1 164px; font-size: var(--font-size-ui); }
 #paired-style-palette { max-width: 100%; }
-.raster-palette-row .raster-palette { flex-basis: 191px; }
+.raster-palette-row .raster-palette { flex-basis: 154px; min-width: 0; }
+@container (min-width: 390px) {
+  .raster-palette-row .raster-palette { display: flex; align-items: center; gap: 8px; }
+  .raster-palette-row .raster-palette span { flex: none; }
+  #raster-palette { flex: 1; }
+}
 .raster-palette-select { --preview-width: 52px; --preview-height: 18px; }
 #raster-palette { --preview-width: 64px; --preview-height: 14px; }
 @supports not (appearance: base-select) {
@@ -6827,6 +6884,8 @@ article.raster-histogram-summary {
 #layer-style-editor:has(#layer-raster-style:not([hidden])) {
   --style-sheet-width: 465px;
   --style-sheet-limit: 550px;
+  & #layer-style-title { font-size: var(--font-size-ui); line-height: 1.3; }
+  & .layer-style-target { margin-bottom: 2px; }
   scrollbar-width: thin;
   --style-control-border: #a1b3ba;
   font: 13px/1.35 "Source Sans 3", var(--font-sans);
@@ -6956,9 +7015,14 @@ article.raster-histogram-summary {
 @media (pointer: coarse) {
   #layer-style-editor :is(button, select, summary, input:not([type="checkbox"])) { min-height: 44px; }
   .raster-appearance-body input[type="color"] { min-width: 44px; }
-  .raster-stop-fields { grid-template-columns: minmax(0, 1fr) 44px max(63px, 22%) 44px; }
-  .raster-legend { height: 44px; }
-  .raster-stop-marker { width: 24px; height: 49px; }
+  .raster-stop-grid table { --stop-command: 48px; }
+  .raster-stop-grid input[type="text"] { width: calc(100% - 48px); }
+  @container (max-width: 370px) {
+    .raster-stop-grid th:nth-child(3) { width: 76px; }
+    .raster-stop-grid input[type="text"] { width: 100%; margin: 2px 0 0; }
+  }
+  .raster-scale { --handle-size: 44px; }
+  .raster-stop-track { --ramp-height: 44px; }
   #layer-style-editor .raster-stop-marker[data-crowded] { min-height: 0; }
   .raster-rule .raster-category-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px minmax(48px, .7fr); }
   #raster-value-override-fields .raster-category-fields { grid-template-columns: minmax(0, 1fr) 44px minmax(48px, .65fr); }
