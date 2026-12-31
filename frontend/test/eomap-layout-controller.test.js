@@ -234,6 +234,7 @@ function createLayoutFixture() {
     const elements = new Map([
         ["#map", new FakeLayoutElement()],
         ["#app", app],
+        ["#workbench-commands", new FakeLayoutElement()],
         ["#control-panel", panel],
         ["#collapse-panel", collapsePanel],
         ["#open-panel", openPanel],
@@ -256,6 +257,16 @@ function createLayoutFixture() {
     const timers = [];
     const document = new FakeLayoutDocument(elements);
     document.defaultView = new EventTarget();
+    /** Leave browser measurements to the workspace presentation fixture. */
+    document.defaultView.ResizeObserver = class {
+        /** Accept the workbench toolbar without simulating a size change.
+         * @param {FakeLayoutElement} commands Toolbar being observed.
+         * @returns {void}
+         */
+        observe(commands) {}
+        /** End observation when the layout closes. @returns {void} */
+        disconnect() {}
+    };
     return {
         app,
         catalogContent,

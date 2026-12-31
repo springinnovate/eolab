@@ -3,7 +3,7 @@
  *
  * This component owns only workspace availability, the Add data disclosure, the
  * operational-status disclosure, whole-sidebar visibility, shared panel opacity, accessible focus
- * behavior, layout classes, and delayed map-size invalidation. It has no
+ * behavior, workbench header sizing, layout classes, and delayed map-size invalidation. It has no
  * knowledge of Catalog Items, map layers, rasters, rendering, APIs, or source
  * data.
  */
@@ -142,6 +142,9 @@ export class EomapLayoutController {
     /** @type {Map<() => void, Element|null>} Each subscription holds its panel while active. */
     #panelActivitySources = new Map();
 
+    /** @type {ResizeObserver} Keep the map and panels below the workbench as its heading wraps. */
+    #commandBarObserver;
+
     /**
      * Resolve and bind the static EOMap layout controls.
      *
@@ -250,6 +253,11 @@ export class EomapLayoutController {
         this.#synchronizeWorkspacePresentation();
         this.#synchronizeControlPanelPresentation();
         this.stopPanelActivity = bindPanelActivity(documentContext, this.appElement);
+        const commands = requireLayoutElement(documentContext, "#workbench-commands");
+        this.#commandBarObserver = new documentContext.defaultView.ResizeObserver(([entry]) => {
+            this.appElement.style.setProperty("--command-height", `${entry.borderBoxSize[0].blockSize}px`);
+        });
+        this.#commandBarObserver.observe(commands, {box: "border-box"});
     }
 
     /**
@@ -447,6 +455,7 @@ export class EomapLayoutController {
      * @return {void}
      */
     destroy() {
+        this.#commandBarObserver.disconnect();
         for (const disconnect of this.#panelActivitySources.keys()) disconnect();
         this.stopPanelActivity();
         this.operationalToggle.removeEventListener(
