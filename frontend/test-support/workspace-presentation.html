@@ -1428,6 +1428,10 @@
       check(choices.children.length === 4 && value.valueAsNumber === 400 && color.value === "#95c1bd" &&
         document.activeElement === value, "A new stop must select the interpolated value and color for editing");
       const marker = sheet.querySelector('#raster-stop-markers [aria-pressed="true"]');
+      check(rect(marker).top >= rect(ramp).bottom - 1 && rect(marker).bottom <= rect(sheet.querySelector(".raster-legend-labels")).top + 1 &&
+        getComputedStyle(marker, "::before").clipPath.startsWith("polygon") &&
+        rect(marker).width >= 24 && rect(marker).height >= 24,
+        "Pointed handles must sit below the clickable gradient, above the scale and keep their hit area");
       check(Math.abs(rect(marker).left + rect(marker).width / 2 - rect(ramp).left - rect(ramp).width / 6) < 2,
         "The new marker must sit one sixth of the way along the ramp");
       choices.children[1].querySelector(".sheet-action").click();

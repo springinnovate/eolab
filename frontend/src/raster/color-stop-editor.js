@@ -71,6 +71,8 @@ export class RasterColorStopEditor {
     #rowEvents = null;
     /** @type {AbortController|null} Listeners for the fixed controls while bound. */
     #events = null;
+    /** @type {string} Band unit used in the gradient readout. */
+    #unit = "";
 
     /**
      * Locate the gradient and the table for editing all of its color stops.
@@ -86,6 +88,8 @@ export class RasterColorStopEditor {
         this.choices = requireRasterControl(doc, "#raster-stop-choices");
         this.details = requireRasterControl(doc, "#raster-stop-editor");
         this.count = requireRasterControl(doc, "#raster-stop-count");
+        this.position = requireRasterControl(doc, "#raster-stop-position");
+        this.add = requireRasterControl(doc, "#add-raster-stop");
         this.before = requireRasterControl(doc, "#add-raster-stop-before");
         this.after = requireRasterControl(doc, "#add-raster-stop-after");
         this.error = requireRasterControl(doc, "#raster-style-error");
@@ -101,13 +105,27 @@ export class RasterColorStopEditor {
         this.handlers = handlers;
         this.#events = new AbortController();
         const {signal} = this.#events;
+        this.add.addEventListener("click", () => {
+            const next = Math.min(this.#selected + 1, this.#stops.length - 1);
+            this.#insert(insertionStop(this.#stops, next));
+        }, {signal});
+        // Cancel the captured gesture before the enclosing sheet handles Escape.
+        this.doc.defaultView.addEventListener("keydown", event => {
+            if (event.key !== "Escape" || !this.#drag) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            this.#cancelDrag();
+        }, {capture: true, signal});
         this.before.addEventListener("click", () => this.#insert(insertionStop(this.#stops, this.#selected)), {signal});
         this.after.addEventListener("click", () => this.#insert(insertionStop(this.#stops, this.#selected + 1)), {signal});
+        this.track.addEventListener("pointermove", event => {
+            if (this.#stops.length && !this.add.disabled) this.#showPosition(this.#pointerValue(event));
+        }, {signal});
+        this.track.addEventListener("pointerleave", () => {
+            if (this.#stops.length) this.#showPosition(this.#stops[this.#selected].value);
+        }, {signal});
         this.track.addEventListener("click", event => {
-            const {left, width} = this.track.getBoundingClientRect();
-            const fraction = (event.clientX - left) / width;
-            const low = this.#stops[0].value, high = this.#stops.at(-1).value;
-            const value = roundedPosition((1 - fraction) * low + fraction * high, high / width - low / width);
+            const value = this.#pointerValue(event);
             const style = withRasterStops({}, this.#stops);
             this.#insert({value, color: getRasterStyleColor(style, value), opacity: getRasterStyleOpacity(style, value)});
         }, {signal});
@@ -130,7 +148,10 @@ export class RasterColorStopEditor {
      */
     setStyle(style, valueUnit) {
         this.#drag = null;
-        if (valueUnit !== undefined) this.heading.textContent = valueUnit ? "Value (" + valueUnit + ")" : "Value";
+        if (valueUnit !== undefined) {
+            this.#unit = valueUnit;
+            this.heading.textContent = valueUnit ? "Value (" + valueUnit + ")" : "Value";
+        }
         const stops = getRasterStops(style);
         const sameValues = stops.length === this.#stops.length &&
             stops.every((stop, i) => stop.value === this.#stops[i].value);
@@ -232,7 +253,7 @@ export class RasterColorStopEditor {
     setEnabled(enabled) {
         if (!enabled) this.#cancelDrag();
         this.track.setAttribute("aria-disabled", String(!enabled));
-        this.before.disabled = this.after.disabled = !enabled;
+        this.add.disabled = this.before.disabled = this.after.disabled = !enabled;
         for (const marker of this.markers.children) marker.disabled = !enabled;
         for (const {choice, value, color, hex, opacity, remove} of this.#rows) {
             for (const field of [choice, value, color, hex, opacity]) field.disabled = !enabled;
@@ -350,6 +371,29 @@ export class RasterColorStopEditor {
         this.#writeRows();
     }
 
+    /** Convert the pointer to the same value for the hover readout and insertion.
+     * @param {MouseEvent} event Pointer over the continuous ramp.
+     * @return {number} Raster value rounded to the pixel spacing within the current endpoints.
+     */
+    #pointerValue(event) {
+        const {left, width} = this.track.getBoundingClientRect();
+        const fraction = (event.clientX - left) / width;
+        const low = this.#stops[0].value, high = this.#stops.at(-1).value;
+        const rounded = roundedPosition((1 - fraction) * low + fraction * high, high / width - low / width);
+        return Math.max(low, Math.min(high, rounded));
+    }
+
+    /** Show the current value and relative position without editing the style.
+     * @param {number} value Value under the pointer or at the selected stop.
+     * @return {void}
+     */
+    #showPosition(value) {
+        const low = this.#stops[0].value, high = this.#stops.at(-1).value;
+        const label = [value, this.#unit].filter(part => part !== "").join(" ");
+        this.position.textContent = low === high ? label :
+            label + " · " + Math.round(rampFraction(value, low, high) * 1000) / 10 + "%";
+    }
+
     /** Reflect the current order and mark the selected position in both controls. @return {void} */
     #drawButtons() {
         const low = this.#stops[0]?.value, high = this.#stops.at(-1)?.value;
@@ -378,6 +422,7 @@ export class RasterColorStopEditor {
             const fraction = low === high ? (i + 0.5) / 3 : rampFraction(value, low, high);
             marker.style.left = fraction * 100 + "%";
         });
+        if (this.#stops.length) this.#showPosition(this.#stops[this.#selected].value);
         this.fitMarkers();
         const viewport = this.choices.closest("div");
         if (viewport && viewport.scrollHeight > viewport.clientHeight) {
@@ -462,12 +507,21 @@ export class RasterColorStopEditor {
         this.handlers.onStyleChange();
     }
 
-    /** Adjust a stop in raster units without crossing a neighbor.
+    /** Delete a stop or adjust its value without crossing a neighbor.
      * @param {number} index Focused position.
-     * @param {KeyboardEvent} event Arrow key, optionally with Shift for ten steps.
+     * @param {KeyboardEvent} event Delete or an arrow key, optionally with Shift for ten steps.
      * @return {void}
      */
     #moveByKey(index, event) {
+        if (event.key === "Delete" && !this.#blocked() && !this.#drag) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (this.#stops.length > 2) {
+                this.#selected = index;
+                this.#removeSelected();
+            }
+            return;
+        }
         const sign = {ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1}[event.key];
         if (!sign || this.#blocked()) return;
         event.preventDefault();

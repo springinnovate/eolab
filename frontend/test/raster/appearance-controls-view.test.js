@@ -446,6 +446,10 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     doc.createElement("div").append(...Object.values(view.legendLabels));
     view.legend.clientWidth = 120;
     doc.defaultView.matchMedia = () => ({matches: false});
+    const position = doc.querySelector("#raster-stop-position");
+    view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX: 30}));
+    assert.equal(position.textContent, "30 · 25%");
+    assert.equal(commits.length, 0);
     view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX: 70}));
     const value = stopFields(doc).value;
     const markers = doc.querySelector("#raster-stop-markers");
@@ -462,6 +466,12 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     assert.equal(commits.length, 1, "Intermediate pointer positions stay local to the editor");
     movable.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 8, clientX: 90}));
     assert.equal(commits[1].interiorStops[1].value, 90);
+    movable.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 10, clientX: 90}));
+    movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 10, clientX: 54}));
+    doc.defaultView.dispatchEvent(Object.assign(new Event("keydown"), {key: "Escape"}));
+    movable.dispatchEvent(Object.assign(new Event("pointerup"), {pointerId: 10, clientX: 54}));
+    assert.equal(Number(value.value), 90, "Escape cancels the gesture before closing the editor");
+    assert.equal(commits.length, 2);
     movable.dispatchEvent(Object.assign(new Event("pointerdown"), {button: 0, pointerId: 9, clientX: 90}));
     movable.dispatchEvent(Object.assign(new Event("pointermove"), {pointerId: 9, clientX: 60}));
     stopFields(doc, 0).value.dispatchEvent(new Event("focus"));
@@ -477,6 +487,19 @@ test("gradient clicks interpolate at actual values, drags preview until release,
     stopFields(doc, 1).choice.click();
     assert.equal(markers.children[1].getAttribute("data-crowded"), null);
     assert.equal(Number(stopFields(doc).value.value), 20);
+    doc.querySelector("#add-raster-stop").click();
+    assert.equal(Number(stopFields(doc).value.value), 55.625);
+    markers.children[2].dispatchEvent(Object.assign(new Event("keydown"), {key: "Delete"}));
+    assert.equal(markers.children.length, 4);
+    assert.equal(commits.at(-1).interiorStops[1].value, 91.25);
+    view.setStyle({...DEFAULT_RASTER_STYLE, minimum: 0.45, midpoint: 200, maximum: 399.7}, "blue-yellow-red", null, "m");
+    view.legend.clientWidth = 320;
+    for (const [clientX, expected] of [[0, "0.45 m · 0%"], [319.9, "399.7 m · 100%"]]) {
+        view.legend.dispatchEvent(Object.assign(new Event("pointermove"), {clientX}));
+        assert.equal(position.textContent, expected);
+        view.legend.dispatchEvent(Object.assign(new Event("click"), {clientX}));
+        assert.equal(markers.children.length, 3);
+    }
     view.unbind();
 });
 
