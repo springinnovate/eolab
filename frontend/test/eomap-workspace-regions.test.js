@@ -625,14 +625,15 @@ test("map overlays retain explicit non-reparenting region ownership", () => {
     );
 });
 
-test("Legend leads the map buttons and live credits sit between the actions and basemap", () => {
+test("Legend stays in Map layers and live credits sit between map actions and basemap", () => {
     const coordinates = COMPOSITION_SOURCE.indexOf("addMapCoordinateGuide(L, leafletMap)");
     const place = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector("#map-find-place"))');
     assert.ok(place >= 0 && place < coordinates, "Mount Find a place before Coordinates so it appears on the right");
     assert.match(requireElementRange("map-find-place").source, />Find a place<\/button>$/);
-    const legend = COMPOSITION_SOURCE.indexOf('addBottomLeftMapButton(L, leafletMap, document.querySelector(".workbench-legend"))');
-    assert.ok(coordinates >= 0 && legend > coordinates,
-        "Leaflet prepends each bottom button, so mount Legend after Coordinates");
+    assert.ok(coordinates >= 0);
+    assert.doesNotMatch(COMPOSITION_SOURCE, /\.workbench-legend/);
+    assert.doesNotMatch(STYLESHEET, /#layer-legend-dock/);
+    assert.ok(requireElementRange("expand-layer-keys"));
     assert.ok(/\.leaflet-control-attribution\s*\{[^}]*grid-column:\s*2\b/.test(STYLESHEET),
         "Leave the middle column for Leaflet's attribution links");
     assert.ok(/\.eolab-basemap-control\s*\{[^}]*grid-column:\s*3\b/.test(STYLESHEET),

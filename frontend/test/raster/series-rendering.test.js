@@ -63,6 +63,8 @@ function controlsFixture() {
 test("Point, Sampling box and Vector layer sit directly above results with no source or area disclosure", async () => {
     const html = await readFile(new URL("../../index.html", import.meta.url), "utf8");
     const panel = html.slice(html.indexOf('<section id="raster-series"'), html.indexOf('<template id="raster-series-formula-help"'));
+    assert.match(panel, /id="raster-series-dock-side">Dock below map</,
+        "Statistics should open on the right and offer the wider table below the map");
     const ids = ["result-button", "area-picker", "pick-point", "pick-selection", "pick-vector", "box-controls",
         "vector-area", "results", "measure", "reading", "plots", "values", "statistics", "data-settings"];
     const positions = ids.map(id => panel.indexOf(`id="raster-series-${id}"`));
@@ -98,6 +100,22 @@ function comparisonFixture(measures) {
     return {...h, result: h.document.querySelector("#raster-series-comparison")};
 }
 
+test("Statistics remembers an explicit bottom dock and works when browser storage is unavailable", () => {
+    const saved = new Map();
+    const store = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)};
+    const first = controlsFixture(), next = controlsFixture(), blocked = controlsFixture();
+    first.document.defaultView.localStorage = next.document.defaultView.localStorage = store;
+    first.view.bindComparison();
+    first.view.control("dock-side").click();
+    next.view.bindComparison();
+    assert.equal(next.view.control("dock-side").textContent, "Dock right");
+    Object.defineProperty(blocked.document.defaultView, "localStorage", {get() { throw new Error("blocked"); }});
+    blocked.view.bindComparison();
+    assert.equal(blocked.view.control("dock-side").textContent, "Dock below map");
+    blocked.view.control("dock-side").click();
+    assert.ok(blocked.view.root.classList.contains("series-below"));
+});
+
 test("larger tables compare statistics across each layer and retain raw values and missing results", () => {
     const h = comparisonFixture([["min", "Minimum", [0, 1, 2]], ["mean", "Mean", [2, 3, 4]]]);
     for (const stat of h.state.statistics) {
@@ -109,6 +127,14 @@ test("larger tables compare statistics across each layer and retain raw values a
     }
     h.view.valuesButton.click();
     const table = h.result.children[0];
+    const placement = h.view.control("dock-side");
+    assert.equal(placement.textContent, "Dock below map");
+    placement.click();
+    assert.equal(h.view.root.classList.contains("series-below"), true);
+    assert.equal(placement.textContent, "Dock right");
+    placement.click();
+    assert.equal(h.view.root.classList.contains("series-below"), false);
+    assert.equal(h.result.children[0], table, "docking keeps the sample and the exact same table");
     assert.deepEqual(table.children.slice(1).map(row => row.children.map(cell => cell.textContent)), [
         ["Layer", "Minimum", "Mean"], ["March", "0 mm", "2 mm"], ["April", "1 mm", "3 mm"],
         ["May", "2 mm", "4 mm"], ["June", "NoData", "7.45937 m"]]);
@@ -266,10 +292,10 @@ test("range markers use the selected measurements and Table separates the point 
     assert.equal(remaining[1].style.left, ticks[1].style.left, "hiding endpoints keeps the common scale");
     h.view.valuesButton.click();
     const cells = h.result.children[0].children.map(row => row.children.map(cell => cell.textContent));
-    assert.deepEqual(cells, [["Statistic", "March", "April", "May"], ["Point at the last click"],
-        ["Pixel value", "42 mm", "17 mm", "31 mm"], ["Sampling box · 10 km wide"],
-        ["Minimum", "18 mm", "11 mm", "13 mm"], ["Mean", "37.8 mm", "22.4 mm", "33.6 mm"],
-        ["Maximum", "65 mm", "43 mm", "57 mm"]]);
+    assert.equal(h.result.children[0].children[0].textContent, "Pixel at last click · Sampling box · 10 km wide");
+    assert.deepEqual(cells.slice(1), [["Layer", "Minimum", "Mean", "Maximum", "Pixel value"],
+        ["March", "18 mm", "37.8 mm", "65 mm", "42 mm"], ["April", "11 mm", "22.4 mm", "43 mm", "17 mm"],
+        ["May", "13 mm", "33.6 mm", "57 mm", "31 mm"]]);
     const choices = [];
     h.view.actions.onChooseStatistics = values => choices.push(values);
     const difference = h.document.querySelector("#series-show-range");
@@ -285,6 +311,8 @@ test("range markers use the selected measurements and Table separates the point 
     h.view.actions.onArea = () => {};
     h.view.selectArea("selection");
     h.draw();
+    assert.equal(h.view.valuesButton.getAttribute("aria-pressed"), "true", "a sampling box opens the numerical table");
+    h.view.summaryButton.click();
     assert.equal(h.view.control("markers").hidden, false);
     assert.ok(h.view.markers.every(marker => marker.checked && !marker.disabled));
 });

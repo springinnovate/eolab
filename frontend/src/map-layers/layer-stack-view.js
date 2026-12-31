@@ -244,7 +244,16 @@ export class MapLayerStackView {
         this.detailsToggle.addEventListener("click", this.toggleLayerDetails);
         this.currentLegend = requireLayerStackElement(documentContext, "#current-layer-legend");
         this.legendTitle = requireLayerStackElement(documentContext, "#current-layer-title");
-        this.legendKey = requireLayerStackElement(documentContext, "#current-layer-key");
+        this.expandKeys = requireLayerStackElement(documentContext, "#expand-layer-keys");
+        /** Expand or collapse only the keys in the filtered list. @return {void} */
+        this.toggleListedKeys = () => {
+            const listed = this.#listedLegends();
+            const expand = listed.some(state => !state.expanded);
+            for (const {trigger} of listed) this.#toggleLegend(trigger.dataset.layerKey, expand, false);
+            this.#syncKeysButton();
+        };
+        this.expandKeys.addEventListener("click", this.toggleListedKeys);
+        this.showChosenKeys = false;
         this.legendStyle = requireLayerStackElement(documentContext, "#current-layer-style");
         this.legendOpacity = requireLayerStackElement(documentContext, "#current-layer-opacity");
         this.legendPercent = requireLayerStackElement(documentContext, "#current-layer-percent");
@@ -323,7 +332,7 @@ export class MapLayerStackView {
         this.pointerDrag = null;
         /** @type {{key:string,originIndex:number,setPickedUp:(pickedUp:boolean)=>void}|null} */
         this.keyboardDrag = null;
-        /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,preview:HTMLSpanElement|null}>} Presentation-owned legend state and controls. */
+        /** @type {Map<string,{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,include:HTMLLabelElement,preview:HTMLSpanElement|null}>} Presentation-owned legend state and controls. */
         this.legends = new Map();
         /** @type {Map<string,LayerActions>} Commands and disclosure state for each retained layer. */
         this.details = new Map();
@@ -516,6 +525,7 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.expandKeys.removeEventListener("click", this.toggleListedKeys);
         this.legendStyle.removeEventListener("click", this.editCurrentStyle);
         this.legendOpacity.removeEventListener("input", this.editCurrentOpacity);
         this.detailsToggle.removeEventListener("click", this.toggleLayerDetails);
@@ -694,9 +704,6 @@ export class MapLayerStackView {
             }
             const legend = this.legends.get(retainedFocus.key);
             if (legend?.panel.contains(focusTarget)) this.#toggleLegend(retainedFocus.key, true, false);
-            if (legend?.expanded && focusTarget === legend.trigger) {
-                focusTarget = focusTargets.get(`${retainedFocus.key}\u0000legend-collapse`);
-            }
             const details = this.details.get(retainedFocus.key);
             if (details?.panel.contains(focusTarget)) this.#toggleDetails(retainedFocus.key, true);
             focusTarget?.focus({ preventScroll: preserveViewport || retainedFocus.action === "remove" });
@@ -1062,9 +1069,11 @@ export class MapLayerStackView {
                     this.handlers?.onCalculate?.(layer.key);
                 }, focusTargets,
             )] : []),
-            ...(legend ? [legend.trigger] : []),
         );
-        if (legend) details.panel.append(legend.panel);
+        if (legend) {
+            title.prepend(legend.trigger);
+            layerActions.append(legend.include);
+        }
         if (layer.primaryControl) {
             for (const button of layer.primaryControl.querySelectorAll("[data-layer-command-icon]")) {
                 this.#decorateOwnerCommand(button);
@@ -1090,6 +1099,7 @@ export class MapLayerStackView {
             details.panel.append(menuRemove);
         }
         row.append(details.panel);
+        if (legend) row.append(legend.panel);
         title.append(metadata);
         this.layerRows.set(layer.key, {row, kind, label:kind.textContent});
         this.#appendVisitorLabel(layer.key, kind);
@@ -1196,6 +1206,7 @@ export class MapLayerStackView {
         }
         if (!listed.has(this.selectionAnchor)) this.selectionAnchor = null;
         this.#showSelection();
+        this.#syncKeysButton();
         const empty = this.documentContext.querySelector("#no-matching-layers");
         if (empty) empty.hidden = !this.layers.length || listed.size > 0;
     }
@@ -1342,8 +1353,10 @@ export class MapLayerStackView {
      * @return {void}
      */
     #markCurrent(key) {
+        if (key !== this.currentLayerKey && key !== null) this.#toggleLegend(key, true, false);
         this.currentLayerKey = key;
         this.#showCurrentLegend();
+        this.#syncKeysButton();
         for (const [id, entry] of this.details) {
             entry.name.setAttribute("aria-current", String(id === key));
             this.layerRows.get(id)?.row.classList.toggle("is-current", id === key);
@@ -1351,15 +1364,42 @@ export class MapLayerStackView {
         this.#syncDetailsToggle();
     }
 
-    /** Show the current copy's own key without changing map visibility, inclusion or style selection.
-     * Keep the disclosure, slider and keyboard focus mounted across redraws.
+    /** Apply the saved choice of visible layers to inline keys, independently of map visibility.
+     * @param {boolean} expanded Open included visible keys, or close them.
+     * @return {void}
+     */
+    setChosenLegends(expanded) {
+        this.showChosenKeys = expanded;
+        for (const layer of this.layers) {
+            this.#toggleLegend(layer.key, expanded && layer.visible && layer.legendIncluded !== false, false);
+        }
+        this.#syncKeysButton();
+    }
+
+    /** Return only keys reachable under the active layer search and visibility filters.
+     * @return {Array<{expanded:boolean,trigger:HTMLButtonElement}>} Displayed legend disclosures.
+     */
+    #listedLegends() {
+        return [...this.legends.values()].filter(({trigger}) =>
+            this.layerRows.get(trigger.dataset.layerKey)?.row.hidden === false);
+    }
+
+    /** Keep the bulk action consistent with the visible disclosures. @return {void} */
+    #syncKeysButton() {
+        const listed = this.#listedLegends();
+        this.expandKeys.disabled = !listed.length;
+        this.expandKeys.textContent = !listed.length || listed.some(state => !state.expanded) ? "Expand keys" : "Collapse keys";
+    }
+
+    /** Place the shared opacity and style controls under the current layer's own key.
+     * Keep the slider mounted through changes to the same copy's opacity.
      * @return {void}
      */
     #showCurrentLegend() {
         const layer = this.layers.find(item => item.key === this.currentLayerKey);
         this.currentLegend.hidden = !layer?.legend;
         if (!layer?.legend) {
-            this.legendKey.replaceChildren();
+            this.currentLegend.remove();
             this.legendTitle.textContent = "";
             return;
         }
@@ -1368,7 +1408,8 @@ export class MapLayerStackView {
         this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + name + (name.includes(unit) ? "" : " " + unit);
         this.legendTitle.title = layer.label + (layer.label.includes(unit) ? "" : " " + unit);
         const opacity = layer.effectiveOpacity ?? layer.opacity;
-        this.legendKey.replaceChildren(buildLegendContents(this.documentContext, layer.legend, opacity, true));
+        const panel = this.legends.get(layer.key).panel;
+        if (this.currentLegend.parentElement !== panel) panel.append(this.currentLegend);
         this.legendStyle.hidden = layer.styleEditingEnabled === false;
         this.legendStyle.setAttribute("aria-expanded", String(this.styleTarget === layer.key));
         this.legendStyle.setAttribute("aria-label", "Edit style for " + layer.label);
@@ -2161,7 +2202,7 @@ export class MapLayerStackView {
         if (!swatch) return null;
         key.append(swatch);
         const description = legend.description ?? (legend.entries
-            ? `${legend.label}: ${legend.entries.length} ${legend.entries.length === 1 ? "class" : "classes"}. Open More actions, then Legend for all values.`
+            ? `${legend.label}: ${legend.entries.length} ${legend.entries.length === 1 ? "class" : "classes"}. Expand the layer legend for all values.`
             : `${legend.label}: fill ${legend.symbol?.fill ?? "none"}, outline ${legend.symbol?.stroke}.`);
         key.title = description;
         key.setAttribute("aria-label", description);
@@ -2169,14 +2210,13 @@ export class MapLayerStackView {
     }
 
     /**
-     * Build a Legend button and its expandable graphic for More actions.
-     * Keep inclusion independent of expansion, with an explicit collapse control
-     * and Escape returning focus to Legend without changing map visibility.
+     * Build a disclosure beside the layer name and a key directly below the row.
+     * Keep the saved map legend inclusion setting in More actions.
      *
      * @param {MapLayerStackSnapshot} layer Layer identity, legend and effective opacity.
      * @param {Map<string,Element>} focusTargets Controls retained across style updates.
      * @param {HTMLSpanElement|null} preview Decorative key inside the retained Style button.
-     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,preview:HTMLSpanElement|null}|null} Legend controls and graphics, or null without a legend.
+     * @return {{expanded:boolean,trigger:HTMLButtonElement,panel:HTMLDivElement,contents:HTMLDivElement,include:HTMLLabelElement,preview:HTMLSpanElement|null}|null} Legend controls and graphics, or null without a legend.
      */
     #buildLegend(layer, focusTargets, preview) {
         const legend = layer.legend;
@@ -2191,18 +2231,11 @@ export class MapLayerStackView {
         panel.setAttribute("role", "group");
         panel.setAttribute("aria-label", `Legend for ${layer.label}`);
         const trigger = this.#button(
-            "Legend", `Legend for ${layer.label}`, layer.key, "legend",
-            () => this.#toggleLegend(layer.key, true), focusTargets,
+            "", `Legend for ${layer.label}`, layer.key, "legend",
+            () => this.#toggleLegend(layer.key, !this.legends.get(layer.key).expanded), focusTargets,
         );
-        trigger.classList.add("map-layer-legend-trigger");
-        trigger.title = `Show legend for ${layer.label}`;
+        trigger.className = "map-layer-legend-trigger";
         trigger.setAttribute("aria-controls", panel.id);
-        const collapse = this.#button(
-            "", `Collapse legend for ${layer.label}`, layer.key, "legend-collapse",
-            () => this.#toggleLegend(layer.key, false), focusTargets,
-        );
-        collapse.classList.add("map-layer-legend-collapse");
-        collapse.setAttribute("aria-controls", panel.id);
         const include = this.documentContext.createElement("label");
         include.className = "map-legend-inclusion";
         const checkbox = this.documentContext.createElement("input");
@@ -2215,17 +2248,30 @@ export class MapLayerStackView {
         const text = this.documentContext.createElement("span");
         text.textContent = "Include in map legend";
         include.append(checkbox, text);
-        const contents = buildLegendContents(this.documentContext, legend, opacity);
-        panel.append(collapse, contents, include);
-        panel.addEventListener("keydown", event => {
+        const contents = buildLegendContents(this.documentContext, legend, opacity, true);
+        if (layer.valueUnit && !legend.label?.includes(layer.valueUnit)) {
+            const unit = this.documentContext.createElement("span");
+            unit.className = "map-layer-key-unit";
+            unit.textContent = layer.valueUnit;
+            panel.append(unit);
+        }
+        panel.append(contents);
+        /** Close this key from its chevron or controls without closing the workspace.
+         * @param {KeyboardEvent} event Key pressed in this disclosure.
+         * @return {void}
+         */
+        const closeKey = event => {
             if (event.key === "Escape" && this.legends.get(layer.key)?.expanded) {
                 event.preventDefault();
                 event.stopPropagation();
                 this.#toggleLegend(layer.key, false);
             }
-        });
-        const state = { expanded: this.legends.get(layer.key)?.expanded ??
-            (this.restoringCard?.key === layer.key && this.restoringCard.legendExpanded), trigger, panel, contents, preview };
+        };
+        trigger.addEventListener("keydown", closeKey);
+        panel.addEventListener("keydown", closeKey);
+        const initial = this.restoringCard?.key === layer.key ? this.restoringCard.legendExpanded
+            : this.showChosenKeys ? layer.visible && layer.legendIncluded !== false : layer.key === this.currentLayerKey;
+        const state = {expanded: this.legends.get(layer.key)?.expanded ?? initial, trigger, panel, contents, preview, include};
         this.legends.set(layer.key, state);
         this.#toggleLegend(layer.key, state.expanded, false);
         return state;
@@ -2246,25 +2292,27 @@ export class MapLayerStackView {
             const preview = this.buildLegendKey(layer.legend, opacity);
             state.preview.replaceChildren(...preview.children);
         }
-        const contents = buildLegendContents(this.documentContext, layer.legend, opacity);
+        const contents = buildLegendContents(this.documentContext, layer.legend, opacity, true);
         state.contents.replaceChildren(...contents.children);
     }
 
     /**
-     * Show a full legend or restore its Legend button when collapsed.
+     * Toggle one inline key without switching the current layer or its visibility.
      * @param {string} key Retained layer identity.
      * @param {boolean} expanded Whether the full legend should be visible.
-     * @param {boolean} [moveFocus=true] Move focus to the newly visible control for user actions.
+     * @param {boolean} [moveFocus=true] Return focus to the same disclosure after clicking or pressing Escape.
      * @return {void}
      */
     #toggleLegend(key, expanded, moveFocus = true) {
         const state = this.legends.get(key);
         if (!state) return;
         state.expanded = expanded;
-        state.trigger.hidden = expanded;
         state.trigger.setAttribute("aria-expanded", String(expanded));
         state.panel.hidden = !expanded;
-        if (moveFocus) (expanded ? state.panel.children[0] : state.trigger).focus({ preventScroll: true });
+        if (moveFocus) {
+            this.#syncKeysButton();
+            state.trigger.focus({preventScroll: true});
+        }
     }
 
     /** Add the declared menu symbol when an owner supplies its own persistent button.
