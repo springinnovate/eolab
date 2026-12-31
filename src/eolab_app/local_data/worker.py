@@ -26,7 +26,7 @@ from eolab_app.local_data.datasets import (
     stage_dataset,
 )
 from eolab_app.local_data.eviction import reclaim_space
-from eolab_app.local_data.ownership import claim, record_copy
+from eolab_app.local_data.ownership import claim, record_copy, verified_objects
 from eolab_app.local_data.retirement import retire_one
 from eolab_app.local_data.store import MirrorStore, catalog_version, complete_copy
 from eolab_app.mounted_data import LocalDataset
@@ -376,6 +376,7 @@ class MirrorWorker:
                 version, stage, root, tuple(mount / path for path in self.directories),
                 self._rsync_command(),
                 partial(reclaim_space, db, self.store, self.directories, self.check_file, version.key),
+                partial(verified_objects, root, version.key),
             )
             with db.transaction():
                 if self._current(db, asset_id) != version:

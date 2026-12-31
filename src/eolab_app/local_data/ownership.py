@@ -23,7 +23,6 @@ from eolab_app.local_data.datasets import CopyTotals, require_directory
 from eolab_infrastructure.local_reads import receipt_directory
 
 _KEY = re.compile("[a-f0-9]{64}")
-_ReceiptRow = list[str | int | None]
 
 
 def claim(root: Path, key: str, owner: UUID) -> Path:
@@ -55,60 +54,61 @@ def claim(root: Path, key: str, owner: UUID) -> Path:
 def record_copy(
     root: Path, key: str, owner: UUID, files: dict[Path, str | None]
 ) -> None:
-    """Record the published files and retain proven ownership of reused objects.
+    """Record the published files with their verified shared object keys.
 
     Args:
         root: Dedicated managed volume under the writer lock.
         key: Version being published.
         owner: Deployment that completed this transfer.
-        files: Final file paths mapped to the object keys this transfer created.
+        files: Published paths mapped to newly created or verified object keys.
 
     Raises:
         OSError: An exact local file identity cannot be recorded.
     """
     directory = claim(root, key, owner)
     members = []
-    reused: dict[tuple[int, int, int], _ReceiptRow] = {}
     for path, shared in files.items():
         info = path.lstat()
-        member: _ReceiptRow = [
+        members.append([
             path.relative_to(root).as_posix(), info.st_dev, info.st_ino, info.st_size, shared
-        ]
-        members.append(member)
-        if shared is None and path.is_relative_to(root / "datasets"):
-            reused[(info.st_dev, info.st_ino, info.st_size)] = member
-    if reused:
-        _retain_shared_keys(directory, reused)
+        ])
     temporary = directory / (uuid4().hex + ".part")
     with temporary.open("x", encoding="utf-8") as stream:
         json.dump(members, stream)
     temporary.replace(directory / "files.json")
 
 
-def _retain_shared_keys(
-    directory: Path, reused: dict[tuple[int, int, int], _ReceiptRow]
-) -> None:
-    """Carry an object's key forward only from a worker receipt for the same file.
+def verified_objects(
+    root: Path, key: str, reused: dict[str, os.stat_result]
+) -> set[str]:
+    """Identify reused hard links with a worker receipt before evicting any copy.
 
-    A repair normally finds every key in its own prior receipt. A new version
-    can also reuse hard links from earlier publications. An unrecorded object
-    stays outside the set of files this worker can delete.
+    A repair normally finds all keys in its own receipt. A new version may
+    reuse files from other publications, including one about to be evicted.
 
     Args:
-        directory: Receipt directory for the new publication under the writer lock.
-        reused: New receipt rows indexed by device, inode and length, updated in place.
+        root: Shared volume protected by the writer lock.
+        key: Version being staged.
+        reused: Object keys and their file metadata at link time.
+
+    Returns:
+        Keys with a matching object name, device, inode and size. Unverified
+        objects cannot be deleted when their publication is released.
     """
+    directory = receipt_directory(root, key)
     previous = directory.parent.parent.glob("*/*/files.json")
+    verified = set()
     for receipt in chain((directory / "files.json",), previous):
         try:
             for _, device, inode, size, shared in json.loads(_receipt(receipt.parent)):
-                identity = (device, inode, size)
-                if identity in reused and shared and _KEY.fullmatch(shared):
-                    reused.pop(identity)[4] = shared
-                    if not reused:
-                        return
+                info = reused.get(shared)
+                if info and (info.st_dev, info.st_ino, info.st_size) == (device, inode, size):
+                    verified.add(shared)
+                    if len(verified) == len(reused):
+                        return verified
         except (OSError, RuntimeError, TypeError, ValueError):
             continue
+    return verified
 
 
 def _receipt(directory: Path) -> bytes:

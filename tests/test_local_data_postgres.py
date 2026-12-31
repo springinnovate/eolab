@@ -40,7 +40,7 @@ from eolab_app.catalog.reconciliation import MissingItemReconciler, RemovalPlan
 from eolab_app.catalog.copy_files import CatalogCopyFiles
 from eolab_app.catalog.public_metadata import copy_public_catalog_metadata
 from eolab_app.catalog.stac_api import stamp_temporal_publications
-from eolab_app.mounted_data import COPY_KEY
+from eolab_app.mounted_data import COPY_KEY, LocalDataset, file_record
 from eolab_app.local_data.ownership import describe_copy
 from eolab_app.local_data.review import CleanupReview
 from eolab_app.local_data.store import MirrorStore, catalog_version
@@ -481,6 +481,55 @@ def test_access_during_publication_keeps_the_claim(
             assert pending.result(timeout=10)
     assert version.published(worker.store.root) is not None
     assert "ready" in worker.store.status()["transfers"]
+
+
+def test_eviction_reclaims_shared_members_only_after_the_last_publication(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Retain ownership through staging and budget shared bytes exactly once.
+
+    Args:
+        mirror: Temporary Catalog, worker and two storage roots.
+    """
+    worker, db, source = mirror
+    store = worker.store
+    common = source.with_name("common.bin")
+    common.write_bytes(b"x" * 50_000)
+    versions = []
+    disk = shutil.disk_usage(store.root)
+    for name in ("first", "second"):
+        primary = source.with_name(name + ".bin")
+        primary.write_bytes(b"y" * 1000)
+        asset = {"href": primary.as_uri(), COPY_KEY: file_record(primary, [primary, common])}
+        version = catalog_version(store.mount, asset)
+        assert isinstance(version, LocalDataset)
+        versions.append(version)
+        item = {"collection": "datasets", "id": name, "assets": {"data": asset}}
+        _commit(db, item)
+        asyncio.run(store.items_written((("datasets", name),)))
+        store.record_access((version.key,))
+        if name == "second":
+            with patch("shutil.disk_usage", side_effect=lambda root: disk._replace(
+                total=100_000, free=5000 if versions[0].directory(root).exists() else 6000
+            )):
+                assert worker.run_once(db)
+            assert versions[0].published(store.root) is None
+        else:
+            assert worker.run_once(db)
+        assert version.published(store.root) is not None
+
+    # Only the shared member is large enough to make room for this raster.
+    large = write_source(source.with_name("large.tif"), numpy.ones((100, 100), "uint8"))
+    item = _admit(worker, db, large)
+    incoming = catalog_version(store.mount, item["assets"]["data"])
+    assert incoming is not None
+    with patch("shutil.disk_usage", side_effect=lambda root: disk._replace(
+        total=100_000, free=5000 if any((root / "objects").glob("*/*")) else 55_000
+    )):
+        assert worker.run_once(db)
+    assert incoming.published(store.root) is not None
+    assert not any((store.root / "objects").glob("*/*"))
+    assert common.stat().st_size == 50_000
 
 
 def test_large_priority_copy_waits_while_smaller_files_fit(

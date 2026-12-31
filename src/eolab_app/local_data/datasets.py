@@ -152,6 +152,7 @@ def stage_dataset(
     directories: tuple[Path, ...],
     command: list[str],
     reclaim: Callable[[int], None],
+    verify_reuse: Callable[[dict[str, os.stat_result]], set[str]],
 ) -> tuple[CopyTotals, dict[Path, str | None]]:
     """Copy exactly the admitted members and reuse unchanged files by hard link.
 
@@ -162,6 +163,7 @@ def stage_dataset(
         directories: Absolute allowed source directories.
         command: Worker rsync command including any bandwidth limit.
         reclaim: Try to reach the free-space target after reusing shared members.
+        verify_reuse: Find object keys recorded by earlier publications.
 
     Returns:
         File and byte totals plus the exact published paths. New objects carry
@@ -187,6 +189,7 @@ def stage_dataset(
     objects = root / "objects"
     require_directory(objects)
     missing = {}
+    reused = {}
     members: dict[Path, str | None] = {}
     for name, identity in files.items():
         address = json.dumps([(parent / name).as_uri(), identity.to_catalog()])
@@ -204,10 +207,16 @@ def stage_dataset(
         if status and status.st_size == identity.size_bytes:
             (stage / name).parent.mkdir(parents=True, exist_ok=True)
             os.link(shared, stage / name)
-            members[published] = None
+            reused[key] = status
         else:
             missing[name] = shared
-            members[published] = key
+        members[published] = key
+
+    if reused:
+        verified = verify_reuse(reused)
+        for published, key in members.items():
+            if key in reused and key not in verified:
+                members[published] = None
 
     totals = CopyTotals(len(files), sum(identity.size_bytes for identity in files.values()))
     if missing:
