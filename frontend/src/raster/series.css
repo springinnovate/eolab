@@ -169,11 +169,14 @@ button.series-profile.is-active .series-distance { visibility: visible; }
 }
 #raster-series .series-layer-table { font-size: 13px; line-height: 18px; }
 .series-layer-table caption { text-align: left; color: var(--text-2); font-size: 12px; padding-bottom: 3px; }
-#raster-series .series-layer-table :is(th,td) { padding: 3px 6px; min-width: 5rem; text-align: end; vertical-align: baseline; }
+#raster-series .series-layer-table :is(th,td) { padding: 2px 5px; min-width: 5rem; text-align: end; vertical-align: baseline; }
+#raster-series .series-layer-table .series-context-column { display: none; min-width: 3rem; text-align: start; color: var(--text-2); }
 #raster-series .series-layer-table th:first-child { min-width: 9rem; text-align: start; font-weight: 400; overflow-wrap: anywhere; }
 #raster-series .series-layer-table [scope="col"] { position: sticky; top: 0; background: var(--surface-4); }
 #raster-series .series-layer-table tr:hover { background: var(--surface-selected); }
 @container series (min-width: 610px) {
+  #raster-series .series-layer-table .series-context-column { display: table-cell; }
+  .series-layer-table .series-inline-context { display: none; }
   #raster-series-summary-page .raster-series-bar { float: left; margin: 0 12px 3px 0; gap: 8px; }
   .raster-series-field .series-area-heading { min-height: 30px; gap: 4px; justify-content: end; }
   #raster-series-area-picker { clear: both; align-items: center; margin-top: 2px; }

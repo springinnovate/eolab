@@ -1573,6 +1573,11 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 .map-layer-group-name:focus { white-space: normal; overflow-wrap: anywhere; }
 .map-layer-group-heading button { display: block; margin-top: 4px; padding: 2px 0; border: 0; background: transparent; font: inherit; font-weight: 400; text-align: left; }
 .raster-layer-row.has-group-heading .map-layer-drag-handle { grid-row: 2; }
+.map-layer-context, #point-raster-results .point-reading-context {
+  grid-column: 1 / -1; grid-row: 1; justify-content: start;
+  background: var(--surface-3); color: var(--text-2); padding: 4px 6px;
+  font: 500 12px/16px var(--font-sans); overflow-wrap: anywhere;
+}
 
 .layer-remove-action, .catalog-map-actions .secondary-button:not(.catalog-add-action)[id="toggle-catalog-layer"] { color: var(--status-danger); }
 .map-layer-title {
@@ -8576,7 +8581,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
    pinned Catalog and the right-hand placement retain their own layouts. */
 @media (min-width: 900px) {
   #app[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace, .is-editing-vector-geometry):has(> #catalog-item-inspector[hidden]):has(> #map-inspection[data-active-tool="raster-series"]:not([data-detail="true"]) #raster-series:not(.series-side)) {
-    --inspection-sheet-height: min(54dvh, 490px);
+    --inspection-sheet-height: min(54dvh, clamp(324px, 45dvh, 390px));
     --right-edge: 0px;
     --inspection-space: 0px;
     --map-frame-bottom: calc(var(--status-height) + var(--inspection-sheet-height));
@@ -8871,7 +8876,54 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 #app .map-layer-visibility-actions button::before { display: none; }
 #app .map-layer-visibility-actions button { width: auto; min-width: 0; gap: 0; line-height: 1; }
 #app #map-layers-toolbar .map-layer-visibility-actions { position: absolute; bottom: 0; right: 0; left: 0; height: 31px; padding: 0 9px; justify-content: flex-end; background: var(--surface-2); border-top: 1px solid var(--border-2); z-index: 1; }
-#app #eomap-map-layers-region { position: relative; overflow: hidden; padding-bottom: 31px; }
+#app #eomap-map-layers-region { position: relative; overflow: hidden; }
+.map-layer-list-section {
+  display: flex; flex-direction: column; flex: 1; min-height: 0;
+  position: relative; margin-inline: -10px; padding: 0 10px 31px;
+}
+#layer-legend-dock {
+  display: flex; flex-direction: column; margin-inline: -10px; flex: none; max-height: min(39%, 16rem);
+  font-size: var(--font-size-support); border-top: 1px solid var(--border-2);
+}
+#eomap-tools-workbench[inert] #layer-legend-dock,
+.is-control-panel-collapsed #layer-legend-dock,
+#layer-legend-dock:has(.on-map-legend:not([hidden])) #current-layer-legend,
+#app:has(#layer-legend-dock .on-map-legend):has(#current-layer-legend:not([hidden])) .workbench-legend { display: none; }
+#layer-legend-dock .on-map-legend {
+  border: 0; border-radius: 0; box-shadow: none; margin: 0; width: 100%; padding: 3px 9px;
+}
+#current-layer-legend { min-height: 0; overflow-y: auto; position: relative; scrollbar-width: thin; }
+#current-layer-legend details { padding: 0 9px 6px; }
+#current-layer-legend details:not([open]) { padding-bottom: 0; }
+#current-layer-legend summary {
+  position: sticky; top: 0; background: var(--surface-3); margin: 0 -9px 4px; padding: 5px 9px;
+  font-size: var(--font-size-ui); font-weight: 600; cursor: pointer; line-height: 18px;
+}
+#current-layer-legend details:not([open]) summary { margin-bottom: 0; }
+.layer-legend-actions { position: absolute; right: 6px; top: 0; display: flex; align-items: center; }
+.layer-legend-actions button {
+  font: inherit; color: var(--brand-hover); height: 28px; min-width: 26px; cursor: pointer;
+  border: 0; background: transparent; padding: 0 4px;
+}
+.layer-legend-actions button:hover { background: var(--surface-hover); }
+.layer-legend-actions svg { vertical-align: middle; }
+#layer-legend-dock :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+#current-layer-title { display: block; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+#current-layer-key .map-layer-legend-field { margin: 2px 0; white-space: normal; overflow-wrap: anywhere; }
+#current-layer-key .map-layer-legend-field:empty { display: none; }
+#current-layer-key .map-layer-legend-values { gap: 3px; margin-top: 2px; }
+#current-layer-key .map-layer-legend-list { margin-top: 4px; }
+#current-layer-legend label { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+#current-layer-legend label:has(:disabled) { display: none; }
+#current-layer-opacity { flex: 1; min-width: 0; height: 24px; margin: 0; accent-color: var(--brand); }
+#current-layer-percent { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) {
+  #current-layer-legend summary { padding-block: 13px; }
+  .layer-legend-actions button, #current-layer-opacity { height: 44px; min-width: 44px; }
+}
+@media (max-width: 700px) {
+  #app.is-expanded-catalog-workspace #layer-legend-dock { display: none; }
+}
 #visible-layer-count { margin-right: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--font-size-support); color: var(--text-3); }
 #app #map-layers-toolbar { margin: 0 -10px; }
 #app #raster-layer-stack { margin-inline: -9px; width: auto; }

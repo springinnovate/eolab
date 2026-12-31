@@ -42,6 +42,7 @@
     import { HeatMapView, observeHeatMapViewport } from "../src/heat-map/heat-map-view.js";
     import "../src/heat-map/heat-map.css";
     import { MapLayerStackView } from "../src/map-layers/layer-stack-view.js";
+    import { comparisonLabels } from "../src/comparison-labels.js";
     import { RasterAppearanceControlsView } from "../src/raster/appearance-controls-view.js";
     import { MapLayerStyleEditor } from "../src/map-layers/style-editor.js";
     import { ModelsController } from "../src/models/controller.js";
@@ -2072,6 +2073,81 @@
       return report;
     }
 
+    /** Check the current key and the chosen-layer legend with a long layer list.
+     * @returns {Promise<string>} Number of fully visible copies with the key open.
+     * @throws {Error} If a legend covers the list, moves the current copy or loses its key.
+     */
+    async function checkLayerLegend() {
+      const layout = new EomapLayoutController({documentContext: document, invalidateMapSize() {}});
+      layout.setControlPanelCollapsed(false);
+      const by = id => document.getElementById(id);
+      const view = new MapLayerStackView(document, {formatNames: comparisonLabels});
+      const layers = Array.from({length: 36}, (_, i) => ({
+        key: "rain-" + i, label: "Rainfall " + (i + 1), valueUnit: "mm", datasetKind: "raster",
+        item: {collection: "rainfall", id: String(i)}, visible: true, opacity: 1,
+        legend: {kind: "gradient", gradient: "linear-gradient(90deg,#eff3ff,#08519c)",
+          description: "Rainfall (mm)", labels: [0, 150, 300]},
+      }));
+      view.render(layers, layers[0].key);
+      const dock = by("layer-legend-dock"), panel = by("control-panel");
+      const map = createSingleWorldMap(L, {
+        initialView: {latitude: 4, longitude: 32, zoom: 5},
+        basemap: {url: L.Util.emptyImageUrl, attribution: "Test map"},
+      }, undefined, [panel, by("map-inspection")]);
+      const toggleButton = by("toggle-map-legend");
+      const legend = new OnMapLegend(L, map, {dock, toggleButton, onInclusion() {}, onChange() {}});
+      legend.restore({visible: false, collapsed: false});
+      legend.update(layers);
+      const body = by("eomap-map-layers-body");
+      const rows = [...by("raster-layer-list").children];
+      rows[1].querySelector('[data-layer-action="name"]').click();
+      await settleLayout();
+      await Promise.allSettled(panel.getAnimations({subtree: true})
+        .filter(animation => animation instanceof CSSTransition).map(animation => animation.finished));
+      const list = body.getBoundingClientRect(), bounds = dock.getBoundingClientRect();
+      const controls = by("map-layers-show-all").getBoundingClientRect();
+      check(by("current-layer-title").innerText === "Rainfall 2 (mm)", "The current legend must show the copy and unit");
+      check(list.bottom <= controls.top + 1 && controls.bottom <= bounds.top + 1,
+        "The current legend must fit below the list and visibility controls in Map layers");
+      check(bounds.right <= panel.getBoundingClientRect().right + 1 && bounds.width > 0 && dock.scrollWidth <= dock.clientWidth + 1,
+        "The legend must fit the width of Map layers");
+      const visible = rows.filter(row => row.getBoundingClientRect().bottom <= list.bottom).length;
+      check(visible > 0 && body.scrollHeight > body.clientHeight, "The list must remain scrollable with the legend open");
+      const disclosure = dock.querySelector("summary");
+      disclosure.click();
+      check(body.clientHeight > list.height, "Collapsing the legend must return space to the layer list");
+      disclosure.click();
+      toggleButton.click();
+      check(dock.contains(legend.root) && legend.root.checkVisibility() && !by("current-layer-key").checkVisibility() &&
+        legend.body.scrollHeight > legend.body.clientHeight, "Chosen keys must scroll in the same dock");
+      layout.setDataPanelLocked(true);
+      legend.setDisplayLegend(true, layers[1].legend);
+      await settleLayout();
+      check(map.getContainer().contains(legend.root) && legend.displayContents.checkVisibility() &&
+        !legend.root.closest("[inert]"), "The result key must remain on the map while Map layers is locked");
+      layout.setDataPanelLocked(false);
+      legend.setDisplayLegend(false);
+      await settleLayout();
+      check(dock.contains(legend.root) && legend.chooser.checkVisibility() && legend.root.innerText.includes("Rainfall 2"),
+        "Unlocking must return the same keys and choices to Map layers");
+      toggleButton.click();
+      check(by("current-layer-key").checkVisibility() && view.currentLayerKey === layers[1].key,
+        "Closing the chosen keys must restore the current copy");
+      const scenarios = ["SSP2-4.5", "SSP5-8.5"];
+      const floodLayers = [10, 30, 100].flatMap(period => scenarios.map(scenario => ({
+        ...layers[0], key: period + scenario, valueUnit: "yr",
+        label: `Projected return period of the historical ${period}-year river flood, 2071–2100 (${scenario})`,
+      })));
+      view.render(floodLayers, floodLayers[0].key);
+      const first = by("raster-layer-list").firstElementChild;
+      const heading = first.querySelector(".map-layer-context");
+      const firstName = first.querySelector(".raster-layer-name");
+      check(heading.innerText.includes("2071–2100") && heading.getBoundingClientRect().bottom <= firstName.getBoundingClientRect().top &&
+        firstName.innerText === "10-year · SSP2-4.5" && by("current-layer-title").innerText === "10-year · SSP2-4.5 (yr)",
+        "A shared period must fit above the first layer and the current key must keep the scenario and unit");
+      return visible + " complete rows above the legend";
+    }
+
     /** Exercise workspace scrolling, panel disclosures and result navigation at this viewport size.
      * @returns {Promise<string|void>} Optional measurements after the current viewport passes.
      * @throws {Error} If markup cannot load or a presentation outcome fails.
@@ -2098,6 +2174,7 @@
       const catalogOnly = new URLSearchParams(location.search).has("catalog");
       const histogramOnly = new URLSearchParams(location.search).has("histograms");
       const panelsOnly = new URLSearchParams(location.search).has("panels");
+      if (new URLSearchParams(location.search).has("legend")) return checkLayerLegend();
       if (new URLSearchParams(location.search).has("pins")) return checkEditorPins();
       let mapLayersAvailable = false;
       const pins = new RasterPins({
@@ -2585,6 +2662,7 @@
       if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700]);
       if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
+      if (new URLSearchParams(location.search).has("legend")) viewports.push([960, 600], [1440, 900]);
       if (catalogOnly) viewports.splice(1, 0, [1024, 602], [900, 700]);
       if (catalogOnly) {
         viewports.push([900, 700, 48], [1024, 602, 48]);
@@ -2615,6 +2693,7 @@
         });
         frame.src = `${location.pathname}?frame${heatMapOnly ? "&heat-map" : catalogOnly ? "&catalog" : timelineOnly ? "&timeline" : pinsOnly ? "&pins" : ""}`;
         if (count) frame.src += `&layers=${count}`;
+        if (new URLSearchParams(location.search).has("legend")) frame.src += "&legend";
         if (new URLSearchParams(location.search).has("tools")) frame.src += "&tools";
         if (new URLSearchParams(location.search).has("style-tools")) frame.src += "&style-tools";
         if (new URLSearchParams(location.search).has("panels")) frame.src += "&panels";

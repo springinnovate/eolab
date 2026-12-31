@@ -46,6 +46,7 @@ import { getLayerNamesWithSuffix } from "./layer-stack.js";
  * @property {LayerLegend|null} legend Owner-supplied legend appearance.
  * @property {boolean} [legendIncluded] Include in the map legend unless false.
  * @property {boolean} [styleEditingEnabled] Whether to offer appearance and clipboard actions.
+ * @property {boolean} [opacityLocked] Whether a combined display temporarily owns opacity.
  * @property {{canCopy:boolean,canPaste:boolean,pasting:boolean,pasted?:boolean,pasteReason:string|null}} [styleClipboard] Owner-reported compatibility and pending paste state.
  * @property {string|null} error Visible layer failure, when present.
  * @property {string|null} [sourceName] Current source name for resetting custom names; null for owner-specific editors.
@@ -123,6 +124,7 @@ function requireLayerStackElement(documentContext, selector) {
 /**
  * @typedef {Object} MapLayerStackViewHandlers
  * @property {(key: string) => void} onStyle Open one retained layer style editor.
+ * @property {(key:string,opacity:number)=>void} onOpacity Set one copy's opacity from zero to one.
  * @property {(key: string) => void} [onEditFieldDisplay] Open the units and names editor for this layer.
  * @property {(key: string) => void} [onFilter] Open an adapter-supported filter editor.
  * @property {(key:string,report:(message:string,cancel:(()=>void)|null)=>void)=>void} onZoomFiltered Fit the map to this entry's matches and report progress at its button.
@@ -180,13 +182,14 @@ export class MapLayerStackView {
      * @param {Document} [documentContext=globalThis.document] Application
      * document.
      * @param {Object} [options] Layer-list presentation options.
-     * @param {(names:string[])=>string[]} [options.formatNames] Short captions in layer order, for display only.
+     * @param {(names:string[])=>{text:string,context:string}[]} [options.formatNames] Captions and shared headings in layer order, for display only.
      * @param {(layer: MapLayerStackSnapshot)=>void} [options.onCurrentLayerChange] Notify inspectors following the current copy without opening a tool.
      * @param {()=>void} [options.onCloseLayerDetails] Dismiss the visible layer visit and its source from the header.
      * @param {boolean} [options.allowRemoval=true] Offer additional views, removal and Undo.
      */
     constructor(documentContext = globalThis.document, {
-        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails, formatNames = names => names,
+        allowRemoval = true, onCurrentLayerChange, onCloseLayerDetails,
+        formatNames = names => names.map(text => ({text, context: ""})),
     } = {}) {
         this.allowRemoval = allowRemoval;
         this.formatNames = formatNames;
@@ -221,7 +224,7 @@ export class MapLayerStackView {
         };
         this.search?.addEventListener("input", this.filterRows);
         this.visibleOnly?.addEventListener("click", this.toggleVisibleOnly);
-        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string}>} */
+        /** @type {Map<string,{row:HTMLElement,kind:HTMLElement,label:string,context?:HTMLElement}>} */
         this.layerRows = new Map();
         /** @type {string|null} Copy whose details or source are visible. */
         this.inspectedLayerKey = null;
@@ -239,6 +242,23 @@ export class MapLayerStackView {
             if (listed) this.#focusName(current.key);
         };
         this.detailsToggle.addEventListener("click", this.toggleLayerDetails);
+        this.currentLegend = requireLayerStackElement(documentContext, "#current-layer-legend");
+        this.legendTitle = requireLayerStackElement(documentContext, "#current-layer-title");
+        this.legendKey = requireLayerStackElement(documentContext, "#current-layer-key");
+        this.legendStyle = requireLayerStackElement(documentContext, "#current-layer-style");
+        this.legendOpacity = requireLayerStackElement(documentContext, "#current-layer-opacity");
+        this.legendPercent = requireLayerStackElement(documentContext, "#current-layer-percent");
+        /** Open the same editor as the current copy's swatch. @return {void} */
+        this.editCurrentStyle = () => {
+            if (!this.currentLegend.hidden && !this.legendStyle.hidden) this.handlers?.onStyle(this.currentLayerKey);
+        };
+        /** Apply a percentage through the layer owner's normal opacity update. @return {void} */
+        this.editCurrentOpacity = () => {
+            if (this.currentLegend.hidden || this.legendOpacity.disabled) return;
+            this.handlers?.onOpacity(this.currentLayerKey, Number(this.legendOpacity.value) / 100);
+        };
+        this.legendStyle.addEventListener("click", this.editCurrentStyle);
+        this.legendOpacity.addEventListener("input", this.editCurrentOpacity);
         /** @type {Map<string,string>} Persistent change labels supplied for published maps. */
         this.visitorLabels = new Map();
         /** @type {{key:string|null, counts:ReadonlyMap<string,string>}} Active target and retained per-copy selection labels. */
@@ -496,6 +516,8 @@ export class MapLayerStackView {
      * @return {void}
      */
     unbind() {
+        this.legendStyle.removeEventListener("click", this.editCurrentStyle);
+        this.legendOpacity.removeEventListener("input", this.editCurrentOpacity);
         this.detailsToggle.removeEventListener("click", this.toggleLayerDetails);
         this.search?.removeEventListener("input", this.filterRows);
         this.removeSelected?.removeEventListener("click", this.onRemoveSelected);
@@ -525,6 +547,7 @@ export class MapLayerStackView {
      * Details and legends retain expansion; focus returns to the visible legend control when
      * its Legend button has been replaced by the full graphic.
      * Keep the active brush target stationary and focusable even when a paste is unavailable.
+     * After replacing the entire stack, use its active layer when it matches the filter.
      *
      * @param {MapLayerStackSnapshot[]} layers Owner-supplied layer snapshots and retained controls.
      * @param {string|null} activeKey Active layer key.
@@ -538,6 +561,7 @@ export class MapLayerStackView {
         if (opacityKey !== null) {
             this.layers = layers;
             this.#updateOpacity(layers.find(layer => layer.key === opacityKey));
+            if (opacityKey === this.currentLayerKey) this.#showCurrentLegend();
             return;
         }
         this.#hideActionTooltip();
@@ -557,7 +581,7 @@ export class MapLayerStackView {
             const previous = this.layers.findIndex(layer => layer.key === this.currentLayerKey);
             const listed = new Set(layers.filter(layer => this.#matchesList(layer)).map(layer => layer.key));
             const nearest = [...this.layers.slice(previous + 1), ...this.layers.slice(0, previous).reverse()];
-            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? null;
+            this.currentLayerKey = nearest.find(layer => listed.has(layer.key))?.key ?? (listed.has(activeKey) ? activeKey : null);
         } else if (this.currentLayerKey === null && !this.layers.length) {
             this.currentLayerKey = activeKey;
         }
@@ -599,8 +623,18 @@ export class MapLayerStackView {
             layers.length,
             activeKey,
             focusTargets,
-            repeated.has(layer.label), captions[index]
+            repeated.has(layer.label), layer.group ? layer.label : captions[index].text
         ));
+        rows.forEach((row, index) => {
+            const layer = layers[index], caption = captions[index];
+            if (layer.group || !caption.context) return;
+            const heading = this.documentContext.createElement("strong");
+            heading.className = "map-layer-context";
+            heading.textContent = caption.context;
+            row.prepend(heading);
+            this.layerRows.get(layer.key).context = heading;
+        });
+        this.#showCurrentLegend();
         const display = rows.map((row, index) => ({ row, layer: layers[index], groupId: layers[index].group?.id }));
         for (const [removal, card] of this.removalCards) {
             display.splice(removal.cardIndex, 0, { row: card.row, layer: null, groupId: card.groupId });
@@ -1139,16 +1173,23 @@ export class MapLayerStackView {
             ? `Copy style and opacity from ${layer.label}.` : "Copying styles is unavailable for this layer."));
     }
 
-    /** Filter the displayed rows without modifying map visibility or sample membership.
+    /** Keep shared wording on the first matching row without modifying map visibility or sample membership.
      * @return {void}
      */
     #filterRows() {
         const listed = new Set();
+        let previousContext = "";
         for (const layer of this.layers) {
-            const row = this.layerRows.get(layer.key).row;
+            const {row, context} = this.layerRows.get(layer.key);
             row.hidden = !this.#matchesList(layer);
             if (row.hidden && this.details.get(layer.key)?.expanded) this.#toggleDetails(layer.key, false);
-            if (!row.hidden) listed.add(layer.key);
+            if (row.hidden) continue;
+            listed.add(layer.key);
+            if (context) {
+                context.hidden = context.textContent === previousContext;
+                row.classList.toggle("has-group-heading", !context.hidden);
+            }
+            previousContext = context?.textContent ?? "";
         }
         for (const key of this.selectedKeys) {
             if (!listed.has(key)) this.selectedKeys.delete(key);
@@ -1302,11 +1343,40 @@ export class MapLayerStackView {
      */
     #markCurrent(key) {
         this.currentLayerKey = key;
+        this.#showCurrentLegend();
         for (const [id, entry] of this.details) {
             entry.name.setAttribute("aria-current", String(id === key));
             this.layerRows.get(id)?.row.classList.toggle("is-current", id === key);
         }
         this.#syncDetailsToggle();
+    }
+
+    /** Show the current copy's own key without changing map visibility, inclusion or style selection.
+     * Keep the disclosure, slider and keyboard focus mounted across redraws.
+     * @return {void}
+     */
+    #showCurrentLegend() {
+        const layer = this.layers.find(item => item.key === this.currentLayerKey);
+        this.currentLegend.hidden = !layer?.legend;
+        if (!layer?.legend) {
+            this.legendKey.replaceChildren();
+            this.legendTitle.textContent = "";
+            return;
+        }
+        const unit = layer.valueUnit ? "(" + layer.valueUnit + ")" : "";
+        const name = this.details.get(layer.key).name.textContent;
+        this.legendTitle.textContent = (layer.visible ? "" : "Hidden · ") + name + (name.includes(unit) ? "" : " " + unit);
+        this.legendTitle.title = layer.label + (layer.label.includes(unit) ? "" : " " + unit);
+        const opacity = layer.effectiveOpacity ?? layer.opacity;
+        this.legendKey.replaceChildren(buildLegendContents(this.documentContext, layer.legend, opacity, true));
+        this.legendStyle.hidden = layer.styleEditingEnabled === false;
+        this.legendStyle.setAttribute("aria-expanded", String(this.styleTarget === layer.key));
+        this.legendStyle.setAttribute("aria-label", "Edit style for " + layer.label);
+        this.legendOpacity.disabled = this.legendStyle.hidden || layer.opacityLocked === true || layer.datasetKind === "annotation";
+        this.legendOpacity.value = String(Math.round(opacity * 100));
+        this.legendOpacity.setAttribute("aria-label", "Layer opacity for " + layer.label);
+        this.legendPercent.textContent = this.legendOpacity.value + "%";
+        this.legendOpacity.setAttribute("aria-valuetext", this.legendPercent.textContent);
     }
 
     /** Keep the current layer separate from the copy's More actions disclosure.
@@ -1560,6 +1630,7 @@ export class MapLayerStackView {
      */
     setStyleTarget(key) {
         this.styleTarget = key;
+        this.legendStyle.setAttribute("aria-expanded", String(key !== null && key === this.currentLayerKey));
         for (const button of this.list.querySelectorAll('[data-layer-action="style"]')) {
             button.setAttribute("aria-expanded", String(button.dataset.layerKey === key));
         }

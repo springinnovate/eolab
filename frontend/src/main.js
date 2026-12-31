@@ -789,7 +789,7 @@ async function initializeCatalog(
     /** @type {{key:string,label:string,hidden:boolean}|null} Named 1D subject and whether showing it can restore its histogram. */
     let inspectedRaster = null;
     const mapLayerStackView = new MapLayerStackView(document, {
-        formatNames: names => comparisonLabels(names).map(label => label.text),
+        formatNames: comparisonLabels,
         onCloseLayerDetails: () => catalogPaneControls.close(),
         onCurrentLayerChange: layer => {
             mapInteractionTools?.followCurrentLayer(layer.key);
@@ -801,8 +801,12 @@ async function initializeCatalog(
     let rasterClips = null;
     let heatMap = null;
     const mapLegend = new OnMapLegend(L, leafletMap, {
+        dock: document.querySelector("#layer-legend-dock"),
         toggleButton: document.querySelector("#toggle-map-legend"),
-        onRestoreRequested: () => document.querySelector(".workbench-legend").focus(),
+        onRestoreRequested: () => {
+            const layers = document.querySelector("#choose-legend-layers");
+            (layers.getClientRects().length ? layers : document.querySelector(".workbench-legend")).focus();
+        },
         onInclusion: (key, included) => mapLayerController.setLegendIncluded(key, included),
         onChange: () => savedMapViewController?.scheduleRemember(),
     });
