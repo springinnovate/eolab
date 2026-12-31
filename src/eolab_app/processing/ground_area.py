@@ -33,7 +33,7 @@ from eolab_app.processing.aggregate_models import (
 )
 from eolab_app.processing.models import ProcessingError
 from eolab_app.processing.area_coverage import FractionalAreaCoverage
-from eolab_app.bounded_vector import native_polygon_features, native_bbox_for_grid
+from eolab_app.bounded_vector import native_polygon_features, wgs84_bbox_for_grid
 from eolab_app.catalog_selection import ResolvedCatalogSelection
 
 # lat_ts=0 makes the x domain exactly +/- pi * WGS84's semimajor axis.
@@ -483,8 +483,7 @@ class PixelAreaCalculator:
                 Returns:
                     Polygons in the equal-area coordinate system used by both areas.
                 """
-                bbox = native_bbox_for_grid(
-                    selection,
+                bbox = wgs84_bbox_for_grid(
                     dataset.crs,
                     window_transform(self.window, self.transform),
                     (int(self.window.height), int(self.window.width)),

@@ -10,9 +10,10 @@ from multiprocessing.process import BaseProcess
 from pathlib import Path
 import time
 import tracemalloc
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from affine import Affine
+import fiona
 import numpy
 import pytest
 import rasterio
@@ -235,7 +236,10 @@ def test_polygon_union_holes_and_nodata_free_zero_are_masked_exactly(
     attempt.mkdir()
     reads = Mock(wraps=raster_clip.read_native_raster_block)
     monkeypatch.setattr(raster_clip, "read_native_raster_block", reads)
-    artifact = create_clip(path, spec, attempt, LIMITS)
+    with patch.object(fiona, "open", wraps=fiona.open) as open_layer:
+        artifact = create_clip(path, spec, attempt, LIMITS)
+    # One feature stream for the extent and one for each clipped block.
+    assert open_layer.call_count == 1 + spec.grid.nativeBlocks
     geometries = [polygon, overlap, distant]
     with rasterio.open(path) as original:
         covered = geometry_mask(
