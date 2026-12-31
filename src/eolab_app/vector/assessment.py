@@ -232,14 +232,17 @@ class VectorAssessmentService:
             request: Validated Collection and Item identity.
 
         Returns:
-            Updated private Item with the native metadata and assets from admission.
+            The private Item as read, with the new rendering decision. Only that
+            decision is saved so an overlapping scan retains its updates.
 
         Raises:
-            VectorFeatureError: If the Catalog, mounted source or reader is unavailable.
+            VectorFeatureError: If the Item, Catalog, source or reader is unavailable.
         """
         item = await self._catalog.get_item(request)
         updated = await self._finalizer.finalize(
             {**item, "properties": dict(item.get("properties", {}))}
         )
-        await self._catalog.upsert_item(request, updated)
+        await self._catalog.save_assessment(
+            request, updated["properties"][VECTOR_RENDERING_METADATA_KEY]
+        )
         return updated

@@ -179,7 +179,7 @@ def test_scan_waits_for_clip_while_vector_assessment_needs_no_worker(
                             app, endpoint, source, disconnect
                         )
                     assert cancelled == 499
-                    assert catalog.upserted_item is None
+                    assert catalog.assessment is None
                     assessed = await http.post(endpoint, json=source)
                     assessed.raise_for_status()
                     assert assessed.json()["id"] == item["id"]

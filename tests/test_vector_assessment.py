@@ -120,7 +120,7 @@ class MemoryVectorCatalog:
             item: Initial authoritative Item.
         """
         self.item = item
-        self.upserted_item: dict[str, Any] | None = None
+        self.assessment: dict[str, Any] | None = None
 
     async def get_item(self, request: CatalogVectorRequest) -> dict[str, Any]:
         """Return the Item after checking its selected identity.
@@ -134,19 +134,17 @@ class MemoryVectorCatalog:
         assert request.item_id == self.item["id"]
         return self.item
 
-    async def upsert_item(
-        self,
-        request: CatalogVectorRequest,
-        item: dict[str, Any],
+    async def save_assessment(
+        self, request: CatalogVectorRequest, rendering: dict[str, Any]
     ) -> None:
-        """Record the replacement Item.
+        """Record the decision for the selected Item.
 
         Args:
             request: Validated selected Item identity.
-            item: Complete replacement Item.
+            rendering: Visualization decision for this layer.
         """
-        assert request.item_id == item["id"]
-        self.upserted_item = item
+        assert request.item_id == self.item["id"]
+        self.assessment = rendering
 
 
 def compatible_reader(geometry_kind: str) -> VectorReaderAssessment:
@@ -354,12 +352,12 @@ def test_selected_assessment_probes_only_the_admitted_geopackage_layer(
     with patch.object(fiona, "open", side_effect=AssertionError("native rebuild")):
         assessed = asyncio.run(service.assess(request))
 
-    assert assessed is catalog.upserted_item
+    assert assessed["properties"][VECTOR_RENDERING_METADATA_KEY] is catalog.assessment
     assert assessed["id"] == item["id"]
     assert assessor.requests == [("geopackage", geopackage_path, "selected")]
 
     geopackage_path.unlink()
     with pytest.raises(VectorConflictError, match="source is unavailable"):
         asyncio.run(service.assess(request))
-    assert catalog.upserted_item is assessed
+    assert catalog.assessment is assessed["properties"][VECTOR_RENDERING_METADATA_KEY]
     assert len(assessor.requests) == 1

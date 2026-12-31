@@ -4,12 +4,16 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import psycopg
 import pytest
 
 from eolab_app.catalog.pgstac import PgStacCatalogDatabase
 from eolab_app.processing.job_store import PostgresJobStore
+from eolab_app.vector.catalog import StacVectorCatalog
+from eolab_app.vector.errors import VectorNotFoundError
+from eolab_app.vector.models import CatalogVectorRequest, VECTOR_RENDERING_METADATA_KEY
 from eolab_app.vector_field_values import (
     VECTOR_FIELD_VALUES_KEY,
     CatalogVectorFieldValueQuery,
@@ -116,16 +120,30 @@ def test_catalog_inventory_query_refresh_and_removal(
         omitted = query(search=source_values[-1])
         assert omitted.values == () and omitted.truncated
         assert query(offset=1000).values == ()
-        publish(
-            {
-                VECTOR_FIELD_VALUES_KEY: {
-                    "label": {
-                        "values": [["replacement", "replacement"]],
-                        "truncated": False,
-                    }
-                }
-            }
+        request = CatalogVectorRequest(
+            collectionId="eolab-mounted-vectors", itemId="source"
         )
+        catalog = StacVectorCatalog(AsyncMock(), "http://catalog")
+        rendering = {"eligible": True}
+        # The scan replaces the inventory before an earlier reader probe finishes.
+        refreshed = {
+            "table:row_count": 1,
+            VECTOR_FIELD_VALUES_KEY: {
+                "label": {
+                    "values": [["replacement", "replacement"]],
+                    "truncated": False,
+                }
+            },
+        }
+        publish(refreshed)
+        asyncio.run(catalog.save_assessment(request, rendering))
+        item = asyncio.run(
+            database.get_catalog_item(request.collection_id, request.item_id)
+        )
+        assert item["properties"] == {
+            **refreshed,
+            VECTOR_RENDERING_METADATA_KEY: rendering,
+        }
         replacement = query()
         assert replacement.values == ("replacement",)
         assert not replacement.truncated
@@ -142,6 +160,8 @@ def test_catalog_inventory_query_refresh_and_removal(
             query()
         with psycopg.connect(store.conninfo) as connection:
             connection.execute("DELETE FROM pgstac.items")
+        with pytest.raises(VectorNotFoundError):
+            asyncio.run(catalog.save_assessment(request, rendering))
         assert query() is None
     finally:
         with psycopg.connect(store.conninfo) as connection:

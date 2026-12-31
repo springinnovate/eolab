@@ -4,15 +4,18 @@ from contextlib import nullcontext
 from typing import Any
 
 import httpx2
+import psycopg
+from psycopg.types.json import Jsonb
+
 from eolab_app.catalog.data_permissions import require_catalog_use
 from eolab_app.catalog.rule_cache import CatalogRuleCache
 
 from eolab_app.vector.errors import VectorNotFoundError, VectorUpstreamError
-from eolab_app.vector.models import CatalogVectorRequest
+from eolab_app.vector.models import CatalogVectorRequest, VECTOR_RENDERING_METADATA_KEY
 
 
 class StacVectorCatalog:
-    """Translate internal STAC responses into vector application results."""
+    """Read authorized STAC Items and update their rendering decisions in pgSTAC."""
 
     def __init__(
         self,
@@ -86,36 +89,37 @@ class StacVectorCatalog:
             self._access_rules.remember(item, revision)
         return item
 
-    async def upsert_item(
-        self,
-        request: CatalogVectorRequest,
-        item: dict[str, Any],
+    async def save_assessment(
+        self, request: CatalogVectorRequest, rendering: dict[str, Any]
     ) -> None:
-        """Persist one assessed vector Item through the bulk upsert API.
+        """Update only the rendering decision so concurrent scan repairs survive.
 
         Args:
-            request: Validated Collection and Item identity.
-            item: Complete replacement STAC Item.
+            request: Authorized Collection and Item identity.
+            rendering: Complete visualization decision for the selected layer.
 
         Raises:
-            VectorUpstreamError: If the catalog is unavailable or rejects the
-                update.
+            VectorNotFoundError: If the Item was removed during assessment.
+            VectorUpstreamError: If the Catalog cannot save the decision.
         """
         try:
             with self._access_rules.writing() if self._access_rules else nullcontext():
-                response = await self._catalog_client.post(
-                    f"{self._catalog_internal_url}/collections/"
-                    f"{request.collection_id}/bulk_items",
-                    json={
-                        "method": "upsert",
-                        "items": {request.item_id: item},
-                    },
-                )
-        except httpx2.RequestError as error:
-            raise VectorUpstreamError(
-                "The STAC catalog service is unavailable"
-            ) from error
-        if not response.is_success:
+                async with await psycopg.AsyncConnection.connect() as connection:
+                    cursor = await connection.execute(
+                        """
+                        UPDATE pgstac.items SET content = jsonb_set(content, %s, %s)
+                        WHERE collection = %s AND id = %s
+                        """,
+                        (
+                            ["properties", VECTOR_RENDERING_METADATA_KEY],
+                            Jsonb(rendering),
+                            request.collection_id,
+                            request.item_id,
+                        ),
+                    )
+        except psycopg.Error as error:
             raise VectorUpstreamError(
                 "The STAC catalog could not save the vector assessment"
-            )
+            ) from error
+        if cursor.rowcount == 0:
+            raise VectorNotFoundError("Catalog Item not found")

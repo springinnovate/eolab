@@ -115,7 +115,7 @@ def assessment_service(
         item: Last admitted Item returned by the catalog.
 
     Returns:
-        Service, persisted-Item recorder, and deployed-reader boundary recorder.
+        Service, rendering decision recorder, and deployed-reader recorder.
     """
     catalog = MemoryVectorCatalog(item)
     resolver = MountedVectorResolver(tmp_path)
@@ -150,12 +150,12 @@ def test_only_a_catalog_scan_repairs_the_admitted_feature_count(
 
     result = asyncio.run(service.assess(request))
 
-    assert result is catalog.upserted_item
     assert item == original
     assert result["id"] == item["id"]
     assert result["collection"] == item["collection"]
     assert result["properties"].get("table:row_count") == count
     rendering = result["properties"][VECTOR_RENDERING_METADATA_KEY]
+    assert rendering is catalog.assessment
     assert rendering["eligible"] is True
     assert result["properties"] == {
         **original["properties"],
@@ -174,7 +174,7 @@ def test_only_a_catalog_scan_repairs_the_admitted_feature_count(
 
     descriptor_path.write_bytes(descriptor)
     key = item["collection"], item["id"]
-    writer.write_session.items[key] = result
+    item["properties"][VECTOR_RENDERING_METADATA_KEY] = catalog.assessment
     assert scan(tmp_path, writer)["failed"] == 0
     repaired = writer.write_session.items[key]["properties"]
     assert repaired["table:row_count"] == 1
@@ -216,8 +216,9 @@ def test_assessment_route_hides_private_records_for_valid_and_invalid_sources(
     assert "eolab:vector-field-values" not in response.text
     assert str(tmp_path) not in response.text
     assert "file://" not in response.text
-    assert DESCRIPTOR_SOURCE_KEY in catalog.upserted_item["assets"]
-    assert ASSET_SOURCE_KEY in catalog.upserted_item["assets"]["data"]
+    assert DESCRIPTOR_SOURCE_KEY in catalog.item["assets"]
+    assert ASSET_SOURCE_KEY in catalog.item["assets"]["data"]
+    assert public["properties"][VECTOR_RENDERING_METADATA_KEY] == catalog.assessment
     assert (
         public["properties"][VECTOR_RENDERING_METADATA_KEY]["eligible"]
         is not invalid_source

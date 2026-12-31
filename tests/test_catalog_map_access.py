@@ -4,7 +4,7 @@ import asyncio
 from pathlib import Path
 from queue import SimpleQueue
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx2
 import pytest
@@ -193,7 +193,8 @@ def test_vector_publication_read_and_assessment_use_the_same_rules() -> None:
             before = await cache.for_layer(identity)
             assert before and not await before.require("view")
             lookup.assert_not_awaited()
-            await catalog.upsert_item(request, replacement)
+            with patch("psycopg.AsyncConnection.connect", new_callable=AsyncMock):
+                await catalog.save_assessment(request, {"eligible": True})
             after = await cache.for_layer(identity)
             assert after and not await after.can_download()
             lookup.assert_awaited_once_with(*identity)
