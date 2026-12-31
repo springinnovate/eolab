@@ -60,7 +60,8 @@ test("examples only fill the draft and the sharing preview follows the exact sub
     const summary = get("ask-sharing-summary"), details = get("ask-sharing-details");
     const sent = [], reply = Promise.withResolvers();
     let current = {layers:["Heat <b>index</b>", "Clouds"], area:"Visible map area (west, south, east, north) 5, 0, 10, 8",
-        catalog:true, histogram:true, inspect_point:false, run_models:true, model_ids:[]};
+        catalog:true, histogram:true, inspect_point:false, run_models:true, model_ids:[],
+        heat_map:true, lasso:true, raster_statistics:true, vector_statistics:true};
     let authorized = true;
     const panel = initializeAskPanel(doc, {
         workspace: () => current,
@@ -95,15 +96,18 @@ test("examples only fill the draft and the sharing preview follows the exact sub
     assert.deepEqual(details.querySelectorAll("li").map(item => item.textContent), current.layers);
     assert.equal(details.querySelector("b"), null);
     assert.match(sharingText(details), /Catalog.*Raster histogram/);
+    assert.match(sharingText(details), /Heat map.*Lasso features.*Raster statistics.*Vector layer statistics/);
     assert.doesNotMatch(sharingText(details), /Inspect point|Data tools/);
     current = {...current,area:"Visible map area (west, south, east, north) 10, 2, 15, 10"};
     panel.refreshSharing();
     assert.ok(sharingText(details).includes(current.area));
     current = {...current,layers:["Parks"],area:"Selected features (2) in Parks",catalog:false,
-        histogram:false,inspect_point:true,model_ids:null};
+        histogram:false,inspect_point:true,model_ids:null,heat_map:false,lasso:false};
     panel.refreshDatasets();
     assert.ok(sharingText(details).includes(current.area));
     assert.match(sharingText(details), /Inspect point.*Data tools/);
+    assert.doesNotMatch(sharingText(details), /Heat map|Lasso features/);
+    assert.match(sharingText(details), /Raster statistics.*Vector layer statistics/);
     assert.doesNotMatch(sharingText(details), /Visible map area|Clouds|Raster histogram|Catalog/);
     assert.match(summary.textContent, /1 layer\b/);
     get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
@@ -123,6 +127,60 @@ test("examples only fill the draft and the sharing preview follows the exact sub
     await panel.refreshAccess();
     assert.equal(summary.textContent, "");
     assert.equal(details.children.length, 0);
+});
+
+test("AskEO distinguishes direct Lasso from commands that start work and retires the answer on map replacement", async t => {
+    const doc = new FakeRasterControlDocument();
+    const get = id => doc.querySelector("#" + id);
+    const references = [
+        {kind:"browser", id:"heat-map", title:"Heat map"},
+        {kind:"browser", id:"lasso", title:"Lasso features"},
+        {kind:"browser", id:"raster-statistics", title:"Raster statistics"},
+        {kind:"browser", id:"vector-statistics", title:"Vector layer statistics"},
+    ];
+    const opened = [];
+    let heatAvailable = true;
+    const panel = initializeAskPanel(doc, {
+        workspace: () => ({layers:["Elevation","Parcels"], heat_map:heatAvailable, lasso:true, raster_statistics:true, vector_statistics:true}),
+        request: async url => url.endsWith("/status") ? Response.json({enabled:true, authorized:true})
+            : new Response(JSON.stringify({type:"done", answer:"Try these tools.", references}) + "\n"),
+        openReference: async ref => {
+            if (!heatAvailable && ref.id === "heat-map") throw new Error("Heat map is unavailable on this map.");
+            opened.push(ref.id);
+        },
+    });
+    t.after(() => panel.destroy());
+    panel.setActive(true);
+    await nextEvent();
+    get("ask-question").value = "Which tools could help?";
+    get("ask-form").dispatchEvent(new Event("submit",{cancelable:true}));
+    await nextEvent();
+    const buttons = get("ask-transcript").querySelectorAll("button").filter(button => button.dataset.askTool);
+    assert.deepEqual(buttons.map(button => button.getAttribute("aria-label")), [
+        "Show Heat map in Tools", "Open Lasso features", "Show Raster statistics in Tools", "Show Vector layer statistics in Tools",
+    ]);
+    assert.deepEqual(buttons.map(button => button.children[1].textContent), ["Show in Tools","Open","Show in Tools","Show in Tools"]);
+    assert.match(buttons[0].getAttribute("aria-description"), /temporarily replace/);
+    assert.match(buttons[2].getAttribute("aria-description"), /sample may resume/);
+    assert.match(buttons[3].getAttribute("aria-description"), /including filtered-out features/);
+    assert.deepEqual(opened, []);
+    get("ask-question").value = "Keep this draft.";
+    heatAvailable = false;
+    buttons[0].click();
+    await nextEvent();
+    assert.equal(get("ask-status").textContent, "Heat map is unavailable on this map.");
+    assert.equal(get("ask-question").value, "Keep this draft.");
+    assert.deepEqual(opened, []);
+    buttons[1].click();
+    await nextEvent();
+    assert.deepEqual(opened, ["lasso"]);
+    assert.equal(get("ask-status").textContent, "");
+    panel.resetContext();
+    for (const button of buttons) {
+        assert.equal(button.getAttribute("aria-disabled"), "true");
+        button.click();
+    }
+    assert.deepEqual(opened, ["lasso"]);
 });
 
 /** Exercise the key form, answer copying and map actions against deterministic same-origin replies.
