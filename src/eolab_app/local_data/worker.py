@@ -372,13 +372,12 @@ class MirrorWorker:
         stage = staging / f"eolab-{uuid4().hex}.part"
         stage.mkdir()
         try:
-            totals, members = stage_dataset(
+            with stage_dataset(
                 version, stage, root, tuple(mount / path for path in self.directories),
                 self._rsync_command(),
                 partial(reclaim_space, db, self.store, self.directories, self.check_file, version.key),
                 partial(verified_objects, root, version.key),
-            )
-            with db.transaction():
+            ) as (totals, members), db.transaction():
                 if self._current(db, asset_id) != version:
                     self._finish(db, asset_id, version.key, "skipped")
                 elif self._finish(db, asset_id, version.key, "ready", totals=totals):

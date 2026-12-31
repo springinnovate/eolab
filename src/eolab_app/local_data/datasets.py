@@ -7,8 +7,8 @@ import shutil
 import sqlite3
 import stat
 import subprocess
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -145,6 +145,7 @@ def _source_identity(source: Path, directories: tuple[Path, ...]) -> RasterSourc
     return RasterSourceIdentity.from_status(status)
 
 
+@contextmanager
 def stage_dataset(
     version: LocalDataset,
     stage: Path,
@@ -153,8 +154,12 @@ def stage_dataset(
     command: list[str],
     reclaim: Callable[[int], None],
     verify_reuse: Callable[[dict[str, os.stat_result]], set[str]],
-) -> tuple[CopyTotals, dict[Path, str | None]]:
-    """Copy exactly the admitted members and reuse unchanged files by hard link.
+) -> Iterator[tuple[CopyTotals, dict[Path, str | None]]]:
+    """Prepare a dataset and release unreferenced objects if publication fails.
+
+    The caller publishes the directory by renaming it under the writer lock.
+    An eviction may remove the last earlier publication of a reused file while
+    the transfer is still running. Only a verified link can then be removed.
 
     Args:
         version: Current Catalog publication.
@@ -165,7 +170,7 @@ def stage_dataset(
         reclaim: Try to reach the free-space target after reusing shared members.
         verify_reuse: Find object keys recorded by earlier publications.
 
-    Returns:
+    Yields:
         File and byte totals plus the exact published paths. New objects carry
         their keys. Reused links require existing ownership evidence.
 
@@ -186,6 +191,7 @@ def stage_dataset(
         for name in observation_paths(parent / index):
             files[name] = _source_identity(parent / name, directories)
 
+    destination = version.directory(root)
     objects = root / "objects"
     require_directory(objects)
     missing = {}
@@ -194,7 +200,7 @@ def stage_dataset(
     for name, identity in files.items():
         address = json.dumps([(parent / name).as_uri(), identity.to_catalog()])
         key = hashlib.sha256(address.encode()).hexdigest()
-        published = version.directory(root) / name
+        published = destination / name
         shard = objects / key[:2]
         require_directory(shard)
         shared = shard / key
@@ -219,19 +225,36 @@ def stage_dataset(
                 members[published] = None
 
     totals = CopyTotals(len(files), sum(identity.size_bytes for identity in files.values()))
-    if missing:
-        require_copy_space(root, sum(files[name].size_bytes for name in missing), totals, reclaim)
-        subprocess.run(
-            [*command, "--from0", "--files-from=-", "--", str(parent) + "/", str(stage)],
-            input=b"".join(os.fsencode(name) + b"\0" for name in missing),
-            check=True,
-        )
-    for name, shared in missing.items():
-        path = stage / name
-        status = path.lstat()
-        if not stat.S_ISREG(status.st_mode) or status.st_size != files[name].size_bytes:
-            raise OSError("Incomplete transfer")
-        # A corrupt object can be replaced without changing any active file handle.
-        shared.unlink(missing_ok=True)
-        os.link(path, shared)
-    return totals, members
+    try:
+        if missing:
+            require_copy_space(root, sum(files[name].size_bytes for name in missing), totals, reclaim)
+            subprocess.run(
+                [*command, "--from0", "--files-from=-", "--", str(parent) + "/", str(stage)],
+                input=b"".join(os.fsencode(name) + b"\0" for name in missing),
+                check=True,
+            )
+        for name, shared in missing.items():
+            path = stage / name
+            status = path.lstat()
+            if not stat.S_ISREG(status.st_mode) or status.st_size != files[name].size_bytes:
+                raise OSError("Incomplete transfer")
+            # A corrupt object can be replaced without changing any active file handle.
+            shared.unlink(missing_ok=True)
+            os.link(path, shared)
+        yield totals, members
+    finally:
+        if stage.exists():
+            for published, key in members.items():
+                if key is None:
+                    continue
+                path = stage / published.relative_to(destination)
+                shared = objects / key[:2] / key
+                try:
+                    info = path.lstat()
+                    if (
+                        info.st_nlink == 2 and stat.S_ISREG(info.st_mode)
+                        and shared.resolve() == shared and shared.samefile(path)
+                    ):
+                        shared.unlink()
+                except FileNotFoundError:
+                    continue
