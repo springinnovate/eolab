@@ -339,14 +339,14 @@ export class RasterComparisonView {
         });
     }
 
-    /** Compare up to three layers by column and longer stacks by row.
+    /** Give each layer its own row for long stacks and comparisons with four or more measurements.
      * @param {LayerReading[]} layers Layers in map or user-selected order.
      * @param {Statistic[]} statistics All selected statistics, including ones hidden from advanced plots.
      * @param {string} scope Area used for non-point rows.
      * @return {HTMLTableElement} Table with headers for every measurement and layer.
      */
     matrix(layers, statistics, scope) {
-        if (layers.length > 3) return this.layerTable(layers, statistics, scope);
+        if (layers.length > 3 || statistics.length >= 4) return this.layerTable(layers, statistics, scope);
         const table = this.doc.createElement("table");
         table.className = "series-matrix";
         table.setAttribute("aria-label", "Statistics for each visible raster");
@@ -399,6 +399,7 @@ export class RasterComparisonView {
     layerTable(layers, statistics, scope) {
         const table = this.doc.createElement("table");
         table.className = "series-layer-table";
+        table.style.setProperty("--statistic-count", String(statistics.length));
         const point = statistics.some(stat => stat.preset === "pixel");
         const area = statistics.some(stat => stat.preset !== "pixel");
         const caption = [point && "Pixel at last click", area && scope].filter(Boolean).join(" · ");

@@ -8553,7 +8553,7 @@ article.raster-histogram-summary > .histogram-statistics-menu { grid-column: 2; 
 /* A wide comparison shares the center with the map. Expanded inspection,
    pinned Catalog and the right-hand placement retain their own layouts. */
 @media (min-width: 900px) {
-  #app[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace, .is-editing-vector-geometry):has(> #catalog-item-inspector[hidden]):has(> #map-inspection[data-active-tool="raster-series"]:not([data-detail="true"]) #raster-series:not(.series-side)) {
+  #app[data-inspection-expanded="true"]:not(.is-expanded-catalog-workspace, .is-editing-vector-geometry):has(> #catalog-item-inspector[hidden]):has(> #map-inspection[data-active-tool="raster-series"]:not([data-detail="true"]) #raster-series.series-below) {
     --inspection-sheet-height: min(54dvh, clamp(324px, 45dvh, 390px));
     --right-edge: 0px;
     --inspection-space: 0px;
