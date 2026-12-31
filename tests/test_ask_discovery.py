@@ -1476,3 +1476,59 @@ def test_stale_results_map_choices_and_pagination() -> None:
             assert [ref.id for ref in reply.references] == ["river"]
 
     asyncio.run(exercise())
+
+
+def test_practical_guidance_on_maps_offering_one_tool() -> None:
+    """Check setup labels and result meanings when each tool is offered alone."""
+    # Match a live recipe input label as well as the example or caveat it needs.
+    examples = {
+        "point": (None, "No data", "Outside raster", "zero"),
+        "raster-clip": ("area", "Visible map area", "Run tool", "original grid"),
+        "vector-summary": ("vector", "Group by field", "5 ha", "equal weight"),
+        "temporal-area-series": ("statistic", "12 °C", "valid_pixels", "combined area"),
+        "temporal-period-map": ("reduction", "per pixel", "Total precipitation (mm)"),
+        "polygon-flow-area": ("dem", "Upstream", "Downstream", "starting cells"),
+        "storm-runoff": ("area", "2022", "mm", "negative", "m³"),
+        "outlet-storm-runoff": ("outlet", "one point", "km", "m³", "intake"),
+        "invest-sdr": ("area", "tonnes per year", "modeled_ha", "connected_ha"),
+        "habitat-condition": (
+            "references",
+            "nonzero",
+            "Output mask",
+            "0 to 1",
+            "500 m",
+        ),
+        "monthly-aet": ("raster", "NDVI", "mm", "month", "weather"),
+    }
+
+    async def exercise() -> None:
+        """Request details for the only permitted action in each workspace."""
+        library = AsyncMock(return_value=await installed_tools())
+        async with httpx2.AsyncClient() as client:
+            for tool_id, (input_name, *terms) in examples.items():
+                workspace = AskWorkspace(
+                    catalog=False,
+                    histogram=False,
+                    inspect_point=tool_id == "point",
+                    run_models=tool_id != "point",
+                    model_ids=[tool_id] if tool_id != "point" else [],
+                )
+                discovery = AskDiscovery(
+                    workspace, client, "http://catalog", library, UPLOAD_POLICY
+                )
+                inventory = await discovery.tool_inventory()
+                (key,) = inventory
+                assert "guidance" not in inventory[key]
+                details = await discovery.tool(DescribeReference(reference=key))
+                guidance = details["guidance"]
+                if input_name:
+                    assert details["inputs"][input_name]["label"] in guidance
+                for term in terms:
+                    assert term in guidance, (tool_id, term)
+                (action,) = discovery.cited_answer(
+                    AskAnswer(answer=f"[[{key}]]")
+                ).references
+                assert action.id == tool_id
+                assert action.version == details.get("version")
+
+    asyncio.run(exercise())
