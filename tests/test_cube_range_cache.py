@@ -190,21 +190,20 @@ def test_range_tiles_across_the_native_seam(era5_archive: Path, tmp_path: Path) 
                 values[:, 719] = np.nan
             dataset.write(values, 1)
     prepare_range_cache(descriptor, variable)
+    candidate = prepare_temporal_candidate(
+        tmp_path, DatasetCandidate(descriptor, "temporal_cog")
+    )
+    (item,) = build_temporal_items(tmp_path, candidate)
+    asset = item["assets"]["eolab:temporal-source"]
+    asset["eolab:publication_id"] = "first"
+    item["properties"]["updated"] = "2026-12-01T00:00:00Z"
     selection = ObservationLabelInterval(
-        collectionId="eolab-temporal-datasets",
-        itemId="rain",
+        collectionId=item["collection"],
+        itemId=item["id"],
         variable=variable,
         startTime="2000-02-01T00:00:00Z",
         endTime="2000-02-01T01:00:01Z",
     )
-    asset = {"href": descriptor.as_uri(), "eolab:publication_id": "first"}
-    item = {
-        "assets": {"eolab:temporal-source": asset},
-        "properties": {
-            "cube:variables": {variable: {"eolab:time_support": "mean_rate"}},
-            "updated": "2026-12-01T00:00:00Z",
-        },
-    }
     # Both sides of the seam must survive even with a single scalar result slot.
     limits = RasterAggregateLimits(
         tile_cache_path=tmp_path / "tiles.sqlite", calculation_cache_capacity=1

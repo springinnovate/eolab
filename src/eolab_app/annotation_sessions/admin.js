@@ -156,6 +156,9 @@ function start() {
   window.addEventListener('pageshow', event => {
     if (event.persisted) updateStoragePolling();
   });
+  control('check-orphans').addEventListener('click', checkOrphans);
+  control('orphan-next').addEventListener('click', () => showOrphanPage(orphanOffset + orphanPageSize));
+  control('orphan-prev').addEventListener('click', () => showOrphanPage(orphanOffset - orphanPageSize));
   control('review-cleanup').addEventListener('click', () => {
     if (control('cleanup-report').hidden) reviewCleanup(0);
     else closeReview();
@@ -194,7 +197,7 @@ async function refreshSection() {
  * @param {string} path Site-relative admin API URL.
  * @param {string} [method] HTTP method.
  * @param {object} [payload] JSON fields for admin writes.
- * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|string[]|{key:CatalogKey,block:string}|{editToken:string}|null>} List, one-time credential or empty result.
+ * @returns {Promise<AdminSharedLayer[]|AdminPublishedMap[]|CatalogKey[]|CleanupReport|OrphanReport|string[]|{key:CatalogKey,block:string}|{editToken:string}|null>} List, report, one-time credential or empty result.
  * @throws {Error} When the server or connection rejects the request.
  */
 async function request(path, method = 'GET', payload) {
@@ -464,6 +467,7 @@ function updateStorageView() {
   control('review-failures').hidden = !overview || control('toggle-failures').hidden;
   control('scan-summary').hidden = overview;
   control('cleanup').hidden = overview || !cleanup || control('storage-data').hidden;
+  control('orphans').hidden = overview || control('storage-data').hidden;
   control('transfers').hidden = overview || control('storage-data').hidden;
 }
 
@@ -512,6 +516,128 @@ function showTransfers(transfers, scan) {
     control('sync-bytes').textContent = sizes;
     control('sync-files').textContent = counts;
     control('sync-remaining').textContent = storageSize(bytes - ready.bytes) + ' remaining';
+  }
+}
+
+/**
+ * @typedef {object} OrphanCopy
+ * @property {string} version ID of the local version.
+ * @property {string} location Managed path relative to the local storage root.
+ * @property {string|null} example Example member filename, when preserved.
+ * @property {boolean} other_site Another deployment also claims the copy.
+ * @property {number} files Published file count.
+ * @property {number} size_bytes File sizes including shared contents.
+ * @property {number} exclusive_bytes Estimated bytes held by this copy alone.
+ */
+/**
+ * @typedef {object} OrphanReport
+ * @property {string} checked_at Time the saved Catalog was read.
+ * @property {string|null} last_scan Last completed Catalog scan.
+ * @property {boolean} scan_unfinished A scan is running or did not finish.
+ * @property {OrphanCopy[]} copies Verified local versions absent from the saved Catalog.
+ * @property {number} unverified Local records omitted because verification failed.
+ * @property {number} exclusive_bytes Bytes unique to this list, counting shared files once.
+ */
+const orphanPageSize = 50;
+/** @type {OrphanCopy[]} */
+let orphanCopies = [];
+let orphanOffset = 0;
+
+/** Show one copy's local identity and storage use without offering a file operation.
+ * @param {OrphanCopy} copy Verified local version.
+ * @returns {HTMLTableRowElement} Expandable row with a copyable relative location.
+ */
+function orphanRow(copy) {
+  const row = document.createElement('tr');
+  const label = element('th');
+  label.setAttribute('scope', 'row');
+  const details = element('details');
+  const summary = element('summary', (copy.example || 'GeoTIFF') + ' · ' + copy.version.slice(0, 10));
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = 'Copy local path';
+  button.setAttribute('aria-label', 'Copy local path for ' + summary.textContent);
+  const feedback = element('small');
+  feedback.setAttribute('role', 'status');
+  button.addEventListener('click', async () => {
+    try {
+      await window.navigator.clipboard.writeText(copy.location);
+      feedback.textContent = 'Local path copied.';
+    } catch {
+      feedback.textContent = 'Select the path above and copy it manually.';
+    }
+  });
+  details.append(summary);
+  if (!copy.example) details.append(element('small', 'Original filename unavailable'));
+  details.append(element('small', 'Path within local storage'), element('code', copy.location), button, feedback);
+  label.append(details);
+  if (copy.other_site) label.append(element('small', 'Claimed by another site'));
+  row.append(label, element('td', copy.files.toLocaleString()),
+    element('td', storageSize(copy.size_bytes)), element('td', storageSize(copy.exclusive_bytes)));
+  return row;
+}
+
+/** Show one page of the same snapshot without repeating the disk check.
+ * @param {number} offset Position of the first visible copy.
+ * @returns {void}
+ */
+function showOrphanPage(offset) {
+  orphanOffset = offset;
+  const page = orphanCopies.slice(offset, offset + orphanPageSize);
+  control('orphan-rows').replaceChildren(...page.map(orphanRow));
+  control('orphan-table').hidden = !page.length;
+  control('orphan-help').hidden = !page.length;
+  control('orphan-paging').hidden = orphanCopies.length <= orphanPageSize;
+  control('orphan-range').textContent = (offset + 1) + '–' + (offset + page.length) + ' of ' + orphanCopies.length;
+  control('orphan-prev').disabled = !offset;
+  control('orphan-next').disabled = offset + page.length >= orphanCopies.length;
+}
+
+/** Clear the last file list before checking again or losing administrator access.
+ * @returns {void}
+ */
+function clearOrphans() {
+  orphanCopies = [];
+  showOrphanPage(0);
+  for (const id of ['orphan-totals', 'orphan-warning', 'orphan-checked', 'orphan-message']) {
+    control(id).textContent = '';
+  }
+}
+
+/** Compare local files with the saved Catalog only when an administrator asks.
+ * @returns {Promise<void>} Settles after displaying the new snapshot or a failure.
+ */
+async function checkOrphans() {
+  const button = control('check-orphans');
+  const message = control('orphan-message');
+  button.disabled = true;
+  clearOrphans();
+  message.textContent = 'Checking local copies against the saved Catalog…';
+  try {
+    const report = /** @type {OrphanReport} */ (await request('/api/admin/local-data/orphans'));
+    if (control('storage-data').hidden) return;
+    orphanCopies = report.copies;
+    const count = orphanCopies.length;
+    const files = orphanCopies.reduce((sum, copy) => sum + copy.files, 0);
+    const bytes = orphanCopies.reduce((sum, copy) => sum + copy.size_bytes, 0);
+    control('orphan-checked').textContent = 'Checked ' + storageTime(report.checked_at);
+    const warnings = [];
+    if (report.scan_unfinished) warnings.push('The latest Catalog scan is incomplete. Verify NAS access before relying on this list.');
+    if (report.unverified) warnings.push(amount(report.unverified, 'local record') +
+      ' could not be verified and ' + (report.unverified === 1 ? 'is' : 'are') + ' omitted.');
+    control('orphan-warning').textContent = warnings.join(' ');
+    control('orphan-totals').textContent = count
+      ? (count === 1 ? '1 copy' : count.toLocaleString() + ' copies') + ' · ' + amount(files, 'file') +
+        ' · ' + storageSize(bytes) + ' in files · ' + storageSize(report.exclusive_bytes) + ' unique to this list'
+      : report.unverified ? 'No verified orphaned copies to show.' : 'No orphaned copies found.';
+    showOrphanPage(0);
+    message.textContent = report.last_scan ? 'Last completed Catalog scan ' + storageTime(report.last_scan)
+      : 'No completed Catalog scan recorded.';
+    button.textContent = 'Check again';
+  } catch {
+    message.textContent = 'Couldn’t list local copies. Check local storage and the Catalog, then try again.';
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -780,6 +906,7 @@ async function refreshStorage() {
       const disabled = response.status === 404;
       retry = false;
       showCleanup(null);
+      clearOrphans();
       data.hidden = true;
       control('sync-state').hidden = true;
       control('storage-updated').textContent = '';

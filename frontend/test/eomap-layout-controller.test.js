@@ -234,6 +234,7 @@ function createLayoutFixture() {
     const elements = new Map([
         ["#map", new FakeLayoutElement()],
         ["#app", app],
+        ["#workbench-commands", new FakeLayoutElement()],
         ["#control-panel", panel],
         ["#collapse-panel", collapsePanel],
         ["#open-panel", openPanel],
@@ -256,6 +257,22 @@ function createLayoutFixture() {
     const timers = [];
     const document = new FakeLayoutDocument(elements);
     document.defaultView = new EventTarget();
+    /** Let the fixture deliver a toolbar resize before the next paint. */
+    document.defaultView.ResizeObserver = class {
+        /** @param {(entries: {borderBoxSize: {blockSize: number}[]}[]) => void} notify Deliver a simulated measurement. */
+        constructor(notify) { this.notify = notify; }
+        /** Attach a simulated size change to the observed toolbar.
+         * @param {FakeLayoutElement} commands Toolbar being observed.
+         * @returns {void}
+         */
+        observe(commands) {
+            this.commands = commands;
+            /** @param {number} height New toolbar height in CSS pixels. @returns {void} */
+            commands.resize = height => this.notify([{borderBoxSize: [{blockSize: height}]}]);
+        }
+        /** End observation when the layout closes. @returns {void} */
+        disconnect() { delete this.commands.resize; }
+    };
     return {
         app,
         catalogContent,
@@ -919,12 +936,26 @@ test("Escape preserves native input handling and ignores outside focus", () => {
 
 test("destroy detaches every workspace-layout listener", () => {
     const fixture = createLayoutFixture();
+    const view = fixture.document.defaultView;
+    let nextFrame = null;
+    view.requestAnimationFrame = callback => { nextFrame = callback; return 1; };
+    view.cancelAnimationFrame = id => { if (id === 1) nextFrame = null; };
     const controller = new EomapLayoutController({
         documentContext: fixture.document,
         invalidateMapSize() {},
         schedule: fixture.schedule,
     });
+    const commands = fixture.document.querySelector("#workbench-commands");
+    commands.resize(65.25);
+    assert.equal(fixture.app.style.getPropertyValue("--command-height"), "",
+        "Do not resize the observed panels during resize notification");
+    nextFrame();
+    nextFrame = null;
+    assert.equal(fixture.app.style.getPropertyValue("--command-height"), "65.25px");
+    commands.resize(43);
     controller.destroy();
+    assert.equal(nextFrame, null);
+    assert.equal(commands.resize, undefined);
 
     fixture.operationalToggle.dispatchEvent(new Event("click"));
     fixture.collapsePanel.dispatchEvent(new Event("click"));

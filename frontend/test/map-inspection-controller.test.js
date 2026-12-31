@@ -95,9 +95,8 @@ test("Choose a tool is the initial home and survives background results, page vi
     assert.equal(h.doc.querySelector("#point-inspection-page").hidden, true);
     assert.equal(h.toolActions.hidden, false);
     h.minimizeButton.dispatchEvent(new Event("click"));
-    assert.equal(h.expandButton.hidden, false);
-    assert.equal(h.doc.querySelector("#folded-tool-name").textContent, "Choose a tool");
-    h.expandButton.dispatchEvent(new Event("click"));
+    assert.equal(h.expandButton.hidden, true);
+    h.mapToolsButton.click();
     assert.equal(h.toolActions.hidden, false);
     h.controller.showHistogram();
     h.minimizeButton.click();
@@ -249,15 +248,27 @@ test("destination cues clear when their presentation closes, minimizes, switches
     }
 });
 
-test("an empty toolbar can collapse and restore with focus on its visible button", () => {
+test("Tools replaces the empty folded panel and search opens and dismisses the directory", () => {
     const h = fixture();
+    const input = h.doc.querySelector("#find-tool");
     h.minimizeButton.dispatchEvent(new Event("click"));
     assert.equal(h.toolbar.hidden, true);
-    assert.equal(h.doc.activeElement, h.expandButton);
-    h.expandButton.dispatchEvent(new Event("click"));
+    assert.equal(h.expandButton.hidden, true);
+    assert.equal(h.doc.activeElement, h.mapToolsButton);
+    input.focus();
+    input.dispatchEvent(new Event("focus"));
     assert.equal(h.toolbar.hidden, false);
     assert.equal(h.panels.hidden, true);
-    assert.equal(h.doc.activeElement, h.minimizeButton);
+    assert.equal(h.doc.activeElement, input);
+    assert.equal(h.mapToolsButton.getAttribute("aria-expanded"), "true");
+    h.doc.dispatchEvent(Object.assign(new Event("keydown", {cancelable: true}), {key: "Escape"}));
+    assert.equal(h.doc.activeElement, h.mapToolsButton);
+    assert.equal(h.toolActions.hidden, true);
+    h.mapToolsButton.click();
+    assert.equal(h.doc.activeElement, input);
+    h.mapToolsButton.click();
+    assert.equal(h.toolActions.hidden, true);
+    assert.equal(h.expandButton.hidden, true);
     h.controller.destroy();
 });
 
@@ -714,6 +725,7 @@ test("launching a floating command returns to the task behind the directory", ()
     controller.showToolActions();
     heat.click();
     assert.equal(doc.querySelector("#map-tool-chooser").hidden, true, "Only Exit heat map can leave cutoffs");
+    assert.equal(doc.querySelector("#find-tool").hidden, true);
     assert.equal(doc.querySelector("#heat-map-exit-hint").hidden, false);
     assert.equal(doc.querySelector("#retained-map-tasks").hidden, true);
     assert.equal(doc.querySelector("#map-task-back").hidden, true);

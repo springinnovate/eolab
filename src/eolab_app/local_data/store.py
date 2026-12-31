@@ -14,6 +14,7 @@ from psycopg.rows import dict_row
 
 from eolab_app.catalog.asset_access import get_asset_source_href
 from eolab_app.local_data.datasets import CopyTotals, disk_reserve_bytes, observation_paths
+from eolab_app.local_data.ownership import orphaned_copies
 from eolab_app.mounted_data import COPY_KEY, LocalDataset
 from eolab_app.raster.catalog_contract import MOUNTED_GEOTIFF_COLLECTION_ID
 from eolab_app.raster.local_data import LocalGeoTiff
@@ -55,6 +56,34 @@ def catalog_version(mount: Path, asset: object) -> LocalGeoTiff | LocalDataset |
             return LocalDataset.from_asset(mount, asset, href)
         return LocalGeoTiff.from_asset(mount, asset, href)
     return None
+
+
+def catalog_copy_keys(mount: Path, collection: str, assets: dict[str, Any]) -> set[str]:
+    """Find every local version a Catalog item can use, even without a queue row.
+
+    Args:
+        mount: Authoritative NAS root.
+        collection: Catalog collection identifying standalone GeoTIFFs.
+        assets: Private assets from the current Catalog item.
+
+    Returns:
+        Version keys of the admitted assets, including shared dataset aliases.
+
+    Raises:
+        ValueError: An unreadable item could conceal a live reference.
+    """
+    if not isinstance(assets, dict) or (collection == _COLLECTION and "data" not in assets):
+        raise ValueError("Incomplete Catalog item")
+    keys = set()
+    for name, asset in assets.items():
+        if not isinstance(asset, dict):
+            raise ValueError("Incomplete Catalog asset")
+        version = catalog_version(mount, asset)
+        if version is not None:
+            keys.add(version.key)
+        elif COPY_KEY in asset or (collection == _COLLECTION and name == "data"):
+            raise ValueError("Incomplete local copy identity")
+    return keys
 
 
 def complete_copy(version: LocalGeoTiff | LocalDataset, root: Path) -> CopyTotals | None:
@@ -277,6 +306,38 @@ class MirrorStore:
         """Coalesce administrator requests until the worker takes the next one."""
         with psycopg.connect(self.conninfo) as db:
             db.execute("UPDATE eolab_local.progress SET resync_requested = true")
+
+    def orphan_report(self) -> dict[str, Any]:
+        """Compare this site's local copies with one snapshot of the saved Catalog.
+
+        Read all private assets, including aliases with no transfer record.
+        No NAS access is required. Close the read-only transaction before
+        walking the local disk so large datasets do not hold database snapshots.
+
+        Returns:
+            A timestamped list of local copies, file and space estimates, and
+            the last completed scan time and any unfinished scan indicator.
+
+        Raises:
+            psycopg.Error: Catalog references could not be read.
+            ValueError: An incomplete asset could hide a current reference.
+            OSError: The local storage directory could not be inventoried.
+        """
+        with psycopg.connect(self.conninfo) as db:
+            db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            owner, checked, last_scan, unfinished = db.execute(
+                """SELECT owner_id, now(), checked_at, scanning IS NOT NULL
+                   FROM eolab_local.cleanup"""
+            ).fetchone()
+            protected = {key for key, in db.execute("SELECT version FROM eolab_local.retired")}
+            with db.cursor(name="local_catalog_references") as cursor:
+                cursor.execute("SELECT collection, content->'assets' FROM pgstac.items")
+                for collection, assets in cursor:
+                    protected.update(catalog_copy_keys(self.mount, collection, assets))
+        return {
+            "checked_at": checked, "last_scan": last_scan, "scan_unfinished": unfinished,
+            **orphaned_copies(self.root, owner, protected),
+        }
 
     def cleanup_report(self, offset: int) -> dict[str, Any]:
         """Return a bounded page of the current administrator review.

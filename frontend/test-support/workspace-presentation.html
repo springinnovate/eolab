@@ -17,6 +17,7 @@
     import { addMapCoordinateGuide } from "../src/map-coordinate-guide.js";
     import { initializeAskWindow } from "../src/ask-window.js";
     import "../src/ask-panel.css";
+    import "../src/annotations/style.css";
     import { addMapRenderStatus } from "../src/map-layers/map-render-status.js";
     import { RasterHistogramControlsView } from "../src/raster/histogram-controls-view.js";
     import { BivariateRasterControlsView } from "../src/raster/bivariate-controls-view.js";
@@ -996,7 +997,7 @@
       check(dock.activeTool === "models" && home.hidden && document.activeElement === back,
         "A background result replaced the foreground task or moved focus");
       back.click();
-      check(!home.hidden && document.activeElement === title, "Choose a tool did not focus the directory heading");
+      check(!home.hidden && document.activeElement === document.getElementById("find-tool"), "Tools did not focus Find a tool");
       check(directoryButton("map-inspection-tab-models").parentElement.innerText.includes("Ecosystem Condition"),
         "The retained Data tools entry lost its named setup");
       const feature = directoryButton("map-inspection-tab-feature");
@@ -1104,10 +1105,11 @@
         const chooser = document.querySelector("#map-tool-chooser"), hide = document.querySelector("#toggle-map-inspection-dock");
         const [chooseBox, panelBox, backBox, hideBox] = [chooser, document.querySelector("#open-panels"), previous, hide]
           .map(button => button.getBoundingClientRect());
-        check(chooser.textContent.trim() === "Choose a tool" && chooseBox.right <= panelBox.left && panelBox.right <= backBox.left && backBox.right <= hideBox.left && hideBox.right <= innerWidth &&
-          Math.min(chooseBox.bottom, backBox.bottom, hideBox.bottom) > Math.max(chooseBox.top, backBox.top, hideBox.top) &&
+        check(chooser.textContent.trim() === "Tools" && (panelBox.right <= chooseBox.left || panelBox.bottom <= chooseBox.top) &&
+          hideBox.right <= backBox.left && backBox.right <= innerWidth &&
+          [chooser, document.querySelector("#open-panels"), previous, hide].every(isReachable) &&
           [chooseBox, panelBox, backBox, hideBox].every(box => box.height >= minTarget && box.width >= minTarget),
-          "Choose a tool, Panels, Back and Hide panel must fit in order on one row with usable targets");
+          "Open views and Tools must fit in the toolbar with Hide panel and Back reachable below");
         previous.focus();
         await settleLayout();
         check(getComputedStyle(destination).opacity > 0 && isReachable(previous), "Focusing Back must reveal the destination");
@@ -1139,7 +1141,7 @@
       }
     }
 
-    /** Fold both workbench columns and return to the same tool search.
+    /** Search from the toolbar, then fold and restore both workbench columns.
      * @param {EomapLayoutController} layout Owner of map panel permissions and locks.
      * @param {MapInspectionController} inspection Owner of the current tool.
      * @param {() => Promise<void>} settle Wait for both columns to finish sliding.
@@ -1151,6 +1153,43 @@
       const layers = document.getElementById("open-panel"), tools = document.getElementById("open-map-tools");
       const menu = document.getElementById("open-map-layer-actions");
       const input = document.getElementById("find-tool");
+      const chooser = document.getElementById("map-tool-chooser");
+      const directory = document.getElementById("workspace-tool-actions");
+      check(directory.hidden && !isReachable(tools) && isReachable(chooser) && isReachable(input),
+        "A fresh map should offer Tools and search only in the toolbar");
+      const app = document.getElementById("app");
+      app.classList.add("is-editing-map-layer");
+      check(!isReachable(input) && !isReachable(chooser), "Drawing must hide the toolbar controls for the hidden directory");
+      app.classList.remove("is-editing-map-layer");
+      input.focus();
+      await settleLayout();
+      const column = document.getElementById("map-inspection").getBoundingClientRect();
+      const group = chooser.parentElement.getBoundingClientRect();
+      check(!directory.hidden && document.activeElement === input && group.right === innerWidth &&
+        (innerWidth < 701 || (Math.abs(group.left - column.left) < 1 && Math.abs(group.bottom - column.top) <= 2)),
+        "Find a tool should open the directory below the right end of the toolbar");
+      input.value = "histogram";
+      input.dispatchEvent(new KeyboardEvent("keydown", {key: "m", bubbles: true}));
+      check(document.getElementById("app").dataset.panelsActive === "true",
+        "Typing in the toolbar should keep the results readable while panel fading is enabled");
+      input.dispatchEvent(new Event("input"));
+      check(isReachable(document.getElementById("task-inspect-histogram")) &&
+        !isReachable(document.getElementById("task-lasso-features")), "Search should show the matching map command");
+      const tab = new KeyboardEvent("keydown", {key: "Tab", bubbles: true, cancelable: true});
+      check(input.dispatchEvent(tab) && document.activeElement === input,
+        "Tab must follow the workbench order without skipping the map and layer controls");
+      input.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown", bubbles: true}));
+      check(document.activeElement === document.getElementById("task-inspect-histogram"),
+        "ArrowDown should focus the first matching command");
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", bubbles: true}));
+      check(directory.hidden && document.activeElement === chooser && !isReachable(tools),
+        "Escape should return to Tools without leaving a second launcher");
+      chooser.click();
+      check(document.activeElement === input && input.value === "histogram" && !directory.hidden,
+        "Tools should restore the folded search and focus the field");
+      inspection.showPointInspection();
+      await settleLayout();
+      check(input.value === "", "A new task should leave toolbar search ready for another query");
       const stack = new MapLayerStackView(document);
       stack.render(["Rainfall", "Watersheds"].map((label, index) => ({
         key: label, label, item: {collection: "rasters", id: label}, datasetKind: "raster",
@@ -1158,8 +1197,6 @@
       })), null);
       check(!layers.parentElement.getClientRects().length && !tools.getClientRects().length,
         "The open panels must not have duplicate headers over the map");
-      input.value = "histogram";
-      input.dispatchEvent(new Event("input"));
       const bar = document.getElementById("workbench-commands").getBoundingClientRect();
       const leftIcon = left.querySelector("svg").getBoundingClientRect();
       const rightIcon = right.querySelector("svg").getBoundingClientRect();
@@ -1171,13 +1208,15 @@
       right.click();
       await settleLayout();
       const header = layers.parentElement.getBoundingClientRect(), toolHeader = tools.getBoundingClientRect();
-      check(header.top === bar.bottom && header.left === bar.left && toolHeader.top === bar.bottom && toolHeader.right === bar.right,
+      // The measured toolbar border can fall between CSS pixels at browser zoom.
+      check(Math.abs(header.top - bar.bottom) < 1 && header.left === bar.left &&
+        Math.abs(toolHeader.top - bar.bottom) < 1 && toolHeader.right === bar.right,
         "Folded headers must meet the toolbar and their respective outside edges");
       check(header.right <= toolHeader.left && [layers, menu, tools].every(isReachable) && document.activeElement === tools,
         "Both folded headers and the layer menu must fit and receive input");
       const title = document.getElementById("folded-map-title"), name = document.getElementById("folded-tool-name");
       check(title.scrollWidth <= title.clientWidth && document.getElementById("folded-layer-count").innerText === "2" &&
-        name.scrollWidth <= name.clientWidth && name.innerText === "Choose a tool",
+        name.scrollWidth <= name.clientWidth && name.innerText === "Inspect point",
         "Both folded titles must fit and count hidden as well as visible layers");
       if (innerWidth >= 900) {
         check(header.width === panel.width && toolHeader.width === dock.width,
@@ -1216,9 +1255,9 @@
         map.remove();
       }
       tools.click();
-      check(document.activeElement === right && input.value === "histogram" && isReachable(input) &&
+      check(document.activeElement === right && inspection.activeTool === "point" && isReachable(input) &&
         !layers.parentElement.getClientRects().length && !tools.getClientRects().length,
-        "Opening tools must preserve the search and focus Hide panel");
+        "Opening a folded inspection must restore that task and focus Hide panel");
       inspection.showVectorTimeSeries();
       right.click();
       document.getElementById("toggle-catalog-workspace").click();
@@ -1234,6 +1273,35 @@
       stack.unbind();
     }
 
+    /** Check the site heading with all workbench commands present after a title-only map.
+     * @returns {Promise<void>} Resolves after the map and toolbar settle.
+     * @throws {Error} If either line is clipped or the heading displaces a control offscreen.
+     */
+    async function checkWorkbenchHeading() {
+      const commands = document.getElementById("workbench-commands");
+      const heading = document.getElementById("app-title"), subtitle = document.getElementById("app-subtitle");
+      heading.textContent = "WWF Resilience Platform";
+      subtitle.textContent = "Mapping, analysis, and modeling for climate adaptation";
+      subtitle.hidden = false;
+      const buttons = [...commands.querySelectorAll(":scope > button")];
+      for (const button of buttons) button.hidden = false;
+      document.getElementById("retained-map-tasks").hidden = false;
+      document.getElementById("open-panels-count").textContent = "3";
+      await settleLayout();
+      const bar = commands.getBoundingClientRect();
+      for (const line of [heading, subtitle]) {
+        // Fractional line heights can round differently in scrollHeight and clientHeight.
+        check(isReachable(line) && line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight + 1 &&
+          line.getBoundingClientRect().bottom <= bar.bottom, `Show the complete heading text “${line.textContent}”`);
+      }
+      check(heading.getBoundingClientRect().bottom <= subtitle.getBoundingClientRect().top &&
+        commands.scrollWidth <= commands.clientWidth && buttons.every(isReachable) &&
+        isReachable(document.getElementById("open-panels")),
+        "Stack the map title above its subtitle and keep the commands reachable");
+      check(Math.abs(document.querySelector(".map-frame").getBoundingClientRect().top - bar.bottom) < 1,
+        "The map must start below the complete heading");
+    }
+
     /** Check the two panels' Hide and Show controls, then close tasks in the directory.
      * @param {MapInspectionController} inspection Mounted map inspection panel.
      * @param {MapLayerStackView} layerView Mounted map layer list and filtered-layer controls.
@@ -1247,7 +1315,7 @@
       const heading = document.querySelector("#task-directory-heading");
       inspection.showToolActions();
       check(isReachable(heading) && heading.textContent.trim() === "Choose a tool" &&
-        heading.parentElement === collapseRight.parentElement && chooser.hidden && isReachable(collapseRight),
+        heading.parentElement === collapseRight.parentElement && isReachable(chooser) && isReachable(collapseRight),
         "Home must expose Choose a tool once, as the header heading beside Hide panel");
       const filterPanel = document.querySelector("#map-tools-toolbar");
       const indicators = document.querySelector("#map-filter-indicators");
@@ -1279,7 +1347,7 @@
           "Find a place covers the task sheet on a phone");
         collapseRight.click();
         check(search.getBoundingClientRect().bottom > sheet.top, "Hiding the task sheet left unused space below place search");
-        expandRight.click();
+        chooser.click();
         check(search.getBoundingClientRect().bottom <= sheet.top, "Restoring the task sheet covered its rows with place search");
         search.hidden = true;
       }
@@ -1290,7 +1358,7 @@
         "Unavailable vector inspection must not leave an empty section on the point page");
       chooser.focus();
       chooser.click();
-      check(document.activeElement === heading && !home.hidden, "Choose a tool did not focus the directory heading");
+      check(document.activeElement === document.getElementById("find-tool") && !home.hidden, "Tools did not focus Find a tool");
       const leftButton = collapseLeft.getBoundingClientRect();
       const leftHeader = collapseLeft.closest("header").getBoundingClientRect();
       check(collapseLeft.textContent.trim() === "Hide panel" && isReachable(collapseLeft) &&
@@ -1310,7 +1378,7 @@
         "The map still contains a box-width widget");
       collapseRight.click();
       await settleLayout();
-      check(document.activeElement === expandRight && !isReachable(chooser), "Hiding the task panel left its navigation active or lost focus");
+      check(document.activeElement === expandRight && isReachable(chooser), "Hiding a task must keep Tools available and focus the task opener");
       check(isReachable(expandLeft) && isReachable(expandRight), "A collapsed panel cannot be reopened");
       const left = expandLeft.getBoundingClientRect(), right = expandRight.getBoundingClientRect();
       check(left.right <= right.left && left.left >= 0 && right.right <= innerWidth + 1,
@@ -2263,6 +2331,8 @@
         invalidateMapSize() {},
       });
       const inspection = new MapInspectionController({
+        startCollapsed: panelsOnly,
+        onToolRequest: name => layout.showTools(name),
         onLayoutChange: state => layout.setInspectionLayout(state),
       });
       if (styleToolsOnly) {
@@ -2291,8 +2361,10 @@
         return checkHistogramLinks(inspection);
       }
       if (panelsOnly) {
+        await settleWorkspace();
         await checkFoldedHeaders(layout, inspection, settleWorkspace);
         inspection.destroy();
+        await checkWorkbenchHeading();
         layout.destroy();
         return;
       }
@@ -2725,7 +2797,7 @@
       const pinsOnly = new URLSearchParams(location.search).has("pins");
       const viewports = timelineOnly ? [[960, 600], [1366, 768], [1440, 900]] :
         catalogOnly ? [[1280, 720]] : [[1280, 720], [320, 690], [390, 844]];
-      if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [800, 800], [900, 700]);
+      if (new URLSearchParams(location.search).has("panels")) viewports.push([501, 800], [701, 700], [800, 800], [900, 700], [1024, 700]);
       if (new URLSearchParams(location.search).has("histograms")) viewports.push([1366, 768], [1440, 900], [1920, 1080]);
       if (heatMapOnly) viewports.splice(1, 0, [900, 700]);
       if (new URLSearchParams(location.search).has("legend")) viewports.push([960, 600], [1440, 900]);

@@ -254,7 +254,10 @@ test("the left style sheet works alongside the independently retained inspection
     assert.match(requireElementRange("settings-panel").source, /id="settings-cookie-info"/);
     assert.match(requireElementRange("settings-cookie-info").source, /aria-controls="cookie-info"/);
     const switcher = requireElementRange("open-panels");
-    assert.ok(switcher.start > requireElementRange("map-tool-chooser").end && switcher.end < retained.start);
+    const chooser = requireElementRange("map-tool-chooser"), search = requireMarkupPosition("find-tool");
+    assert.ok(switcher.end < retained.start && retained.end < chooser.start);
+    assert.ok(chooser.end < search && search < requireElementRange("workbench-commands").end);
+    assert.match(MARKUP.slice(search, MARKUP.indexOf(">", search)), /aria-controls="workspace-tool-actions"/);
     assert.match(switcher.source, /aria-controls="open-panels-list"/);
     assert.ok(retained.end < directory.start);
     assert.match(editor.source, /aria-labelledby="layer-style-title"/);

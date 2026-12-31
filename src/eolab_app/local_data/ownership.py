@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 from eolab_app.local_data.datasets import CopyTotals, require_directory
@@ -129,6 +130,75 @@ def _receipt(directory: Path) -> bytes:
     return path.read_bytes()
 
 
+def _copy_claims(directory: Path) -> set[str]:
+    """Identify the deployments claiming a copy without following links.
+
+    Args:
+        directory: Managed directory containing the receipt and owner markers.
+
+    Returns:
+        Deployment IDs recorded as regular claim files.
+
+    Raises:
+        OSError: A marker cannot be verified or an unrelated entry is present.
+    """
+    claims = set()
+    for entry in directory.iterdir():
+        if entry.name == "files.json":
+            continue
+        if not re.fullmatch("[0-9a-f]{32}", entry.name) or not stat.S_ISREG(entry.lstat().st_mode):
+            raise OSError("Invalid local storage claim")
+        claims.add(entry.name)
+    return claims
+
+
+def _exclusive_bytes(
+    root: Path, key: str, members: list[list[Any]], shared_links: dict[str, tuple[int, int]] | None
+) -> int:
+    """Measure the verified file contents held by this publication alone.
+
+    Args:
+        root: Managed local volume.
+        key: Version that must contain every recorded member.
+        members: Private file records from the worker's receipt.
+        shared_links: Optional output for objects with other publication links.
+            Use it only after this call succeeds.
+
+    Returns:
+        Payload bytes without another publication or external hard link.
+
+    Raises:
+        OSError: A local file is unavailable, unsafe or has changed identity.
+        TypeError: A member has an invalid field type.
+        ValueError: A member is malformed.
+    """
+    size = 0
+    for name, device, inode, length, shared in members:
+        path = _member(root, key, name)
+        status = path.lstat()
+        if (
+            not stat.S_ISREG(status.st_mode)
+            or (status.st_dev, status.st_ino, status.st_size) != (device, inode, length)
+            or (shared and not _KEY.fullmatch(shared))
+        ):
+            raise OSError("Local file does not match its receipt")
+        if status.st_nlink == 1:
+            # A previous removal may have unlinked the object before
+            # losing write access to the remaining publication.
+            size += length
+        elif shared:
+            obj = root / "objects" / shared[:2] / shared
+            if obj.resolve() != obj or not obj.samefile(path):
+                continue
+            if status.st_nlink == 2:
+                size += length
+            elif shared_links is not None:
+                # One link is the worker's object. Any other link
+                # outside the plan, including staging, keeps it alive.
+                shared_links[shared] = (status.st_nlink - 1, length)
+    return size
+
+
 def describe_copy(
     root: Path, key: str, owner: UUID, *, shared_links: dict[str, tuple[int, int]] | None = None
 ) -> tuple[str, int, int]:
@@ -154,32 +224,84 @@ def describe_copy(
             return "", 0, 0
         size = 0
         if names == {"files.json", owner.hex}:
-            for name, device, inode, length, shared in members:
-                path = _member(root, key, name)
-                status = path.lstat()
-                if (
-                    not stat.S_ISREG(status.st_mode)
-                    or (status.st_dev, status.st_ino, status.st_size) != (device, inode, length)
-                    or (shared and not _KEY.fullmatch(shared))
-                ):
-                    return "", 0, 0
-                if status.st_nlink == 1:
-                    # A previous removal may have unlinked the object before
-                    # losing write access to the remaining publication.
-                    size += length
-                elif shared:
-                    obj = root / "objects" / shared[:2] / shared
-                    if obj.resolve() != obj or not obj.samefile(path):
-                        continue
-                    if status.st_nlink == 2:
-                        size += length
-                    elif shared_links is not None:
-                        # One link is the worker's object. Any other link
-                        # outside the plan, including staging, keeps it alive.
-                        shared_links[shared] = (status.st_nlink - 1, length)
+            size = _exclusive_bytes(root, key, members, shared_links)
         return hashlib.sha256(data).hexdigest(), len(members), size
     except (OSError, RuntimeError, TypeError, ValueError):
         return "", 0, 0
+
+
+def orphaned_copies(root: Path, owner: UUID, protected: set[str]) -> dict[str, Any]:
+    """List this site's managed copies without a current Catalog reference.
+
+    Readers and peer deployments can still use these copies. This inventory
+    needs no exclusive locks and never changes a claim or schedules cleanup.
+
+    Args:
+        root: Dedicated local volume.
+        owner: Deployment whose Catalog was checked.
+        protected: Versions in that Catalog or already awaiting ordinary cleanup.
+
+    Returns:
+        Local version summaries, the number of unverifiable records, and the
+        bytes held exclusively by the whole list. Files linked across several
+        listed copies can contribute to the total without belonging to one alone.
+
+    Raises:
+        OSError: The local volume or receipt tree cannot be read safely.
+    """
+    receipts = root / ".eolab-copies"
+    if not root.is_dir() or root.resolve(strict=True) != root:
+        raise OSError("Invalid local storage directory")
+    try:
+        mode = receipts.lstat().st_mode
+    except FileNotFoundError:
+        return {"copies": [], "unverified": 0, "exclusive_bytes": 0}
+    if not stat.S_ISDIR(mode):
+        raise OSError("Invalid local receipt directory")
+
+    copies = []
+    unverified = total = 0
+    remaining: dict[str, int] = {}
+    for shard in sorted(receipts.iterdir()):
+        if not re.fullmatch("[0-9a-f]{2}", shard.name) or not stat.S_ISDIR(shard.lstat().st_mode):
+            continue
+        for directory in sorted(shard.iterdir()):
+            key = directory.name
+            if key in protected or not _KEY.fullmatch(key) or key[:2] != shard.name:
+                continue
+            try:
+                if not stat.S_ISDIR(directory.lstat().st_mode):
+                    continue
+                claims = _copy_claims(directory)
+                if owner.hex not in claims:
+                    continue
+                other_site = len(claims) > 1
+                members = json.loads(_receipt(directory))
+                if not isinstance(members, list) or not members:
+                    raise ValueError("Invalid local receipt")
+                links: dict[str, tuple[int, int]] = {}
+                size = _exclusive_bytes(root, key, members, links)
+                if len({Path(member[0]) for member in members}) != len(members):
+                    raise ValueError("Duplicate local file")
+                first = Path(members[0][0])
+                standalone = first.parts[0] == "geotiffs"
+                copies.append({
+                    "version": key, "files": len(members), "other_site": other_site,
+                    "location": first.as_posix() if standalone else f"datasets/{key[:2]}/{key}",
+                    "example": None if standalone else first.name,
+                    "size_bytes": sum(member[3] for member in members),
+                    "exclusive_bytes": 0 if other_site else size,
+                })
+            except (OSError, RuntimeError, TypeError, ValueError):
+                unverified += 1
+                continue
+            if not other_site:
+                total += size
+                for shared, (publications, length) in links.items():
+                    remaining[shared] = remaining.get(shared, publications) - 1
+                    if remaining[shared] == 0:
+                        total += length
+    return {"copies": copies, "unverified": unverified, "exclusive_bytes": total}
 
 
 def _member(root: Path, key: str, name: str) -> Path:

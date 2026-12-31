@@ -241,8 +241,17 @@ tbody :is(th, td) { border-top: 1px solid var(--divider); }
 #transfers :is(th, td) { padding-block: .85rem; }
 #transfers :is(th, td):not(:first-child) { text-align: right; width: 21%; }
 #transfers th small { display: inline; margin-left: .65rem; }
-#cleanup { margin-top: 1.25rem; }
-.cleanup-body { padding: 0 var(--inset) var(--inset); }
+#orphans, #cleanup { margin-top: 1.25rem; }
+.orphan-body, .cleanup-body { padding: 0 var(--inset) var(--inset); }
+.orphan-body p:not(:first-child):not(:empty),
+#orphan-table, #orphan-paging { margin-top: .75rem; }
+#orphan-totals { font-weight: 600; }
+#orphan-help { margin-top: .3rem; }
+#orphan-table { table-layout: fixed; }
+#orphan-table :is(th, td) { padding: .7rem; vertical-align: top; }
+#orphan-table :is(th, td):not(:first-child) { width: 20%; text-align: right; }
+#orphan-table summary { cursor: pointer; color: var(--link); }
+#orphan-table code { display: block; margin: .45rem 0; white-space: normal; overflow-wrap: anywhere; }
 .cleanup-body p:not(:empty), #cleanup-since { margin-top: .35rem; }
 .cleanup-body .actions, #cleanup-history, #cleanup-items { margin-top: 1rem; }
 #cleanup-report, #cleanup-history { border-top: 1px solid var(--divider); padding-top: 1rem; }

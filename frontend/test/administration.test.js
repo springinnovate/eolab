@@ -616,6 +616,62 @@ test("cleanup reviews relative paths, binds decisions to the scan and drops stal
     assert.equal(get("cleanup").hidden, true);
 });
 
+test("an admin lists orphaned copies once per check, pages locally and copies a managed location", async () => {
+    const route = storage + "/orphans";
+    const copies = Array.from({length: 51}, (_, index) => {
+        const version = (index + 1).toString(16).padStart(64, "0");
+        return {version, example: "<rain>.tif", location: "datasets/00/" + version,
+            files: 10, size_bytes: 1000000000, exclusive_bytes: 0, other_site: index === 0};
+    });
+    const snapshot = {checked_at: date, last_scan: date, scan_unfinished: true,
+        copies, exclusive_bytes: 0, unverified: 1};
+    let available = true;
+    const {get, calls, document, navigate} = await page("/admin-eolab#storage", url => {
+        if (url === storage) return Response.json(empty);
+        if (url === route) return available ? Response.json(snapshot) : new Response(null, {status: 503});
+        return Response.json([]);
+    });
+    assert.equal(calls.filter(c => c.url === route).length, 0);
+    get("check-orphans").click();
+    await setImmediate();
+    assert.match(get("orphan-totals").textContent, /51 copies .*510 files .*51 GB .*0 B/);
+    assert.match(get("orphan-warning").textContent, /scan.*incomplete/i);
+    assert.match(get("orphan-warning").textContent, /1.*could not be verified/);
+    const rows = get("orphan-rows");
+    assert.equal(rows.children.length, 50);
+    assert.match(rows.children[0].querySelector("summary").textContent, /<rain>.tif/);
+    assert.match(rows.children[0].querySelector("th").children[1].textContent, /another site/);
+    assert.equal(rows.children[0].querySelector("code").textContent, copies[0].location);
+    let copied;
+    document.defaultView.navigator = {clipboard: {writeText: async value => {copied = value;}}};
+    rows.children[0].querySelector("button").click();
+    await setImmediate();
+    assert.equal(copied, copies[0].location);
+    get("orphan-next").click();
+    assert.equal(rows.children.length, 1);
+    assert.equal(rows.children[0].querySelector("code").textContent, copies[50].location);
+    assert.equal(get("orphan-next").disabled, true);
+    get("orphan-prev").click();
+    assert.equal(rows.children.length, 50);
+    get("refresh").click();
+    await setImmediate();
+    assert.equal(calls.filter(c => c.url === route).length, 1);
+    snapshot.copies = [];
+    snapshot.unverified = 0;
+    get("check-orphans").click();
+    await setImmediate();
+    assert.match(get("orphan-totals").textContent, /No orphaned copies/);
+    assert.equal(get("orphan-table").hidden, true);
+    available = false;
+    get("check-orphans").click();
+    await setImmediate();
+    assert.match(get("orphan-message").textContent, /try again/i);
+    assert.equal(get("orphan-totals").textContent, "");
+    navigate("#overview");
+    assert.equal(get("orphans").hidden, true);
+    assert.ok(calls.every(c => c.method === "GET"));
+});
+
 test("a stale map confirmation preserves the server error until the administrator can refresh", async () => {
     const message = "The map changed. Refresh the map list before trying again.";
     const map = {slug: "north", title: "Flood exposure", revision: 7, editLinkRevision: 4};

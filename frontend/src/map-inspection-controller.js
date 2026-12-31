@@ -72,7 +72,16 @@ export class MapInspectionController {
             ["vector-statistics", "#vector-statistics-page"], ["feature-details", "#vector-feature-details-page"],
             ["feature-summary", "#vector-feature-summary-page"],
         ].map(([name, selector]) => [name, documentContext.querySelector(selector)]));
-        this.onHome = () => this.showToolActions();
+        /** Show the directory and focus search, or hide it if already visible. @return {void} */
+        this.onHome = () => {
+            if (this.#directoryVisible) {
+                this.hidePanel();
+                this.mapToolsButton.focus();
+            } else {
+                this.#visitPage("home");
+                this.findTool.focus();
+            }
+        };
         this.onParent = () => this.showFeatureInspector();
         this.mapToolsButton.addEventListener("click", this.onHome);
         this.parentButton.addEventListener("click", this.onParent);
@@ -230,7 +239,12 @@ export class MapInspectionController {
             if (!this.dataToolResult.hidden) this.openDataTools(this.findTool.value.trim());
         };
         this.dataToolResult.addEventListener("click", this.openMatches);
-        this.findTool?.addEventListener("input", this.filterCommands);
+        /** Reveal the directory without moving the caret or discarding a folded search. @return {void} */
+        this.onSearchFocus = () => {
+            if (!this.#directoryVisible) this.#visitPage("home");
+        };
+        this.findTool.addEventListener("focus", this.onSearchFocus);
+        this.findTool.addEventListener("input", this.filterCommands);
         this.activityListeners = new Set();
         this.selectionListeners = new Set();
         this.reportedSelection = null;
@@ -254,7 +268,7 @@ export class MapInspectionController {
         this.onTogglePanel = event => {
             if (event.currentTarget === this.collapseButton) {
                 this.hidePanel();
-                this.expandButton.focus();
+                this.#focusActiveTabOrChooser();
                 return;
             }
             this.minimized = false;
@@ -292,12 +306,32 @@ export class MapInspectionController {
         this.document.addEventListener("keydown", this.onPanelEscape, true);
         this.document.addEventListener("pointerdown", this.onLeavePanels);
         this.document.addEventListener("focusin", this.onLeavePanels);
-        /** Leave Escape to a focused option so the native picker closes before the panel.
+        /** Move from toolbar search to a visible command or dismiss the focused panel.
+         * Leave Escape to a focused option so the native picker closes before the panel.
          * @param {KeyboardEvent} event Key pressed in the document.
          * @return {void}
          */
         this.onKeydown = (event) => {
+            if (this.#directoryVisible && this.document.activeElement === this.findTool &&
+                !event.isComposing && (event.key === "ArrowDown" || event.key === "Enter")) {
+                const first = [...this.toolActions.querySelectorAll("button:enabled")]
+                    .find(button => button.checkVisibility({visibilityProperty: true}));
+                if (first) {
+                    event.preventDefault();
+                    first.focus();
+                    if (event.key === "Enter") first.click();
+                }
+                return;
+            }
             if (event.key !== "Escape" || this.document.activeElement?.tagName === "OPTION") return;
+            if (this.#directoryVisible && (this.document.activeElement === this.findTool ||
+                this.root.contains(this.document.activeElement))) {
+                event.preventDefault();
+                event.stopPropagation();
+                this.hidePanel();
+                this.mapToolsButton.focus();
+                return;
+            }
             if (this.activeTool === "settings" && this.settingsPanel.contains(this.document.activeElement)) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -376,10 +410,8 @@ export class MapInspectionController {
      * @return {void}
      */
     showToolActions(command) {
-        if (this.findTool) {
-            this.findTool.value = "";
-            this.filterCommands();
-        }
+        this.findTool.value = "";
+        this.filterCommands();
         this.#visitPage("home");
         const target = command && this.toolActions.querySelector(command);
         (target || this.homeHeading).focus();
@@ -390,6 +422,9 @@ export class MapInspectionController {
      */
     get #heatMapOpen() { return this.activeTool === "heat-map"; }
 
+    /** @return {boolean} Whether the directory is on screen, including in Pan mode. */
+    get #directoryVisible() { return this.reportedVisibleTool === "home" || this.reportedVisibleTool === "pan"; }
+
     /** Return to the chooser without reopening a hidden dock or adding Heat map to Back history.
      * @return {void}
      */
@@ -397,7 +432,7 @@ export class MapInspectionController {
         this.activeTool = "home";
         this.#renderDock();
         const launcher = this.document.querySelector("#open-heat-map");
-        (this.minimized ? this.expandButton : launcher.hidden ? this.homeHeading : launcher).focus();
+        (this.minimized ? this.mapToolsButton : launcher.hidden ? this.homeHeading : launcher).focus();
     }
 
     /** Restore the previous tool when a directory command opens outside the panel.
@@ -991,7 +1026,7 @@ export class MapInspectionController {
 
     /** Restore focus to the visible panel navigation after a result is closed. @return {void} */
     #focusActiveTabOrChooser() {
-        const target = this.minimized ? this.expandButton : ["home", "pan"].includes(this.activeTool) ? this.homeHeading : this.mapToolsButton;
+        const target = !this.expandButton.hidden ? this.expandButton : !this.toolActions.hidden ? this.homeHeading : this.mapToolsButton;
         target.focus();
     }
 
@@ -1209,6 +1244,7 @@ export class MapInspectionController {
             ? this.reportedSelection : null;
         if (visible === this.reportedVisibleTool) return visible;
         this.reportedVisibleTool = visible;
+        this.mapToolsButton.setAttribute("aria-expanded", String(this.#directoryVisible));
         this.#setClickResultActivity(false);
         this.#clearToolAttention();
         for (const listener of this.activityListeners) listener(visible);
@@ -1237,8 +1273,11 @@ export class MapInspectionController {
         this.refreshBackButton();
         this.panels.hidden = this.minimized || home;
         this.toolActions.hidden = this.minimized || !home;
-        this.mapToolsButton.hidden = this.#heatMapOpen;
-        this.mapToolsButton.setAttribute("aria-expanded", String(home && !this.minimized));
+        this.mapToolsButton.hidden = this.findTool.hidden = this.#heatMapOpen;
+        if (!home && this.findTool.value) {
+            this.findTool.value = "";
+            this.filterCommands();
+        }
         this.heatMapExitHint.hidden = !this.#heatMapOpen;
         this.homeHeading.hidden = !home;
         this.parentButton.hidden = !this.fromFeatures || this.feature.hidden;
@@ -1265,7 +1304,7 @@ export class MapInspectionController {
         this.dockContext.textContent = [context.source, context.scope].filter(Boolean).join(" · ");
         const expandWasFocused = this.document.activeElement === this.expandButton;
         this.toolbar.hidden = this.minimized || this.#heatMapOpen;
-        this.expandButton.hidden = !this.minimized || this.#heatMapOpen;
+        this.expandButton.hidden = home || !this.minimized || this.#heatMapOpen;
         if (!this.minimized && expandWasFocused) this.collapseButton.focus();
         let count = this.detailsTab.hidden ? 0 : 1;
         for (const { name, panel, tab, context, detail, badge, page, switchTarget } of this.tools) {
@@ -1333,7 +1372,8 @@ export class MapInspectionController {
         this.expandView?.removeEventListener("click", this.toggleDetail);
         this.searchRevision++;
         this.dataToolResult.removeEventListener("click", this.openMatches);
-        this.findTool?.removeEventListener("input", this.filterCommands);
+        this.findTool.removeEventListener("focus", this.onSearchFocus);
+        this.findTool.removeEventListener("input", this.filterCommands);
         this.#clearToolAttention();
         this.backButton.removeEventListener("click", this.onBack);
         this.#history = [];
