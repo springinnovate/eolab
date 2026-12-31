@@ -3,6 +3,7 @@
 import asyncio
 import errno
 import os
+import shutil
 import subprocess
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -322,6 +323,56 @@ def test_recent_copies_take_turns_with_the_oldest_transfer(
         assert version.published(store.root) is not None, expected
         store.prioritize_copy(item_id, version.key)
     assert not worker.run_once(db)
+
+
+def test_large_priority_copy_waits_while_smaller_files_fit(
+    mirror: tuple[MirrorWorker, psycopg.Connection, Path],
+) -> None:
+    """Keep a large priority item on the NAS and retry after space returns.
+
+    Args:
+        mirror: Isolated worker with a real GeoTIFF and a disposable queue.
+    """
+    worker, db, source = mirror
+    store = worker.store
+    ((_, small),) = _queue_rasters(worker, db, source, 1)
+    large = write_source(source.with_name("large.tif"), numpy.zeros((64, 64), "uint8"))
+    item = _admit(worker, db, large)
+    version = catalog_version(store.mount, item["assets"]["data"])
+    assert version is not None
+    store.prioritize_copy(item["id"], version.key)
+    resolver = MountedRasterResolver(store.mount, local_data_path=store.root)
+    # Five percent of 100,001 bytes rounds up to 5,001 bytes.
+    disk = shutil.disk_usage(store.root)._replace(total=100_001, free=5000 + version.size_bytes)
+    with patch("shutil.disk_usage", return_value=disk) as usage:
+        with patch.object(subprocess, "run", side_effect=AssertionError("unexpected rsync")):
+            assert worker.run_once(db)
+        assert resolver.resolve(item) == large
+        status = store.status()
+        assert status["disk_bytes"]["reserve"] == 5001
+        assert status["transfers"] == {
+            "waiting_for_space": {"files": 1, "bytes": version.size_bytes},
+            "pending": {"files": 1, "bytes": small.size_bytes},
+        }
+        assert not status["failures"]
+        assert db.execute(
+            """SELECT requested_at IS NOT NULL AND next_attempt > now()
+               FROM eolab_local.transfers WHERE item_id = %s""",
+            (item["id"],),
+        ).fetchone() == (True,)
+        store.prioritize_copy(item["id"], version.key)
+        assert worker.run_once(db)
+        assert small.published(store.root) is not None
+        assert not worker.run_once(db)
+        # Advance the existing retry schedule without a scan or manual resync.
+        db.execute("UPDATE eolab_local.transfers SET next_attempt = now()")
+        usage.return_value = disk._replace(free=5001 + version.size_bytes)
+        assert worker.run_once(db)
+        assert resolver.resolve(item).read_bytes() == large.read_bytes()
+        assert resolver.resolve(item).is_relative_to(store.root)
+        assert store.status()["transfers"] == {
+            "ready": {"files": 2, "bytes": small.size_bytes + version.size_bytes}
+        }
 
 
 def test_priority_respects_retries_replacement_and_removal(
@@ -729,6 +780,10 @@ def test_independent_deployments_share_one_transfer(
         copying = pool.submit(first.run_once, db)
         try:
             assert started.wait(10)
+            if not interrupt:
+                # The peer can adopt the first copy even at the reserve.
+                disk = shutil.disk_usage(root)._replace(total=100_000, free=5000)
+                concurrent.setattr(shutil, "disk_usage", lambda path: disk)
             first.store.prioritize_copy(item["id"], version.key)
             waiting = pool.submit(second.run_once, other)
             deadline = monotonic() + 10
@@ -1079,7 +1134,22 @@ def test_vector_copy_is_complete_before_use(
         local.source_path.with_suffix(".dbf").unlink()
         assert resolver.resolve(item) == original
         worker.store.resync(db)
-        assert worker.run_once(db)
+        # The shared objects still exist. Rebuilding links needs no new payload.
+        disk = shutil.disk_usage(root)._replace(free=0)
+        with patch("shutil.disk_usage", return_value=disk), patch.object(
+            subprocess, "run", side_effect=AssertionError("unexpected rsync")
+        ):
+            assert worker.run_once(db)
+        assert resolver.resolve(item) == local
+        # If one component also loses its shared object, budget only that file.
+        component = local.source_path.with_suffix(".dbf")
+        size = component.stat().st_size
+        (shared,) = (entry for entry in (root / "objects").glob("*/*") if entry.samefile(component))
+        shared.unlink()
+        component.unlink()
+        worker.store.resync(db)
+        with patch("shutil.disk_usage", return_value=disk._replace(total=100_000, free=5000 + size)):
+            assert worker.run_once(db)
         assert resolver.resolve(item) == local
     else:
         # A different Catalog layer in the same container shares its bytes.
@@ -1185,6 +1255,19 @@ def test_temporal_copy_tracks_explicit_publication(
     )
     nas = resolver.get_observations(item, selected)[0]
     assert nas.path.is_relative_to(mount)
+    # The descriptor and index alone fit, but the observation files do not.
+    archive_files = [file for file in archive.rglob("*") if file.is_file()]
+    archive_bytes = sum(file.stat().st_size for file in archive_files)
+    disk = shutil.disk_usage(root)._replace(total=20 * archive_bytes, free=2 * archive_bytes - 1)
+    with patch("shutil.disk_usage", return_value=disk), patch.object(
+        subprocess, "run", side_effect=AssertionError("unexpected rsync")
+    ):
+        assert worker.run_once(db)
+    assert worker.store.status()["transfers"]["waiting_for_space"] == {
+        "files": len(archive_files), "bytes": archive_bytes
+    }
+    assert resolver.get_observations(item, selected)[0].path == nas.path
+    worker.store.resync(db)
     labels = resolver.get_time_choices(item, query)
     catalog = AsyncMock()
     catalog.get_item.return_value = item

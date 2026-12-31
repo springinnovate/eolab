@@ -68,6 +68,7 @@
                 <div class="storage-quantity"><strong id="disk-free"></strong> free</div>
                 <div id="disk-used"></div>
                 <small>Includes all files on this disk.</small>
+                <div id="disk-reserve"></div>
               </div>
             </div>
             <p id="disk-unavailable" hidden>Couldn’t read disk space.</p>
@@ -89,6 +90,7 @@
         <tr><th scope="row">Ready locally</th><td id="ready-files"></td><td id="ready-bytes"></td></tr>
         <tr><th scope="row">Copying <small>Full file size</small></th><td id="copying-files"></td><td id="copying-bytes"></td></tr>
         <tr><th scope="row">Waiting</th><td id="pending-files"></td><td id="pending-bytes"></td></tr>
+        <tr><th scope="row">Waiting for disk space</th><td id="waiting_for_space-files"></td><td id="waiting_for_space-bytes"></td></tr>
         <tr><th scope="row">Failed <button id="toggle-failures" type="button" aria-controls="failure-row" aria-expanded="false" hidden>Show details</button></th>
           <td id="failed-files"></td><td id="failed-bytes"></td></tr>
         <tr id="failure-row" hidden><td colspan="3">

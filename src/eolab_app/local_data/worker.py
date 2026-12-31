@@ -17,7 +17,13 @@ from uuid import uuid4
 import psycopg
 from rasterio.errors import RasterioError
 
-from eolab_app.local_data.datasets import CopyTotals, require_directory, stage_dataset
+from eolab_app.local_data.datasets import (
+    CopyTotals,
+    InsufficientCopySpace,
+    require_copy_space,
+    require_directory,
+    stage_dataset,
+)
 from eolab_app.local_data.ownership import claim, record_copy
 from eolab_app.local_data.retirement import retire_one
 from eolab_app.local_data.store import MirrorStore, catalog_version, complete_copy
@@ -134,7 +140,8 @@ class MirrorWorker:
         """Copy one due file, reserving every fourth turn for the oldest eligible file.
 
         Claim the file and record the turn together before waiting for the
-        shared directory. No transaction stays open during the transfer.
+        shared directory. Transfers that cannot fit keep their priority and
+        wait five minutes so smaller copies can proceed in the meantime.
 
         Args:
             db: Autocommit session owning the worker lock.
@@ -177,10 +184,10 @@ class MirrorWorker:
                    WHERE ctid = coalesce(
                        (SELECT ctid FROM eolab_local.transfers
                         WHERE %s AND requested_at IS NOT NULL
-                          AND state IN ('pending', 'failed') AND next_attempt <= now()
+                          AND state IN ('pending', 'failed', 'waiting_for_space') AND next_attempt <= now()
                         ORDER BY requested_at DESC, item_id LIMIT 1 FOR UPDATE),
                        (SELECT ctid FROM eolab_local.transfers
-                        WHERE state IN ('pending', 'failed') AND next_attempt <= now()
+                        WHERE state IN ('pending', 'failed', 'waiting_for_space') AND next_attempt <= now()
                         ORDER BY next_attempt, item_id LIMIT 1 FOR UPDATE)
                    ) RETURNING collection, item_id, asset_key, version, requested_at
                )
@@ -197,6 +204,8 @@ class MirrorWorker:
             # Never hold a database transaction while waiting for a peer.
             with _exclusive_writer(self.store.root):
                 return self._sync_claim(db, asset_id, key)
+        except InsufficientCopySpace as deferred:
+            self._finish(db, asset_id, key, "waiting_for_space", totals=deferred.totals)
         except (
             OSError,
             ValueError,
@@ -225,6 +234,7 @@ class MirrorWorker:
             False to pause the worker when the share is unavailable.
 
         Raises:
+            InsufficientCopySpace: The new files would use the disk reserve.
             OSError: If the local store or source cannot serve the transfer.
             subprocess.CalledProcessError: If rsync fails.
             psycopg.Error: If the transfer cannot be recorded.
@@ -276,7 +286,7 @@ class MirrorWorker:
         failure: str | None = None,
         totals: CopyTotals | None = None,
     ) -> bool:
-        """Record this attempt and clear priority only for the version it claimed.
+        """Record the claimed version's outcome, keeping priority while waiting for space.
 
         Args:
             db: Worker session.
@@ -295,13 +305,14 @@ class MirrorWorker:
         return (
             db.execute(
                 """UPDATE eolab_local.transfers
-               SET state = %s, failure = %s, requested_at = NULL,
+               SET state = %s, failure = %s,
+                   requested_at = CASE WHEN %s THEN requested_at END,
                    next_attempt = now() + interval '5 minutes',
                    size_bytes = coalesce(%s, size_bytes),
                    file_count = coalesce(%s, file_count)
                WHERE collection = %s AND item_id = %s AND asset_key = %s
                  AND version = %s AND state = 'copying'""",
-                (state, failure, totals.size_bytes if totals else None,
+                (state, failure, state == "waiting_for_space", totals.size_bytes if totals else None,
                  totals.files if totals else None, *asset_id, key),
             ).rowcount
             == 1
@@ -325,6 +336,7 @@ class MirrorWorker:
             version: Complete file set selected by the scanner.
 
         Raises:
+            InsufficientCopySpace: The missing members would use the disk reserve.
             OSError: Staging or publication failed.
             ValueError: An admitted file is invalid.
             subprocess.CalledProcessError: The transfer failed.
@@ -377,6 +389,7 @@ class MirrorWorker:
             version: Claimed source identity and confined path.
 
         Raises:
+            InsufficientCopySpace: This raster would use the disk reserve.
             OSError: If storage fails or the transfer is incomplete.
             subprocess.CalledProcessError: If rsync did not complete successfully.
             psycopg.Error: If the database cannot confirm the current version.
@@ -408,6 +421,7 @@ class MirrorWorker:
                 part.lstat().st_mode
             ):
                 part.unlink()
+        require_copy_space(root, version.size_bytes, CopyTotals(1, version.size_bytes))
         stage = staging / f"eolab-{uuid4().hex}.part"
         with stage.open("xb"):
             pass
