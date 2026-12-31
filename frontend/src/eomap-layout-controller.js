@@ -47,7 +47,7 @@ function bindPanelActivity(doc, app) {
 
     /** @param {EventTarget|null} target Input target. @return {boolean} Whether it belongs to panel UI. */
     function inPanel(target) {
-        return Boolean(target?.closest?.("[data-map-panel], [popover], .leaflet-control:not(.leaflet-control-attribution), dialog[open]"));
+        return Boolean(target?.closest?.("[data-map-panel], .workbench-tools, [popover], .leaflet-control:not(.leaflet-control-attribution), dialog[open]"));
     }
     /** Apply the combined activity, keeping each held pointer with the surface where it started. @return {void} */
     function update() {
