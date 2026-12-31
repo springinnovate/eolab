@@ -130,8 +130,31 @@ def _receipt(directory: Path) -> bytes:
     return path.read_bytes()
 
 
+def _copy_claims(directory: Path) -> set[str]:
+    """Identify the deployments claiming a copy without following links.
+
+    Args:
+        directory: Managed directory containing the receipt and owner markers.
+
+    Returns:
+        Deployment IDs recorded as regular claim files.
+
+    Raises:
+        OSError: A marker cannot be verified or an unrelated entry is present.
+    """
+    claims = set()
+    for entry in directory.iterdir():
+        if entry.name == "files.json":
+            continue
+        if not re.fullmatch("[0-9a-f]{32}", entry.name) or not stat.S_ISREG(entry.lstat().st_mode):
+            raise OSError("Invalid local storage claim")
+        claims.add(entry.name)
+    return claims
+
+
 def describe_copy(
-    root: Path, key: str, owner: UUID, *, shared_links: dict[str, tuple[int, int]] | None = None
+    root: Path, key: str, owner: UUID, *,
+    shared_links: dict[str, tuple[int, int]] | None = None, require_sole_owner: bool = False,
 ) -> tuple[str, int, int]:
     """Estimate recoverable space without counting other deployments' files.
 
@@ -141,6 +164,8 @@ def describe_copy(
         owner: Deployment requesting review.
         shared_links: For a group eviction, collect each verified object's
             publication link count and size. Ignore these if the receipt is invalid.
+        require_sole_owner: Exclude copies claimed by another deployment from
+            proposals for copies without Catalog items.
 
     Returns:
         Receipt digest, member count and reclaimable bytes. An empty digest
@@ -149,14 +174,14 @@ def describe_copy(
     directory = receipt_directory(root, key)
     try:
         data = _receipt(directory)
+        claims = _copy_claims(directory)
+        if owner.hex not in claims or (require_sole_owner and len(claims) > 1):
+            return "", 0, 0
         members = json.loads(data)
         if not isinstance(members, list) or not members:
             return "", 0, 0
-        names = {entry.name for entry in directory.iterdir()}
-        if owner.hex not in names:
-            return "", 0, 0
         size = 0
-        if names == {"files.json", owner.hex}:
+        if len(claims) == 1:
             seen = set()
             for name, device, inode, length, shared in members:
                 path = _member(root, key, name)
@@ -229,10 +254,6 @@ def unreferenced_copies(
             try:
                 if not stat.S_ISDIR(directory.lstat().st_mode):
                     continue
-                if {p.name for p in directory.iterdir()} != {"files.json", owner.hex}:
-                    continue
-                if not stat.S_ISREG((directory / owner.hex).lstat().st_mode):
-                    continue
                 # Probe for active readers without holding them off while
                 # inspecting a large archive. The worker locks again at release.
                 with lock_copy(root, key) as copy:
@@ -241,7 +262,9 @@ def unreferenced_copies(
             except (BlockingIOError, FileNotFoundError):
                 continue
             links: dict[str, tuple[int, int]] = {}
-            digest, count, size = describe_copy(root, key, owner, shared_links=links)
+            digest, count, size = describe_copy(
+                root, key, owner, shared_links=links, require_sole_owner=True
+            )
             if not digest:
                 continue
             for shared, (publications, length) in links.items():
@@ -344,13 +367,15 @@ class LockedCopy:
         root, key = self.root, self.key
         directory = receipt_directory(root, key)
         marker = directory / owner.hex
-        names = {entry.name for entry in directory.iterdir()}
-        if owner.hex not in names:
+        claims = _copy_claims(directory)
+        if owner.hex not in claims:
+            if not claims:
+                raise OSError("Missing local storage claim")
             return None
         data = _receipt(directory)
         if hashlib.sha256(data).hexdigest() != receipt:
             raise OSError("The reviewed copy changed")
-        if names != {owner.hex, "files.json"}:
+        if len(claims) > 1:
             marker.unlink()
             return None
         targets = []

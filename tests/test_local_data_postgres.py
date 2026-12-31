@@ -1812,7 +1812,7 @@ def _age_report(db: psycopg.Connection) -> None:
     db.execute("UPDATE eolab_local.cleanup SET first_missing = first_missing - interval '24 hours'")
 
 
-@pytest.mark.parametrize("outcome", ["remove", "returned"])
+@pytest.mark.parametrize("outcome", ["remove", "returned", "linked-claim", "unknown-entry", "invalid-peer"])
 def test_orphan_review_preserves_catalog_copies_and_requires_current_approval(
     mirror: tuple[MirrorWorker, psycopg.Connection, Path], outcome: str
 ) -> None:
@@ -1820,7 +1820,7 @@ def test_orphan_review_preserves_catalog_copies_and_requires_current_approval(
 
     Args:
         mirror: Disposable deployment with real Catalog, scanner and copy worker.
-        outcome: Release the reviewed copy or restore a Catalog alias before release.
+        outcome: Normal removal, a returning alias or a changed claim directory at release.
     """
     worker, db, source = mirror
     store = worker.store
@@ -1867,6 +1867,24 @@ def test_orphan_review_preserves_catalog_copies_and_requires_current_approval(
         assert "reader" in store.status()["cleanup"]["blocked"]
     if outcome == "returned":
         _commit(db, {**saved, "id": "restored-under-another-name"})
+    elif outcome != "remove":
+        directory = receipt_directory(store.root, version.key)
+        claim = directory / store.owner(db).hex
+        if outcome == "unknown-entry":
+            unexpected = directory / "unrelated.tmp"
+            unexpected.touch()
+        else:
+            if outcome == "linked-claim":
+                claim.unlink()
+            unexpected = claim if outcome == "linked-claim" else directory / ("f" * 32)
+            unexpected.symlink_to(source)
+        db.execute("UPDATE eolab_local.retired SET next_attempt = now()")
+        assert not worker.run_once(db)
+        assert version.published(store.root) and claim.exists() and unexpected.exists()
+        assert store.status()["cleanup"]["queued"] == 1
+        unexpected.unlink()
+        if outcome == "linked-claim":
+            claim.touch()
     db.execute("UPDATE eolab_local.retired SET next_attempt = now()")
     assert worker.run_once(db)
     assert bool(version.published(store.root)) == (outcome == "returned")
