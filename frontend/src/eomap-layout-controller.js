@@ -144,6 +144,8 @@ export class EomapLayoutController {
 
     /** @type {ResizeObserver} Keep the map and panels below the workbench as its heading wraps. */
     #commandBarObserver;
+    /** @type {number|null} Pending update to the space reserved above the map. */
+    #commandHeightFrame = null;
 
     /**
      * Resolve and bind the static EOMap layout controls.
@@ -254,8 +256,15 @@ export class EomapLayoutController {
         this.#synchronizeControlPanelPresentation();
         this.stopPanelActivity = bindPanelActivity(documentContext, this.appElement);
         const commands = requireLayoutElement(documentContext, "#workbench-commands");
-        this.#commandBarObserver = new documentContext.defaultView.ResizeObserver(([entry]) => {
-            this.appElement.style.setProperty("--command-height", `${entry.borderBoxSize[0].blockSize}px`);
+        const view = documentContext.defaultView;
+        this.#commandBarObserver = new view.ResizeObserver(([entry]) => {
+            // The panels also observe their sizes. Resize them outside this notification cycle.
+            if (this.#commandHeightFrame !== null) view.cancelAnimationFrame(this.#commandHeightFrame);
+            const height = `${entry.borderBoxSize[0].blockSize}px`;
+            this.#commandHeightFrame = view.requestAnimationFrame(() => {
+                this.#commandHeightFrame = null;
+                this.appElement.style.setProperty("--command-height", height);
+            });
         });
         this.#commandBarObserver.observe(commands, {box: "border-box"});
     }
@@ -456,6 +465,9 @@ export class EomapLayoutController {
      */
     destroy() {
         this.#commandBarObserver.disconnect();
+        if (this.#commandHeightFrame !== null) {
+            this.documentContext.defaultView.cancelAnimationFrame(this.#commandHeightFrame);
+        }
         for (const disconnect of this.#panelActivitySources.keys()) disconnect();
         this.stopPanelActivity();
         this.operationalToggle.removeEventListener(
