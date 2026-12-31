@@ -668,11 +668,17 @@ def validate_operation(definition: ModelDefinition) -> None:
 class ModelRegistry:
     """Installed model definitions indexed by model ID and version."""
 
-    def __init__(self, definitions: tuple[ModelDefinition, ...]) -> None:
+    def __init__(
+        self,
+        definitions: tuple[ModelDefinition, ...],
+        *,
+        guidance: Mapping[tuple[str, str], str] | None = None,
+    ) -> None:
         """Build a read-only library of valid, executable model recipes.
 
         Args:
             definitions: Installed recipes, with no count limit.
+            guidance: Optional instructions for the corresponding installed versions.
 
         Raises:
             ProcessingError: If recipes repeat an ID/version, require an unsupported
@@ -689,6 +695,35 @@ class ModelRegistry:
             export_yaml(definition.to_document())
             entries[key] = definition
         self._entries = MappingProxyType(entries)
+        self._guidance = MappingProxyType(dict(guidance or {}))
+
+    @classmethod
+    def from_documents(cls, documents: list[dict[str, Any]]) -> "ModelRegistry":
+        """Separate installed usage notes from calculation inputs at admission.
+
+        Args:
+            documents: Parsed recipe files from the installation.
+
+        Returns:
+            A registry with guidance bound to the ID and version in each file.
+            Editing guidance leaves exported model YAML and checksums unchanged.
+
+        Raises:
+            ValueError: A recipe or its guidance is invalid.
+            ProcessingError: A recipe is duplicated or unsupported.
+        """
+        definitions = []
+        guidance = {}
+        for document in documents:
+            fields = document.copy()
+            notes = fields.pop("guidance", None)
+            recipe = ModelDefinition.model_validate(fields)
+            if notes is not None:
+                if not isinstance(notes, str) or not notes.strip():
+                    raise ValueError("Tool guidance must be nonempty text.")
+                guidance[recipe.id, recipe.version] = notes
+            definitions.append(recipe)
+        return cls(tuple(definitions), guidance=guidance)
 
     @classmethod
     def load_installed(cls) -> "ModelRegistry":
@@ -705,14 +740,14 @@ class ModelRegistry:
                 files("eolab_app.processing").joinpath("recipes").iterdir(),
                 key=lambda item: item.name,
             )
-            definitions = tuple(
-                ModelDefinition.model_validate(parse_yaml(path.read_bytes()))
+            documents = [
+                parse_yaml(path.read_bytes())
                 for path in paths
                 if path.name.endswith(".yaml")
-            )
-            if not definitions:
+            ]
+            if not documents:
                 raise ValueError("No installed models")
-            return cls(definitions)
+            return cls.from_documents(documents)
         except (OSError, ValidationError, ValueError) as error:
             raise ProcessingError(
                 "invalid_model_library",
@@ -740,13 +775,20 @@ class ModelRegistry:
                 "model_unavailable", "This model version is not installed.", 404
             ) from error
 
-    def list_models(self) -> list[dict[str, Any]]:
+    def list_models(self, *, include_guidance: bool = False) -> list[dict[str, Any]]:
         """Return all installed recipes with the information needed for model setup.
+
+        Args:
+            include_guidance: Include the installed version's optional usage notes
+                for the tool directory. Calculation documents omit them.
 
         Returns:
             Definitions and their checksums, sorted by model ID and version.
         """
-        return [
-            {**item.to_document(), "definitionSha256": item.digest}
-            for _, item in sorted(self._entries.items())
-        ]
+        models = []
+        for key, item in sorted(self._entries.items()):
+            model = {**item.to_document(), "definitionSha256": item.digest}
+            if include_guidance and key in self._guidance:
+                model["guidance"] = self._guidance[key]
+            models.append(model)
+        return models

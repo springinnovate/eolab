@@ -59,9 +59,7 @@ For downstream flood exposure, buffers show proximity only. Compare baseline
 and future footprints for the same reach and probability. Frequency alone
 cannot locate flooded cells. For depth maps, prepare polygons externally
 at one threshold excluding missing cells. Use Your uploads if enabled.
-If available, use the area summary with the same people-per-cell Raster,
-one footprint per run as Analysis area and sum(a) as Statistic formula.
-Compare totals. One footprint cannot show change.
+Compare totals for the same population dataset. One footprint cannot show change.
 
 Use only this turn's map tools. Check inputs, settings and outputs with
 describe_tool using the tool key before giving steps. Flag missing tools.
@@ -264,7 +262,7 @@ def recent_searches(history: list[AskMessage]) -> list[CatalogSearch]:
 class AskWorkspace(BaseModel):
     """Describe the current map for advice. These UI hints never grant source access.
 
-    Only offer additional map commands when the browser reports them enabled.
+    Offer only registered commands whose IDs the browser reports as enabled.
     No layer selection, field, or sample is bound to a tool recommendation.
     """
 
@@ -274,12 +272,10 @@ class AskWorkspace(BaseModel):
     ] = Field(default_factory=list)
     area: Annotated[str, Field(max_length=500)] | None = None
     catalog: bool = True
-    histogram: bool = True
-    inspect_point: bool = True
-    heat_map: bool = False
-    lasso: bool = False
-    raster_statistics: bool = False
-    vector_statistics: bool = False
+    map_tool_ids: Annotated[
+        list[Annotated[str, Field(strict=True, min_length=1, max_length=100)]],
+        Field(max_length=200),
+    ] = Field(default_factory=list)
     run_models: bool = True
     model_ids: (
         Annotated[list[Annotated[str, Field(max_length=100)]], Field(max_length=200)]

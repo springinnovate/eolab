@@ -7,6 +7,28 @@ description: >-
   then calculate a statistic from positive raster values within the resulting area, such as a population total.
   Values are resampled to the output grid using nearest neighbor.
   Distance conversion supplies metres per cell for the buffer and straight-line cutoff.
+guidance: >-
+  In Data tools, choose Downstream statistics. Compare one site per run. Choose the site
+  polygons as Flow starting area. To limit a polygon layer to one site, choose Edit filter.
+  Choose Add condition, Field value, a unique site ID field and equals. Enter the exact ID.
+  Text is case-sensitive. To switch sites, change the ID in that condition. Choose Apply
+  filter and check the selected count. This changes the filter for every input using that
+  layer. Hiding the layer only changes visibility. Filtering raster values changes which
+  pixels contribute. Confirm one feature selected for a single-polygon site. Alternatively
+  use a mask where only that site's starting cells have valid positive values. All starts
+  trace together. For Raster values to summarize use people per cell covering the downstream
+  area. Convert density in people/km² to counts by multiplying by each cell's area in km².
+  Cell areas can vary. Use sum(a) in Statistic formula. Only positive values in the
+  downstream area contribute. Check for gaps in coverage. Routing and output cell size is in
+  degrees. Nearest-neighbor resampling can repeat or skip counts when grids change. Distance
+  conversion sets metres per cell for Buffer radius around downstream flow paths and Maximum
+  straight-line distance from a starting cell. Both are in metres. A wider buffer includes
+  more land beside the paths. Bends in the river do not affect straight-line distance. Leave
+  the maximum blank for no limit. Choose Run tool for each site with the same population
+  raster and year, grid, conversion, buffer and distance limit. Compare the table totals and
+  check the mapped areas for overlap. Adding overlapping totals can count people twice.
+  These are estimates of downstream population. Reach alone cannot show who benefits from
+  restoration.
 inputs:
   starting_mask:
     type: mask_source

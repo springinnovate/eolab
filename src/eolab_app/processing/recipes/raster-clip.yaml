@@ -4,6 +4,11 @@ id: raster-clip
 version: "1.1.0"
 title: Clip a raster to an area
 description: Create a GeoTIFF containing raster pixels within the chosen area, preserving the original grid and pixel values.
+guidance: >-
+  Use Clip a raster to keep part of one raster. Choose Raster and Analysis area. Visible map
+  area follows the map until you choose Run tool. For polygons, check which features the
+  layer filter includes. The GeoTIFF keeps the original grid, values and units. Selected
+  polygons produce one clipped raster, even where they overlap.
 inputs:
   raster:
     type: raster

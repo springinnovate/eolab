@@ -5,6 +5,12 @@ title: Upstream and downstream area
 description: >-
   Find DEM cells that drain into selected polygons, follow flow paths leaving them,
   or do both. The mask covers flow within the DEM and excludes the starting cells.
+guidance: >-
+  Use Trace water flow with a Polygon layer and an Elevation raster (DEM) with square cells
+  covering the drainage area. Choose Upstream for land draining to the polygons, Downstream
+  for paths leaving them, or both for their union. The mask marks traced cells as 1 and
+  other valid cells as 0, including the starting cells. Flow stops at the DEM boundary. This
+  shows possible routes. Water volume needs a separate estimate.
 inputs:
   polygon:
     type: vector

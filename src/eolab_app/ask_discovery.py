@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from functools import partial
 from itertools import count, islice
@@ -36,6 +36,7 @@ from eolab_app.catalog.public_metadata import (
 )
 from eolab_app.catalog.folder_access import PUBLIC_ACCESS_KEY
 from eolab_app.catalog.stac_api import read_access_item
+from eolab_app.tool_directory import Tool, ToolDirectory
 
 COLLECTIONS = {
     "raster": "eolab-mounted-geotiffs",
@@ -54,201 +55,6 @@ CATALOG_PAGE_SIZE = 32
 SUMMARY_FIELD_CHARS = 160
 _CITATION = re.compile(r"\[\[([A-Za-z0-9_-]+)\]\]")
 _CITATION_PREFIX = re.compile(r"\[(?:\[[A-Za-z0-9_-]*\]?)?\Z")
-
-# Setup labels and calculations apply only to the recipe versions checked here.
-_SITE_CONDITION = (
-    "Choose Add condition, Field value, a unique site ID field and equals. "
-    "Enter the exact ID. Text is case-sensitive. To switch sites, change "
-    "the ID in that condition. "
-)
-_AREA_FILTER = (
-    "To limit a polygon layer to one site, choose Edit filter. "
-    + _SITE_CONDITION
-    + "Choose Apply filter and check the selected count. This changes the filter "
-    "for every input using that layer. Hiding the layer only changes visibility. "
-    "Filtering raster values changes which pixels contribute. "
-)
-_THRESHOLD_CALCULATOR = ("raster-calculator", "1.0.0")
-_TOOL_GUIDANCE: dict[tuple[str, str | None], str] = {
-    ("histogram-placement", None): (
-        "Show the rasters you need. For a new sample, choose Sampling box, set "
-        "Box width in km and click the map to center it. For polygons already "
-        "selected, choose Selected polygons and the Polygon layer if asked. "
-        "They form one combined distribution per raster. "
-        "In 1D, with at least two rasters in the sample, choose Compare side by side. "
-        "This keeps the same sampling box or polygons. Choose a raster for X · Left "
-        "and another for Y · Right. Each chart uses its own valid pixels. "
-        "Choose Back to histogram to return. For paired values at the same locations, "
-        "choose 2D if available. In 2D, Compare side by side shows each axis’s "
-        "distribution for those pairs only. "
-        "On a numeric 1D histogram, bars show the percentage of sampled "
-        "pixels in each range. Check isolated bars against the units and missing "
-        "data codes before excluding unusual values. Open Statistics to read Mean. "
-        "Under Values on each chart, choose All to include valid zeros. NoData is "
-        "excluded. Check what zero means. Suppose the depths are 0, 0, 2, 6 m "
-        "and zero means dry. With All, the mean is 2 m across four pixels. "
-        "With Nonzero, the mean is 4 m across the two wet pixels. Nonzero also "
-        "keeps negative values. "
-        "At least keeps values at or above the cutoff. At most keeps values "
-        "at or below it. Check the included count. These choices change the chart, "
-        "statistics and percentiles. Set range… zooms the chart only. Neither zoom "
-        "nor filtering creates a map or hides pixels."
-    ),
-    _THRESHOLD_CALCULATOR: (
-        "For a threshold map, choose the source as Raster a and the Analysis area. "
-        "Set Resampling for a to Nearest and Output grid to Match a. Enter the "
-        "expression separately in Formula. For example, a > 100 gives 1 above "
-        "100 and 0 otherwise, including at 100. Use a >= 100 to include 100. "
-        "Missing pixels stay missing. Choose Run tool to create the raster."
-    ),
-    ("polygon-raster-statistics", "1.0.0"): (
-        "In Data tools, choose Statistics for each polygon for separate site rows. "
-        "To count people inside sites, use people per cell as Raster to measure "
-        "and the sites as Polygon layer. Under Features to use, choose All features "
-        "in the layer to include every site even if a previous run filtered to one. "
-        "For a subset, choose Features matching the layer filter. If Map layers "
-        "is available, open the layer's More actions menu and choose Filter. "
-        + _SITE_CONDITION
-        + "Check how many features match. Hiding a layer changes visibility and "
-        "a raster value filter changes the pixels included. Neither selects sites. "
-        "Choose Run tool and download the CSV. Compare sum by feature_id, the "
-        "source feature ID. Check state and valid_pixels before interpreting blanks. "
-        "Each row includes its own overlapping pixels. Adding rows can count people twice."
-    ),
-    ("raster-summary", "1.1.0"): (
-        "In Data tools, choose One statistic for the whole area for a single result. "
-        "Choose Raster and Analysis area. Selected polygons are combined and "
-        "overlaps count once. "
-        + _AREA_FILTER
-        + "In Statistic formula enter mean(a) for the average of valid pixels "
-        "(such as depth), sum(a) to total counts per cell (such as people), or "
-        "count(a > 100) to count valid pixels strictly above 100. Choose Run tool."
-    ),
-    ("downstream-beneficiaries", "5.0.0"): (
-        "In Data tools, choose Downstream statistics. Compare one site per run. "
-        "Choose the site polygons as Flow starting area. "
-        + _AREA_FILTER
-        + "Confirm one feature selected for a single-polygon site. Alternatively "
-        "use a mask where only that site's starting cells have valid positive "
-        "values. All starts trace together. For Raster values to summarize use "
-        "people per cell covering the downstream area. Convert density in people/km² "
-        "to counts by multiplying by each cell's area in km². Cell areas can vary. "
-        "Use sum(a) in Statistic formula. Only positive values in the downstream "
-        "area contribute. Check for gaps in coverage. Routing and output cell size is "
-        "in degrees. Nearest-neighbor resampling can repeat or skip counts when "
-        "grids change. Distance conversion sets metres per cell for Buffer radius "
-        "around downstream flow paths and Maximum straight-line distance from a "
-        "starting cell. Both are in metres. A wider buffer includes more land "
-        "beside the paths. Bends in the river do not affect straight-line distance. "
-        "Leave the maximum blank for no limit. Choose Run tool for each site "
-        "with the same population raster and year, grid, conversion, buffer "
-        "and distance limit. Compare the table totals and check the mapped areas "
-        "for overlap. Adding overlapping totals can count people twice. These are "
-        "estimates of downstream population. Reach alone cannot show who benefits "
-        "from restoration."
-    ),
-    ("point", None): (
-        "Choose Inspect point and click the map where you need a reading. "
-        "Check the coordinates, layer name, observation date and units when shown. "
-        "A raster reading describes the pixel at the click. A valid zero is a "
-        "measurement. No data means a missing value. Outside raster means you "
-        "clicked beyond the grid. If several features match, use Next and Previous "
-        "to check which feature each set of attributes describes."
-    ),
-    ("raster-clip", "1.1.0"): (
-        "Use Clip a raster to keep part of one raster. Choose Raster and Analysis "
-        "area. Visible map area follows the map until you choose Run tool. "
-        "For polygons, check which features the layer filter includes. "
-        "The GeoTIFF keeps the original grid, values and units. Selected polygons "
-        "produce one clipped raster, even where they overlap."
-    ),
-    ("vector-summary", "2.0.0"): (
-        "Use Group polygons by field to summarize attributes already on a Polygon "
-        "layer. Set Group by field to a shared identifier such as district. Under "
-        "Field statistics choose a Numeric field and Statistic. Use Sum for counts "
-        "or Mean for an average in the field's units. Each valid value has equal "
-        "weight regardless of polygon area. For example, 2 ha and 8 ha with one "
-        "missing value average 5 ha. The GeoPackage has one merged feature per "
-        "group. Set Boundary simplification to 0 to keep detailed outlines."
-    ),
-    ("temporal-area-series", "1.0.0"): (
-        "Use Area statistics over time to follow one area across dates. Choose "
-        "Dataset, Variable, the UTC period and Analysis area. Polygons form one "
-        "combined area. Under Statistic across pixels, Mean gives valid pixels "
-        "equal weight. For example, 10 °C and 14 °C give 12 °C for that observation. "
-        "Download the CSV with one row per available observation. Check time_utc, "
-        "unit and valid_pixels. The mean is blank when no pixels are valid. Missing "
-        "dates are skipped. Changing the map date leaves the period alone."
-    ),
-    ("temporal-period-map", "1.0.0"): (
-        "Use Map a statistic for a period to compare locations on one map. "
-        "Choose Dataset, Variable, the UTC period and Analysis area. Under "
-        "Statistic across observations, Maximum maps the highest valid value "
-        "per pixel in the variable's units. Peaks can occur on different dates. "
-        "Compare the second map of valid observations per pixel to spot gaps. "
-        "For compatible rainfall rates choose Total precipitation (mm) when "
-        "offered. It uses the duration covered by each rate. Sum of observation "
-        "values just adds the readings. Missing intervals contribute no estimate."
-    ),
-    ("polygon-flow-area", "1.0.0"): (
-        "Use Trace water flow with a Polygon layer and an Elevation raster (DEM) "
-        "with square cells covering the drainage area. Choose Upstream for land "
-        "draining to the polygons, Downstream for paths leaving them, or both "
-        "for their union. The mask marks traced cells as 1 and other valid cells "
-        "as 0, including the starting cells. Flow stops at the DEM boundary. "
-        "This shows possible routes. Water volume needs a separate estimate."
-    ),
-    ("storm-runoff", "2.0.0"): (
-        "Use Runoff with more forest to see where storm runoff could change. "
-        "Choose Study area polygons and Total storm rainfall in mm. Under Forest "
-        "scenario area choose Entire study area or limit conversion to polygons. "
-        "Only eligible land changes. The change map subtracts runoff under 2022 "
-        "cover from runoff with more forest. A negative value means less runoff "
-        "in mm. The table compares volumes in m³ over assessed land. These are "
-        "estimates for one uniform storm. They have not been checked against local "
-        "gauges."
-    ),
-    ("outlet-storm-runoff", "1.0.0"): (
-        "Use Runoff upstream of an outlet for a gauge or intake. Choose Study "
-        "area polygons, Forest scenario area and an Outlet point layer filtered "
-        "to one point if needed. Enter Total storm rainfall in mm. Set Outlet "
-        "search distance in km. Zero keeps the containing cell. Check the requested "
-        "and snapped locations and catchment map. Compare storm runoff volumes in "
-        "m³ generated across the whole catchment, including land outside the study "
-        "area. The amount reaching the intake requires additional modeling."
-    ),
-    ("invest-sdr", "1.0.0"): (
-        "Use Sediment delivery (InVEST SDR) for annual hillslope erosion and "
-        "delivery to streams. Include full catchments in Watershed polygons. "
-        "Use a projected DEM with square cells and elevations in metres, rainfall "
-        "erosivity R, soil erodibility K and cover factor C. Match the displayed "
-        "units. Lower Stream threshold to include smaller streams. Check the "
-        "stream map before comparing export in tonnes per hectare per year with "
-        "CSV totals in tonnes per year. Compare connected_ha with modeled_ha. "
-        "Disconnected areas lack delivery estimates. Watersheds that overlap "
-        "each count shared cells. Channel erosion and transport are excluded."
-    ),
-    ("habitat-condition", "1.0.0"): (
-        "Use Ecosystem condition to compare observed responses with expectations "
-        "learned from environmental predictors at Reference sites. Choose both "
-        "sets of inputs and the Analysis area. For references use polygons or "
-        "a raster. In a Catalog raster every valid finite nonzero value inside "
-        "the area counts, including negative values. In an uploaded reference "
-        "mask only 1 counts. The optional Output mask limits scoring to cells "
-        "equal to 1. On the 500 m grid, scores from 0 to 1 indicate increasing "
-        "similarity to reference conditions. Check predictor distance for places "
-        "with unfamiliar conditions before interpreting a low score."
-    ),
-    ("monthly-aet", "1.0.0"): (
-        "Use Monthly evapotranspiration for the water returned to the air in "
-        "one calendar month. Choose Study area polygons and the prepared Monthly "
-        "AET inputs raster for that month. Set Change in vegetation greenness "
-        "to 0 for observed NDVI. Compare with a second run using the same inputs "
-        "and a change such as 0.1 added to NDVI. The weather stays fixed. "
-        "Total depth in mm for the month combines transpiration, soil evaporation "
-        "and evaporation of intercepted water."
-    ),
-}
 
 
 class LookupArguments(BaseModel):
@@ -1013,7 +819,7 @@ class AskDiscovery:
         workspace: AskWorkspace,
         client: httpx2.AsyncClient,
         catalog_url: str,
-        list_models: Callable[[], Awaitable[dict[str, Any]]],
+        directory: ToolDirectory,
         upload_policy: AskUploadPolicy,
         *,
         context_tokens: int = AskSettings.context_tokens,
@@ -1024,7 +830,7 @@ class AskDiscovery:
             workspace: Map choices used to narrow tool and Catalog suggestions.
             client: HTTP client for Catalog queries.
             catalog_url: Base URL of the site's STAC service.
-            list_models: Read installed tool definitions.
+            directory: Shared source of installed tool descriptions.
             upload_policy: Public upload limits for this site.
             context_tokens: Request budget shared with the adviser. Below 65,536
                 tokens, use eight records per page to leave room for later lookups.
@@ -1032,13 +838,13 @@ class AskDiscovery:
         self.workspace = workspace
         self.client = client
         self.url = catalog_url.rstrip("/")
-        self.list_models = list_models
+        self.directory = directory
         self.upload_policy = upload_policy
         self.catalog_page_size = CATALOG_PAGE_SIZE if context_tokens >= 65_536 else 8
         self.references: dict[str, AskReference] = {}
         self._shown_datasets: dict[tuple[str, str], list[dict[str, int]]] = {}
         self._reference_numbers = count(1)
-        self.tool_details: dict[str, dict[str, Any]] = {}
+        self.tool_details: dict[str, Tool] = {}
         self.pages: dict[str, _SearchPage] = {}
         self._searches: list[CatalogSearch] = []
         self._prior_searches: list[CatalogSearch] = []
@@ -1742,127 +1548,44 @@ class AskDiscovery:
             Each key maps to the setup title and applicable recipe version.
             A refresh retires references for versions no longer offered.
         """
-        available: dict[str, dict[str, Any]] = {}
-        for enabled, tool_id, title, description in (
-            (
-                self.workspace.histogram,
-                "histogram-placement",
-                "Raster histogram",
-                "Plot and filter raster values in a sampling box or selected polygons.",
-            ),
-            (
-                self.workspace.inspect_point,
-                "point",
-                "Inspect point",
-                "Pick a map location to read available pixel values or feature attributes.",
-            ),
-            (
-                self.workspace.heat_map,
-                "heat-map",
-                "Heat map",
-                "Show in Tools, then choose Heat map to temporarily display how many "
-                "visible rasters meet their cutoffs at each location.",
-            ),
-            (
-                self.workspace.lasso,
-                "lasso",
-                "Lasso features",
-                "Open Lasso features, check the target vector layer or drawing, then "
-                "draw around features on the map. Opening it does not draw a selection.",
-            ),
-            (
-                self.workspace.raster_statistics,
-                "raster-statistics",
-                "Raster statistics",
-                "Show in Tools, then choose Raster statistics to compare visible "
-                "rasters or dates. Check the sample area because a previous one can resume.",
-            ),
-            (
-                self.workspace.vector_statistics,
-                "vector-statistics",
-                "Vector layer statistics",
-                "Show in Tools, then choose Vector layer statistics to read a numeric "
-                "field across the whole layer, including features outside its filter.",
-            ),
-        ):
-            if enabled:
-                key = self._reference(
-                    AskReference(kind="browser", id=tool_id, title=title)
+        available = await self.directory.list_tools(
+            map_tool_ids=self.workspace.map_tool_ids,
+            model_ids=self.workspace.model_ids if self.workspace.run_models else (),
+        )
+        current = {
+            self._reference(
+                AskReference(
+                    kind=tool.kind, id=tool.id, title=tool.name, version=tool.version
                 )
-                available[key] = {"title": title, "description": description}
-        if self.workspace.run_models:
-            for model in (await self.list_models())["models"]:
-                if (
-                    self.workspace.model_ids is not None
-                    and model["id"] not in self.workspace.model_ids
-                ):
-                    continue
-                # These inputs belong to other calculations without a standalone setup.
-                if any(
-                    field["type"] in {"habitat_input_map", "temporal_stack_metrics"}
-                    for field in model["inputs"].values()
-                ):
-                    continue
-                ref = AskReference(
-                    kind="model",
-                    id=model["id"],
-                    version=model["version"],
-                    title=model["title"],
-                )
-                key = self._reference(ref)
-                available[key] = {
-                    **_selected_fields(
-                        model,
-                        (
-                            "id",
-                            "version",
-                            "title",
-                            "description",
-                            "inputs",
-                            "parameters",
-                        ),
-                    ),
-                    "outputs": {
-                        name: _selected_fields(out, ("label", "presentation", "role"))
-                        for name, out in model["outputs"].items()
-                    },
-                }
-        for key in self.tool_details.keys() - available.keys():
+            ): tool
+            for tool in available
+        }
+        for key in self.tool_details.keys() - current.keys():
             del self.references[key]
-        self.tool_details = available
+        self.tool_details = current
         return {
-            key: _selected_fields(details, ("title", "version"))
-            for key, details in self.tool_details.items()
+            key: {
+                "title": tool.name,
+                **({"version": tool.version} if tool.version else {}),
+            }
+            for key, tool in current.items()
         }
 
     async def tool(self, args: DescribeReference) -> dict[str, Any]:
-        """Describe an available setup and how to interpret its results.
+        """Describe a tool from the current map without starting it.
 
         Args:
-            args: Tool reference from this question's inventory.
+            args: A verified reference from this question's inventory.
 
         Returns:
-            Public setup with guidance where the exact version is covered, or an
-            error for a reference outside the current map's tool inventory.
+            Current tool details or an error when the reference is unavailable.
         """
-        details = self.tool_details.get(args.reference)
-        if details is None:
+        tool = self.tool_details.get(args.reference)
+        if tool is None:
             return {
                 "error": "Choose a tool reference from this question's map context."
             }
-        ref = self.references[args.reference]
-        guidance = _TOOL_GUIDANCE.get((ref.id, ref.version))
-        if not guidance:
-            return details
-        if ref.id == "histogram-placement" and any(
-            (tool.id, tool.version) == _THRESHOLD_CALCULATOR
-            for tool in self.references.values()
-        ):
-            guidance += (
-                " To create a threshold map, enter the expression separately in "
-                "Raster calculator."
-            )
-        return {**details, "guidance": guidance}
+        return tool.describe()
 
     def preview_text(self, delta: str | None) -> str:
         """Withhold citation codes until the final answer has verified references.

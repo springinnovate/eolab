@@ -3,6 +3,18 @@ id: polygon-raster-statistics
 version: "1.0.0"
 title: Calculate raster statistics for each polygon
 description: Download one row per selected polygon with its feature ID, valid pixel count, mean, minimum, maximum, and sum.
+guidance: >-
+  In Data tools, choose Statistics for each polygon for separate site rows. To count people
+  inside sites, use people per cell as Raster to measure and the sites as Polygon layer.
+  Under Features to use, choose All features in the layer to include every site even if a
+  previous run filtered to one. For a subset, choose Features matching the layer filter. If
+  Map layers is available, open the layer's More actions menu and choose Filter. Choose Add
+  condition, Field value, a unique site ID field and equals. Enter the exact ID. Text is
+  case-sensitive. To switch sites, change the ID in that condition. Check how many features
+  match. Hiding a layer changes visibility and a raster value filter changes the pixels
+  included. Neither selects sites. Choose Run tool and download the CSV. Compare sum by
+  feature_id, the source feature ID. Check state and valid_pixels before interpreting
+  blanks. Each row includes its own overlapping pixels. Adding rows can count people twice.
 inputs:
   raster:
     type: raster

@@ -18,6 +18,15 @@ description: >-
   gully and bank erosion and sediment transport along streams. The CSV gives
   annual tonnes for each watershed. Overlapping polygons each count shared cells.
   Compare modeled_ha with connected_ha to check how much land drains to a stream.
+guidance: >-
+  Use Sediment delivery (InVEST SDR) for annual hillslope erosion and delivery to streams.
+  Include full catchments in Watershed polygons. Use a projected DEM with square cells and
+  elevations in metres, rainfall erosivity R, soil erodibility K and cover factor C. Match
+  the displayed units. Lower Stream threshold to include smaller streams. Check the stream
+  map before comparing export in tonnes per hectare per year with CSV totals in tonnes per
+  year. Compare connected_ha with modeled_ha. Disconnected areas lack delivery estimates.
+  Watersheds that overlap each count shared cells. Channel erosion and transport are
+  excluded.
 inputs:
   area:
     type: vector

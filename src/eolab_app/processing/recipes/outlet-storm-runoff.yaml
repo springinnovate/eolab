@@ -12,6 +12,13 @@ description: >-
   Results estimate surface runoff generated upstream during this storm. Water delivered
   to the intake and dry-season supply require additional modeling and local observations.
   These trial estimates have not been checked against local river gauges.
+guidance: >-
+  Use Runoff upstream of an outlet for a gauge or intake. Choose Study area polygons, Forest
+  scenario area and an Outlet point layer filtered to one point if needed. Enter Total storm
+  rainfall in mm. Set Outlet search distance in km. Zero keeps the containing cell. Check
+  the requested and snapped locations and catchment map. Compare storm runoff volumes in m³
+  generated across the whole catchment, including land outside the study area. The amount
+  reaching the intake requires additional modeling.
 inputs:
   area:
     type: vector

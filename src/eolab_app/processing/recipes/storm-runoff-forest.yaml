@@ -9,6 +9,13 @@ description: >-
   deciduous broadleaf forest. Both estimates use a published runoff relationship and average
   pre-storm wetness. These trial estimates have not been checked against local river gauges.
   Results describe surface runoff generated during the storm.
+guidance: >-
+  Use Runoff with more forest to see where storm runoff could change. Choose Study area
+  polygons and Total storm rainfall in mm. Under Forest scenario area choose Entire study
+  area or limit conversion to polygons. Only eligible land changes. The change map subtracts
+  runoff under 2022 cover from runoff with more forest. A negative value means less runoff
+  in mm. The table compares volumes in m³ over assessed land. These are estimates for one
+  uniform storm. They have not been checked against local gauges.
 inputs:
   area:
     type: vector

@@ -3,6 +3,14 @@ id: temporal-period-map
 version: "1.0.0"
 title: Map a statistic per pixel for a time period
 description: Calculate a statistic at each pixel across observations in the chosen period, such as maximum temperature during a month. Produces one statistic GeoTIFF and a second GeoTIFF counting valid observations per pixel. Total precipitation is also available for compatible precipitation-rate data.
+guidance: >-
+  Use Map a statistic for a period to compare locations on one map. Choose Dataset,
+  Variable, the UTC period and Analysis area. Under Statistic across observations, Maximum
+  maps the highest valid value per pixel in the variable's units. Peaks can occur on
+  different dates. Compare the second map of valid observations per pixel to spot gaps. For
+  compatible rainfall rates choose Total precipitation (mm) when offered. It uses the
+  duration covered by each rate. Sum of observation values just adds the readings. Missing
+  intervals contribute no estimate.
 inputs:
   source:
     type: temporal_interval
