@@ -31,7 +31,7 @@ export class MapInspectionController {
      * @param {Object} dependencies Presentation dependencies.
      * @param {boolean} [dependencies.startCollapsed=false] Leave the full map available until the first inspection.
      * @param {Document} [dependencies.documentContext=document] Owning document.
-     * @param {()=>void} [dependencies.onToolRequest] Make room for an explicitly opened or restored tool.
+     * @param {(name:string|null)=>void} [dependencies.onToolRequest] Make room for the named tool or directory.
      * @param {function({open: boolean, expanded: boolean, wide: boolean, tall: boolean, toolbarHeight: number}):void}
      * [dependencies.onLayoutChange] Receives initial layout and subsequent changes.
      * Expanded includes the home directory and task pages. Wide selects
@@ -258,7 +258,7 @@ export class MapInspectionController {
                 return;
             }
             this.minimized = false;
-            this.onToolRequest();
+            this.onToolRequest(this.activeTool);
             this.#renderDock();
             this.collapseButton.focus();
         };
@@ -591,7 +591,7 @@ export class MapInspectionController {
      */
     #visitPage(name) {
         if (this.#heatMapOpen && name !== "heat-map") return;
-        this.onToolRequest();
+        this.onToolRequest(name);
         const moveFocus = this.root.contains(this.document.activeElement);
         this.#leaveFor(name);
         this.fromFeatures = this.#returningTo?.fromFeatures ??
@@ -1032,7 +1032,7 @@ export class MapInspectionController {
             this.#renderDock();
             return;
         }
-        this.onToolRequest();
+        this.onToolRequest(name);
         this.#leaveFor(name);
         const focusFromPage = this.activeTool !== name && this.root.contains(this.document.activeElement);
         if (this.#returningTo) this.fromFeatures = this.#returningTo.fromFeatures;
@@ -1068,7 +1068,7 @@ export class MapInspectionController {
      */
     setDetail(expanded) {
         if (!this.expandView) return;
-        if (expanded) this.onToolRequest();
+        if (expanded) this.onToolRequest(this.activeTool);
         this.root.dataset.detail = String(expanded);
         this.expandView.setAttribute("aria-pressed", String(expanded));
         this.expandView.title = expanded ? "Return to map" : "Expand inspection";
@@ -1220,7 +1220,7 @@ export class MapInspectionController {
      */
     revealSelectedTool() {
         if (!this.reportedSelection || this.syncVisibility()) return;
-        this.onToolRequest();
+        this.onToolRequest(this.activeTool);
         this.syncVisibility();
     }
 

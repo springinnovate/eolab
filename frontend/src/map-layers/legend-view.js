@@ -95,7 +95,7 @@ export function buildLegendGradient(documentContext, legend, opacity) {
  * @param {Document} documentContext Owning document.
  * @param {LayerLegend} legend Layer-owned legend snapshot.
  * @param {number} opacity Effective whole-layer opacity.
- * @param {boolean} [compactValues=false] Round displayed numbers for narrow on-map columns; retain exact values in tooltips.
+ * @param {boolean} [compactValues=false] Shorten labels in narrow keys while keeping distinct values distinguishable.
  * @return {HTMLDivElement} All legend entries, without disclosure or styling controls.
  */
 export function buildLegendContents(documentContext, legend, opacity, compactValues = false) {
@@ -110,6 +110,8 @@ export function buildLegendContents(documentContext, legend, opacity, compactVal
         ramp.title = legend.description;
         const labels = documentContext.createElement("div");
         labels.className = "map-layer-legend-values";
+        const numbers = legend.labels.filter(value => typeof value === "number");
+        const canRound = compactValues && new Set(numbers.map(formatLegendNumber)).size === new Set(numbers).size;
         for (const [index, value] of legend.labels.entries()) {
             const text = documentContext.createElement("span");
             if (typeof value === "string") {
@@ -121,7 +123,7 @@ export function buildLegendContents(documentContext, legend, opacity, compactVal
             caption.className = "map-layer-legend-value-label";
             caption.textContent = (compactValues ? ["Min", "Mid", "Max"] : ["Minimum", "Midpoint", "Maximum"])[index];
             const number = documentContext.createElement("span");
-            number.textContent = compactValues ? formatLegendNumber(value) : String(value);
+            number.textContent = canRound ? formatLegendNumber(value) : String(value);
             number.title = String(value);
             text.append(caption, number);
             labels.append(text);

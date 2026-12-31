@@ -187,6 +187,9 @@ export class MapLayerController {
         this.destroyed = false;
         this.view.bind({
             onStyle: (key) => { if (this.canEditStyle()) this.onStyle?.(key); },
+            onOpacity: (key, opacity) => {
+                if (this.canEditStyle() && this.records.has(key)) this.setOpacity(key, opacity);
+            },
             onEditFieldDisplay: key => { if (this.canEditStyle()) this.onEditFieldDisplay?.(key); },
             onFilter: (key) => this.onFilter?.(key),
             onZoomFiltered: (key, report) => this.onZoomFiltered?.(key, report),
