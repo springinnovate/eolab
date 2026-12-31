@@ -2336,7 +2336,15 @@ body:has(#heat-mode-bar:not([hidden])) :is(.leaflet-rasterSampleWindow-pane, #ma
 #add-raster-stop:disabled { opacity: var(--disabled-opacity); cursor: default; }
 .raster-scale { --handle-size: 24px; margin: 0 calc(var(--handle-size) / 2); }
 .raster-stop-track { --ramp-height: 24px; }
-.raster-legend { height: var(--ramp-height); border-radius: var(--radius); cursor: crosshair; }
+.raster-legend { position: relative; height: var(--ramp-height); border-radius: var(--radius); cursor: crosshair; }
+.raster-legend:hover:not([aria-disabled="true"])::after {
+  content: ""; position: absolute; inset-block: 0; left: var(--ruler-position, -100vw); pointer-events: none;
+  border-left: 1px dashed white; box-shadow: 0 0 0 1px #0008;
+}
+.raster-stop-track:not(:has(.raster-legend-classes)) + .raster-legend-labels::before {
+  content: ""; grid-column: 1 / -1; grid-row: 1; align-self: start; position: relative; bottom: 4px;
+  height: 4px; background: repeating-linear-gradient(90deg, var(--border-1) 0 1px, transparent 1px 10%);
+}
 .raster-legend[aria-disabled="true"] { cursor: not-allowed; }
 #raster-stop-markers { position: relative; height: var(--handle-size); }
 .raster-stop-marker {

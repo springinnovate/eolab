@@ -431,13 +431,14 @@ export function rampFraction(value, low, high) {
  *
  * @param {RasterStyle} style Committed raster style.
  * @param {RasterPercentileRanks|null} [ranks=null] Ranks used to set this style, when known.
+ * @param {{low:number,high:number}} [ruler] Optional outer bounds for the editor gradient only.
  * @return {{midpointPosition:number,gradient:string,description:string,
  * valueLabels?:Array<string|null>,
  * overrides?:Array<{label:string,color:string,opacity:number}>}}
  * Gradient and text alternative, with swatches in matching priority order.
  * Custom stop lists show endpoint labels and describe all stops in the text.
  */
-export function buildRasterLegend(style, ranks = null) {
+export function buildRasterLegend(style, ranks = null, ruler) {
     const {minimum, midpoint, maximum} = style;
     const flat = minimum === maximum;
     // The center swatch represents exactly one sample, so its winning override is known.
@@ -472,7 +473,7 @@ export function buildRasterLegend(style, ranks = null) {
         });
     } else {
         const samples = stops.map(({value, color, opacity}) => ({
-            position: rampFraction(value, minimum, maximum), color, opacity,
+            position: rampFraction(value, minimum, maximum), value, color, opacity,
         }));
         if (transparent) {
             // Preserve the exact stops and sample RGB and alpha independently between them, as GeoServer does.
@@ -481,13 +482,14 @@ export function buildRasterLegend(style, ranks = null) {
                 const position = i / 32;
                 if (exact.has(position)) continue;
                 const value = (1 - position) * minimum + position * maximum;
-                samples.push({position, color: getRasterStyleColor(style, value), opacity: getRasterStyleOpacity(style, value)});
+                samples.push({position, value, color: getRasterStyleColor(style, value), opacity: getRasterStyleOpacity(style, value)});
             }
             samples.sort((a, b) => a.position - b.position);
         }
-        colors = samples.map(({position, color, opacity}) => {
+        colors = samples.map(({position, value, color, opacity}) => {
+            const fraction = ruler ? rampFraction(value, ruler.low, ruler.high) : position;
             const alpha = transparent ? Math.round(opacity * 255).toString(16).padStart(2, "0") : "";
-            return `${color}${alpha} ${position * 100}%`;
+            return `${color}${alpha} ${fraction * 100}%`;
         });
     }
     const overrides = [];

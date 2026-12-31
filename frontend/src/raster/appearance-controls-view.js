@@ -47,8 +47,6 @@ function readRangeBound(input) {
  */
 export class RasterAppearanceControlsView {
     #root;
-    /** @type {number} Position on the current gradient, measured from the minimum. */
-    #midpointPercent = 50;
     /** @type {ResizeObserver|undefined} Aligns the scale when its card opens or resizes. */
     #legendResize;
 
@@ -463,7 +461,8 @@ export class RasterAppearanceControlsView {
         showPalettePreviews(this.palette, name => name === "custom" || name === this.palette.value
             ? legend.gradient : buildRasterLegend(applyRasterColorPalette(style, name)).gradient);
         this.legend.classList.toggle("raster-legend-classes", style.minimum === style.maximum);
-        this.legend.style.backgroundImage = legend.gradient +
+        const ruler = this.stopEditor.rulerFor(style.minimum, style.maximum);
+        this.legend.style.backgroundImage = buildRasterLegend(style, ranks, ruler).gradient +
             ", repeating-conic-gradient(#ddd 0% 25%, #fff 0% 50%)";
         this.legend.style.backgroundSize = "100% 100%, 10px 10px";
         this.legend.setAttribute("aria-label", legend.description);
@@ -484,16 +483,19 @@ export class RasterAppearanceControlsView {
             item.append(swatch, text);
             this.overrideLegend.append(item);
         }
-        Object.entries(this.legendLabels).forEach(([stop, label], index) => {
-            const text = legend.valueLabels ? legend.valueLabels[index] : String(style[stop]);
+        const ticks = [ruler.low, ruler.low / 2 + ruler.high / 2, ruler.high];
+        const short = ticks.map(value => String(Number(value.toPrecision(6))));
+        const labels = new Set(short).size === 3 ? short : ticks.map(String);
+        const tied = style.midpoint === style.minimum || style.midpoint === style.maximum;
+        Object.values(this.legendLabels).forEach((label, index) => {
+            const text = tied ? legend.valueLabels[index] : labels[index];
             label.hidden = text === null;
             label.textContent = text ?? "";
         });
-        this.#midpointPercent = legend.midpointPosition;
         this.#alignLegendMidpoint();
     }
 
-    /** Align the middle value with its color and give it a second line if an endpoint overlaps.
+    /** Center the middle ruler label and wrap it when the axis needs a second line.
      * @returns {void}
      */
     #alignLegendMidpoint() {
@@ -504,7 +506,7 @@ export class RasterAppearanceControlsView {
             midpoint.parentElement.classList.remove("staggered");
             return;
         }
-        const center = width * this.#midpointPercent / 100;
+        const center = width / 2;
         const half = midpoint.offsetWidth / 2;
         const wraps = center - half < minimum.offsetWidth + 4 || center + half > width - maximum.offsetWidth - 4;
         midpoint.parentElement.classList.toggle("staggered", wraps);
